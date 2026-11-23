@@ -18,7 +18,7 @@ pub(crate) fn insert_unit(game: &mut Game, mut unit: Unit) -> UnitId {
 }
 
 /// Economic/voluntary deletion has no combat callbacks; carrier cargo is lost too.
-pub(crate) fn remove_unit_with_cargo(rules: &Ruleset, game: &mut Game, unit: UnitId) {
+pub(crate) fn remove_unit_with_cargo(rules: &Ruleset, game: &mut Game, unit: UnitId) -> bool {
     let cargo: Vec<_> = game
         .systems
         .air
@@ -29,7 +29,7 @@ pub(crate) fn remove_unit_with_cargo(rules: &Ruleset, game: &mut Game, unit: Uni
     for aircraft in cargo {
         remove_unit(rules, game, aircraft);
     }
-    remove_unit(rules, game, unit);
+    destroy_unit(rules, game, unit)
 }
 
 pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
@@ -39,6 +39,37 @@ pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
 pub(crate) fn remove_unit_with_delayed_owner_slot(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     let held = stock_held_unit_facts(rules, game, unit);
     remove_unit_core(rules, game, unit, held);
+}
+
+/// Destroy a unit immediately and report any stock defeat triggered by the loss.
+pub(crate) fn destroy_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) -> bool {
+    destroy_unit_core(rules, game, unit, None)
+}
+
+/// Destroy a unit while retaining its slot until the next eligible round-close pass.
+pub(crate) fn destroy_unit_with_delayed_owner_slot(
+    rules: &Ruleset,
+    game: &mut Game,
+    unit: UnitId,
+) -> bool {
+    let held = stock_held_unit_facts(rules, game, unit);
+    destroy_unit_core(rules, game, unit, held)
+}
+
+fn destroy_unit_core(
+    rules: &Ruleset,
+    game: &mut Game,
+    unit: UnitId,
+    held: Option<HeldUnitFacts>,
+) -> bool {
+    let settler_owner = game.units.get(unit).and_then(|unit| {
+        (rules.id == crate::content::STOCK_RULESET_ID && unit.kind == "settler")
+            .then_some(unit.owner)
+    });
+    remove_unit_core(rules, game, unit, held);
+    settler_owner.is_some_and(|owner| {
+        crate::engine::defeat::settle_stock_after_settler_destroyed(rules, game, owner)
+    })
 }
 
 /// Stock Fallout destroys same-owner pairing children before marking their carrier.
@@ -60,7 +91,7 @@ pub(crate) fn mark_fallout_casualty(rules: &Ruleset, game: &mut Game, unit: Unit
     for child in cargo {
         mark_fallout_casualty(rules, game, child);
     }
-    remove_unit_with_delayed_owner_slot(rules, game, unit);
+    destroy_unit_with_delayed_owner_slot(rules, game, unit);
 }
 
 pub(crate) fn stock_held_unit_facts(
@@ -202,15 +233,24 @@ fn clear_stock_wars(game: &mut Game, owner: PlayerId) {
 
 /// Complete military defeat after the caller establishes that the player has lost.
 pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
-    let units = game.players.get(owner).unwrap().units.clone();
-    for unit in units {
-        remove_unit(rules, game, unit);
-    }
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let player = game.players.get_mut(owner).unwrap();
     let was_alive = player.alive;
+    let units = player.units.clone();
+    if stock {
+        player.alive = false;
+    }
+    for unit in units {
+        if stock {
+            remove_unit_with_delayed_owner_slot(rules, game, unit);
+        } else {
+            remove_unit(rules, game, unit);
+        }
+    }
+    let player = game.players.get_mut(owner).unwrap();
     player.alive = false;
     if player.kind == crate::model::PlayerKind::Major {
-        if was_alive && rules.id == crate::content::STOCK_RULESET_ID {
+        if was_alive && stock {
             cede_defeated_major_occupations(game, owner);
         }
         crate::congress::remove_emergency_sponsor(game, owner);
@@ -220,7 +260,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
         crate::resources::note_city_state_luxury_change(game, owner);
     }
     if was_alive {
-        if rules.id == crate::content::STOCK_RULESET_ID {
+        if stock {
             clear_stock_wars(game, owner);
         }
         crate::systems::retest_victory_after_player_change(game, owner);

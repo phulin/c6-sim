@@ -101,8 +101,11 @@ impl Plan {
             OrderEffect::Wake => game.units.get_mut(self.unit).unwrap().resume_attention(),
             OrderEffect::Disband => {
                 let owner = game.units.get(self.unit).unwrap().owner;
-                crate::lifecycle::remove_unit_with_cargo(rules, game, self.unit);
-                let player = game.players.get_mut(owner).unwrap();
+                let defeated = crate::lifecycle::remove_unit_with_cargo(rules, game, self.unit);
+                if rules.id == STOCK_RULESET_ID {
+                    return defeated.then_some(owner);
+                }
+                let player = game.players.get(owner).unwrap();
                 if player.kind == PlayerKind::Major
                     && player.cities.is_empty()
                     && player.units.is_empty()

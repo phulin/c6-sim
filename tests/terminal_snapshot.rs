@@ -31,24 +31,21 @@ fn simulator(rules: Ruleset, majors: u32, city_states: u32) -> Simulator {
     Simulator::new(rules, game).unwrap()
 }
 
-fn cityless_major(majors: u32, city_states: u32, warrior_upkeep: i32) -> (Simulator, UnitId) {
+fn cityless_major(majors: u32, city_states: u32, kind: &str, upkeep: i32) -> (Simulator, UnitId) {
     let mut rules = Ruleset::stock();
-    rules.units.get_mut("warrior").unwrap().maintenance = warrior_upkeep;
+    rules.units.get_mut(kind).unwrap().maintenance = upkeep;
     let mut sim = simulator(rules, majors, city_states);
     let units = sim.game.players.get(ACTOR).unwrap().units.clone();
-    let warrior = units
+    let retained = units
         .iter()
         .copied()
-        .find(|id| sim.game.units.get(*id).unwrap().kind == "warrior")
+        .find(|id| sim.game.units.get(*id).unwrap().kind == kind)
         .unwrap();
-    for unit in units.into_iter().filter(|&id| id != warrior) {
-        let report = sim.execute(ACTOR, Command::DisbandUnit { unit }).unwrap();
-        assert_eq!(report.next_player, Some(ACTOR));
+    for unit in units.into_iter().filter(|&id| id != retained) {
+        sim.game.units.remove(unit).unwrap();
     }
-    let player = sim.game.players.get(ACTOR).unwrap();
-    assert!(player.alive && player.cities.is_empty());
-    assert_eq!(player.units, [warrior]);
-    (sim, warrior)
+    sim.game.players.get_mut(ACTOR).unwrap().units = vec![retained];
+    (sim, retained)
 }
 
 fn select_research(sim: &mut Simulator) {
@@ -122,27 +119,40 @@ fn assert_extinction(sim: &Simulator, report: &Report, round: u32, loss_event: &
 }
 
 #[test]
-fn disbanding_the_last_major_unit_retains_the_eliminated_actor() {
+fn disbanding_the_last_settler_retains_the_eliminated_actor() {
     for city_states in [0, 1] {
-        let (mut sim, warrior) = cityless_major(1, city_states, 0);
+        let (mut sim, settler) = cityless_major(1, city_states, "settler", 0);
         let report = sim
-            .execute(ACTOR, Command::DisbandUnit { unit: warrior })
+            .execute(ACTOR, Command::DisbandUnit { unit: settler })
             .unwrap();
         assert_extinction(
             &sim,
             &report,
             1,
-            "Player 0 eliminated after disbanding last unit",
+            "Player 0 eliminated after disbanding last Settler",
         );
     }
 }
 
 #[test]
+fn disbanding_a_sole_warrior_keeps_the_stock_civilization_alive() {
+    let (mut sim, warrior) = cityless_major(1, 0, "warrior", 0);
+    let report = sim
+        .execute(ACTOR, Command::DisbandUnit { unit: warrior })
+        .unwrap();
+    assert!(!sim.game.units.contains(warrior));
+    assert!(sim.game.players.get(ACTOR).unwrap().alive);
+    assert_eq!(sim.game.phase, Phase::Decisions);
+    assert_eq!(report.next_player, Some(ACTOR));
+    assert!(!report.events.iter().any(|event| event == EXTINCTION));
+}
+
+#[test]
 fn bankruptcy_finishes_when_the_last_major_next_activates() {
     for city_states in [0, 1] {
-        let (mut sim, warrior) = cityless_major(1, city_states, 1_000);
+        let (mut sim, settler) = cityless_major(1, city_states, "settler", 1_000);
         let report = end_turn_with_unfunded_upkeep(&mut sim);
-        assert!(!sim.game.units.contains(warrior));
+        assert!(!sim.game.units.contains(settler));
         assert_extinction(&sim, &report, 2, "Player 0 eliminated after bankruptcy");
     }
 }
@@ -227,7 +237,8 @@ fn incoming_loyalty_extinction_finishes_the_game_before_policy() {
 
 #[test]
 fn bankruptcy_continues_to_the_next_major_when_one_survives() {
-    let (mut sim, _) = cityless_major(2, 0, 1_000);
+    let (mut sim, _) = cityless_major(2, 0, "settler", 1_000);
+    sim.game.players.get_mut(PlayerId(1)).unwrap().gold = 100_000;
     let report = end_turn_with_unfunded_upkeep(&mut sim);
     assert_eq!(sim.game.phase, Phase::Decisions);
     assert_eq!(report.next_player, Some(PlayerId(1)));
@@ -243,8 +254,8 @@ fn bankruptcy_continues_to_the_next_major_when_one_survives() {
 
 #[test]
 fn terminal_import_still_checks_the_actor_and_winner() {
-    let (mut sim, warrior) = cityless_major(1, 1, 0);
-    sim.execute(ACTOR, Command::DisbandUnit { unit: warrior })
+    let (mut sim, settler) = cityless_major(1, 1, "settler", 0);
+    sim.execute(ACTOR, Command::DisbandUnit { unit: settler })
         .unwrap();
 
     let import = |game| Simulator::new(sim.rules.clone(), game);

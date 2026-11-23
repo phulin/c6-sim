@@ -1208,8 +1208,13 @@ pub(super) fn apply(
         }
         PreparedAction::UnitOrder(plan) => {
             if let Some(owner) = plan.apply(rules, game) {
+                let last_unit = if rules.id == crate::content::STOCK_RULESET_ID {
+                    "Settler"
+                } else {
+                    "unit"
+                };
                 events.push(format!(
-                    "Player {} eliminated after disbanding last unit",
+                    "Player {} eliminated after disbanding last {last_unit}",
                     owner.0
                 ));
                 if game
@@ -1824,13 +1829,13 @@ pub(crate) fn replace_captured_civilian(
     game: &mut Game,
     victim: UnitId,
     recipient: PlayerId,
-) -> UnitId {
+) -> (UnitId, bool) {
     let previous = game
         .units
         .get(victim)
         .expect("validated capture target")
         .clone();
-    crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, victim);
+    let defeated = crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, victim);
     let id = spawn_unit_with_origin(
         rules,
         game,
@@ -1855,7 +1860,7 @@ pub(crate) fn replace_captured_civilian(
         .tactics
         .civilian_origins
         .insert(id, previous.owner);
-    id
+    (id, defeated)
 }
 
 pub(super) fn spawn_unit(

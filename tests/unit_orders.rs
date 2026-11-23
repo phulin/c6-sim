@@ -491,29 +491,34 @@ fn skip_turn_releases_at_round_close_even_before_the_owner_activates() {
 }
 
 #[test]
-fn stock_nonmajor_hold_persists_with_accrued_fortification() {
-    let mut sim = fixture();
-    let owner = sim.game.players.insert(Player {
-        kind: PlayerKind::Barbarian,
-        alive: true,
-        ..Default::default()
-    });
-    let home = center(&sim);
-    let plots = sim.game.board.neighbors(home);
-    let fortified = add(&mut sim, owner, "warrior", plots[0]);
-    let unfortified = add(&mut sim, owner, "warrior", plots[1]);
-    sim.game.active_player = owner;
-    let state = sim.game.units.get_mut(fortified).unwrap();
-    state.fortified = true;
-    state.fortified_turns = 1;
-    for unit in [fortified, unfortified] {
-        sim.execute(owner, Command::SkipUnit { unit }).unwrap();
-    }
+fn stock_round_close_preserves_barbarian_hold_and_fortified_city_state_hold() {
+    for (kind, unfortified_order) in [
+        (PlayerKind::Barbarian, StandingOrder::Hold),
+        (PlayerKind::CityState, StandingOrder::None),
+    ] {
+        let mut sim = fixture();
+        let owner = sim.game.players.insert(Player {
+            kind,
+            alive: true,
+            ..Default::default()
+        });
+        let home = center(&sim);
+        let plots = sim.game.board.neighbors(home);
+        let fortified = add(&mut sim, owner, "warrior", plots[0]);
+        let unfortified = add(&mut sim, owner, "warrior", plots[1]);
+        sim.game.active_player = owner;
+        let state = sim.game.units.get_mut(fortified).unwrap();
+        state.fortified = true;
+        state.fortified_turns = 1;
+        for unit in [fortified, unfortified] {
+            sim.execute(owner, Command::SkipUnit { unit }).unwrap();
+        }
 
-    sim.execute(owner, Command::EndTurn).unwrap();
-    assert_eq!(sim.game.active_player, OWNER);
-    assert_eq!(standing_order(&sim, fortified), StandingOrder::Hold);
-    assert_eq!(standing_order(&sim, unfortified), StandingOrder::None);
+        sim.execute(owner, Command::EndTurn).unwrap();
+        assert_eq!(sim.game.active_player, OWNER);
+        assert_eq!(standing_order(&sim, fortified), StandingOrder::Hold);
+        assert_eq!(standing_order(&sim, unfortified), unfortified_order);
+    }
 }
 
 fn assert_skip_available(sim: &Simulator, unit: UnitId, available: bool) {
@@ -2818,8 +2823,9 @@ fn damaged_loaded_carrier_stays_illegal_and_atomic_with_patrol() {
 }
 
 #[test]
-fn last_loaded_carrier_removes_cargo_before_terminal_elimination() {
+fn disbanding_a_cityless_owners_last_carrier_removes_cargo() {
     let mut sim = fixture();
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Science]);
     let (carrier, cargo) = load_carrier(&mut sim, 2, true);
     let cities = sim.game.players.get(OWNER).unwrap().cities.clone();
     for city in cities {
@@ -2828,11 +2834,11 @@ fn last_loaded_carrier_removes_cargo_before_terminal_elimination() {
     let report = sim
         .execute(OWNER, Command::DisbandUnit { unit: carrier })
         .unwrap();
-    assert!(!sim.game.players.get(OWNER).unwrap().alive);
+    assert!(sim.game.players.get(OWNER).unwrap().alive);
     assert!(sim.game.players.get(OWNER).unwrap().units.is_empty());
     assert!(cargo.iter().all(|id| !sim.game.units.contains(*id)));
-    assert_ne!(sim.game.active_player, OWNER);
-    assert_ne!(report.next_player, Some(OWNER));
+    assert_eq!(sim.game.active_player, OWNER);
+    assert_eq!(report.next_player, Some(OWNER));
     Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }
 

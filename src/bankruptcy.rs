@@ -123,18 +123,12 @@ fn disband_stock_units(
             // Marking a held unit again is a no-op. A new scan would make the same choice.
             break;
         };
-        let lost_settler = game
-            .units
-            .get(id)
-            .is_some_and(|unit| unit.kind == "settler");
         for child in children_by_carrier.remove(&id).into_iter().flatten() {
-            crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, child);
+            crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, child);
         }
-        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+        let defeated = crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);
         events.push(disband_event(actor, id));
-        if lost_settler
-            && crate::engine::defeat::settle_stock_after_settler_destroyed(rules, game, actor)
-        {
+        if defeated {
             events.push(format!("Player {} eliminated after bankruptcy", actor.0));
         }
     }

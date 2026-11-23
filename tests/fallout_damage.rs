@@ -2,7 +2,10 @@ use c6_sim::{
     MovementPoints, Simulator, air,
     engine::Command,
     ids::{PlayerId, PlotId, UnitId},
-    model::{District, Game, Player, PlayerKind, Production, StandingOrder, Terrain, Unit},
+    model::{
+        District, Game, Player, PlayerKind, Production, StandingOrder, Terrain, Unit,
+        VictoryConditions, VictoryKind,
+    },
     query::is_passable_land,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -206,18 +209,17 @@ fn fallout_damages_city_states_and_free_cities_and_spares_barbarians() {
 
 #[test]
 fn either_source_can_outlast_the_other() {
-    let mut sim = fixture(0, false);
-    let guard = unit(&sim.game, FIRST, "warrior");
-    let plot = sim.game.units.get(guard).unwrap().plot;
-    let turn = sim.game.turn;
-    for (weapon, reactor, expected_hp) in [
-        (turn, turn + 1, 50),
-        (turn + 1, turn, 50),
-        (turn, turn, 100),
-    ] {
-        sim.game.units.get_mut(guard).unwrap().hp = 100;
-        sim.game.systems.air.fallout.insert(plot, weapon);
-        reactor_fallout(&mut sim.game, plot, reactor);
+    for (weapon_lifetime, reactor_lifetime, expected_hp) in [(0, 1, 50), (1, 0, 50), (0, 0, 100)] {
+        let mut sim = fixture(0, false);
+        let guard = unit(&sim.game, FIRST, "warrior");
+        let plot = sim.game.units.get(guard).unwrap().plot;
+        let turn = sim.game.turn;
+        sim.game
+            .systems
+            .air
+            .fallout
+            .insert(plot, turn + weapon_lifetime);
+        reactor_fallout(&mut sim.game, plot, turn + reactor_lifetime);
         air::on_player_turn(&sim.rules, &mut sim.game, FIRST);
         assert_eq!(sim.game.units.get(guard).unwrap().hp, expected_hp);
     }
@@ -509,4 +511,60 @@ fn fallout_exposes_a_spy_at_the_mission_district_and_spares_a_traveling_spy() {
         sim.game.systems.espionage.spies[&traveling].status,
         MissionState::Traveling { .. }
     ));
+}
+
+#[test]
+fn fallout_defeats_an_unfounded_owner_only_after_the_last_settler_dies() {
+    let mut sim = fixture(0, false);
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Science]);
+    let settler = unit(&sim.game, SECOND, "settler");
+    let warrior = unit(&sim.game, SECOND, "warrior");
+    let plot = sim.game.units.get(settler).unwrap().plot;
+    let mut nearby_land = sim
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .filter(|&at| is_passable_land(sim.game.board.get(at).unwrap()));
+    let alternate = nearby_land.next().unwrap();
+    let builder_plot = nearby_land.next().unwrap();
+    let backup = add_unit(&mut sim.game, SECOND, "settler", alternate, 50);
+    let builder = add_unit(&mut sim.game, SECOND, "builder", builder_plot, 100);
+    let before = serde_json::to_value(&sim.game.units).unwrap();
+    let slots = before["owner_rosters"]["1"]["slots"].as_array().unwrap();
+    let slot_of = |id| {
+        slots
+            .iter()
+            .position(|value| value == &serde_json::json!(id))
+            .unwrap()
+    };
+    let (warrior_slot, backup_slot, builder_slot) =
+        (slot_of(warrior), slot_of(backup), slot_of(builder));
+    assert!(warrior_slot < backup_slot && backup_slot < builder_slot);
+
+    sim.game.units.get_mut(settler).unwrap().hp = 50;
+    let until = sim.game.turn + 1;
+    reactor_fallout(&mut sim.game, plot, until);
+    close_round(&mut sim);
+    assert!(!sim.game.units.contains(settler));
+    assert!(sim.game.players.get(SECOND).unwrap().alive);
+    assert!(sim.game.units.contains(warrior));
+
+    sim.game.units.get_mut(backup).unwrap().hp = 50;
+    let until = sim.game.turn + 1;
+    reactor_fallout(&mut sim.game, alternate, until);
+    close_round(&mut sim);
+    let defeated = sim.game.players.get(SECOND).unwrap();
+    assert!(!defeated.alive);
+    assert!(defeated.units.is_empty());
+    let after = serde_json::to_value(&sim.game.units).unwrap();
+    let slots = &after["owner_rosters"]["1"]["slots"];
+    assert_eq!(slots[warrior_slot]["id"], serde_json::json!(warrior));
+    assert_eq!(slots[backup_slot]["id"], serde_json::json!(backup));
+    assert!(slots[builder_slot].is_null());
+
+    sim.execute(FIRST, Command::EndTurn).unwrap();
+    let later = serde_json::to_value(&sim.game.units).unwrap();
+    assert_eq!(later["owner_rosters"]["1"], after["owner_rosters"]["1"]);
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }

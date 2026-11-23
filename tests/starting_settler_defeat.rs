@@ -249,31 +249,44 @@ fn coastal_capture_preserves_the_settlers_founding_rights() {
 }
 
 #[test]
-fn another_founder_protects_an_unfounded_rival() {
-    let mut rules = Ruleset::stock();
-    let mut custom = rules.units["settler"].clone();
-    custom.name = "Pioneer".into();
-    rules.units.insert("pioneer".into(), custom);
-    let mut sim = fixture(rules);
-    let target = starting_unit(&sim, RIVAL, "settler");
-    let pioneer = add_settler(&mut sim, RIVAL, PlotId(132), "pioneer");
+fn settling_ability_and_exact_settler_type_trigger_different_defeat_rules() {
+    for (stock, reserve_kind, survived) in [
+        (true, "settler", true),
+        (true, "pioneer", false),
+        (false, "pioneer", true),
+    ] {
+        let mut rules = Ruleset::stock();
+        if !stock {
+            rules.id = "authored-settler-defeat-test".into();
+        }
+        let mut custom = rules.units["settler"].clone();
+        custom.name = "Pioneer".into();
+        rules.units.insert("pioneer".into(), custom);
+        let mut sim = fixture(rules);
+        let target = starting_unit(&sim, RIVAL, "settler");
+        let reserve = add_settler(&mut sim, RIVAL, PlotId(132), reserve_kind);
 
-    capture(&mut sim, target);
-    assert!(sim.game.players.get(RIVAL).unwrap().alive);
-    sim.game.active_player = RIVAL;
-    found(&mut sim, RIVAL, pioneer);
-    let claim = sim
-        .game
-        .players
-        .get(RIVAL)
-        .unwrap()
-        .capital_identity
-        .unwrap();
-    assert_eq!(claim.first_founded_plot, PlotId(132));
+        capture(&mut sim, target);
+        assert_eq!(sim.game.players.get(RIVAL).unwrap().alive, survived);
+        if survived {
+            sim.game.active_player = RIVAL;
+            found(&mut sim, RIVAL, reserve);
+            let claim = sim
+                .game
+                .players
+                .get(RIVAL)
+                .unwrap()
+                .capital_identity
+                .unwrap();
+            assert_eq!(claim.first_founded_plot, PlotId(132));
+        } else {
+            assert!(!sim.game.units.contains(reserve));
+        }
+    }
 }
 
 #[test]
-fn an_owned_city_or_an_established_capital_claim_prevents_starting_settler_defeat() {
+fn an_acquired_city_protects_its_owner_after_settler_capture() {
     for founder in [RIVAL, THIRD] {
         let mut sim = fixture(Ruleset::stock());
         let target = starting_unit(&sim, RIVAL, "settler");
@@ -290,7 +303,7 @@ fn an_owned_city_or_an_established_capital_claim_prevents_starting_settler_defea
         sim.game.active_player = ACTOR;
         refresh_visibility(&sim.rules, &mut sim.game);
         capture(&mut sim, target);
-        assert!(sim.game.players.get(RIVAL).unwrap().alive);
+        assert_eq!(sim.game.players.get(RIVAL).unwrap().alive, founder == THIRD);
         captured_settler(&sim, ACTOR, target);
     }
 }

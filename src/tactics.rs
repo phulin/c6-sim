@@ -737,16 +737,20 @@ fn resolve_hostile_civilian_loss(
 ) {
     let unit = game.units.get(id).unwrap();
     let owner = unit.owner;
-    let founding_unit = unit.hp > 0 && rules.units[unit.kind.as_str()].can_found;
-    if let Some((recipient, captor)) = capture {
-        let replacement = crate::engine::replace_captured_civilian(rules, game, id, recipient);
+    let authored_founding_unit = rules.id != crate::content::STOCK_RULESET_ID
+        && unit.hp > 0
+        && rules.units[unit.kind.as_str()].can_found;
+    let stock_defeat = if let Some((recipient, captor)) = capture {
+        let (replacement, defeated) =
+            crate::engine::replace_captured_civilian(rules, game, id, recipient);
         crate::npc::record_captive(game, captor, replacement);
         events.push("civilian captured".into());
+        defeated
     } else {
-        remove_unit(rules, game, id);
-    }
+        crate::lifecycle::destroy_unit(rules, game, id)
+    };
 
-    if founding_unit
+    let authored_defeat = authored_founding_unit
         && game.players.get(owner).is_some_and(|player| {
             player.alive
                 && player.kind == PlayerKind::Major
@@ -759,9 +763,11 @@ fn resolve_hostile_civilian_loss(
                             && rules.units[unit.kind.as_str()].can_found
                     })
                 })
-        })
-    {
+        });
+    if authored_defeat {
         crate::lifecycle::eliminate_player(rules, game, owner);
+    }
+    if stock_defeat || authored_defeat {
         events.push(format!(
             "Player {} defeated after losing their last Settler",
             owner.0

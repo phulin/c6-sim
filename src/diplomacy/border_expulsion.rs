@@ -253,7 +253,7 @@ pub(crate) fn relocate(
             moved_carrier |= relocate_unit(rules, game, id, plot, embarked);
             events.push(expelled.into());
         } else if matches!(loss, AccessLoss::CityFounding { center: true, .. }) {
-            crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+            crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);
             events.push("A unit was lost during city founding".into());
         } else {
             events.push(blocked.into());

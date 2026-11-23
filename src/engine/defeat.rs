@@ -57,13 +57,12 @@ pub(crate) fn settle_stock_after_settler_destroyed(
     let defeated = if crate::systems::has_ever_owned_city(player) {
         player.cities.is_empty()
     } else {
-        let mut roster = game
-            .units
-            .units_for_owner_in_slot_order_including_held(owner)
-            .peekable();
-        roster.peek().is_some()
-            && !roster
-                .any(|(_, unit, held)| held.is_none() && unit.hp > 0 && unit.kind == "settler")
+        // The destroyed Settler establishes that this player has had a unit.
+        !game.units.ids_for_owner_in_slot_order(owner).any(|id| {
+            game.units
+                .get(id)
+                .is_some_and(|unit| unit.hp > 0 && unit.kind == "settler")
+        })
     };
     if defeated {
         crate::lifecycle::eliminate_player(rules, game, owner);
@@ -122,7 +121,7 @@ pub(crate) fn resolve(
     if let Some(id) = live {
         crate::ordinary_content::award_earlier_era_kill(rules, game, id, victim_id);
     }
-    crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, victim_id);
+    crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, victim_id);
     super::events::dispatch_event(
         rules,
         game,
