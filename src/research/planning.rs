@@ -302,6 +302,22 @@ impl Compiled {
         }
     }
 
+    pub(super) fn direct_candidates(&self, player: &Player, kind: ResearchKind) -> Vec<&str> {
+        let track = kind.track(player);
+        let selected = track.selected.as_deref();
+        let repeatable = (track.additional_completions < u32::MAX).then_some(kind.repeatable_key());
+        match kind {
+            ResearchKind::Technology => {
+                self.technologies
+                    .direct_candidates(&player.technologies, selected, repeatable)
+            }
+            ResearchKind::Civic => {
+                self.civics
+                    .direct_candidates(&player.civics, selected, repeatable)
+            }
+        }
+    }
+
     pub(super) fn reachable_destinations(&self, player: &Player, kind: ResearchKind) -> Vec<&str> {
         match kind {
             ResearchKind::Technology => self
@@ -452,6 +468,31 @@ impl<I: Id> IndexedTrack<I> {
             }
         }
         (remaining == 0).then_some(first)
+    }
+
+    fn direct_candidates(
+        &self,
+        completed: &ResearchMembership<I>,
+        selected: Option<&str>,
+        repeatable: Option<&str>,
+    ) -> Vec<&str> {
+        let selected = selected.and_then(|key| self.domain.id(key));
+        let repeatable = repeatable.and_then(|key| self.domain.id(key));
+        let completed = completed.lookup(&self.domain);
+        let is_completed = |id| completed.contains(id, || self.key(id));
+
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, node)| {
+                let node = node.as_ref()?;
+                let id = I::from_index(index);
+                (Some(id) != selected
+                    && (Some(id) == repeatable || !is_completed(id))
+                    && node.prerequisites.iter().copied().all(is_completed))
+                .then(|| self.key(id))
+            })
+            .collect()
     }
 
     fn reachability(

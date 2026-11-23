@@ -94,15 +94,22 @@ impl<'a> Choices<'a> {
     }
 
     pub(crate) fn direct(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
-        kind.definitions(self.rules)
-            .keys()
-            .filter(move |key| self.can_select_direct(kind, key))
-            .map(move |key| match kind {
-                ResearchKind::Technology => Command::ChooseResearch {
-                    technology: key.clone(),
-                },
-                ResearchKind::Civic => Command::ChooseCivic { civic: key.clone() },
-            })
+        let candidates = match (self.player, self.compiled) {
+            (Some(player), Some(graph)) => graph.direct_candidates(player, kind),
+            (Some(_), None) => kind
+                .definitions(self.rules)
+                .keys()
+                .filter(|key| self.can_select_direct(kind, key))
+                .map(String::as_str)
+                .collect(),
+            (None, _) => Vec::new(),
+        };
+        candidates.into_iter().map(move |key| match kind {
+            ResearchKind::Technology => Command::ChooseResearch {
+                technology: key.into(),
+            },
+            ResearchKind::Civic => Command::ChooseCivic { civic: key.into() },
+        })
     }
 
     fn can_select_direct(&self, kind: ResearchKind, key: &str) -> bool {
@@ -168,6 +175,14 @@ mod tests {
             },
         )
         .unwrap();
+        rules.technologies.insert(
+            "a_custom_external".into(),
+            ResearchDef {
+                cost: 100,
+                prerequisites: vec!["external_prerequisite".into()],
+                ..ResearchDef::default()
+            },
+        );
         game.research_layout
             .technologies
             .get_mut("future_tech")
@@ -211,7 +226,11 @@ mod tests {
         let mut bound = sim.game.clone();
         let compiled = Compiled::new(&sim.rules, &bound);
         compiled.bind_membership(&mut bound);
-        for (game, graph) in [(&sim.game, None), (&bound, Some(&compiled))] {
+        for (game, graph) in [
+            (&sim.game, None),
+            (&sim.game, Some(&compiled)),
+            (&bound, Some(&compiled)),
+        ] {
             let view = PlayerView::new(&sim.rules, game).unwrap();
             let view = if let Some(graph) = graph {
                 view.with_research(graph)
@@ -269,7 +288,11 @@ mod tests {
         };
         let cancel = Command::CancelResearchDestination { kind: Technology };
 
+        let external = Command::ChooseResearch {
+            technology: "a_custom_external".into(),
+        };
         let opening = assert_research_admission(&sim);
+        assert!(!opening.contains(&external));
         assert!(opening.contains(&custom_destination));
         assert!(opening.contains(&custom_direct));
         assert!(!opening.contains(&future_destination));
@@ -294,9 +317,11 @@ mod tests {
 
         let player = sim.game.players.get_mut(actor).unwrap();
         player.technologies.insert("pottery".into());
+        player.technologies.insert("external_prerequisite".into());
         player.technologies.insert("future_tech".into());
         let completed = assert_research_admission(&sim);
         assert!(completed.contains(&repeat));
+        assert!(completed.contains(&external));
         assert!(!completed.contains(&future_destination));
         let player = sim.game.players.get_mut(actor).unwrap();
         player.research.additional_completions = u32::MAX;
