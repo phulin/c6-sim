@@ -2,7 +2,7 @@
 use super::{local_actions::TacticalAvailability, *};
 use crate::{
     action_space::{ActionFamily, Availability, Family},
-    trade::{self, RouteDomain, TradeRoute},
+    trade,
     visibility::{self, intelligence::PlayerEntityKnowledge},
 };
 use std::cell::OnceCell;
@@ -151,7 +151,7 @@ impl<'a> Orders<'a> {
         {
             return true;
         }
-        trade::can_plunder_with(self.rules, self.actor, unit) && self.has_trade_contact(unit.plot)
+        self.plunder_contacts(unit).next().is_some()
     }
 
     pub(crate) fn options(&self, id: UnitId) -> UnitOptions {
@@ -197,18 +197,10 @@ impl<'a> Orders<'a> {
                 .into_iter()
                 .map(|to| Command::Jump { unit: id, to }),
         );
-        if trade::can_plunder_with(self.rules, self.actor, unit)
-            && std::iter::once(unit.plot)
-                .chain(adjacent.iter().copied())
-                .any(|plot| self.has_trade_contact(plot))
-        {
-            options.after_capture.extend(
-                self.game
-                    .trade_routes
-                    .iter()
-                    .filter(|(_, route)| self.plunder_reaches(unit, &adjacent, route))
-                    .map(|(route, _)| Command::PlunderTradeRoute { unit: id, route }),
-            );
+        if let Some(route) = self.plunder_contacts(unit).next() {
+            options
+                .after_capture
+                .push(Command::PlunderTradeRoute { unit: id, route });
         }
         options
     }
@@ -234,19 +226,9 @@ impl<'a> Orders<'a> {
                         .coastal_tile(plot)
                         .is_some_and(|tile| self.coastal_target_allowed(plot, tile, target))
             }),
-            Command::PlunderTradeRoute { unit, route } => self.ready(unit).is_some_and(|state| {
-                trade::can_plunder_with(self.rules, self.actor, state)
-                    && self.game.trade_routes.get(route).is_some_and(|route| {
-                        let adjacent = if crate::civilization::complete::can_coastal_raid(
-                            self.rules, self.game, unit,
-                        ) {
-                            self.game.board.neighbors(state.plot)
-                        } else {
-                            Vec::new()
-                        };
-                        self.plunder_reaches(state, &adjacent, route)
-                    })
-            }),
+            Command::PlunderTradeRoute { unit, route } => self
+                .ready(unit)
+                .is_some_and(|state| self.plunder_contacts(state).any(|id| id == route)),
             Command::UnlinkEscort { unit } => self.owned(unit).is_some_and(|unit_state| {
                 self.rules.units.contains_key(unit_state.kind.as_str())
                     && is_escorted(self.game, unit)
@@ -568,7 +550,6 @@ impl<'a> Orders<'a> {
                     Contact {
                         owner: unit.owner,
                         kind: &unit.kind,
-                        embarked: unit.embarked,
                     },
                 )
             })
@@ -588,7 +569,6 @@ impl<'a> Orders<'a> {
                             Contact {
                                 owner: unit.owner,
                                 kind: &unit.kind,
-                                embarked: unit.embarked,
                             },
                         )
                     }),
@@ -783,67 +763,19 @@ impl<'a> Orders<'a> {
             })
     }
 
-    fn has_trade_contact(&self, plot: PlotId) -> bool {
-        self.visible(plot)
-            && self
-                .contacts(plot)
-                .any(|(_, unit)| trade::is_trader(unit.kind) && self.contact_at_war(unit.owner))
-    }
-
-    fn plunder_reaches(&self, unit: &Unit, adjacent: &[PlotId], route: &TradeRoute) -> bool {
-        let (plot, contact) = if let Some(sightings) = self.sightings {
-            let Some(trader) = sightings.units.current(route.trader) else {
-                return false;
-            };
-            (
-                trader.plot,
-                Contact {
-                    owner: trader.owner,
-                    kind: &trader.kind,
-                    embarked: trader.embarked,
-                },
-            )
-        } else {
-            let Some(trader) = self.game.units.get(route.trader).filter(|trader| {
-                (trader.plot == unit.plot || adjacent.contains(&trader.plot))
-                    && self.visible(trader.plot)
-                    && visibility::unit_visible(self.rules, self.game, self.actor, route.trader)
-            }) else {
-                return false;
-            };
-            (
-                trader.plot,
-                Contact {
-                    owner: trader.owner,
-                    kind: &trader.kind,
-                    embarked: trader.embarked,
-                },
-            )
-        };
-        let coastal = adjacent.contains(&plot);
-        if !self.visible(plot) || unit.plot != plot && !coastal {
-            return false;
-        }
-        if !(if contact.owner == route.owner {
-            self.contact_at_war(route.owner)
-        } else {
-            self.disclosed_war(route.owner)
-        }) {
-            return false;
-        }
-        let deck = crate::bridges::disclosed_deck(
-            self.rules,
-            self.player.known_plots.get(&plot),
-            self.game.world.wonder_sites.get(&plot),
-        );
-        trade::plunder_reaches(
-            self.rules,
-            unit,
-            plot,
-            RouteDomain::from_sea(contact.embarked),
-            deck,
-            coastal,
-        )
+    fn plunder_contacts(&self, unit: &Unit) -> impl Iterator<Item = TradeRouteId> + '_ {
+        (trade::can_plunder_with(self.rules, self.actor, unit) && self.visible(unit.plot))
+            .then(|| self.contacts(unit.plot))
+            .into_iter()
+            .flatten()
+            .filter(|(_, trader)| {
+                trade::plunder_contact(self.game, self.actor, trader.owner, trader.kind)
+            })
+            .filter_map(|(id, trader)| {
+                let route = trade::unit_route(self.game, id)?;
+                let active = self.game.trade_routes.get(route)?;
+                (active.owner == trader.owner).then_some(route)
+            })
     }
 }
 
@@ -851,5 +783,4 @@ impl<'a> Orders<'a> {
 struct Contact<'a> {
     owner: PlayerId,
     kind: &'a str,
-    embarked: bool,
 }

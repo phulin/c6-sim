@@ -697,16 +697,11 @@ pub fn trader_protected(r: &Ruleset, g: &Game, id: UnitId) -> bool {
     if !d.can_trade {
         return false;
     }
-    let water = crate::trade::unit_route(g, id)
-        .and_then(|id| g.trade_routes.get(id))
-        .map_or_else(
-            || g.board.get(u.plot).is_some_and(crate::query::is_water),
-            |route| route.domain_at(g, route.path_index) == crate::trade::RouteDomain::Sea,
-        );
-    trader_protected_on_leg(g, u, water)
+    let water = g.board.get(u.plot).is_some_and(crate::query::is_water);
+    trader_guarded(g, u, water)
 }
 
-pub(crate) fn trader_protected_on_leg(g: &Game, trader: &Unit, water: bool) -> bool {
+pub(crate) fn trader_guarded(g: &Game, trader: &Unit, water: bool) -> bool {
     let guard = if water { "bireme" } else { "mandekalu_cavalry" };
     g.units.iter().any(|(_, v)| {
         v.owner == trader.owner

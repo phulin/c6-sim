@@ -797,11 +797,30 @@ fn friendly_mandekalu_and_bireme_protect_the_trader_within_four_tiles() {
 }
 
 #[test]
-fn land_trader_on_a_golden_gate_deck_uses_land_protection() {
+fn golden_gate_plunder_uses_raw_water_immunity_for_land_and_sea_attackers() {
     let owner = PlayerId(0);
     let actor = PlayerId(1);
     let (rules, mut game, origin, destination, trader) = fixture(7);
     let plot = PlotId(3);
+    let mut board = Board::new(
+        7,
+        2,
+        false,
+        Plot {
+            terrain: Terrain::Mountain,
+            ..Default::default()
+        },
+    );
+    for id in game.board.ids() {
+        *board.get_mut(id).unwrap() = game.board.get(id).unwrap().clone();
+    }
+    let adjacent_water = board
+        .neighbors(plot)
+        .into_iter()
+        .find(|id| id.0 >= 7)
+        .unwrap();
+    board.get_mut(adjacent_water).unwrap().terrain = Terrain::Coast;
+    game.board = board;
     let tile = game.board.get_mut(plot).unwrap();
     tile.terrain = Terrain::Coast;
     tile.wonder = Some("golden_gate_bridge".into());
@@ -823,28 +842,18 @@ fn land_trader_on_a_golden_gate_deck_uses_land_protection() {
     for _ in 0..2 {
         trade::on_player_turn(&rules, &mut game, owner);
     }
-    assert_eq!(game.units.get(trader).unwrap().plot, plot);
+    let unit = game.units.get(trader).unwrap();
+    assert_eq!(unit.plot, plot);
+    assert!(!unit.embarked);
     assert_eq!(
         game.trade_routes.get(route).unwrap().domain_at(&game, 3),
         trade::RouteDomain::Land
     );
-    let raider = add_unit(&mut game, actor, "warrior", plot);
-    let ship = add_unit(&mut game, actor, "privateer", plot);
-    add_unit(&mut game, owner, "bireme", plot);
+    let warrior = add_unit(&mut game, actor, "warrior", plot);
+    let ship = add_unit(&mut game, actor, "viking_longship", plot);
+    add_unit(&mut game, owner, "mandekalu_cavalry", PlotId(1));
     game.diplomacy.relation_mut(owner, actor).at_war = true;
-    assert!(!c6_sim::civilization::complete::trader_protected(
-        &rules, &game, trader
-    ));
-    trade::validate_plunder(&rules, &game, actor, raider, route).unwrap();
-    assert!(trade::validate_plunder(&rules, &game, actor, ship, route).is_err());
-
-    let mut protected = game.clone();
-    add_unit(&mut protected, owner, "mandekalu_cavalry", PlotId(1));
-    assert!(c6_sim::civilization::complete::trader_protected(
-        &rules, &protected, trader
-    ));
-    assert!(trade::validate_plunder(&rules, &protected, actor, raider, route).is_err());
-
+    game.active_player = actor;
     game.systems
         .culture
         .people_effects
@@ -852,21 +861,74 @@ fn land_trader_on_a_golden_gate_deck_uses_land_protection() {
         .entry(actor)
         .or_default()
         .insert(c6_sim::culture::EmpireBonusKind::SeaPlunder, 110);
-    game.active_player = actor;
-    let before = game.players.get(actor).unwrap().gold;
-    let mut sim = Simulator {
-        rules: Arc::new(rules),
-        game,
+    assert!(!c6_sim::civilization::complete::trader_protected(
+        &rules, &game, trader
+    ));
+    let rules = Arc::new(rules);
+    let mut adjacent = Simulator {
+        rules: Arc::clone(&rules),
+        game: game.clone(),
     };
-    sim.execute(actor, plunder_order(raider, route)).unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 10_000);
+    adjacent.game.units.get_mut(ship).unwrap().plot = adjacent_water;
+    adjacent
+        .game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(adjacent_water);
+    let order = plunder_order(ship, route);
+    assert!(!adjacent.player_view().unwrap().allows(&order).unwrap());
+    assert!(adjacent.execute(actor, order).is_err());
+
+    for attacker in [warrior, ship] {
+        let order = plunder_order(attacker, route);
+        let mut protected = Simulator {
+            rules: Arc::clone(&rules),
+            game: game.clone(),
+        };
+        add_unit(&mut protected.game, owner, "bireme", adjacent_water);
+        assert!(c6_sim::civilization::complete::trader_protected(
+            &rules,
+            &protected.game,
+            trader
+        ));
+        let view = protected.player_view().unwrap();
+        assert!(view.allows(&order).unwrap());
+        assert!(view.tactical_options(attacker).iter().any(|family| {
+            family.choices.contains(&order)
+                && matches!(
+                    family.availability,
+                    c6_sim::action_space::Availability::Conditional { .. }
+                )
+        }));
+        assert!(protected.execute(actor, order.clone()).is_err());
+        assert!(protected.game.units.contains(trader));
+
+        let mut sim = Simulator {
+            rules: Arc::clone(&rules),
+            game: game.clone(),
+        };
+        suzerain(&mut sim.game, "mogadishu");
+        assert!(sim.player_view().unwrap().allows(&order).unwrap());
+        assert!(sim.execute(actor, order.clone()).is_err());
+        let mut sim = Simulator {
+            rules: Arc::clone(&rules),
+            game: game.clone(),
+        };
+        let before = sim.game.players.get(actor).unwrap().gold;
+        assert!(sim.player_view().unwrap().allows(&order).unwrap());
+        sim.execute(actor, order).unwrap();
+        assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 10_000);
+        assert!(!sim.game.units.contains(trader));
+    }
 }
 
 #[test]
-fn plunder_offers_require_surface_units_and_reachable_trader_legs() {
+fn ordinary_plunder_requires_the_same_plot_even_for_a_longship() {
     let owner = PlayerId(0);
     let actor = PlayerId(1);
-    let (rules, mut game, _, destination, trader) = fixture(6);
+    let (mut rules, mut game, _, destination, trader) = fixture(6);
     game.players
         .get_mut(owner)
         .unwrap()
@@ -880,36 +942,131 @@ fn plunder_offers_require_surface_units_and_reachable_trader_legs() {
         trade::on_player_turn(&rules, &mut game, owner);
     }
     assert_eq!(game.units.get(trader).unwrap().plot, PlotId(0));
-    let raider = add_unit(&mut game, actor, "privateer", PlotId(1));
+    let longship = add_unit(&mut game, actor, "viking_longship", PlotId(1));
     let aircraft = add_unit(&mut game, actor, "fighter", PlotId(0));
     let embarked = add_unit(&mut game, actor, "warrior", PlotId(1));
     game.units.get_mut(embarked).unwrap().embarked = true;
+    let robot = add_unit(&mut game, actor, "giant_death_robot", PlotId(1));
+    let robot_unit = game.units.get_mut(robot).unwrap();
+    robot_unit.embarked = true;
+    robot_unit.attacks_remaining = 0;
+    let definition = rules.units.get_mut("giant_death_robot").unwrap();
+    definition.melee = 0;
+    assert!(definition.ranged > 0);
     game.diplomacy.relation_mut(owner, actor).at_war = true;
     game.active_player = actor;
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,
     };
-    let shore = sim.player_view().unwrap();
-    assert!(shore.allows(&plunder_order(raider, route)).unwrap());
-    assert!(sim.validate(actor, &plunder_order(raider, route)).is_ok());
-    let order = plunder_order(aircraft, route);
-    assert!(!shore.allows(&order).unwrap());
-    assert!(sim.execute(actor, order).is_err());
-
-    trade::on_player_turn(&sim.rules, &mut sim.game, owner);
-    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
-    sim.game.units.get_mut(raider).unwrap().plot = PlotId(2);
-    for unit in [raider, embarked] {
+    for unit in [longship, aircraft] {
         let order = plunder_order(unit, route);
         assert!(!sim.player_view().unwrap().allows(&order).unwrap());
         assert!(sim.execute(actor, order).is_err());
     }
-    sim.game.units.get_mut(raider).unwrap().plot = PlotId(1);
-    let order = plunder_order(raider, route);
+
+    trade::on_player_turn(&sim.rules, &mut sim.game, owner);
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
+    sim.game.units.get_mut(longship).unwrap().plot = PlotId(2);
+    for unit in [longship, embarked] {
+        let order = plunder_order(unit, route);
+        assert!(!sim.player_view().unwrap().allows(&order).unwrap());
+        assert!(sim.execute(actor, order).is_err());
+    }
+    let order = plunder_order(robot, route);
     assert!(sim.player_view().unwrap().allows(&order).unwrap());
     sim.execute(actor, order).unwrap();
     assert!(!sim.game.units.contains(trader));
+}
+
+#[test]
+fn ordinary_plunder_sweeps_enemy_traders_in_plot_entry_order() {
+    let (rules, mut game, _, destination, first) = fixture(6);
+    let (owner, actor) = (PlayerId(0), PlayerId(1));
+    let plot = PlotId(1);
+    let entry = add_unit(&mut game, owner, "trader", plot);
+    let first_route = start(&rules, &mut game, first, destination);
+    assert_eq!(game.units.get(first).unwrap().plot, plot);
+    let later = add_unit(&mut game, owner, "trader", plot);
+    let mut route = game.trade_routes.get(first_route).unwrap().clone();
+    route.trader = later;
+    let later_route = game.trade_routes.insert(route.clone());
+    let mut entry_itinerary = route.clone();
+    entry_itinerary.trader = entry;
+    entry_itinerary.path_domains[route.path_index] = trade::RouteDomain::Sea;
+    let entry_route = game.trade_routes.insert(entry_itinerary);
+
+    let immune_owner = game.players.insert(Player {
+        kind: PlayerKind::Major,
+        alive: true,
+        ..Default::default()
+    });
+    let protected = add_unit(&mut game, immune_owner, "trader", plot);
+    route.owner = immune_owner;
+    route.trader = protected;
+    let protected_route = game.trade_routes.insert(route);
+    let era = game
+        .systems
+        .environment
+        .eras
+        .entry(immune_owner)
+        .or_default();
+    era.age = c6_sim::environment::Age::Golden;
+    era.dedications
+        .insert(c6_sim::environment::Dedication::ReformTheCoinage);
+
+    let idle = add_unit(&mut game, owner, "trader", plot);
+    let raider = add_unit(&mut game, actor, "warrior", plot);
+    for enemy in [owner, immune_owner] {
+        game.diplomacy.relation_mut(enemy, actor).at_war = true;
+    }
+    game.active_player = actor;
+    game.systems
+        .culture
+        .people_effects
+        .empire
+        .entry(actor)
+        .or_default()
+        .insert(c6_sim::culture::EmpireBonusKind::SeaPlunder, 110);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+
+    let view = sim.player_view().unwrap();
+    let options = view.tactical_options(raider);
+    assert_eq!(
+        [first_route, entry_route, later_route, protected_route]
+            .into_iter()
+            .filter(|&id| options
+                .iter()
+                .any(|family| family.choices.contains(&plunder_order(raider, id))))
+            .count(),
+        1
+    );
+    let order = plunder_order(raider, protected_route);
+    assert!(view.allows(&order).unwrap());
+    // A direct engine order still works with no visible Trader.
+    sim.game.players.get_mut(actor).unwrap().visible.clear();
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
+    let report = sim.execute(actor, order).unwrap();
+    assert!(report.events.starts_with(&[
+        "Trade route plundered for 210 Gold".into(),
+        "Trade route plundered for 100 Gold".into(),
+        "Trade route plundered for 100 Gold".into(),
+    ]));
+    for (trader, route) in [
+        (first, first_route),
+        (entry, entry_route),
+        (later, later_route),
+    ] {
+        assert!(!sim.game.units.contains(trader));
+        assert!(!sim.game.trade_routes.contains(route));
+    }
+    assert!(sim.game.units.contains(protected));
+    assert!(sim.game.units.contains(idle));
+    assert!(sim.game.trade_routes.contains(protected_route));
+    assert!(sim.game.units.get(raider).unwrap().movement.is_empty());
 }
 
 #[test]

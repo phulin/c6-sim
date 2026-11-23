@@ -1926,7 +1926,7 @@ mod tests {
             pillaged: false,
         });
         let raider = add_unit(&mut sim.game, actor, water, "privateer", 100);
-        let trader = add_unit(&mut sim.game, rival, land, "trader", 100);
+        let trader = add_unit(&mut sim.game, rival, water, "trader", 100);
         let civilian = add_unit(&mut sim.game, rival, land, "builder", 100);
         sim.game.systems.npc.villages.insert(land);
         let route = sim.game.trade_routes.insert(TradeRoute {
@@ -1934,8 +1934,8 @@ mod tests {
             trader,
             origin: CityId(0),
             destination: CityId(1),
-            path: vec![land, PlotId(29)],
-            path_domains: vec![RouteDomain::Land; 2],
+            path: vec![water, PlotId(29)],
+            path_domains: vec![RouteDomain::Sea; 2],
             path_index: 0,
             returning: false,
             elapsed_turns: 0,
@@ -1967,12 +1967,9 @@ mod tests {
         assert_eq!(assert_residual_tactics(&sim, raider), expected);
         assert!(sim.validate(actor, &command).is_err());
 
-        sim.game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .visible
-            .remove(&land);
+        let visible = &mut sim.game.players.get_mut(actor).unwrap().visible;
+        visible.remove(&land);
+        visible.remove(&water);
         let view = sim.player_view().unwrap();
         assert!(view.tactical_options(raider).is_empty());
         assert!(!view.allows(&command).unwrap());

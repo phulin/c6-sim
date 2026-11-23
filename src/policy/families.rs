@@ -1447,20 +1447,20 @@ mod tests {
         let rival = crate::ids::PlayerId(1);
         let trader = sim.game.units.insert(Unit {
             owner: rival,
-            plot: village,
+            plot: sea,
             kind: "trader".into(),
             hp: 100,
             ..Default::default()
         });
         sim.game.players.get_mut(rival).unwrap().units.push(trader);
-        // Plunder and the observation use the active Trader's current leg.
+        // Ordinary plunder uses the raider's plot.
         let route = sim.game.trade_routes.insert(crate::trade::TradeRoute {
             owner: rival,
             origin: city,
             destination: city,
             trader,
-            path: vec![village],
-            path_domains: vec![crate::trade::RouteDomain::Land],
+            path: vec![sea],
+            path_domains: vec![crate::trade::RouteDomain::Sea],
             path_index: 0,
             returning: false,
             elapsed_turns: 1,

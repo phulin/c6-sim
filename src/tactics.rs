@@ -59,6 +59,7 @@ pub enum PillageTarget {
 pub enum Command {
     PlunderTradeRoute {
         unit: UnitId,
+        /// Identifies a hostile Trader on this plot. The order plunders all eligible Traders here.
         route: TradeRouteId,
     },
     Jump {
