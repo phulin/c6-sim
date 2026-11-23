@@ -364,6 +364,7 @@ pub enum HistoricMoment {
     NationalPark {
         plot: PlotId,
     },
+    FirstRockBandConcert,
     SeasideResort {
         plot: PlotId,
     },
@@ -615,6 +616,7 @@ impl HistoricMoment {
                 1,
             ),
             NationalPark { plot } => (format!("national-park:{}", plot.0), 3, None, 0),
+            FirstRockBandConcert => (FIRST_ROCK_BAND_CONCERT_KEY.into(), 2, None, 0),
             SeasideResort { .. } => ("first-seaside-resort".into(), 2, None, 0),
             Canal { .. } => ("first-canal".into(), 2, None, 0),
             MountainTunnel { .. } => ("first-mountain-tunnel".into(), 2, None, 0),
@@ -636,9 +638,27 @@ impl HistoricMoment {
 }
 pub(crate) const FIRST_RAILROAD_KEY: &str = "first-railroad";
 pub(crate) const CIRCUMNAVIGATION_KEY: &str = "circumnavigation";
+const FIRST_ROCK_BAND_CONCERT_KEY: &str = "first-rock-band-concert";
 
 pub fn historic_moment(game: &mut Game, actor: PlayerId, moment: HistoricMoment) {
     record_historic_moment(game, actor, moment, true);
+}
+
+pub(crate) fn rock_band_concert_moment(game: &mut Game, actor: PlayerId) {
+    let key = FIRST_ROCK_BAND_CONCERT_KEY;
+    let environment = &mut game.systems.environment;
+    if !environment.world_firsts.contains(key) {
+        // Old saves recorded concerts before this Historic Moment was tracked.
+        for concert in &game.systems.culture.rock_bands.concerts {
+            environment.world_firsts.insert(key.into());
+            environment
+                .historic_moments
+                .entry(concert.owner)
+                .or_default()
+                .insert(key.into());
+        }
+    }
+    historic_moment(game, actor, HistoricMoment::FirstRockBandConcert);
 }
 
 pub(crate) fn city_return_to_original_owner(
@@ -736,7 +756,7 @@ fn record_historic_moment(
         HistoricMoment::FirstNeighborhood { .. } if game.world.start_era.era() <= Era::Modern => {
             Some(3)
         }
-        HistoricMoment::SeasideResort { .. } => Some(3),
+        HistoricMoment::SeasideResort { .. } | HistoricMoment::FirstRockBandConcert => Some(3),
         HistoricMoment::GreenImprovement { .. }
         | HistoricMoment::PowerConnected { .. }
         | HistoricMoment::MountainTunnel { .. }

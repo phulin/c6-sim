@@ -788,7 +788,7 @@ fn statue_of_liberty_locks_current_owners_cities_from_the_completed_plot() {
 }
 
 #[test]
-fn statue_of_liberty_blocks_indie_and_foment_unrest_without_changing_their_outcomes() {
+fn statue_of_liberty_blocks_foment_unrest_but_indie_changes_loyalty_directly() {
     let (rules, mut protected) = fixture();
     let host = city(&mut protected, OWNER, 9, 4);
     let target = city(&mut protected, OWNER, 15, 4);
@@ -900,7 +900,7 @@ fn statue_of_liberty_blocks_indie_and_foment_unrest_without_changing_their_outco
         rock_bands::apply(&rules, &mut protected, RIVAL, concert.clone()),
         rock_bands::apply(&rules, &mut control, RIVAL, concert),
     );
-    assert_eq!(protected.cities.get(target).unwrap().loyalty, 100);
+    assert_eq!(protected.cities.get(target).unwrap().loyalty, 60);
     assert_eq!(control.cities.get(target).unwrap().loyalty, 40);
     assert_eq!(protected.rng, control.rng);
 }

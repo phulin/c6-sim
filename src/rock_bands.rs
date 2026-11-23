@@ -1,5 +1,4 @@
-//! Public-reference Rock Band rules with portable simulator RNG.
-//! Performance probabilities use the rounded public table, not native RNG reconstruction.
+//! Rock Band venue eligibility and concert settlement.
 mod decisions;
 use crate::{culture, ids::*, model::*, rules::*};
 pub use decisions::DecisionScope;
@@ -40,6 +39,8 @@ pub struct State {
     pub purchased: BTreeMap<PlayerId, u32>,
     pub bands: BTreeMap<UnitId, Band>,
     pub concerts: Vec<Concert>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub promotion_selection_counts: BTreeMap<PlayerId, BTreeMap<Promotion, u32>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Band {
@@ -137,7 +138,16 @@ pub fn venue(rules: &Ruleset, game: &Game, unit: UnitId) -> Option<Venue> {
 }
 
 fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let plot = game.board.get(u.plot)?;
+    if stock
+        && (plot.city.is_some()
+            || plot.terrain == Terrain::Mountain
+            || crate::query::is_water(plot) && !crate::query::is_navigable_water(plot)
+            || !crate::geography::passable(game, u.plot))
+    {
+        return None;
+    }
     let target = plot.owner?;
     if target == u.owner
         || !game.players.get(target).is_some_and(|p| {
@@ -148,43 +158,138 @@ fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> 
     {
         return None;
     }
-    let has = |p| b.promotions.contains(&p);
     let city = game
         .cities
         .iter()
         .find(|(_, c)| c.owner == target && c.territory.contains(&u.plot))
         .map(|(id, _)| id)?;
+    let (base_tourism, level_bonus) = if stock {
+        stock_venue_bonuses(game, u.plot, plot, b)?
+    } else {
+        authored_venue_bonuses(game, u.plot, plot, b)?
+    };
+    Some(Venue {
+        city,
+        target,
+        base_tourism,
+        level_bonus,
+    })
+}
+
+fn stock_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> Option<(i32, u8)> {
+    let has = |promotion| band.promotions.contains(&promotion);
+    let is_wonder = plot
+        .wonder
+        .as_ref()
+        .is_some_and(|key| game.world.wonders.contains_key(key));
+    let mut eligible = is_wonder;
+    let mut tourism = if is_wonder { 1000 } else { 0 };
+    let mut level = u8::from(is_wonder && has(Promotion::AlbumCoverArt));
+    if let Some(district) = plot.district.and_then(|id| game.districts.get(id)) {
+        if district.kind == "city_center" {
+            return None;
+        }
+        // Admission checks individual building damage. Installed buildings
+        // contribute their own amount even when another venue admits the concert.
+        for (key, amount) in [
+            ("amphitheater", 250),
+            ("marae", 250),
+            ("arena", 250),
+            ("tlachtli", 250),
+            ("ferris_wheel", 250),
+            ("shipyard", 500),
+            ("university", 500),
+            ("madrasa", 500),
+            ("navigation_school", 500),
+            ("stadium", 750),
+            ("broadcast_center", 750),
+            ("film_studio", 750),
+            ("aquatics_center", 750),
+        ] {
+            if district.buildings.is_installed(key) {
+                tourism += amount;
+                eligible |= district.buildings.is_unpillaged(key);
+            }
+        }
+        let (district_tourism, district_level) = match district.kind.as_str() {
+            "theater_square" | "acropolis" if has(Promotion::GlamRock) => (0, 2),
+            "entertainment_complex" | "street_carnival" | "hippodrome"
+                if has(Promotion::ArenaRock) =>
+            {
+                (0, 2)
+            }
+            "water_park" | "copacabana" if has(Promotion::ReggaeRock) => (0, 2),
+            "campus" | "spaceport" | "seowon" | "observatory" if has(Promotion::SpaceRock) => {
+                (500, 1)
+            }
+            "harbor" | "royal_navy_dockyard" | "cothon" if has(Promotion::SurfBand) => (500, 1),
+            _ => (0, 0),
+        };
+        eligible |= district_tourism > 0 && crate::production::district_operational(district);
+        tourism += district_tourism;
+        level += district_level;
+    }
+    if has(Promotion::MusicFestival) {
+        let park = game
+            .systems
+            .culture
+            .parks
+            .iter()
+            .any(|park| park.plots.contains(&at));
+        let natural_wonder = crate::geography::natural_wonder_at(game, at).is_some();
+        let festival_venues = u8::from(park) + u8::from(natural_wonder);
+        eligible |= festival_venues > 0;
+        tourism += 1000 * i32::from(festival_venues);
+        level += festival_venues;
+    }
+    if has(Promotion::SurfBand)
+        && plot.improvement.as_ref().is_some_and(|improvement| {
+            improvement.kind == "seaside_resort" && !improvement.pillaged
+        })
+    {
+        eligible = true;
+        tourism += 500;
+        level += 1;
+    }
+    eligible.then_some((tourism, level))
+}
+
+fn authored_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> Option<(i32, u8)> {
+    let has = |promotion| band.promotions.contains(&promotion);
     let mut best = None;
-    let mut consider = |base_tourism, level_bonus| {
-        best = best.max(Some((base_tourism, level_bonus)));
+    let mut add = |tourism, levels| {
+        best = best.max(Some((tourism, levels)));
     };
     if plot
         .wonder
         .as_ref()
         .is_some_and(|w| game.world.wonders.contains_key(w))
     {
-        consider(1000, u8::from(has(Promotion::AlbumCoverArt)));
+        add(1000, u8::from(has(Promotion::AlbumCoverArt)));
     }
-    if has(Promotion::MusicFestival)
-        && (game
+    if has(Promotion::MusicFestival) {
+        if game
             .systems
             .culture
             .parks
             .iter()
-            .any(|p| p.plots.contains(&u.plot))
-            || crate::geography::natural_wonder_at(game, u.plot).is_some())
-    {
-        consider(1000, 1);
+            .any(|p| p.plots.contains(&at))
+        {
+            add(1000, 1);
+        }
+        if crate::geography::natural_wonder_at(game, at).is_some() {
+            add(1000, 1);
+        }
     }
     if has(Promotion::SurfBand)
         && plot
             .improvement
             .as_ref()
             .is_some_and(|i| i.kind == "seaside_resort" && !i.pillaged)
-        && !crate::air::fallout_at(game, u.plot)
-        && !crate::environment::flood_at(game, u.plot)
+        && !crate::air::fallout_at(game, at)
+        && !crate::environment::flood_at(game, at)
     {
-        consider(500, 1);
+        add(500, 1);
     }
     if let Some(d) = plot
         .district
@@ -214,7 +319,7 @@ fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> 
             _ => (false, false),
         };
         if low || high {
-            consider(
+            add(
                 if high {
                     750 + if low { 250 } else { 0 }
                 } else {
@@ -226,7 +331,7 @@ fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> 
         if d.kind == "campus" {
             let university = has_building(&["university", "madrasa", "navigation_school"]);
             if university || has(Promotion::SpaceRock) {
-                consider(
+                add(
                     if university && has(Promotion::SpaceRock) {
                         1000
                     } else {
@@ -239,7 +344,7 @@ fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> 
         if d.kind == "harbor" {
             let shipyard = has_building(&["shipyard"]);
             if shipyard || has(Promotion::SurfBand) {
-                consider(
+                add(
                     if shipyard && has(Promotion::SurfBand) {
                         1000
                     } else {
@@ -250,17 +355,12 @@ fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> 
             }
         }
         if d.kind == "spaceport" && has(Promotion::SpaceRock) {
-            consider(500, 1);
+            add(500, 1);
         }
     }
-    let (base_tourism, level_bonus) = best?;
-    Some(Venue {
-        city,
-        target,
-        base_tourism,
-        level_bonus,
-    })
+    best
 }
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -365,22 +465,17 @@ pub(crate) fn prepare(
             let u = game
                 .units
                 .get(*unit)
-                .filter(|u| u.owner == actor && !u.movement.is_empty())
-                .ok_or(unmet)?;
+                .filter(|u| u.owner == actor)
+                .ok_or("owned Rock Band required")?;
             let b = band_state
                 .bands
                 .get(unit)
-                .filter(|b| {
-                    b.owner == actor
-                        && valid_name(&b.name)
-                        && b.offered.is_empty()
-                        && !b.performed.contains(&u.plot)
-                })
-                .ok_or(unmet)?;
+                .ok_or("owned Rock Band required")?;
+            concert_readiness(rules, u, b)?;
             Operation::Concert {
                 unit: *unit,
                 plot: u.plot,
-                venue: venue_for(rules, game, u, b).ok_or(unmet)?,
+                venue: venue_for(rules, game, u, b).ok_or("no eligible foreign concert venue")?,
             }
         }
         _ => return Err(unmet.into()),
@@ -401,38 +496,112 @@ pub(crate) fn promotion_choices<'a>(
     })
 }
 
-fn offer(game: &mut Game, unit: UnitId) {
-    let Some(b) = state(game).bands.get(&unit) else {
-        return;
-    };
-    if b.promotions.len() >= 3 {
-        return;
+fn concert_readiness(rules: &Ruleset, unit: &Unit, band: &Band) -> Result<(), &'static str> {
+    if unit.kind != "rock_band" || band.owner != unit.owner {
+        return Err("owned Rock Band required");
     }
-    let mut available: Vec<_> = PROMOTIONS
-        .into_iter()
-        .filter(|p| !b.promotions.contains(p))
-        .collect();
-    for i in 0..3.min(available.len()) {
-        let j = i + game
-            .rng
-            .gameplay
-            .below((available.len() - i) as u32)
-            .unwrap() as usize;
-        available.swap(i, j);
+    if unit.movement.is_empty() {
+        return Err("Rock Band has no Movement remaining");
     }
-    available.truncate(3);
-    state_mut(game).bands.get_mut(&unit).unwrap().offered = available;
+    if !valid_name(&band.name) {
+        return Err("Rock Band needs a name before performing");
+    }
+    if rules.id != crate::content::STOCK_RULESET_ID && !band.offered.is_empty() {
+        return Err("Rock Band has a pending promotion");
+    }
+    if band.performed.contains(&unit.plot) {
+        return Err("Rock Band has already performed on this tile");
+    }
+    Ok(())
 }
-/// Rounded public probability table in ascending stars, normalized by its row sum.
-const WEIGHTS: [[u32; 6]; 6] = [
-    [184, 265, 265, 184, 82, 20],
-    [121, 223, 262, 223, 121, 49],
-    [76, 170, 245, 245, 170, 94],
-    [42, 116, 214, 251, 214, 163],
-    [19, 74, 167, 241, 241, 259],
-    [5, 42, 116, 213, 250, 375],
+
+fn previous_selections(bands: &State, actor: PlayerId) -> BTreeMap<Promotion, u32> {
+    if let Some(counts) = bands.promotion_selection_counts.get(&actor) {
+        return counts.clone();
+    }
+    // Older saves only retain the selections of Bands still in play.
+    let mut counts = BTreeMap::new();
+    for band in bands.bands.values().filter(|band| band.owner == actor) {
+        for &promotion in &band.promotions {
+            *counts.entry(promotion).or_default() += 1;
+        }
+    }
+    counts
+}
+
+fn offer(rules: &Ruleset, game: &mut Game, actor: PlayerId, unit: UnitId) {
+    let offered = if rules.id != crate::content::STOCK_RULESET_ID {
+        let band = &state(game).bands[&unit];
+        let mut available: Vec<_> = PROMOTIONS
+            .into_iter()
+            .filter(|p| !band.promotions.contains(p))
+            .collect();
+        for i in 0..3.min(available.len()) {
+            let j = i + game
+                .rng
+                .gameplay
+                .below((available.len() - i) as u32)
+                .unwrap() as usize;
+            available.swap(i, j);
+        }
+        available.truncate(3);
+        available
+    } else if crate::ordinary_content::all_rock_band_promotions(rules, game, actor) {
+        PROMOTIONS.to_vec()
+    } else {
+        let counts = previous_selections(state(game), actor);
+        let mut candidates = PROMOTIONS.to_vec();
+        let mut ordered = Vec::with_capacity(candidates.len());
+        while !candidates.is_empty() {
+            let index = game.rng.gameplay.native_below(candidates.len() as u16) as usize;
+            ordered.push(candidates.remove(index));
+        }
+        ordered.sort_by_key(|promotion| counts.get(promotion).copied().unwrap_or_default());
+        ordered.truncate(3);
+        ordered
+    };
+    state_mut(game).bands.get_mut(&unit).unwrap().offered = offered;
+}
+// Three six-sided dice yield these counts for sums 0 to 18.
+const DICE_COUNTS: [u32; 19] = [
+    0, 0, 0, 1, 3, 6, 10, 15, 21, 25, 27, 27, 25, 21, 15, 10, 6, 3, 1,
 ];
+
+fn performance_weights(level: u8) -> [u32; 6] {
+    let mut weights = [0; 6];
+    let mut previous = 19;
+    let level_bonus = i32::from(level) - 1;
+    for (index, threshold) in [17, 15, 13, 11, 9, 7].into_iter().enumerate() {
+        let high = previous - 1;
+        let low = (threshold - level_bonus).clamp(8 - index as i32, high);
+        weights[index] = DICE_COUNTS[low as usize..=high as usize].iter().sum();
+        previous = low;
+    }
+    weights
+}
+
 pub fn performance_stars(rng: &mut crate::rng::Rng, level: u8) -> u8 {
+    let weights = performance_weights(level.max(1));
+    let mut draw = rng.below(weights.iter().sum()).unwrap();
+    for (i, n) in weights.into_iter().enumerate() {
+        if draw < n {
+            return 6 - i as u8;
+        }
+        draw -= n;
+    }
+    unreachable!("concert draw must fall inside a result bucket")
+}
+
+fn authored_performance_stars(rng: &mut crate::rng::Rng, level: u8) -> u8 {
+    // Legacy rounded public table in ascending star order.
+    const WEIGHTS: [[u32; 6]; 6] = [
+        [184, 265, 265, 184, 82, 20],
+        [121, 223, 262, 223, 121, 49],
+        [76, 170, 245, 245, 170, 94],
+        [42, 116, 214, 251, 214, 163],
+        [19, 74, 167, 241, 241, 259],
+        [5, 42, 116, 213, 250, 375],
+    ];
     let weights = WEIGHTS[(level.clamp(1, 6) - 1) as usize];
     let mut draw = rng.below(weights.iter().sum()).unwrap();
     for (i, n) in weights.into_iter().enumerate() {
@@ -441,8 +610,105 @@ pub fn performance_stars(rng: &mut crate::rng::Rng, level: u8) -> u8 {
         }
         draw -= n;
     }
-    6
+    unreachable!("concert draw must fall inside a result bucket")
 }
+
+fn tourism_hundredths(whole: i128) -> i64 {
+    (whole * 100).clamp(0, i128::from(i64::MAX)) as i64
+}
+
+fn nearby_concert_targets(
+    game: &Game,
+    actor: PlayerId,
+    target: PlayerId,
+    plot: PlotId,
+) -> BTreeSet<PlayerId> {
+    game.cities
+        .iter()
+        .filter(|(_, city)| {
+            city.owner != actor
+                && city.owner != target
+                && game
+                    .board
+                    .distance(plot, city.plot)
+                    .is_some_and(|d| d <= 10)
+                && game
+                    .players
+                    .get(city.owner)
+                    .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+        })
+        .map(|(_, city)| city.owner)
+        .collect()
+}
+
+fn settle_tourism(
+    rules: &Ruleset,
+    game: &mut Game,
+    band: &Band,
+    plot: PlotId,
+    venue: Venue,
+    result_percent: i32,
+) -> i64 {
+    let actor = band.owner;
+    let player_sales = crate::congress::rock_album_sales(game, actor);
+    let peace_percent = crate::ordinary_content::tourism_percent(
+        rules,
+        game,
+        actor,
+        venue.city,
+        crate::ordinary_content::TourismSource::ConcertsAtPeace,
+    );
+    let targets = if band.promotions.contains(&Promotion::GoesTo11) {
+        nearby_concert_targets(game, actor, venue.target, plot)
+    } else {
+        BTreeSet::new()
+    };
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        let sales = i128::from(band.album_sales) + i128::from(player_sales);
+        let mut tourism =
+            i128::from(venue.base_tourism) * (100 + i128::from(result_percent) + sales) / 100;
+        let host_at_war = game.players.iter().any(|(id, p)| {
+            id != venue.target
+                && p.alive
+                && p.kind == PlayerKind::Major
+                && crate::systems::is_at_war(game, venue.target, id)
+        });
+        if !host_at_war {
+            tourism = tourism * (100 + i128::from(peace_percent)) / 100;
+        }
+        let venue_tourism = tourism_hundredths(tourism);
+        culture::accrue_tourism(game, actor, venue.target, venue_tourism);
+        let spillover = tourism_hundredths(tourism / 2);
+        for target in targets {
+            culture::accrue_tourism(game, actor, target, spillover);
+        }
+        return venue_tourism;
+    }
+    let sales = band.album_sales.saturating_add(player_sales);
+    let amount =
+        i64::from(venue.base_tourism) * (100 + i64::from(result_percent) + i64::from(sales));
+    let mut pressure = vec![(venue.target, amount)];
+    let mut venue_tourism = amount;
+    let peace_bonus = (i128::from(amount) * i128::from(peace_percent) / 100)
+        .clamp(0, i128::from(i64::MAX)) as i64;
+    if peace_bonus > 0 {
+        for (target, _) in game.players.iter().filter(|(id, p)| {
+            *id != actor
+                && p.alive
+                && p.kind == PlayerKind::Major
+                && !crate::systems::is_at_war(game, actor, *id)
+        }) {
+            pressure.push((target, peace_bonus));
+            if target == venue.target {
+                venue_tourism = venue_tourism.saturating_add(peace_bonus);
+            }
+        }
+    }
+    pressure.extend(targets.into_iter().map(|target| (target, amount / 2)));
+    culture::accrue_tourism_batch(game, actor, pressure);
+    venue_tourism
+}
+
 /// Apply a checked Rock Band command or report its rejection without changing the game.
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     match prepare(rules, game, actor, &cmd) {
@@ -486,11 +752,19 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
                     performed: BTreeSet::new(),
                 },
             );
-            offer(game, unit);
+            offer(rules, game, actor, unit);
             crate::diplomacy::on_unit_acquired(rules, game, actor, "rock_band");
         }
         Operation::Name { unit, name } => state_mut(game).bands.get_mut(&unit).unwrap().name = name,
         Operation::Promote { unit, promotion } => {
+            if rules.id == crate::content::STOCK_RULESET_ID {
+                let mut counts = previous_selections(state(game), actor);
+                let count = counts.entry(promotion).or_default();
+                *count = count.saturating_add(1);
+                state_mut(game)
+                    .promotion_selection_counts
+                    .insert(actor, counts);
+            }
             let b = state_mut(game).bands.get_mut(&unit).unwrap();
             b.promotions.insert(promotion);
             b.offered.clear();
@@ -504,10 +778,13 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
             venue: v,
         } => {
             let b = state(game).bands[&unit].clone();
-            let stars = performance_stars(
-                &mut game.rng.gameplay,
-                b.level.saturating_add(v.level_bonus),
-            );
+            let effective_level = b.level.saturating_add(v.level_bonus);
+            let stock = rules.id == crate::content::STOCK_RULESET_ID;
+            let stars = if stock {
+                performance_stars(&mut game.rng.gameplay, effective_level)
+            } else {
+                authored_performance_stars(&mut game.rng.gameplay, effective_level)
+            };
             let (sales, bomb) = match stars {
                 1 => (0, -25),
                 2 => (0, 100),
@@ -516,73 +793,34 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
                 5 => (150, 0),
                 _ => (200, 200),
             };
-            let album_sales = b
-                .album_sales
-                .saturating_add(crate::congress::rock_album_sales(game, actor));
-            let amount =
-                i64::from(v.base_tourism) * (100 + i64::from(bomb) + i64::from(album_sales));
-            let mut pressure = vec![(v.target, amount)];
-            let peace_percent = crate::ordinary_content::tourism_percent(
-                rules,
-                game,
-                actor,
-                v.city,
-                crate::ordinary_content::TourismSource::ConcertsAtPeace,
-            );
-            let peace_bonus = amount * i64::from(peace_percent) / 100;
-            let mut venue_tourism = amount;
-            if peace_bonus > 0 {
-                let peaceful_civilizations: Vec<_> = game
-                    .players
-                    .iter()
-                    .filter(|(id, p)| {
-                        *id != actor
-                            && p.alive
-                            && p.kind == PlayerKind::Major
-                            && !crate::systems::is_at_war(game, actor, *id)
-                    })
-                    .map(|(id, _)| id)
-                    .collect();
-                for target in peaceful_civilizations {
-                    pressure.push((target, peace_bonus));
-                    if target == v.target {
-                        venue_tourism += peace_bonus;
-                    }
-                }
-            }
-            if b.promotions.contains(&Promotion::GoesTo11) {
-                let targets: Vec<_> = game
-                    .cities
-                    .iter()
-                    .filter(|(_, c)| {
-                        c.owner != actor
-                            && c.owner != v.target
-                            && game.board.distance(plot, c.plot).is_some_and(|d| d <= 10)
-                            && game
-                                .players
-                                .get(c.owner)
-                                .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
-                    })
-                    .map(|(_, c)| c.owner)
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect();
-                for target in targets {
-                    pressure.push((target, amount / 2));
-                }
-            }
-            culture::accrue_tourism_batch(game, actor, pressure);
+            let venue_tourism = settle_tourism(rules, game, &b, plot, v, bomb);
             if b.promotions.contains(&Promotion::PopStar) {
                 let p = game.players.get_mut(actor).unwrap();
-                p.add_generated_gold_saturating((venue_tourism / 4).min(i64::from(i32::MAX)) as i32);
+                if stock {
+                    let gold = ((venue_tourism / 400) * 100).min(i64::from(i32::MAX)) as i32;
+                    p.gold = p.gold.saturating_add(gold);
+                } else {
+                    p.add_generated_gold_saturating(
+                        (venue_tourism / 4).min(i64::from(i32::MAX)) as i32
+                    );
+                }
             }
             if b.promotions.contains(&Promotion::Indie) {
-                crate::diplomacy::change_loyalty(rules, game, v.city, -40);
+                if stock {
+                    crate::diplomacy::change_loyalty_directly(game, v.city, -40);
+                } else {
+                    crate::diplomacy::change_loyalty(rules, game, v.city, -40);
+                }
             }
-            if b.promotions.contains(&Promotion::ReligiousRock)
-                && let Some(religion) = game.players.get(actor).unwrap().religion
-            {
-                crate::religion::force_majority_by(game, actor, v.city, religion);
+            if b.promotions.contains(&Promotion::ReligiousRock) {
+                if stock {
+                    crate::religion::religious_rock_pressure(game, actor, v.city);
+                } else if let Some(religion) = game.players.get(actor).unwrap().religion {
+                    crate::religion::force_majority_by(game, actor, v.city, religion);
+                }
+            }
+            if stock {
+                crate::environment::rock_band_concert_moment(game, actor);
             }
             let retired = stars <= 2;
             let concert = Concert {
@@ -597,6 +835,14 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
             };
             state_mut(game).concerts.push(concert);
             if retired {
+                if stock && !state(game).promotion_selection_counts.contains_key(&actor) {
+                    let counts = previous_selections(state(game), actor);
+                    if !counts.is_empty() {
+                        state_mut(game)
+                            .promotion_selection_counts
+                            .insert(actor, counts);
+                    }
+                }
                 crate::lifecycle::remove_unit(rules, game, unit);
             } else {
                 let b = state_mut(game).bands.get_mut(&unit).unwrap();
@@ -605,11 +851,12 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
                 if stars >= 5 {
                     b.level = b.level.saturating_add(1).min(4);
                 }
-                game.units.get_mut(unit).unwrap().mark_activity();
-                game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
-                if stars >= 5 {
-                    offer(game, unit);
+                if stars >= 5 && b.promotions.len() < 3 && b.offered.is_empty() {
+                    offer(rules, game, actor, unit);
                 }
+                let u = game.units.get_mut(unit).unwrap();
+                u.mark_activity();
+                u.movement = crate::MovementPoints::ZERO;
             }
             return vec![format!(
                 "Rock concert: {stars} stars, {} Tourism{}",

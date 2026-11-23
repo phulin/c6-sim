@@ -487,10 +487,10 @@ fn online_tourist_totals_agree_across_race_dominance_and_victory() {
     g.players.get_mut(c).unwrap().met.extend([a, b]);
     g.systems.environment.speed_percent = c6_sim::setup::GameSpeed::Online.percent();
     let threshold = culture::tourist_threshold(&g);
-    assert_eq!(threshold, 30000);
-    culture::record_culture(&mut g, a, 5000);
-    culture::record_culture(&mut g, b, 25000);
-    culture::record_culture(&mut g, c, 5000);
+    assert_eq!(threshold, 60_000);
+    culture::record_culture(&mut g, a, 10_000);
+    culture::record_culture(&mut g, b, 50_000);
+    culture::record_culture(&mut g, c, 10_000);
     culture::accrue_tourism(&mut g, a, b, 2 * threshold);
     culture::accrue_tourism(&mut g, c, b, threshold);
     culture::accrue_tourism(&mut g, a, c, threshold - 1);
@@ -2104,7 +2104,11 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         .get_mut(actor)
         .unwrap()
         .free_configuration = true;
-    configuration_fixture::select(&mut flower, actor, &["flower_power"]);
+    configuration_fixture::select(
+        &mut flower,
+        actor,
+        &["flower_power", "future_victory_culture"],
+    );
     let warrior = Production::Unit("warrior".into());
     let galley = Production::Unit("galley".into());
     assert_eq!(
@@ -2128,7 +2132,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         rock_bands::purchase_cost(&r, &g, actor)
     );
     let mut wartime = flower.game.clone();
-    wartime.diplomacy.relation_mut(actor, other).at_war = true;
+    wartime.diplomacy.relation_mut(host, other).at_war = true;
     let mut defended = flower.game.clone();
     let host_player = defended.players.get_mut(host).unwrap();
     host_player.civics.insert("exodus_imperative".into());
@@ -2157,11 +2161,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         result.stars,
         rock_bands::performance_stars(&mut expected_rng.gameplay, 3)
     );
-    if result.stars >= 5 {
-        for upper in [11, 10, 9] {
-            expected_rng.gameplay.below(upper).unwrap();
-        }
-    }
+    // Hallyu offers every remaining promotion without sampling the class.
     assert_eq!(engine.game.rng, expected_rng);
     assert_eq!(
         serde_json::to_value(&engine.game.systems.culture.rock_bands).unwrap(),
@@ -2177,11 +2177,11 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         flower.game.systems.culture.tourism_by_target[&actor][&host],
         result.tourism * 2
     );
+    assert!(!flower.game.systems.culture.tourism_by_target[&actor].contains_key(&other));
     assert_eq!(
-        flower.game.systems.culture.tourism_by_target[&actor][&other],
-        result.tourism
+        wartime.systems.culture.tourism_by_target,
+        g.systems.culture.tourism_by_target
     );
-    assert!(!wartime.systems.culture.tourism_by_target[&actor].contains_key(&other));
     assert_eq!(
         defended.systems.culture.tourism_by_target,
         flower.game.systems.culture.tourism_by_target
@@ -2239,6 +2239,40 @@ fn performance_outcomes_cover_disbanding_and_tourism_government_rules() {
     );
 }
 
+#[test]
+fn rock_band_stock_draw_uses_integer_weights_and_checks_high_stars_first() {
+    use c6_sim::rng::Rng;
+
+    // Each seed straddles a boundary in the cumulative weights for effective
+    // level 1 (196 tickets) or 8 (216 tickets). Check that only one draw occurs.
+    for (level, seed, stars, next_state) in [
+        (1, 39, 6, 87_433_940),
+        (1, 292, 5, 103_916_685),
+        (1, 195, 5, 437_120_320),
+        (1, 51, 4, 444_714_992),
+        (1, 5, 4, 1_222_621_274),
+        (1, 114, 3, 1_246_698_691),
+        (1, 115, 3, 2_350_213_936),
+        (1, 80, 2, 2_381_886_025),
+        (1, 81, 2, 3_485_401_270),
+        (1, 46, 1, 3_517_073_359),
+        (8, 18, 6, 2_683_417_571),
+        (8, 271, 5, 2_699_900_316),
+        (8, 229, 5, 3_596_900_282),
+        (8, 85, 4, 3_604_494_954),
+        (8, 101, 4, 4_080_869_690),
+        (8, 66, 3, 4_112_541_779),
+        (8, 105, 3, 4_199_963_374),
+        (8, 70, 2, 4_231_635_463),
+        (8, 35, 2, 4_263_307_552),
+        (8, 144, 1, 4_287_384_969),
+    ] {
+        let mut rng = Rng::stock_gameplay(seed);
+        assert_eq!(rock_bands::performance_stars(&mut rng, level), stars);
+        assert_eq!(rng.state, next_state);
+    }
+}
+
 fn purchase_test_band(rules: &Ruleset, game: &mut Game, city: CityId) -> UnitId {
     let owner = game.cities.get(city).unwrap().owner;
     let player = game.players.get_mut(owner).unwrap();
@@ -2258,6 +2292,348 @@ fn purchase_test_band(rules: &Ruleset, game: &mut Game, city: CityId) -> UnitId 
         .keys()
         .next_back()
         .unwrap()
+}
+
+#[test]
+fn rock_band_can_perform_with_pending_promotions_and_preserves_them() {
+    let (mut rules, mut game, home, foreign) = fixture();
+    let actor = game.cities.get(home).unwrap().owner;
+    configuration_fixture::neutral_government(&mut rules, &mut game, actor, [0, 0, 0, 0]);
+    let band = purchase_test_band(&rules, &mut game, home);
+    let plot = PlotId(111);
+    district(
+        &mut game,
+        foreign,
+        "theater_square",
+        plot,
+        &["amphitheater"],
+    );
+    let unit = game.units.get_mut(band).unwrap();
+    unit.plot = plot;
+    unit.movement = c6_sim::MovementPoints::ONE;
+    game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+
+    let concert = Command::Concert { unit: band };
+    let mut sim = c6_sim::Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let command = c6_sim::Command::System(SystemCommand::RockBand(concert.clone()));
+    let before = &sim.game.systems.culture.rock_bands.bands[&band];
+    let offered = before.offered.clone();
+    let era_score = sim.game.players.get(actor).unwrap().era_score;
+    let view = sim.player_view().unwrap();
+    assert!(
+        view.pending_rock_band_promotion_choices(band)
+            .next()
+            .is_some()
+    );
+    assert!(view.allows(&command).unwrap());
+    sim.execute(actor, command).unwrap();
+
+    let bands = &sim.game.systems.culture.rock_bands;
+    let after = &bands.bands[&band];
+    assert_eq!(bands.concerts[0].stars, 6);
+    assert_eq!(after.offered, offered);
+    assert_eq!(after.level, 2);
+    assert_eq!(after.album_sales, 200);
+    assert!(after.performed.contains(&plot));
+    assert_eq!(sim.game.rng.gameplay.state, 12_345);
+    assert!(sim.game.units.get(band).unwrap().movement.is_empty());
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().era_score,
+        era_score + 3
+    );
+    sim.game.units.get_mut(band).unwrap().movement = c6_sim::MovementPoints::ONE;
+    let snapshot = sim.snapshot_json().unwrap();
+    assert_eq!(
+        rock_bands::validate(&sim.rules, &sim.game, actor, &concert).unwrap_err(),
+        "Rock Band has already performed on this tile"
+    );
+    assert_eq!(snapshot, sim.snapshot_json().unwrap());
+}
+
+#[test]
+fn rock_band_concert_history_awards_each_players_first_even_on_retirement() {
+    let (rules, mut game, home, foreign) = fixture();
+    let host_plots = [PlotId(111), PlotId(101)];
+    for (home, foreign, plot) in [
+        (home, foreign, host_plots[0]),
+        (foreign, home, host_plots[1]),
+    ] {
+        district(
+            &mut game,
+            foreign,
+            "theater_square",
+            plot,
+            &["amphitheater"],
+        );
+        let actor = game.cities.get(home).unwrap().owner;
+        let start_score = game.players.get(actor).unwrap().era_score;
+        let first = if actor == PlayerId(0) { 3 } else { 2 };
+        for expected_points in [first, 0] {
+            let band = purchase_test_band(&rules, &mut game, home);
+            let unit = game.units.get_mut(band).unwrap();
+            unit.plot = plot;
+            unit.movement = c6_sim::MovementPoints::ONE;
+            game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(144);
+            let command = Command::Concert { unit: band };
+            rock_bands::validate(&rules, &game, actor, &command).unwrap();
+            let points_before = game.players.get(actor).unwrap().era_score;
+            rock_bands::apply(&rules, &mut game, actor, command);
+            assert!(!game.units.contains(band));
+            assert_eq!(
+                game.players.get(actor).unwrap().era_score,
+                points_before + expected_points
+            );
+        }
+        assert_eq!(
+            game.players.get(actor).unwrap().era_score,
+            start_score + first
+        );
+    }
+}
+
+#[test]
+fn rock_band_spillover_and_gold_round_separately_before_retirement() {
+    let (rules, mut game, home, foreign) = fixture();
+    let [actor, host, nearby] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    let plot = PlotId(111);
+    district(
+        &mut game,
+        foreign,
+        "theater_square",
+        plot,
+        &["amphitheater"],
+    );
+    for neighbor in game.board.neighbors(plot).into_iter().take(2) {
+        let city = game.cities.insert(City {
+            owner: nearby,
+            founder: nearby,
+            plot: neighbor,
+            ..City::default()
+        });
+        game.players.get_mut(nearby).unwrap().cities.push(city);
+    }
+    let band = purchase_test_band(&rules, &mut game, home);
+    let unit = game.units.get_mut(band).unwrap();
+    unit.plot = plot;
+    unit.movement = c6_sim::MovementPoints::ONE;
+    game.systems
+        .culture
+        .rock_bands
+        .bands
+        .get_mut(&band)
+        .unwrap()
+        .promotions = [Promotion::GoesTo11, Promotion::PopStar].into();
+    game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(144);
+    game.players.get_mut(actor).unwrap().government_phase =
+        c6_sim::government::GovernmentPhase::Anarchy {
+            remaining_owner_settlements: 1,
+        };
+    let gold = game.players.get(actor).unwrap().gold;
+    let command = Command::Concert { unit: band };
+    rock_bands::validate(&rules, &game, actor, &command).unwrap();
+    rock_bands::apply(&rules, &mut game, actor, command);
+
+    let concert = &game.systems.culture.rock_bands.concerts[0];
+    assert!(concert.retired);
+    assert_eq!(concert.stars, 1);
+    assert!(!game.units.contains(band));
+    assert_eq!(concert.tourism, 18_700);
+    let pressure = &game.systems.culture.tourism_by_target[&actor];
+    assert_eq!(pressure[&host], 18_700);
+    assert_eq!(pressure[&nearby], 9_300);
+    assert_eq!(game.players.get(actor).unwrap().gold - gold, 4_600);
+}
+
+#[test]
+fn religious_rock_adds_exact_pressure_only_for_the_performers_founded_religion() {
+    let (rules, mut game, home, foreign) = fixture();
+    let (actor, host) = (PlayerId(0), PlayerId(1));
+    let band = purchase_test_band(&rules, &mut game, home);
+    let faith = game.world.religions.insert(Religion {
+        founder: actor,
+        holy_city: Some(home),
+        ..Default::default()
+    });
+    let rival_faith = game.world.religions.insert(Religion {
+        founder: host,
+        holy_city: Some(foreign),
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().religion = Some(faith);
+    let city = game.cities.get_mut(foreign).unwrap();
+    city.religious_pressure = [(faith, 10), (rival_faith, 300)].into();
+    city.religious_pressure_subunits = [(faith, 2), (rival_faith, 7)].into();
+    city.religion_followers = [(rival_faith, 4)].into();
+    game.systems
+        .culture
+        .rock_bands
+        .bands
+        .get_mut(&band)
+        .unwrap()
+        .promotions
+        .insert(Promotion::ReligiousRock);
+
+    for (plot, district_kind, building) in [
+        (PlotId(111), "theater_square", "amphitheater"),
+        (PlotId(112), "entertainment_complex", "arena"),
+    ] {
+        district(&mut game, foreign, district_kind, plot, &[building]);
+        let unit = game.units.get_mut(band).unwrap();
+        unit.plot = plot;
+        unit.movement = c6_sim::MovementPoints::ONE;
+        game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(2);
+        let concert = Command::Concert { unit: band };
+        rock_bands::validate(&rules, &game, actor, &concert).unwrap();
+        if plot == PlotId(111) {
+            let mut other_religion = game.clone();
+            other_religion.players.get_mut(actor).unwrap().religion = Some(rival_faith);
+            other_religion
+                .cities
+                .get_mut(foreign)
+                .unwrap()
+                .religion_followers
+                .clear();
+            rock_bands::apply(&rules, &mut other_religion, actor, concert.clone());
+            assert_eq!(
+                other_religion
+                    .cities
+                    .get(foreign)
+                    .unwrap()
+                    .religious_pressure[&rival_faith],
+                300
+            );
+        }
+        rock_bands::apply(&rules, &mut game, actor, concert);
+        let city = game.cities.get(foreign).unwrap();
+        assert_eq!(c6_sim::religion::majority(city), Some(faith));
+        assert_eq!(city.religious_pressure[&faith], 672);
+        assert_eq!(city.religious_pressure_subunits[&faith], 11);
+    }
+    let conversions: Vec<_> = game
+        .flow
+        .pending_events
+        .iter()
+        .filter_map(|event| {
+            if let c6_sim::engine::GameEvent::ReligionConverted {
+                actor,
+                city,
+                religion,
+                ..
+            } = event
+            {
+                Some((*actor, *city, *religion))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(conversions, [(None, foreign, faith)]);
+}
+
+#[test]
+fn rock_band_success_samples_all_promotions_and_carries_prior_album_sales() {
+    let (rules, mut game, home, foreign) = fixture();
+    let actor = game.cities.get(home).unwrap().owner;
+    let band = purchase_test_band(&rules, &mut game, home);
+    game.systems
+        .culture
+        .rock_bands
+        .bands
+        .get_mut(&band)
+        .unwrap()
+        .offered = vec![Promotion::Roadies];
+    game.units.get_mut(band).unwrap().movement = c6_sim::MovementPoints::ONE;
+    let promote = Command::Promote {
+        unit: band,
+        promotion: Promotion::Roadies,
+    };
+    rock_bands::validate(&rules, &game, actor, &promote).unwrap();
+    rock_bands::apply(&rules, &mut game, actor, promote);
+
+    let venues = [
+        (PlotId(111), "theater_square", "amphitheater"),
+        (PlotId(112), "entertainment_complex", "arena"),
+    ];
+    for ((plot, kind, building), (seed, stars, tourism, sales)) in venues
+        .into_iter()
+        .zip([(0, 6, 75_000, 200), (2, 3, 68_700, 250)])
+    {
+        district(&mut game, foreign, kind, plot, &[building]);
+        let unit = game.units.get_mut(band).unwrap();
+        unit.plot = plot;
+        unit.movement = c6_sim::MovementPoints::ONE;
+        game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(seed);
+        let concert = Command::Concert { unit: band };
+        rock_bands::validate(&rules, &game, actor, &concert).unwrap();
+        rock_bands::apply(&rules, &mut game, actor, concert);
+        let state = &game.systems.culture.rock_bands;
+        let result = state.concerts.last().unwrap();
+        assert_eq!((result.stars, result.tourism), (stars, tourism));
+        assert_eq!(state.bands[&band].album_sales, sales);
+        assert_eq!(
+            state.bands[&band].offered,
+            [
+                Promotion::ReggaeRock,
+                Promotion::SpaceRock,
+                Promotion::AlbumCoverArt
+            ]
+        );
+        assert_eq!(
+            game.rng.gameplay.state,
+            if stars == 6 {
+                2_518_396_845
+            } else {
+                2_207_042_835
+            }
+        );
+    }
+}
+
+#[test]
+fn rock_band_venue_adds_installed_buildings_but_requires_an_intact_venue_source() {
+    let (rules, mut game, home, foreign) = fixture();
+    let band = purchase_test_band(&rules, &mut game, home);
+    let plot = PlotId(111);
+    district(
+        &mut game,
+        foreign,
+        "acropolis",
+        plot,
+        &["amphitheater", "film_studio"],
+    );
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Grassland;
+    let district = tile.district.unwrap();
+    let unit = game.units.get_mut(band).unwrap();
+    unit.plot = plot;
+    unit.movement = c6_sim::MovementPoints::ONE;
+    game.systems
+        .culture
+        .rock_bands
+        .bands
+        .get_mut(&band)
+        .unwrap()
+        .promotions
+        .insert(Promotion::GlamRock);
+    let venue = |game: &Game| {
+        rock_bands::venue(&rules, game, band).map(|v| (v.base_tourism, v.level_bonus))
+    };
+
+    let buildings = &mut game.districts.get_mut(district).unwrap().buildings;
+    buildings.set_pillaged("film_studio", true);
+    assert_eq!(venue(&game), Some((1000, 2)));
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    assert_eq!(venue(&game), Some((1000, 2)));
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("amphitheater", true);
+    assert_eq!(venue(&game), None);
 }
 
 #[test]
@@ -2317,6 +2693,15 @@ fn music_festival_admits_concerts_on_canonical_natural_wonders() {
     assert_eq!((venue.base_tourism, venue.level_bonus), (1000, 1));
     let concert = Command::Concert { unit: band };
     rock_bands::validate(&rules, &game, owner, &concert).unwrap();
+
+    let adjacent = game.board.neighbors(plot);
+    game.systems.culture.parks.push(culture::Park {
+        city: foreign,
+        plots: [plot, adjacent[0], adjacent[1], adjacent[2]],
+    });
+    let combined = rock_bands::venue(&rules, &game, band).unwrap();
+    assert_eq!((combined.base_tourism, combined.level_bonus), (2000, 2));
+    game.systems.culture.parks.clear();
 
     game.systems.geography.wonders.remove(&wonder);
     game.board.get_mut(plot).unwrap().wonder = Some("fountain_of_youth".into());

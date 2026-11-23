@@ -1097,8 +1097,12 @@ pub fn tourist_threshold(game: &Game) -> i64 {
             .filter(|(_, p)| p.kind == PlayerKind::Major)
             .count() as u32
     });
-    (20000 * i64::from(crate::environment::speed_percent(game)) / 100)
-        .saturating_mul(i64::from(major_count.max(1)))
+    let pressure_per_major = if game.ruleset_id == STOCK_RULESET_ID {
+        20_000
+    } else {
+        20_000 * i64::from(crate::environment::speed_percent(game)) / 100
+    };
+    pressure_per_major.saturating_mul(i64::from(major_count.max(1)))
 }
 pub fn accrue_tourism(game: &mut Game, actor: PlayerId, target: PlayerId, amount: i64) {
     accrue_tourism_batch(game, actor, [(target, amount)]);
@@ -1223,7 +1227,11 @@ pub(super) fn eligible_rival(game: &Game, actor: PlayerId, rival: PlayerId) -> b
 }
 
 fn domestic_threshold(game: &Game) -> i64 {
-    100 * i64::from(crate::environment::speed_percent(game))
+    if game.ruleset_id == STOCK_RULESET_ID {
+        10_000
+    } else {
+        100 * i64::from(crate::environment::speed_percent(game))
+    }
 }
 
 fn whole_visits(pressure: i64, threshold: i64) -> i64 {

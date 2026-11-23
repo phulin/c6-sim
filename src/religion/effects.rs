@@ -32,6 +32,41 @@ fn force_majority_from(
 pub fn force_majority_by(game: &mut Game, actor: PlayerId, city: CityId, religion: ReligionId) {
     force_majority_from(game, city, religion, Some(actor), ConversionSource::Ability);
 }
+
+pub(crate) fn religious_rock_pressure(game: &mut Game, actor: PlayerId, city: CityId) {
+    let Some(religion) = game.players.get(actor).and_then(|player| player.religion) else {
+        return;
+    };
+    let Some(state) = game.cities.get(city) else {
+        return;
+    };
+    if state.population == 0
+        || majority(state) == Some(religion)
+        || !game
+            .world
+            .religions
+            .get(religion)
+            .is_some_and(|faith| faith.founder == actor)
+    {
+        return;
+    }
+    initialize_population(game, city);
+    let state = game.cities.get(city).unwrap();
+    let secular =
+        i128::from(game.systems.religion.secular_pressure[&city]) * i128::from(PRESSURE_SCALE);
+    let total = secular
+        + state
+            .religious_pressure
+            .keys()
+            .map(|&faith| i128::from(pressure_raw(state, faith)))
+            .sum::<i128>();
+    let population = i128::from(state.population);
+    let even_population = (population + 1) & !1;
+    let own = i128::from(pressure_raw(state, religion).max(0));
+    let additional = total * even_population / population + 1 - own;
+    let raw = additional.clamp(0, i128::from(i64::MAX) - own) as i64;
+    settle_stock_passive_pressure(game, city, religion, raw);
+}
 pub fn production_bonus(
     rules: &Ruleset,
     game: &Game,

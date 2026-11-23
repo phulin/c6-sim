@@ -305,7 +305,7 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
     let price = rock_bands::purchase_cost(&s.rules, &s.game, A);
     let deployment = c6_sim::query::deployment_plot(&s.rules, &s.game, city, "rock_band").unwrap();
     let mut expected_rng = s.game.rng.clone();
-    for upper in [12, 11, 10] {
+    for upper in (1..=12).rev() {
         expected_rng.gameplay.below(upper).unwrap();
     }
     for run in [&mut s, &mut r] {

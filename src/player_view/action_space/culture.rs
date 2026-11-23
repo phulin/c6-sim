@@ -169,7 +169,7 @@ mod tests {
                 && matches!(&promote.choices, ActionFamily::RockBand(commands)
                     if *commands == [BandCommand::Promote { unit: promotion, promotion: Promotion::GlamRock }])
                 && matches!(&perform.choices, ActionFamily::RockBand(commands)
-                    if *commands == [BandCommand::Concert { unit: concert }])
+                    if *commands == [BandCommand::Concert { unit: concert }, BandCommand::Concert { unit: promotion }])
                 && perform.availability == rock_bands::concert_availability()
         ));
         for (name, allowed) in [

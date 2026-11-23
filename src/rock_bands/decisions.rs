@@ -102,8 +102,7 @@ impl<'a> Decisions<'a> {
     }
 
     fn known_concert_site(&self, band: &Band, unit: &Unit) -> bool {
-        valid_name(&band.name)
-            && !band.performed.contains(&unit.plot)
+        concert_readiness(self.rules, unit, band).is_ok()
             && self
                 .player
                 .known_plots
@@ -137,12 +136,8 @@ impl<'a> Decisions<'a> {
             }
             Command::Concert { unit } => {
                 let (band, unit) = self.band(*unit)?;
-                (!unit.movement.is_empty()
-                    && self.known_concert_site(band, unit)
-                    && promotion_choices(self.rules, self.game, band)
-                        .next()
-                        .is_none())
-                .then(concert_availability)
+                self.known_concert_site(band, unit)
+                    .then(concert_availability)
             }
         }
     }
@@ -187,7 +182,8 @@ impl<'a> Decisions<'a> {
                 ActionFamily::RockBand(promotions),
                 Availability::Known,
             ));
-        } else if self.known_concert_site(band, unit_state) {
+        }
+        if self.known_concert_site(band, unit_state) {
             choices.push(family(
                 ActionFamily::RockBand(vec![Command::Concert { unit }]),
                 concert_availability(),

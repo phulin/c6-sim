@@ -509,6 +509,10 @@ pub(crate) fn change_loyalty(rules: &Ruleset, game: &mut Game, city: CityId, poi
     add_loyalty_units(game, city, protected, points.saturating_mul(LOYALTY_SCALE));
 }
 
+pub(crate) fn change_loyalty_directly(game: &mut Game, city: CityId, points: i32) {
+    add_loyalty_units(game, city, false, points.saturating_mul(LOYALTY_SCALE));
+}
+
 pub(crate) fn reset_loyalty(rules: &Ruleset, game: &mut Game, city: CityId, points: i32) {
     if loyalty_immune(rules, game, city) {
         fill_loyalty(game, city);

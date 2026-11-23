@@ -121,7 +121,8 @@ fn writing(g: &mut Game, city: CityId) {
             city,
             building: "amphitheater".into(),
             index: 0,
-        }.into(),
+        }
+        .into(),
     });
 }
 fn pressure(r: &Ruleset, g: &Game, target: u32) -> i64 {
@@ -504,8 +505,19 @@ fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
     use c6_sim::rock_bands::{self, Band};
     let (r, mut g, [a, b, _]) = fixture();
     route(&r, &mut g, PlayerId(0), a, b);
-    let venue = g.cities.get(b).unwrap().plot;
-    g.board.get_mut(venue).unwrap().wonder = Some("oracle".into());
+    let venue = g
+        .board
+        .neighbors(g.cities.get(b).unwrap().plot)
+        .into_iter()
+        .find(|&plot| {
+            let tile = g.board.get(plot).unwrap();
+            tile.city.is_none() && tile.district.is_none() && tile.wonder.is_none()
+        })
+        .unwrap();
+    let plot = g.board.get_mut(venue).unwrap();
+    plot.owner = Some(PlayerId(1));
+    plot.wonder = Some("oracle".into());
+    g.cities.get_mut(b).unwrap().territory.insert(venue);
     g.world.wonders.insert("oracle".into(), b);
     let unit = g.units.insert(Unit {
         owner: PlayerId(0),

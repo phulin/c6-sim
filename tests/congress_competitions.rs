@@ -939,7 +939,9 @@ fn literature_prize_changes_concert_tourism_for_an_already_purchased_band() {
     let original = baseline.systems.culture.rock_bands.concerts.last().unwrap();
     assert_eq!(actual.stars, original.stars);
     assert_eq!(actual.retired, original.retired);
-    assert_eq!(actual.tourism - original.tourism, base * 125);
+    let result_percent = [75, 200, 75, 250, 100, 300][usize::from(actual.stars - 1)];
+    assert_eq!(original.tourism, (base * result_percent / 100) * 100);
+    assert_eq!(actual.tourism, (base * (result_percent + 125) / 100) * 100);
     assert_eq!(game.rng, baseline.rng);
 }
 
