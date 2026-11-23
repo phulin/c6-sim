@@ -60,16 +60,7 @@ impl PlayerView<'_> {
     pub fn congress_competitions(
         &self,
     ) -> impl Iterator<Item = congress::ScoredCompetitionProgress<'_>> + '_ {
-        self.game.systems.congress.scored.iter().map(|competition| {
-            congress::ScoredCompetitionProgress {
-                kind: competition.kind,
-                opened: competition.opened,
-                deadline: competition.deadline,
-                members: &competition.members,
-                scores: &competition.scores,
-                resolved: competition.resolved,
-            }
-        })
+        congress::scored_competition_views(self.game)
     }
 
     /// World Congress resolutions currently in force, in enactment order.

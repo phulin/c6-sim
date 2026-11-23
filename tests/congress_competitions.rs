@@ -1289,3 +1289,202 @@ fn prepared_harvest_completes_only_an_active_competition_project() {
         "train_athletes"
     ));
 }
+
+#[test]
+fn stock_competition_enrollment_changes_on_conquest_and_stays_removed_after_liberation() {
+    use c6_sim::{
+        MovementPoints,
+        congress::{CompetitionStanding, EmergencyCommand},
+        engine::{AttackMode, AttackTarget, Command},
+        systems::{CaptureDisposition, SystemCommand},
+    };
+
+    let (rules, mut game) = fixture();
+    let [beneficiary, defeated, remaining, conqueror] =
+        [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)];
+    game.players.get_mut(beneficiary).unwrap().leader = "kristina".into();
+    game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Diplomacy]);
+    start(&rules, &mut game, ScoredKind::WorldGames);
+    game.systems.congress.scored[0].scores.extend([
+        (beneficiary, -1_000),
+        (defeated, 300_000),
+        (remaining, 200_000),
+    ]);
+    c::disaster(&mut game, beneficiary);
+    super::congress_complete::command(
+        &rules,
+        &mut game,
+        beneficiary.0,
+        EmergencyCommand::Propose { opportunity: 0 },
+    );
+    for (actor, join) in [(defeated, true), (remaining, true), (conqueror, false)] {
+        super::congress_complete::command(
+            &rules,
+            &mut game,
+            actor.0,
+            EmergencyCommand::Respond {
+                competition: 0,
+                join,
+            },
+        );
+    }
+    game.systems.congress.competitions[0]
+        .scores
+        .extend([(defeated, 300_000), (remaining, 200_000)]);
+
+    let city = game.players.get(defeated).unwrap().capital.unwrap();
+    let city_plot = game.cities.get(city).unwrap().plot;
+    game.cities.get_mut(city).unwrap().hp = 1;
+    let attack_plot = game
+        .board
+        .neighbors(city_plot)
+        .into_iter()
+        .find(|&plot| {
+            game.board.get(plot).unwrap().owner.is_none()
+                && !game.units.iter().any(|(_, unit)| unit.plot == plot)
+        })
+        .unwrap();
+    let attack_tile = game.board.get_mut(attack_plot).unwrap();
+    attack_tile.terrain = Terrain::Grassland;
+    attack_tile.feature = None;
+    let attacker = game.units.insert(Unit {
+        owner: conqueror,
+        kind: "tank".into(),
+        plot: attack_plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    game.players
+        .get_mut(conqueror)
+        .unwrap()
+        .units
+        .push(attacker);
+    game.diplomacy.relation_mut(conqueror, defeated).at_war = true;
+    game.active_player = conqueror;
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+
+    for completed_turns in [None, Some(1), Some(29), Some(59)] {
+        let mut game = game.clone();
+        if let Some(age) = completed_turns {
+            game.turn = game.systems.congress.competitions[0].deadline;
+            c::on_round(&rules, &mut game);
+            assert!(game.systems.congress.scored[0].resolved);
+            assert!(game.systems.congress.competitions[0].resolved);
+            game.turn += age;
+            c::on_round(&rules, &mut game);
+        }
+        let points_before: BTreeMap<_, _> = game
+            .players
+            .iter()
+            .map(|(id, player)| (id, player.diplomatic_victory_points))
+            .collect();
+        let mut sim = c6_sim::Simulator::new(Arc::new(rules.clone()), game).unwrap();
+        sim.execute(
+            conqueror,
+            Command::Attack {
+                mode: AttackMode::Melee,
+                attacker,
+                target: AttackTarget::City(city),
+            },
+        )
+        .unwrap();
+        assert!(!sim.game.players.get(defeated).unwrap().alive);
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut sim =
+            c6_sim::Simulator::from_snapshot_json(Arc::new(rules.clone()), &snapshot).unwrap();
+        sim.execute(
+            conqueror,
+            Command::System(SystemCommand::ResolveCapturedCity {
+                city,
+                disposition: CaptureDisposition::Liberate,
+            }),
+        )
+        .unwrap();
+        assert!(sim.game.players.get(defeated).unwrap().alive);
+        assert_eq!(
+            sim.game
+                .players
+                .iter()
+                .map(|(id, player)| (id, player.diplomatic_victory_points))
+                .collect::<BTreeMap<_, _>>(),
+            points_before
+        );
+        assert!(sim.game.systems.congress.competitions[0].responses[&defeated]);
+
+        sim.game.active_player = defeated;
+        let view = sim.player_view().unwrap();
+        let scored = view.congress_competitions().next().unwrap();
+        let aid = view.congress_emergencies().next().unwrap();
+        assert_eq!(scored.scores[&defeated], 300_000);
+        assert_eq!(aid.scores[&defeated], 300_000);
+        assert!(!aid.scores.contains_key(&beneficiary));
+        let scored_standings = scored.standings.unwrap();
+        let aid_standings = aid.standings.unwrap();
+        assert_eq!(scored_standings[&beneficiary], CompetitionStanding::NoPrize);
+        if completed_turns == Some(59) {
+            assert_eq!(scored.members, [beneficiary, defeated, remaining]);
+            assert_eq!(scored_standings[&defeated], CompetitionStanding::Gold);
+        } else {
+            assert_eq!(scored.members, [beneficiary, remaining]);
+            assert!(!scored_standings.contains_key(&defeated));
+            assert_eq!(scored_standings[&remaining], CompetitionStanding::Gold);
+        }
+        if completed_turns.is_some_and(|age| age >= 29) {
+            assert_eq!(aid.members, [defeated, remaining]);
+            assert_eq!(aid_standings[&defeated], CompetitionStanding::Gold);
+            assert_eq!(aid_standings[&remaining], CompetitionStanding::Bronze);
+        } else {
+            assert_eq!(aid.members, [remaining]);
+            assert!(!aid_standings.contains_key(&defeated));
+            assert_eq!(aid_standings[&remaining], CompetitionStanding::Gold);
+        }
+
+        if completed_turns.is_none() {
+            for actor in [defeated, remaining] {
+                sim.game.players.get_mut(actor).unwrap().gold = 5_000;
+            }
+            let donate = c::Command::Emergency(EmergencyCommand::SendAid {
+                competition: 0,
+                gold: 1_000,
+            });
+            assert!(c::validate(&rules, &sim.game, remaining, &donate).is_ok());
+            assert!(c::validate(&rules, &sim.game, defeated, &donate).is_err());
+            assert!(!c::send_aid_project_allowed(&sim.game, defeated));
+            assert!(!c::competition_project_allowed(
+                &sim.game,
+                defeated,
+                "train_athletes"
+            ));
+            c::send_aid_project_completed(&mut sim.game, defeated);
+            c::on_competition_project(&mut sim.game, defeated, "train_athletes");
+            assert_eq!(
+                sim.game.systems.congress.competitions[0].scores[&defeated],
+                300_000
+            );
+            assert_eq!(
+                sim.game.systems.congress.scored[0].scores[&defeated],
+                300_000
+            );
+            sim.game.turn = sim.game.systems.congress.competitions[0].deadline;
+            c::on_round(&rules, &mut sim.game);
+            assert_eq!(
+                sim.game
+                    .players
+                    .get(defeated)
+                    .unwrap()
+                    .diplomatic_victory_points,
+                points_before[&defeated]
+            );
+            assert!(
+                sim.game
+                    .players
+                    .get(remaining)
+                    .unwrap()
+                    .diplomatic_victory_points
+                    > points_before[&remaining]
+            );
+        }
+    }
+}

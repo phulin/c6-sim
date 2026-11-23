@@ -2,6 +2,8 @@
 use super::scoring::{PrizeRequirement, StockPrize};
 use super::*;
 
+const SCORED_LOCKOUT_TURNS: u32 = 60;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) enum ScoredDiscussion {
     Pending {
@@ -18,15 +20,23 @@ pub(super) enum ScoredDiscussion {
 }
 
 pub(crate) fn remove_scored_discussion_member(game: &mut Game, actor: PlayerId) {
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     let state = &mut game.systems.congress;
     for discussion in state.scored_discussions.values_mut() {
         match discussion {
             ScoredDiscussion::Pending { members, .. } => members.retain(|&member| member != actor),
             ScoredDiscussion::Started { index } => {
                 let competition = &mut state.scored[*index];
-                if !competition.resolved {
+                if !competition.resolved
+                    || stock
+                        && game.turn.saturating_sub(competition.deadline) < SCORED_LOCKOUT_TURNS
+                {
                     competition.members.retain(|&member| member != actor);
-                    competition.scores.remove(&actor);
+                    if stock {
+                        state.stock_scored.insert(*index);
+                    } else {
+                        competition.scores.remove(&actor);
+                    }
                 }
             }
             ScoredDiscussion::Rejected { .. } => {}
@@ -126,6 +136,9 @@ pub(super) fn resolve_scored_discussion(
         let index = state.scored.len();
         let deadline = game.turn.saturating_add(scaled_thirty_turn_duration(game));
         start_scored(game, kind, deadline, enrolled);
+        if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+            game.systems.congress.stock_scored.insert(index);
+        }
         (ScoredDiscussion::Started { index }, deadline)
     } else {
         (ScoredDiscussion::Rejected { end: created }, created)
@@ -150,22 +163,58 @@ pub struct ScoredCompetition {
     /// Scheduled completion round, replaced with the last scoring round on stock completion.
     pub deadline: u32,
     pub members: Vec<PlayerId>,
-    /// Thousandths of a competition point, preserving fractional fixed-point awards.
+    /// Raw signed thousandths of a competition point, retained for former stock members.
     pub scores: BTreeMap<PlayerId, i64>,
     pub last_scored_turn: u32,
     pub resolved: bool,
 }
 /// Published leaderboard and clock for a scored competition.
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ScoredCompetitionProgress<'a> {
     pub kind: ScoredKind,
     pub opened: u32,
     /// Scheduled completion round, or the last scoring round after stock completion.
     pub deadline: u32,
     pub members: &'a [PlayerId],
-    /// Thousandths of a competition point.
+    /// Raw scores in thousandths of a competition point.
     pub scores: &'a BTreeMap<PlayerId, i64>,
+    /// Current standings of enrolled members under the stock competition rules.
+    /// Players outside this map are unranked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standings: Option<BTreeMap<PlayerId, CompetitionStanding>>,
     pub resolved: bool,
+}
+
+impl State {
+    fn is_scored_discussion(&self, index: usize, kind: ScoredKind) -> bool {
+        matches!(
+            self.scored_discussions.get(&kind),
+            Some(ScoredDiscussion::Started { index: started }) if *started == index
+        )
+    }
+
+    fn is_stock_scored(&self, index: usize, kind: ScoredKind) -> bool {
+        self.stock_scored.contains(&index) || self.is_scored_discussion(index, kind)
+    }
+}
+
+pub(crate) fn scored_competition_views(
+    game: &Game,
+) -> impl Iterator<Item = ScoredCompetitionProgress<'_>> + '_ {
+    let state = &game.systems.congress;
+    state.scored.iter().enumerate().map(move |(index, c)| {
+        let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID
+            && state.is_stock_scored(index, c.kind);
+        ScoredCompetitionProgress {
+            kind: c.kind,
+            opened: c.opened,
+            deadline: c.deadline,
+            members: &c.members,
+            scores: &c.scores,
+            standings: stock.then(|| scoring::stock_standings(&c.members, &c.scores)),
+            resolved: c.resolved,
+        }
+    })
 }
 
 pub(super) fn start_scored(
@@ -331,10 +380,7 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         if c.resolved {
             continue;
         }
-        let stock = matches!(
-            state.scored_discussions.get(&c.kind),
-            Some(ScoredDiscussion::Started { index }) if *index == i
-        );
+        let stock = state.is_scored_discussion(i, c.kind);
         let stock_prizes = stock && game.ruleset_id == crate::content::STOCK_RULESET_ID;
         let empty = stock_prizes
             && game.turn > c.opened
@@ -461,11 +507,17 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 if !competition.resolved {
                     return true;
                 }
+                // A legacy snapshot may still rely on this discussion to identify the instance.
+                if game.turn.saturating_sub(competition.deadline) >= SCORED_LOCKOUT_TURNS
+                    && game.ruleset_id == crate::content::STOCK_RULESET_ID
+                {
+                    state.stock_scored.insert(*index);
+                }
                 competition.deadline
             }
             ScoredDiscussion::Rejected { end } => *end,
         };
-        game.turn.saturating_sub(end) < 60
+        game.turn.saturating_sub(end) < SCORED_LOCKOUT_TURNS
     });
     events
 }
@@ -833,19 +885,30 @@ pub(super) fn validate_competition_state(game: &Game) -> Result<(), String> {
     }) {
         return Err("invalid persisted Diplomatic Favor round state".into());
     }
+    let stock_rules = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+    if !state.stock_scored.is_empty()
+        && (!stock_rules
+            || state
+                .stock_scored
+                .iter()
+                .any(|&index| index >= state.scored.len()))
+    {
+        return Err("invalid persisted stock scored competition index".into());
+    }
     for (index, competition) in state.scored.iter().enumerate() {
-        let stock = matches!(
-            state.scored_discussions.get(&competition.kind),
-            Some(ScoredDiscussion::Started { index: started }) if *started == index
-        );
+        let discussion = state.is_scored_discussion(index, competition.kind);
+        let stock = stock_rules && (discussion || state.stock_scored.contains(&index));
         if competition.opened > game.turn
             || competition.deadline < competition.opened
             || (competition.deadline == competition.opened && !competition.resolved)
             || competition.last_scored_turn < competition.opened
             || competition.last_scored_turn > game.turn
-            || (competition.members.is_empty() && !competition.resolved && !stock)
-            || competition.scores.len() != competition.members.len()
-            || competition.members.iter().any(|id| {
+            || (!competition.resolved && !discussion && (stock || competition.members.is_empty()))
+            || competition
+                .members
+                .iter()
+                .any(|id| !competition.scores.contains_key(id))
+            || competition.scores.keys().any(|id| {
                 game.players
                     .get(*id)
                     .is_none_or(|p| p.kind != PlayerKind::Major)
@@ -856,10 +919,9 @@ pub(super) fn validate_competition_state(game: &Game) -> Result<(), String> {
                 .collect::<std::collections::BTreeSet<_>>()
                 .len()
                 != competition.members.len()
-            || competition
-                .scores
-                .iter()
-                .any(|(id, score)| !competition.members.contains(id) || *score < 0)
+            || (!stock
+                && (competition.scores.len() != competition.members.len()
+                    || competition.scores.values().any(|&score| score < 0)))
         {
             return Err("invalid persisted scored competition".into());
         }

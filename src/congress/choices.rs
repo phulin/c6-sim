@@ -70,11 +70,13 @@ fn aid_option(game: &Game, actor: PlayerId, competition: usize) -> Option<AidOpt
     let max_gold = game.players.get(actor)?.gold;
     let contest = game.systems.congress.competitions.get(competition)?;
     // Recipient treasury capacity is private and is rechecked on execution.
-    (max_gold > 0 && contest.aid_contribution_open(game, actor)).then_some(AidOptions {
-        competition,
-        min_gold: 1,
-        max_gold,
-    })
+    (max_gold > 0 && contest.aid_contribution_open(game, competition, actor)).then_some(
+        AidOptions {
+            competition,
+            min_gold: 1,
+            max_gold,
+        },
+    )
 }
 
 fn aid_options(game: &Game, actor: PlayerId) -> impl Iterator<Item = AidOptions> {

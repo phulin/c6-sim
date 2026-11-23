@@ -184,21 +184,29 @@ pub fn emergency_peace_locked(game: &Game, a: PlayerId, b: PlayerId) -> bool {
 pub struct EmergencyView {
     pub kind: EmergencyKind,
     pub members: Vec<PlayerId>,
+    /// Raw scores in thousandths of a point.
     pub scores: BTreeMap<PlayerId, i64>,
+    /// Current standings of enrolled stock Aid Request contributors.
+    /// Players outside this map are unranked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standings: Option<BTreeMap<PlayerId, CompetitionStanding>>,
     pub opens: u32,
     pub deadline: u32,
     pub started: bool,
     pub resolved: bool,
 }
 pub(crate) fn emergency_views(game: &Game) -> impl Iterator<Item = EmergencyView> + '_ {
-    game.systems
-        .congress
+    let state = &game.systems.congress;
+    state
         .competitions
         .iter()
-        .filter(|c| c.announced)
-        .map(move |c| EmergencyView {
-            kind: c.kind.clone(),
-            members: if c.started {
+        .enumerate()
+        .filter(|(_, c)| c.announced)
+        .map(move |(index, c)| {
+            let stock_aid = c.started && c.stock_aid(game);
+            let members = if stock_aid {
+                c.stock_aid_members(state, index).into_owned()
+            } else if c.started {
                 c.responses
                     .iter()
                     .filter(|(id, join)| **join && game.players.get(**id).is_some_and(|p| p.alive))
@@ -206,16 +214,21 @@ pub(crate) fn emergency_views(game: &Game) -> impl Iterator<Item = EmergencyView
                     .collect()
             } else {
                 vec![]
-            },
-            scores: if c.started {
-                c.scores.clone()
-            } else {
-                BTreeMap::new()
-            },
-            opens: c.opens,
-            deadline: c.deadline,
-            started: c.started,
-            resolved: c.resolved,
+            };
+            EmergencyView {
+                kind: c.kind.clone(),
+                standings: stock_aid.then(|| scoring::stock_standings(&members, &c.scores)),
+                members,
+                scores: if c.started {
+                    c.scores.clone()
+                } else {
+                    BTreeMap::new()
+                },
+                opens: c.opens,
+                deadline: c.deadline,
+                started: c.started,
+                resolved: c.resolved,
+            }
         })
 }
 /// Contributions use semantic deaths, including retaliation and city/air attacks.

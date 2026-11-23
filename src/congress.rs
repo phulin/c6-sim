@@ -6,7 +6,7 @@ use std::{borrow::Cow, collections::BTreeMap};
 mod catalog;
 pub use catalog::*;
 mod scoring;
-pub use scoring::{CompetitionBonuses, PrizeCredits, Prizes, ScoreEvent};
+pub use scoring::{CompetitionBonuses, CompetitionStanding, PrizeCredits, Prizes, ScoreEvent};
 mod competitions;
 pub use competitions::*;
 mod emergency_profile;
@@ -136,6 +136,12 @@ pub struct State {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     scored_discussions: BTreeMap<ScoredKind, ScoredDiscussion>,
     pub scored: Vec<ScoredCompetition>,
+    /// Indices of competitions started under the stock discussion lifecycle.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    stock_scored: std::collections::BTreeSet<usize>,
+    /// Live enrollment for stock Aid Requests, keyed by their append-only index.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    stock_aid_members: BTreeMap<usize, Vec<PlayerId>>,
     pub(crate) last_favor_round: Option<u32>,
     pub(crate) favor_snapshots: BTreeMap<PlayerId, FavorSnapshot>,
     pub bonuses: BTreeMap<PlayerId, CompetitionBonuses>,

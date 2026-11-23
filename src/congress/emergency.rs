@@ -201,6 +201,7 @@ pub struct Competition {
     pub prepared_electorate: bool,
     /// Invitees' responses. The designated target can vote independently in `ballots`.
     pub responses: BTreeMap<PlayerId, bool>,
+    /// Stock Aid retains raw signed scores for former members.
     pub scores: BTreeMap<PlayerId, i64>,
     pub deadline: u32,
     pub started: bool,
@@ -266,19 +267,51 @@ impl Competition {
         self.kind.aid() && self.started && !self.resolved && turn < self.deadline
     }
 
-    pub(super) fn aid_contribution_open(&self, game: &Game, actor: PlayerId) -> bool {
+    pub(super) fn aid_contribution_open(&self, game: &Game, index: usize, actor: PlayerId) -> bool {
         self.aid_open(game.turn)
-            && self.aid_member(actor)
+            && self.aid_member(
+                game.systems
+                    .congress
+                    .stock_aid_members
+                    .get(&index)
+                    .map(Vec::as_slice),
+                actor,
+            )
             && game.players.get(actor).is_some_and(is_living_major)
     }
 
-    fn aid_member(&self, actor: PlayerId) -> bool {
-        actor != self.kind.victim()
-            && self.responses.get(&actor) == Some(&true)
+    fn aid_member(&self, enrollment: Option<&[PlayerId]>, actor: PlayerId) -> bool {
+        if let Some(members) = enrollment {
+            return members.contains(&actor);
+        }
+        self.aid_invitee_approved(actor)
             && (!self.started || !self.prepared_electorate || self.scores.contains_key(&actor))
     }
 
-    fn stock_aid(&self, game: &Game) -> bool {
+    fn aid_invitee_approved(&self, actor: PlayerId) -> bool {
+        actor != self.kind.victim() && self.responses.get(&actor) == Some(&true)
+    }
+
+    fn legacy_aid_members(&self) -> Vec<PlayerId> {
+        self.invited
+            .iter()
+            .copied()
+            .filter(|&actor| self.aid_invitee_approved(actor) && self.scores.contains_key(&actor))
+            .collect()
+    }
+
+    pub(super) fn stock_aid_members<'a>(
+        &self,
+        state: &'a State,
+        index: usize,
+    ) -> Cow<'a, [PlayerId]> {
+        match state.stock_aid_members.get(&index) {
+            Some(members) => Cow::Borrowed(members),
+            None => Cow::Owned(self.legacy_aid_members()),
+        }
+    }
+
+    pub(super) fn stock_aid(&self, game: &Game) -> bool {
         self.kind.aid()
             && self.prepared_electorate
             && game.ruleset_id == crate::content::STOCK_RULESET_ID
@@ -416,14 +449,20 @@ pub(crate) fn remove_emergency_sponsor(game: &mut Game, player: PlayerId) {
         }
     }
     if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        for competition in &mut game.systems.congress.competitions {
-            if competition.started
-                && !competition.resolved
-                && competition.prepared_electorate
-                && competition.kind.aid()
-                && competition.kind.victim() != player
+        let state = &mut game.systems.congress;
+        for (index, c) in state.competitions.iter().enumerate() {
+            let expired = c.resolved && game.turn.saturating_sub(c.deadline) >= AID_LOCKOUT_TURNS;
+            if c.started
+                && c.prepared_electorate
+                && c.kind.aid()
+                && c.kind.victim() != player
+                && !expired
             {
-                competition.scores.remove(&player);
+                state
+                    .stock_aid_members
+                    .entry(index)
+                    .or_insert_with(|| c.legacy_aid_members())
+                    .retain(|&member| member != player);
             }
         }
     }
@@ -1063,7 +1102,7 @@ fn prepare_emergency_action(
                 .ok_or("unknown emergency")?;
             let recipient = c.kind.victim();
             let unavailable = "aid unavailable or unaffordable";
-            if !c.aid_contribution_open(game, actor)
+            if !c.aid_contribution_open(game, competition, actor)
                 || gold <= 0
                 || game.players.get(actor).is_none_or(|p| p.gold < gold)
                 || game
@@ -1203,14 +1242,21 @@ pub fn send_aid_project_allowed(game: &Game, actor: PlayerId) -> bool {
         .congress
         .competitions
         .iter()
-        .any(|c| c.aid_contribution_open(game, actor))
+        .enumerate()
+        .any(|(index, c)| c.aid_contribution_open(game, index, actor))
 }
 pub fn send_aid_project_completed(game: &mut Game, actor: PlayerId) {
     if game.players.get(actor).is_none_or(|p| !is_living_major(p)) {
         return;
     }
-    for c in &mut game.systems.congress.competitions {
-        if c.aid_open(game.turn) && c.aid_member(actor) {
+    let state = &mut game.systems.congress;
+    for (index, c) in state.competitions.iter_mut().enumerate() {
+        if c.aid_open(game.turn)
+            && c.aid_member(
+                state.stock_aid_members.get(&index).map(Vec::as_slice),
+                actor,
+            )
+        {
             let score = c.scores.entry(actor).or_default();
             *score = score.saturating_add(200_000);
             if let Some(p) = game.players.get_mut(c.kind.victim()) {
@@ -1359,12 +1405,14 @@ pub(super) fn resolve_special(game: &mut Game, agenda: Vec<usize>, events: &mut 
 
 fn activate_emergency(game: &mut Game, index: usize, events: &mut Vec<String>) {
     let previous_movement = emergency_movement_grants(game);
-    let c = &mut game.systems.congress.competitions[index];
+    let stock_aid = game.systems.congress.competitions[index].stock_aid(game);
+    let state = &mut game.systems.congress;
+    let c = &mut state.competitions[index];
     c.last_scored_turn = game.turn;
     for (&id, &join) in &c.responses {
         if game.players.get(id).is_some_and(|p| {
             if c.kind.aid() {
-                c.aid_member(id) && is_living_major(p)
+                c.aid_invitee_approved(id) && is_living_major(p)
             } else {
                 join && p.alive
             }
@@ -1373,6 +1421,18 @@ fn activate_emergency(game: &mut Game, index: usize, events: &mut Vec<String>) {
         }
     }
     c.started = true;
+    if stock_aid {
+        let members = c
+            .invited
+            .iter()
+            .copied()
+            .filter(|&actor| {
+                c.aid_invitee_approved(actor)
+                    && game.players.get(actor).is_some_and(is_living_major)
+            })
+            .collect();
+        state.stock_aid_members.insert(index, members);
+    }
     start_emergency_diplomacy(game, index);
     reconcile_emergency_movement_grants(game, previous_movement);
     events.push("Emergency started".into());
@@ -1433,9 +1493,10 @@ pub(super) fn emergency_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             continue;
         }
         if c.stock_aid(game) {
-            let has_members = c.scores.keys().any(|&actor| {
-                c.aid_member(actor) && game.players.get(actor).is_some_and(is_living_major)
-            });
+            let has_members = c
+                .stock_aid_members(&game.systems.congress, i)
+                .iter()
+                .any(|&actor| game.players.get(actor).is_some_and(is_living_major));
             let activation_round = c.deadline.saturating_sub(scaled_thirty_turn_duration(game));
             if game.turn <= activation_round {
                 if game.turn == activation_round && !has_members {
@@ -1569,7 +1630,7 @@ pub(super) fn score_aid_round(game: &mut Game) {
             .responses
             .keys()
             .copied()
-            .filter(|&actor| c.aid_contribution_open(game, actor))
+            .filter(|&actor| c.aid_contribution_open(game, index, actor))
             .map(|actor| {
                 let war_points = if target_alive && crate::systems::is_at_war(game, actor, target) {
                     if military { -200 } else { -30 }
@@ -1662,11 +1723,13 @@ fn finish_emergency(
     let previous_movement = emergency_movement_grants(game);
     complete_stock_emergency(game, index, Some(game.turn.saturating_sub(1)));
     let stock_aid = game.systems.congress.competitions[index].stock_aid(game);
-    let c = &mut game.systems.congress.competitions[index];
+    let state = &mut game.systems.congress;
+    let c = &mut state.competitions[index];
     c.resolved = true;
     if stock_aid {
         c.deadline = game.turn.saturating_sub(1);
     }
+    let c = &state.competitions[index];
     let kind = c.kind.clone();
     let scores = c.scores.clone();
     let members: BTreeSet<_> = c
@@ -1683,12 +1746,10 @@ fn finish_emergency(
     let previous = c.previous_open_borders.clone();
     if stock_aid {
         let enrollment: Vec<_> = c
-            .invited
+            .stock_aid_members(state, index)
             .iter()
             .copied()
-            .filter(|&actor| {
-                c.aid_member(actor) && game.players.get(actor).is_some_and(is_living_major)
-            })
+            .filter(|&actor| game.players.get(actor).is_some_and(is_living_major))
             .map(|actor| (actor, scores.get(&actor).copied().unwrap_or(0)))
             .collect();
         award_stock_prizes(rules, game, &enrollment, scoring::STOCK_AID_PRIZES, events);
@@ -1851,6 +1912,31 @@ pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
         {
             return Err("invalid emergency opportunity".into());
         }
+    }
+    if game
+        .systems
+        .congress
+        .stock_aid_members
+        .iter()
+        .any(|(&index, members)| {
+            let Some(c) = game.systems.congress.competitions.get(index) else {
+                return true;
+            };
+            !c.stock_aid(game)
+                || !c.started
+                || c.scores.contains_key(&c.kind.victim())
+                || members.iter().collect::<BTreeSet<_>>().len() != members.len()
+                || members.iter().copied().ne(c
+                    .invited
+                    .iter()
+                    .copied()
+                    .filter(|id| members.contains(id)))
+                || members
+                    .iter()
+                    .any(|&actor| !c.aid_invitee_approved(actor) || !c.scores.contains_key(&actor))
+        })
+    {
+        return Err("invalid persisted stock Aid enrollment".into());
     }
     for c in &game.systems.congress.competitions {
         if c.awaiting_stock_activation()

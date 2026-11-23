@@ -71,6 +71,40 @@ pub struct Medals {
     pub silver: bool,
     pub bronze: bool,
 }
+/// Display tier for one stock Scored Competition or Aid Request member.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(i8)]
+pub enum CompetitionStanding {
+    #[default]
+    Unranked = -1,
+    NoPrize = 0,
+    Gold = 1,
+    Silver = 2,
+    Bronze = 3,
+}
+
+pub(super) fn stock_standings(
+    members: &[PlayerId],
+    scores: &BTreeMap<PlayerId, i64>,
+) -> BTreeMap<PlayerId, CompetitionStanding> {
+    let enrollment = members
+        .iter()
+        .map(|&actor| (actor, scores.get(&actor).copied().unwrap_or_default()));
+    let medals = stock_medals(enrollment.clone());
+    enrollment
+        .map(|(actor, score)| {
+            let standing = match medals.get(&actor).copied().unwrap_or_default() {
+                Medals { gold: true, .. } => CompetitionStanding::Gold,
+                Medals { silver: true, .. } => CompetitionStanding::Silver,
+                Medals { bronze: true, .. } => CompetitionStanding::Bronze,
+                _ if score == 0 => CompetitionStanding::Unranked,
+                _ => CompetitionStanding::NoPrize,
+            };
+            (actor, standing)
+        })
+        .collect()
+}
+
 /// First place and the two positional brackets are independent requirements.
 /// Equal scores retain enrollment order within the positional brackets.
 pub(super) fn stock_medals(
@@ -524,6 +558,34 @@ mod tests {
             }
         );
         assert!(stock_medals([(PlayerId(0), 0), (PlayerId(1), -1)]).is_empty());
+    }
+
+    #[test]
+    fn stock_standings_distinguish_zero_negative_and_prize_tiers() {
+        use CompetitionStanding::*;
+        let members: Vec<_> = (0..9).map(PlayerId).collect();
+        let scores = BTreeMap::from([
+            (PlayerId(0), 100),
+            (PlayerId(1), 100),
+            (PlayerId(2), 90),
+            (PlayerId(3), 80),
+            (PlayerId(4), 70),
+            (PlayerId(5), 60),
+            (PlayerId(6), 50),
+            (PlayerId(7), -1),
+            (PlayerId(8), 0),
+            (PlayerId(9), 200),
+        ]);
+        let standings = stock_standings(&members, &scores);
+        assert_eq!(
+            standings.values().copied().collect::<Vec<_>>(),
+            [
+                Gold, Gold, Bronze, Bronze, NoPrize, NoPrize, NoPrize, NoPrize, Unranked
+            ]
+        );
+        let silver = stock_standings(&members[1..], &scores);
+        assert_eq!(silver[&PlayerId(2)], Silver);
+        assert!(!standings.contains_key(&PlayerId(9)));
     }
 
     #[test]

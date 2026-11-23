@@ -38,7 +38,12 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (c6_sim::rules::Ruleset, Game) {
     }
     (rules, game)
 }
-fn command(rules: &c6_sim::rules::Ruleset, game: &mut Game, actor: u32, order: EmergencyCommand) {
+pub(super) fn command(
+    rules: &c6_sim::rules::Ruleset,
+    game: &mut Game,
+    actor: u32,
+    order: EmergencyCommand,
+) {
     let proposing = matches!(order, EmergencyCommand::Propose { .. });
     let order = c::Command::Emergency(order);
     c::validate(rules, game, PlayerId(actor), &order).unwrap();
@@ -1561,4 +1566,50 @@ fn holy_city_loss_uses_the_last_majority_after_a_gap_and_the_current_city_owner(
     assert_eq!(restored.systems.congress.opportunities.len(), 1);
     let proposal = c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
     assert!(c::validate(&rules, &restored, third_party, &proposal).is_ok());
+}
+
+#[test]
+fn legacy_stock_aid_enrollment_uses_saved_score_keys() {
+    let (rules, mut game) = fixture();
+    let [recipient, former, enrolled] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    c::disaster(&mut game, recipient);
+    command(
+        &rules,
+        &mut game,
+        recipient.0,
+        EmergencyCommand::Propose { opportunity: 0 },
+    );
+    for actor in [former, enrolled] {
+        command(
+            &rules,
+            &mut game,
+            actor.0,
+            EmergencyCommand::Respond {
+                competition: 0,
+                join: true,
+            },
+        );
+    }
+    let contest = &mut game.systems.congress.competitions[0];
+    contest.scores.remove(&former);
+    assert_eq!(contest.responses.get(&former), Some(&true));
+    let mut save = serde_json::to_value(game).unwrap();
+    save["systems"]["congress"]
+        .as_object_mut()
+        .unwrap()
+        .remove("stock_aid_members")
+        .unwrap();
+    let game: Game = serde_json::from_value(save).unwrap();
+    c::validate_state(&rules, &game).unwrap();
+    assert!(!c::send_aid_project_allowed(&game, former));
+    assert!(c::send_aid_project_allowed(&game, enrolled));
+
+    let sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let view = sim.player_view().unwrap();
+    let aid = view.congress_emergencies().next().unwrap();
+    assert_eq!(aid.members, [enrolled]);
+    assert_eq!(
+        aid.standings.unwrap()[&enrolled],
+        CompetitionStanding::Unranked
+    );
 }
