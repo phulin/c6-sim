@@ -591,10 +591,14 @@ fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
     let owner = PlayerId(1);
     let plot = s.game.cities.get(city).unwrap().plot;
     let guard = unit(&mut s, owner.0, "archer", plot);
-    unit(&mut s, owner.0, "fighter", plot);
-    unit(&mut s, 0, "giant_death_robot", PlotId(0));
+    let fighter = unit(&mut s, owner.0, "fighter", plot);
+    let robot = unit(&mut s, owner.0, "giant_death_robot", PlotId(151));
     s.game.systems.tactics.strongest_melee.remove(&owner);
     s.game.systems.tactics.strongest_ranged.remove(&owner);
+    tactics::on_unit_created(&s.rules, &mut s.game, fighter);
+    tactics::on_unit_created(&s.rules, &mut s.game, robot);
+    assert!(!s.game.systems.tactics.strongest_melee.contains_key(&owner));
+    assert!(!s.game.systems.tactics.strongest_ranged.contains_key(&owner));
     s.game
         .systems
         .tactics
@@ -607,7 +611,7 @@ fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
     let melee = archer.melee + 10;
     let ranged = archer.ranged + 10;
     assert_eq!(city_defense(&s), melee + 4);
-    assert_eq!(city_ranged(&s), ranged);
+    assert_eq!(city_ranged(&s), 3);
     assert_eq!(f::district_defense(&s.rules, &s.game, district), 1);
 
     let galley = unit(&mut s, owner.0, "galley", plot);
@@ -635,6 +639,52 @@ fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
     assert_eq!(city_defense(&s), melee - 10 + 4);
     assert_eq!(city_ranged(&s), ranged);
     assert_eq!(f::district_defense(&s.rules, &s.game, district), melee - 10);
+}
+
+#[test]
+fn construction_records_formation_and_owner_bonuses_in_each_strength_channel() {
+    let (mut sim, _, city, district, _) = fixture();
+    let owner = PlayerId(1);
+    let player = sim.game.players.get_mut(owner).unwrap();
+    player.civilization = "zulu".into();
+    player.leader = "shaka".into();
+    let district_defense = |sim: &Simulator| f::district_defense(&sim.rules, &sim.game, district);
+    let city_ranged = |sim: &Simulator| tactics::city_ranged_strength(&sim.rules, &sim.game, city);
+
+    let warrior = unit(&mut sim, owner.0, "warrior", PlotId(151));
+    tactics::grant_formation(
+        &sim.rules,
+        &mut sim.game,
+        warrior,
+        tactics::Formation::CorpsOrFleet,
+    )
+    .unwrap();
+    assert_eq!(city_ranged(&sim), 3);
+
+    tactics::on_unit_created(&sim.rules, &mut sim.game, warrior);
+    let melee = sim.rules.units["warrior"].melee + 10 + 5;
+    assert_eq!(district_defense(&sim), melee - 10);
+    assert_eq!(city_ranged(&sim), 3);
+
+    let archer = unit(&mut sim, owner.0, "archer", PlotId(152));
+    tactics::grant_formation(
+        &sim.rules,
+        &mut sim.game,
+        archer,
+        tactics::Formation::ArmyOrArmada,
+    )
+    .unwrap();
+    tactics::on_unit_created(&sim.rules, &mut sim.game, archer);
+    let melee = sim.rules.units["archer"].melee + 17 + 5;
+    let ranged = sim.rules.units["archer"].ranged + 17 + 5;
+    assert_eq!(district_defense(&sim), melee - 10);
+    assert_eq!(city_ranged(&sim), ranged);
+
+    let artillery = unit(&mut sim, owner.0, "rocket_artillery", PlotId(153));
+    tactics::on_unit_created(&sim.rules, &mut sim.game, artillery);
+    let melee = sim.rules.units["rocket_artillery"].melee;
+    assert_eq!(district_defense(&sim), melee - 10);
+    assert_eq!(city_ranged(&sim), ranged);
 }
 
 #[test]
@@ -777,6 +827,8 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
     walls(&mut sim.game, city, 1);
     let archer = unit(&mut sim, actor.0, "archer", PlotId(39));
     tactics::on_unit_created(&sim.rules, &mut sim.game, archer);
+    sim.game.board.get_mut(PlotId(151)).unwrap().terrain = Terrain::Coast;
+    unit(&mut sim, actor.0, "missile_cruiser", PlotId(151));
     let target = unit(&mut sim, 0, "warrior", plot);
     activate(&mut sim, actor);
     sim.game.rng.gameplay.state = 0;
