@@ -594,7 +594,7 @@ fn late_start_purchases_are_free_for_the_established_governors_currency() {
                 },
                 currency,
             };
-            assert!(!space.contains(&occupied));
+            assert!(!sim.player_view().unwrap().allows(&occupied).unwrap());
             assert!(sim.execute(actor, occupied).is_err());
             sim.execute(actor, command).unwrap();
             let id = sim.game.board.get(plot).unwrap().district.unwrap();
@@ -946,7 +946,7 @@ fn a_fresh_nonfirst_purchase_receives_discount_and_completion_remains_deferred()
                 Currency::Gold
             },
         };
-        assert!(sim.player_view().unwrap().allows(&cmd)).unwrap();
+        assert!(sim.player_view().unwrap().allows(&cmd).unwrap());
         assert_eq!(
             query::purchase_cost(&sim.rules, &sim.game, actor, cities[1], &target, faith),
             Some(charge)
