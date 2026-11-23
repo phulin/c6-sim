@@ -1506,6 +1506,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
                 requires_resource_free: false,
                 work_target: Default::default(),
                 disallow_adjacent_same_kind: false,
+                one_per_city: false,
                 can_pillage: true,
                 can_remove: true,
                 workable: true,

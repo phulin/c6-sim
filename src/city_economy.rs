@@ -351,8 +351,12 @@ fn local_plots(geometry: crate::hex::HexGeometry, center: PlotId, radius: u32) -
 
 const TILE_SWAP_RADIUS: u32 = 3;
 
-/// Only a single city can give up a tile. Older territory can contain overlaps.
-fn tile_swap_donor(game: &Game, actor: PlayerId, plot: PlotId) -> Option<CityId> {
+fn uses_stock_tile_swaps(rules: &Ruleset) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+}
+
+/// Older territory can contain overlaps without identifying the owning city.
+fn unique_territory_city(game: &Game, actor: PlayerId, plot: PlotId) -> Option<CityId> {
     let mut owners = game
         .players
         .get(actor)?
@@ -369,68 +373,87 @@ fn tile_swap_donor(game: &Game, actor: PlayerId, plot: PlotId) -> Option<CityId>
 }
 
 fn validate_tile_swap(
+    rules: &Ruleset,
     game: &Game,
-    actor: PlayerId,
-    from_city: CityId,
     city: CityId,
+    receiver: &City,
     plot: PlotId,
-) -> Result<(), String> {
-    let donor = owned_city(game, actor, from_city)?;
-    let receiver = owned_city(game, actor, city)?;
-    if from_city == city || !donor.territory.contains(&plot) || receiver.territory.contains(&plot) {
-        return Err("tile must belong to the other city".into());
+    requested_donor: Option<CityId>,
+    observer: Option<&Player>,
+) -> Result<CityId, &'static str> {
+    let stock = uses_stock_tile_swaps(rules);
+    let actor = receiver.owner;
+    if receiver.territory.contains(&plot) {
+        return Err("tile must belong to the other city");
     }
-    if donor.occupied {
-        return Err("cannot swap a tile from an occupied city".into());
+    if game
+        .board
+        .distance(receiver.plot, plot)
+        .is_none_or(|d| d > TILE_SWAP_RADIUS)
+    {
+        return Err("tile must be within three tiles of the receiving City Center");
     }
     let tile = game
         .board
         .get(plot)
         .filter(|tile| tile.owner == Some(actor))
         .ok_or("tile is not owned by actor")?;
-    if game.board.distance(donor.plot, plot).is_none_or(|d| d <= 1) {
-        return Err("cannot swap a City Center or its first-ring tiles".into());
+    let from_city = unique_territory_city(game, actor, plot)
+        .filter(|donor| requested_donor.is_none_or(|id| id == *donor))
+        .ok_or("tile must belong exclusively to the source city")?;
+    let donor = game.cities.get(from_city).unwrap();
+    if stock && game.systems.pending_captures.contains_key(&from_city) {
+        return Err("cannot swap a tile from a city awaiting a capture decision");
     }
-    if game
-        .board
-        .distance(receiver.plot, plot)
-        .is_none_or(|d| d > TILE_SWAP_RADIUS)
-        || !game.board.neighbors(plot).iter().any(|neighbor| {
-            receiver.territory.contains(neighbor)
-                && game
-                    .board
-                    .get(*neighbor)
-                    .is_some_and(|t| t.owner == Some(actor))
-        })
-    {
-        return Err("tile must border the receiving city's territory and be within three tiles of its City Center".into());
+    if donor.occupied {
+        return Err("cannot swap a tile from an occupied city");
     }
-    if crate::lifecycle::plot_anchors_city(game, plot, tile) {
-        return Err("cannot swap a protected tile or construction site".into());
+    if !stock && game.board.distance(donor.plot, plot).is_none_or(|d| d <= 1) {
+        return Err("cannot swap a City Center or its first-ring tiles");
     }
-    Ok(())
-}
-
-fn swap_donor_if_permitted(
-    game: &Game,
-    city: CityId,
-    receiver: &City,
-    plot: PlotId,
-    donor: impl FnOnce() -> Option<CityId>,
-) -> Option<CityId> {
-    let actor = receiver.owner;
-    if receiver.territory.contains(&plot)
-        || game
-            .board
-            .get(plot)
-            .is_none_or(|tile| tile.owner != Some(actor))
-    {
-        return None;
+    let protected = if stock {
+        tile.city.is_some()
+            || tile.district.is_some()
+            || tile.wonder.is_some()
+            || crate::production::wonder_site_reserved(game, plot)
+            || tile.improvement.as_ref().is_some_and(|improvement| {
+                let kind = improvement.kind.as_str();
+                rules
+                    .improvements
+                    .get(kind)
+                    .is_some_and(|def| def.one_per_city)
+                    || (game.systems.culture.corporations.enabled
+                        && matches!(kind, "industry" | "corporation"))
+            })
+    } else {
+        crate::lifecycle::plot_anchors_city(game, plot, tile)
+    };
+    if protected {
+        return Err("cannot swap a protected tile or construction site");
     }
-    let from_city = donor()?;
-    validate_tile_swap(game, actor, from_city, city, plot)
-        .is_ok()
-        .then_some(from_city)
+    let mut neighbors = [PlotId(0); 6];
+    let mut borders_receiver = false;
+    for &neighbor in game.board.neighbors_into(plot, &mut neighbors) {
+        let Some(adjacent) = game.board.get(neighbor) else {
+            continue;
+        };
+        if stock
+            && observer.is_none_or(|player| player.visible.contains(&neighbor))
+            && adjacent.city.is_some_and(|center| center != city)
+        {
+            return Err("tile borders another City Center");
+        }
+        if !borders_receiver
+            && receiver.territory.contains(&neighbor)
+            && adjacent.owner == Some(actor)
+        {
+            borders_receiver = !stock || unique_territory_city(game, actor, neighbor) == Some(city);
+        }
+    }
+    if !borders_receiver {
+        return Err("tile must border the receiving city's territory");
+    }
+    Ok(from_city)
 }
 
 fn is_locked(state: Option<&CityState>, plot: PlotId) -> bool {
@@ -565,10 +588,8 @@ pub(crate) fn prepare(
             city,
             plot,
         } => {
-            if tile_swap_donor(game, actor, plot) != Some(from_city) {
-                return Err("tile must belong exclusively to the source city".into());
-            }
-            validate_tile_swap(game, actor, from_city, city, plot)?;
+            let receiver = owned_city(game, actor, city)?;
+            validate_tile_swap(rules, game, city, receiver, plot, Some(from_city), None)?;
             (city, Operation::SwapTile { from_city, plot })
         }
         Command::LockTile { city, plot, locked } => {
@@ -649,11 +670,18 @@ impl Plan {
                     .territory
                     .remove(&plot);
                 game.cities.get_mut(city).unwrap().territory.insert(plot);
+                let stock = uses_stock_tile_swaps(rules);
+                if stock {
+                    assign_citizens(rules, game, city);
+                }
                 if crate::environment::plot_has_renewable_improvement(game, plot) {
                     crate::environment::refresh_city_free_power(rules, game, from_city);
                     crate::environment::refresh_city_free_power(rules, game, city);
                 }
                 assign_citizens(rules, game, from_city);
+                if stock {
+                    return events;
+                }
             }
             Operation::LockTile { plot, locked } => {
                 let s = game.systems.city_economy.cities.entry(city).or_default();

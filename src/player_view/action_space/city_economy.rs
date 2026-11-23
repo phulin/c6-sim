@@ -1,6 +1,7 @@
 use super::{ActionSpace, PlayerView};
 use crate::{
     action_space::{ActionFamily, Availability},
+    city_economy::Command as CityOrder,
     engine::Command,
     systems::SystemCommand,
 };
@@ -8,18 +9,38 @@ use crate::{
 pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
     let mut cities: Vec<_> = view.owned_cities().map(|(id, _)| id).collect();
     cities.sort_unstable();
-    let commands: Vec<_> = cities
+    let mut known = Vec::new();
+    let mut conditional = Vec::new();
+    let mut commands = Vec::new();
+    for choices in cities
         .into_iter()
-        .flat_map(|city| view.city_economy_options(city))
-        .filter_map(|command| match command {
-            Command::System(SystemCommand::CityEconomy(command)) => Some(command),
-            _ => None,
-        })
-        .collect();
-    if !commands.is_empty() {
+        .filter_map(|city| view.city_economy_choices(city))
+    {
+        choices.append_system_options(&mut commands);
+        for command in commands.drain(..) {
+            if let Command::System(SystemCommand::CityEconomy(command)) = command {
+                if matches!(command, CityOrder::SwapTile { plot, .. } if choices.swap_has_unseen_neighbors(plot))
+                {
+                    conditional.push(command);
+                } else {
+                    known.push(command);
+                }
+            }
+        }
+    }
+    if !known.is_empty() {
         out.push(
-            ActionFamily::CityEconomy(commands),
+            ActionFamily::CityEconomy(known),
             Availability::Known,
+            vec![],
+        );
+    }
+    if !conditional.is_empty() {
+        out.push(
+            ActionFamily::CityEconomy(conditional),
+            Availability::Conditional {
+                reason: "Neighboring City Centers may be hidden".into(),
+            },
             vec![],
         );
     }
@@ -29,7 +50,6 @@ pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
 mod tests {
     use super::*;
     use crate::{
-        city_economy::Command as CityOrder,
         model::{City, District},
         rules::Ruleset,
         setup::{GameConfig, new_game},

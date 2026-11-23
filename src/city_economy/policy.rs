@@ -176,12 +176,27 @@ impl<'g> Choices<'g> {
     }
 
     fn swap_donor(&self, plot: PlotId) -> Option<CityId> {
-        if self.game.board.distance(self.owned.plot, plot)? > TILE_SWAP_RADIUS {
-            return None;
+        validate_tile_swap(
+            self.rules,
+            self.game,
+            self.city,
+            self.owned,
+            plot,
+            None,
+            Some(self.player),
+        )
+        .ok()
+    }
+
+    pub(crate) fn swap_has_unseen_neighbors(&self, plot: PlotId) -> bool {
+        uses_stock_tile_swaps(self.rules) && {
+            let mut neighbors = [PlotId(0); 6];
+            self.game
+                .board
+                .neighbors_into(plot, &mut neighbors)
+                .iter()
+                .any(|neighbor| !self.player.visible.contains(neighbor))
         }
-        swap_donor_if_permitted(self.game, self.city, self.owned, plot, || {
-            tile_swap_donor(self.game, self.owned.owner, plot)
-        })
     }
 
     fn workable_tile(&self, plot: PlotId) -> bool {

@@ -635,6 +635,9 @@ pub struct ImprovementDef {
     pub work_target: WorkTarget,
     #[serde(default)]
     pub disallow_adjacent_same_kind: bool,
+    /// A stock city swap keeps this improvement with its owning city.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_per_city: bool,
     #[serde(default = "default_true")]
     pub can_pillage: bool,
     #[serde(default = "default_true")]
@@ -665,6 +668,7 @@ impl Default for ImprovementDef {
             requires_resource_free: false,
             work_target: WorkTarget::UnderUnit,
             disallow_adjacent_same_kind: false,
+            one_per_city: false,
             can_pillage: true,
             can_remove: true,
             workable: true,

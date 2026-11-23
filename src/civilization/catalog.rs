@@ -2903,6 +2903,7 @@ fn install_infrastructure(r: &mut Ruleset) {
                 requires_resource_free: false,
                 work_target: Default::default(),
                 disallow_adjacent_same_kind: false,
+                one_per_city: matches!(id, "golf_course" | "ice_hockey_rink" | "open_air_museum"),
                 can_pillage: true,
                 can_remove: true,
                 workable: true,
