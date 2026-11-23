@@ -27,6 +27,19 @@ const A: PlayerId = PlayerId(0);
 const B: PlayerId = PlayerId(1);
 const CARDS: &[&str] = &["colonial_offices", "colonial_taxes"];
 
+fn production_hundredths(raw_q8: i64) -> i32 {
+    production::ProductionWork::from_raw_q8(raw_q8).hundredths()
+}
+
+fn colonial_production_q8(base: i32) -> i64 {
+    assert_eq!(base, 900);
+    (9 * 256) * 110 / 100
+}
+
+fn item_production_q8(base: i64, bonus: i32) -> i64 {
+    base * (256 + i64::from(bonus) * 256 / 100) / 256
+}
+
 fn fixture() -> (Simulator, [CityId; 3]) {
     let mut rules = Ruleset::stock();
     rules.units.get_mut("warrior").unwrap().cost = 1_000_000;
@@ -182,7 +195,10 @@ fn stock_cards_external_configuration_scope_live_queries_and_purity() {
     let baseline = without_colonial(&sim);
     let old = query::city_yields(&sim.rules, &baseline, overseas);
     let new = query::city_yields(&sim.rules, &sim.game, overseas);
-    assert_eq!(new.production, old.production * 110 / 100);
+    assert_eq!(
+        new.production,
+        production_hundredths(colonial_production_q8(old.production))
+    );
     assert_eq!(new.gold, old.gold * 125 / 100);
     assert_eq!(
         loyalty_change(&sim.rules, &sim.game, overseas)
@@ -218,14 +234,16 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
         (Production::Unit("warrior".into()), 50),
         (Production::Project("fixture_project".into()), 50),
     ] {
-        production_order(&mut sim, overseas, order);
+        production_order(&mut sim, overseas, order.clone());
         let baseline = without_colonial(&sim);
         let base = query::city_yields(&sim.rules, &baseline, overseas).production;
         let city = query::city_yields(&sim.rules, &sim.game, overseas).production;
-        assert_eq!(city, base * 110 / 100);
+        let exact_city_work = colonial_production_q8(base);
+        assert_eq!(city, production_hundredths(exact_city_work));
+        let quoted_city_work = (i64::from(city) * 256 + 50) / 100;
         assert_eq!(
             query::production_yield(&sim.rules, &sim.game, overseas, city),
-            city * (100 + item_percent) / 100
+            production_hundredths(item_production_q8(quoted_city_work, item_percent))
         );
         assert_eq!(
             query::production_yield(&sim.rules, &sim.game, overseas, 1000),
@@ -235,11 +253,20 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
             rules: sim.rules.clone(),
             game: sim.game.clone(),
         };
-        let opening = production::progress(&settlement.game, overseas);
+        let work = |s: &Simulator| {
+            s.game
+                .cities
+                .get(overseas)
+                .unwrap()
+                .production_bank
+                .exact_investment(&order)
+                .raw_q8()
+        };
+        let opening = work(&settlement);
         end_owner_cycle(&mut settlement, other);
         assert_eq!(
-            production::progress(&settlement.game, overseas) - opening,
-            city * 150 / 100
+            work(&settlement) - opening,
+            item_production_q8(exact_city_work, item_percent)
         );
     }
     let unconverted = query::city_yields(&sim.rules, &sim.game, overseas);
@@ -252,7 +279,11 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
     assert_eq!(converted.production, 0);
     assert_eq!(
         converted.gold,
-        unconverted.gold + unconverted.production * 150 / 100
+        unconverted.gold
+            + production_hundredths(item_production_q8(
+                (i64::from(unconverted.production) * 256 + 50) / 100,
+                50
+            ))
     );
     let before = production::progress(&sim.game, overseas);
     let opening_gold = sim.game.players.get(A).unwrap().gold;

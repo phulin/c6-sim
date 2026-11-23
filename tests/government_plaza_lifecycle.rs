@@ -1109,6 +1109,13 @@ fn builder_charge_policies_cover_training_purchase_and_ancestral_hall() {
         );
         let item = Production::Unit("builder".into());
         complete(&mut s, city, item.clone());
+        let trained = s
+            .game
+            .units
+            .iter()
+            .find_map(|(id, unit)| (unit.owner == ACTOR && unit.kind == "builder").then_some(id))
+            .unwrap();
+        s.game.units.get_mut(trained).unwrap().plot = plot;
         s.execute(
             ACTOR,
             Command::Purchase {

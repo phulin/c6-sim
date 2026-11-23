@@ -154,6 +154,26 @@ fn paired(s: &Simulator) -> Simulator {
     }
 }
 
+fn production_hundredths(raw_q8: i64) -> i32 {
+    production::ProductionWork::from_raw_q8(raw_q8).hundredths()
+}
+
+fn quoted_project_work(base: i32, bonuses: &[i64]) -> i32 {
+    let base_q8 = (i64::from(base) * 256 + 50) / 100;
+    let factor = 256
+        + bonuses
+            .iter()
+            .map(|percent| percent * 256 / 100)
+            .sum::<i64>();
+    production_hundredths(base_q8 * factor / 256)
+}
+
+fn scaled_city_production(base: i32, percent: i64) -> i32 {
+    assert_eq!(base % 100, 0);
+    let base_q8 = i64::from(base) * 256 / 100;
+    production_hundredths(base_q8 * percent / 100)
+}
+
 #[test]
 fn correct_unlocks_slots_policy_reset_and_no_invented_yield_multipliers() {
     let (mut s, c, _) = fixture(Ruleset::stock());
@@ -214,6 +234,7 @@ fn correct_unlocks_slots_policy_reset_and_no_invented_yield_multipliers() {
 #[test]
 fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
     let (mut s, c, p) = fixture(Ruleset::stock());
+    s.game.cities.get_mut(c).unwrap().amenities_bonus = -1;
     district(&mut s, c, p[0], "campus");
     s.game
         .players
@@ -228,17 +249,46 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
         Production::Project("campus_research_grants".into()),
     );
     production::add(&s.rules, &mut s.game, c, 77).unwrap();
+    let mut control = paired(&s);
     let before = query::city_yields(&s.rules, &s.game, c);
     adopt(&mut s, "synthetic_technocracy");
     let after = query::city_yields(&s.rules, &s.game, c);
-    let rate = query::production_yield(&s.rules, &s.game, c, after.production);
-    assert_eq!(after.production, before.production);
+    assert_eq!(after, before);
+    let mut enhanced = paired(&s);
+    let project = s.game.cities.get(c).unwrap().production.clone().unwrap();
+    let settled_conversion = |sim: &mut Simulator| {
+        let investment = |sim: &Simulator| {
+            sim.game
+                .cities
+                .get(c)
+                .unwrap()
+                .production_bank
+                .exact_investment(&project)
+                .raw_q8()
+        };
+        let prior_work = investment(sim);
+        let prior_science = query::city_yields(&sim.rules, &sim.game, c).science;
+        end(sim);
+        end(sim);
+        let work = investment(sim) - prior_work;
+        let science = query::city_yields(&sim.rules, &sim.game, c).science - prior_science;
+        (work, science)
+    };
+    let (control_work, control_science) = settled_conversion(&mut control);
+    let (enhanced_work, enhanced_science) = settled_conversion(&mut enhanced);
+    assert_eq!(enhanced_work, control_work * (256 + 30 * 256 / 100) / 256);
+    // Conversion uses the raw work before the selected-project rate.
+    assert!(control_science > 0);
     assert_eq!(
-        after.science - before.science,
-        rate * 15 / 100 - before.production * 15 / 100
+        control_science,
+        production_hundredths(control_work * (15 * 256 / 100) / 256)
     );
+    assert_eq!(enhanced_science, control_science);
     assert_eq!(production::progress(&s.game, c), 77);
-    assert_eq!(query::production_yield(&s.rules, &s.game, c, 103), 133);
+    assert_eq!(
+        query::production_yield(&s.rules, &s.game, c, 103),
+        quoted_project_work(103, &[30])
+    );
     s.game
         .players
         .get_mut(PlayerId(0))
@@ -257,7 +307,10 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
         },
     );
     s.rules = Arc::new(rules);
-    assert_eq!(query::production_yield(&s.rules, &s.game, c, 103), 159);
+    assert_eq!(
+        query::production_yield(&s.rules, &s.game, c, 103),
+        quoted_project_work(103, &[30, 25])
+    );
     s.game
         .players
         .get_mut(PlayerId(0))
@@ -610,6 +663,7 @@ fn digital_combat_eligibility_excludes_documented_special_classes() {
 #[test]
 fn corporate_citywide_production_science_and_unique_operational_districts() {
     let (mut s, c, p) = fixture(Ruleset::stock());
+    s.game.cities.get_mut(c).unwrap().amenities_bonus = -1;
     neutral(&mut s);
     let baseline = query::city_yields(&s.rules, &s.game, c);
     let baseline_science = query::player_recurring_science(&s.rules, &s.game, PlayerId(0));
@@ -630,12 +684,12 @@ fn corporate_citywide_production_science_and_unique_operational_districts() {
     adopt(&mut s, "corporate_libertarianism");
     assert_eq!(
         query::city_yields(&s.rules, &s.game, c).production,
-        baseline.production * 120 / 100
+        scaled_city_production(baseline.production, 120)
     );
     s.game.districts.get_mut(hub).unwrap().pillaged = true;
     assert_eq!(
         query::city_yields(&s.rules, &s.game, c).production,
-        baseline.production * 110 / 100
+        scaled_city_production(baseline.production, 110)
     );
     s.game.districts.get_mut(encampment).unwrap().construction =
         production::ConstructionStatus::Placed;
@@ -658,7 +712,7 @@ fn corporate_citywide_production_science_and_unique_operational_districts() {
                 c,
                 query::city_yields(&s.rules, &s.game, c).production
             ),
-            baseline.production * 110 / 100
+            scaled_city_production(baseline.production, 110)
         );
     }
 }
@@ -889,7 +943,10 @@ fn installed_capabilities_custom_removed_scaled_and_snapshot_rng_purity() {
     production::add(&s.rules, &mut s.game, c, 19).unwrap();
     let before = serde_json::to_string(&s.game).unwrap();
     for _ in 0..3 {
-        assert_eq!(query::production_yield(&s.rules, &s.game, c, 103), 145);
+        assert_eq!(
+            query::production_yield(&s.rules, &s.game, c, 103),
+            quoted_project_work(103, &[41])
+        );
         query::city_yields(&s.rules, &s.game, c);
         culture::tourism_to_with_rules(&s.rules, &s.game, PlayerId(0), PlayerId(1));
         unit_economy::resource_income(&s.rules, &s.game, PlayerId(0));
@@ -1090,6 +1147,7 @@ fn custom_digital_and_corporate_capabilities_scale_and_clear_without_key_fallbac
         .unwrap()
         .technologies
         .insert("bronze_working".into());
+    s.game.cities.get_mut(c).unwrap().amenities_bonus = -1;
     adopt(&mut s, "custom_corporate");
     assert_eq!(
         unit_economy::resource_income(&s.rules, &s.game, PlayerId(0))["iron"],
@@ -1104,7 +1162,7 @@ fn custom_digital_and_corporate_capabilities_scale_and_clear_without_key_fallbac
         .abilities = Default::default();
     assert_eq!(
         enhanced,
-        query::city_yields(&cleared, &s.game, c).production * 107 / 100
+        scaled_city_production(query::city_yields(&cleared, &s.game, c).production, 107)
     );
     assert_eq!(
         unit_economy::resource_income(&cleared, &s.game, PlayerId(0))["iron"],

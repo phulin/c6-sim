@@ -12,6 +12,7 @@ use c6_sim::{
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value, plot_policy_modifiers},
     ordinary_content::{self, PolicyEffect},
     player_view::ConstructionMethod,
+    production::ProductionWork,
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -448,7 +449,12 @@ fn autocracy_counted_buildings_and_target_only_production() {
         plot: plots[2],
         layout: Default::default(),
     });
-    assert_eq!(query::production_yield(&s.rules, &s.game, c, 10000), 11000);
+    let factor = 256 + 10 * 256 / 100;
+    let expected = ProductionWork::from_raw_q8(100 * factor).hundredths();
+    assert_eq!(
+        query::production_yield(&s.rules, &s.game, c, 10000),
+        expected
+    );
     s.game.districts.get_mut(plaza).unwrap().pillaged = true;
     let mut control = paired(&s);
     neutral(&mut control);
@@ -517,7 +523,7 @@ fn assigned_vs_established_governor_and_population_clauses() {
         (
             "communism",
             Yields {
-                production: 180,
+                production: ProductionWork::from_raw_q8(180 * 256 / 100).hundredths(),
                 ..Yields::ZERO
             },
         ),
