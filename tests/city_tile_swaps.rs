@@ -8,7 +8,7 @@ use c6_sim::{
         City, District, DistrictLayout, Improvement, PlayerKind, Production, Terrain, Unit,
         WonderLayout,
     },
-    production::{ConstructionStatus, QueueEdit},
+    production::{ConstructionStatus, ProductionWork, QueueEdit},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -381,7 +381,7 @@ fn swapped_unworked_tile_credits_harvest_to_its_new_owning_city() {
             .unwrap()
             .production_bank
             .overflow
-            > 0
+            > ProductionWork::ZERO
     );
     assert!(sim.game.board.get(plot).unwrap().resource.is_none());
 }
