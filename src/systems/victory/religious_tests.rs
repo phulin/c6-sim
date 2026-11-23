@@ -93,17 +93,25 @@ fn opposing_defeat_prefers_registration_order_to_living_representative_order() {
     }
     let first_faith = found_religion(&mut game, founder);
     let second_faith = found_religion(&mut game, other);
-    game.players.get_mut(founder).unwrap().alive = false;
     city(&mut game, other, Some(first_faith));
     city(&mut game, teammate, Some(second_faith));
     initialize(&mut game);
     assert!(take_pending_religious_victory(&mut game).is_none());
 
+    crate::lifecycle::eliminate_player(&rules, &mut game, founder);
+    let mut legacy = game.clone();
+    initialize(&mut legacy);
     crate::lifecycle::eliminate_player(&rules, &mut game, blocker);
     let result = take_pending_religious_victory(&mut game).unwrap();
     assert_eq!(
         (result.player, result.kind),
         (teammate, VictoryKind::Religion)
+    );
+
+    crate::lifecycle::eliminate_player(&rules, &mut legacy, blocker);
+    assert_eq!(
+        take_pending_religious_victory(&mut legacy).unwrap().player,
+        other
     );
 }
 

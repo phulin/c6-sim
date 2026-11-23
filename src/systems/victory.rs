@@ -73,6 +73,11 @@ fn retest_domination(game: &mut Game, ignore_team: Option<MajorTeam>) {
         return;
     }
     let candidates = domination_candidates(game);
+    let religious_pending = game
+        .world
+        .religious_victory
+        .as_ref()
+        .is_some_and(|state| state.pending.is_some());
     let state = game.world.domination.as_mut().unwrap();
     let mut previous = std::mem::take(&mut state.satisfied);
     if let Some(team) = ignore_team.filter(|team| previous.remove(team)) {
@@ -83,13 +88,13 @@ fn retest_domination(game: &mut Game, ignore_team: Option<MajorTeam>) {
         .filter(|&(team, _)| Some(team) != ignore_team)
     {
         state.satisfied.insert(team);
-        if !previous.contains(&team) {
+        if !religious_pending && !previous.contains(&team) {
             state.pending.get_or_insert(team);
         }
     }
 }
 
-pub(crate) fn take_pending_domination(game: &mut Game) -> Option<Victory> {
+fn take_pending_domination(game: &mut Game) -> Option<Victory> {
     if !uses_stock_domination(game) {
         return None;
     }
@@ -144,10 +149,16 @@ impl ReligiousTeamRequirement {
 impl ReligiousVictoryState {
     fn retest(&mut self, game: &Game, mut update: impl FnMut(&mut ReligiousTeamRequirement)) {
         let living_teams = religious_living_teams(game);
+        let domination_pending = game
+            .world
+            .domination
+            .as_ref()
+            .is_some_and(|state| state.pending.is_some());
         for requirement in &mut self.requirements {
             let was_satisfied = requirement.satisfied();
             update(requirement);
-            if !was_satisfied
+            if !domination_pending
+                && !was_satisfied
                 && requirement.satisfied()
                 && living_teams.len() > 1
                 && living_teams
@@ -188,14 +199,11 @@ fn religious_opponents(game: &Game, candidate: MajorTeam) -> BTreeMap<PlayerId, 
 }
 
 fn religious_living_teams(game: &Game) -> Vec<(MajorTeam, PlayerId)> {
-    let mut living = BTreeMap::new();
-    for (id, player) in major_players(game).filter(|(_, player)| player.alive) {
-        living.entry(MajorTeam::of(id, player)).or_insert(id);
-    }
-    // A defeated first seat still determines its team's initial registration order.
+    let mut registered = BTreeSet::new();
     major_players(game)
-        .map(|(id, player)| MajorTeam::of(id, player))
-        .filter_map(|team| living.remove(&team).map(|id| (team, id)))
+        .filter(|(_, player)| player.alive)
+        .map(|(id, player)| (MajorTeam::of(id, player), id))
+        .filter(|&(team, _)| registered.insert(team))
         .collect()
 }
 
@@ -500,12 +508,7 @@ pub(crate) fn victories_at_activation(
 }
 
 pub(crate) fn take_pending_stock_victory(game: &mut Game) -> Option<Victory> {
-    let domination = take_pending_domination(game);
-    let religion = take_pending_religious_victory(game);
-    [domination, religion]
-        .into_iter()
-        .flatten()
-        .min_by_key(|victory| (victory.player, victory.kind))
+    take_pending_domination(game).or_else(|| take_pending_religious_victory(game))
 }
 
 pub(crate) fn victory_after_action(game: &mut Game) -> Option<Victory> {

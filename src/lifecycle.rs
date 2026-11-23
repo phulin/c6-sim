@@ -477,9 +477,12 @@ impl CityTransfer {
         crate::diplomacy::refresh_stock_grievance_occupation(game, old_owner, recipient);
         crate::capital::city_gained(game, recipient, city);
         if stock {
-            // Both secular placement pulses see the same city list and zero full
-            // religions in the replacement City Center until the old state is copied.
+            // Both secular placement pulses count the replacement city without
+            // its old religion. City Built runs between them.
             crate::systems::retest_after_city_religion_placement(game, city);
+        }
+        crate::systems::retest_domination_after_city_change(game);
+        if stock {
             let state = game.cities.get_mut(city).unwrap();
             let old_population = state.population;
             if let Some(population) = conquest_population {
@@ -487,11 +490,10 @@ impl CityTransfer {
             }
             if let Some(religion) = stock_religion {
                 religion.restore(game, city, conquest_population.is_some());
-            } else if conquest_population.is_some() {
-                crate::religion::on_population_changed(game, city, old_population);
+            } else {
+                crate::religion::restore_stock_transferred_followers(game, city, old_population);
             }
         }
-        crate::systems::retest_domination_after_city_change(game);
         crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
         claim_territory(game, city, recipient, true);
         // Infrastructure remains for ordinary third-party capture. Definitions may

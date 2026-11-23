@@ -396,6 +396,14 @@ fn capturing_a_converted_city_can_win_for_the_defender_when_follower_count_chang
             )
             .unwrap();
         assert_eq!(sim.game.cities.get(target).unwrap().owner, conqueror);
+        assert_eq!(
+            sim.game.cities.get(target).unwrap().religious_pressure[&faith],
+            10_000
+        );
+        assert_eq!(
+            sim.game.systems.religion.secular_pressure[&target],
+            50 * population as i32
+        );
         assert!(sim.game.players.get(founder).unwrap().alive);
         assert!(sim.game.systems.pending_captures.contains_key(&target));
         assert_eq!(systems::victories(&sim.rules, &sim.game)[0].player, founder);
@@ -456,10 +464,9 @@ fn razing_an_unconverted_city_leaves_the_stock_religious_requirement_cached() {
 }
 
 #[test]
-fn simultaneous_action_victories_use_player_order_then_condition_order() {
+fn first_stock_callback_wins_even_if_a_later_candidate_has_a_lower_player_id() {
     let [defender, conqueror] = [PlayerId(0), PlayerId(1)];
     let founder = defender;
-    let kind = VictoryKind::Religion;
     let (mut sim, target, own, _, _) = fortified_sites::fixture();
     let survivor = fortified_sites::city(&mut sim.game, defender.0, PlotId(131));
     for (actor, city) in [(defender, target), (conqueror, own)] {
@@ -499,9 +506,12 @@ fn simultaneous_action_victories_use_player_order_then_condition_order() {
     let discovered = systems::victories(&sim.rules, &sim.game);
     assert_eq!(discovered.len(), 2);
     let winner = sim.game.world.winner.unwrap();
-    assert_eq!((winner.player, winner.kind), (founder, kind));
+    assert_eq!(
+        (discovered[0].player, discovered[0].kind),
+        (defender, VictoryKind::Religion)
+    );
     assert_eq!(
         (winner.player, winner.kind, winner.turn),
-        (discovered[0].player, discovered[0].kind, report.round)
+        (conqueror, VictoryKind::Domination, report.round)
     );
 }

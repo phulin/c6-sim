@@ -1073,6 +1073,25 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
     u.hp = (u.hp + heal).min(100);
 }
 
+pub(crate) fn restore_stock_transferred_followers(
+    game: &mut Game,
+    city: CityId,
+    old_population: u32,
+) {
+    let state = game.cities.get(city).unwrap();
+    let population = state.population;
+    let before = majority_at_population(state, old_population);
+    let secular = *game
+        .systems
+        .religion
+        .secular_pressure
+        .entry(city)
+        .or_insert_with(|| population_secular_pressure(old_population));
+    game.systems.religion.population.insert(city, population);
+    recompute_city_followers_from_population(game, city, secular, before, old_population);
+    notify_majority_changed(game, city, before);
+}
+
 /// A stock transfer can convert a copy of the former city's religion before placing it.
 pub(crate) struct StockTransferReligion {
     copy: City,
