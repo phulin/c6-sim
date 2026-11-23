@@ -316,6 +316,10 @@ fn gifts_persist_and_bermuda_only_draws_on_entry() {
     put(&mut g, NaturalWonder::BermudaTriangle);
     let u = unit(&mut g, p, "galley", (3, 3));
     let rng = g.rng.clone();
+    refresh_discoveries(&r, &mut g);
+    assert_eq!(g.units.get(u).unwrap().plot, at(&g, 3, 3));
+    assert!(g.systems.geography.unit_gifts[&u].is_empty());
+    assert_eq!(g.rng, rng);
     unit_moved(&r, &mut g, u);
     assert_eq!(movement_bonus(&g, u), 1);
     assert_ne!(g.units.get(u).unwrap().plot, at(&g, 3, 3));
@@ -1171,6 +1175,13 @@ fn pamukkale_extra_adjacency_and_permanent_amenities_survive_tile_transfer() {
     g.cities.get_mut(c).unwrap().districts.clear();
     refresh_city_effects(&mut g);
     assert_eq!(city_amenities(&g, c), 2);
+
+    g.systems.geography.wonders.remove(&id);
+    refresh_city_effects(&mut g);
+    assert_eq!(city_amenities(&g, c), 2);
+    g.cities.remove(c);
+    refresh_city_effects(&mut g);
+    assert!(!g.systems.geography.pamukkale_amenities.contains_key(&c));
 }
 #[test]
 fn biosphere_offsets_each_adjacent_penalty_for_its_owners_tiles() {

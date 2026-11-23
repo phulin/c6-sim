@@ -506,20 +506,28 @@ pub fn city_amenities(game: &Game, city: CityId) -> i32 {
     )
 }
 pub fn refresh_city_effects(game: &mut Game) {
-    let rewards: Vec<_> = game
-        .cities
-        .ids()
-        .map(|c| (c, current_city_amenities(game, c)))
-        .collect();
-    for (c, n) in rewards {
-        if n > 0 {
-            let stored = game
-                .systems
-                .geography
-                .pamukkale_amenities
-                .entry(c)
-                .or_default();
-            *stored = (*stored).max(n);
+    if game
+        .systems
+        .geography
+        .wonders
+        .values()
+        .any(|wonder| wonder.kind == NaturalWonder::Pamukkale)
+    {
+        let rewards: Vec<_> = game
+            .cities
+            .ids()
+            .map(|c| (c, current_city_amenities(game, c)))
+            .collect();
+        for (c, n) in rewards {
+            if n > 0 {
+                let stored = game
+                    .systems
+                    .geography
+                    .pamukkale_amenities
+                    .entry(c)
+                    .or_default();
+                *stored = (*stored).max(n);
+            }
         }
     }
     game.systems
@@ -1085,13 +1093,15 @@ pub fn terrain_movement_cost(game: &Game, plot: PlotId) -> i32 {
 /// Grants permanent wonder abilities and unlocks Lysefjord promotion choices on entry.
 pub fn unit_moved(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     if let Some(plot) = game.units.get(unit).map(|u| u.plot) {
-        grant_unit_abilities(rules, game, unit, plot, true);
+        let sources = UnitGiftSources::new(game);
+        grant_unit_abilities(rules, game, unit, plot, true, &sources);
     }
 }
 
 /// Waypoints have no occupancy and cannot trigger entry displacement.
 pub(crate) fn unit_passed_through(rules: &Ruleset, game: &mut Game, unit: UnitId, plot: PlotId) {
-    grant_unit_abilities(rules, game, unit, plot, false);
+    let sources = UnitGiftSources::new(game);
+    grant_unit_abilities(rules, game, unit, plot, false, &sources);
 }
 
 fn adjacent_unit_gift(def: &crate::rules::UnitDef, wonder: NaturalWonder) -> Option<Gift> {
@@ -1180,12 +1190,38 @@ pub(crate) fn grant_lysefjord_training_promotions(
     }
 }
 
+#[derive(Default)]
+struct UnitGiftSources {
+    adjacent: Vec<(WonderId, NaturalWonder)>,
+    fountain: bool,
+    bermuda: bool,
+}
+
+impl UnitGiftSources {
+    fn new(game: &Game) -> Self {
+        let mut sources = Self::default();
+        for (&id, wonder) in &game.systems.geography.wonders {
+            match wonder.kind {
+                NaturalWonder::GiantsCauseway
+                | NaturalWonder::Matterhorn
+                | NaturalWonder::MountEverest
+                | NaturalWonder::Lysefjord => sources.adjacent.push((id, wonder.kind)),
+                NaturalWonder::FountainOfYouth => sources.fountain = true,
+                NaturalWonder::BermudaTriangle => sources.bermuda = true,
+                _ => {}
+            }
+        }
+        sources
+    }
+}
+
 fn grant_unit_abilities(
     rules: &Ruleset,
     game: &mut Game,
     unit: UnitId,
     plot: PlotId,
     entered: bool,
+    sources: &UnitGiftSources,
 ) {
     let Some(u) = game.units.get(unit) else {
         return;
@@ -1195,17 +1231,28 @@ fn grant_unit_abilities(
     };
     let land_combat = def.domain == Domain::Land && def.melee > 0;
     let naval = def.domain == Domain::Sea && def.melee > 0;
-    let adj: Vec<_> = adjacent_instances(game, plot)
-        .map(|(id, w, _)| (id, w.kind))
-        .collect();
     let mut gifts = Vec::new();
-    for (id, k) in adj {
-        gifts.extend(adjacent_unit_gift(def, k));
-        if naval && k == NaturalWonder::Lysefjord {
-            grant_lysefjord_promotion(rules, game, unit, id);
+    let mut neighbors = [PlotId(0); 6];
+    let mut neighbor_count = None;
+    for &(id, kind) in &sources.adjacent {
+        let gift = adjacent_unit_gift(def, kind);
+        let promotion = naval && kind == NaturalWonder::Lysefjord;
+        if gift.is_none() && !promotion {
+            continue;
+        }
+        let count = *neighbor_count
+            .get_or_insert_with(|| game.board.neighbors_into(plot, &mut neighbors).len());
+        let tiles = &game.systems.geography.wonders[&id].tiles;
+        if neighbors[..count].iter().any(|p| tiles.contains(p)) {
+            gifts.extend(gift);
+            if promotion {
+                grant_lysefjord_promotion(rules, game, unit, id);
+            }
         }
     }
-    if let Some((_, k)) = natural_wonder_at(game, plot) {
+    if (land_combat && sources.fountain || entered && sources.bermuda)
+        && let Some((_, k)) = natural_wonder_at(game, plot)
+    {
         match k {
             NaturalWonder::FountainOfYouth if land_combat => gifts.push(Gift::WaterOfLife),
             k if entered && entry_displaces(k) => {
@@ -1320,10 +1367,11 @@ pub(crate) fn refresh_discoveries_with_passage(
     journey_sight: &BTreeSet<PlotId>,
 ) {
     refresh_city_effects(game);
+    let sources = UnitGiftSources::new(game);
     let units: Vec<_> = game.units.ids().collect();
     for unit in units {
         let plot = game.units.get(unit).unwrap().plot;
-        grant_unit_abilities(rules, game, unit, plot, false);
+        grant_unit_abilities(rules, game, unit, plot, false, &sources);
     }
     game.systems
         .geography
@@ -1494,9 +1542,10 @@ pub fn turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .filter(|(_, u)| u.owner == actor)
         .map(|(id, _)| id)
         .collect();
+    let sources = UnitGiftSources::new(game);
     for id in units {
         let plot = game.units.get(id).unwrap().plot;
-        grant_unit_abilities(rules, game, id, plot, false);
+        grant_unit_abilities(rules, game, id, plot, false, &sources);
     }
     game.systems
         .geography
