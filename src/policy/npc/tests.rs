@@ -924,6 +924,72 @@ fn first_npc_session_uses_redacted_sight_after_authored_unit_changes() {
 }
 
 #[test]
+fn npc_optional_founding_uses_the_draws_after_move_to_representatives() {
+    use crate::{action_space::ActionFamily, model::District, religion::Command as Religion};
+
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::Major);
+    let center = PlotId(4 * sim.game.board.width + 5);
+    let city = authored_city(&mut sim, actor, center);
+    let holy_site = sim.game.districts.insert(District {
+        city,
+        plot: center,
+        kind: "holy_site".into(),
+        ..Default::default()
+    });
+    let state = sim.game.cities.get_mut(city).unwrap();
+    state.districts.push(holy_site);
+    state.production = Some(Production::Unit("warrior".into()));
+    sim.game.players.get_mut(actor).unwrap().pantheon = Some("god_of_the_sea".into());
+    let mut add_sleeping_unit = |kind| {
+        let id = place_npc_unit(&mut sim, actor, center, kind, 100);
+        let unit = sim.game.units.get_mut(id).unwrap();
+        unit.standing_order = StandingOrder::Sleep;
+        unit.movement = Default::default();
+        id
+    };
+    let warrior = add_sleeping_unit("warrior");
+    let plane = add_sleeping_unit("fighter");
+    add_sleeping_unit("great_prophet");
+    add_sleeping_unit("great_prophet");
+    sim.game.players.get_mut(actor).unwrap().units.reverse();
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let view = sim.player_view().unwrap();
+    assert!(view.obligations().is_empty());
+    assert!(!view.move_to_suggestions(warrior).is_empty());
+    assert!(view.move_to_suggestions(plane).is_empty());
+
+    let is_founding = |command: &Command| {
+        matches!(
+            command,
+            Command::System(SystemCommand::Religion(Religion::Found { .. }))
+        )
+    };
+    let actions = view.action_space().unwrap();
+    let expected: Vec<_> = actions
+        .representative_commands()
+        .into_iter()
+        .filter(is_founding)
+        .collect();
+    assert_eq!(expected.len(), 2);
+    let mut unadvanced = Rng::new(0);
+    let without_navigation: Vec<_> = actions
+        .families
+        .iter()
+        .filter(|family| matches!(family.choices, ActionFamily::FoundReligion(_)))
+        .filter_map(|family| family.choices.sample(&mut unadvanced))
+        .collect();
+    assert_ne!(expected, without_navigation);
+
+    let mut policy = NpcPolicy::new(7);
+    let choices = policy.borrowed_choices(&view).unwrap().commands;
+    assert_choice(&mut policy, &view, &choices);
+    assert_eq!(
+        choices.into_iter().filter(is_founding).collect::<Vec<_>>(),
+        expected
+    );
+}
+
+#[test]
 fn npc_mandatory_congress_uses_compound_representatives() {
     use crate::congress::{Agenda, Resolution, Session};
 

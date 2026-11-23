@@ -345,6 +345,13 @@ impl ActionFamily {
     }
 
     pub(crate) fn representative_commands(&self, rng: &mut Rng) -> Vec<Command> {
+        self.representative_commands_with(|family| family.sample(rng))
+    }
+
+    pub(crate) fn representative_commands_with(
+        &self,
+        sample: impl FnOnce(&Self) -> Option<Command>,
+    ) -> Vec<Command> {
         use crate::systems::SystemCommand as S;
         match self {
             Self::Navigation(o) => o
@@ -435,7 +442,7 @@ impl ActionFamily {
                     })
                 })
                 .collect(),
-            _ => self.sample(rng).into_iter().collect(),
+            _ => sample(self).into_iter().collect(),
         }
     }
     pub fn sample(&self, rng: &mut Rng) -> Option<Command> {

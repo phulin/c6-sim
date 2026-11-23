@@ -347,9 +347,13 @@ fn required_orders(view: &PlayerView<'_>) -> Vec<Command> {
     } else {
         Rng::new(0)
     };
-    commands.extend(representatives(view.dedication_options(), &mut rng));
+    let mut sample = |family: &ActionFamily| family.sample(&mut rng);
+    commands.extend(representatives(view.dedication_options(), &mut sample));
     if needs_congress {
-        commands.extend(representatives(view.required_congress_options(), &mut rng));
+        commands.extend(representatives(
+            view.required_congress_options(),
+            &mut sample,
+        ));
     }
     commands.extend(representatives(
         obligations.iter().filter_map(|need| match need {
@@ -357,7 +361,7 @@ fn required_orders(view: &PlayerView<'_>) -> Vec<Command> {
             Obligation::GreatPerson(class) => view.reserved_great_person_options(*class),
             _ => None,
         }),
-        &mut rng,
+        sample,
     ));
     // The observation advertises spy orders in owned unit ID order.
     let mut spies: Vec<_> = obligations
@@ -441,7 +445,10 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
         rock_bands::Command as Band,
     };
 
-    let mut rng = representative_rng(view);
+    // Only sampled families need the earlier draws from the public action space.
+    let mut rng = None;
+    let mut sample =
+        |family: &ActionFamily| family.sample(rng.get_or_insert_with(|| representative_rng(view)));
     let mut units: Vec<_> = view.owned_units().map(|(id, _)| id).collect();
     units.sort_unstable();
     let mut civilization = Vec::new();
@@ -456,12 +463,12 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
             } else {
                 &mut conditional
             };
-            into.extend(family.choices.representative_commands(&mut rng));
+            into.extend(family.choices.representative_commands_with(&mut sample));
         }
     }
     let mut commands = civilization;
     commands.extend(conditional);
-    commands.extend(representatives(view.congress_options(), &mut rng));
+    commands.extend(representatives(view.congress_options(), &mut sample));
 
     let mut culture: Vec<_> = view
         .culture_scopes()
@@ -494,7 +501,7 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
         view.rock_band_scopes()
             .into_iter()
             .flat_map(|scope| view.rock_band_scope_options(scope)),
-        &mut rng,
+        &mut sample,
     );
     bands.sort_by_key(|command| match command {
         Command::System(SystemCommand::RockBand(Band::Purchase { .. })) => 0,
@@ -508,7 +515,7 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
         view.air_scopes()
             .into_iter()
             .flat_map(|scope| view.air_scope_options(scope)),
-        &mut rng,
+        &mut sample,
     );
     air.sort_by_key(|command| match command {
         Command::System(SystemCommand::Air(Air::Strike { .. })) => 1,
@@ -529,17 +536,17 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
         religion
             .into_iter()
             .flat_map(|scope| view.religion_scope_options(scope)),
-        &mut rng,
+        &mut sample,
     ));
     commands.extend(representatives(
         view.npc_diplomatic_scopes()
             .flat_map(|scope| view.diplomatic_scope_options(scope)),
-        &mut rng,
+        &mut sample,
     ));
     let mut espionage = representatives(
         view.espionage_spies()
             .flat_map(|spy| view.espionage_options(spy)),
-        &mut rng,
+        &mut sample,
     );
     espionage.sort_by_key(|command| {
         matches!(
@@ -557,10 +564,13 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
     commands
 }
 
-fn representatives(families: impl IntoIterator<Item = Family>, rng: &mut Rng) -> Vec<Command> {
+fn representatives(
+    families: impl IntoIterator<Item = Family>,
+    mut sample: impl FnMut(&ActionFamily) -> Option<Command>,
+) -> Vec<Command> {
     families
         .into_iter()
         .filter(|family| !matches!(family.availability, Availability::Unconfirmed { .. }))
-        .flat_map(|family| family.choices.representative_commands(rng))
+        .flat_map(|family| family.choices.representative_commands_with(&mut sample))
         .collect()
 }
