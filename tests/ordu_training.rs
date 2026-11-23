@@ -268,30 +268,26 @@ fn production_and_purchase_record_permanent_instruction_on_cavalry_only() {
     }
 }
 #[test]
-fn operational_building_required_and_existing_instruction_is_durable() {
+fn ordu_pillage_distinguishes_new_movement_and_experience_instruction() {
     let (mut sim, city, district) = fixture();
     let id = train(&mut sim, city, "horseman", false);
     let allowance = movement(&sim, id);
-    for status in [0, 1, 2] {
+    for (district_pillaged, building_pillaged, construction, xp) in [
+        (true, false, ConstructionStatus::Complete, 25),
+        (false, true, ConstructionStatus::Complete, 0),
+        (false, false, ConstructionStatus::Placed, 0),
+    ] {
         let d = sim.game.districts.get_mut(district).unwrap();
-        d.pillaged = status == 0;
-        d.construction = if status == 2 {
-            ConstructionStatus::Placed
-        } else {
-            ConstructionStatus::Complete
-        };
-        if status == 1 {
-            d.buildings.set_pillaged("ordu", true);
-        } else {
-            d.buildings.set_pillaged("ordu", false);
-        }
+        d.pillaged = district_pillaged;
+        d.construction = construction;
+        d.buildings.set_pillaged("ordu", building_pillaged);
         assert_eq!(
             tactics::training_movement_bonus(&sim.rules, &sim.game, city, "horseman"),
             0
         );
         assert_eq!(
             tactics::training_experience_percent(&sim.rules, &sim.game, city, "horseman"),
-            0
+            xp
         );
         assert_eq!(movement(&sim, id), allowance);
     }
