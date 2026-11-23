@@ -171,6 +171,15 @@ fn aid_round_penalties_follow_enrollment_and_emergency_kind() {
         game.turn += 1;
         congress::on_round(&rules, &mut game);
         assert!(congress::open_voting(&rules, &mut game, &mut Vec::new()));
+        apply_emergency(
+            &rules,
+            &mut game,
+            FIRST,
+            EmergencyCommand::Respond {
+                competition: 0,
+                join: true,
+            },
+        );
         let invited = game.systems.congress.competitions[0].invited.clone();
         for actor in invited {
             apply_emergency(
