@@ -80,6 +80,10 @@ Once established, Victor's Garrison Commander gives +4 Loyalty per turn to his h
 
 Spies travel, establish networks, conduct offensive missions and counterspy. Installed mission effects cover theft, sabotage, partisans, governor disruption and other ordinary operations. Results depend on mission type, security, promotions, timing and the gameplay RNG. Discovery can require the owner to choose an escape method. Capture can make the spy available in a negotiated exchange. Observations expose one's own agent status and visible or disclosed mission facts. Travel, success rates and rewards follow the simulator's profiles. [Espionage implementation](../src/espionage.rs)
 
+In Gathering Storm, a detected Spy can flee on foot. A completed Commercial Hub, Harbor or Aerodrome adds the Vehicle, Boat or Airplane option respectively, even when pillaged. Police choose a district according to the city's completed districts, including replacements. A match with the escape method makes evasion harder. Experience and Ace Driver improve the chance of escape. A Spy intercepted at a city-state's City Center is killed if the roll would have resulted in capture.
+
+Successful escape delivers stored loot immediately and returns the Spy to the owner's capital after four, three, two or one turns for Foot, Vehicle, Boat or Airplane respectively. These durations are independent of game speed. Spy experience offers a promotion at 15, 45 and 90 XP, with rank increasing when the player selects a promotion. Standard offers favor promotions the player has selected less often. Non-State Actors makes every eligible promotion available when an offer is created.
+
 ## World Congress
 
 Recurring Diplomatic Favor falls by one point at 250 net Grievances owed to other living major civilizations, then by one more per 50, up to ten points. Grievances a player holds against any of those civilizations offset the total. The round also deducts one Diplomatic Favor per three whole CO₂ a civilization emitted above the average, up to twenty Favor. The average uses the signed change in cumulative CO₂ across all living major civilizations, including Carbon Recapture credits.

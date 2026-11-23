@@ -18,6 +18,7 @@ pub(super) enum OperationEffect {
 pub(super) enum Loot {
     Gold(i64),
     Eureka(String),
+    GreatWork(u32),
 }
 
 impl Loot {
@@ -28,12 +29,38 @@ impl Loot {
         actor: PlayerId,
         city: CityId,
         owner: PlayerId,
-    ) {
+    ) -> bool {
+        let stock = travel::stock(rules);
+        if stock && !game.cities.contains(city) {
+            return false;
+        }
         match self {
-            Self::Gold(gold) => deliver_gold(game, actor, city, owner, gold),
+            Self::Gold(gold) => {
+                if !stock || gold > 0 {
+                    deliver_gold(game, actor, city, owner, gold);
+                }
+                gold > 0
+            }
             Self::Eureka(key) => {
+                if stock && !rules.technologies.contains_key(&key) {
+                    return false;
+                }
                 crate::research::grant_boost(rules, game, actor, &key, ResearchKind::Technology)
                     .expect("validated stolen Eureka target");
+                true
+            }
+            Self::GreatWork(id) => {
+                if !stock {
+                    return false;
+                }
+                if let Some(work) = game.systems.culture.works.get(id as usize)
+                    && work.location.city() == Some(city)
+                    && !game.systems.culture.destroyed_works.contains(&id)
+                    && let Some(slot) = empty_work_slot(game, actor, work.kind)
+                {
+                    move_stolen_work(game, id, slot);
+                }
+                true
             }
         }
     }
@@ -75,6 +102,14 @@ impl Operation {
             Mission::StealTechBoost => {
                 return choose_stolen_eureka(rules, game, actor, self.owner)
                     .map(|key| OperationEffect::Loot(Loot::Eureka(key)));
+            }
+            Mission::GreatWorkHeist if travel::stock(rules) => {
+                return self.district.and_then(|district| {
+                    stealable_works(game, self.city, district)
+                        .into_iter()
+                        .next()
+                        .map(|(id, _)| OperationEffect::Loot(Loot::GreatWork(id)))
+                });
             }
             Mission::GreatWorkHeist => self
                 .district
@@ -158,7 +193,11 @@ pub(super) fn choose_stolen_eureka(
     choices.into_iter().nth(index as usize)
 }
 
-fn steal_work(game: &mut Game, actor: PlayerId, city: CityId, district: DistrictId) -> bool {
+fn stealable_works(
+    game: &Game,
+    city: CityId,
+    district: DistrictId,
+) -> Vec<(u32, &crate::culture::Work)> {
     let district = game.districts.get(district).unwrap();
     let mut works: Vec<_> = game
         .systems
@@ -168,7 +207,10 @@ fn steal_work(game: &mut Game, actor: PlayerId, city: CityId, district: District
         .enumerate()
         .filter(|(id, work)| {
             work.location.city() == Some(city)
-                && work.location.building().is_some_and(|key| district.building_operational(key))
+                && work
+                    .location
+                    .building()
+                    .is_some_and(|key| district.building_operational(key))
                 && !game.systems.culture.destroyed_works.contains(&(*id as u32))
         })
         .collect();
@@ -183,35 +225,46 @@ fn steal_work(game: &mut Game, actor: PlayerId, city: CityId, district: District
             *id,
         )
     });
-    let destination = works.into_iter().find_map(|(id, work)| {
-        game.cities
-            .iter()
-            .filter(|(_, c)| c.owner == actor)
-            .flat_map(|(home, _)| crate::culture::slots(game, home))
-            .find(|slot| {
-                crate::culture::can_place_work(game, actor, slot, work.kind)
-                    && !game
-                        .systems
-                        .culture
-                        .works
-                        .iter()
-                        .enumerate()
-                        .any(|(i, work)| {
-                            work.location == *slot
-                                && !game.systems.culture.destroyed_works.contains(&(i as u32))
-                        })
-            })
-            .map(|slot| (id, slot))
-    });
+    works
+        .into_iter()
+        .map(|(id, work)| (id as u32, work))
+        .collect()
+}
+
+fn empty_work_slot(game: &Game, actor: PlayerId, kind: WorkKind) -> Option<crate::culture::Slot> {
+    game.cities
+        .iter()
+        .filter(|(_, c)| c.owner == actor)
+        .flat_map(|(home, _)| crate::culture::slots(game, home))
+        .find(|slot| {
+            crate::culture::can_place_work(game, actor, slot, kind)
+                && !game
+                    .systems
+                    .culture
+                    .works
+                    .iter()
+                    .enumerate()
+                    .any(|(id, work)| {
+                        work.location == *slot
+                            && !game.systems.culture.destroyed_works.contains(&(id as u32))
+                    })
+        })
+}
+
+fn steal_work(game: &mut Game, actor: PlayerId, city: CityId, district: DistrictId) -> bool {
+    let destination = stealable_works(game, city, district)
+        .into_iter()
+        .find_map(|(id, work)| empty_work_slot(game, actor, work.kind).map(|slot| (id, slot)));
     let Some((id, slot)) = destination else {
         return false;
     };
-    game.systems.culture.works[id].location = slot.into();
-    game.systems
-        .culture
-        .work_created_turn
-        .insert(id as u32, game.turn);
+    move_stolen_work(game, id, slot);
     true
+}
+
+fn move_stolen_work(game: &mut Game, id: u32, slot: crate::culture::Slot) {
+    game.systems.culture.works[id as usize].location = slot.into();
+    game.systems.culture.work_created_turn.insert(id, game.turn);
 }
 
 fn pillage_district(game: &mut Game, id: DistrictId) -> bool {
@@ -364,7 +417,7 @@ pub(super) fn capture_or_kill(
         .remove(&id)
         .and_then(|pursuit| pursuit.counterspy())
     {
-        award_experience(game, guard);
+        award_experience(rules, game, guard);
     }
     let science = crate::ordinary_content::spy_capture_science(
         game,
@@ -375,11 +428,17 @@ pub(super) fn capture_or_kill(
         crate::research::credit_income(rules, game, captor, ResearchKind::Technology, science)
             .expect("valid Chancery research track");
     }
+    let stock_escape = travel::stock(rules)
+        && matches!(
+            game.systems.espionage.spies[&id].status,
+            MissionState::EscapeChoice { .. }
+        );
     if killed
-        || game
-            .players
-            .get(captor)
-            .is_some_and(|p| p.kind != PlayerKind::Major)
+        || !stock_escape
+            && game
+                .players
+                .get(captor)
+                .is_some_and(|p| p.kind != PlayerKind::Major)
     {
         crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
         crate::research_boosts::record(
@@ -391,6 +450,12 @@ pub(super) fn capture_or_kill(
         let spy = game.systems.espionage.spies.get_mut(&id).unwrap();
         spy.status = MissionState::Captured { captor };
         spy.intel.clear();
+        game.systems.espionage.stock_escape_plots.remove(&id);
+        if travel::stock(rules) {
+            spy.promotion_pending = false;
+            spy.promotion_offers.clear();
+            game.systems.espionage.stock_experience.remove(&id);
+        }
         send_off_map(game, id);
     }
 }

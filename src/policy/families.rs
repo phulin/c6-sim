@@ -791,7 +791,7 @@ mod tests {
             .unwrap()
             .units
             .push(prisoner);
-        espionage::initialize(&mut sim.game, prisoner, rival);
+        espionage::initialize(&sim.rules, &mut sim.game, prisoner, rival);
         sim.game
             .systems
             .espionage

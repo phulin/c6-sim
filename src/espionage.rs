@@ -33,6 +33,12 @@ pub struct State {
     siphon_estimates: BTreeMap<UnitId, i64>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     siphon_debt: BTreeMap<CityId, SiphonDebt>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    stock_experience: BTreeMap<UnitId, u32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    stock_promotion_selections: BTreeMap<PlayerId, BTreeMap<Promotion, u32>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    stock_escape_plots: BTreeMap<UnitId, PlotId>,
 }
 
 impl State {
@@ -97,7 +103,7 @@ pub struct Spy {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub sources_until: u32,
     #[serde(default)]
-    pub promotion_offers: BTreeSet<Promotion>,
+    pub promotion_offers: Vec<Promotion>,
     pub status: MissionState,
     pub intel: Vec<DistrictIntel>,
 }
@@ -468,12 +474,6 @@ fn can_recall(spy: &Spy) -> bool {
     )
 }
 
-fn knows_escape_route(spy: &Spy, route: EscapeRoute) -> bool {
-    route
-        .district()
-        .is_none_or(|kind| spy.intel.iter().any(|d| d.kind == kind))
-}
-
 fn location(s: &MissionState) -> Option<(CityId, PlayerId)> {
     match *s {
         MissionState::Ready { city, owner }
@@ -557,19 +557,12 @@ pub(crate) fn prepare(
             }
         }
         Command::Escape { route, .. } => {
-            let s = s.ok_or("spy not deployed")?;
-            let MissionState::EscapeChoice { .. } = s.status else {
-                return Err("no pending escape".into());
-            };
-            if !knows_escape_route(s, *route) {
-                return Err("escape route requires a reconnoitered transport district".into());
-            }
+            assessment::Assessment::truth(rules, game, actor, id).escape(*route)?;
         }
         Command::Promote { promotion, .. } => {
             if s.is_none_or(|s| {
                 !travel::idle(Some(s))
-                    || !promotion_choices(s, all_promotions(rules, game, actor))
-                        .any(|p| p == *promotion)
+                    || !promotion_choices(rules, game, s).any(|p| p == *promotion)
             }) {
                 return Err("promotion unavailable".into());
             }
@@ -585,7 +578,7 @@ fn fresh(owner: PlayerId) -> Spy {
         promotions: BTreeSet::new(),
         promotion_pending: false,
         sources_until: 0,
-        promotion_offers: BTreeSet::new(),
+        promotion_offers: Vec::new(),
         status: MissionState::Home,
         intel: vec![],
     }
@@ -609,6 +602,14 @@ pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
     s.sources_until = 0;
     game.systems.espionage.pursuit.remove(&spy);
     game.systems.espionage.siphon_estimates.remove(&spy);
+    game.systems.espionage.stock_escape_plots.remove(&spy);
+    if released_owner.is_some() {
+        let spy_state = game.systems.espionage.spies.get_mut(&spy).unwrap();
+        spy_state.promotion_pending = false;
+        spy_state.promotion_offers.clear();
+        game.systems.espionage.stock_experience.remove(&spy);
+        restore_stock_selections(game, spy);
+    }
     if let Some(owner) = released_owner
         && let Some(capital) = game
             .players
@@ -657,9 +658,13 @@ pub(crate) fn deployed_plot(game: &Game, id: UnitId) -> Option<PlotId> {
             }
             city
         }
-        MissionState::Ready { city, .. }
-        | MissionState::Establishing { city, .. }
-        | MissionState::EscapeChoice { city, .. } => city,
+        MissionState::EscapeChoice { city, .. } => {
+            if let Some(&plot) = game.systems.espionage.stock_escape_plots.get(&id) {
+                return Some(plot);
+            }
+            city
+        }
+        MissionState::Ready { city, .. } | MissionState::Establishing { city, .. } => city,
         _ => return None,
     };
     game.cities.get(city).map(|city| city.plot)
@@ -748,7 +753,7 @@ pub(crate) fn apply_plan(
             due,
         } => {
             game.units.get_mut(spy).unwrap().resume_attention();
-            initialize(game, spy, actor);
+            initialize(rules, game, spy, actor);
             return_home(game, spy);
             game.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::Traveling {
                 city,
@@ -793,7 +798,7 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
         Command::Release { spy } => return_home(game, spy),
         Command::Promote { spy, promotion } => {
             game.units.get_mut(spy).unwrap().resume_attention();
-            select_promotion(game, spy, promotion);
+            select_promotion(rules, game, spy, promotion);
         }
         Command::Escape { spy, route } => {
             game.units.get_mut(spy).unwrap().resume_attention();
@@ -801,6 +806,10 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
             let MissionState::EscapeChoice { city, captor } = s.status else {
                 unreachable!()
             };
+            if travel::stock(rules) {
+                resolve_stock_escape(rules, game, spy, actor, city, captor, route);
+                return;
+            }
             let chance = route.escape_probability(s);
             let roll = game.rng.gameplay.below(100).unwrap();
             if roll < chance {
@@ -810,7 +819,7 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
                     let promoted = matches!(reward, Loot::Gold(gold) if gold > 0);
                     reward.deliver(rules, game, actor, city, captor);
                     if promoted {
-                        award_experience(game, spy);
+                        award_experience(rules, game, spy);
                     }
                 }
                 let city = game.players.get(actor).unwrap().capital;
@@ -832,6 +841,49 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
             } else {
                 capture_or_kill(rules, game, spy, captor, roll >= 95);
             }
+        }
+    }
+}
+
+fn resolve_stock_escape(
+    rules: &Ruleset,
+    game: &mut Game,
+    spy: UnitId,
+    actor: PlayerId,
+    city: CityId,
+    captor: PlayerId,
+    route: EscapeRoute,
+) {
+    match stock_escape_outcome(rules, game, spy, city, route) {
+        EscapeOutcome::Killed => capture_or_kill(rules, game, spy, captor, true),
+        EscapeOutcome::Captured => capture_or_kill(rules, game, spy, captor, false),
+        EscapeOutcome::Escaped => {
+            if let Some(Pursuit::Loot { reward, .. }) = game.systems.espionage.pursuit.remove(&spy)
+                && reward.deliver(rules, game, actor, city, captor)
+            {
+                award_experience(rules, game, spy);
+            }
+            let Some(capital) = game
+                .players
+                .get(actor)
+                .and_then(|p| p.capital)
+                .filter(|&id| {
+                    game.cities
+                        .get(id)
+                        .is_some_and(|capital| capital.owner == actor)
+                })
+            else {
+                crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, spy);
+                return;
+            };
+            return_home(game, spy);
+            game.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::Traveling {
+                city: capital,
+                owner: actor,
+                due: game.turn.saturating_add(route.turns()),
+                journey: Some(Journey::StockDeployment),
+            };
+            send_off_map(game, spy);
         }
     }
 }

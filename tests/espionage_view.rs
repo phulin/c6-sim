@@ -234,8 +234,9 @@ fn current_spy_decisions_include_remembered_travel_counterspy_and_promotions() {
 }
 
 #[test]
-fn escape_routes_and_release_use_only_observed_state_and_tag_the_obligation() {
-    let (r, mut g, spy, _, away, _) = fixture();
+fn stock_escape_popup_discloses_exact_completed_route_districts() {
+    let (r, mut g, spy, _, away, hub) = fixture();
+    let mut transports = Vec::new();
     for (plot, kind) in [(PlotId(7), "harbor"), (PlotId(8), "aerodrome")] {
         let d = g.districts.insert(District {
             city: away,
@@ -244,6 +245,7 @@ fn escape_routes_and_release_use_only_observed_state_and_tag_the_obligation() {
             ..Default::default()
         });
         g.cities.get_mut(away).unwrap().districts.push(d);
+        transports.push(d);
     }
     establish(&r, &mut g, spy, away);
     g.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::EscapeChoice {
@@ -278,6 +280,35 @@ fn escape_routes_and_release_use_only_observed_state_and_tag_the_obligation() {
         c,
         Command::Travel { .. } | Command::Start { .. } | Command::Promote { .. }
     )));
+    let harbor = transports[0];
+    let aerodrome = transports[1];
+    g.districts.get_mut(hub).unwrap().pillaged = true;
+    g.districts.get_mut(aerodrome).unwrap().construction =
+        c6_sim::production::ConstructionStatus::Placed;
+    g.districts.get_mut(harbor).unwrap().kind = "cothon".into();
+    let commands = choices(&r, &g, PlayerId(0));
+    for (route, expected) in [
+        (EscapeRoute::Foot, true),
+        (EscapeRoute::Vehicle, true),
+        (EscapeRoute::Boat, false),
+        (EscapeRoute::Air, false),
+    ] {
+        let escape = Command::Escape { spy, route };
+        assert_eq!(commands.contains(&escape), expected);
+        assert_eq!(
+            espionage::validate(&r, &g, PlayerId(0), &escape).is_ok(),
+            expected
+        );
+    }
+    g.districts.get_mut(hub).unwrap().kind = "suguba".into();
+    g.districts.get_mut(harbor).unwrap().kind = "royal_navy_dockyard".into();
+    assert_eq!(
+        choices(&r, &g, PlayerId(0)),
+        vec![Command::Escape {
+            spy,
+            route: EscapeRoute::Foot
+        }]
+    );
     g.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::Captured {
         captor: PlayerId(1),
     };
@@ -1435,10 +1466,13 @@ fn borrowed_escape_and_release_respect_actor_scope_and_preemption() {
         city: away,
         captor: PlayerId(1),
     };
-    s.intel.push(espionage::DistrictIntel {
-        district: DistrictId(100),
+    let harbor = game.districts.insert(District {
+        city: away,
         kind: "harbor".into(),
+        plot: PlotId(7),
+        ..Default::default()
     });
+    game.cities.get_mut(away).unwrap().districts.push(harbor);
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,

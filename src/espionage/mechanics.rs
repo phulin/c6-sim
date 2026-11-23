@@ -157,6 +157,10 @@ pub(super) fn updated_siphon_estimate(city_gold: i32, turns: u32, stored: i64) -
 }
 
 impl EscapeRoute {
+    pub(super) fn stock_district(self) -> &'static str {
+        self.district().unwrap_or("city_center")
+    }
+
     pub(super) fn district(self) -> Option<&'static str> {
         match self {
             Self::Foot => None,
@@ -183,6 +187,100 @@ impl EscapeRoute {
             Self::Air => 50,
         };
         (base + 15 * u32::from(spy.promotions.contains(&Promotion::AceDriver))).min(95)
+    }
+}
+
+const POLICE_DISTRICTS: [(&str, u16); 7] = [
+    ("city_center", 1),
+    ("harbor", 3),
+    ("aerodrome", 4),
+    ("commercial_hub", 2),
+    ("royal_navy_dockyard", 3),
+    ("cothon", 3),
+    ("suguba", 2),
+];
+
+pub(super) fn completed_districts(game: &Game, city: CityId) -> impl Iterator<Item = &District> {
+    game.cities
+        .get(city)
+        .into_iter()
+        .flat_map(|host| &host.districts)
+        .filter_map(move |&id| game.districts.get(id))
+        .filter(move |d| d.city == city && crate::production::district_completed(d))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EscapeOutcome {
+    Killed,
+    Captured,
+    Escaped,
+}
+
+pub(super) fn stock_escape_outcome(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    city: CityId,
+    route: EscapeRoute,
+) -> EscapeOutcome {
+    let police = POLICE_DISTRICTS.map(|(kind, weight)| {
+        let matches = |actual, candidate| {
+            crate::civilization::is_kind(
+                rules,
+                crate::civilization::ContentKind::District,
+                actual,
+                candidate,
+            )
+        };
+        let present = kind == "city_center"
+            || completed_districts(game, city)
+                .any(|d| matches(&d.kind, kind) || matches(kind, &d.kind));
+        (kind, if present { weight } else { 0 })
+    });
+    let mut ticket = game
+        .rng
+        .gameplay
+        .native_below(police.iter().map(|(_, weight)| weight).sum());
+    let police = police
+        .into_iter()
+        .find_map(|(kind, weight)| {
+            if ticket < u32::from(weight) {
+                return Some(kind);
+            }
+            ticket -= u32::from(weight);
+            None
+        })
+        .expect("the City Center always supplies an escape pursuit weight");
+    let spy = &game.systems.espionage.spies[&id];
+    let needed =
+        10 - i32::from(spy.level) - 4 * i32::from(spy.promotions.contains(&Promotion::AceDriver))
+            + 4 * i32::from(route.stock_district() == police);
+    let roll = game.rng.gameplay.native_below(DICE_COMBINATIONS as u16);
+    let minor_center = deployed_plot(game, id).is_some_and(|plot| {
+        game.cities.get(city).is_some_and(|city| city.plot == plot)
+            && game
+                .board
+                .get(plot)
+                .and_then(|tile| tile.owner)
+                .and_then(|owner| game.players.get(owner))
+                .is_some_and(|p| p.kind == PlayerKind::CityState)
+    });
+    escape_outcome(needed, roll, minor_center)
+}
+
+fn escape_outcome(needed: i32, roll: u32, minor_center: bool) -> EscapeOutcome {
+    let cumulative =
+        |exclusive_end: i32| DICE_CUMULATIVE[(exclusive_end.clamp(3, 19) - 3) as usize];
+    if roll < cumulative(needed - 2) {
+        EscapeOutcome::Killed
+    } else if roll < cumulative(needed) {
+        if minor_center {
+            EscapeOutcome::Killed
+        } else {
+            EscapeOutcome::Captured
+        }
+    } else {
+        EscapeOutcome::Escaped
     }
 }
 

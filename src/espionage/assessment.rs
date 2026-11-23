@@ -65,6 +65,30 @@ impl<'a> Assessment<'a> {
         }
     }
 
+    pub(super) fn escape(&self, route: EscapeRoute) -> Result<(), &'static str> {
+        let spy = self.spy.ok_or("spy not deployed")?;
+        let MissionState::EscapeChoice { city, .. } = spy.status else {
+            return Err("no pending escape");
+        };
+        if self.stock {
+            // The escape popup discloses exact completed transport districts in its host city.
+            if route == EscapeRoute::Foot
+                || completed_districts(self.game(), city).any(|d| d.kind == route.stock_district())
+            {
+                return Ok(());
+            }
+            return Err("escape route requires its completed transport district");
+        }
+        if route
+            .district()
+            .is_none_or(|kind| spy.intel.iter().any(|d| d.kind == kind))
+        {
+            Ok(())
+        } else {
+            Err("escape route requires a reconnoitered transport district")
+        }
+    }
+
     pub(super) fn can_offer(&self, mission: Mission, district: Option<DistrictId>) -> bool {
         let Ok((city, _)) = self.start(mission, district) else {
             return false;

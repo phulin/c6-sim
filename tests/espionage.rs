@@ -136,6 +136,21 @@ fn mission_rng(rolls: std::ops::Range<u32>) -> c6_sim::rng::Rng {
         .expect("seed for mission outcome")
 }
 
+fn escape_rng(
+    police_weight: u32,
+    police_tickets: std::ops::Range<u32>,
+    outcome_tickets: std::ops::Range<u32>,
+) -> c6_sim::rng::Rng {
+    (0..10_000)
+        .map(c6_sim::rng::Rng::stock_gameplay)
+        .find(|rng| {
+            let mut candidate = rng.clone();
+            police_tickets.contains(&candidate.below(police_weight).unwrap())
+                && outcome_tickets.contains(&candidate.below(216).unwrap())
+        })
+        .expect("seed for police and escape outcome")
+}
+
 fn force_success(g: &mut Game) {
     g.rng.gameplay = mission_rng(215..216);
 }
@@ -182,7 +197,9 @@ fn mission_outcome_precedes_escape_and_interception_needs_no_route() {
             .map(c6_sim::rng::Rng::stock_gameplay)
             .find(|rng| {
                 let mut candidate = rng.clone();
-                candidate.below(216) == Some(roll) && candidate.below(100).unwrap() < 80
+                let mission = candidate.below(216).unwrap();
+                candidate.below(5).unwrap();
+                mission == roll && candidate.below(216).unwrap() >= 181
             })
             .unwrap();
         let mut expected_rng = game.rng.clone();
@@ -201,8 +218,10 @@ fn mission_outcome_precedes_escape_and_interception_needs_no_route() {
             route: EscapeRoute::Foot,
         };
         if roll == 35 {
-            expected_rng.gameplay.below(100).unwrap();
+            expected_rng.gameplay.below(5).unwrap();
+            expected_rng.gameplay.below(216).unwrap();
             act(&rules, &mut game, actor, escape);
+            assert_eq!(game.rng, expected_rng);
             assert!(matches!(
                 game.systems.espionage.spies[&spy].status,
                 MissionState::Traveling { city, owner, .. } if city == home && owner == actor
@@ -1037,14 +1056,13 @@ fn detected_siphon_waits_for_successful_escape_to_settle_gold() {
     assert_eq!((sim.game.turn, sim.game.active_player), (due, actor));
     assert_eq!(gold(&sim, defender), opening_gold);
 
-    for rolls in [0..80, 80..95, 95..100] {
-        let escaped = rolls.start == 0;
-        let killed = rolls.start == 95;
+    for (rolls, escaped, killed) in [
+        (81..216, true, false),
+        (35..81, false, false),
+        (0..35, false, true),
+    ] {
         let mut sim = resume(&sim);
-        sim.game.rng.gameplay = (0..1000)
-            .map(c6_sim::rng::Rng::new)
-            .find(|rng| rolls.contains(&rng.clone().below(100).unwrap()))
-            .unwrap();
+        sim.game.rng.gameplay = escape_rng(5, 1..5, rolls);
         let mut expected_rng = sim.game.rng.clone();
         let before = gold(&sim, actor);
         let opening_defender_gold = gold(&sim, defender);
@@ -1052,9 +1070,10 @@ fn detected_siphon_waits_for_successful_escape_to_settle_gold() {
             |route| EngineCommand::System(SystemCommand::Espionage(Command::Escape { spy, route }));
         assert!(sim.execute(actor, command(EscapeRoute::Air)).is_err());
         assert_eq!(sim.game.rng, expected_rng);
-        expected_rng.gameplay.below(100).unwrap();
+        expected_rng.gameplay.below(5).unwrap();
+        expected_rng.gameplay.below(216).unwrap();
         if escaped {
-            for remaining in [17, 16, 15] {
+            for remaining in (1..=17).rev() {
                 expected_rng.gameplay.below(remaining).unwrap();
             }
         }
@@ -1064,7 +1083,7 @@ fn detected_siphon_waits_for_successful_escape_to_settle_gold() {
         assert_eq!(gold(&sim, defender), opening_defender_gold);
         if escaped {
             let agent = &sim.game.systems.espionage.spies[&spy];
-            assert_eq!(agent.level, 1);
+            assert_eq!(agent.level, 0);
             assert!(agent.promotion_pending);
             let capital = sim.game.players.get(actor).unwrap().capital.unwrap();
             assert_eq!(
@@ -1072,8 +1091,8 @@ fn detected_siphon_waits_for_successful_escape_to_settle_gold() {
                 MissionState::Traveling {
                     city: capital,
                     owner: actor,
-                    due: sim.game.turn + 2,
-                    journey: None,
+                    due: sim.game.turn + 4,
+                    journey: Some(Journey::StockDeployment),
                 }
             );
         } else if killed {
@@ -1242,7 +1261,8 @@ fn mission_effects_rng_and_promotion() {
             "{events:?}"
         );
         assert_ne!(g.rng, before);
-        assert_eq!(g.systems.espionage.spies[&spy].level, 1);
+        assert_eq!(g.systems.espionage.spies[&spy].level, 0);
+        assert!(g.systems.espionage.spies[&spy].promotion_pending);
         match mission {
             Mission::StealTechBoost => {
                 let player = g.players.get(PlayerId(0)).unwrap();
@@ -1337,8 +1357,7 @@ fn recruit_partisans_pillages_without_a_barbarian_faction_or_eligible_unit() {
         force_success(&mut game);
         let mut expected_rng = game.rng.clone();
         expected_rng.gameplay.below(216).unwrap(); // Mission outcome.
-        let promotions = espionage::PROMOTIONS.len() as u32;
-        for choices in (promotions - 2..=promotions).rev() {
+        for choices in (1..=17).rev() {
             expected_rng.gameplay.below(choices).unwrap();
         }
         game.turn = due;
@@ -1352,7 +1371,8 @@ fn recruit_partisans_pillages_without_a_barbarian_faction_or_eligible_unit() {
         assert_eq!(game.rng, expected_rng);
         assert_eq!(game.units.len(), 1);
         assert!(game.districts.get(district).unwrap().pillaged);
-        assert_eq!(game.systems.espionage.spies[&spy].level, 1);
+        assert_eq!(game.systems.espionage.spies[&spy].level, 0);
+        assert!(game.systems.espionage.spies[&spy].promotion_pending);
         assert!(espionage::validate(&rules, &game, actor, &start).is_err());
     }
 }
@@ -1454,14 +1474,7 @@ fn pending_escape_capture_release_and_promote_are_external() {
     assert_eq!(state, g.rng);
     assert!(espionage::validate(&r, &g, PlayerId(0), &Command::Recall { spy }).is_err());
     // Pick a deterministic roll producing capture for the foot route.
-    for seed in 0..10000 {
-        let mut rng = c6_sim::rng::Rng::new(seed);
-        let n = rng.below(100).unwrap();
-        if (80..95).contains(&n) {
-            g.rng.gameplay = c6_sim::rng::Rng::new(seed);
-            break;
-        }
-    }
+    g.rng.gameplay = escape_rng(5, 1..5, 35..81);
     act(
         &r,
         &mut g,
@@ -1503,7 +1516,7 @@ fn pending_escape_capture_release_and_promote_are_external() {
     let s = g.systems.espionage.spies.get_mut(&spy).unwrap();
     s.level = 1;
     s.promotion_pending = true;
-    s.promotion_offers.insert(Promotion::AceDriver);
+    s.promotion_offers.push(Promotion::AceDriver);
     act(
         &r,
         &mut g,
@@ -1529,6 +1542,237 @@ fn pending_escape_capture_release_and_promote_are_external() {
             }
         )
         .is_err()
+    );
+}
+
+#[test]
+fn stock_escape_matches_the_police_district_exactly_and_returns_on_owner_opening() {
+    let (rules, mut game, spy, home, away, district) = fixture();
+    let (actor, captor) = (PlayerId(0), PlayerId(1));
+    game.districts.get_mut(district).unwrap().kind = "harbor".into();
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    game.systems.environment.speed_percent = 300;
+    establish(&rules, &mut game, spy, away);
+    game.systems.espionage.spies.get_mut(&spy).unwrap().status =
+        MissionState::EscapeChoice { city: away, captor };
+
+    // A Harbor supplies the Harbor, Royal Navy Dockyard and Cothon pursuit weights.
+    for (tickets, captured) in [(0..1, false), (1..4, true), (4..7, false), (7..10, false)] {
+        let mut game = game.clone();
+        game.rng.gameplay = escape_rng(10, tickets, 160..161);
+        let mut rng = game.rng.clone();
+        rng.gameplay.below(10).unwrap();
+        rng.gameplay.below(216).unwrap();
+        act(
+            &rules,
+            &mut game,
+            actor,
+            Command::Escape {
+                spy,
+                route: EscapeRoute::Boat,
+            },
+        );
+        assert_eq!(game.rng, rng);
+        if captured {
+            assert_eq!(
+                game.systems.espionage.spies[&spy].status,
+                MissionState::Captured { captor }
+            );
+        } else {
+            let due = game.turn + 2;
+            let traveling = MissionState::Traveling {
+                city: home,
+                owner: actor,
+                due,
+                journey: Some(Journey::StockDeployment),
+            };
+            assert_eq!(game.systems.espionage.spies[&spy].status, traveling);
+            let roster = serde_json::to_value(&game.units).unwrap();
+            assert_eq!(roster["detached_owner_units"], serde_json::json!([spy]));
+            game.turn = due - 1;
+            espionage::on_player_turn(&rules, &mut game, actor);
+            game.turn = due;
+            espionage::on_player_turn(&rules, &mut game, captor);
+            assert_eq!(game.systems.espionage.spies[&spy].status, traveling);
+            espionage::on_player_turn(&rules, &mut game, actor);
+            assert_eq!(
+                game.systems.espionage.spies[&spy].status,
+                MissionState::Ready {
+                    city: home,
+                    owner: actor
+                }
+            );
+            let roster = serde_json::to_value(&game.units).unwrap();
+            assert_eq!(roster["detached_owner_units"], serde_json::json!([]));
+        }
+    }
+
+    let mut ace = game.clone();
+    let agent = ace.systems.espionage.spies.get_mut(&spy).unwrap();
+    agent.level = 1;
+    agent.promotions.insert(Promotion::AceDriver);
+    ace.rng.gameplay = escape_rng(10, 1..4, 56..57);
+    act(
+        &rules,
+        &mut ace,
+        actor,
+        Command::Escape {
+            spy,
+            route: EscapeRoute::Boat,
+        },
+    );
+    assert!(matches!(
+        ace.systems.espionage.spies[&spy].status,
+        MissionState::Traveling { .. }
+    ));
+
+    game.players.get_mut(actor).unwrap().capital = None;
+    game.rng.gameplay = escape_rng(10, 1..4, 215..216);
+    act(
+        &rules,
+        &mut game,
+        actor,
+        Command::Escape {
+            spy,
+            route: EscapeRoute::Boat,
+        },
+    );
+    assert!(!game.units.contains(spy));
+    assert!(!game.systems.espionage.spies.contains_key(&spy));
+    let roster = serde_json::to_value(&game.units).unwrap();
+    assert_eq!(roster["owner_rosters"]["0"]["slots"][0]["id"], spy.0);
+}
+
+#[test]
+fn stock_city_state_capture_depends_on_the_operation_plot() {
+    let (rules, mut game, spy, _, away, district) = fixture();
+    let (actor, captor) = (PlayerId(0), PlayerId(1));
+    game.districts.get_mut(district).unwrap().kind = "industrial_zone".into();
+    let harbor = game.districts.insert(District {
+        city: away,
+        kind: "harbor".into(),
+        plot: PlotId(7),
+        ..Default::default()
+    });
+    game.cities.get_mut(away).unwrap().districts.push(harbor);
+    establish(&rules, &mut game, spy, away);
+
+    for (mission, site, roll, killed) in [
+        (Mission::FomentUnrest, None, 50, true),
+        (Mission::SabotageProduction, Some(district), 75, false),
+    ] {
+        let mut game = game.clone();
+        act(
+            &rules,
+            &mut game,
+            actor,
+            Command::Start {
+                spy,
+                mission,
+                district: site,
+            },
+        );
+        game.rng.gameplay = mission_rng(roll..roll + 1);
+        game.turn += 8;
+        espionage::on_player_turn(&rules, &mut game, actor);
+        assert!(matches!(
+            game.systems.espionage.spies[&spy].status,
+            MissionState::EscapeChoice { .. }
+        ));
+        game.players.get_mut(captor).unwrap().kind = PlayerKind::CityState;
+        let save = serde_json::to_string(&game).unwrap();
+        let mut game: Game = serde_json::from_str(&save).unwrap();
+        game.rng.gameplay = escape_rng(10, 1..4, 135..181);
+        act(
+            &rules,
+            &mut game,
+            actor,
+            Command::Escape {
+                spy,
+                route: EscapeRoute::Boat,
+            },
+        );
+        let agent = game.systems.espionage.spies.get(&spy);
+        if killed {
+            assert!(agent.is_none());
+        } else {
+            assert_eq!(agent.unwrap().status, MissionState::Captured { captor });
+        }
+    }
+}
+
+#[test]
+fn stock_spy_xp_locks_the_offer_and_selection_history_survives_return() {
+    use Promotion::*;
+
+    let (rules, mut game, spy, home, away, district) = fixture();
+    let actor = PlayerId(0);
+    game.districts.get_mut(district).unwrap().kind = "spaceport".into();
+    establish(&rules, &mut game, spy, away);
+    let sabotage = |game: &mut Game| {
+        game.districts.get_mut(district).unwrap().pillaged = false;
+        espionage::on_player_turn(&rules, game, actor);
+        act(
+            &rules,
+            game,
+            actor,
+            Command::Start {
+                spy,
+                mission: Mission::DisruptRocketry,
+                district: Some(district),
+            },
+        );
+        game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(144);
+        game.turn += 8;
+        espionage::on_player_turn(&rules, game, actor);
+    };
+    let spy_key = spy.0.to_string();
+    for (level, xp, proposals) in [
+        (0, 15, [RocketScientist, Surveillance, SmearCampaign]),
+        (1, 45, [Surveillance, SmearCampaign, Quartermaster]),
+        (2, 90, [SmearCampaign, Quartermaster, Polygraph]),
+    ] {
+        sabotage(&mut game);
+        let spy_state = &game.systems.espionage.spies[&spy];
+        assert_eq!(spy_state.level, level);
+        assert!(spy_state.promotion_pending);
+        assert_eq!(spy_state.promotion_offers, proposals);
+        assert_eq!(game.rng.gameplay.state, 3_458_521_662);
+        let state = serde_json::to_value(&game.systems.espionage).unwrap();
+        assert_eq!(state["stock_experience"][&spy_key], xp);
+        if level == 0 {
+            sabotage(&mut game);
+            let mut game_rng = c6_sim::rng::Rng::stock_gameplay(144);
+            game_rng.below(216).unwrap();
+            assert_eq!(game.rng.gameplay, game_rng);
+            assert_eq!(
+                game.systems.espionage.spies[&spy].promotion_offers,
+                proposals
+            );
+            let saved = serde_json::to_string(&game).unwrap();
+            game = serde_json::from_str(&saved).unwrap();
+            espionage::validate_state(&rules, &game).unwrap();
+        }
+        act(
+            &rules,
+            &mut game,
+            actor,
+            Command::Promote {
+                spy,
+                promotion: proposals[0],
+            },
+        );
+        assert_eq!(game.systems.espionage.spies[&spy].level, level + 1);
+        assert!(!game.systems.espionage.spies[&spy].promotion_pending);
+    }
+    establish(&rules, &mut game, spy, home);
+    let state = serde_json::to_value(&game.systems.espionage).unwrap();
+    assert_eq!(state["stock_experience"][&spy_key], 90);
+    assert_eq!(
+        state["stock_promotion_selections"]["0"],
+        serde_json::json!({
+            "RocketScientist": 2, "Surveillance": 2, "SmearCampaign": 2,
+        })
     );
 }
 
@@ -1564,8 +1808,10 @@ fn stolen_eureka_depends_on_escape_but_sabotage_persists() {
         let expected_eureka = steals_eureka.then(|| {
             ["animal_husbandry", "pottery"][expected_rng.gameplay.below(2).unwrap() as usize]
         });
-        for available in (0..3).map(|used| espionage::PROMOTIONS.len() as u32 - used) {
-            expected_rng.gameplay.below(available).unwrap();
+        if !steals_eureka {
+            for available in (1..=17).rev() {
+                expected_rng.gameplay.below(available).unwrap();
+            }
         }
         game.turn += 8;
         espionage::on_player_turn(&rules, &mut game, actor);
@@ -1587,12 +1833,15 @@ fn stolen_eureka_depends_on_escape_but_sabotage_persists() {
         for escape in [true, false] {
             let mut game: Game = serde_json::from_str(&saved).unwrap();
             espionage::validate_state(&rules, &game).unwrap();
-            game.rng.gameplay = (0..1000)
-                .map(c6_sim::rng::Rng::new)
-                .find(|rng| (rng.clone().below(100).unwrap() < 80) == escape)
-                .unwrap();
+            game.rng.gameplay = escape_rng(1, 0..1, if escape { 181..216 } else { 0..181 });
             let mut expected_rng = game.rng.clone();
-            expected_rng.gameplay.below(100).unwrap();
+            expected_rng.gameplay.below(1).unwrap();
+            expected_rng.gameplay.below(216).unwrap();
+            if escape && steals_eureka {
+                for available in (1..=17).rev() {
+                    expected_rng.gameplay.below(available).unwrap();
+                }
+            }
             act(
                 &rules,
                 &mut game,
@@ -1654,6 +1903,37 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
             district: Some(d),
         },
     );
+    let mut detected = g.clone();
+    detected.rng.gameplay = mission_rng(165..166);
+    detected.turn += 8;
+    espionage::on_player_turn(&r, &mut detected, PlayerId(0));
+    assert_eq!(
+        detected.systems.culture.works[0].location.city(),
+        Some(away)
+    );
+    assert!(!detected.systems.espionage.spies[&spy].promotion_pending);
+    let saved = serde_json::to_string(&detected).unwrap();
+    for (escape, has_slot) in [(true, true), (true, false), (false, true)] {
+        let mut game: Game = serde_json::from_str(&saved).unwrap();
+        if !has_slot {
+            game.districts.get_mut(own_d).unwrap().buildings = Default::default();
+        }
+        game.rng.gameplay = escape_rng(1, 0..1, if escape { 181..216 } else { 135..181 });
+        act(
+            &r,
+            &mut game,
+            PlayerId(0),
+            Command::Escape {
+                spy,
+                route: EscapeRoute::Foot,
+            },
+        );
+        assert_eq!(
+            game.systems.culture.works[0].location.city(),
+            Some(if escape && has_slot { home } else { away })
+        );
+        assert_eq!(game.systems.espionage.spies[&spy].promotion_pending, escape);
+    }
     force_success(&mut g);
     g.turn += 8;
     let events = espionage::on_player_turn(&r, &mut g, PlayerId(0));
@@ -1866,7 +2146,8 @@ fn stock_counterspy_uses_first_covering_roster_slot_and_finishes_on_interception
         game.systems.espionage.spies[&spy].status,
         MissionState::Captured { captor: defender },
     );
-    assert_eq!(game.systems.espionage.spies[&first].level, 1);
+    assert_eq!(game.systems.espionage.spies[&first].level, 0);
+    assert!(game.systems.espionage.spies[&first].promotion_pending);
     assert_eq!(
         game.systems.espionage.spies[&first].status,
         MissionState::Ready {
@@ -1891,10 +2172,7 @@ fn stock_counterspy_uses_first_covering_roster_slot_and_finishes_on_interception
     );
     let wire = serde_json::to_value(&escapes.systems.espionage).unwrap();
     assert!(wire["pursuit"].get(spy.0.to_string()).is_none());
-    escapes.rng.gameplay = (0..1000)
-        .map(c6_sim::rng::Rng::new)
-        .find(|rng| (80..95).contains(&rng.clone().below(100).unwrap()))
-        .unwrap();
+    escapes.rng.gameplay = escape_rng(5, 1..5, 35..81);
     act(
         &rules,
         &mut escapes,
@@ -1989,13 +2267,7 @@ fn research_history_records_effect_success_and_defender_kills_only() {
     espionage::on_player_turn(&r, &mut g, PlayerId(0));
     assert_eq!(g.rng, before);
     assert_eq!(count(&g, PlayerId(1), Historical::SpyKilled), 0);
-    for seed in 0..10000 {
-        let mut rng = c6_sim::rng::Rng::new(seed);
-        if rng.below(100).unwrap() >= 95 {
-            g.rng.gameplay = c6_sim::rng::Rng::new(seed);
-            break;
-        }
-    }
+    g.rng.gameplay = escape_rng(5, 1..5, 0..35);
     act(
         &r,
         &mut g,
@@ -2332,7 +2604,8 @@ fn foment_unrest_at_zero_holds_with_nonnegative_loyalty_change() {
         game.turn += 8;
         let events = espionage::on_player_turn(&rules, &mut game, actor);
         assert!(events.iter().any(|event| event.contains("success=true")));
-        assert_eq!(game.systems.espionage.spies[&spy].level, 1);
+        assert_eq!(game.systems.espionage.spies[&spy].level, 0);
+        assert!(game.systems.espionage.spies[&spy].promotion_pending);
         let city = game.cities.get(target).unwrap();
         assert_eq!((city.owner, city.loyalty), (host, 0));
 
@@ -2413,12 +2686,12 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
     let agent = probe.game.systems.espionage.spies.get_mut(&spy).unwrap();
     agent.level = 1;
     agent.promotion_pending = true;
-    agent.promotion_offers.insert(Promotion::AceDriver);
+    agent.promotion_offers.push(Promotion::AceDriver);
     let outside_offer = EngineCommand::System(SystemCommand::Espionage(Command::Promote {
         spy,
         promotion: Promotion::Linguist,
     }));
-    assert!(probe.player_view().unwrap().allows(&outside_offer).unwrap());
+    assert!(!probe.player_view().unwrap().allows(&outside_offer).unwrap());
     sim.game.cities.get_mut(home).unwrap().production = Some(Production::Unit("spy".into()));
     assert_eq!(
         c6_sim::query::production_yield(&sim.rules, &sim.game, home, 100),
@@ -2499,16 +2772,16 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
     let mut detected_rng = rng;
     detected_rng.below(216).unwrap(); // Mission outcome.
     detected_rng.below(2).unwrap(); // Stolen Eureka awaits escape.
-    let promotions = espionage::PROMOTIONS.len() as u32;
-    for choices in (promotions - 2..=promotions).rev() {
-        detected_rng.below(choices).unwrap();
-    }
     assert_eq!(protected.game.rng.gameplay, detected_rng);
     let agent = &sim.game.systems.espionage.spies[&spy];
-    let outside_sample = espionage::PROMOTIONS
-        .into_iter()
-        .find(|promotion| !agent.promotion_offers.contains(promotion))
-        .unwrap();
+    assert_eq!(agent.promotion_offers.len(), 17);
+    let outside_sample = Promotion::Linguist;
+    sim.game.systems.espionage.spies[&spy].status = MissionState::Ready {
+        city: away,
+        owner: defender,
+    };
+    configuration_fixture::select(&mut sim, actor, &[]);
+
     assert!(
         espionage::validate(
             &sim.rules,

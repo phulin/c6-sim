@@ -1946,7 +1946,7 @@ pub(super) fn spawn_unit_with_origin(
     let allowance = crate::readiness::movement_allowance(rules, game, id);
     game.units.get_mut(id).unwrap().reset_movement(allowance);
     if key == "spy" {
-        crate::espionage::initialize(game, id, actor);
+        crate::espionage::initialize(rules, game, id, actor);
     }
     if source == UnitAcquisitionSource::DistrictGrant {
         crate::tactics::on_unit_created(rules, game, id);

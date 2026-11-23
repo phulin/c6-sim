@@ -26,10 +26,13 @@ fn family(commands: Vec<Command>, conditional: bool, resolves: Vec<Obligation>) 
     }
 }
 
-fn escape_options(id: UnitId, spy: &Spy) -> impl Iterator<Item = Command> + '_ {
+fn escape_options<'a>(
+    id: UnitId,
+    assessment: &'a assessment::Assessment<'_>,
+) -> impl Iterator<Item = Command> + 'a {
     ESCAPE_ROUTES
         .into_iter()
-        .filter(|&route| knows_escape_route(spy, route))
+        .filter(|&route| assessment.escape(route).is_ok())
         .map(move |route| Command::Escape { spy: id, route })
 }
 
@@ -41,8 +44,8 @@ fn spy_options<'a>(
     actor: PlayerId,
     id: UnitId,
     spy: Option<&Spy>,
-    assessment: impl FnOnce() -> assessment::Assessment<'a>,
-    unrestricted: impl FnOnce() -> bool,
+    assessment: assessment::Assessment<'a>,
+    promotions: impl FnOnce(&Spy) -> Vec<Command>,
     destinations: impl FnOnce() -> Vec<CityId>,
     own_districts: impl FnOnce(CityId) -> Vec<DistrictId>,
 ) -> Vec<Family> {
@@ -55,7 +58,7 @@ fn spy_options<'a>(
     if let Some(spy) = spy {
         if escape_pending(spy) {
             add(
-                escape_options(id, spy).collect(),
+                escape_options(id, &assessment).collect(),
                 false,
                 vec![Obligation::SpyEscape(id)],
             );
@@ -68,13 +71,7 @@ fn spy_options<'a>(
     }
     if travel::idle(spy) {
         if let Some(spy) = spy.filter(|s| s.promotion_pending) {
-            add(
-                promotion_choices(spy, unrestricted())
-                    .map(|promotion| Command::Promote { spy: id, promotion })
-                    .collect(),
-                false,
-                vec![],
-            );
+            add(promotions(spy), false, vec![]);
         }
         add(
             destinations()
@@ -88,7 +85,6 @@ fn spy_options<'a>(
     if let Some(spy) = spy
         && let MissionState::Ready { city, owner } = spy.status
     {
-        let assessment = assessment();
         let districts = if owner == actor {
             own_districts(city)
         } else {
@@ -219,8 +215,12 @@ impl<'a> Borrowed<'a> {
                 self.actor,
                 id,
                 spy,
-                || self.assessment(id, spy),
-                || all_promotions(self.rules, self.game, self.actor),
+                self.assessment(id, spy),
+                |spy| {
+                    promotion_choices(self.rules, self.game, spy)
+                        .map(|promotion| Command::Promote { spy: id, promotion })
+                        .collect()
+                },
                 || {
                     if !self.can_deploy(id, spy) {
                         return Vec::new();
@@ -251,9 +251,10 @@ impl<'a> Borrowed<'a> {
     }
 
     pub(crate) fn escape_options(&self, id: UnitId) -> Vec<Command> {
-        self.own_agent(id)
-            .filter(|spy| self.enabled() && escape_pending(spy))
-            .map_or_else(Vec::new, |spy| escape_options(id, spy).collect())
+        if !self.enabled() {
+            return Vec::new();
+        }
+        escape_options(id, &self.assessment(id, self.own_agent(id))).collect()
     }
 
     pub(crate) fn allows(&self, command: &Command) -> bool {
@@ -270,12 +271,10 @@ impl<'a> Borrowed<'a> {
                 mission, district, ..
             } => self.assessment(id, spy).start(mission, district).is_ok(),
             Command::Recall { .. } => spy.is_some_and(can_recall),
-            Command::Escape { route, .. } => {
-                spy.is_some_and(|spy| escape_pending(spy) && knows_escape_route(spy, route))
-            }
+            Command::Escape { route, .. } => self.assessment(id, spy).escape(route).is_ok(),
             Command::Promote { promotion, .. } => spy.is_some_and(|spy| {
                 travel::idle(Some(spy))
-                    && promotion_choices(spy, all_promotions(self.rules, self.game, self.actor))
+                    && promotion_choices(self.rules, self.game, spy)
                         .any(|choice| choice == promotion)
             }),
             Command::Release { .. } => self.holds(id),

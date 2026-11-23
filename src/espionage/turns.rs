@@ -11,6 +11,8 @@ pub(crate) fn unit_removed(game: &mut Game, id: UnitId) {
         .pursuit
         .retain(|&spy, pursuit| spy != id && pursuit.retain_counterspy(|guard| guard != id));
     game.systems.espionage.siphon_estimates.remove(&id);
+    game.systems.espionage.stock_escape_plots.remove(&id);
+    game.systems.espionage.stock_experience.remove(&id);
 }
 
 fn siphon_target(spy: &Spy) -> Option<PlayerId> {
@@ -87,7 +89,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
             if own_spy(game, s.owner, id) {
                 kill(rules, game, id);
             } else {
-                game.systems.espionage.spies.remove(&id);
+                unit_removed(game, id);
             }
             continue;
         }
@@ -204,7 +206,9 @@ fn refresh(rules: &Ruleset, game: &mut Game, id: UnitId, city: CityId) {
         .iter()
         .filter(|(_, d)| d.city == city)
         .filter_map(|(district, d)| {
-            let kind = if !escaping && completed_commercial_hub(rules, d) {
+            let kind = if escaping && travel::stock(rules) {
+                crate::production::district_completed(d).then_some(d.kind.as_str())?
+            } else if !escaping && completed_commercial_hub(rules, d) {
                 "commercial_hub"
             } else if !crate::production::district_operational(d) {
                 return None;
@@ -278,16 +282,15 @@ fn resolve_offense(
     let succeeded = effect.is_some();
     game.systems.espionage.siphon_estimates.remove(&id);
     let counterspy = guard.filter(|_| !stock).map(|(id, _)| id);
-    let pursuit = match effect {
+    let (pursuit, reward_delivered) = match effect {
         Some(OperationEffect::Loot(reward)) if detected => {
-            Some(Pursuit::Loot { counterspy, reward })
+            (Some(Pursuit::Loot { counterspy, reward }), false)
         }
         Some(OperationEffect::Loot(reward)) => {
-            reward.deliver(rules, game, actor, op.city, op.owner);
-            None
+            (None, reward.deliver(rules, game, actor, op.city, op.owner))
         }
-        _ if detected => counterspy.map(Pursuit::Counterspy),
-        _ => None,
+        Some(OperationEffect::Applied) => (counterspy.map(Pursuit::Counterspy), true),
+        None => (counterspy.map(Pursuit::Counterspy), false),
     };
     if succeeded {
         if op.mission == Mission::StealTechBoost
@@ -310,8 +313,12 @@ fn resolve_offense(
                 crate::research_boosts::Historical::SpySucceeded,
             ),
         );
-        if op.mission != Mission::SiphonFunds || !detected {
-            award_experience(game, id);
+        if if stock {
+            reward_delivered
+        } else {
+            op.mission != Mission::SiphonFunds || !detected
+        } {
+            award_experience(rules, game, id);
         }
     }
     if detected {
@@ -331,11 +338,17 @@ fn resolve_offense(
                 crate::diplomacy::PromiseKind::StopSpying,
             );
         }
+        if stock
+            && !outcome.intercepted()
+            && let Some(plot) = target_plot(game, op.city, op.district)
+        {
+            game.systems.espionage.stock_escape_plots.insert(id, plot);
+        }
     }
     if outcome.intercepted() {
         capture_or_kill(rules, game, id, op.owner, outcome == MissionOutcome::Killed);
         if stock && let Some((guard, _)) = guard {
-            reward_counterspy(game, guard);
+            reward_counterspy(rules, game, guard);
         }
     } else {
         let spy = game.systems.espionage.spies.get_mut(&id).unwrap();
@@ -354,7 +367,7 @@ fn resolve_offense(
     (succeeded, outcome)
 }
 
-fn reward_counterspy(game: &mut Game, id: UnitId) {
+fn reward_counterspy(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(&MissionState::Active {
         city,
         owner,
@@ -364,7 +377,7 @@ fn reward_counterspy(game: &mut Game, id: UnitId) {
     else {
         return;
     };
-    award_experience(game, id);
+    award_experience(rules, game, id);
     game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Ready { city, owner };
 }
 
@@ -436,6 +449,14 @@ fn establish(
     owner: PlayerId,
     events: &mut Vec<String>,
 ) {
+    if travel::stock(rules)
+        && matches!(
+            game.systems.espionage.spies[&id].status,
+            MissionState::Traveling { .. }
+        )
+    {
+        restore_stock_selections(game, id);
+    }
     game.units.reattach_owner_slot(id);
     game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Ready { city, owner };
     refresh(rules, game, id, city);
@@ -517,7 +538,7 @@ fn advance_spies(
         .collect();
     let mut events = vec![];
     for id in units {
-        initialize(game, id, actor);
+        initialize(rules, game, id, actor);
         let spy = &game.systems.espionage.spies[&id];
         if !include(spy) {
             continue;
@@ -644,8 +665,19 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         if !own_spy(game, s.owner, id)
             || s.level > 3
             || s.promotions.len() > usize::from(s.level)
-            || s.promotion_offers.len() > 3
-            || !s.promotion_offers.is_disjoint(&s.promotions)
+            || s.promotion_offers.len()
+                > if travel::stock(rules) {
+                    PROMOTIONS.len()
+                } else {
+                    3
+                }
+            || s.promotion_offers
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .len()
+                != s.promotion_offers.len()
+            || !travel::stock(rules) && s.promotion_offers.iter().any(|p| s.promotions.contains(p))
             || !s.promotion_pending && !s.promotion_offers.is_empty()
         {
             return Err("invalid spy roster or rank".into());
@@ -718,6 +750,25 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             }
         }
     }
+    if state.stock_escape_plots.iter().any(|(id, &plot)| {
+        !travel::stock(rules)
+            || game.board.get(plot).is_none()
+            || state
+                .spies
+                .get(id)
+                .is_none_or(|spy| !matches!(spy.status, MissionState::EscapeChoice { .. }))
+    }) || state.stock_experience.iter().any(|(id, &experience)| {
+        !travel::stock(rules)
+            || state.spies.get(id).is_none_or(|spy| {
+                if spy.promotion_pending {
+                    spy.level >= 3 || experience != next_threshold(spy.level)
+                } else {
+                    spy.level == 0 || experience != next_threshold(spy.level - 1)
+                }
+            })
+    }) {
+        return Err("invalid stock Spy progression or escape location".into());
+    }
     for (actor, cities) in &state.sources {
         if !game.players.contains(*actor)
             || cities.iter().any(|(city, source)| {
@@ -745,6 +796,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             let valid = match reward {
                 Loot::Gold(gold) => *gold >= 0,
                 Loot::Eureka(key) => rules.technologies.contains_key(key),
+                Loot::GreatWork(id) => travel::stock(rules) && *id != u32::MAX,
             };
             if !valid {
                 return Err("invalid loot awaiting spy escape".into());
