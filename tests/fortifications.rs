@@ -2244,7 +2244,7 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
         model::{Player, PlayerKind, Terrain},
     };
 
-    let add_nonmajor = |game: &mut Game, kind| {
+    let add_nonmajor = |sim: &mut Simulator, kind| {
         let mut player = Player {
             alive: true,
             kind,
@@ -2253,8 +2253,12 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
         if kind == PlayerKind::CityState {
             player.government = "chiefdom".into();
             player.government_history = c6_sim::government::initial_history(&player.government);
+            player.last_adopted_government_by_tier =
+                c6_sim::government::initial_tier_history(&sim.rules, &player.government);
         }
-        game.players.insert(player)
+        let id = sim.game.players.insert(player);
+        c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, id);
+        id
     };
 
     for (attacker_kind, defender_kind, unit_kind) in [
@@ -2265,7 +2269,7 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
     ] {
         let (mut sim, _, target, _, _) = fixture();
         let major = PlayerId(1);
-        let actor = add_nonmajor(&mut sim.game, attacker_kind);
+        let actor = add_nonmajor(&mut sim, attacker_kind);
         let site = S::City(target);
         let plot = view(&sim, site).plot;
         let (defender, original_city) = if defender_kind == PlayerKind::Major {
@@ -2274,7 +2278,7 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
             transfer_city(&sim.rules, &mut sim.game, original_city, PlayerId(0)).unwrap();
             (major, original_city)
         } else {
-            let defender = add_nonmajor(&mut sim.game, defender_kind);
+            let defender = add_nonmajor(&mut sim, defender_kind);
             transfer_city(&sim.rules, &mut sim.game, target, defender).unwrap();
             sim.game.cities.get_mut(target).unwrap().founder = defender;
             (defender, target)
