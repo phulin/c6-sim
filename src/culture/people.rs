@@ -4145,6 +4145,11 @@ mod stock_timeline_tests {
         for _ in 0..game.systems.geography.river_names.len() + named_volcanoes {
             expected_rng.next_u64();
         }
+        // The Information Era start draws one era each for its six Antiquity
+        // Sites and two Shipwrecks.
+        for _ in 0..8 {
+            expected_rng.next_u64();
+        }
         assert_eq!(game.rng.gameplay, expected_rng);
 
         let simulator = Simulator::new(rules.clone(), game).unwrap();

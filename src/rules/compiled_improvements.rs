@@ -81,7 +81,9 @@ mod tests {
         MovementPoints,
         engine::{Command, Error, Simulator, transfer_city},
         ids::{CityId, PlayerId, PlotId, UnitId},
-        model::{Game, Improvement, PlayerKind, Plot, Terrain, Unit},
+        model::{
+            Game, Improvement, PlayerKind, Plot, Terrain, Unit, VictoryConditions, VictoryKind,
+        },
         query::{CitySettlementQueries, tile_yields, worked_plot_yields_with},
         setup::{GameConfig, new_game},
         visibility::refresh_visibility,
@@ -164,6 +166,11 @@ mod tests {
                 city_states: 0,
                 barbarians: false,
                 tribal_villages: false,
+                victory_conditions: VictoryConditions::from_enabled(
+                    VictoryKind::ALL
+                        .into_iter()
+                        .filter(|&kind| kind != VictoryKind::Domination),
+                ),
                 ..Default::default()
             },
         )

@@ -2718,7 +2718,13 @@ mod tests {
         let mut sim = unit_order_fixture();
         let actor = sim.game.active_player;
         let warrior = add_unit(&mut sim.game, actor, PlotId(0), "warrior", 65);
-        let galley = add_unit(&mut sim.game, actor, PlotId(1), "galley", 75);
+        let galley_plot = PlotId(1);
+        *sim.game.board.get_mut(galley_plot).unwrap() = Plot {
+            terrain: crate::model::Terrain::Coast,
+            owner: Some(actor),
+            ..Plot::default()
+        };
+        let galley = add_unit(&mut sim.game, actor, galley_plot, "galley", 75);
         let scout = add_unit(&mut sim.game, actor, PlotId(2), "scout", 100);
         sim.game.units.get_mut(scout).unwrap().standing_order = StandingOrder::Sleep;
         sim.game.units.get_mut(scout).unwrap().movement = MovementPoints::ZERO;
