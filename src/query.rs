@@ -407,11 +407,11 @@ fn tile_yields_inner(
     {
         return Yields::ZERO;
     }
-    if crate::geography::natural_wonder_at(game, plot).is_some() {
+    if let Some((_, wonder)) = crate::geography::natural_wonder_at(game, plot) {
         if flight {
             return Yields::ZERO;
         }
-        return crate::geography::tile_yields(rules, game, plot)
+        return crate::geography::tile_yields_with_wonder(game, plot, Some(wonder))
             + crate::civilization::traits::contextual_plot_yields(rules, game, plot);
     }
     if p.terrain == Terrain::Mountain {
@@ -452,7 +452,7 @@ fn tile_yields_inner(
     }
     y += crate::culture::corporation_tile_yields(game, plot);
     if !flight {
-        y += crate::geography::tile_yields(rules, game, plot);
+        y += crate::geography::tile_yields_with_wonder(game, plot, None);
         y += crate::environment::plot_yield_adjustment(game, plot);
     }
     y += crate::civilization::traits::contextual_plot_yields(rules, game, plot);

@@ -364,23 +364,40 @@ pub fn has_freshwater(game: &Game, plot: PlotId) -> bool {
         })
 }
 
-fn adjacent_instances(game: &Game, plot: PlotId) -> Vec<(WonderId, &WonderInstance, usize)> {
-    let ns = game.board.neighbors(plot);
+fn adjacent_instances(
+    game: &Game,
+    plot: PlotId,
+) -> impl Iterator<Item = (WonderId, &WonderInstance, usize)> {
+    let mut neighbors = [PlotId(0); 6];
+    let count = game.board.neighbors_into(plot, &mut neighbors).len();
     game.systems
         .geography
         .wonders
         .iter()
-        .filter_map(|(id, w)| {
-            let n = ns.iter().filter(|p| w.tiles.contains(p)).count();
+        .filter_map(move |(id, w)| {
+            let n = neighbors[..count]
+                .iter()
+                .filter(|p| w.tiles.contains(p))
+                .count();
             (n > 0).then_some((*id, w, n))
         })
-        .collect()
 }
+
 pub fn tile_yields(_rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
-    let mut y = natural_wonder_at(game, plot).map_or(Yields::ZERO, |(_, k)| definition(k).yields);
-    if natural_wonder_at(game, plot).is_some_and(|(_, k)| k == NaturalWonder::EyeOfTheSahara)
-        && game.world.era as u8 >= Era::Atomic as u8
-    {
+    tile_yields_with_wonder(
+        game,
+        plot,
+        natural_wonder_at(game, plot).map(|(_, kind)| kind),
+    )
+}
+
+pub(crate) fn tile_yields_with_wonder(
+    game: &Game,
+    plot: PlotId,
+    on_plot: Option<NaturalWonder>,
+) -> Yields {
+    let mut y = on_plot.map_or(Yields::ZERO, |kind| definition(kind).yields);
+    if on_plot == Some(NaturalWonder::EyeOfTheSahara) && game.world.era as u8 >= Era::Atomic as u8 {
         y.production += 100;
         y.science += 300;
     }
@@ -412,7 +429,7 @@ pub fn tile_yields(_rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
 /// Public natural-wonder-only adjacency contribution in the standard profile.
 pub fn district_adjacency(game: &Game, plot: PlotId, kind: &str) -> i32 {
     use crate::rules::DistrictAdjacencySource;
-    let wonders = adjacent_instances(game, plot);
+    let wonders: Vec<_> = adjacent_instances(game, plot).collect();
     crate::standard_rules::district_adjacency_rules(kind)
         .into_iter()
         .filter_map(|rule| {
@@ -439,10 +456,7 @@ pub(crate) fn natural_wonder_mountain_adjacency(kind: NaturalWonder) -> bool {
     )
 }
 pub fn production_bonus(game: &Game, plot: PlotId) -> i32 {
-    if adjacent_instances(game, plot)
-        .iter()
-        .any(|(_, w, _)| w.kind == NaturalWonder::IkKil)
-    {
+    if adjacent_instances(game, plot).any(|(_, w, _)| w.kind == NaturalWonder::IkKil) {
         50
     } else {
         0
@@ -477,7 +491,6 @@ fn current_city_amenities(game: &Game, city: CityId) -> i32 {
             .any(|d| {
                 d.kind == "entertainment_complex"
                     && adjacent_instances(game, d.plot)
-                        .iter()
                         .any(|(_, w, _)| w.kind == NaturalWonder::Pamukkale)
             }),
     )
@@ -1052,10 +1065,7 @@ pub fn healing_bonus(game: &Game, unit: UnitId) -> i32 {
     let Some(u) = game.units.get(unit) else {
         return 0;
     };
-    if adjacent_instances(game, u.plot)
-        .iter()
-        .any(|(_, w, _)| w.kind == NaturalWonder::DeadSea)
-    {
+    if adjacent_instances(game, u.plot).any(|(_, w, _)| w.kind == NaturalWonder::DeadSea) {
         100
     } else {
         i32::from(has_gift(game, unit, Gift::WaterOfLife)) * 10
@@ -1115,9 +1125,7 @@ pub(crate) fn truth_entry_hill_discount(
 ) -> bool {
     entry_hill_discount(
         definition,
-        adjacent_instances(game, plot)
-            .into_iter()
-            .map(|(_, w, _)| w.kind),
+        adjacent_instances(game, plot).map(|(_, w, _)| w.kind),
     )
 }
 
@@ -1188,7 +1196,6 @@ fn grant_unit_abilities(
     let land_combat = def.domain == Domain::Land && def.melee > 0;
     let naval = def.domain == Domain::Sea && def.melee > 0;
     let adj: Vec<_> = adjacent_instances(game, plot)
-        .into_iter()
         .map(|(id, w, _)| (id, w.kind))
         .collect();
     let mut gifts = Vec::new();
@@ -1696,5 +1703,50 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
         && game.systems.geography.foreign_airfields_built.insert(actor)
     {
         crate::research_boosts::mark(game, actor, crate::research_boosts::Source::ForeignAirfield);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::setup::{GameConfig, new_game};
+
+    #[test]
+    fn streamed_wonder_neighbors_keep_wrapped_counts_and_wonder_order() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(2, 3, true, Plot::default());
+        let source = PlotId(0);
+        game.board.get_mut(source).unwrap().hills = true;
+        game.systems.geography.wonders = [
+            (
+                WonderId(9),
+                WonderInstance {
+                    kind: NaturalWonder::MountRoraima,
+                    tiles: [PlotId(1), PlotId(2), PlotId(4)].into(),
+                },
+            ),
+            (
+                WonderId(2),
+                WonderInstance {
+                    kind: NaturalWonder::TorresDelPaine,
+                    tiles: [PlotId(3), PlotId(5)].into(),
+                },
+            ),
+        ]
+        .into();
+
+        assert_eq!(
+            adjacent_instances(&game, source)
+                .map(|(id, _, count)| (id, count))
+                .collect::<Vec<_>>(),
+            [(WonderId(2), 1), (WonderId(9), 2)]
+        );
+        let yields = tile_yields(&rules, &game, source);
+        assert_eq!(
+            (yields.food, yields.production, yields.science),
+            (200, 100, 200)
+        );
+        assert_eq!(district_adjacency(&game, source, "holy_site"), 600);
     }
 }
