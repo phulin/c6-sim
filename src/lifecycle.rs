@@ -828,25 +828,22 @@ fn gain_city(game: &mut Game, owner: PlayerId, city: CityId) {
     }
 }
 
+pub(crate) fn occupied_city_slots(player: &Player) -> impl Iterator<Item = (u32, CityId)> {
+    (0..)
+        .filter(|slot| !player.free_city_slots.contains(slot))
+        .zip(player.cities.iter().copied())
+}
+
 fn lose_city(game: &mut Game, owner: PlayerId, city: CityId) {
     crate::resources::remove_city_luxury_awards(game, owner, city);
     game.systems.diplomacy.weariness_city_losses.remove(&city);
     let player = game.players.get_mut(owner).unwrap();
-    if let Some(index) = player.cities.iter().position(|&id| id == city) {
-        // Each gap before the city shifts its physical slot past its live-list index.
-        let mut slot = index;
-        let mut gaps = player.free_city_slots.clone();
-        gaps.sort_unstable();
-        for gap in gaps {
-            if gap as usize > slot {
-                break;
-            }
-            slot += 1;
-        }
+    let occupied = occupied_city_slots(player)
+        .enumerate()
+        .find(|&(_, (_, id))| id == city);
+    if let Some((index, (slot, _))) = occupied {
         player.cities.remove(index);
-        player
-            .free_city_slots
-            .push(u32::try_from(slot).expect("city slot space exhausted"));
+        player.free_city_slots.push(slot);
     }
     crate::diplomacy::on_citystate_city_lost(game, owner);
     crate::capital::city_lost(game, owner, city);

@@ -1,4 +1,5 @@
 //! Explicit ordinary scored competitions, authoritative clocks, and real prizes.
+use super::scoring::{PrizeRequirement, StockPrize};
 use super::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -334,7 +335,15 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             state.scored_discussions.get(&c.kind),
             Some(ScoredDiscussion::Started { index }) if *index == i
         );
-        let last_scoring_turn = c.deadline.saturating_sub(u32::from(stock));
+        let stock_prizes = stock && game.ruleset_id == crate::content::STOCK_RULESET_ID;
+        let empty = stock_prizes
+            && game.turn > c.opened
+            && !c.members.iter().any(|actor| living.contains(actor));
+        let last_scoring_turn = if empty {
+            c.deadline.min(game.turn).saturating_sub(1).max(c.opened)
+        } else {
+            c.deadline.saturating_sub(u32::from(stock))
+        };
         let mut scores = vec![];
         if c.kind != ScoredKind::NobelPeace
             && c.last_scored_turn < game.turn
@@ -399,30 +408,43 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             *s = s.saturating_add(increment);
         }
         c.last_scored_turn = game.turn.min(last_scoring_turn);
-        if game.turn < c.deadline {
+        if game.turn < c.deadline && !empty {
             continue;
         }
         c.resolved = true;
-        c.deadline = last_scoring_turn;
+        c.deadline = if stock_prizes {
+            game.turn.saturating_sub(1).max(c.opened)
+        } else {
+            last_scoring_turn
+        };
         let kind = c.kind;
-        let eligible_scores = c
-            .scores
+        let eligible_scores: Vec<_> = c
+            .members
             .iter()
-            .filter(|(actor, _)| living.contains(actor))
-            .map(|(&actor, &score)| (actor, score))
+            .copied()
+            .filter(|actor| living.contains(actor))
+            .map(|actor| (actor, c.scores.get(&actor).copied().unwrap_or(0)))
             .collect();
-        let awards = scoring::medals(&eligible_scores);
-        for (actor, medals) in awards {
-            if medals == scoring::Medals::default() {
-                continue;
-            }
-            award_prizes(
+        if stock_prizes {
+            award_stock_prizes(
                 rules,
                 game,
-                actor,
-                scoring::prizes(kind, medals),
+                &eligible_scores,
+                scoring::stock_prizes(kind),
                 &mut events,
             );
+        } else {
+            for (actor, medals) in scoring::medals(&eligible_scores.into_iter().collect()) {
+                if medals != scoring::Medals::default() {
+                    award_prizes(
+                        rules,
+                        game,
+                        actor,
+                        scoring::prizes(kind, medals),
+                        &mut events,
+                    );
+                }
+            }
         }
         if stock {
             events.push(format!("Scored competition {} completed", kind.name()));
@@ -447,6 +469,115 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     });
     events
 }
+
+pub(super) fn award_stock_prizes(
+    rules: &Ruleset,
+    game: &mut Game,
+    enrollment: &[(PlayerId, i64)],
+    prizes: &[(PrizeRequirement, StockPrize)],
+    events: &mut Vec<String>,
+) {
+    let medals = scoring::stock_medals(enrollment.iter().copied());
+    for &(requirement, ref prize) in prizes {
+        let mut recipients: Vec<_> = medals
+            .iter()
+            .filter(|&(_, &medals)| requirement.met(medals))
+            .filter_map(|(&actor, _)| {
+                // Capital components sort by their owner-local city slot, then owner.
+                let slot = if matches!(prize, StockPrize::GreatPerson(_)) {
+                    let player = game.players.get(actor)?;
+                    let capital = player.capital?;
+                    crate::lifecycle::occupied_city_slots(player)
+                        .find(|&(_, city)| city == capital)?
+                        .0
+                } else {
+                    0
+                };
+                Some((slot, actor))
+            })
+            .collect();
+        recipients.sort_unstable();
+        for (_, actor) in recipients {
+            match *prize {
+                StockPrize::VictoryPoints(amount) => award_victory_points(game, actor, amount),
+                StockPrize::Favor(amount) => award_completion_favor(rules, game, actor, amount),
+                StockPrize::GreatPerson(class) => {
+                    if let Err(reason) =
+                        crate::culture::grant_competition_person(rules, game, actor, class)
+                    {
+                        events.push(format!("No remaining {class:?} prize: {reason}"));
+                    }
+                }
+                StockPrize::ResearchBoosts {
+                    kind,
+                    count,
+                    first_era,
+                    last_era,
+                } => award_stock_boosts(rules, game, actor, kind, count, first_era..=last_era),
+                StockPrize::Bonus(ref bonus) => award_bonuses(game, actor, bonus),
+            }
+        }
+    }
+}
+
+fn award_victory_points(game: &mut Game, actor: PlayerId, amount: u32) {
+    if let Some(player) = game.players.get_mut(actor) {
+        player.diplomatic_victory_points = player.diplomatic_victory_points.saturating_add(amount);
+    }
+}
+
+fn award_great_person(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    class: crate::culture::Class,
+    events: &mut Vec<String>,
+) {
+    if let Err(reason) = crate::culture::grant_person(rules, game, actor, class) {
+        events.push(format!("No remaining {class:?} prize: {reason}"));
+    }
+}
+
+fn award_stock_boosts(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: crate::research::ResearchKind,
+    count: u32,
+    eras: std::ops::RangeInclusive<Era>,
+) {
+    use crate::{research::ResearchKind, standard_rules::definition_order};
+
+    let definitions = kind.definitions(rules);
+    let order = match kind {
+        ResearchKind::Civic => definition_order::CIVICS,
+        ResearchKind::Technology => definition_order::TECHNOLOGIES,
+    };
+    let player = game.players.get(actor).unwrap();
+    let mut choices: Vec<_> = order
+        .iter()
+        .copied()
+        .filter_map(|key| {
+            let era = definitions.get(key)?.era;
+            (eras.contains(&era)
+                && crate::research_boosts::catalog::stock_boost_percent(kind, key).is_some()
+                && kind.can_receive_boost(player, key)
+                && crate::research::full_cost(rules, game, kind, key).is_some())
+            .then_some((key, era))
+        })
+        .collect();
+    // Rewards visit era rows in order, then research definitions within each era.
+    choices.sort_by_key(|&(_, era)| era);
+    for _ in 0..count {
+        if choices.is_empty() {
+            break;
+        }
+        let index = game.rng.gameplay.native_below(choices.len() as u16) as usize;
+        let (key, _) = choices.remove(index);
+        let _ = crate::research::grant_boost(rules, game, actor, key, kind);
+    }
+}
+
 fn award_prizes(
     rules: &Ruleset,
     game: &mut Game,
@@ -454,11 +585,7 @@ fn award_prizes(
     p: Prizes,
     events: &mut Vec<String>,
 ) {
-    if let Some(player) = game.players.get_mut(actor) {
-        player.diplomatic_victory_points = player
-            .diplomatic_victory_points
-            .saturating_add(p.victory_points);
-    }
+    award_victory_points(game, actor, p.victory_points);
     award_completion_favor(rules, game, actor, p.favor);
     if p.free_civics > 0 {
         let credit = game
@@ -470,35 +597,7 @@ fn award_prizes(
         credit.free_civics = credit.free_civics.saturating_add(p.free_civics);
         on_civic_selected(rules, game, actor);
     }
-    let bonus = game.systems.congress.bonuses.entry(actor).or_default();
-    bonus.recruitment_point_credit = bonus
-        .recruitment_point_credit
-        .saturating_add(p.bonuses.recruitment_point_credit);
-    bonus.campus_tourism = bonus
-        .campus_tourism
-        .saturating_add(p.bonuses.campus_tourism);
-    bonus.athletic_tourism = bonus
-        .athletic_tourism
-        .saturating_add(p.bonuses.athletic_tourism);
-    bonus.rock_album_sales = bonus
-        .rock_album_sales
-        .saturating_add(p.bonuses.rock_album_sales);
-    bonus.rock_purchase_discount = bonus
-        .rock_purchase_discount
-        .saturating_add(p.bonuses.rock_purchase_discount)
-        .min(100);
-    bonus.university_resources = bonus
-        .university_resources
-        .saturating_add(p.bonuses.university_resources);
-    bonus.laboratory_resources = bonus
-        .laboratory_resources
-        .saturating_add(p.bonuses.laboratory_resources);
-    bonus.expedition_speed = bonus
-        .expedition_speed
-        .saturating_add(p.bonuses.expedition_speed);
-    bonus.space_production_percent = bonus
-        .space_production_percent
-        .saturating_add(p.bonuses.space_production_percent);
+    award_bonuses(game, actor, &p.bonuses);
     for _ in 0..p.random_technology_boosts {
         let player = game.players.get(actor).unwrap();
         let mut choices: Vec<_> = rules
@@ -528,12 +627,42 @@ fn award_prizes(
     }
     for (class, count) in p.great_people {
         for _ in 0..count {
-            match crate::culture::grant_person(rules, game, actor, class) {
-                Ok(_) => {}
-                Err(reason) => events.push(format!("No remaining {class:?} prize: {reason}")),
-            }
+            award_great_person(rules, game, actor, class, events);
         }
     }
+}
+
+fn award_bonuses(game: &mut Game, actor: PlayerId, amount: &CompetitionBonuses) {
+    let bonus = game.systems.congress.bonuses.entry(actor).or_default();
+    bonus.recruitment_point_credit = bonus
+        .recruitment_point_credit
+        .saturating_add(amount.recruitment_point_credit);
+    bonus.free_great_person_points = bonus
+        .free_great_person_points
+        .saturating_add(amount.free_great_person_points);
+    bonus.campus_tourism = bonus.campus_tourism.saturating_add(amount.campus_tourism);
+    bonus.athletic_tourism = bonus
+        .athletic_tourism
+        .saturating_add(amount.athletic_tourism);
+    bonus.rock_album_sales = bonus
+        .rock_album_sales
+        .saturating_add(amount.rock_album_sales);
+    bonus.rock_purchase_discount = bonus
+        .rock_purchase_discount
+        .saturating_add(amount.rock_purchase_discount)
+        .min(100);
+    bonus.university_resources = bonus
+        .university_resources
+        .saturating_add(amount.university_resources);
+    bonus.laboratory_resources = bonus
+        .laboratory_resources
+        .saturating_add(amount.laboratory_resources);
+    bonus.expedition_speed = bonus
+        .expedition_speed
+        .saturating_add(amount.expedition_speed);
+    bonus.space_production_percent = bonus
+        .space_production_percent
+        .saturating_add(amount.space_production_percent);
 }
 pub fn competition_tourism(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
@@ -569,6 +698,14 @@ pub fn great_person_cost_credit(game: &Game, actor: PlayerId) -> i32 {
         .bonuses
         .get(&actor)
         .map_or(0, |b| b.recruitment_point_credit.saturating_mul(100))
+}
+
+pub(crate) fn free_great_person_points(game: &Game, actor: PlayerId) -> i32 {
+    game.systems
+        .congress
+        .bonuses
+        .get(&actor)
+        .map_or(0, |b| b.free_great_person_points.saturating_mul(100))
 }
 pub fn rock_album_sales(game: &Game, actor: PlayerId) -> u32 {
     game.systems
@@ -702,7 +839,8 @@ pub(super) fn validate_competition_state(game: &Game) -> Result<(), String> {
             Some(ScoredDiscussion::Started { index: started }) if *started == index
         );
         if competition.opened > game.turn
-            || competition.deadline <= competition.opened
+            || competition.deadline < competition.opened
+            || (competition.deadline == competition.opened && !competition.resolved)
             || competition.last_scored_turn < competition.opened
             || competition.last_scored_turn > game.turn
             || (competition.members.is_empty() && !competition.resolved && !stock)
@@ -738,6 +876,7 @@ pub(super) fn validate_competition_state(game: &Game) -> Result<(), String> {
     }
     for bonus in game.systems.congress.bonuses.values() {
         if bonus.recruitment_point_credit < 0
+            || bonus.free_great_person_points < 0
             || bonus.campus_tourism < 0
             || bonus.athletic_tourism < 0
             || !(0..=100).contains(&bonus.rock_purchase_discount)

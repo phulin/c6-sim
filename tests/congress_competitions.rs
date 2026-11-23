@@ -107,6 +107,10 @@ fn vote(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: c::Command) 
 
 /// Find this category via ordinary scheduling.
 fn open_session_for(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
+    assert!(try_open_session_for(rules, game, kind));
+}
+
+fn try_open_session_for(rules: &Ruleset, game: &mut Game, kind: ScoredKind) -> bool {
     match kind {
         ScoredKind::WorldsFair => game.world.era = Era::Modern,
         ScoredKind::InternationalSpaceStation => game.world.era = Era::Future,
@@ -128,19 +132,10 @@ fn open_session_for(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
             .iter()
             .any(|agenda| agenda.resolution == Resolution::ScoredCompetition(kind))
         {
-            break;
+            return true;
         }
     }
-    assert!(
-        game.systems
-            .congress
-            .session
-            .as_ref()
-            .unwrap()
-            .agenda
-            .iter()
-            .any(|agenda| agenda.resolution == Resolution::ScoredCompetition(kind))
-    );
+    false
 }
 
 fn approve_competition(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
@@ -634,7 +629,97 @@ fn climate_scores_raw_emissions_and_decommission_removes_the_actual_plant() {
 }
 
 #[test]
-fn gp_income_filters_nobel_classes_and_fair_prices_all_future_recruits() {
+fn tied_climate_leaders_get_first_place_and_only_their_positional_prize() {
+    let (rules, mut game) = fixture();
+    start(&rules, &mut game, ScoredKind::ClimateAccords);
+    let leaders = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    let rewards_before: Vec<_> = leaders
+        .iter()
+        .map(|&actor| {
+            let player = game.players.get(actor).unwrap();
+            (player.diplomatic_victory_points, player.diplomatic_favor)
+        })
+        .collect();
+    for actor in leaders {
+        game.systems.congress.scored[0].scores.insert(actor, 70_000);
+    }
+    let rng = game.rng.clone();
+    finish(&rules, &mut game);
+    for ((actor, (points, favor)), prize) in
+        leaders.into_iter().zip(rewards_before).zip([100, 50, 0])
+    {
+        let player = game.players.get(actor).unwrap();
+        assert_eq!(player.diplomatic_victory_points, points + 2);
+        assert_eq!(player.diplomatic_favor, favor + prize);
+    }
+    assert_eq!(game.rng, rng);
+}
+
+#[test]
+fn worlds_fair_grants_era_ordered_inspirations_without_replacement() {
+    let (rules, mut game) = fixture();
+    start(&rules, &mut game, ScoredKind::WorldsFair);
+    let silver = PlayerId(0);
+    let bronze = PlayerId(1);
+    game.systems.congress.scored[0]
+        .scores
+        .insert(silver, 20_000);
+    game.systems.congress.scored[0]
+        .scores
+        .insert(bronze, 10_000);
+    let pools = [
+        (
+            silver,
+            &["scorched_earth", "urbanization", "conservation"][..],
+        ),
+        (bronze, &["mass_media"][..]),
+    ];
+    for (actor, candidates) in pools {
+        let player = game.players.get_mut(actor).unwrap();
+        player.boosted_civics.extend(
+            rules
+                .civics
+                .iter()
+                .filter(|(key, def)| {
+                    (Era::Industrial..=Era::Information).contains(&def.era)
+                        && !candidates.contains(&key.as_str())
+                })
+                .map(|(key, _)| key.clone()),
+        );
+    }
+    game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(1);
+    let mut expected_rng = game.rng.clone();
+    assert_eq!(expected_rng.gameplay.below(3), Some(0));
+    assert_eq!(expected_rng.gameplay.below(2), Some(1));
+    assert_eq!(expected_rng.gameplay.below(1), Some(0));
+    let mut replay: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+    for state in [&mut game, &mut replay] {
+        finish(&rules, state);
+        assert_eq!(state.rng, expected_rng);
+        let player = state.players.get(silver).unwrap();
+        assert!(player.boosted_civics.contains("scorched_earth"));
+        assert!(player.boosted_civics.contains("conservation"));
+        assert!(!player.boosted_civics.contains("urbanization"));
+        assert!(
+            state
+                .players
+                .get(bronze)
+                .unwrap()
+                .boosted_civics
+                .contains("mass_media")
+        );
+        assert!(state.systems.congress.prize_credits.is_empty());
+        c::on_round(&rules, state);
+        assert_eq!(state.rng, expected_rng);
+    }
+    assert_eq!(
+        serde_json::to_vec(&game).unwrap(),
+        serde_json::to_vec(&replay).unwrap()
+    );
+}
+
+#[test]
+fn gp_income_filters_nobel_classes_and_fair_adds_free_points_to_each_class() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
@@ -647,19 +732,39 @@ fn gp_income_filters_nobel_classes_and_fair_prices_all_future_recruits() {
     let gold_before = culture::patronage_cost(&game, actor, &definition);
     let faith_before = culture::faith_patronage_cost(&rules, &game, actor, &definition);
     finish(&rules, &mut game);
-    let price = culture::recruitment_cost(&game, actor, &definition);
-    assert_eq!(price, before.saturating_sub(10_000).max(0));
+    assert_eq!(culture::recruitment_cost(&game, actor, &definition), before);
     assert!(culture::patronage_cost(&game, actor, &definition) < gold_before);
     assert!(culture::faith_patronage_cost(&rules, &game, actor, &definition) < faith_before);
-    culture::grant_person(&rules, &mut game, actor, Class::Scientist).unwrap();
+    let recruit = culture::Command::Recruit {
+        class: Class::Scientist,
+        payment: culture::Payment::Points,
+    };
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points
+        .insert("scientist".into(), before - 100);
+    culture::validate(&rules, &game, actor, &recruit).unwrap();
+    culture::apply(&rules, &mut game, actor, recruit);
+    assert_eq!(
+        game.players.get(actor).unwrap().great_people_points["scientist"],
+        0
+    );
+    assert_eq!(
+        game.systems.congress.bonuses[&actor].free_great_person_points,
+        100
+    );
     let next = culture::candidate(&game, Class::Scientist).unwrap();
     let mut baseline = game.clone();
     baseline.systems.congress.bonuses.clear();
     assert_eq!(
         culture::recruitment_cost(&game, actor, next),
         culture::recruitment_cost(&baseline, actor, next)
-            .saturating_sub(10_000)
-            .max(0)
+    );
+    let engineer = culture::candidate(&game, Class::Engineer).unwrap();
+    assert!(
+        culture::patronage_cost(&game, actor, engineer)
+            < culture::patronage_cost(&baseline, actor, engineer)
     );
     for (kind, included, excluded) in [
         (ScoredKind::NobelPhysics, Class::Scientist, Class::Writer),
@@ -735,27 +840,85 @@ fn nobel_peace_counts_income_and_awards_existing_class_people() {
     c6_sim::environment::project_completed(&mut game, actor, city, "carbon_recapture");
     assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 31);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 4_000);
+    let musician = culture::candidate(&game, Class::Musician)
+        .unwrap()
+        .id
+        .clone();
+    game.systems
+        .culture
+        .passed
+        .entry(actor)
+        .or_default()
+        .insert(musician);
+    let previous_people = game.systems.culture.people.len();
     finish(&rules, &mut game);
-    for class in [
-        Class::Musician,
-        Class::Scientist,
-        Class::Engineer,
-        Class::Artist,
-    ] {
-        assert!(
-            game.systems.culture.people.iter().any(|person| {
-                person.owner == actor
-                    && culture::roster()
-                        .iter()
-                        .any(|d| d.id == person.definition && d.class == class)
-            }),
-            "missing {class:?}"
-        );
-    }
+    let prizes: Vec<_> = game.systems.culture.people[previous_people..]
+        .iter()
+        .map(|person| {
+            assert_eq!(person.owner, actor);
+            culture::roster()
+                .iter()
+                .find(|d| d.id == person.definition)
+                .unwrap()
+                .class
+        })
+        .collect();
+    assert_eq!(
+        prizes,
+        [
+            Class::Musician,
+            Class::Scientist,
+            Class::Engineer,
+            Class::Artist
+        ]
+    );
     assert_eq!(
         game.players.get(actor).unwrap().diplomatic_victory_points,
         1
     );
+}
+
+#[test]
+fn nobel_peace_resolves_capital_subjects_by_owner_local_slot() {
+    let (rules, mut game) = fixture();
+    game.world.era = Era::Industrial;
+    let replacement_capital = PlayerId(0);
+    let original_capital = PlayerId(1);
+    game.players
+        .get_mut(replacement_capital)
+        .unwrap()
+        .free_city_slots
+        .push(0);
+    start(&rules, &mut game, ScoredKind::NobelPeace);
+    for actor in [replacement_capital, original_capital] {
+        game.systems.congress.scored[0].scores.insert(actor, 10_000);
+    }
+    game.systems
+        .culture
+        .people_effects
+        .races
+        .remove(&Class::Artist);
+    game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(1);
+    let mut expected_rng = game.rng.clone();
+    for _ in 0..5 {
+        expected_rng.gameplay.below(1);
+    }
+    let before = game.systems.culture.people.len();
+    finish(&rules, &mut game);
+    for class in [Class::Musician, Class::Scientist] {
+        let recipients: Vec<_> = game.systems.culture.people[before..]
+            .iter()
+            .filter(|person| {
+                culture::roster()
+                    .iter()
+                    .any(|def| def.id == person.definition && def.class == class)
+            })
+            .map(|person| person.owner)
+            .collect();
+        assert_eq!(recipients, [original_capital, replacement_capital]);
+    }
+    assert_eq!(game.systems.culture.people.len() - before, 5);
+    assert_eq!(game.rng, expected_rng);
 }
 
 #[test]
@@ -837,6 +1000,58 @@ fn dead_members_receive_neither_event_scores_nor_prizes() {
         0
     );
     assert!(!game.systems.congress.bonuses.contains_key(&actor));
+}
+
+#[test]
+fn stock_competition_ends_without_prizes_when_all_members_are_gone() {
+    let (rules, mut game) = fixture();
+    start(&rules, &mut game, ScoredKind::ClimateAccords);
+    let deadline = game.systems.congress.scored[0].deadline;
+    for actor in [PlayerId(0), PlayerId(1), PlayerId(2)] {
+        game.systems.congress.scored[0].scores.insert(actor, 50_000);
+        game.players.get_mut(actor).unwrap().alive = false;
+    }
+    let before: Vec<_> = game
+        .players
+        .iter()
+        .map(|(_, p)| p.diplomatic_victory_points)
+        .collect();
+    game.turn += 1;
+    assert!(game.turn < deadline);
+    c::on_round(&rules, &mut game);
+    assert!(game.systems.congress.scored[0].resolved);
+    assert_eq!(game.systems.congress.scored[0].deadline, game.turn - 1);
+    assert_eq!(
+        game.players
+            .iter()
+            .map(|(_, p)| p.diplomatic_victory_points)
+            .collect::<Vec<_>>(),
+        before
+    );
+    c::validate_state(&rules, &game).unwrap();
+    game.active_player = PlayerId(3);
+    let sim = c6_sim::Simulator {
+        rules: Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    let view = sim.player_view().unwrap();
+    let completed = view.congress_competitions().next().unwrap();
+    assert!(completed.resolved);
+    let end = completed.deadline;
+    assert_eq!(end, game.turn - 1);
+
+    for actor in [PlayerId(0), PlayerId(1), PlayerId(2)] {
+        game.players.get_mut(actor).unwrap().alive = true;
+    }
+    let mut cooldown = game.clone();
+    cooldown.turn = end + 59;
+    assert!(!try_open_session_for(
+        &rules,
+        &mut cooldown,
+        ScoredKind::ClimateAccords,
+    ));
+    game.turn = end + 60;
+    open_session_for(&rules, &mut game, ScoredKind::ClimateAccords);
 }
 
 #[test]

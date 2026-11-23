@@ -390,6 +390,147 @@ fn full_aid_domain_conserves_gold_for_unsampled_fixed_point_contribution() {
 }
 
 #[test]
+fn aid_variants_use_stock_brackets_for_validated_members() {
+    for military in [false, true] {
+        let (rules, mut game) = fixture();
+        let beneficiary = PlayerId(0);
+        let first = PlayerId(1);
+        let second = PlayerId(2);
+        for actor in [first, second] {
+            let player = game.players.get_mut(actor).unwrap();
+            player.civilization = "england".into();
+            player.leader = "victoria".into();
+        }
+        if military {
+            game.diplomacy.relation_mut(beneficiary, first).at_war = true;
+            c6_sim::diplomacy::add_grievances(&mut game, beneficiary, first, 200, "test");
+            c::war_declared(&mut game, beneficiary, first, 0);
+        } else {
+            c::disaster(&mut game, beneficiary);
+        }
+        command(
+            &rules,
+            &mut game,
+            beneficiary.0,
+            EmergencyCommand::Propose { opportunity: 0 },
+        );
+        for actor in [first, second] {
+            command(
+                &rules,
+                &mut game,
+                actor.0,
+                EmergencyCommand::Respond {
+                    competition: 0,
+                    join: true,
+                },
+            );
+        }
+        let competition = &game.systems.congress.competitions[0];
+        assert!(competition.started && competition.prepared_electorate);
+        assert!(competition.kind.aid());
+        for actor in [first, second] {
+            c::send_aid_project_completed(&mut game, actor);
+        }
+        let before: Vec<_> = game
+            .players
+            .iter()
+            .map(|(_, p)| (p.diplomatic_victory_points, p.diplomatic_favor))
+            .collect();
+        if military {
+            game.players.get_mut(beneficiary).unwrap().alive = false;
+            game.turn += 1;
+            c::on_round(&rules, &mut game);
+            assert!(!game.systems.congress.competitions[0].resolved);
+            game.turn += 1;
+            assert!(game.turn < game.systems.congress.competitions[0].deadline);
+        } else {
+            game.turn = game.systems.congress.competitions[0].deadline;
+        }
+        c::on_round(&rules, &mut game);
+        assert!(game.systems.congress.competitions[0].resolved);
+        assert_eq!(
+            game.systems.congress.competitions[0].deadline,
+            game.turn - 1
+        );
+        for ((actor, player), (points, favor)) in game.players.iter().zip(before) {
+            let (expected_points, expected_favor) = match actor {
+                PlayerId(1) => (2, 100),
+                PlayerId(2) => (2, 50),
+                _ => (0, 0),
+            };
+            assert_eq!(player.diplomatic_victory_points, points + expected_points);
+            assert_eq!(player.diplomatic_favor, favor + expected_favor);
+        }
+        game.active_player = first;
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let view = sim.player_view().unwrap();
+        let result = view.congress_emergencies().next().unwrap();
+        assert!(result.resolved);
+        assert_eq!(result.deadline, sim.game.turn - 1);
+        let end = result.deadline;
+        let game = &mut sim.game;
+        game.players.get_mut(beneficiary).unwrap().alive = true;
+        if military {
+            // The same beneficiary remains locked out against a different aggressor.
+            game.diplomacy.relation_mut(beneficiary, second).at_war = true;
+            c6_sim::diplomacy::add_grievances(game, beneficiary, second, 200, "test");
+        }
+        for (turn, expected_opportunities) in [(end + 29, 1), (end + 30, 2)] {
+            game.turn = turn;
+            if military {
+                c::war_declared(game, beneficiary, second, 0);
+            } else {
+                c::disaster(game, beneficiary);
+            }
+            assert_eq!(
+                game.systems.congress.opportunities.len(),
+                expected_opportunities
+            );
+        }
+    }
+}
+
+#[test]
+fn rejected_stock_aid_cooldown_starts_on_the_creation_turn() {
+    let (rules, mut game) = fixture();
+    let recipient = PlayerId(0);
+    let created = game.turn;
+    c::disaster(&mut game, recipient);
+    command(
+        &rules,
+        &mut game,
+        recipient.0,
+        EmergencyCommand::Propose { opportunity: 0 },
+    );
+    for actor in [1, 2] {
+        command(
+            &rules,
+            &mut game,
+            actor,
+            EmergencyCommand::Respond {
+                competition: 0,
+                join: false,
+            },
+        );
+    }
+    assert!(game.turn > created);
+    let rejected = &game.systems.congress.competitions[0];
+    assert!(rejected.resolved && !rejected.started);
+    assert_eq!(rejected.deadline, created);
+    for (turn, expected_opportunities) in [(created + 29, 1), (created + 30, 2)] {
+        game.turn = turn;
+        c::disaster(&mut game, recipient);
+        assert_eq!(
+            game.systems.congress.opportunities.len(),
+            expected_opportunities
+        );
+    }
+}
+
+#[test]
 fn aid_and_favor_use_the_same_sample_before_the_next_owner_activation() {
     let (rules, mut game) = fixture_with_speed(GameSpeed::Online);
     let recipient = PlayerId(0);

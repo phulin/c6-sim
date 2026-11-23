@@ -1,8 +1,8 @@
-//! Pure, explicit scored-competition scoring and percentile classification.
+//! Scored competition contributions and reward requirements.
 use super::catalog::ScoredKind;
-use crate::{culture::Class, ids::PlayerId};
+use crate::{culture::Class, ids::PlayerId, model::Era, research::ResearchKind};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 /// Values are whole game units: fixed-point engine yields must be divided at
 /// their award boundary, with remainders retained by the competition owner.
@@ -67,11 +67,42 @@ impl ScoredKind {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Medals {
-    /// Gold winners also receive silver prizes. Ties share each tier.
     pub gold: bool,
     pub silver: bool,
     pub bronze: bool,
 }
+/// First place and the two positional brackets are independent requirements.
+/// Equal scores retain enrollment order within the positional brackets.
+pub(super) fn stock_medals(
+    enrollment: impl IntoIterator<Item = (PlayerId, i64)>,
+) -> BTreeMap<PlayerId, Medals> {
+    let mut standings: Vec<_> = enrollment
+        .into_iter()
+        .filter(|&(_, score)| score > 0)
+        .collect();
+    let top_end = standings.len() / 4;
+    let bottom_end = standings.len() / 2;
+    standings.sort_by_key(|&(_, score)| Reverse(score));
+    let Some(&(_, highest)) = standings.first() else {
+        return BTreeMap::new();
+    };
+
+    standings
+        .into_iter()
+        .enumerate()
+        .map(|(index, (actor, score))| {
+            (
+                actor,
+                Medals {
+                    gold: score == highest,
+                    silver: index <= top_end,
+                    bronze: index > top_end && index <= bottom_end,
+                },
+            )
+        })
+        .collect()
+}
+
 /// Rank is one plus the number strictly ahead. Zero scores earn nothing; all
 /// enrolled civilizations count towards percentile widths, including zeroes.
 pub fn medals(scores: &BTreeMap<PlayerId, i64>) -> BTreeMap<PlayerId, Medals> {
@@ -95,6 +126,205 @@ pub fn medals(scores: &BTreeMap<PlayerId, i64>) -> BTreeMap<PlayerId, Medals> {
         })
         .collect()
 }
+
+#[derive(Clone, Copy)]
+pub(super) enum PrizeRequirement {
+    First,
+    Top,
+    Bottom,
+}
+
+impl PrizeRequirement {
+    pub(super) fn met(self, medals: Medals) -> bool {
+        match self {
+            Self::First => medals.gold,
+            Self::Top => medals.silver,
+            Self::Bottom => medals.bronze,
+        }
+    }
+}
+
+pub(super) enum StockPrize {
+    VictoryPoints(u32),
+    Favor(i32),
+    GreatPerson(Class),
+    ResearchBoosts {
+        kind: ResearchKind,
+        count: u32,
+        first_era: Era,
+        last_era: Era,
+    },
+    Bonus(CompetitionBonuses),
+}
+
+pub(super) const STOCK_AID_PRIZES: &[(PrizeRequirement, StockPrize)] = &[
+    (PrizeRequirement::First, StockPrize::VictoryPoints(2)),
+    (PrizeRequirement::Top, StockPrize::Favor(100)),
+    (PrizeRequirement::Bottom, StockPrize::Favor(50)),
+];
+
+/// Each row applies to all qualifying members before the next row is applied.
+pub(super) fn stock_prizes(kind: ScoredKind) -> &'static [(PrizeRequirement, StockPrize)] {
+    use PrizeRequirement::{Bottom, First, Top};
+    use StockPrize::*;
+
+    const FAIR_INSPIRATIONS: StockPrize = ResearchBoosts {
+        kind: ResearchKind::Civic,
+        count: 1,
+        first_era: Era::Industrial,
+        last_era: Era::Information,
+    };
+    const PHYSICS_EUREKA: StockPrize = ResearchBoosts {
+        kind: ResearchKind::Technology,
+        count: 1,
+        first_era: Era::Industrial,
+        last_era: Era::Information,
+    };
+    match kind {
+        ScoredKind::WorldsFair => &[
+            (First, VictoryPoints(1)),
+            (
+                First,
+                Bonus(CompetitionBonuses {
+                    free_great_person_points: 100,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+            (Top, Favor(50)),
+            (
+                Top,
+                ResearchBoosts {
+                    kind: ResearchKind::Civic,
+                    count: 2,
+                    first_era: Era::Industrial,
+                    last_era: Era::Information,
+                },
+            ),
+            (Bottom, FAIR_INSPIRATIONS),
+        ],
+        ScoredKind::WorldGames => &[
+            (First, VictoryPoints(1)),
+            (
+                First,
+                Bonus(CompetitionBonuses {
+                    campus_tourism: 2,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+            (Top, Favor(50)),
+            (
+                Top,
+                Bonus(CompetitionBonuses {
+                    athletic_tourism: 2,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+            (
+                Bottom,
+                Bonus(CompetitionBonuses {
+                    athletic_tourism: 1,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+        ],
+        ScoredKind::ClimateAccords => &[
+            (First, VictoryPoints(2)),
+            (Top, Favor(100)),
+            (Bottom, Favor(50)),
+        ],
+        ScoredKind::InternationalSpaceStation => &[
+            (First, VictoryPoints(1)),
+            (
+                First,
+                Bonus(CompetitionBonuses {
+                    expedition_speed: 3,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+            (Top, Favor(50)),
+            (
+                Top,
+                Bonus(CompetitionBonuses {
+                    space_production_percent: 40,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+            (
+                Bottom,
+                Bonus(CompetitionBonuses {
+                    space_production_percent: 20,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+        ],
+        ScoredKind::NobelPeace => &[
+            (First, VictoryPoints(1)),
+            (First, GreatPerson(Class::Musician)),
+            (First, GreatPerson(Class::Scientist)),
+            (Top, GreatPerson(Class::Engineer)),
+            (Top, GreatPerson(Class::Artist)),
+            (Bottom, GreatPerson(Class::Artist)),
+        ],
+        ScoredKind::NobelLiterature => &[
+            (
+                First,
+                Bonus(CompetitionBonuses {
+                    rock_purchase_discount: 20,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+            (
+                First,
+                Bonus(CompetitionBonuses {
+                    rock_album_sales: 50,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+            (
+                Top,
+                Bonus(CompetitionBonuses {
+                    rock_album_sales: 75,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+            (
+                Bottom,
+                Bonus(CompetitionBonuses {
+                    rock_album_sales: 25,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+        ],
+        ScoredKind::NobelPhysics => &[
+            (
+                First,
+                ResearchBoosts {
+                    kind: ResearchKind::Technology,
+                    count: 1,
+                    first_era: Era::Industrial,
+                    last_era: Era::Future,
+                },
+            ),
+            (
+                First,
+                Bonus(CompetitionBonuses {
+                    university_resources: 1,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+            (Top, PHYSICS_EUREKA),
+            (
+                Top,
+                Bonus(CompetitionBonuses {
+                    laboratory_resources: 1,
+                    ..CompetitionBonuses::ZERO
+                }),
+            ),
+            (Bottom, PHYSICS_EUREKA),
+        ],
+    }
+}
+
 /// Unclaimed free civics remain explicit choices. Fixed-class person grants
 /// and random technology boosts are mechanical rewards, not invented choices.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +336,8 @@ pub struct PrizeCredits {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompetitionBonuses {
     pub recruitment_point_credit: i32,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub free_great_person_points: i32,
     pub campus_tourism: i32,
     pub athletic_tourism: i32,
     pub rock_album_sales: u32,
@@ -114,6 +346,25 @@ pub struct CompetitionBonuses {
     pub laboratory_resources: i32,
     pub expedition_speed: u32,
     pub space_production_percent: i32,
+}
+
+impl CompetitionBonuses {
+    const ZERO: Self = Self {
+        recruitment_point_credit: 0,
+        free_great_person_points: 0,
+        campus_tourism: 0,
+        athletic_tourism: 0,
+        rock_album_sales: 0,
+        rock_purchase_discount: 0,
+        university_resources: 0,
+        laboratory_resources: 0,
+        expedition_speed: 0,
+        space_production_percent: 0,
+    };
+}
+
+fn zero(amount: &i32) -> bool {
+    *amount == 0
 }
 
 /// Public-profile prize quantities; selection mechanics are implemented by the
@@ -203,6 +454,78 @@ pub fn prizes(kind: ScoredKind, medals: Medals) -> Prizes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stock_first_place_ties_receive_their_individual_positional_prizes() {
+        let awards = stock_medals([
+            (PlayerId(7), 100),
+            (PlayerId(6), 100),
+            (PlayerId(5), 100),
+            (PlayerId(4), 100),
+            (PlayerId(3), 100),
+            (PlayerId(2), 100),
+            (PlayerId(1), 90),
+            (PlayerId(0), 80),
+        ]);
+        for actor in [PlayerId(7), PlayerId(6), PlayerId(5)] {
+            assert_eq!(
+                awards[&actor],
+                Medals {
+                    gold: true,
+                    silver: true,
+                    bronze: false,
+                }
+            );
+        }
+        for actor in [PlayerId(4), PlayerId(3)] {
+            assert_eq!(
+                awards[&actor],
+                Medals {
+                    gold: true,
+                    silver: false,
+                    bronze: true,
+                }
+            );
+        }
+        assert_eq!(
+            awards[&PlayerId(2)],
+            Medals {
+                gold: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(awards[&PlayerId(1)], Medals::default());
+    }
+
+    #[test]
+    fn stock_bracket_widths_count_only_positive_contributors() {
+        let awards = stock_medals([
+            (PlayerId(0), 10),
+            (PlayerId(1), 0),
+            (PlayerId(2), -1),
+            (PlayerId(3), 0),
+            (PlayerId(4), 12),
+            (PlayerId(5), 0),
+        ]);
+        assert_eq!(awards.len(), 2);
+        assert_eq!(
+            awards[&PlayerId(0)],
+            Medals {
+                bronze: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            awards[&PlayerId(4)],
+            Medals {
+                gold: true,
+                silver: true,
+                bronze: false,
+            }
+        );
+        assert!(stock_medals([(PlayerId(0), 0), (PlayerId(1), -1)]).is_empty());
+    }
+
     #[test]
     fn gold_and_silver_prizes_are_both_applied_without_bronze() {
         let both = Medals {

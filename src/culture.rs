@@ -680,7 +680,8 @@ impl RecruitmentQuote {
             balance: game
                 .players
                 .get(actor)
-                .map_or(0, |p| Payment::Points.balance(p, definition.class)),
+                .map_or(0, |p| Payment::Points.balance(p, definition.class))
+                .saturating_add(crate::congress::free_great_person_points(game, actor)),
         }
     }
 

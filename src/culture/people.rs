@@ -2735,6 +2735,7 @@ fn stock_person_points(game: &Game, actor: PlayerId, player: &Player, class: Cla
     Payment::Points
         .balance(player, class)
         .saturating_add(empire_bonus(game, actor, EmpireBonusKind::FreePeoplePoints))
+        .saturating_add(crate::congress::free_great_person_points(game, actor))
 }
 
 fn can_ever_earn_stock_candidate(
@@ -2994,7 +2995,12 @@ pub(crate) fn prepare_recruitment(
     }
     let quote = RecruitmentQuote::new(game, actor, definition);
     let cost = quote.price(rules, game, actor, payment);
-    if payment.balance(player, class) < cost {
+    let balance = if *payment == Payment::Points {
+        quote.balance
+    } else {
+        payment.balance(player, class)
+    };
+    if balance < cost {
         return Err(COMMAND_PREREQUISITES.into());
     }
     let charge = RecruitmentCharge {
@@ -3214,12 +3220,31 @@ pub fn grant_person(
     actor: PlayerId,
     class: Class,
 ) -> Result<(), String> {
+    grant_offered_person(rules, game, actor, class, true)
+}
+
+pub(crate) fn grant_competition_person(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    class: Class,
+) -> Result<(), String> {
+    grant_offered_person(rules, game, actor, class, false)
+}
+
+fn grant_offered_person(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    class: Class,
+    check_recruitment: bool,
+) -> Result<(), String> {
     let definition = candidate(game, class).ok_or("no candidate")?;
     let player = game.players.get(actor).ok_or("unknown player")?;
     if !player.alive || player.kind != PlayerKind::Major {
         return Err("living major required".into());
     }
-    if !recruitment_eligible(rules, game, actor, player, class, definition) {
+    if check_recruitment && !recruitment_eligible(rules, game, actor, player, class, definition) {
         return Err(COMMAND_PREREQUISITES.into());
     }
     // Keep the banked points while using the race's points cost for recruitment effects.
