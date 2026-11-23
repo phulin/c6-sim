@@ -441,7 +441,7 @@ fn nuclear_interception_over_a_foreign_city_opens_no_emergency() {
     assert_eq!(game.systems.air.detonations, 0);
     assert_eq!(game.cities.get(target).unwrap().hp, 200);
     assert!(!air::fallout_at(game, PlotId(3)));
-    assert!(query::at_war(game, PlayerId(0), PlayerId(1)));
+    assert!(!query::at_war(game, PlayerId(0), PlayerId(1)));
     assert!(game.systems.congress.opportunities.is_empty());
 }
 

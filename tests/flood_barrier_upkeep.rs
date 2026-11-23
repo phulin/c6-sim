@@ -3,7 +3,7 @@ use c6_sim::{
     diplomacy::{self, OfferOutcome, Terms},
     engine::{Command, Simulator, transfer_city},
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{Production, Terrain},
+    model::{Production, Terrain, VictoryConditions, VictoryKind},
     rules::{ProjectDef, Ruleset},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -185,6 +185,11 @@ fn treasury_and_budget_quote_live_lowlands_and_operating_status() {
 #[test]
 fn transferred_barrier_charges_the_current_owner() {
     let (mut sim, city, center, [lowland, ..]) = fixture(OWNER);
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != VictoryKind::Domination),
+    );
     let environment = &mut sim.game.systems.environment;
     environment.climate_phase = 4;
     environment.hazards.entry(lowland).or_default().lowland = Some(3);

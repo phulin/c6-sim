@@ -1378,7 +1378,7 @@ fn holy_city_loss_uses_the_last_majority_after_a_gap_and_the_current_city_owner(
     let city = game.cities.insert(City {
         owner,
         founder: owner,
-        population: 4,
+        population: 5,
         ..Default::default()
     });
     let own = game.world.religions.insert(Religion {
@@ -1391,7 +1391,8 @@ fn holy_city_loss_uses_the_last_majority_after_a_gap_and_the_current_city_owner(
         ..Default::default()
     });
     c6_sim::religion::force_majority(&mut game, city, own);
-    c6_sim::religion::add_pressure(&mut game, city, incoming, 1_400);
+    // Both religions have two followers, below half of the city's population.
+    c6_sim::religion::add_pressure(&mut game, city, incoming, 1_500);
     assert_eq!(
         c6_sim::religion::majority(game.cities.get(city).unwrap()),
         None

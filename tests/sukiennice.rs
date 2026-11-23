@@ -344,6 +344,11 @@ fn ordinary_activation_settles_bonus_once_and_preserves_rng() {
     use std::sync::Arc;
     for international in [false, true] {
         let (r, mut g, a, b, u) = fixture(5);
+        g.world.victory_conditions = VictoryConditions::from_enabled(
+            VictoryKind::ALL
+                .into_iter()
+                .filter(|&kind| kind != VictoryKind::Domination),
+        );
         install(&mut g, a);
         if international {
             foreign(&r, &mut g, b);

@@ -844,6 +844,11 @@ fn only_explicit_liberation_grants_favor_for_city_states_and_major_cities() {
     use c6_sim::systems::{self, CaptureDisposition, PendingCapture, SystemCommand};
     for kind in [PlayerKind::Major, PlayerKind::CityState] {
         let (rules, mut game) = fixture();
+        game.world.victory_conditions = VictoryConditions::from_enabled(
+            VictoryKind::ALL
+                .into_iter()
+                .filter(|&kind| kind != VictoryKind::Domination),
+        );
         let actor = PlayerId(0);
         let founder = PlayerId(3);
         game.players.get_mut(founder).unwrap().kind = kind;
