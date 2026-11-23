@@ -381,7 +381,7 @@ fn improvement_sources<'a>(
         }
         let amount = rules
             .improvements
-            .get(&improvement.kind)?
+            .get(improvement.kind.as_str())?
             .housing_hundredths;
         if amount == 0 || has_center && game.board.distance(city.plot, id).is_none_or(|d| d > 3) {
             return None;

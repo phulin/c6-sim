@@ -621,7 +621,13 @@ impl<'g> PlayerView<'g> {
     }
 
     fn worker_orders(&self) -> workers::Orders<'g> {
-        workers::Orders::new(self.rules, self.game, self.actor, self.player)
+        workers::Orders::new(
+            self.rules,
+            self.game,
+            self.actor,
+            self.player,
+            self.decision_rules.map(|rules| &rules.improvements),
+        )
     }
 
     fn can_offer_unit_orders(&self) -> bool {

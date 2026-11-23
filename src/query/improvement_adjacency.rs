@@ -1,8 +1,8 @@
 //! Live definition-owned improvement adjacency; queries consume no RNG or state.
 use crate::{
     ids::PlotId,
-    model::Game,
-    rules::{ImprovementAdjacencySource, Ruleset},
+    model::{Game, Plot},
+    rules::{ImprovementAdjacencySource, ImprovementDef, Ruleset},
     yields::Yields,
 };
 
@@ -17,10 +17,19 @@ pub fn effects(rules: &Ruleset, game: &Game, plot: PlotId) -> (Yields, i32) {
         .improvement
         .as_ref()
         .filter(|i| !i.pillaged)
-        .and_then(|i| rules.improvements.get(&i.kind))
+        .and_then(|i| rules.improvements.get(i.kind.as_str()))
     else {
         return (Yields::ZERO, 0);
     };
+    effects_for(rules, game, plot, def)
+}
+
+pub(crate) fn effects_for(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    def: &ImprovementDef,
+) -> (Yields, i32) {
     if def.adjacency_effects.is_empty() {
         return (Yields::ZERO, 0);
     }
@@ -63,22 +72,31 @@ pub fn effects(rules: &Ruleset, game: &Game, plot: PlotId) -> (Yields, i32) {
 /// Current-owner research and capital conditions; captured improvements retain
 /// their installed effects without retaining their builder's civilization.
 pub fn context_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
-    use crate::rules::ImprovementEffect;
     let Some(tile) = game.board.get(plot) else {
-        return Yields::ZERO;
-    };
-    let Some(owner) = tile.owner else {
-        return Yields::ZERO;
-    };
-    let Some(player) = game.players.get(owner) else {
         return Yields::ZERO;
     };
     let Some(def) = tile
         .improvement
         .as_ref()
         .filter(|i| !i.pillaged)
-        .and_then(|i| rules.improvements.get(&i.kind))
+        .and_then(|i| rules.improvements.get(i.kind.as_str()))
     else {
+        return Yields::ZERO;
+    };
+    context_yields_for(game, plot, tile, def)
+}
+
+pub(crate) fn context_yields_for(
+    game: &Game,
+    plot: PlotId,
+    tile: &Plot,
+    def: &ImprovementDef,
+) -> Yields {
+    use crate::rules::ImprovementEffect;
+    let Some(owner) = tile.owner else {
+        return Yields::ZERO;
+    };
+    let Some(player) = game.players.get(owner) else {
         return Yields::ZERO;
     };
     def.effects.iter().fold(Yields::ZERO, |sum, effect| {
@@ -128,7 +146,7 @@ pub fn city_loyalty(rules: &Ruleset, game: &Game, city: crate::ids::CityId) -> i
                 && tile.wonder.is_none()
         })
         .filter_map(|tile| tile.improvement.as_ref().filter(|i| !i.pillaged))
-        .filter_map(|i| rules.improvements.get(&i.kind))
+        .filter_map(|i| rules.improvements.get(i.kind.as_str()))
         .flat_map(|def| &def.effects)
         .filter_map(|effect| match effect {
             ImprovementEffect::ForeignOriginalCapitalContinentCityLoyalty(amount) => Some(*amount),

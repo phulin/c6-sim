@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 pub(crate) mod compiled_buildings;
 pub(crate) mod compiled_construction;
 pub(crate) mod compiled_districts;
+pub(crate) mod compiled_improvements;
 mod compiled_policies;
 pub(crate) mod compiled_projects;
 pub(crate) mod compiled_resources;
@@ -25,6 +26,7 @@ pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 /// Immutable installed definitions compiled for decision sessions.
 pub(crate) struct DecisionRules<'r> {
     pub(crate) units: compiled_units::CompiledUnits<'r>,
+    pub(crate) improvements: compiled_improvements::CompiledImprovements<'r>,
     projects: compiled_projects::CompiledProjects<'r>,
     districts: compiled_districts::CompiledDistricts<'r>,
     wonders: compiled_wonders::CompiledWonders<'r>,
@@ -60,6 +62,10 @@ impl<'r> DecisionRules<'r> {
                     || compiled_districts::DistrictTypeNames::new(rules),
                     std::sync::Arc::clone,
                 ),
+            ),
+            improvements: compiled_improvements::CompiledImprovements::new(
+                rules,
+                systems.improvement_types.as_ref(),
             ),
             wonders: compiled_wonders::CompiledWonders::new(rules, systems.wonder_types.as_ref()),
             construction,

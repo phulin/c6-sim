@@ -691,6 +691,7 @@ pub fn new_game_with_roster(
     };
     game.bind_district_types(rules);
     game.bind_wonder_types(rules);
+    game.bind_improvement_types(rules);
     // Preserve the existing Standard snapshot value (zero means 100%).
     if config.game_speed != GameSpeed::Standard {
         game.systems.environment.speed_percent = config.game_speed.percent();

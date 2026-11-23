@@ -361,7 +361,7 @@ impl Plan {
             } => {
                 let kind = infrastructure.key().to_owned();
                 g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                    kind: kind.clone(),
+                    kind: g.improvement_kind_for_key(&kind),
                     pillaged: false,
                 });
                 crate::engine::workers::consume_charge(r, g, unit);

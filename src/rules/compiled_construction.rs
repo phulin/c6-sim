@@ -145,6 +145,12 @@ pub(crate) struct ConstructionCatalog<'a, 'r> {
 }
 
 impl<'a, 'r> ConstructionCatalog<'a, 'r> {
+    pub(crate) fn improvements(
+        &self,
+    ) -> &'a super::compiled_improvements::CompiledImprovements<'r> {
+        &self.rules.improvements
+    }
+
     pub(crate) fn resources(&self) -> &'a CompiledResources<'r> {
         &self.rules.construction.resources
     }

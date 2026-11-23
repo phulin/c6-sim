@@ -8,7 +8,7 @@ pub(super) fn end_turn(
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
-    compiled: Option<&Compiled>,
+    compiled: Option<ActivationRules<'_, '_>>,
 ) {
     let player = game.players.get_mut(actor).unwrap();
     player.free_configuration = false;
@@ -105,7 +105,7 @@ pub(super) fn advance_after_activation(
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
-    compiled: Option<&Compiled>,
+    compiled: Option<ActivationRules<'_, '_>>,
 ) {
     advance_sequence(rules, game, actor, false, events, compiled);
 }
@@ -114,7 +114,7 @@ pub(super) fn advance_after_ballot(
     rules: &Ruleset,
     game: &mut Game,
     events: &mut Vec<String>,
-    compiled: Option<&Compiled>,
+    compiled: Option<ActivationRules<'_, '_>>,
 ) {
     let Phase::WorldCongress(_) = game.phase else {
         return;
@@ -132,7 +132,7 @@ fn advance_sequence(
     actor: PlayerId,
     voting_finished: bool,
     events: &mut Vec<String>,
-    compiled: Option<&Compiled>,
+    compiled: Option<ActivationRules<'_, '_>>,
 ) {
     let mut previous = actor;
     let mut voting_finished = voting_finished;
@@ -264,7 +264,7 @@ fn begin_activation(
     actor: PlayerId,
     starts_round: bool,
     events: &mut Vec<String>,
-    compiled: Option<&Compiled>,
+    compiled: Option<ActivationRules<'_, '_>>,
 ) -> bool {
     if finish_at_activation(rules, game, actor, starts_round, events) {
         return true;
@@ -352,14 +352,20 @@ fn settle_owner_economy(
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
-    compiled: Option<&Compiled>,
+    compiled: Option<ActivationRules<'_, '_>>,
 ) {
     // Capture travel speed before production can launch or accelerate an expedition.
     let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
     let mut opening_cities = settle_owner_income(rules, game, actor, events, compiled);
     if crate::religion::settle_passive_spread(rules, game, actor) {
         settle_semantic_effects(rules, game, events);
-        opening_cities = OwnerIncome::read(rules, game, actor).cities;
+        opening_cities = OwnerIncome::read(
+            rules,
+            game,
+            actor,
+            compiled.map(|(_, improvements)| improvements),
+        )
+        .cities;
     }
     crate::culture::settle_great_people_points(rules, game, actor);
     let weariness_changed = crate::diplomacy::settle_war_weariness(game, actor);
@@ -410,23 +416,28 @@ struct CitySettlement {
     jobs: CityJobs,
 }
 
-struct CitySettlements {
+struct CitySettlements<'r> {
     opening: Vec<CitySettlement>,
-    queries: query::CitySettlementQueries,
+    queries: query::CitySettlementQueries<'r>,
 }
 
-struct OwnerIncome {
+struct OwnerIncome<'r> {
     city_gold: i32,
     city_faith: i32,
     city_science: i64,
     city_culture: i64,
     policy: Yields,
     founder: Yields,
-    cities: CitySettlements,
+    cities: CitySettlements<'r>,
 }
 
-impl OwnerIncome {
-    fn read(rules: &Ruleset, game: &Game, actor: PlayerId) -> Self {
+impl<'r> OwnerIncome<'r> {
+    fn read(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        improvements: Option<&'r crate::rules::compiled_improvements::CompiledImprovements<'r>>,
+    ) -> Self {
         let player = game.players.get(actor).unwrap();
         let mut income = Self {
             city_gold: 0,
@@ -437,7 +448,7 @@ impl OwnerIncome {
             founder: crate::religion::founder_recurring_yields(rules, game, actor),
             cities: CitySettlements {
                 opening: Vec::with_capacity(player.cities.len()),
-                queries: query::CitySettlementQueries::new(actor),
+                queries: query::CitySettlementQueries::new(actor, improvements),
             },
         };
         for (id, yields, jobs) in income
@@ -532,25 +543,26 @@ impl OwnerIncome {
     }
 }
 
-fn settle_owner_income(
+fn settle_owner_income<'r>(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
-    compiled: Option<&Compiled>,
-) -> CitySettlements {
+    compiled: Option<ActivationRules<'r, 'r>>,
+) -> CitySettlements<'r> {
     // Credits and payments alone leave the income sources intact. A completed
     // Technology or Civic can change those sources before the next stage.
-    let mut income = OwnerIncome::read(rules, game, actor);
+    let (research, improvements) = compiled.unzip();
+    let mut income = OwnerIncome::read(rules, game, actor, improvements);
     if income.settle_research(
         rules,
         game,
         actor,
         ResearchKind::Technology,
         events,
-        compiled,
+        research,
     ) {
-        income = OwnerIncome::read(rules, game, actor);
+        income = OwnerIncome::read(rules, game, actor, improvements);
     }
     let old_penalty = crate::bankruptcy::amenity_penalty(game, actor);
     income.settle_treasury(rules, game, actor);
@@ -565,14 +577,14 @@ fn settle_owner_income(
     if !game.players.get(actor).unwrap().alive {
         return CitySettlements {
             opening: Vec::new(),
-            queries: query::CitySettlementQueries::new(actor),
+            queries: query::CitySettlementQueries::new(actor, improvements),
         };
     }
     if refresh {
-        income = OwnerIncome::read(rules, game, actor);
+        income = OwnerIncome::read(rules, game, actor, improvements);
     }
-    if income.settle_research(rules, game, actor, ResearchKind::Civic, events, compiled) {
-        income = OwnerIncome::read(rules, game, actor);
+    if income.settle_research(rules, game, actor, ResearchKind::Civic, events, research) {
+        income = OwnerIncome::read(rules, game, actor, improvements);
     }
     income.settle_faith(game, actor);
     crate::culture::settle_great_people_conversion(rules, game, actor);
@@ -587,7 +599,7 @@ fn settle_cities(
     CitySettlements {
         opening,
         mut queries,
-    }: CitySettlements,
+    }: CitySettlements<'_>,
 ) {
     let cities = game.players.get(actor).unwrap().cities.clone();
     // Keep opening yields while cities only accrue progress. Live reads after

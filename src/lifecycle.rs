@@ -401,7 +401,7 @@ impl CityTransfer {
                 game.board
                     .get(*id)
                     .and_then(|tile| tile.improvement.as_ref())
-                    .and_then(|improvement| rules.improvements.get(&improvement.kind))
+                    .and_then(|improvement| rules.improvements.get(improvement.kind.as_str()))
                     .and_then(|definition| definition.owner_change.as_ref())
                     .is_some_and(|rule| {
                         rule.remove_for_free_cities

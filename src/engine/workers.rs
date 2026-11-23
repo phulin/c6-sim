@@ -3,8 +3,11 @@
 use super::*;
 use crate::{
     civilization::{self, ContentKind},
-    model::{Player, Plot},
-    rules::{WorkTarget, WorkerCapabilities},
+    model::{ImprovementKind, Player, Plot},
+    rules::{
+        ImprovementDef, WorkTarget, WorkerCapabilities,
+        compiled_improvements::{self, CompiledImprovements},
+    },
 };
 use std::{cell::OnceCell, collections::BTreeMap};
 
@@ -58,11 +61,11 @@ pub(crate) fn capabilities(rules: &Ruleset, unit: &Unit) -> WorkerCapabilities {
     out
 }
 
-pub(super) enum Plan<K = String> {
+pub(super) enum Plan {
     Construct {
         unit: UnitId,
         plot: PlotId,
-        improvement: K,
+        improvement: ImprovementKind,
     },
     Repair {
         unit: UnitId,
@@ -79,6 +82,8 @@ pub(super) enum Plan<K = String> {
 
 #[derive(Clone, Copy)]
 struct Input<'a> {
+    game: &'a Game,
+    compiled: Option<&'a CompiledImprovements<'a>>,
     actor: PlayerId,
     player: &'a Player,
     unit: &'a Unit,
@@ -147,7 +152,7 @@ impl<'a> Work<'a> {
 fn placement(
     rules: &Ruleset,
     actor: PlayerId,
-    kind: &str,
+    (kind, definition): (&ImprovementKind, &ImprovementDef),
     tile: &Plot,
     ns: &[(&Plot, Option<&str>)],
     city_tiles: Option<Vec<&Plot>>,
@@ -155,9 +160,9 @@ fn placement(
 ) -> Result<(), &'static str> {
     let adjacent = || {
         ns.iter()
-            .any(|(t, _)| t.improvement.as_ref().is_some_and(|i| i.kind == kind))
+            .any(|(t, _)| t.improvement.as_ref().is_some_and(|i| &i.kind == kind))
     };
-    if rules.improvements[kind].disallow_adjacent_same_kind && adjacent() {
+    if definition.disallow_adjacent_same_kind && adjacent() {
         return Err("improvement cannot border its own kind");
     }
     let bonus_or_luxury = || {
@@ -176,9 +181,10 @@ fn placement(
         city_tiles.as_ref().is_some_and(|tiles| {
             tiles
                 .iter()
-                .all(|t| !t.improvement.as_ref().is_some_and(|i| i.kind == kind))
+                .all(|t| !t.improvement.as_ref().is_some_and(|i| &i.kind == kind))
         })
     };
+    let kind = kind.as_str();
     let valid = match kind {
         "chemamull" => appeal.is_some_and(|v| v >= 4),
         "open_air_museum" => unique_city(),
@@ -251,11 +257,13 @@ fn assess_core<'a>(
     rules: &Ruleset,
     input: Input<'_>,
     builder: UnitId,
-    work: Work<'a>,
+    work: Work<'_>,
     has_resource: impl FnOnce(&str) -> bool,
-    placement_allowed: impl FnOnce(&str) -> bool,
-) -> Result<Plan<&'a str>, &'static str> {
+    resolve_improvement: impl FnOnce(&str) -> Option<(ImprovementKind, &'a ImprovementDef)>,
+) -> Result<Plan, &'static str> {
     let Input {
+        game,
+        compiled,
         actor,
         player,
         unit: u,
@@ -289,10 +297,7 @@ fn assess_core<'a>(
             if plot != target {
                 return Err("inconsistent worker target");
             }
-            let d = rules
-                .improvements
-                .get(improvement)
-                .ok_or("unknown improvement")?;
+            let (kind, d) = resolve_improvement(improvement).ok_or("unknown improvement")?;
             let actor_def = rules
                 .units
                 .get(u.kind.as_str())
@@ -351,20 +356,25 @@ fn assess_core<'a>(
             {
                 return Err("improvement requires matching resource");
             }
-            if !placement_allowed(improvement) {
+            // Placement may depend on a hidden blocker. Return only the local
+            // permission without naming the blocker.
+            if placement_truth_for(rules, game, actor, target, (&kind, d)).is_err() {
                 return Err("improvement placement permission unavailable");
             }
             Ok(Plan::Construct {
                 unit: builder,
                 plot,
-                improvement,
+                improvement: kind,
             })
         }
         Work::Repair => {
             if !capabilities(rules, u).repair {
                 return Err("unit cannot repair improvements");
             }
-            let repair_improvement = improvement_repair_available(tile, drought);
+            let repair_improvement = improvement_repair_available(tile, drought)
+                && tile.improvement.as_ref().is_some_and(|improvement| {
+                    compiled_improvements::definition(rules, compiled, &improvement.kind).is_some()
+                });
             if !tile.route_is_pillaged() && !repair_improvement {
                 return Err("nothing to repair");
             }
@@ -402,8 +412,21 @@ pub(crate) fn placement_truth(
     if matches!(kind, "industry" | "corporation") {
         return Err("use the dedicated Industry or Corporation action");
     }
-    if !rules.improvements.contains_key(kind) {
-        return Err("unknown improvement");
+    let definition = rules.improvements.get(kind).ok_or("unknown improvement")?;
+    let kind = game.improvement_kind_for_key(kind);
+    placement_truth_for(rules, game, actor, plot, (&kind, definition))
+}
+
+fn placement_truth_for(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+    candidate: (&ImprovementKind, &ImprovementDef),
+) -> Result<(), &'static str> {
+    let kind = candidate.0.as_str();
+    if matches!(kind, "industry" | "corporation") {
+        return Err("use the dedicated Industry or Corporation action");
     }
     if crate::environment::drought_affects_improvement(kind)
         && crate::environment::drought_at(game, plot)
@@ -438,7 +461,9 @@ pub(crate) fn placement_truth(
     };
     let appeal =
         (kind == "chemamull").then(|| i32::from(crate::geography::appeal_value(game, plot)));
-    placement(rules, actor, kind, tile, &neighbors, city_tiles, appeal)
+    placement(
+        rules, actor, candidate, tile, &neighbors, city_tiles, appeal,
+    )
 }
 
 pub(super) fn prepare(
@@ -446,6 +471,7 @@ pub(super) fn prepare(
     game: &Game,
     actor: PlayerId,
     command: &Command,
+    compiled: Option<&CompiledImprovements<'_>>,
 ) -> Result<Plan, String> {
     let (id, work) = Work::from_command(command).ok_or("not a worker command")?;
     let player = game.players.get(actor).ok_or("unknown player")?;
@@ -462,6 +488,8 @@ pub(super) fn prepare(
     assess_core(
         rules,
         Input {
+            game,
+            compiled,
             actor,
             player,
             unit,
@@ -479,10 +507,24 @@ pub(super) fn prepare(
         id,
         work,
         |key| stored_resource(player, key),
-        |improvement| placement_truth(rules, game, actor, target, improvement).is_ok(),
+        |key| resolve_improvement(rules, game, compiled, key),
     )
-    .map(Plan::into_owned)
     .map_err(str::to_owned)
+}
+
+fn resolve_improvement<'r>(
+    rules: &'r Ruleset,
+    game: &Game,
+    compiled: Option<&CompiledImprovements<'r>>,
+    key: &str,
+) -> Option<(ImprovementKind, &'r ImprovementDef)> {
+    match compiled {
+        Some(catalog) => catalog.resolve(key),
+        None => rules
+            .improvements
+            .get(key)
+            .map(|def| (game.improvement_kind_for_key(key), def)),
+    }
 }
 
 #[cfg(test)]
@@ -503,6 +545,7 @@ pub(crate) struct Orders<'a> {
     actor: PlayerId,
     player: &'a Player,
     luxuries: OnceCell<BTreeMap<String, i32>>,
+    compiled: Option<&'a CompiledImprovements<'a>>,
 }
 
 impl<'a> Orders<'a> {
@@ -511,6 +554,7 @@ impl<'a> Orders<'a> {
         game: &'a Game,
         actor: PlayerId,
         player: &'a Player,
+        compiled: Option<&'a CompiledImprovements<'a>>,
     ) -> Self {
         Self {
             rules,
@@ -518,6 +562,7 @@ impl<'a> Orders<'a> {
             actor,
             player,
             luxuries: OnceCell::new(),
+            compiled,
         }
     }
 
@@ -528,7 +573,7 @@ impl<'a> Orders<'a> {
         if let Some((_, work)) = Work::from_command(command) {
             return self
                 .site(unit, work.target(unit))
-                .is_some_and(|site| self.assess(builder, site, work));
+                .is_some_and(|site| self.assess(builder, site, work, None));
         }
         self.site(unit, unit.plot)
             .is_some_and(|site| self.harvest(site).allows(self.rules, self.game, command))
@@ -542,10 +587,10 @@ impl<'a> Orders<'a> {
         let mut out = Vec::new();
         if unit.charges > 0 {
             if let Some(site) = under {
-                if self.assess(builder, site, Work::Repair) {
+                if self.assess(builder, site, Work::Repair, None) {
                     out.push(Command::RepairTile { builder });
                 }
-                if self.assess(builder, site, Work::Clear) {
+                if self.assess(builder, site, Work::Clear, None) {
                     out.push(Command::RemoveFeature { builder });
                 }
             }
@@ -579,6 +624,8 @@ impl<'a> Orders<'a> {
         }
         let tile = self.player.known_plots.get(&target)?;
         Some(Input {
+            game: self.game,
+            compiled: self.compiled,
             actor: self.actor,
             player: self.player,
             unit,
@@ -598,17 +645,22 @@ impl<'a> Orders<'a> {
         })
     }
 
-    fn assess(&self, builder: UnitId, site: Input<'a>, work: Work<'_>) -> bool {
+    fn assess(
+        &self,
+        builder: UnitId,
+        site: Input<'a>,
+        work: Work<'_>,
+        candidate: Option<(&ImprovementKind, &'a ImprovementDef)>,
+    ) -> bool {
         assess_core(
             self.rules,
             site,
             builder,
             work,
             |key| self.has_resource(key),
-            |improvement| {
-                // Check the bounded local permission even when a placement rule
-                // depends on a hidden blocker. Its identity stays undisclosed.
-                placement_truth(self.rules, self.game, self.actor, site.target, improvement).is_ok()
+            |key| match candidate {
+                Some((kind, def)) => Some((kind.clone(), def)),
+                None => resolve_improvement(self.rules, self.game, self.compiled, key),
             },
         )
         .is_ok()
@@ -640,8 +692,32 @@ impl<'a> Orders<'a> {
         under: Option<Input<'a>>,
         out: &mut Vec<Command>,
     ) {
+        match self.compiled {
+            Some(catalog) => self.extend_choices(builder, unit, under, out, catalog.iter()),
+            None => self.extend_choices(
+                builder,
+                unit,
+                under,
+                out,
+                self.rules
+                    .improvements
+                    .iter()
+                    .map(|(key, def)| (key.into(), def)),
+            ),
+        }
+    }
+
+    fn extend_choices(
+        &self,
+        builder: UnitId,
+        unit: &'a Unit,
+        under: Option<Input<'a>>,
+        out: &mut Vec<Command>,
+        candidates: impl Iterator<Item = (ImprovementKind, &'a ImprovementDef)>,
+    ) {
         let adjacent = OnceCell::new();
-        for (improvement, def) in &self.rules.improvements {
+        for (kind, def) in candidates {
+            let improvement = kind.as_str();
             let nearby = if def.work_target == WorkTarget::AdjacentOrUnderUnit {
                 adjacent
                     .get_or_init(|| {
@@ -659,11 +735,16 @@ impl<'a> Orders<'a> {
             };
             for site in under.into_iter().chain(nearby.iter().copied()) {
                 let plot = site.target;
-                if self.assess(builder, site, Work::Improve { plot, improvement }) {
+                if self.assess(
+                    builder,
+                    site,
+                    Work::Improve { plot, improvement },
+                    Some((&kind, def)),
+                ) {
                     out.push(Command::ImproveTile {
                         builder,
                         plot,
-                        improvement: improvement.clone(),
+                        improvement: improvement.to_owned(),
                     });
                 }
             }
@@ -678,42 +759,6 @@ impl<'a> Orders<'a> {
             site.tile,
             !site.unrestricted,
         )
-    }
-}
-
-impl Plan<&str> {
-    fn into_owned(self) -> Plan {
-        match self {
-            Self::Construct {
-                unit,
-                plot,
-                improvement,
-            } => Plan::Construct {
-                unit,
-                plot,
-                improvement: improvement.to_owned(),
-            },
-            Self::Repair {
-                unit,
-                plot,
-                repair_improvement,
-            } => Plan::Repair {
-                unit,
-                plot,
-                repair_improvement,
-            },
-            Self::Clear {
-                unit,
-                plot,
-                feature,
-                removal,
-            } => Plan::Clear {
-                unit,
-                plot,
-                feature,
-                removal,
-            },
-        }
     }
 }
 

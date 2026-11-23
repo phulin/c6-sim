@@ -476,7 +476,9 @@ pub(crate) fn amenities_without_luxuries_or_modifiers(
                                     .board
                                     .get(**p)
                                     .and_then(|p| p.improvement.as_ref())
-                                    .is_some_and(|i| !i.pillaged && kinds.contains(&i.kind))
+                                    .is_some_and(|i| {
+                                        !i.pillaged && kinds.iter().any(|kind| i.kind == *kind)
+                                    })
                         })
                         .count() as i32
                         * amount

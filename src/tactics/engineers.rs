@@ -351,7 +351,7 @@ impl Plan {
             }
             Effect::Improvement(kind) => {
                 game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                    kind: (*kind).into(),
+                    kind: game.improvement_kind_for_key(kind),
                     pillaged: false,
                 });
                 crate::engine::emit_game_event(

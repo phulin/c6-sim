@@ -18,6 +18,7 @@ use crate::modifier::{
     Adjustments, Context, Effect, Modifier, PoweredBuildingAmenities, RegionalBuildingAmenities,
     Target, WonderChannel, city_modifiers,
 };
+use crate::rules::compiled_improvements::{self, CompiledImprovements};
 use crate::trade::CityTradeRouteIndex;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 
@@ -114,7 +115,11 @@ pub fn workable_plot_from_facts_with_rules(
         && plot.district.is_none()
         && plot.wonder.is_none()
         && !plot.improvement.as_ref().is_some_and(|i| {
-            i.kind == "nazca_line" || rules.improvements.get(&i.kind).is_some_and(|d| !d.workable)
+            i.kind == "nazca_line"
+                || rules
+                    .improvements
+                    .get(i.kind.as_str())
+                    .is_some_and(|d| !d.workable)
         })
 }
 
@@ -229,7 +234,10 @@ fn non_luxury_amenities_with_modifiers(
         if let Some(i) = game.board.get(*p).and_then(|p| p.improvement.as_ref())
             && !i.pillaged
         {
-            total += rules.improvements.get(&i.kind).map_or(0, |d| d.amenities);
+            total += rules
+                .improvements
+                .get(i.kind.as_str())
+                .map_or(0, |d| d.amenities);
         }
     }
     for (kind, id) in &game.world.wonders {
@@ -323,7 +331,7 @@ pub fn at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {
 
 /// Tile output from the authoritative board, including undiscovered deposits.
 pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
-    tile_yields_inner(rules, game, plot, None, false)
+    tile_yields_inner(rules, game, plot, None, false, None)
 }
 
 pub(crate) fn tile_yields_for_actor(
@@ -332,7 +340,7 @@ pub(crate) fn tile_yields_for_actor(
     actor: PlayerId,
     plot: PlotId,
 ) -> Yields {
-    tile_yields_inner(rules, game, plot, Some(actor), false)
+    tile_yields_inner(rules, game, plot, Some(actor), false, None)
 }
 
 pub(crate) fn revealed_tile_resource<'a>(
@@ -400,6 +408,7 @@ fn tile_yields_inner(
     plot: PlotId,
     actor: Option<PlayerId>,
     flight: bool,
+    improvements: Option<&CompiledImprovements<'_>>,
 ) -> Yields {
     let Some(p) = game.board.get(plot) else {
         return Yields::ZERO;
@@ -407,7 +416,7 @@ fn tile_yields_inner(
     if plot_yields_blocked_by_hazards(game, plot) {
         return Yields::ZERO;
     }
-    tile_yields_after_hazards(rules, game, plot, p, actor, flight)
+    tile_yields_after_hazards(rules, game, plot, p, actor, flight, improvements)
 }
 
 // Flight uses the same conditional bonuses, excluding intrinsic map yields.
@@ -418,6 +427,7 @@ fn tile_yields_after_hazards(
     p: &Plot,
     actor: Option<PlayerId>,
     flight: bool,
+    improvements: Option<&CompiledImprovements<'_>>,
 ) -> Yields {
     if p.feature == Some(Feature::Ice) {
         return Yields::ZERO;
@@ -445,11 +455,11 @@ fn tile_yields_after_hazards(
     }
     if let Some(i) = &p.improvement
         && !i.pillaged
-        && let Some(def) = rules.improvements.get(&i.kind)
+        && let Some(def) = compiled_improvements::definition(rules, improvements, &i.kind)
     {
         y += def.yields;
-        y += improvement_adjacency::effects(rules, game, plot).0;
-        y += improvement_adjacency::context_yields(rules, game, plot);
+        y += improvement_adjacency::effects_for(rules, game, plot, def).0;
+        y += improvement_adjacency::context_yields_for(game, plot, p, def);
     }
     if p.city.is_some() {
         y.food = y.food.max(200);
@@ -507,16 +517,18 @@ pub(crate) fn owner_city_yields<'a>(
 }
 
 /// Owner-wide inputs shared by opening income and sequential city settlement.
-pub(crate) struct CitySettlementQueries {
+pub(crate) struct CitySettlementQueries<'r> {
+    improvements: Option<&'r CompiledImprovements<'r>>,
     owner: PlayerId,
     luxuries: OnceCell<LuxuryAllocation>,
     trade_routes: OnceCell<CityTradeRouteIndex>,
 }
 
-impl CitySettlementQueries {
-    pub(crate) fn new(owner: PlayerId) -> Self {
+impl<'r> CitySettlementQueries<'r> {
+    pub(crate) fn new(owner: PlayerId, improvements: Option<&'r CompiledImprovements<'r>>) -> Self {
         Self {
             owner,
+            improvements,
             luxuries: OnceCell::new(),
             trade_routes: OnceCell::new(),
         }
@@ -532,9 +544,13 @@ impl CitySettlementQueries {
         cities: &[CityId],
         city: &City,
         amenities: Option<&'a CityAmenities<'g>>,
-    ) -> CityYieldContext<'a, 'g> {
+    ) -> CityYieldContext<'a, 'g>
+    where
+        'r: 'g,
+    {
         let owner_amenities = city.owner == self.owner;
         CityYieldContext {
+            improvements: self.improvements,
             amenities: amenities.filter(|_| owner_amenities),
             luxuries: owner_amenities.then_some(&self.luxuries),
             trade_routes: (cities.len() > 1).then(|| {
@@ -604,7 +620,7 @@ impl CitySettlementQueries {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
         let inputs = city_yield_inputs(rules, game, id, city, context, false);
-        let yields = jobs.revalue(rules, game, id, city.population, inputs.initial);
+        let yields = jobs.revalue(rules, game, id, city.population, &inputs);
         inputs.food_projection(rules, game, id)(yields.food, yields.production)
     }
 
@@ -620,13 +636,14 @@ impl CitySettlementQueries {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
         let inputs = city_yield_inputs(rules, game, id, city, context, true);
-        let yields = jobs.revalue(rules, game, id, city.population, inputs.initial);
+        let yields = jobs.revalue(rules, game, id, city.population, &inputs);
         inputs.finish(rules, game, id, yields).culture
     }
 }
 
 #[derive(Default)]
 struct CityYieldContext<'a, 'g> {
+    improvements: Option<&'g CompiledImprovements<'g>>,
     amenities: Option<&'a CityAmenities<'g>>,
     luxuries: Option<&'a OnceCell<LuxuryAllocation>>,
     trade_routes: Option<&'a CityTradeRouteIndex>,
@@ -690,7 +707,7 @@ pub(crate) fn owner_city_yield_facts<'a>(
         game,
         cities,
         false,
-        CitySettlementQueries::new(owner),
+        CitySettlementQueries::new(owner, None),
     )
 }
 
@@ -699,7 +716,7 @@ fn owner_city_yield_facts_inner<'a>(
     game: &'a Game,
     cities: &'a [CityId],
     capture_jobs: bool,
-    queries: impl Borrow<CitySettlementQueries> + 'a,
+    queries: impl Borrow<CitySettlementQueries<'a>> + 'a,
 ) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
     let owner_amenities = CityAmenities::new(rules, game, queries.borrow().owner);
     cities.iter().copied().filter_map(move |id| {
@@ -754,6 +771,7 @@ impl std::ops::AddAssign<Yields> for CityYieldAdditions {
 }
 
 pub(crate) struct CityYieldInputs<'a> {
+    pub(crate) improvements: Option<&'a CompiledImprovements<'a>>,
     pub(crate) initial: Yields,
     additions: CityYieldAdditions,
     percent: Yields,
@@ -889,7 +907,7 @@ fn city_yield_inputs<'a>(
     let yield_amenities = query_context
         .amenities
         .unwrap_or_else(|| &*standalone_amenities);
-    let mut initial = worked_plot_yields(rules, game, id, c.plot);
+    let mut initial = worked_plot_yields_with(rules, game, id, c.plot, query_context.improvements);
     if crate::capital::has_palace(game, id) {
         initial += Yields {
             production: 200,
@@ -1045,6 +1063,7 @@ fn city_yield_inputs<'a>(
         happiness_yields
     };
     CityYieldInputs {
+        improvements: query_context.improvements,
         initial,
         additions,
         percent,
@@ -2497,7 +2516,17 @@ pub fn trade_route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Y
 
 /// Tile output in the context of a city's citizen assignment.
 pub fn worked_plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
-    composed_plot_yields(rules, game, city, plot, false)
+    worked_plot_yields_with(rules, game, city, plot, None)
+}
+
+pub(crate) fn worked_plot_yields_with(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    plot: PlotId,
+    improvements: Option<&CompiledImprovements<'_>>,
+) -> Yields {
+    composed_plot_yields(rules, game, city, plot, false, improvements)
 }
 
 /// Improvement and external tile bonuses, before city-wide multipliers. Does not
@@ -2508,7 +2537,7 @@ pub(crate) fn flight_plot_yields(
     city: CityId,
     plot: PlotId,
 ) -> Yields {
-    composed_plot_yields(rules, game, city, plot, true)
+    composed_plot_yields(rules, game, city, plot, true, None)
 }
 
 fn composed_plot_yields(
@@ -2517,6 +2546,7 @@ fn composed_plot_yields(
     city: CityId,
     plot: PlotId,
     flight: bool,
+    improvements: Option<&CompiledImprovements<'_>>,
 ) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
@@ -2530,9 +2560,10 @@ fn composed_plot_yields(
     if plot_yields_blocked_by_hazards(game, plot) {
         return Yields::ZERO;
     }
-    let base = tile_yields_after_hazards(rules, game, plot, tile, Some(c.owner), flight)
-        + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
-        + crate::diplomacy::special_improvement_yields(rules, game, city, plot);
+    let base =
+        tile_yields_after_hazards(rules, game, plot, tile, Some(c.owner), flight, improvements)
+            + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
+            + crate::diplomacy::special_improvement_yields(rules, game, city, plot);
     crate::ordinary_content::plot_yields_from_base(rules, game, city, plot, base)
 }
 

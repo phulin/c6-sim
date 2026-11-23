@@ -810,7 +810,7 @@ pub fn fortification_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
                 !i.pillaged
                     && rules
                         .improvements
-                        .get(&i.kind)
+                        .get(i.kind.as_str())
                         .is_some_and(|d| d.automatic_fortification)
             })
         {

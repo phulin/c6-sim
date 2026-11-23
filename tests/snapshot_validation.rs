@@ -458,7 +458,7 @@ fn placed_wonders_require_consistent_unique_city_links() {
     let mut game = sim.game.clone();
     game.board.get_mut(plot).unwrap().wonder = None;
     game.board.get_mut(plot).unwrap().improvement = Some(c6_sim::model::Improvement {
-        kind: format!("wonder:{kind}"),
+        kind: format!("wonder:{kind}").into(),
         pillaged: false,
     });
     assert!(validate_game(&sim.rules, &game).is_err());

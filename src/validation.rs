@@ -196,7 +196,7 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
     }
     if let Some(i) = &plot.improvement {
         require(
-            rules.improvements.contains_key(&i.kind),
+            rules.improvements.contains_key(i.kind.as_str()),
             format!("unknown improvement {}", i.kind),
         )?;
     }

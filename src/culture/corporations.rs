@@ -167,7 +167,7 @@ pub fn build_industry(
     plot: PlotId,
 ) {
     game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "industry".into(),
+        kind: game.improvement_kind_for_key("industry"),
         pillaged: false,
     });
     consume_unit(rules, game, unit);
@@ -175,7 +175,7 @@ pub fn build_industry(
 pub fn create_corporation(rules: &Ruleset, game: &mut Game, person: u32, plot: PlotId) {
     let actor = game.systems.culture.people[person as usize].owner;
     game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "corporation".into(),
+        kind: game.improvement_kind_for_key("corporation"),
         pillaged: false,
     });
     people::retire_person(rules, game, person as usize);

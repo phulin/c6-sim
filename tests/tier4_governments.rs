@@ -952,7 +952,7 @@ fn corporate_all_strategic_types_use_deposits_not_inventory_and_respect_caps() {
         tile.resource = Some((*key).into());
         tile.route_pillaged = false;
         tile.improvement = Some(Improvement {
-            kind: def.improvement.clone(),
+            kind: def.improvement.as_str().into(),
             pillaged: false,
         });
         s.game.cities.get_mut(c).unwrap().territory.insert(plot);

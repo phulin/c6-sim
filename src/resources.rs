@@ -48,9 +48,12 @@ fn connected_tile<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<DepositConnecti
         {
             return true;
         }
-        let terrain_allowed = rules.improvements.get(&improvement.kind).is_some_and(|i| {
-            i.valid_terrains.is_empty() || i.valid_terrains.contains(&tile.terrain)
-        });
+        let terrain_allowed = rules
+            .improvements
+            .get(improvement.kind.as_str())
+            .is_some_and(|i| {
+                i.valid_terrains.is_empty() || i.valid_terrains.contains(&tile.terrain)
+            });
         terrain_allowed
             && if key == "oil" && crate::query::is_water(tile) {
                 improvement.kind == "offshore_oil_rig"
@@ -58,7 +61,7 @@ fn connected_tile<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<DepositConnecti
                 improvement.kind == def.improvement
                     || rules
                         .improvements
-                        .get(&improvement.kind)
+                        .get(improvement.kind.as_str())
                         .is_some_and(|i| i.valid_resources.iter().any(|k| k == key))
             }
     });

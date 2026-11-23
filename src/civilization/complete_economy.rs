@@ -431,7 +431,7 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
                     !i.pillaged
                         && r.resources
                             .get(key)
-                            .is_some_and(|d| d.improvement == i.kind)
+                            .is_some_and(|d| i.kind == d.improvement)
                 })
             {
                 *copies.entry(key).or_default() += 1;

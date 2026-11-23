@@ -212,8 +212,8 @@ fn base_kind<'a>(rules: &'a Ruleset, kind: &'a str) -> &'a str {
 }
 
 fn improvement_target_reward(rules: &Ruleset, improvement: &Improvement) -> Option<Reward> {
-    let kind = &improvement.kind;
-    if improvement.pillaged || rules.improvements.get(kind).is_some_and(|d| !d.can_pillage) {
+    let kind = improvement.kind.as_str();
+    if improvement.pillaged || rules.improvements.get(kind).is_none_or(|d| !d.can_pillage) {
         return None;
     }
     let installed = reward_for_kind(rules, kind, false)?;

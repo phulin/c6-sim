@@ -403,7 +403,14 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         Command::ImproveTile { .. }
         | Command::RepairTile { .. }
         | Command::RemoveFeature { .. } => {
-            return workers::prepare(rules, game, actor, cmd).map(PreparedAction::Work);
+            return workers::prepare(
+                rules,
+                game,
+                actor,
+                cmd,
+                catalog.map(ConstructionCatalog::improvements),
+            )
+            .map(PreparedAction::Work);
         }
         Command::RemoveImprovement { builder } => {
             return harvest::prepare_removal(rules, game, actor, *builder)
@@ -1120,7 +1127,7 @@ pub(super) fn apply(
     game: &mut Game,
     actor: PlayerId,
     action: PreparedAction<'_, Command>,
-    compiled: Option<&Compiled>,
+    compiled: Option<ActivationRules<'_, '_>>,
 ) -> AppliedAction {
     let mut events = Vec::new();
     let mut movement = None;
@@ -1273,7 +1280,7 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::SelectResearch(plan) => {
-            plan.apply(rules, game, actor, compiled)
+            plan.apply(rules, game, actor, compiled.map(|(research, _)| research))
                 .expect("validated research selection");
         }
         PreparedAction::SelectProduction(plan) => {
@@ -1571,7 +1578,7 @@ fn apply_legacy(
     actor: PlayerId,
     cmd: Command,
     events: &mut Vec<String>,
-    compiled: Option<&Compiled>,
+    compiled: Option<ActivationRules<'_, '_>>,
 ) {
     match cmd {
         Command::Attack { .. } => unreachable!("attacks carry a prepared method"),

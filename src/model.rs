@@ -1,8 +1,8 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::{
     InstalledPolicies, compiled_buildings::BuildingKind, compiled_districts::DistrictKind,
-    compiled_projects::ProjectKind, compiled_resources::ResourceKind, compiled_units::UnitKind,
-    compiled_wonders::WonderKind,
+    compiled_improvements::ImprovementKind, compiled_projects::ProjectKind,
+    compiled_resources::ResourceKind, compiled_units::UnitKind, compiled_wonders::WonderKind,
 };
 use crate::{
     hex::Board,
@@ -14,6 +14,7 @@ use crate::{
         PolicySlot, Ruleset,
         compiled_buildings::{BuildingNames, BuildingTypeId},
         compiled_districts::DistrictTypeNames,
+        compiled_improvements::ImprovementTypeNames,
         compiled_projects::ProjectNames,
         compiled_units::UnitTypeNames,
         compiled_wonders::WonderTypeNames,
@@ -181,7 +182,7 @@ impl Plot {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Improvement {
-    pub kind: Key,
+    pub kind: ImprovementKind,
     pub pillaged: bool,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1556,6 +1557,57 @@ impl Game {
             }
         }
         names
+    }
+
+    pub(crate) fn bind_improvement_types(&mut self, rules: &Ruleset) {
+        let names = self
+            .systems
+            .improvement_types
+            .as_ref()
+            .filter(|names| names.matches(rules))
+            .map_or_else(|| ImprovementTypeNames::new(rules), Arc::clone);
+        for improvement in self.improvements_mut() {
+            improvement.kind.bind(&names);
+        }
+        self.systems.improvement_types = Some(names);
+    }
+
+    pub(crate) fn ensure_improvement_types(&mut self, rules: &Ruleset) {
+        if !self
+            .systems
+            .improvement_types
+            .as_ref()
+            .is_some_and(|names| names.matches(rules))
+        {
+            self.bind_improvement_types(rules);
+        }
+    }
+
+    pub(crate) fn unbind_improvement_types(&mut self) {
+        self.systems.improvement_types = None;
+        for improvement in self.improvements_mut() {
+            improvement.kind.unbind();
+        }
+    }
+
+    pub(crate) fn improvement_kind_for_key(&self, key: &str) -> ImprovementKind {
+        self.systems
+            .improvement_types
+            .as_ref()
+            .and_then(|names| names.resolve(key).map(|id| names.kind(id)))
+            .unwrap_or_else(|| key.into())
+    }
+
+    fn improvements_mut(&mut self) -> impl Iterator<Item = &mut Improvement> {
+        self.board
+            .plots
+            .iter_mut()
+            .chain(
+                self.players
+                    .iter_mut()
+                    .flat_map(|(_, player)| player.known_plots.values_mut()),
+            )
+            .filter_map(|tile| tile.improvement.as_mut())
     }
 
     fn resource_names(&self, rules: &Ruleset) -> Option<&Arc<ResourceTypeNames>> {

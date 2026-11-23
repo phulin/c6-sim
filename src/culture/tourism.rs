@@ -590,7 +590,7 @@ fn improvement_tourism(
             } else {
                 i64::from(crate::civilization::traits::plot_tourism(game, plot))
             };
-            let definition = rules.improvements.get(&improvement.kind);
+            let definition = rules.improvements.get(improvement.kind.as_str());
             let base = definition.map_or(0, |d| d.tourism);
             let flight = definition
                 .and_then(|d| d.flight_tourism_source)

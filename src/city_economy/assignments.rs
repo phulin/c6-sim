@@ -2,7 +2,7 @@ use super::{FoodBalance, city_state, focus_score, specialist_slots_for_district,
 use crate::{
     ids::{CityId, DistrictId, PlotId},
     model::{CitizenFocus, Game},
-    query::{CityYieldInputs, workable_plots_with_rules, worked_plot_yields},
+    query::{CityYieldInputs, workable_plots_with_rules, worked_plot_yields_with},
     rules::Ruleset,
     yields::Yields,
 };
@@ -69,8 +69,9 @@ impl CityJobs {
         game: &Game,
         city: CityId,
         mut remaining: u32,
-        mut total: Yields,
+        inputs: &CityYieldInputs<'_>,
     ) -> Yields {
+        let mut total = inputs.initial;
         let mut specialists = Yields::ZERO;
         // Preserve lock, explicit specialist and automatic rank priority if
         // training a Settler reduced the number of citizens before Growth.
@@ -81,7 +82,9 @@ impl CityJobs {
             let count = opening_count.min(remaining);
             remaining -= count;
             match job {
-                Job::Tile(plot) => total += worked_plot_yields(rules, game, city, plot),
+                Job::Tile(plot) => {
+                    total += worked_plot_yields_with(rules, game, city, plot, inputs.improvements)
+                }
                 Job::District { id, .. } => {
                     if let Some(district) = game.districts.get(id).filter(|d| d.city == city) {
                         let (slots, yields) = specialists::jobs(rules, district);
@@ -137,7 +140,7 @@ pub(crate) fn add_citizen_yields(
     );
     // Keep saturating addition in tile order, followed by the specialist component.
     for plot in assignments.locked {
-        *total += worked_plot_yields(rules, game, city, plot);
+        *total += worked_plot_yields_with(rules, game, city, plot, inputs.improvements);
     }
     for tile in assignments.ranked_tiles {
         *total += tile.yields;
@@ -199,6 +202,7 @@ fn assess(
             }
         }
     }
+    let improvements = inputs.and_then(|inputs| inputs.improvements);
     let mut ranked = Vec::new();
     if remaining > 0 {
         ranked.extend(
@@ -206,7 +210,7 @@ fn assess(
                 .into_iter()
                 .filter(|p| *p != c.plot && !locked.contains(p))
                 .map(|plot| {
-                    let yields = worked_plot_yields(rules, game, city, plot);
+                    let yields = worked_plot_yields_with(rules, game, city, plot, improvements);
                     RankedJob {
                         score: focus_score(c.focus, yields),
                         job: Job::Tile(plot),
@@ -262,7 +266,7 @@ fn assess(
             }
         };
         let locked_yields = locked.iter().fold(inputs.initial, |total, &plot| {
-            total + worked_plot_yields(rules, game, city, plot)
+            total + worked_plot_yields_with(rules, game, city, plot, inputs.improvements)
         });
         let uses_production = inputs.converts_production_to_food();
         let initial = FoodOutput::new(locked_yields, specialist_yields, uses_production);

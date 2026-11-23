@@ -141,16 +141,16 @@ fn assess_removal(
     if !capabilities.remove_improvements || capabilities.survives_last_charge && unit.charges == 0 {
         return Err("unit definition or remaining charge does not allow improvement removal");
     }
-    if tile
+    let improvement = tile
         .improvement
         .as_ref()
-        .and_then(|i| rules.improvements.get(&i.kind))
-        .is_some_and(|d| !d.can_remove)
-    {
+        .ok_or("plot has no improvement to remove")?;
+    let definition = rules
+        .improvements
+        .get(improvement.kind.as_str())
+        .ok_or("unknown improvement")?;
+    if !definition.can_remove {
         return Err("improvement cannot be removed");
-    }
-    if tile.improvement.is_none() {
-        return Err("plot has no improvement to remove");
     }
     Ok(())
 }

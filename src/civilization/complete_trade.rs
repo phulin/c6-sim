@@ -265,7 +265,7 @@ pub fn bilateral_trade_yields(
                 && let Some(tile) = g.board.get(*id)
                 && tile.owner == Some(b.owner)
                 && let Some(improvement) = tile.improvement.as_ref().filter(|i| !i.pillaged)
-                && let Some(definition) = r.improvements.get(&improvement.kind)
+                && let Some(definition) = r.improvements.get(improvement.kind.as_str())
             {
                 out.origin += grants(definition).unwrap_or(Yields::ZERO);
             }
