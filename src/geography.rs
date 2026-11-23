@@ -770,6 +770,7 @@ pub(crate) struct GroundSight {
     pub(crate) geometry: HexGeometry,
     wrap_width: Option<i32>,
     mountain_wonders: Vec<bool>,
+    short_rays: Vec<ShortSightRays>,
 }
 
 impl GroundSight {
@@ -795,7 +796,28 @@ impl GroundSight {
             geometry,
             wrap_width: board.wrap_x.then_some(board.width as i32),
             mountain_wonders,
+            short_rays: Vec::new(),
         })
+    }
+
+    pub(crate) fn rebuild(
+        game: &Game,
+        previous: Option<Self>,
+        prepare_short_rays: bool,
+    ) -> Option<Self> {
+        let mut ground = Self::new(game)?;
+        if let Some(previous) = previous
+            && previous.geometry == ground.geometry
+        {
+            ground.short_rays = previous.short_rays;
+        }
+        if prepare_short_rays
+            && ground.short_rays.is_empty()
+            && ground.wrap_width.is_none_or(|width| width > 4)
+        {
+            ground.short_rays = compile_short_sight_rays(ground.geometry, game.board.plots.len());
+        }
+        Some(ground)
     }
 
     pub(crate) fn unobstructed_in_radius(
@@ -825,6 +847,20 @@ impl GroundSight {
             .wrap_width
             .is_none_or(|width| width as u32 > radius.saturating_mul(2))
         {
+            if let Some(rays) = self.short_rays.get(from.0.index())
+                && let Some(index) = short_sight_index(from.1, to.1)
+                && let Some(midpoints) = rays.get(index)
+            {
+                let (Some(source), Some(target)) = (facts(from.0), facts(to.0)) else {
+                    return false;
+                };
+                let (eye, endpoint) = sight_heights(source, target, false);
+                return midpoints.iter().any(|&plot| {
+                    facts(plot).is_some_and(|(tile, mountain)| {
+                        2 * sight_obstruction(tile, mountain, ignore_woods) < eye + endpoint
+                    })
+                });
+            }
             sight_between_hexes(self.geometry, from, to, options, facts)
         } else {
             sight_on_geometry(self.geometry, self.wrap_width, from.0, to.0, options, facts)
@@ -891,6 +927,69 @@ fn sight_on_geometry<'a>(
 
 const SIGHT_EPSILON: f64 = 0.000001;
 
+type ShortSightRays = [[PlotId; 2]; SHORT_SIGHT_OFFSETS.len()];
+
+const SHORT_SIGHT_OFFSETS: [(i32, i32); 12] = [
+    (-2, 0),
+    (-2, 1),
+    (-2, 2),
+    (-1, -1),
+    (-1, 2),
+    (0, -2),
+    (0, 2),
+    (1, -2),
+    (1, 1),
+    (2, -2),
+    (2, -1),
+    (2, 0),
+];
+
+const SHORT_SIGHT_INDEX: [u8; 25] = {
+    let mut result = [u8::MAX; 25];
+    let mut i = 0;
+    while i < SHORT_SIGHT_OFFSETS.len() {
+        let (dq, dr) = SHORT_SIGHT_OFFSETS[i];
+        result[((dq + 2) * 5 + dr + 2) as usize] = i as u8;
+        i += 1;
+    }
+    result
+};
+
+fn short_sight_index(from: Hex, to: Hex) -> Option<usize> {
+    let q = (to.q - from.q + 2) as usize;
+    let r = (to.r - from.r + 2) as usize;
+    (q < 5 && r < 5).then(|| usize::from(SHORT_SIGHT_INDEX[q * 5 + r]))
+}
+
+fn compile_short_sight_rays(geometry: HexGeometry, plot_count: usize) -> Vec<ShortSightRays> {
+    let off_board = PlotId(u32::MAX);
+    (0..plot_count.min(geometry.plot_count()))
+        .map(|origin| {
+            let from = geometry.hex(PlotId(origin as u32)).unwrap();
+            SHORT_SIGHT_OFFSETS.map(|(dq, dr)| {
+                if dq % 2 == 0 && dr % 2 == 0 {
+                    let midpoint = Hex {
+                        q: from.q + dq / 2,
+                        r: from.r + dr / 2,
+                    };
+                    return [geometry.id_at(midpoint).unwrap_or(off_board), off_board];
+                }
+                // Equal cube-rounding errors depend on the absolute coordinates.
+                let q = f64::from(from.q) + f64::from(dq) * 0.5;
+                let r = f64::from(from.r) + f64::from(dr) * 0.5;
+                let first = geometry.id_at(round_sight_hex(q - SIGHT_EPSILON, r - SIGHT_EPSILON));
+                let second = geometry.id_at(round_sight_hex(q + SIGHT_EPSILON, r + SIGHT_EPSILON));
+                [
+                    first.unwrap_or(off_board),
+                    second
+                        .filter(|second| Some(*second) != first)
+                        .unwrap_or(off_board),
+                ]
+            })
+        })
+        .collect()
+}
+
 fn sight_between_hexes<'a>(
     geometry: HexGeometry,
     (from, a): (PlotId, Hex),
@@ -907,22 +1006,11 @@ fn sight_between_hexes<'a>(
     else {
         return Sight::Unconfirmed;
     };
-    let eye = if options.elevated_source
-        || source.hills
-        || source.terrain == Terrain::Mountain
-        || source_mountain
-    {
-        4
-    } else {
-        1
-    };
-    let endpoint = if target.terrain == Terrain::Mountain || target_mountain {
-        4
-    } else if target.hills {
-        2
-    } else {
-        1
-    };
+    let (eye, endpoint) = sight_heights(
+        (source, source_mountain),
+        (target, target_mountain),
+        options.elevated_source,
+    );
     if steps == 2 {
         let midpoint_sight = |midpoint| {
             let Some(p) = geometry.id_at(midpoint) else {
@@ -1001,6 +1089,30 @@ fn round_sight_hex(q: f64, r: f64) -> Hex {
         q: rq as i32,
         r: rr as i32,
     }
+}
+
+fn sight_heights(
+    (source, source_mountain): (&Plot, bool),
+    (target, target_mountain): (&Plot, bool),
+    elevated_source: bool,
+) -> (i32, i32) {
+    let eye = if elevated_source
+        || source.hills
+        || source.terrain == Terrain::Mountain
+        || source_mountain
+    {
+        4
+    } else {
+        1
+    };
+    let endpoint = if target.terrain == Terrain::Mountain || target_mountain {
+        4
+    } else if target.hills {
+        2
+    } else {
+        1
+    };
+    (eye, endpoint)
 }
 
 fn sight_obstruction(tile: &Plot, mountain_wonder: bool, ignore_woods: bool) -> i32 {
@@ -1955,6 +2067,97 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
 mod tests {
     use super::*;
     use crate::setup::{GameConfig, new_game};
+
+    #[test]
+    fn compiled_short_sight_uses_absolute_coordinates_for_cube_rounding() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(8, 4, true, Plot::default());
+        game.systems.geography.wonders.clear();
+        let geometry = game.board.geometry();
+        for q in [-1, 0] {
+            let p = geometry.id_at(Hex { q, r: 1 }).unwrap();
+            game.board.get_mut(p).unwrap().feature = Some(Feature::Woods);
+        }
+        let ground = GroundSight::rebuild(&game, None, true).unwrap();
+
+        // The first origin's perturbations both select the wooded midpoint.
+        // The translated ray has a second midpoint on clear terrain.
+        for (q, expected) in [(0, false), (1, true)] {
+            let from = Hex { q, r: 1 };
+            let to = Hex { q: q - 1, r: 0 };
+            let from = (geometry.id_at(from).unwrap(), from);
+            let to = (geometry.id_at(to).unwrap(), to);
+            assert_eq!(line_of_sight(&game, from.0, to.0), expected);
+            assert_eq!(
+                ground.unobstructed_in_radius(&game.board, from, to, 2, false),
+                expected
+            );
+            assert!(ground.unobstructed_in_radius(&game.board, from, to, 2, true));
+        }
+    }
+
+    #[test]
+    fn compiled_short_sight_matches_direct_rays_on_clipped_and_wrapped_maps() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.systems.geography.wonders = [(
+            WonderId(0),
+            WonderInstance {
+                kind: NaturalWonder::MountEverest,
+                tiles: [PlotId(4)].into(),
+            },
+        )]
+        .into();
+        for width in [1, 2, 3, 4, 5, 8, 37] {
+            for wrap_x in [false, true] {
+                game.board = Board::new(width, 7, wrap_x, Plot::default());
+                let geometry = game.board.geometry();
+                for (i, tile) in game.board.plots.iter_mut().enumerate() {
+                    if i % 7 == 0 {
+                        tile.terrain = Terrain::Mountain;
+                    }
+                    tile.hills = i % 3 == 0;
+                    tile.feature = match i % 4 {
+                        0 => Some(Feature::Woods),
+                        1 => Some(Feature::Rainforest),
+                        _ => None,
+                    };
+                }
+                let ground = GroundSight::rebuild(&game, None, true).unwrap();
+                assert_eq!(ground.short_rays.is_empty(), wrap_x && width <= 4);
+                for from in game.board.ids() {
+                    let a = geometry.hex(from).unwrap();
+                    for radius in [2, 3, 5] {
+                        for dq in -radius..=radius {
+                            for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
+                                let b = Hex {
+                                    q: a.q + dq,
+                                    r: a.r + dr,
+                                };
+                                let Some(to) = geometry.id_at(b) else {
+                                    continue;
+                                };
+                                for ignore_woods in [false, true] {
+                                    assert_eq!(
+                                        ground.unobstructed_in_radius(
+                                            &game.board,
+                                            (from, a),
+                                            (to, b),
+                                            radius as u32,
+                                            ignore_woods,
+                                        ),
+                                        line_of_sight_with_woods(&game, from, to, ignore_woods),
+                                        "width {width}, wrap {wrap_x}, radius {radius}, from {a:?}, to {b:?}",
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn city_plot_wonders_include_neighbors_across_wrap_and_keep_wonder_order() {

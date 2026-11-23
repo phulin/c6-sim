@@ -374,8 +374,12 @@ struct UnitPlacement {
 
 impl Sites {
     pub(super) fn new(game: &Game) -> Self {
+        Self::index_sites(game, crate::geography::GroundSight::new(game))
+    }
+
+    fn index_sites(game: &Game, ground_sight: Option<crate::geography::GroundSight>) -> Self {
         let mut result = Self {
-            ground_sight: crate::geography::GroundSight::new(game),
+            ground_sight,
             ..Self::default()
         };
         for (id, unit) in game.units.iter() {
@@ -394,8 +398,18 @@ impl Sites {
         let published_cliffs = self.published_cliffs.take();
         *self = Self {
             published_cliffs,
-            ..Self::new(game)
+            ..Self::index_sites(
+                game,
+                crate::geography::GroundSight::rebuild(game, self.ground_sight.take(), true),
+            )
         };
+    }
+
+    pub(super) fn rebuild_after_contact(&mut self, game: &Game) {
+        *self = Self::index_sites(
+            game,
+            crate::geography::GroundSight::rebuild(game, self.ground_sight.take(), false),
+        );
     }
 
     fn add_unit(&mut self, id: UnitId, unit: &Unit) {

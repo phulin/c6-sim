@@ -941,7 +941,7 @@ fn refresh(
         }
         // A first encounter can change suzerainty and its associated holdings.
         if game.systems.diplomacy.first_meet_envoys.len() > first_meets {
-            *sites = intelligence::Sites::new(game);
+            sites.rebuild_after_contact(game);
         }
         if met_major {
             encountered_major = true;
