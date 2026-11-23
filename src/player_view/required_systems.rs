@@ -50,6 +50,49 @@ impl PlayerView<'_> {
         )
     }
 
+    /// Announced emergencies in announcement order. Membership and scores are
+    /// published when the emergency starts.
+    pub fn congress_emergencies(&self) -> impl Iterator<Item = congress::EmergencyView> + '_ {
+        congress::emergency_views(self.game)
+    }
+
+    /// Leaderboards and deadlines for current and completed scored competitions.
+    pub fn congress_competitions(
+        &self,
+    ) -> impl Iterator<Item = congress::ScoredCompetitionProgress<'_>> + '_ {
+        self.game.systems.congress.scored.iter().map(|competition| {
+            congress::ScoredCompetitionProgress {
+                kind: competition.kind,
+                opened: competition.opened,
+                deadline: competition.deadline,
+                members: &competition.members,
+                scores: &competition.scores,
+                resolved: competition.resolved,
+            }
+        })
+    }
+
+    /// World Congress resolutions currently in force, in enactment order.
+    pub fn active_congress_resolutions(&self) -> impl Iterator<Item = &congress::Enactment> {
+        self.game
+            .systems
+            .congress
+            .active
+            .iter()
+            .filter(|enactment| enactment.expires > self.turn())
+    }
+
+    /// Permanent competition bonuses earned by the active player.
+    pub fn congress_competition_bonuses(&self) -> congress::CompetitionBonuses {
+        self.game
+            .systems
+            .congress
+            .bonuses
+            .get(&self.actor)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// Selectable World Congress ballots, emergency decisions and aid contributions.
     pub fn congress_options(&self) -> Vec<Family> {
         self.congress_families(false)

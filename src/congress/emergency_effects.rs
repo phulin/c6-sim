@@ -190,13 +190,13 @@ pub struct EmergencyView {
     pub started: bool,
     pub resolved: bool,
 }
-pub(super) fn emergency_views(game: &Game) -> Vec<EmergencyView> {
+pub(crate) fn emergency_views(game: &Game) -> impl Iterator<Item = EmergencyView> + '_ {
     game.systems
         .congress
         .competitions
         .iter()
         .filter(|c| c.announced)
-        .map(|c| EmergencyView {
+        .map(move |c| EmergencyView {
             kind: c.kind.clone(),
             members: if c.started {
                 c.responses
@@ -217,7 +217,6 @@ pub(super) fn emergency_views(game: &Game) -> Vec<EmergencyView> {
             started: c.started,
             resolved: c.resolved,
         })
-        .collect()
 }
 /// Contributions use semantic deaths, including retaliation and city/air attacks.
 pub(super) fn emergency_on_event(game: &mut Game, event: &crate::engine::GameEvent) {

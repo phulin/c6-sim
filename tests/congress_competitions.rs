@@ -10,7 +10,7 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 fn fixture() -> (Ruleset, Game) {
     fixture_with_speed(GameSpeed::Standard)
@@ -229,10 +229,23 @@ fn every_ordinary_category_schedules_and_waits_for_external_ballots() {
         let restored: Game = serde_json::from_str(&saved).unwrap();
         c::validate_state(&rules, &restored).unwrap();
         let rng = serde_json::to_string(&game.rng).unwrap();
-        let public = c::observe(&rules, &game, PlayerId(3));
-        assert_eq!(public.scored[0].kind, kind);
-        assert_eq!(public.scored[0].deadline, game.turn + 29);
-        assert_eq!(serde_json::to_string(&game.rng).unwrap(), rng);
+        game.active_player = PlayerId(3);
+        let sim = c6_sim::Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let view = sim.player_view().unwrap();
+        let mut competitions = view.congress_competitions();
+        let competition = competitions.next().unwrap();
+        assert_eq!(competition.kind, kind);
+        assert_eq!(competition.deadline, view.turn() + 29);
+        assert_eq!(competition.opened, view.turn());
+        assert!(!competition.resolved);
+        assert_eq!(competition.members, [PlayerId(0), PlayerId(1), PlayerId(2)]);
+        assert!(!competition.scores.contains_key(&view.player()));
+        assert!(competition.scores.values().all(|&score| score == 0));
+        assert!(competitions.next().is_none());
+        assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
     }
     let (rules, mut game) = fixture();
     game.world.era = Era::Industrial;
@@ -500,7 +513,24 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
         game.players.get(actor).unwrap().diplomatic_victory_points,
         1
     );
-    assert_eq!(c::observe(&rules, &game, actor).bonuses.athletic_tourism, 2);
+    let mut sim = c6_sim::Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    assert_eq!(view.congress_competition_bonuses().athletic_tourism, 2);
+    let competition = view.congress_competitions().next().unwrap();
+    assert!(competition.resolved);
+    assert_eq!(competition.scores[&actor], 52_000);
+
+    sim.game.active_player = PlayerId(3);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.congress_competition_bonuses(), Default::default());
+    assert_eq!(
+        view.congress_competitions().next().unwrap().scores[&actor],
+        52_000
+    );
 }
 
 #[test]

@@ -1157,7 +1157,7 @@ fn emergency_movement_adjusts_before_cost_and_never_restores_a_zoc_stop() {
 }
 
 #[test]
-fn emergency_public_view_hides_pending_members_and_hidden_failed_step_stays_exhausted() {
+fn announced_emergency_hides_pending_members_and_hidden_failed_step_stays_exhausted() {
     let (rules, mut game) = fixture();
     city(&mut game, 0, 200);
     nuclear_opportunity(&mut game);
@@ -1171,26 +1171,32 @@ fn emergency_public_view_hides_pending_members_and_hidden_failed_step_stays_exha
             join: true,
         },
     );
-    let view = c::observe(&rules, &game, PlayerId(2));
-    assert!(view.emergencies[0].members.is_empty());
-    assert!(view.emergencies[0].scores.is_empty());
-    for actor in [2, 3] {
-        decision(
-            &rules,
-            &mut game,
-            actor,
-            E::Respond {
-                competition: index,
-                join: true,
-            },
-        );
+    let mut sim = restore(&rules, game);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), PlayerId(2));
+    let pending = view.congress_emergencies().next().unwrap();
+    assert!(!pending.started);
+    assert!(pending.members.is_empty());
+    assert!(pending.scores.is_empty());
+    for actor in [PlayerId(2), PlayerId(3)] {
+        let ballot = Command::System(SystemCommand::Congress(c::Command::Emergency(E::Respond {
+            competition: index,
+            join: true,
+        })));
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.player(), actor);
+        assert!(view.allows(&ballot).unwrap());
+        sim.execute(actor, ballot).unwrap();
     }
-    let view = c::observe(&rules, &game, PlayerId(2));
-    assert!(view.emergencies[0].members.contains(&PlayerId(1)));
+    let view = sim.player_view().unwrap();
+    let running = view.congress_emergencies().next().unwrap();
+    assert!(running.started);
+    assert!(running.members.contains(&PlayerId(1)));
     assert_eq!(
-        view.emergencies[0].deadline,
-        game.systems.congress.competitions[index].deadline
+        running.deadline,
+        sim.game.systems.congress.competitions[index].deadline
     );
+    let mut game = sim.game;
     let own = unit(&mut game, 1, "warrior", 1);
     // An unseen obstruction must exhaust the attempt without granting territory movement.
     game.board.get_mut(PlotId(2)).unwrap().terrain = Terrain::Mountain;

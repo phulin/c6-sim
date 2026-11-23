@@ -1,5 +1,4 @@
-//! Complete scalar decision domains copied into an actor's observation.
-//! No sampler or hidden Game reference belongs in this transport.
+//! World Congress action families and their scalar decision domains.
 use super::{Command, EmergencyCommand, VotePrice};
 use crate::{
     action_space::{ActionFamily, ActionSpace, Availability, Family},
@@ -61,10 +60,10 @@ mod tests {
     }
 
     #[test]
-    fn optional_congress_choices_match_export_and_keep_aid_treasury_private() {
+    fn optional_congress_choices_keep_aid_treasury_private() {
         use crate::{
             congress::{Competition, EmergencyKind},
-            engine::Command as EngineCommand,
+            engine::{Command as EngineCommand, Simulator},
             setup::{GameConfig, new_game},
             systems::SystemCommand,
         };
@@ -98,12 +97,17 @@ mod tests {
             away_turns: 0,
             previous_open_borders: Default::default(),
         });
-        let optional = optional_decision_families(&game, actor);
-        assert!(!optional.is_empty());
+        let sim = Simulator {
+            rules: std::sync::Arc::new(rules),
+            game,
+        };
+        let view = sim.player_view().unwrap();
+        let optional = view.optional_congress_options();
+        assert_eq!(optional.len(), 2);
+        assert!(matches!(optional[0].choices, ActionFamily::CongressAid(_)));
+        assert!(matches!(optional[1].choices, ActionFamily::Congress(_)));
         assert!(optional.iter().all(|family| family.resolves.is_empty()));
-        let exported = observe(&rules, &game, actor);
-        let favor = game.players.get(actor).unwrap().diplomatic_favor;
-        let exported = action_options_from_view(&exported, favor);
+        let all = view.congress_options();
         let orders = [
             EmergencyCommand::Propose { opportunity: 0 },
             EmergencyCommand::SendAid {
@@ -113,9 +117,9 @@ mod tests {
         ];
         for order in orders {
             let order = Command::Emergency(order);
-            assert!(allows_order(&rules, &game, actor, &order));
             let command = EngineCommand::System(SystemCommand::Congress(order));
-            for families in [&optional, &exported] {
+            assert!(view.allows(&command).unwrap());
+            for families in [&optional, &all] {
                 assert!(
                     families
                         .iter()
@@ -125,8 +129,8 @@ mod tests {
         }
         assert!(
             super::super::validate(
-                &rules,
-                &game,
+                &sim.rules,
+                &sim.game,
                 actor,
                 &Command::Emergency(EmergencyCommand::SendAid {
                     competition: 0,
@@ -136,77 +140,6 @@ mod tests {
             .is_err()
         );
     }
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct PublicView {
-    pub actor: crate::ids::PlayerId,
-    #[serde(default)]
-    pub emergencies: Vec<super::EmergencyView>,
-    pub active: Vec<super::Enactment>,
-    /// Public leaderboards and clocks for the current and completed competitions.
-    #[serde(default)]
-    pub scored: Vec<super::ScoredCompetition>,
-    /// Only this actor's permanent prizes and unclaimed external-choice credits.
-    #[serde(default)]
-    pub bonuses: super::CompetitionBonuses,
-    #[serde(default)]
-    pub prize_credits: super::PrizeCredits,
-    pub ballots: Vec<super::BallotOptions>,
-    pub invitations: Vec<InvitationOptions>,
-    pub aid: Vec<AidOptions>,
-    /// Complete finite choices only; scalar contribution/vote domains live above.
-    pub commands: Vec<super::Command>,
-}
-pub(crate) fn observe_movement(
-    game: &crate::model::Game,
-    actor: crate::ids::PlayerId,
-) -> PublicView {
-    PublicView {
-        actor,
-        emergencies: super::emergency_views(game),
-        ..Default::default()
-    }
-}
-
-pub fn observe(
-    rules: &crate::rules::Ruleset,
-    game: &crate::model::Game,
-    actor: crate::ids::PlayerId,
-) -> PublicView {
-    let mut view = PublicView {
-        active: game
-            .systems
-            .congress
-            .active
-            .iter()
-            .filter(|e| e.expires > game.turn)
-            .cloned()
-            .collect(),
-        scored: game.systems.congress.scored.clone(),
-        bonuses: game
-            .systems
-            .congress
-            .bonuses
-            .get(&actor)
-            .cloned()
-            .unwrap_or_default(),
-        prize_credits: game
-            .systems
-            .congress
-            .prize_credits
-            .get(&actor)
-            .cloned()
-            .unwrap_or_default(),
-        ballots: super::ballot_options(rules, game, actor),
-        ..observe_movement(game, actor)
-    };
-    view.invitations = invitation_options(game, actor);
-    view.aid = aid_options(game, actor).collect();
-    view.commands = proposal_options(game, actor)
-        .chain(invitation_responses(&view.invitations))
-        .collect();
-    view
 }
 
 fn invitation_options(game: &Game, actor: PlayerId) -> Vec<InvitationOptions> {
@@ -359,14 +292,4 @@ pub(crate) fn allows_order(
         return aid_option(game, actor, competition).is_some_and(|options| options.contains(gold));
     }
     super::validate(rules, game, actor, command).is_ok()
-}
-
-pub fn action_options_from_view(view: &PublicView, favor: i32) -> Vec<Family> {
-    decision_families(
-        &view.ballots,
-        &view.invitations,
-        view.aid.iter().cloned(),
-        view.commands.iter().cloned(),
-        favor,
-    )
 }

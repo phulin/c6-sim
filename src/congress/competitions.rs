@@ -11,6 +11,18 @@ pub struct ScoredCompetition {
     pub last_scored_turn: u32,
     pub resolved: bool,
 }
+/// Published leaderboard and clock for a scored competition.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct ScoredCompetitionProgress<'a> {
+    pub kind: ScoredKind,
+    pub opened: u32,
+    pub deadline: u32,
+    pub members: &'a [PlayerId],
+    /// Thousandths of a competition point.
+    pub scores: &'a BTreeMap<PlayerId, i64>,
+    pub resolved: bool,
+}
+
 pub(super) fn start_scored(
     game: &mut Game,
     kind: ScoredKind,

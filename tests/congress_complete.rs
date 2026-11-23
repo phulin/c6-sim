@@ -59,29 +59,36 @@ fn special_ballots_spend_actual_favor_and_expose_every_integer_count() {
         0,
         EmergencyCommand::Propose { opportunity: 0 },
     );
-    let before = game.rng.clone();
-    let options = c::observe(&rules, &game, PlayerId(1));
-    assert!(options.invitations[0].contains_votes(7));
-    assert_eq!(
-        serde_json::to_string(&before).unwrap(),
-        serde_json::to_string(&game.rng).unwrap()
-    );
-    command(
-        &rules,
-        &mut game,
-        1,
+    let actor = PlayerId(1);
+    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    let before = sim.game.rng.clone();
+    let vote = EngineCommand::System(SystemCommand::Congress(c::Command::Emergency(
         EmergencyCommand::Vote {
             competition: 0,
             approve: true,
             votes: 7,
         },
-    );
-    assert_eq!(game.players.get(PlayerId(1)).unwrap().diplomatic_favor, 790);
+    )));
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    assert!(view.optional_congress_options().is_empty());
+    assert!(view.congress_options().iter().any(|family| {
+        matches!(&family.choices, ActionFamily::CongressInvitation(options) if options.contains_votes(7))
+            && family.choices.contains(&vote)
+    }));
+    assert!(view.allows(&vote).unwrap());
+    assert_eq!(before, sim.game.rng);
+    sim.execute(actor, vote.clone()).unwrap();
+    assert_eq!(sim.game.players.get(actor).unwrap().diplomatic_favor, 790);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), PlayerId(2));
     assert!(
-        c::observe(&rules, &game, PlayerId(1))
-            .invitations
-            .is_empty()
+        view.congress_options()
+            .iter()
+            .any(|family| family.choices.contains(&vote))
     );
+    assert!(sim.validate(actor, &vote).is_err());
+    let mut game = sim.game;
     assert!(
         c::validate(
             &rules,
@@ -299,19 +306,26 @@ fn full_aid_domain_conserves_gold_for_unsampled_fixed_point_contribution() {
             },
         );
     }
-    let options = c::observe(&rules, &game, PlayerId(1));
-    assert_eq!(options.aid.len(), 1);
-    assert!(options.aid[0].contains(1234));
-    let total: i32 = game.players.iter().map(|(_, p)| p.gold).sum();
-    command(
-        &rules,
-        &mut game,
-        1,
+    let member = PlayerId(1);
+    game.active_player = member;
+    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    let contribution = EngineCommand::System(SystemCommand::Congress(c::Command::Emergency(
         EmergencyCommand::SendAid {
             competition: 0,
             gold: 1234,
         },
-    );
+    )));
+    let view = sim.player_view().unwrap();
+    let families = view.optional_congress_options();
+    assert_eq!(families.len(), 1);
+    let ActionFamily::CongressAid(options) = &families[0].choices else {
+        panic!("expected an aid contribution family");
+    };
+    assert!(options.contains(1234));
+    assert!(view.allows(&contribution).unwrap());
+    let total: i32 = sim.game.players.iter().map(|(_, p)| p.gold).sum();
+    sim.execute(member, contribution).unwrap();
+    let mut game = sim.game;
     assert_eq!(total, game.players.iter().map(|(_, p)| p.gold).sum::<i32>());
     assert_eq!(
         game.systems.congress.competitions[0].scores[&PlayerId(1)],
@@ -407,7 +421,20 @@ fn aid_and_favor_use_the_same_sample_before_the_next_owner_activation() {
     assert_eq!(competition.scores[&member], -3_000);
     assert!(competition.resolved);
     assert!(!c::send_aid_project_allowed(&sim.game, member));
-    assert!(c::observe(&sim.rules, &sim.game, member).aid.is_empty());
+    sim.game.active_player = member;
+    let view = sim.player_view().unwrap();
+    assert!(
+        view.optional_congress_options()
+            .iter()
+            .all(|family| !matches!(family.choices, ActionFamily::CongressAid(_)))
+    );
+    let contribution = EngineCommand::System(SystemCommand::Congress(c::Command::Emergency(
+        EmergencyCommand::SendAid {
+            competition: 0,
+            gold: 1,
+        },
+    )));
+    assert!(!view.allows(&contribution).unwrap());
     assert_eq!(
         sim.game.players.get(member).unwrap().diplomatic_favor,
         member_favor - 6
@@ -471,30 +498,30 @@ fn recipient_private_treasury_does_not_change_advertised_aid_space() {
             },
         );
     }
-    let view = c::observe(&rules, &game, PlayerId(1));
-    let space = c::action_options_from_view(&view, 1000);
-    game.players.get_mut(PlayerId(0)).unwrap().gold = i32::MAX;
-    let after = c::observe(&rules, &game, PlayerId(1));
-    assert_eq!(
-        serde_json::to_string(&view).unwrap(),
-        serde_json::to_string(&after).unwrap()
-    );
-    assert_eq!(
-        serde_json::to_string(&space).unwrap(),
-        serde_json::to_string(&c::action_options_from_view(&after, 1000)).unwrap()
-    );
-    assert!(
-        c::validate(
-            &rules,
-            &game,
-            PlayerId(1),
-            &c::Command::Emergency(EmergencyCommand::SendAid {
-                competition: 0,
-                gold: 1
-            })
-        )
-        .is_err()
-    );
+    let donor = PlayerId(1);
+    game.active_player = donor;
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let aid = EngineCommand::System(SystemCommand::Congress(c::Command::Emergency(
+        EmergencyCommand::SendAid {
+            competition: 0,
+            gold: 1,
+        },
+    )));
+    let advertised = |sim: &Simulator| {
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&aid).unwrap());
+        let space = view.action_space().unwrap();
+        assert!(matches!(
+            space.availability(&aid),
+            Some(c6_sim::action_space::Availability::Conditional { .. })
+        ));
+        serde_json::to_value(view.optional_congress_options()).unwrap()
+    };
+    assert!(sim.validate(donor, &aid).is_ok());
+    let before = advertised(&sim);
+    sim.game.players.get_mut(PlayerId(0)).unwrap().gold = i32::MAX;
+    assert_eq!(advertised(&sim), before);
+    assert!(sim.validate(donor, &aid).is_err());
 }
 
 fn enact(
@@ -670,28 +697,42 @@ fn staged_scored_lifecycle_preserves_deadlines_and_mechanical_prizes() {
 fn scheduled_special_session_never_supplies_policy_votes() {
     let (rules, mut game) = fixture();
     c::disaster(&mut game, PlayerId(0));
-    let proposal = c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
-    c::validate(&rules, &game, PlayerId(0), &proposal).unwrap();
-    c::apply(&rules, &mut game, PlayerId(0), proposal);
-    assert!(game.systems.congress.competitions.is_empty());
-    assert!(
-        c::observe(&rules, &game, PlayerId(1))
-            .invitations
-            .is_empty()
+    let proposal = EngineCommand::System(SystemCommand::Congress(c::Command::Emergency(
+        EmergencyCommand::Propose { opportunity: 0 },
+    )));
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), PlayerId(0));
+    assert!(view.allows(&proposal).unwrap());
+    sim.execute(PlayerId(0), proposal.clone()).unwrap();
+    assert!(sim.game.systems.congress.competitions.is_empty());
+    let view = sim.player_view().unwrap();
+    assert!(view.congress_options().is_empty());
+    assert!(view.congress_emergencies().next().is_none());
+
+    sim.game.turn += 1;
+    c::on_round(&sim.rules, &mut sim.game);
+    let view = sim.player_view().unwrap();
+    assert!(view.congress_options().is_empty());
+    assert!(view.congress_emergencies().next().is_none());
+
+    assert!(c::open_voting(&sim.rules, &mut sim.game, &mut Vec::new()));
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), PlayerId(1));
+    assert!(view.optional_congress_options().is_empty());
+    assert!(!view.allows(&proposal).unwrap());
+    assert_eq!(
+        view.congress_options()
+            .iter()
+            .filter(|family| matches!(family.choices, ActionFamily::CongressInvitation(_)))
+            .count(),
+        1
     );
-    game.turn += 1;
-    c::on_round(&rules, &mut game);
-    assert!(
-        c::observe(&rules, &game, PlayerId(1))
-            .invitations
-            .is_empty()
-    );
-    assert!(c::open_voting(&rules, &mut game, &mut Vec::new()));
-    assert_eq!(c::observe(&rules, &game, PlayerId(1)).invitations.len(), 1);
-    let competition = &game.systems.congress.competitions[0];
+    assert_eq!(view.congress_emergencies().count(), 1);
+    let competition = &sim.game.systems.congress.competitions[0];
     assert!(!competition.started);
     assert!(competition.responses.is_empty());
-    assert!(c::pending_decision(&game, PlayerId(1)).is_some());
+    assert!(c::pending_decision(&sim.game, PlayerId(1)).is_some());
 }
 #[test]
 fn religious_opportunity_can_be_requested_by_a_victim_or_an_eligible_participant() {
@@ -719,51 +760,75 @@ fn religious_opportunity_can_be_requested_by_a_victim_or_an_eligible_participant
     c6_sim::religion::force_majority(&mut game, city, imposed_faith);
     c::holy_city_converted(&mut game, city, victim, aggressor, imposed_faith);
     let request = c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
-    let available = |game: &Game, actor| {
-        let advertised = c::observe(&rules, game, actor).commands.contains(&request);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let available = |sim: &Simulator| {
+        let view = sim.player_view().unwrap();
+        let proposal = EngineCommand::System(SystemCommand::Congress(request.clone()));
+        let advertised = view
+            .optional_congress_options()
+            .iter()
+            .any(|family| family.choices.contains(&proposal));
+        assert_eq!(advertised, view.allows(&proposal).unwrap());
         assert_eq!(
             advertised,
-            c::validate(&rules, game, actor, &request).is_ok()
+            c::validate(&sim.rules, &sim.game, view.player(), &request).is_ok()
         );
         advertised
     };
-    assert!(available(&game, victim));
-    assert!(!available(&game, aggressor));
-    assert!(!available(&game, sponsor));
+    assert!(available(&sim));
+    sim.game.active_player = aggressor;
+    assert!(!available(&sim));
+    sim.game.active_player = sponsor;
+    assert!(!available(&sim));
 
-    let founded_faith = game.world.religions.insert(Religion {
+    let founded_faith = sim.game.world.religions.insert(Religion {
         founder: sponsor,
         ..Default::default()
     });
-    let player = game.players.get_mut(sponsor).unwrap();
+    let player = sim.game.players.get_mut(sponsor).unwrap();
     player.religion = Some(founded_faith);
     player.met.remove(&victim);
-    assert!(!available(&game, sponsor));
-    game.players.get_mut(sponsor).unwrap().met.insert(victim);
-    game.diplomacy.relation_mut(sponsor, aggressor).friendship = true;
-    assert!(!available(&game, sponsor));
-    game.diplomacy.relation_mut(sponsor, aggressor).friendship = false;
-    assert!(available(&game, sponsor));
+    assert!(!available(&sim));
+    sim.game
+        .players
+        .get_mut(sponsor)
+        .unwrap()
+        .met
+        .insert(victim);
+    sim.game
+        .diplomacy
+        .relation_mut(sponsor, aggressor)
+        .friendship = true;
+    assert!(!available(&sim));
+    sim.game
+        .diplomacy
+        .relation_mut(sponsor, aggressor)
+        .friendship = false;
+    assert!(available(&sim));
 
-    c6_sim::religion::force_majority(&mut game, city, lost_faith);
-    assert!(!available(&game, sponsor));
-    c6_sim::religion::force_majority(&mut game, city, imposed_faith);
-    let before = game.players.get(sponsor).unwrap().diplomatic_favor;
+    c6_sim::religion::force_majority(&mut sim.game, city, lost_faith);
+    assert!(!available(&sim));
+    c6_sim::religion::force_majority(&mut sim.game, city, imposed_faith);
+    let before = sim.game.players.get(sponsor).unwrap().diplomatic_favor;
     command(
-        &rules,
-        &mut game,
+        &sim.rules,
+        &mut sim.game,
         sponsor.0,
         EmergencyCommand::Propose { opportunity: 0 },
     );
     assert_eq!(
-        game.players.get(sponsor).unwrap().diplomatic_favor,
+        sim.game.players.get(sponsor).unwrap().diplomatic_favor,
         before - 30
     );
     assert_eq!(
-        game.systems.congress.competitions[0].invited,
+        sim.game.systems.congress.competitions[0].invited,
         vec![victim, sponsor]
     );
-    assert!(!available(&game, victim));
+    assert_eq!(sim.player_view().unwrap().player(), victim);
+    assert!(!available(&sim));
 }
 
 #[test]

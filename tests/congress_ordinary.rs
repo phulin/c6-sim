@@ -12,6 +12,7 @@ use c6_sim::{
     model::*,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
     visibility,
 };
 use std::sync::Arc;
@@ -142,6 +143,7 @@ fn expire(game: &mut Game) {
 #[test]
 fn every_ordinary_resolution_is_admitted_and_ballot_replay_is_deterministic() {
     let (rules, mut game) = fixture();
+    let rules = Arc::new(rules);
     game.world.religions.insert(Religion {
         founder: ACTOR,
         ..Default::default()
@@ -152,12 +154,36 @@ fn every_ordinary_resolution_is_admitted_and_ballot_replay_is_deterministic() {
             !targets(&rules, &game, *resolution).is_empty(),
             "{resolution:?}"
         );
+        game.active_player = ACTOR;
         session(&mut game, *resolution);
-        let target = targets(&rules, &game, *resolution)[0].clone();
-        let rng = game.rng.clone();
-        let view = congress::observe(&rules, &game, ACTOR);
-        assert_eq!(view.ballots[0].targets, targets(&rules, &game, *resolution));
-        assert_eq!(game.rng, rng);
+        let sim = Simulator {
+            rules: Arc::clone(&rules),
+            game,
+        };
+        let targets = targets(&rules, &sim.game, *resolution);
+        let target = targets[0].clone();
+        let rng = sim.game.rng.clone();
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.player(), ACTOR);
+        let ballot = view
+            .congress_options()
+            .into_iter()
+            .find_map(|family| match family.choices {
+                ActionFamily::CongressBallot(ballot) => Some(ballot),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(ballot.targets, targets);
+        assert!(view.optional_congress_options().is_empty());
+        let command = EngineCommand::System(SystemCommand::Congress(congress::Command::Vote {
+            agenda: ballot.agenda,
+            side: Side::A,
+            target: target.clone(),
+            votes: 1,
+        }));
+        assert!(view.allows(&command).unwrap());
+        assert_eq!(sim.game.rng, rng);
+        game = sim.game;
         vote(&rules, &mut game, ACTOR, Side::A, target.clone());
         let mut restored: Game =
             serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
@@ -773,14 +799,28 @@ fn espionage_ban_cancels_running_operation_without_rng_and_keeps_observation_pri
         MissionState::Ready { .. }
     ));
     assert!(espionage::validate(&rules, &game, ACTOR, &command).is_err());
-    let view = congress::observe(&rules, &game, ACTOR);
-    game.players.get_mut(PlayerId(1)).unwrap().gold = 1;
-    assert_eq!(
-        serde_json::to_string(&view).unwrap(),
-        serde_json::to_string(&congress::observe(&rules, &game, ACTOR)).unwrap()
-    );
-    expire(&mut game);
-    assert!(espionage::validate(&rules, &game, ACTOR, &command).is_ok());
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let active_resolutions = |sim: &Simulator| {
+        sim.player_view()
+            .unwrap()
+            .active_congress_resolutions()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let active = active_resolutions(&sim);
+    assert!(active.iter().any(|law| {
+        law.resolution == Resolution::EspionagePact
+            && law.target == Target::Mission(Mission::SiphonFunds)
+            && law.side == Side::B
+    }));
+    sim.game.players.get_mut(PlayerId(1)).unwrap().gold = 1;
+    assert_eq!(active_resolutions(&sim), active);
+    expire(&mut sim.game);
+    assert!(active_resolutions(&sim).is_empty());
+    assert!(espionage::validate(&sim.rules, &sim.game, ACTOR, &command).is_ok());
 }
 
 #[test]

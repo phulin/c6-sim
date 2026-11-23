@@ -639,12 +639,21 @@ fn military_emergency_preserves_capture_and_sponsorship_requirements() {
     game.cities.get_mut(city).unwrap().owner = victim;
     assert!(c::validate(&rules, &game, victim, &request).is_err());
     game.cities.get_mut(city).unwrap().owner = aggressor;
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), victim);
+    let proposal = EngineCommand::System(SystemCommand::Congress(request.clone()));
+    assert!(view.allows(&proposal).unwrap());
     assert!(
-        c::observe(&rules, &game, victim)
-            .commands
-            .contains(&request)
+        view.optional_congress_options()
+            .iter()
+            .any(|family| family.choices.contains(&proposal))
     );
-    act(&rules, &mut game, victim.0, request);
+    act(&sim.rules, &mut sim.game, victim.0, request);
+    let game = sim.game;
     assert_eq!(
         game.systems.congress.competitions[0].kind,
         EmergencyKind::Military {
