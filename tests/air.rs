@@ -489,7 +489,7 @@ fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
         state.met.insert(other);
         state.research.selected = Some("pottery".into());
         state.civic_research.selected = Some("code_of_laws".into());
-        state.gold = 10_000;
+        state.gold.set_cents(10_000);
         state.resources.insert("aluminum".into(), 10);
         game.cities.get_mut(city).unwrap().loyalty = 100;
         c6_sim::production::select(&rules, &mut game, city, Production::Unit("warrior".into()))
@@ -2492,7 +2492,7 @@ fn recovery_fixture() -> (Simulator, CityId, CityId) {
         p.civic_research.selected = Some("code_of_laws".into());
         p.resources.insert("oil".into(), 50);
         p.resources.insert("aluminum".into(), 50);
-        p.gold = 100_000;
+        p.gold.set_cents(100_000);
     }
     for city in [home, enemy] {
         game.cities.get_mut(city).unwrap().loyalty = 100;
@@ -3092,7 +3092,7 @@ fn recruitment_fixture() -> (Simulator, CityId, PlotId) {
     let p = game.players.get_mut(actor).unwrap();
     p.technologies.insert("flight".into());
     p.resources.insert("oil".into(), 40);
-    p.gold = 2_000_000;
+    p.gold.set_cents(2_000_000);
     p.research.selected = Some("pottery".into());
     p.civic_research.selected = Some("code_of_laws".into());
     (
@@ -3233,7 +3233,7 @@ fn aircraft_training_uses_its_aerodrome_slots_even_when_the_city_center_is_free(
     assert!(air::can_deploy(&sim.rules, &sim.game, actor, PlotId(0)));
     assert!(air::can_deploy(&sim.rules, &sim.game, actor, airstrip));
     let before = sim.game.players.get(actor).unwrap();
-    let (gold, resources) = (before.gold, before.resources.clone());
+    let (gold, resources) = (before.gold.cents(), before.resources.clone());
     assert!(!recruitment_advertised(&sim, &append));
     assert!(sim.validate(actor, &append).is_err());
 
@@ -3250,7 +3250,7 @@ fn aircraft_training_uses_its_aerodrome_slots_even_when_the_city_center_is_free(
         assert!(sim.execute(actor, order).is_err());
     }
     let after = sim.game.players.get(actor).unwrap();
-    assert_eq!((after.gold, &after.resources), (gold, &resources));
+    assert_eq!((after.gold.cents(), &after.resources), (gold, &resources));
     assert_eq!(sim.game.cities.get(home).unwrap().production, None);
     air::validate_state(&sim.rules, &sim.game).unwrap();
 }

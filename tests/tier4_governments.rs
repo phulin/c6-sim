@@ -77,7 +77,7 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
         p.met.extend([PlayerId(0), PlayerId(1)]);
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
-        p.gold = 100_000;
+        p.gold.set_cents(100_000);
         p.civilization = "rome".into();
         p.leader = "trajan".into();
     }
@@ -465,10 +465,10 @@ fn space_project_and_continuous_process_use_same_project_rate() {
     let enhanced = query::city_yields(&s.rules, &s.game, c);
     assert_eq!(enhanced.production, 0);
     assert!(enhanced.gold > normal.gold);
-    let gold = s.game.players.get(PlayerId(0)).unwrap().gold;
+    let gold = s.game.players.get(PlayerId(0)).unwrap().gold.cents();
     end(&mut s);
     end(&mut s);
-    assert!(s.game.players.get(PlayerId(0)).unwrap().gold > gold);
+    assert!(s.game.players.get(PlayerId(0)).unwrap().gold.cents() > gold);
     assert!(s.game.cities.get(c).unwrap().completed_projects.is_empty());
 }
 

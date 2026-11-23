@@ -354,7 +354,12 @@ fn claim_by_purchase_survives_blocked_nearest_city_and_can_be_redeemed_by_entry(
     refresh(&mut sim);
     strike(&mut sim, SITE);
     let price = city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, SITE).unwrap();
-    sim.game.players.get_mut(ACTOR).unwrap().gold = price;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .gold
+        .set_cents(price);
     sim.execute(
         ACTOR,
         Command::System(SystemCommand::CityEconomy(city_economy::Command::BuyTile {
@@ -364,7 +369,7 @@ fn claim_by_purchase_survives_blocked_nearest_city_and_can_be_redeemed_by_entry(
     )
     .unwrap();
     assert_eq!(sim.game.board.get(SITE).unwrap().owner, Some(ACTOR));
-    assert_eq!(sim.game.players.get(ACTOR).unwrap().gold, 0);
+    assert_eq!(sim.game.players.get(ACTOR).unwrap().gold.cents(), 0);
     assert!(environment::has_meteor_site(&sim.game, SITE));
     assert!(cavalry(&sim.game, "heavy_chariot").is_empty());
 

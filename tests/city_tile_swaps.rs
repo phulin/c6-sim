@@ -116,7 +116,12 @@ fn fixture() -> Fixture {
         tile.resource = None;
         tile.hills = id == plot;
     }
-    sim.game.players.get_mut(actor).unwrap().gold += 20_000;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .add_cents(i64::from(20_000));
     if sim.game.board.get(plot).unwrap().owner.is_none() {
         sim.execute(
             actor,
@@ -173,7 +178,12 @@ fn authored_city_state_keeps_swaps_between_its_cities() {
         plot,
         ..
     } = fixture();
-    sim.game.players.get_mut(actor).unwrap().gold = i32::MAX;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(i32::MAX);
     let is_buy = |command: &Command| {
         matches!(
             command,
@@ -212,7 +222,7 @@ fn borrowed_swap_changes_territory_citizens_and_construction() {
     } = fixture();
     let p = sim.game.players.get_mut(actor).unwrap();
     p.technologies.insert("writing".into());
-    p.gold = 0;
+    p.gold.set_cents(0);
     sim.game.cities.get_mut(receiver).unwrap().population = 10;
     city_economy::assign_citizens(&sim.rules, &mut sim.game, receiver);
     sim.execute(
@@ -277,7 +287,7 @@ fn borrowed_swap_changes_territory_citizens_and_construction() {
         ),
         counters
     );
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
     assert_eq!([donor_city.food, receiver_city.food], food_before);
     assert_eq!(serde_json::to_vec(&sim.game.rng).unwrap(), rng);
     assert_eq!(

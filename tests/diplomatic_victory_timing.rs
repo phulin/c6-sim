@@ -461,7 +461,7 @@ fn winning_diplomacy_keeps_the_result_after_later_science_arrival_and_upkeep() {
     .unwrap();
 
     let destination = expedition_destination(&sim.game).whole_light_years();
-    let before_gold = sim.game.players.get(A).unwrap().gold;
+    let before_gold = sim.game.players.get(A).unwrap().gold.cents();
     sim.game.players.get_mut(A).unwrap().space_race = SpaceRacePhase::Expedition(Expedition {
         light_years: destination - 1,
         lagrange_stations: 0,
@@ -473,7 +473,7 @@ fn winning_diplomacy_keeps_the_result_after_later_science_arrival_and_upkeep() {
         sim.game.world.winner.as_ref().unwrap().kind,
         VictoryKind::Diplomacy
     );
-    assert!(sim.game.players.get(A).unwrap().gold > before_gold);
+    assert!(sim.game.players.get(A).unwrap().gold.cents() > before_gold);
     assert!(sim.game.cities.get(city).unwrap().production.is_none());
     assert!(
         sim.game
@@ -499,8 +499,8 @@ fn post_victory_elimination_cannot_replace_the_historical_winner_with_domination
         .get_mut("settler")
         .unwrap()
         .maintenance = 1_000;
-    sim.game.players.get_mut(A).unwrap().gold = 0;
-    sim.game.players.get_mut(B).unwrap().gold = 10_000;
+    sim.game.players.get_mut(A).unwrap().gold.set_cents(0);
+    sim.game.players.get_mut(B).unwrap().gold.set_cents(10_000);
     set_points(&mut sim, A, 20);
 
     assert_eq!(end_first_turn(&mut sim, A).next_player, Some(B));

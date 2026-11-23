@@ -406,7 +406,7 @@ impl<'a> Decisions<'a> {
         quote.can_pay_points()
             || !self.player.cities.is_empty()
                 && crate::civilization::complete::can_earn_person(self.rules, self.player, class)
-                && (self.player.gold >= quote.gold(self.game, self.actor)
+                && (self.player.gold.cents() >= quote.gold(self.game, self.actor)
                     || self.player.faith >= quote.faith(self.rules, self.game, self.actor))
     }
 

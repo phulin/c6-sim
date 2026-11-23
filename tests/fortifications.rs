@@ -694,7 +694,7 @@ fn purchased_and_upgraded_unit_strength_outlives_the_unit_and_snapshot() {
     activate(&mut sim, owner);
     let player = sim.game.players.get_mut(owner).unwrap();
     player.technologies.insert("bronze_working".into());
-    player.gold = 100_000;
+    player.gold.set_cents(100_000);
 
     sim.execute(
         owner,
@@ -1201,7 +1201,12 @@ fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
         .unwrap()
         .technologies
         .insert("bronze_working".into());
-    s.game.players.get_mut(enemy).unwrap().gold = 10_000;
+    s.game
+        .players
+        .get_mut(enemy)
+        .unwrap()
+        .gold
+        .set_cents(10_000);
     let item = Production::District {
         kind: "encampment".into(),
         plot,

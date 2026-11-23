@@ -72,7 +72,7 @@ fn core_families_preserve_opening_and_construction_order() {
 
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.insert("writing".into());
-    player.gold = 100_000;
+    player.gold.set_cents(100_000);
     let city = player.capital.unwrap();
     let output = sim.player_view().unwrap().action_space().unwrap();
     let item = Production::Building("authored_building".into());

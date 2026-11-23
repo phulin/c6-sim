@@ -433,8 +433,8 @@ fn district_purchase_rewards_its_recipient_and_city_transfer_does_not() {
         ..Default::default()
     });
     s.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
-    s.game.players.get_mut(B).unwrap().gold =
-        c6_sim::query::purchase_cost(&s.rules, &s.game, B, city, &item, false).unwrap();
+    let cost = c6_sim::query::purchase_cost(&s.rules, &s.game, B, city, &item, false).unwrap();
+    s.game.players.get_mut(B).unwrap().gold.set_cents(cost);
     s.game.active_player = B;
     s.execute(
         B,
@@ -696,7 +696,7 @@ fn stock_pass_leaves_the_quest_until_a_great_person_is_recruited() {
     let player = s.game.players.get_mut(A).unwrap();
     assert!(player.cities.is_empty());
     player.great_people_points.clear();
-    player.gold = 0;
+    player.gold.set_cents(0);
     player.faith = 0;
     assert!(great_person_offer(&s, A, class));
     issue(&mut s, A, quest.clone());
@@ -1116,7 +1116,13 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
     let player = s.game.players.get_mut(B).unwrap();
     player.civilization = "hungary".into();
     player.leader = "matthias_corvinus".into();
-    s.game.players.get_mut(B).unwrap().gold = d::levy_price(&s.rules, &s.game, B, CS) + 1;
+    let levy_price = d::levy_price(&s.rules, &s.game, B, CS);
+    s.game
+        .players
+        .get_mut(B)
+        .unwrap()
+        .gold
+        .set_cents(levy_price + 1);
     s.game.active_player = B;
     s.execute(
         B,
@@ -1256,8 +1262,8 @@ fn purchased_archer_completes_the_exact_recipient_quest() {
         .unwrap();
     s.execute(A, move_out).unwrap();
     let item = Production::Unit("archer".into());
-    s.game.players.get_mut(A).unwrap().gold =
-        query::purchase_cost(&s.rules, &s.game, A, city, &item, false).unwrap();
+    let cost = query::purchase_cost(&s.rules, &s.game, A, city, &item, false).unwrap();
+    s.game.players.get_mut(A).unwrap().gold.set_cents(cost);
     s.execute(
         A,
         Command::Purchase {

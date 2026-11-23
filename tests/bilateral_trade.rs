@@ -396,8 +396,8 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
             .investments
             .insert("code_of_laws".into(), (cost - base_culture - 100).max(0));
     }
-    let before = sim.game.players.get(PlayerId(1)).unwrap().gold;
-    let control_before = control.game.players.get(PlayerId(1)).unwrap().gold;
+    let before = sim.game.players.get(PlayerId(1)).unwrap().gold.cents();
+    let control_before = control.game.players.get(PlayerId(1)).unwrap().gold.cents();
     for candidate in [&mut sim, &mut control] {
         candidate
             .execute(
@@ -432,8 +432,8 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
     );
     settle_destination(&mut control);
     assert_eq!(
-        (sim.game.players.get(PlayerId(1)).unwrap().gold - before)
-            - (control.game.players.get(PlayerId(1)).unwrap().gold - control_before),
+        (sim.game.players.get(PlayerId(1)).unwrap().gold.cents() - before)
+            - (control.game.players.get(PlayerId(1)).unwrap().gold.cents() - control_before),
         300
     );
     assert!(

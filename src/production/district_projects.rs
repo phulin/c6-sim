@@ -49,6 +49,16 @@ pub(crate) fn stored_yields(bank: &ProductionBank) -> Yields {
     bank.project_conversion.yields()
 }
 
+pub(crate) fn stored_conversion_q8(bank: &ProductionBank, yield_kind: DistrictProjectYield) -> i64 {
+    let stored = bank.project_conversion;
+    match yield_kind {
+        DistrictProjectYield::Gold => stored.gold_q8,
+        DistrictProjectYield::Science => stored.science_q8,
+        DistrictProjectYield::Culture => stored.culture_q8,
+        DistrictProjectYield::Faith => stored.faith_q8,
+    }
+}
+
 pub(crate) fn reset_conversion(game: &mut Game, city: CityId) {
     game.cities
         .get_mut(city)

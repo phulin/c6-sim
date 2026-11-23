@@ -1104,11 +1104,14 @@ fn prepare_emergency_action(
             let unavailable = "aid unavailable or unaffordable";
             if !c.aid_contribution_open(game, competition, actor)
                 || gold <= 0
-                || game.players.get(actor).is_none_or(|p| p.gold < gold)
+                || game
+                    .players
+                    .get(actor)
+                    .is_none_or(|p| p.gold.cents() < gold)
                 || game
                     .players
                     .get(recipient)
-                    .is_none_or(|p| p.gold.checked_add(gold).is_none())
+                    .is_none_or(|p| !p.gold.can_add_cents(gold))
             {
                 return Err(unavailable.into());
             }
@@ -1208,8 +1211,12 @@ impl EmergencyPlan {
                 score,
             } => {
                 state.competitions[competition].scores.insert(actor, score);
-                game.players.get_mut(actor).unwrap().gold -= gold;
-                game.players.get_mut(recipient).unwrap().gold += gold;
+                game.players.get_mut(actor).unwrap().gold.spend_cents(gold);
+                game.players
+                    .get_mut(recipient)
+                    .unwrap()
+                    .gold
+                    .add_cents(i64::from(gold));
             }
         }
         vec!["Congress emergency decision recorded".into()]

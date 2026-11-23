@@ -2449,7 +2449,7 @@ fn rock_band_spillover_and_gold_round_separately_before_retirement() {
         c6_sim::government::GovernmentPhase::Anarchy {
             remaining_owner_settlements: 1,
         };
-    let gold = game.players.get(actor).unwrap().gold;
+    let gold = game.players.get(actor).unwrap().gold.cents();
     let command = Command::Concert { unit: band };
     rock_bands::validate(&rules, &game, actor, &command).unwrap();
     rock_bands::apply(&rules, &mut game, actor, command);
@@ -2462,7 +2462,7 @@ fn rock_band_spillover_and_gold_round_separately_before_retirement() {
     let pressure = &game.systems.culture.tourism_by_target[&actor];
     assert_eq!(pressure[&host], 18_700);
     assert_eq!(pressure[&nearby], 9_300);
-    assert_eq!(game.players.get(actor).unwrap().gold - gold, 4_600);
+    assert_eq!(game.players.get(actor).unwrap().gold.cents() - gold, 4_600);
 }
 
 #[test]

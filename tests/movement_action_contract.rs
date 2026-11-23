@@ -113,7 +113,7 @@ fn city_with_only_center_deployment() -> (Simulator, CityId) {
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     let city = player.cities[0];
     player.technologies.insert("masonry".into());
-    player.gold = 100_000;
+    player.gold.set_cents(100_000);
     for neighbor in sim.game.board.neighbors(FROM) {
         sim.game.board.get_mut(neighbor).unwrap().terrain = Terrain::Mountain;
     }

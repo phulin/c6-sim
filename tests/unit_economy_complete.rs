@@ -74,7 +74,7 @@ fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
 
 fn set_funds(sim: &mut Simulator, actor: PlayerId, gold: i32, iron: i32) {
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.gold = gold;
+    player.gold.set_cents(gold);
     player.resources.insert("iron".into(), iron);
 }
 
@@ -213,7 +213,7 @@ fn rejected_upgrade_preserves_both_balances_and_owned_choices_use_the_same_quote
         assert_eq!(plan.quote.gold, gold);
         assert_eq!(plan.quote.resource.unwrap().amount, iron);
         let id = upgrade_replacement::upgrade(&mut sim, actor, id);
-        assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+        assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
         assert_eq!(stock(&sim, actor), 0);
         assert_eq!(sim.game.units.get(id).unwrap().kind, "swordsman");
     }
@@ -529,7 +529,7 @@ fn purchasing_a_separate_copy_requires_its_own_stock_and_gold() {
     assert!(observed_construction(&sim, actor, &purchase));
     sim.execute(actor, purchase).unwrap();
     assert_eq!(stock(&sim, actor), 20);
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 64_000);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 64_000);
     let city = sim.game.cities.get(city).unwrap();
     assert_eq!(city.production.as_ref(), Some(&item));
     assert_eq!(
@@ -555,7 +555,7 @@ fn unit_fuel_records_each_nonpositive_work_update_and_successful_acquisition() {
     player.resources.insert("oil".into(), 100);
     player.technologies.insert("advanced_power_cells".into());
     player.civics.insert("mercenaries".into());
-    player.gold = 100_000;
+    player.gold.set_cents(100_000);
     let warrior = player
         .units
         .iter()
@@ -1063,7 +1063,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     let second = add_unit(&mut sim, actor, "tank", sites[3]);
     let third = add_unit(&mut sim, actor, "tank", sites[4]);
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.gold = 100_000;
+    p.gold.set_cents(100_000);
     p.resources.insert("oil".into(), 3);
     p.reserved_resources.insert("oil".into(), 2);
     p.policies.insert("conscription".into());
@@ -1202,7 +1202,12 @@ fn connected_oil_fuels_upkeep_without_allowing_recovery_at_zero_stock() {
         .into_iter()
         .map(|site| add_unit(&mut sim, actor, "tank", site))
         .collect();
-    sim.game.players.get_mut(actor).unwrap().gold = 100_000;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(100_000);
     assert_eq!(
         unit_economy::resource_income(&sim.rules, &sim.game, actor)["oil"],
         3
@@ -1370,17 +1375,17 @@ fn mixed_orders_consume_their_prepared_operation_only() {
                     c6_sim::engine::MovementResult::Moved { to }
                 );
                 assert_eq!(original_unit.unwrap().plot, to);
-                assert_eq!((player.gold, stock(&branch, actor)), (100_000, 20));
+                assert_eq!((player.gold.cents(), stock(&branch, actor)), (100_000, 20));
                 assert!(city_data.production.is_none());
             }
             Command::SetProduction { .. } => {
                 assert_eq!(city_data.production.as_ref(), Some(&item));
                 assert_eq!(player.reserved_resources["iron"], 20);
-                assert_eq!((player.gold, stock(&branch, actor)), (100_000, 20));
+                assert_eq!((player.gold.cents(), stock(&branch, actor)), (100_000, 20));
                 assert_eq!(original_unit.unwrap().kind, "warrior");
             }
             Command::Purchase { .. } => {
-                assert_eq!((player.gold, stock(&branch, actor)), (64_000, 0));
+                assert_eq!((player.gold.cents(), stock(&branch, actor)), (64_000, 0));
                 assert!(city_data.production.is_none());
                 assert_eq!(original_unit.unwrap().kind, "warrior");
                 assert!(player.units.iter().any(|id| {
@@ -1388,7 +1393,7 @@ fn mixed_orders_consume_their_prepared_operation_only() {
                 }));
             }
             Command::UpgradeUnit { .. } => {
-                assert_eq!((player.gold, stock(&branch, actor)), (89_000, 0));
+                assert_eq!((player.gold.cents(), stock(&branch, actor)), (89_000, 0));
                 assert!(original_unit.is_none());
                 assert!(!player.units.contains(&warrior));
                 assert!(

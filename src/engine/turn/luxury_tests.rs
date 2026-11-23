@@ -71,7 +71,7 @@ fn stock_luxury_amenities_carry_through_income_and_refresh_before_city_productio
         production::select(&rules, &mut game, city, production.clone()).unwrap();
     }
     let player = game.players.get_mut(owner).unwrap();
-    player.gold = 10_000;
+    player.gold.set_cents(10_000);
     player.research.selected = Some("pottery".into());
     player.civic_research.selected = Some("code_of_laws".into());
     player.resources.insert("diamonds".into(), 2);
@@ -92,7 +92,7 @@ fn stock_luxury_amenities_carry_through_income_and_refresh_before_city_productio
         .map(|city| query::city_yields(&rules, &game, city).gold)
         .sum();
     let opening_maintenance = query::owner_gold_maintenance(&rules, &game, owner);
-    let production_gold = game.players.get(owner).unwrap().gold;
+    let production_gold = game.players.get(owner).unwrap().gold.cents();
     let mut refreshed = game.clone();
     assert!(settle_luxury_amenities(&rules, &mut refreshed, owner));
     let city_yields = query::city_yields(&rules, &refreshed, second);
@@ -108,7 +108,7 @@ fn stock_luxury_amenities_carry_through_income_and_refresh_before_city_productio
     let player = game.players.get(owner).unwrap();
     assert_eq!(player.research.invested("pottery"), expected_science);
     assert_eq!(
-        player.gold,
+        player.gold.cents(),
         production_gold + opening_gold - opening_maintenance
     );
     let city = game.cities.get(second).unwrap();

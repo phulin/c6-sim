@@ -130,9 +130,12 @@ fn maize_improvement_water_mill_and_explicit_gold_harvest_use_installed_rules() 
     let progress =
         city_economy::research_progress_percent(&sim.rules, sim.game.players.get(actor).unwrap());
     let expected = (40 * (100 + 9 * progress) / 100) * 100;
-    let before = sim.game.players.get(actor).unwrap().gold;
+    let before = sim.game.players.get(actor).unwrap().gold.cents();
     sim.execute(actor, harvest).unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, before + expected);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold.cents(),
+        before + expected
+    );
     assert!(sim.game.board.get(plot).unwrap().resource.is_none());
     assert_eq!(sim.game.units.get(builder).unwrap().charges, 1);
 }

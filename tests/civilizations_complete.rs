@@ -350,7 +350,7 @@ fn all_ten_comandante_retirements_apply_their_public_effect_and_remove_the_gener
             target: chosen,
         };
         civ::validate(&r, &g, a, &command).unwrap();
-        let before_gold = g.players.get(a).unwrap().gold;
+        let before_gold = g.players.get(a).unwrap().gold.cents();
         civ::apply(&r, &mut g, a, command);
         assert!(g.units.get(general).is_none(), "{identity:?}");
         assert!(!g.systems.civilization.generals.contains_key(&general));
@@ -376,7 +376,7 @@ fn all_ten_comandante_retirements_apply_their_public_effect_and_remove_the_gener
             GregorMacGregor => {
                 assert_eq!(c6_sim::tactics::free_promotion_count(&g, target), 1);
                 assert_eq!(
-                    g.players.get(a).unwrap().gold - before_gold,
+                    g.players.get(a).unwrap().gold.cents() - before_gold,
                     r.units["warrior"].gold_cost / 2
                 );
             }

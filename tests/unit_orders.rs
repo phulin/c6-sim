@@ -1291,12 +1291,12 @@ fn direct_move_overrides_waiting_and_invalid_disband_is_atomic() {
     );
     assert_eq!(before, sim.snapshot_json().unwrap());
     sim.game.units.get_mut(id).unwrap().hp = 100;
-    let gold = sim.game.players.get(OWNER).unwrap().gold;
+    let gold = sim.game.players.get(OWNER).unwrap().gold.cents();
     sim.execute(OWNER, Command::DisbandUnit { unit: id })
         .unwrap();
     assert!(sim.game.units.get(id).is_none());
     assert!(!sim.game.players.get(OWNER).unwrap().units.contains(&id));
-    assert_eq!(sim.game.players.get(OWNER).unwrap().gold, gold);
+    assert_eq!(sim.game.players.get(OWNER).unwrap().gold.cents(), gold);
 }
 
 #[test]
@@ -1469,7 +1469,7 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
             effects.unit_movement.insert(id, 2);
             effects.unit_experience_percent.insert(id, 25);
         }
-        let gold = sim.game.players.get(OWNER).unwrap().gold;
+        let gold = sim.game.players.get(OWNER).unwrap().gold.cents();
         let faith = sim.game.players.get(OWNER).unwrap().faith;
         let rng = serde_json::to_string(&sim.game.rng).unwrap();
         sim.execute(OWNER, Command::DisbandUnit { unit: id })
@@ -1486,7 +1486,7 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
         assert_eq!(
             (gold, faith),
             (
-                sim.game.players.get(OWNER).unwrap().gold,
+                sim.game.players.get(OWNER).unwrap().gold.cents(),
                 sim.game.players.get(OWNER).unwrap().faith
             )
         );
@@ -2088,7 +2088,7 @@ fn last_unfounded_settler_disband_eliminates_without_dead_actor_upkeep() {
         }
         game.players.get_mut(owner).unwrap().units = vec![settler];
         game.active_player = owner;
-        let gold = game.players.get(owner).unwrap().gold;
+        let gold = game.players.get(owner).unwrap().gold.cents();
         let research = serde_json::to_string(&game.players.get(owner).unwrap().research).unwrap();
         let mut sim = Simulator { rules, game };
         let report = sim
@@ -2097,7 +2097,7 @@ fn last_unfounded_settler_disband_eliminates_without_dead_actor_upkeep() {
         assert!(!sim.game.players.get(owner).unwrap().alive);
         assert_ne!(sim.game.active_player, owner);
         assert_eq!(report.next_player, Some(sim.game.active_player));
-        assert_eq!(gold, sim.game.players.get(owner).unwrap().gold);
+        assert_eq!(gold, sim.game.players.get(owner).unwrap().gold.cents());
         assert_eq!(
             research,
             serde_json::to_string(&sim.game.players.get(owner).unwrap().research).unwrap()

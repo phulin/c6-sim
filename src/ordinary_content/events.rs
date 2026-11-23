@@ -255,7 +255,9 @@ fn complete_wonder(
             }
             WonderGrant::GoldPercent(n) => {
                 let p = game.players.get_mut(actor).unwrap();
-                p.add_generated_gold_saturating((i64::from(p.gold) * i64::from(n) / 100) as i32)
+                if !p.in_anarchy() {
+                    p.gold.credit_balance_percent(n);
+                }
             }
             WonderGrant::Population(n) => {
                 for id in game.players.get(actor).unwrap().cities.clone() {

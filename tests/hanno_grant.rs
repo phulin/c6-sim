@@ -156,12 +156,12 @@ fn era_progression_is_explicit_and_free_gifts_do_not_charge_resources_or_require
     let p = s.game.players.get(A).unwrap();
     assert!(p.technologies.is_empty());
     assert!(p.resources.is_empty());
-    let gold = p.gold;
+    let gold = p.gold.cents();
     grant(&mut s, "ironclad", 7);
     let p = s.game.players.get(A).unwrap();
     assert!(p.technologies.is_empty());
     assert!(p.resources.is_empty());
-    assert_eq!(p.gold, gold);
+    assert_eq!(p.gold.cents(), gold);
 }
 #[test]
 fn custom_equal_era_selection_is_stable_and_unknown_fallback_is_rejected() {

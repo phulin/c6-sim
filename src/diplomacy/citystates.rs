@@ -388,9 +388,9 @@ pub(super) fn prepare_levy(
     let paid = levy_price_from_units(rules, game, actor, army.iter().copied());
     let can_pay = game.players.get(actor).is_some_and(|player| {
         if stock {
-            player.gold > paid
+            player.gold.exceeds_cents(paid)
         } else {
-            paid > 0 && player.gold >= paid
+            paid > 0 && player.gold.cents() >= paid
         }
     });
     if army.is_empty() || !can_pay {
@@ -464,7 +464,11 @@ impl LevyPlan {
                 })
         });
         if stock {
-            game.players.get_mut(actor).unwrap().gold -= levy.paid;
+            game.players
+                .get_mut(actor)
+                .unwrap()
+                .gold
+                .spend_cents(levy.paid);
         }
         let units = std::mem::take(&mut levy.units);
         let mut acquired = Vec::new();
@@ -499,7 +503,11 @@ impl LevyPlan {
             }
             None
         } else {
-            game.players.get_mut(actor).unwrap().gold -= levy.paid;
+            game.players
+                .get_mut(actor)
+                .unwrap()
+                .gold
+                .spend_cents(levy.paid);
             Some(levy)
         };
         if game

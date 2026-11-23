@@ -43,8 +43,16 @@ fn fixture_with_rules(rules: Ruleset, barbarians: bool) -> (Ruleset, Game) {
             }
         }
     }
-    game.players.get_mut(PlayerId(0)).unwrap().gold = 10000;
-    game.players.get_mut(PlayerId(1)).unwrap().gold = 10000;
+    game.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .gold
+        .set_cents(10000);
+    game.players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .gold
+        .set_cents(10000);
     (rules, game)
 }
 fn act(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) {
@@ -122,7 +130,7 @@ fn authored_offers_require_acceptance_and_gold_outlasts_shorter_directional_acce
             duration: 10,
         },
     );
-    assert_eq!(game.players.get(a).unwrap().gold, 10000);
+    assert_eq!(game.players.get(a).unwrap().gold.cents(), 10000);
     assert!(!d::has_open_borders(&rules, &game, a, b));
     act(
         &rules,
@@ -133,25 +141,25 @@ fn authored_offers_require_acceptance_and_gold_outlasts_shorter_directional_acce
             accept: true,
         },
     );
-    assert_eq!(game.players.get(a).unwrap().gold, 9000);
+    assert_eq!(game.players.get(a).unwrap().gold.cents(), 9000);
     assert!(d::has_open_borders(&rules, &game, a, b));
     assert!(!d::has_open_borders(&rules, &game, b, a));
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     for _ in 0..10 {
         owner_activation::next_activation(&mut sim, a);
     }
-    assert_eq!(sim.game.players.get(a).unwrap().gold, 8000);
-    assert_eq!(sim.game.players.get(b).unwrap().gold, 12000);
+    assert_eq!(sim.game.players.get(a).unwrap().gold.cents(), 8000);
+    assert_eq!(sim.game.players.get(b).unwrap().gold.cents(), 12000);
     assert!(!d::has_open_borders(&sim.rules, &sim.game, a, b));
     for _ in 0..20 {
         owner_activation::next_activation(&mut sim, a);
     }
-    assert_eq!(sim.game.players.get(a).unwrap().gold, 6000);
-    assert_eq!(sim.game.players.get(b).unwrap().gold, 14000);
+    assert_eq!(sim.game.players.get(a).unwrap().gold.cents(), 6000);
+    assert_eq!(sim.game.players.get(b).unwrap().gold.cents(), 14000);
     assert!(sim.game.systems.diplomacy.treaties.is_empty());
     assert!(sim.game.systems.diplomacy.gold_installments.is_empty());
     owner_activation::next_activation(&mut sim, a);
-    assert_eq!(sim.game.players.get(a).unwrap().gold, 6000);
+    assert_eq!(sim.game.players.get(a).unwrap().gold.cents(), 6000);
 }
 #[test]
 fn acceptance_closes_an_offer_when_the_recipient_has_no_stockpile_room() {
@@ -200,7 +208,7 @@ fn acceptance_closes_an_offer_when_the_recipient_has_no_stockpile_room() {
         serde_json::to_value(&expected).unwrap(),
         serde_json::to_value(&game).unwrap()
     );
-    assert_eq!(game.players.get(a).unwrap().gold, 10000);
+    assert_eq!(game.players.get(a).unwrap().gold.cents(), 10000);
 }
 
 #[test]
@@ -1248,7 +1256,11 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
     let levy = Command::LevyArmy { city_state: cs };
     let levy_price = d::levy_price(&rules, &game, b, cs);
     assert!(levy_price > 0);
-    game.players.get_mut(b).unwrap().gold = 2 * levy_price + 1;
+    game.players
+        .get_mut(b)
+        .unwrap()
+        .gold
+        .set_cents(2 * levy_price + 1);
     act(&rules, &mut game, b, levy.clone());
     act(
         &rules,
@@ -1301,7 +1313,7 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
     d::grant_envoys(&sim.rules, &mut sim.game, b, cs, 1);
     assert!(c6_sim::systems::is_at_war(&sim.game, a, cs));
     act(&sim.rules, &mut sim.game, b, levy);
-    assert_eq!(sim.game.players.get(b).unwrap().gold, 1);
+    assert_eq!(sim.game.players.get(b).unwrap().gold.cents(), 1);
     let mut expired = sim.game.clone();
     expire_test_levy(&sim.rules, &mut expired, cs);
     d::apply_checked(&sim.rules, &mut expired, a, envoy).unwrap();
@@ -1384,7 +1396,7 @@ fn army_levy_scores_each_purchase_with_a_six_tile_wartime_threshold() {
     let taj = city(&mut game, a, home, 1);
     game.world.wonders.insert("taj_mahal".into(), taj);
     d::grant_envoys(&rules, &mut game, a, cs, 3);
-    game.players.get_mut(a).unwrap().gold = 50_000;
+    game.players.get_mut(a).unwrap().gold.set_cents(50_000);
     place_levy_on_open_plots(&mut game, cs);
     let score = game.players.get(a).unwrap().era_score;
     act(

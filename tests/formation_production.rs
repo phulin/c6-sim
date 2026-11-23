@@ -83,7 +83,7 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, DistrictId) {
     p.civics
         .extend(["nationalism".into(), "mobilization".into()]);
     p.technologies.insert("sailing".into());
-    p.gold = 10_000_000;
+    p.gold.set_cents(10_000_000);
     p.faith = 10_000_000;
     configuration_fixture::repair(&mut s, a);
     (s, city, district)
@@ -978,16 +978,25 @@ fn stock_formation_training_and_currency_share_the_city_production_basis() {
                 item: item.clone(),
                 currency,
             };
-            let balance: fn(&mut Player) -> &mut i32 = if is_faith {
-                |player| &mut player.faith
-            } else {
-                |player| &mut player.gold
+            let set_balance = |player: &mut Player, amount| {
+                if is_faith {
+                    player.faith = amount;
+                } else {
+                    player.gold.set_cents(amount);
+                }
             };
-            *balance(s.game.players.get_mut(actor).unwrap()) = price - 1;
+            let balance = |player: &Player| {
+                if is_faith {
+                    player.faith
+                } else {
+                    player.gold.cents()
+                }
+            };
+            set_balance(s.game.players.get_mut(actor).unwrap(), price - 1);
             assert!(!s.player_view().unwrap().allows(&command).unwrap());
             assert!(s.execute(actor, command.clone()).is_err());
-            assert_eq!(*balance(s.game.players.get_mut(actor).unwrap()), price - 1);
-            *balance(s.game.players.get_mut(actor).unwrap()) = price;
+            assert_eq!(balance(s.game.players.get(actor).unwrap()), price - 1);
+            set_balance(s.game.players.get_mut(actor).unwrap(), price);
             assert_eq!(
                 s.player_view()
                     .unwrap()
@@ -997,7 +1006,7 @@ fn stock_formation_training_and_currency_share_the_city_production_basis() {
                 Some(price)
             );
             s.execute(actor, command).unwrap();
-            assert_eq!(*balance(s.game.players.get_mut(actor).unwrap()), 0);
+            assert_eq!(balance(s.game.players.get(actor).unwrap()), 0);
         }
 
         s.game = initial_game;
@@ -1381,7 +1390,7 @@ fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
             let balance = |sim: &Simulator| {
                 let p = sim.game.players.get(actor).unwrap();
                 match currency {
-                    Currency::Gold => p.gold,
+                    Currency::Gold => p.gold.cents(),
                     Currency::Faith => p.faith,
                 }
             };

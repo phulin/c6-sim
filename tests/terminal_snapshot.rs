@@ -68,7 +68,7 @@ fn select_research(sim: &mut Simulator) {
 fn end_turn_with_unfunded_upkeep(sim: &mut Simulator) -> Report {
     sim.game.world.turn_limit = 3;
     select_research(sim);
-    sim.game.players.get_mut(ACTOR).unwrap().gold = 0;
+    sim.game.players.get_mut(ACTOR).unwrap().gold.set_cents(0);
     let report = sim.execute(ACTOR, Command::EndTurn).unwrap();
     if report.round > 1 {
         return report;
@@ -238,7 +238,12 @@ fn incoming_loyalty_extinction_finishes_the_game_before_policy() {
 #[test]
 fn bankruptcy_continues_to_the_next_major_when_one_survives() {
     let (mut sim, _) = cityless_major(2, 0, "settler", 1_000);
-    sim.game.players.get_mut(PlayerId(1)).unwrap().gold = 100_000;
+    sim.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .gold
+        .set_cents(100_000);
     let report = end_turn_with_unfunded_upkeep(&mut sim);
     assert_eq!(sim.game.phase, Phase::Decisions);
     assert_eq!(report.next_player, Some(PlayerId(1)));

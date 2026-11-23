@@ -33,7 +33,7 @@ fn fixture_at_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     g.systems.environment.carbon = Default::default();
     for a in 0..4 {
         let p = g.players.get_mut(PlayerId(a)).unwrap();
-        p.gold = 100000;
+        p.gold.set_cents(100000);
         p.diplomatic_favor = 100;
         p.civics.extend(
             [
@@ -765,7 +765,7 @@ fn captive_spy_can_be_exchanged_for_gold_and_favor() {
         g.systems.espionage.spies[&spy].status,
         c6_sim::espionage::MissionState::Home
     );
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, 101000);
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold.cents(), 101000);
 }
 #[test]
 fn promises_refund_refusal_and_track_breaches() {
@@ -1458,7 +1458,13 @@ fn mission_offers_require_a_representable_response_window() {
         assert_eq!(offer.give.embassy, embassy);
         assert_eq!(offer.receive, Terms::default());
         assert_eq!(
-            boundary_sim.game.players.get(proposer).unwrap().gold,
+            boundary_sim
+                .game
+                .players
+                .get(proposer)
+                .unwrap()
+                .gold
+                .cents(),
             100_000
         );
         assert!(boundary_sim.game.systems.diplomacy.missions.is_empty());
@@ -1480,10 +1486,19 @@ fn mission_offers_require_a_representable_response_window() {
             embassy
         );
         assert_eq!(
-            boundary_sim.game.players.get(proposer).unwrap().gold,
+            boundary_sim
+                .game
+                .players
+                .get(proposer)
+                .unwrap()
+                .gold
+                .cents(),
             100_000 - fee
         );
-        assert_eq!(boundary_sim.game.players.get(target).unwrap().gold, 100_000);
+        assert_eq!(
+            boundary_sim.game.players.get(target).unwrap().gold.cents(),
+            100_000
+        );
     }
 }
 
@@ -1496,7 +1511,7 @@ fn offer_proposals_check_bilateral_terms_and_leave_counterpart_assets_conditiona
     let (r, mut g) = diplomatic_engine_fixture();
     let proposer = PlayerId(0);
     let target = PlayerId(1);
-    g.players.get_mut(target).unwrap().gold = 0;
+    g.players.get_mut(target).unwrap().gold.set_cents(0);
     let proposal = |give| Command::Propose {
         target,
         give,
@@ -1550,7 +1565,7 @@ fn offer_proposals_check_bilateral_terms_and_leave_counterpart_assets_conditiona
     );
     assert_eq!(stored.expires, 11);
     assert_eq!(stored.receive.gold, 100);
-    assert_eq!(sim.game.players.get(target).unwrap().gold, 0);
+    assert_eq!(sim.game.players.get(target).unwrap().gold.cents(), 0);
     assert_offer_rejected(
         &mut sim,
         proposer,
@@ -1666,7 +1681,7 @@ fn authored_installment_affordability_includes_existing_obligations_and_expiry()
     let (mut r, mut g) = fixture();
     r.id = "authored-deal-budget".into();
     g.ruleset_id = r.id.clone();
-    g.players.get_mut(PlayerId(0)).unwrap().gold = 3000;
+    g.players.get_mut(PlayerId(0)).unwrap().gold.set_cents(3000);
     deal(
         &r,
         &mut g,
@@ -2138,7 +2153,7 @@ fn diplomatic_options_ignore_undisclosed_counterpart_assets_and_civics() {
     let a = diplomatic_options(&sim.player_view().unwrap());
     assert!(!a.is_empty());
     let peer = sim.game.players.get_mut(PlayerId(1)).unwrap();
-    peer.gold = 1;
+    peer.gold.set_cents(1);
     peer.diplomatic_favor = 0;
     peer.resources.insert("iron".into(), 200);
     peer.civics.clear();
@@ -2281,8 +2296,8 @@ fn epic_deal_gold_expires_after_30_turns_and_preserves_longer_open_borders() {
     let sender = PlayerId(0);
     let receiver = PlayerId(1);
     let income_city = stock_deal_income(&r, &mut g, sender, 300);
-    g.players.get_mut(sender).unwrap().gold = 3_000;
-    let initial_receiver_gold = g.players.get(receiver).unwrap().gold;
+    g.players.get_mut(sender).unwrap().gold.set_cents(3_000);
+    let initial_receiver_gold = g.players.get(receiver).unwrap().gold.cents();
     let proposal = |gold_per_turn| Command::Propose {
         target: receiver,
         give: Terms {
@@ -2310,7 +2325,7 @@ fn epic_deal_gold_expires_after_30_turns_and_preserves_longer_open_borders() {
     assert_eq!(sim.game.systems.diplomacy.offers[0].expires, 11);
     round_trip(&mut sim);
     advance_diplomacy(&mut sim, 4);
-    assert_eq!(sim.game.players.get(sender).unwrap().gold, 3_000);
+    assert_eq!(sim.game.players.get(sender).unwrap().gold.cents(), 3_000);
     act(
         &sim.rules,
         &mut sim.game,
@@ -2361,17 +2376,17 @@ fn epic_deal_gold_expires_after_30_turns_and_preserves_longer_open_borders() {
     while sim.game.turn < 33 {
         super::owner_activation::next_activation(&mut sim, sender);
     }
-    assert_eq!(sim.game.players.get(sender).unwrap().gold, 100);
+    assert_eq!(sim.game.players.get(sender).unwrap().gold.cents(), 100);
     assert!(d::has_open_borders(&sim.rules, &sim.game, sender, receiver));
     round_trip(&mut sim);
     super::owner_activation::next_activation(&mut sim, sender);
-    assert_eq!(sim.game.players.get(sender).unwrap().gold, 0);
+    assert_eq!(sim.game.players.get(sender).unwrap().gold.cents(), 0);
     assert!(d::has_open_borders(&sim.rules, &sim.game, sender, receiver));
     assert!(!sim.game.systems.diplomacy.gold_installments[&0].registered);
     round_trip(&mut sim);
     super::owner_activation::next_activation(&mut sim, sender);
     assert_eq!(
-        sim.game.players.get(receiver).unwrap().gold,
+        sim.game.players.get(receiver).unwrap().gold.cents(),
         initial_receiver_gold + 3_000
     );
     while sim.game.turn < 44 {
@@ -2438,15 +2453,21 @@ fn check_unrelated_player_expiration(open_borders: bool) {
             .contains_key(&0),
         open_borders
     );
-    assert_eq!(sim.game.players.get(payer).unwrap().gold, 97_000);
-    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 103_000);
+    assert_eq!(sim.game.players.get(payer).unwrap().gold.cents(), 97_000);
+    assert_eq!(
+        sim.game.players.get(recipient).unwrap().gold.cents(),
+        103_000
+    );
     round_trip(&mut sim);
     super::owner_activation::next_activation(&mut sim, first);
     assert_eq!(
-        sim.game.players.get(payer).unwrap().gold,
+        sim.game.players.get(payer).unwrap().gold.cents(),
         if open_borders { 96_900 } else { 97_000 }
     );
-    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 103_000);
+    assert_eq!(
+        sim.game.players.get(recipient).unwrap().gold.cents(),
+        103_000
+    );
     if open_borders {
         assert!(!sim.game.systems.diplomacy.gold_installments[&0].registered);
     }
@@ -2493,7 +2514,7 @@ fn synthesized_mission_offers_scale_but_the_response_window_stays_ten_rounds() {
             Some(OfferOutcome::Accepted)
         );
         assert_eq!(
-            sim.game.players.get(PlayerId(0)).unwrap().gold,
+            sim.game.players.get(PlayerId(0)).unwrap().gold.cents(),
             100_000 - fee
         );
         let mission =
@@ -2668,8 +2689,8 @@ fn stock_installment_receipts_are_suspended_during_the_recipients_anarchy() {
     g.turn = 1;
     government_fixture::enter(&r, &mut g, PlayerId(1));
     let income_city = stock_deal_income(&r, &mut g, PlayerId(0), 300);
-    let before_a = g.players.get(PlayerId(0)).unwrap().gold;
-    let before_b = g.players.get(PlayerId(1)).unwrap().gold;
+    let before_a = g.players.get(PlayerId(0)).unwrap().gold.cents();
+    let before_b = g.players.get(PlayerId(1)).unwrap().gold.cents();
     deal(
         &r,
         &mut g,
@@ -2681,17 +2702,23 @@ fn stock_installment_receipts_are_suspended_during_the_recipients_anarchy() {
         Terms::default(),
         10,
     );
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, before_a - 1000);
-    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold, before_b + 1000);
+    assert_eq!(
+        g.players.get(PlayerId(0)).unwrap().gold.cents(),
+        before_a - 1000
+    );
+    assert_eq!(
+        g.players.get(PlayerId(1)).unwrap().gold.cents(),
+        before_b + 1000
+    );
     remove_stock_deal_income(&mut g, income_city);
     let mut sim = Simulator::new(Arc::new(r), g).unwrap();
     super::owner_activation::next_activation(&mut sim, PlayerId(0));
     assert_eq!(
-        sim.game.players.get(PlayerId(0)).unwrap().gold,
+        sim.game.players.get(PlayerId(0)).unwrap().gold.cents(),
         before_a - 1100
     );
     assert_eq!(
-        sim.game.players.get(PlayerId(1)).unwrap().gold,
+        sim.game.players.get(PlayerId(1)).unwrap().gold.cents(),
         before_b + 1000
     );
     assert!(sim.game.players.get(PlayerId(1)).unwrap().in_anarchy());
@@ -2750,6 +2777,88 @@ fn remove_stock_deal_income(game: &mut Game, source: CityId) {
 }
 
 #[test]
+fn stock_whole_gold_deal_preserves_both_treasury_remainders() {
+    let (rules, mut game) = fixture();
+    let payer = PlayerId(0);
+    let recipient = PlayerId(1);
+    game.players.get_mut(payer).unwrap().gold = Treasury::from_stock_q8(256 + 3);
+    game.players.get_mut(recipient).unwrap().gold = Treasury::from_stock_q8(1);
+    deal(
+        &rules,
+        &mut game,
+        Terms {
+            gold: 100,
+            ..Terms::default()
+        },
+        Terms::default(),
+        30,
+    );
+    assert_eq!(
+        game.players.get(payer).unwrap().gold,
+        Treasury::from_stock_q8(3)
+    );
+    assert_eq!(
+        game.players.get(recipient).unwrap().gold,
+        Treasury::from_stock_q8(256 + 1)
+    );
+}
+
+#[test]
+fn stock_city_gold_combines_native_modifiers_before_forecast_and_tax() {
+    use c6_sim::{
+        modifier::{Condition, Effect, Modifier, Target},
+        setup::{DifficultySettings, GameDifficulty},
+        yields::Yields,
+    };
+    let (rules, mut game) = fixture();
+    game.turn = 1;
+    let actor = PlayerId(0);
+    let city = stock_deal_income(&rules, &mut game, actor, 350);
+    let base_cents = c6_sim::query::city_yields(&rules, &game, city).gold;
+    assert!(base_cents > 0 && base_cents % 25 == 0);
+    game.world.difficulty = Some(DifficultySettings {
+        level: GameDifficulty::Prince,
+        human_player: PlayerId(1),
+    });
+    let state = game.cities.get_mut(city).unwrap();
+    state.set_loyalty_units(50 * City::LOYALTY_SCALE + City::LOYALTY_SCALE / 2);
+    state.modifiers.push(Modifier {
+        target: Target::City,
+        condition: Condition::Always,
+        effect: Effect::YieldPercent(Yields {
+            gold: 15,
+            ..Yields::ZERO
+        }),
+    });
+    game.players.get_mut(actor).unwrap().gold.set_cents(0);
+
+    // +20 from Prince, +15 from the city modifier and -50 from Loyalty.
+    let base_q8 = base_cents * 256 / 100;
+    let expected_q8 = base_q8 + base_q8 * -15 / 100;
+    let expected_cents = expected_q8 * 100 / 256;
+    assert_eq!(
+        c6_sim::query::city_yields(&rules, &game, city).gold,
+        expected_cents
+    );
+    let projected = decision_fixture(&rules, &game, actor);
+    assert_eq!(
+        projected
+            .player_view()
+            .unwrap()
+            .diplomatic_terms_budget()
+            .gold_per_turn_limit,
+        Some(expected_q8 / 256 * 100)
+    );
+
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    super::owner_activation::next_activation(&mut sim, actor);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold,
+        Treasury::from_stock_q8(expected_q8)
+    );
+}
+
+#[test]
 fn stock_gold_per_turn_uses_current_income_and_pays_the_recipient_through_bankruptcy() {
     let (rules, mut game) = fixture();
     game.turn = 1;
@@ -2760,7 +2869,7 @@ fn stock_gold_per_turn_uses_current_income_and_pays_the_recipient_through_bankru
         human_player: payer,
     });
     let city = stock_deal_income(&rules, &mut game, payer, 500);
-    game.players.get_mut(payer).unwrap().gold = 0;
+    game.players.get_mut(payer).unwrap().gold.set_cents(0);
     let rules = Arc::new(rules);
     let view = decision_fixture(&rules, &game, payer);
     let budget = view.player_view().unwrap().diplomatic_terms_budget();
@@ -2795,17 +2904,17 @@ fn stock_gold_per_turn_uses_current_income_and_pays_the_recipient_through_bankru
         game.systems.diplomacy.offers[0].outcome,
         Some(OfferOutcome::Accepted)
     );
-    assert_eq!(game.players.get(payer).unwrap().gold, 0);
-    assert_eq!(game.players.get(recipient).unwrap().gold, 100_000);
+    assert_eq!(game.players.get(payer).unwrap().gold.cents(), 0);
+    assert_eq!(game.players.get(recipient).unwrap().gold.cents(), 100_000);
     game.cities.get_mut(city).unwrap().modifiers.clear();
 
     let mut sim = Simulator::new(rules, game).unwrap();
     round_trip(&mut sim);
     super::owner_activation::next_activation(&mut sim, payer);
-    assert_eq!(sim.game.players.get(payer).unwrap().gold, 0);
+    assert_eq!(sim.game.players.get(payer).unwrap().gold.cents(), 0);
     assert!(sim.game.systems.bankruptcy.last_shortfall[&payer] > 0);
     assert_eq!(
-        sim.game.players.get(recipient).unwrap().gold,
+        sim.game.players.get(recipient).unwrap().gold.cents(),
         100_000 + limit
     );
     assert!(sim.game.systems.diplomacy.gold_installments[&0].registered);
@@ -2879,13 +2988,19 @@ fn stock_luxury_export_persists_when_source_is_lost_and_war_waits_for_cleanup() 
     assert_eq!(luxury_availability(&rules, &game, importer)["silk"], 1);
     assert_eq!(luxury_export_capacity(&rules, &game, exporter)["silk"], 0);
     d::enact_war_obligation(&mut game, exporter, importer).unwrap();
-    assert_eq!(game.players.get(importer).unwrap().gold, 100_000);
+    assert_eq!(game.players.get(importer).unwrap().gold.cents(), 100_000);
     assert_eq!(luxury_availability(&rules, &game, importer)["silk"], 1);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     round_trip(&mut sim);
     super::owner_activation::next_activation(&mut sim, exporter);
-    assert_eq!(sim.game.players.get(importer).unwrap().gold, 100_100);
-    assert_eq!(sim.game.players.get(exporter).unwrap().gold, 100_000);
+    assert_eq!(
+        sim.game.players.get(importer).unwrap().gold.cents(),
+        100_100
+    );
+    assert_eq!(
+        sim.game.players.get(exporter).unwrap().gold.cents(),
+        100_000
+    );
     assert!(sim.game.systems.diplomacy.treaties.is_empty());
     assert!(!luxury_availability(&sim.rules, &sim.game, importer).contains_key("silk"));
     assert!(!luxury_export_capacity(&sim.rules, &sim.game, exporter).contains_key("silk"));
@@ -2952,7 +3067,10 @@ fn stock_ongoing_deal_survives_elimination_and_expires_at_a_third_partys_checkpo
         .unwrap();
     assert!(!sim.game.players.get(payer).unwrap().alive);
     assert!(!c6_sim::systems::is_at_war(&sim.game, payer, recipient));
-    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 100_200);
+    assert_eq!(
+        sim.game.players.get(recipient).unwrap().gold.cents(),
+        100_200
+    );
     assert_eq!(
         luxury_availability(&sim.rules, &sim.game, recipient)["silk"],
         1
@@ -2961,19 +3079,28 @@ fn stock_ongoing_deal_survives_elimination_and_expires_at_a_third_partys_checkpo
     sim.game.turn = 29;
     super::owner_activation::next_activation(&mut sim, outsider);
     assert_eq!(sim.game.turn, 30);
-    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 100_400);
-    assert_eq!(sim.game.players.get(payer).unwrap().gold, 100_000);
+    assert_eq!(
+        sim.game.players.get(recipient).unwrap().gold.cents(),
+        100_400
+    );
+    assert_eq!(sim.game.players.get(payer).unwrap().gold.cents(), 100_000);
     assert_eq!(
         luxury_availability(&sim.rules, &sim.game, recipient)["silk"],
         1
     );
     super::owner_activation::next_activation(&mut sim, outsider);
     assert_eq!(sim.game.turn, 31);
-    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 100_600);
+    assert_eq!(
+        sim.game.players.get(recipient).unwrap().gold.cents(),
+        100_600
+    );
     assert!(sim.game.systems.diplomacy.treaties.is_empty());
     assert!(!luxury_availability(&sim.rules, &sim.game, recipient).contains_key("silk"));
     super::owner_activation::next_activation(&mut sim, outsider);
-    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 100_600);
+    assert_eq!(
+        sim.game.players.get(recipient).unwrap().gold.cents(),
+        100_600
+    );
 }
 
 #[test]
@@ -3080,7 +3207,10 @@ fn successful_stock_enactment_sweeps_an_expired_luxury_deal() {
             accept: true,
         },
     );
-    assert_eq!(sim.game.players.get(receiver).unwrap().gold, 100_100);
+    assert_eq!(
+        sim.game.players.get(receiver).unwrap().gold.cents(),
+        100_100
+    );
     assert!(sim.game.systems.diplomacy.treaties.is_empty());
     assert!(!luxury_availability(&sim.rules, &sim.game, receiver).contains_key("silk"));
 }

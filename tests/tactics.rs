@@ -328,7 +328,7 @@ fn pillage_rewards_cost_and_repair_preserve_rng() {
         pillaged: false,
     });
     let before = g.rng.clone();
-    let gold = g.players.get(PlayerId(0)).unwrap().gold;
+    let gold = g.players.get(PlayerId(0)).unwrap().gold.cents();
     act(
         &r,
         &mut g,
@@ -350,7 +350,10 @@ fn pillage_rewards_cost_and_repair_preserve_rng() {
         g.units.get(u).unwrap().movement,
         c6_sim::MovementPoints::from_whole(1)
     );
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, gold + 5000);
+    assert_eq!(
+        g.players.get(PlayerId(0)).unwrap().gold.cents(),
+        gold + 5000
+    );
     assert_eq!(g.rng, before);
     assert!(
         tactics::validate(
@@ -1167,7 +1170,7 @@ fn anarchy_pillage_credits_gold_and_preserves_damage_and_action_cost() {
         pillaged: false,
     });
     government_fixture::enter(&r, &mut g, actor);
-    let gold = g.players.get(actor).unwrap().gold;
+    let gold = g.players.get(actor).unwrap().gold.cents();
     let movement = g.units.get(u).unwrap().movement;
     let rng = g.rng.clone();
     act(
@@ -1179,7 +1182,7 @@ fn anarchy_pillage_credits_gold_and_preserves_damage_and_action_cost() {
         },
     );
     let reward = tactics::scaled_pillage_amount(&r, &g, actor, 50);
-    assert_eq!(g.players.get(actor).unwrap().gold, gold + reward);
+    assert_eq!(g.players.get(actor).unwrap().gold.cents(), gold + reward);
     assert!(
         g.board
             .get(PlotId(0))

@@ -2262,7 +2262,7 @@ mod tests {
         let unit = add_unit(&mut sim.game, actor, plot, "warrior", 100);
         let player = sim.game.players.get_mut(actor).unwrap();
         player.technologies.insert("iron_working".into());
-        player.gold = 11_000;
+        player.gold.set_cents(11_000);
         player.resources.insert("iron".into(), 20);
         (sim, actor, unit, plot)
     }
@@ -2289,10 +2289,15 @@ mod tests {
         assert_eq!(quote.quote.gold, 11_000);
         assert_eq!(quote.quote.resource.unwrap().amount, 20);
 
-        sim.game.players.get_mut(actor).unwrap().gold = 10_999;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .gold
+            .set_cents(10_999);
         assert_upgrade_option(&sim, unit, false);
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.gold = 11_000;
+        player.gold.set_cents(11_000);
         player.resources.insert("iron".into(), 19);
         assert_upgrade_option(&sim, unit, false);
         let before = sim.snapshot_json().unwrap();
@@ -2302,7 +2307,7 @@ mod tests {
         let player = sim.game.players.get_mut(actor).unwrap();
         player.civilization = "hungary".into();
         player.leader = "matthias_corvinus".into();
-        player.gold = 2_500;
+        player.gold.set_cents(2_500);
         player.resources.insert("iron".into(), 5);
         sim.game
             .systems
@@ -2327,7 +2332,7 @@ mod tests {
         assert_eq!((resource.resource.as_str(), resource.amount), ("iron", 5));
         sim.execute(actor, command).unwrap();
         let player = sim.game.players.get(actor).unwrap();
-        assert_eq!(player.gold, 0);
+        assert_eq!(player.gold.cents(), 0);
         assert_eq!(player.resources["iron"], 0);
         assert_upgrade_option(&sim, unit, false);
     }

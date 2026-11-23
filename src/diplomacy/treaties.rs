@@ -387,7 +387,7 @@ fn affordable(rules: &Ruleset, game: &Game, who: PlayerId, t: &Terms, gold_cost:
     let p = game.players.get(who).unwrap();
     t.gold >= 0
         && t.gold_per_turn >= 0
-        && i64::from(p.gold) >= gold_cost
+        && i64::from(p.gold.spendable_cents()) >= gold_cost
         && t.diplomatic_favor >= 0
         && p.diplomatic_favor >= t.diplomatic_favor
         && t.luxuries.iter().all(|(k, &n)| {
@@ -510,7 +510,7 @@ fn assess_offer(
             continue;
         }
         let recipient = game.players.get(to).unwrap();
-        if recipient.gold.checked_add(t.gold).is_none()
+        if !recipient.gold.can_add_cents(t.gold)
             || recipient
                 .diplomatic_favor
                 .checked_add(t.diplomatic_favor)
@@ -869,14 +869,14 @@ pub(super) fn accept_offer(
     .zip(gold_costs)
     {
         let p = game.players.get_mut(from).unwrap();
-        p.gold -= gold_cost;
+        p.gold.spend_cents(gold_cost);
         p.diplomatic_favor -= terms.diplomatic_favor;
         for (k, n) in &terms.resources {
             p.resources.deduct_clamped(k, *n);
         }
         crate::congress::add_favor(game, to, terms.diplomatic_favor);
         let p = game.players.get_mut(to).unwrap();
-        p.gold = p.gold.saturating_add(terms.gold);
+        p.gold.add_cents(i64::from(terms.gold));
         for (k, n) in &terms.resources {
             let v = p.resources.entry(k.clone()).or_default();
             *v = v.saturating_add(*n);
@@ -2727,44 +2727,78 @@ pub(crate) fn recurring_treasury_gold(
     (deal_income, deal_maintenance): (i64, i64),
 ) -> i64 {
     let percent = crate::setup::game_difficulty::modifiers(game, actor).production_gold;
-    let maintenance = i64::from(crate::query::owner_gold_maintenance(rules, game, actor))
-        + crate::air::arsenal_gold_maintenance(rules, game, actor);
-    let recurring_income = crate::setup::game_difficulty::recurring_income;
-    if stock_deals(game) {
-        let income = if game
-            .players
-            .get(actor)
-            .is_some_and(|player| player.in_anarchy())
-        {
-            0
-        } else {
-            recurring_income(domestic_income, percent)
-        };
-        income
-            .saturating_sub(maintenance)
-            .saturating_add(stock_deal_net_gold(
-                game,
-                actor,
-                (deal_income, deal_maintenance),
-            ))
-    } else {
-        recurring_income(domestic_income.saturating_add(deal_income), percent)
-            .saturating_sub(maintenance)
-            .saturating_sub(deal_maintenance)
-    }
+    crate::setup::game_difficulty::recurring_income(
+        domestic_income.saturating_add(deal_income),
+        percent,
+    )
+    .saturating_sub(treasury_maintenance_cents(rules, game, actor))
+    .saturating_sub(deal_maintenance)
 }
 
-fn stock_deal_net_gold(game: &Game, actor: PlayerId, (income, maintenance): (i64, i64)) -> i64 {
-    let income = if game
-        .players
-        .get(actor)
-        .is_some_and(|player| player.in_anarchy())
-    {
-        0
-    } else {
-        income
-    };
-    income.saturating_sub(maintenance)
+fn treasury_maintenance_cents(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
+    i64::from(crate::query::owner_gold_maintenance(rules, game, actor))
+        .saturating_add(crate::air::arsenal_gold_maintenance(rules, game, actor))
+}
+
+pub(crate) struct StockTreasuryRate {
+    city_gold_q8: i32,
+    founder_gold_q8: i64,
+    national_gold_q8: i64,
+    maintenance_whole: i64,
+    in_anarchy: bool,
+}
+
+impl StockTreasuryRate {
+    pub(crate) fn new(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        city_gold_q8: i32,
+        policy_gold: i32,
+        founder_gold: i32,
+    ) -> Self {
+        use crate::model::stock_q8_from_cents;
+        let player = game.players.get(actor).expect("treasury owner exists");
+        Self {
+            city_gold_q8,
+            founder_gold_q8: if player.kind == PlayerKind::Major {
+                stock_q8_from_cents(i64::from(founder_gold))
+            } else {
+                0
+            },
+            national_gold_q8: stock_q8_from_cents(i64::from(policy_gold)),
+            maintenance_whole: treasury_maintenance_cents(rules, game, actor)
+                .div_euclid(i64::from(WHOLE_GOLD)),
+            in_anarchy: player.in_anarchy(),
+        }
+    }
+
+    pub(crate) fn net_q8(
+        &self,
+        (income_cents, outgoing_cents): (i64, i64),
+        siphoned_whole: i64,
+    ) -> i32 {
+        let scale = i64::from(crate::model::GOLD_Q8_SCALE);
+        let raw_whole = |whole: i64| whole.saturating_mul(scale);
+        let clamp = |raw: i64| raw.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        let income_whole = income_cents.div_euclid(i64::from(WHOLE_GOLD));
+        let gross = if self.in_anarchy {
+            0
+        } else {
+            clamp(
+                i64::from(self.city_gold_q8)
+                    .saturating_add(self.founder_gold_q8)
+                    .saturating_add(raw_whole(income_whole))
+                    .saturating_add(self.national_gold_q8),
+            )
+        };
+        let upkeep = self
+            .maintenance_whole
+            .saturating_add(outgoing_cents.div_euclid(i64::from(WHOLE_GOLD)));
+        gross
+            .wrapping_sub(raw_whole(siphoned_whole) as i32)
+            .wrapping_sub(raw_whole(upkeep) as i32)
+    }
 }
 
 pub(crate) fn project_terms_budget(
@@ -2773,35 +2807,33 @@ pub(crate) fn project_terms_budget(
     actor: PlayerId,
 ) -> Option<TermsBudget> {
     let p = game.players.get(actor)?;
-    let stock = stock_deals(game);
-    let city_gold = crate::query::owner_city_yields(rules, game, actor, &p.cities);
-    let city_gold = if stock {
-        i64::from(city_gold.fold(0i32, |sum, (_, yields)| sum.saturating_add(yields.gold)))
-    } else {
-        city_gold.map(|(_, yields)| i64::from(yields.gold)).sum()
-    };
     let policy_gold = crate::ordinary_content::policy_recurring_yields(rules, game, actor).gold;
-    let founder_gold = if stock && p.kind == PlayerKind::Major {
-        let percent = crate::setup::game_difficulty::modifiers(game, actor).production_gold;
-        let founder = crate::religion::founder_recurring_yields(rules, game, actor);
-        i64::from(p.generated_income(crate::query::apply_percent(founder.gold, percent)))
+    let city_yields = crate::query::owner_city_yield_facts(rules, game, actor, &p.cities);
+    let (net_income, gold_per_turn_limit) = if stock_deals(game) {
+        let city_gold_q8 = city_yields.fold(0i32, |sum, (_, facts)| {
+            sum.saturating_add(facts.stock_gold_q8)
+        });
+        let founder_gold = crate::religion::founder_recurring_yields(rules, game, actor).gold;
+        let rate =
+            StockTreasuryRate::new(rules, game, actor, city_gold_q8, policy_gold, founder_gold);
+        let current = rate.net_q8(installment_gold(game, actor), 0);
+        let limit = current.max(0) / crate::model::GOLD_Q8_SCALE * WHOLE_GOLD;
+        (
+            i64::from(crate::model::stock_q8_to_cents(rate.net_q8((0, 0), 0))),
+            Some(limit),
+        )
     } else {
-        0
+        let city_gold = city_yields
+            .map(|(_, facts)| i64::from(facts.yields.gold))
+            .sum::<i64>();
+        let domestic_income = city_gold.saturating_add(i64::from(policy_gold));
+        (
+            recurring_treasury_gold(rules, game, actor, domestic_income, (0, 0)),
+            None,
+        )
     };
-    let domestic_income = city_gold.saturating_add(i64::from(policy_gold));
-    let net_income = recurring_treasury_gold(rules, game, actor, domestic_income, (0, 0))
-        .saturating_add(founder_gold);
-    let gold_per_turn_limit = stock.then(|| {
-        let current = net_income.saturating_add(stock_deal_net_gold(
-            game,
-            actor,
-            installment_gold(game, actor),
-        ));
-        let current = current.clamp(0, i64::from(i32::MAX)) as i32;
-        current / WHOLE_GOLD * WHOLE_GOLD
-    });
     Some(TermsBudget {
-        treasury: p.gold,
+        treasury: p.gold.spendable_cents(),
         net_income,
         turn: game.turn,
         installments: installment_commitments(game, actor)

@@ -314,7 +314,7 @@ fn relationship_families(
     if facts.can_negotiate_mission(pending) {
         for embassy in [false, true] {
             if mission_available(
-                facts.player.gold,
+                facts.player.gold.spendable_cents(),
                 facts.player.civics.contains("diplomatic_service"),
                 mission,
                 embassy,
@@ -427,8 +427,8 @@ fn basic_deal_options(
 ) -> DealOptions {
     let duration = negotiated_deal_duration(speed_percent);
     let mut give = TermsOptions {
-        gold: amount(facts.player.gold),
-        gold_per_turn: amount(facts.player.gold.max(0)),
+        gold: amount(facts.player.gold.spendable_cents()),
+        gold_per_turn: amount(facts.player.gold.spendable_cents().max(0)),
         diplomatic_favor: amount(facts.player.diplomatic_favor),
         budget,
         ..TermsOptions::default()
@@ -549,8 +549,8 @@ fn set_relationship_terms<'a>(
         receive.open_borders = !border_treaties[1];
     }
     let service = player.civics.contains("diplomatic_service");
-    give.delegation = mission_available(player.gold, service, missions[0], false);
-    give.embassy = mission_available(player.gold, service, missions[0], true);
+    give.delegation = mission_available(player.gold.spendable_cents(), service, missions[0], false);
+    give.embassy = mission_available(player.gold.spendable_cents(), service, missions[0], true);
     receive.delegation = missions[1].is_none();
     receive.embassy = missions[1].is_none_or(|m| !m.embassy);
     if player.civics.contains("foreign_trade") {

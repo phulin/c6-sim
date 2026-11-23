@@ -1689,7 +1689,12 @@ fn stock_competition_enrollment_changes_on_conquest_and_stays_removed_after_libe
 
         if completed_turns.is_none() {
             for actor in [defeated, remaining] {
-                sim.game.players.get_mut(actor).unwrap().gold = 5_000;
+                sim.game
+                    .players
+                    .get_mut(actor)
+                    .unwrap()
+                    .gold
+                    .set_cents(5_000);
             }
             let donate = c::Command::Emergency(EmergencyCommand::SendAid {
                 competition: 0,

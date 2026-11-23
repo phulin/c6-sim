@@ -79,7 +79,7 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
         p.met.extend([PlayerId(0), PlayerId(1)]);
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
-        p.gold = 100_000;
+        p.gold.set_cents(100_000);
         p.civilization = "rome".into();
         p.leader = "trajan".into();
     }
@@ -673,11 +673,21 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
         item: item.clone(),
         currency: Currency::Gold,
     };
-    s.game.players.get_mut(PlayerId(0)).unwrap().gold = cost - 1;
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .gold
+        .set_cents(cost - 1);
     let before = s.snapshot_json().unwrap();
     assert!(s.execute(PlayerId(0), command.clone()).is_err());
     assert_eq!(before, s.snapshot_json().unwrap());
-    s.game.players.get_mut(PlayerId(0)).unwrap().gold = cost;
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .gold
+        .set_cents(cost);
     let view = s.player_view().unwrap();
     assert_eq!(
         view.assess_construction(c, &item, ConstructionMethod::Purchase(Currency::Gold))
@@ -687,7 +697,7 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
     );
     assert!(view.allows(&command).unwrap());
     s.execute(PlayerId(0), command).unwrap();
-    assert_eq!(s.game.players.get(PlayerId(0)).unwrap().gold, 0);
+    assert_eq!(s.game.players.get(PlayerId(0)).unwrap().gold.cents(), 0);
     assert!(
         s.game
             .units
@@ -697,7 +707,12 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
     neutral(&mut s);
     let naturalist = culture::naturalist_cost(&s.rules, &s.game, PlayerId(0));
     let rock = c6_sim::rock_bands::purchase_cost(&s.rules, &s.game, PlayerId(0));
-    s.game.players.get_mut(PlayerId(0)).unwrap().gold = 100_000;
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .gold
+        .set_cents(100_000);
     adopt(&mut s, "theocracy");
     assert_eq!(
         culture::naturalist_cost(&s.rules, &s.game, PlayerId(0)),
@@ -1310,7 +1325,7 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
         );
         {
             let player = s.game.players.get_mut(PlayerId(0)).unwrap();
-            player.gold = cost;
+            player.gold.set_cents(cost);
             player.faith = cost;
         }
         s.execute(
@@ -1325,7 +1340,7 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
         let player = s.game.players.get(PlayerId(0)).unwrap();
         assert_eq!(
             if currency == Currency::Gold {
-                player.gold
+                player.gold.cents()
             } else {
                 player.faith
             },
@@ -1399,7 +1414,12 @@ fn tier_favor_replaces_flat_upkeep_placeholder_including_chiefdom_and_tier_four(
 fn theological_modifier_removal_has_no_named_fallback_and_fascist_weariness_is_installed() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
-    s.game.players.get_mut(PlayerId(0)).unwrap().gold = 100_000;
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .gold
+        .set_cents(100_000);
     adopt(&mut s, "theocracy");
     s.game.units = Default::default();
     for (_, player) in s.game.players.iter_mut() {
@@ -1498,7 +1518,12 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
     use c6_sim::systems::SystemCommand;
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
-    s.game.players.get_mut(PlayerId(0)).unwrap().gold = 100_000;
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .gold
+        .set_cents(100_000);
     adopt(&mut s, "theocracy");
     s.game.units = Default::default();
     for (_, player) in s.game.players.iter_mut() {

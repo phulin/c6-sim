@@ -4089,7 +4089,12 @@ mod tests {
             },
         );
         let (mut sim, actor, city) = founded_city(rules);
-        sim.game.players.get_mut(actor).unwrap().gold = 2_000;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .gold
+            .set_cents(2_000);
         let names = Arc::clone(sim.game.systems.building_names.as_ref().unwrap());
         let assert_bound = |item: &Production, names: &Arc<BuildingNames>, key: &str| {
             let Production::Building(kind) = item else {
@@ -4185,7 +4190,10 @@ mod tests {
         let state = sim.game.cities.get(city).unwrap();
         assert_eq!(state.production.as_ref(), Some(&monument));
         assert_eq!(state.production_bank.invested(&monument), 300);
-        assert_eq!(sim.game.players.get(actor).unwrap().gold, 2_000 - gold_cost);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().gold.cents(),
+            2_000 - gold_cost
+        );
         assert!(
             sim.game
                 .districts
@@ -4374,7 +4382,7 @@ mod tests {
         player
             .technologies
             .extend(["writing".into(), "currency".into()]);
-        player.gold = 100_000;
+        player.gold.set_cents(100_000);
         player.governors.push(Governor {
             kind: "reyna".into(),
             city: Some(city),
@@ -4502,7 +4510,7 @@ mod tests {
             (50, 10, &currencies),
         ] {
             let player = sim.game.players.get_mut(actor).unwrap();
-            player.gold = gold;
+            player.gold.set_cents(gold);
             player.faith = faith;
             let view = sim.player_view().unwrap();
             let actions = view.action_space().unwrap();

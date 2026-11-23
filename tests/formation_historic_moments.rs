@@ -61,7 +61,7 @@ fn fixture() -> Simulator {
             .civics
             .extend(["nationalism".into(), "mobilization".into()]);
         player.technologies.insert("sailing".into());
-        player.gold = 1_000_000;
+        player.gold.set_cents(1_000_000);
     }
     let mut sim = Simulator { rules, game };
     for actor in [B, A] {

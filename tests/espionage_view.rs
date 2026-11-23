@@ -364,7 +364,12 @@ fn counterspy_changes_do_not_change_view_options_or_rng_and_snapshots_continue()
         due: sim.game.turn + 16,
     };
     sim.game.systems.espionage.spies.insert(defender, guard);
-    sim.game.players.get_mut(PlayerId(1)).unwrap().gold = 999999;
+    sim.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .gold
+        .set_cents(999999);
     let before = serde_json::to_value(&sim.game).unwrap();
     assert_eq!(baseline, options(&sim));
     assert_eq!(

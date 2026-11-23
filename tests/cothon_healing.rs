@@ -66,7 +66,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
         player.units.clear();
-        player.gold = 100_000;
+        player.gold.set_cents(100_000);
     }
     sim.game.units = Default::default();
     sim.game.systems.environment.hazards.clear();

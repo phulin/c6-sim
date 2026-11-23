@@ -367,7 +367,7 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
     for (_, p) in g.players.iter_mut() {
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
-        p.gold = 100000;
+        p.gold.set_cents(100000);
     }
     for (_, c) in g.cities.iter_mut() {
         c.loyalty = 50;
@@ -427,16 +427,16 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
         ordinary.execute(actor, EngineCommand::EndTurn).unwrap();
     }
     assert_eq!(
-        sim.game.players.get(A).unwrap().gold,
-        ordinary.game.players.get(A).unwrap().gold + expected_income
+        sim.game.players.get(A).unwrap().gold.cents(),
+        ordinary.game.players.get(A).unwrap().gold.cents() + expected_income
     );
     assert!(
         sim.game.cities.get(away).unwrap().loyalty
             < ordinary.game.cities.get(away).unwrap().loyalty
     );
     assert_eq!(
-        sim.game.players.get(B).unwrap().gold,
-        ordinary.game.players.get(B).unwrap().gold
+        sim.game.players.get(B).unwrap().gold.cents(),
+        ordinary.game.players.get(B).unwrap().gold.cents()
     );
     assert_eq!(sim.game.rng, ordinary.game.rng);
     assert_eq!(

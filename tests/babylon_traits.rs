@@ -982,7 +982,7 @@ fn governor_district_purchase_grants_once_without_requiring_building_purchase_pr
         ..Governor::default()
     });
     s.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
-    s.game.players.get_mut(a).unwrap().gold = 1_000_000;
+    s.game.players.get_mut(a).unwrap().gold.set_cents(1_000_000);
     Arc::make_mut(&mut s.rules)
         .buildings
         .get_mut("library")

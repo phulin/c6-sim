@@ -67,7 +67,12 @@ fn fixture(owner: PlayerId) -> (Simulator, CityId, DistrictId, [PlotId; 3]) {
     for (actor, other) in [(OWNER, PARTNER), (PARTNER, OWNER)] {
         sim.game.players.get_mut(actor).unwrap().met.insert(other);
     }
-    sim.game.players.get_mut(owner).unwrap().gold = 3000;
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .gold
+        .set_cents(3000);
     sim.game.turn = 2;
     sim.game
         .districts
@@ -120,7 +125,7 @@ fn fork(sim: &Simulator) -> Simulator {
 }
 
 fn gold(sim: &Simulator, actor: PlayerId) -> i32 {
-    sim.game.players.get(actor).unwrap().gold
+    sim.game.players.get(actor).unwrap().gold.cents()
 }
 
 #[test]

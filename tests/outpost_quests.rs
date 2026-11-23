@@ -184,7 +184,7 @@ fn actual_move_and_coastal_raid_award_once_and_change_suzerainty() {
         let command = prepare_clear(&mut s, A, plot, coastal);
         assert!(s.player_view().unwrap().allows(&command).unwrap());
         let mut expected_rng = s.game.rng.clone();
-        let gold = s.game.players.get(A).unwrap().gold;
+        let gold = s.game.players.get(A).unwrap().gold.cents();
         s.execute(A, command.clone()).unwrap();
         assert_eq!(d::effective_envoys(&s.game, A, CS), 4);
         assert_eq!(d::suzerain(&s.game, CS), Some(A));
@@ -194,7 +194,7 @@ fn actual_move_and_coastal_raid_award_once_and_change_suzerainty() {
         assert!(!failed(&s, A));
         assert!(!pending(&s, A));
         assert!(!pending(&s, B));
-        assert!(s.game.players.get(A).unwrap().gold > gold);
+        assert!(s.game.players.get(A).unwrap().gold.cents() > gold);
         // Finishing the quest grants one Envoy and resolves a tied border expansion.
         expected_rng.gameplay.next_u64();
         assert_eq!(s.game.rng, expected_rng);
@@ -377,13 +377,13 @@ fn climate_submergence_fails_quest_without_clear_reward() {
         .or_default()
         .lowland = Some(1);
     s.game.world.co2 = 1_250_000;
-    let gold = s.game.players.get(A).unwrap().gold;
+    let gold = s.game.players.get(A).unwrap().gold.cents();
     c6_sim::environment::on_round(&s.rules, &mut s.game);
     assert!(s.game.systems.environment.hazards[&plot].submerged);
     assert!(!s.game.world.camps.contains_key(&plot));
     assert!(failed(&s, A));
     assert_eq!(d::effective_envoys(&s.game, A, CS), 0);
-    assert_eq!(s.game.players.get(A).unwrap().gold, gold);
+    assert_eq!(s.game.players.get(A).unwrap().gold.cents(), gold);
 }
 #[test]
 fn malformed_pending_target_snapshot_is_rejected() {
@@ -498,7 +498,7 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
     .unwrap();
     // CampCleared's historical trigger is intentionally evaluated in the later
     // research phase, not by the record() callback itself.
-    let gold = s.game.players.get(A).unwrap().gold;
+    let gold = s.game.players.get(A).unwrap().gold.cents();
     let faith = s.game.players.get(A).unwrap().faith;
     let rng = s.game.rng.clone();
     s.game.units.get_mut(id).unwrap().hp = 50;
@@ -509,7 +509,7 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
         plot
     ));
     assert_eq!(
-        s.game.players.get(A).unwrap().gold,
+        s.game.players.get(A).unwrap().gold.cents(),
         gold + 50 * c6_sim::environment::speed_percent(&s.game) as i32
     );
     assert_eq!(s.game.players.get(A).unwrap().faith, faith + 5000);
@@ -558,7 +558,7 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
         plot
     ));
     assert_eq!(
-        s.game.players.get(A).unwrap().gold,
+        s.game.players.get(A).unwrap().gold.cents(),
         gold + 50 * c6_sim::environment::speed_percent(&s.game) as i32
     );
     assert_eq!(s.game.rng, rng);

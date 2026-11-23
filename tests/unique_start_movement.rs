@@ -995,7 +995,7 @@ fn fresh_production_and_purchase_assign_the_same_initial_readiness() {
         p.civilization = "egypt".into();
         p.leader = "cleopatra".into();
         p.technologies.insert("wheel".into());
-        p.gold = 1_000_000;
+        p.gold.set_cents(1_000_000);
         p.civics.insert("mercantilism".into());
         p.policies.insert("logistics".into());
         configuration_fixture::repair(&mut s, A);
@@ -1056,7 +1056,7 @@ fn upgrading_exhausts_current_orders_and_does_not_carry_the_old_capability() {
     activate(&mut s);
     s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(A);
     let p = s.game.players.get_mut(A).unwrap();
-    p.gold = 1_000_000;
+    p.gold.set_cents(1_000_000);
     p.technologies.insert("stirrups".into());
     p.resources.insert("iron".into(), 1000);
     let id = upgrade_replacement::upgrade(&mut s, A, id);

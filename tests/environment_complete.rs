@@ -1518,7 +1518,7 @@ fn owner_power_fixture(rules: Ruleset) -> (c6_sim::Simulator, PlayerId, CityId) 
         .unwrap();
     sim.execute(actor, found).unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.gold = 10_000;
+    player.gold.set_cents(10_000);
     let capital = player.cities[0];
     (sim, actor, capital)
 }
@@ -4084,7 +4084,7 @@ fn the_first_completed_dam_clears_competing_production_and_queued_sites() {
         match finish {
             "purchase" => {
                 let player = sim.game.players.get_mut(actor).unwrap();
-                player.gold = 1_000_000;
+                player.gold.set_cents(1_000_000);
                 player.governors.push(Governor {
                     kind: "reyna".into(),
                     city: Some(city),

@@ -472,7 +472,12 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         s.game.units.get(warrior).unwrap().movement,
         c6_sim::MovementPoints::from_whole(0)
     );
-    s.game.players.get_mut(actor).unwrap().gold = 100_000;
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(100_000);
     let home = s.game.cities.get(city).unwrap();
     let reserve = home
         .territory

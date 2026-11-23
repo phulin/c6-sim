@@ -116,7 +116,7 @@ fn placement_clears_once_without_harvest_and_reserves_after_switch_and_snapshot(
         .unwrap()
         .technologies
         .insert("mining".into());
-    let gold = game.players.get(actor).unwrap().gold;
+    let gold = game.players.get(actor).unwrap().gold.cents();
     let food = game.cities.get(city).unwrap().food;
     let rng_before = serde_json::to_string(&game.rng).unwrap();
     let order = wonder("pyramids", plot);
@@ -133,7 +133,7 @@ fn placement_clears_once_without_harvest_and_reserves_after_switch_and_snapshot(
         p.original_vegetation,
         OriginalVegetation::Removed(VegetationKind::Woods)
     );
-    assert_eq!(game.players.get(actor).unwrap().gold, gold);
+    assert_eq!(game.players.get(actor).unwrap().gold.cents(), gold);
     assert_eq!(game.cities.get(city).unwrap().food, food);
     assert_eq!(production::progress(&game, city), 0);
     assert_eq!(

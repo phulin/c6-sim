@@ -74,7 +74,12 @@ fn founding_purchase_boost_and_snapshot_use_identity_effects() {
             .buildings
             .is_installed("monument")
     }));
-    s.game.players.get_mut(actor).unwrap().gold = 100_000;
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(100_000);
     s.execute(
         actor,
         Command::Purchase {
@@ -410,7 +415,12 @@ fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
     s.execute(actor, found).unwrap();
     let city = s.game.players.get(actor).unwrap().cities[0];
     s.game.cities.get_mut(city).unwrap().population = 2;
-    s.game.players.get_mut(actor).unwrap().gold = 100_000;
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(100_000);
     let settler = Production::Unit("settler".into());
     let production = Command::SetProduction {
         city,

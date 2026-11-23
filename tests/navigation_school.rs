@@ -388,7 +388,12 @@ fn live_science_and_naval_completion_roundtrip_without_query_rng() {
         },
     )
     .unwrap();
-    sim.game.players.get_mut(actor).unwrap().gold = 1_000_000;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(1_000_000);
     let purchase = Production::Unit("galley".into());
     let price = query::purchase_cost(&sim.rules, &sim.game, actor, city, &purchase, false).unwrap();
     sim.execute(
@@ -400,7 +405,10 @@ fn live_science_and_naval_completion_roundtrip_without_query_rng() {
         },
     )
     .unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 1_000_000 - price);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold.cents(),
+        1_000_000 - price
+    );
     assert_eq!(production::progress(&sim.game, city), 0);
     assert_eq!(
         sim.game

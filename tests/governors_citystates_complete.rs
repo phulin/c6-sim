@@ -191,7 +191,7 @@ fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
     let actor = PlayerId(0);
     let cs = PlayerId(2);
     g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
-    g.players.get_mut(actor).unwrap().gold = 100000;
+    g.players.get_mut(actor).unwrap().gold.set_cents(100000);
     let old_cost = d::levy_cost(&r, &g, cs);
     let plot = g
         .board
@@ -229,7 +229,7 @@ fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
         c6_sim::MovementPoints::ZERO
     );
     assert_eq!(g.units.get(u).unwrap().attacks_remaining, 1);
-    assert_eq!(g.players.get(actor).unwrap().gold, 100000 - cost);
+    assert_eq!(g.players.get(actor).unwrap().gold.cents(), 100000 - cost);
     let expires = g.systems.diplomacy.levies.last().unwrap().expires;
     assert_eq!(expires, g.turn + 29);
     g.turn = expires;
@@ -279,7 +279,7 @@ fn levy_options_only_offer_an_executable_quote() {
     player.civilization = "sumeria".into();
     player.leader = "gilgamesh".into();
     player.envoys.insert(cs, 3);
-    player.gold = gold + 1;
+    player.gold.set_cents(gold + 1);
     let plot = game
         .board
         .ids()
@@ -373,17 +373,27 @@ fn levy_options_only_offer_an_executable_quote() {
     ));
     assert_offer(&mut sim, Some(gold));
 
-    sim.game.players.get_mut(actor).unwrap().gold = gold;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(gold);
     assert_offer(&mut sim, None);
     assert_rejected(&mut sim, unavailable);
-    sim.game.players.get_mut(actor).unwrap().gold = gold + 1;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(gold + 1);
     sim.game.diplomacy.relation_mut(actor, cs).at_war = true;
     assert_offer(&mut sim, None);
     assert_rejected(&mut sim, "levy requires peaceful suzerainty");
     sim.game.diplomacy.relation_mut(actor, cs).at_war = false;
 
     sim.execute(actor, order.clone()).unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 1);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 1);
     assert_eq!(sim.game.units.get(warrior).unwrap().owner, actor);
     assert_eq!(sim.game.units.get(warrior).unwrap().hp, 77);
     assert_eq!(sim.game.units.get(builder).unwrap().owner, cs);
@@ -1019,7 +1029,7 @@ fn first_contact_is_one_envoy_once_and_levy_loss_returns_immediately() {
     assert_eq!(g.players.get(actor).unwrap().envoys[&cs], initial + 1);
     assert_eq!(g.players.get(PlayerId(1)).unwrap().envoys.get(&cs), None);
     g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
-    g.players.get_mut(actor).unwrap().gold = 100000;
+    g.players.get_mut(actor).unwrap().gold.set_cents(100000);
     let ids: Vec<_> = g.players.get(cs).unwrap().units.clone();
     let legal_plots: Vec<_> = g
         .board

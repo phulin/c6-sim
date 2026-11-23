@@ -703,7 +703,7 @@ fn city_economy_choices_from_owned_facts_pass_authoritative_preflight() {
     )
     .unwrap();
     let actor = game.active_player;
-    game.players.get_mut(actor).unwrap().gold = 100_000;
+    game.players.get_mut(actor).unwrap().gold.set_cents(100_000);
     let settler = game
         .units
         .iter()

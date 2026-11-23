@@ -30,7 +30,7 @@ fn fixture() -> Simulator {
         let player = game.players.get_mut(a).unwrap();
         player.civics.insert("foreign_trade".into());
         player.civic_research.investments.remove("foreign_trade");
-        player.gold = 100000;
+        player.gold.set_cents(100000);
         player
             .met
             .extend([ACTOR, PARTNER, ENEMY, CS].into_iter().filter(|b| *b != a));
@@ -350,7 +350,7 @@ fn scoped_peer_and_deal_options_match_decision_and_leave_foreign_assets_unknown(
     let actor = sim.game.players.get_mut(ACTOR).unwrap();
     actor.civics.insert("early_empire".into());
     actor.resources.insert("iron".into(), 10);
-    sim.game.players.get_mut(PARTNER).unwrap().gold = 0;
+    sim.game.players.get_mut(PARTNER).unwrap().gold.set_cents(0);
 
     let owned = sim.player_view().unwrap().action_space().unwrap();
     let session = sim.decision_session();

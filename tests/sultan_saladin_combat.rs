@@ -688,7 +688,12 @@ fn leader_identity_is_separate_from_civilization_and_enemy_private_state() {
     check_strength(r.clone(), g.clone(), a, b, 0, 4);
     let mut private = g.clone();
     private.players.get_mut(PlayerId(2)).unwrap().leader = "sultan_saladin".into();
-    private.players.get_mut(PlayerId(1)).unwrap().gold += 12345;
+    private
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .gold
+        .add_cents(i64::from(12345));
     private
         .players
         .get_mut(PlayerId(1))

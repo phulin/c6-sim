@@ -40,7 +40,7 @@ mod tests {
         let actor_state = game.players.get_mut(actor).unwrap();
         actor_state.met.clear();
         actor_state.met.insert(rival);
-        actor_state.gold = 80;
+        actor_state.gold.set_cents(80);
         let city = game.cities.insert(City {
             owner: actor,
             founder: rival,

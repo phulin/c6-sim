@@ -98,7 +98,7 @@ fn sim(r: Ruleset, g: Game) -> Simulator {
     }
 }
 fn gold(g: &Game, owner: u32) -> i32 {
-    g.players.get(PlayerId(owner)).unwrap().gold
+    g.players.get(PlayerId(owner)).unwrap().gold.cents()
 }
 fn attack(s: &Simulator, a: UnitId, b: UnitId) -> Command {
     Command::Attack {

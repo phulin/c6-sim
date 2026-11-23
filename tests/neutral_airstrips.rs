@@ -397,7 +397,7 @@ fn construction_deployment_does_not_treat_neutral_airstrip_as_recruitment_infras
     let player = g.players.get_mut(actor).unwrap();
     player.technologies.insert("advanced_flight".into());
     player.resources.insert("aluminum".into(), 100);
-    player.gold = 10_000;
+    player.gold.set_cents(10_000);
 
     let assert_no_recruitment = |game: &Game| {
         let sim = simulator(&r, game);

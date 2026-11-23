@@ -86,7 +86,7 @@ fn fixture() -> (Simulator, [CityId; 3]) {
     for (_, p) in game.players.iter_mut() {
         p.units.clear();
         p.known_cliff_edges.clear();
-        p.gold = 1_000_000;
+        p.gold.set_cents(1_000_000);
         p.civics
             .extend(["exploration", "colonialism", "craftsmanship"].map(str::to_owned));
         p.research.selected = Some("pottery".into());
@@ -286,7 +286,7 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
             ))
     );
     let before = production::progress(&sim.game, overseas);
-    let opening_gold = sim.game.players.get(A).unwrap().gold;
+    let opening_gold = sim.game.players.get(A).unwrap().gold.cents();
     let total_gold = sim
         .game
         .players
@@ -300,7 +300,7 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
     end_owner_cycle(&mut sim, other);
     assert_eq!(production::progress(&sim.game, overseas), before);
     assert_eq!(
-        sim.game.players.get(A).unwrap().gold,
+        sim.game.players.get(A).unwrap().gold.cents(),
         opening_gold + total_gold
     );
 }

@@ -246,12 +246,17 @@ fn second_strike_discounts_both_device_types_during_arsenal_upkeep() {
             thermonuclear: 1,
         },
     );
-    sim.game.players.get_mut(actor).unwrap().gold = 10000;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(10000);
     c6_sim::air::on_player_turn(&sim.rules, &mut sim.game, actor);
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 5600);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 5600);
     slot(&mut sim, &["second_strike_capability"]);
     c6_sim::air::on_player_turn(&sim.rules, &mut sim.game, actor);
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 3400);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 3400);
 }
 
 #[test]
@@ -456,7 +461,8 @@ fn native_conquest_awards_gold_for_earlier_era_units_after_combat() {
         assert!(!simulation.game.units.contains(victim));
     }
     assert_eq!(
-        sim.game.players.get(actor).unwrap().gold - baseline.game.players.get(actor).unwrap().gold,
+        sim.game.players.get(actor).unwrap().gold.cents()
+            - baseline.game.players.get(actor).unwrap().gold.cents(),
         1000
     );
 }

@@ -1036,7 +1036,7 @@ fn nested_captured_dockyard_supports_harbor_buildings_and_great_admiral_activati
     );
     let player = game.players.get_mut(NEW).unwrap();
     player.technologies.insert("celestial_navigation".into());
-    player.gold = 1_000_000;
+    player.gold.set_cents(1_000_000);
 
     engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
     let site = game.districts.get(district).unwrap();
@@ -1097,7 +1097,7 @@ fn replacement_families_prevent_duplicates_and_keep_named_requirements_direction
         .buildings
         .install("port_lighthouse_extension".into());
     let player = game.players.get_mut(OLD).unwrap();
-    player.gold = 1_000_000;
+    player.gold.set_cents(1_000_000);
     player.technologies.insert("celestial_navigation".into());
     rules.unique_content.get_mut("cothon").unwrap().civilization = Some("england".into());
     let other_coast = PlotId(64);

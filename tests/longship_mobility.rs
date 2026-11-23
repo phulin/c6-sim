@@ -256,7 +256,7 @@ fn policy_stacks_and_transfer_or_upgrade_never_grants_midturn_movement() {
     s.execute(A, Command::EndTurn).unwrap();
     assert_eq!(budget(&s, id), Mp::from_whole(4));
     s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(B);
-    s.game.players.get_mut(B).unwrap().gold = 1_000_000;
+    s.game.players.get_mut(B).unwrap().gold.set_cents(1_000_000);
     let id = upgrade_replacement::upgrade(&mut s, B, id);
     assert_eq!(s.game.units.get(id).unwrap().kind, "caravel");
     assert_eq!(budget(&s, id), Mp::ZERO);
@@ -287,7 +287,7 @@ fn production_and_purchase_use_deployment_terrain_then_next_coast_activation() {
         p.leader = "harald_hardrada".into();
         p.technologies.remove("cartography");
         p.technologies.insert("sailing".into());
-        p.gold = 1_000_000;
+        p.gold.set_cents(1_000_000);
         let item = Production::Unit("viking_longship".into());
         if purchase {
             s.execute(

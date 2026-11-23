@@ -1995,7 +1995,12 @@ pub(crate) fn settle_recurring_income(rules: &Ruleset, game: &mut Game, actor: P
     let founder = founder_recurring_yields(rules, game, actor);
     let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
     let p = game.players.get_mut(actor).unwrap();
-    credit_founder_gold(p, founder.gold, difficulty.production_gold);
+    let gold_percent = if rules.id == crate::content::STOCK_RULESET_ID {
+        0
+    } else {
+        difficulty.production_gold
+    };
+    credit_founder_gold(p, founder.gold, gold_percent);
     credit_recurring_faith(
         p,
         alliance_faith,

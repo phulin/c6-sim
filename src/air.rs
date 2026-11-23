@@ -1358,8 +1358,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
 pub(crate) fn settle_arsenal_maintenance(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let maintenance = arsenal_gold_maintenance(rules, game, actor);
     if let Some(p) = game.players.get_mut(actor) {
-        p.gold = (i64::from(p.gold) - maintenance).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
-            as i32;
+        p.gold.add_cents(-maintenance);
     }
 }
 

@@ -67,7 +67,7 @@ fn aid_option(game: &Game, actor: PlayerId, competition: usize) -> Option<AidOpt
     if game.phase != crate::model::Phase::Decisions {
         return None;
     }
-    let max_gold = game.players.get(actor)?.gold;
+    let max_gold = game.players.get(actor)?.gold.cents();
     let contest = game.systems.congress.competitions.get(competition)?;
     // Recipient treasury capacity is private and is rechecked on execution.
     (max_gold > 0 && contest.aid_contribution_open(game, competition, actor)).then_some(
@@ -235,9 +235,13 @@ mod tests {
             .iter()
             .find(|(id, player)| *id != actor && player.kind == crate::model::PlayerKind::Major)
             .unwrap();
-        game.players.get_mut(actor).unwrap().gold = 12345;
+        game.players.get_mut(actor).unwrap().gold.set_cents(12345);
         game.players.get_mut(actor).unwrap().diplomatic_favor = 1000;
-        game.players.get_mut(recipient).unwrap().gold = i32::MAX;
+        game.players
+            .get_mut(recipient)
+            .unwrap()
+            .gold
+            .set_cents(i32::MAX);
         game.turn = 32;
         game.world.era = crate::model::Era::Medieval;
         super::super::disaster(&mut game, actor);

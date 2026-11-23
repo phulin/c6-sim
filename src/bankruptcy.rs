@@ -46,9 +46,9 @@ pub(crate) fn settle(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<S
         return Vec::new();
     }
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let shortfall = player.gold.min(0).unsigned_abs();
-    if !stock {
-        player.gold = player.gold.max(0);
+    let shortfall = player.gold.shortfall_cents();
+    if !stock && shortfall > 0 {
+        player.gold.set_cents(0);
     }
     game.systems
         .bankruptcy
@@ -65,7 +65,7 @@ pub(crate) fn settle(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<S
     };
     if stock && shortfall > 0 {
         // Stock destruction and defeat callbacks run with the shortfall still in the treasury.
-        game.players.get_mut(actor).unwrap().gold = 0;
+        game.players.get_mut(actor).unwrap().gold.set_cents(0);
     }
     events
 }
@@ -211,9 +211,24 @@ pub(crate) fn validate_state(game: &Game) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::{
-        model::UnitOrder,
+        model::{Treasury, UnitOrder},
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn stock_sub_cent_debt_applies_an_amenity_penalty_and_clears_treasury() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        game.players.get_mut(actor).unwrap().gold = Treasury::from_stock_q8(-1);
+
+        assert!(settle(&rules, &mut game, actor).is_empty());
+        assert_eq!(amenity_penalty(&game, actor), 1);
+        assert_eq!(
+            game.players.get(actor).unwrap().gold,
+            Treasury::from_stock_q8(0)
+        );
+    }
 
     #[test]
     fn stock_bankruptcy_disbands_unplaced_units_and_reclaims_delayed_slots() {
@@ -225,7 +240,7 @@ mod tests {
         let order = UnitOrder::from("aircraft_carrier");
         let first = crate::lifecycle::insert_unplaced_unit(&mut game, actor, &order);
         let second = crate::lifecycle::insert_unplaced_unit(&mut game, actor, &order);
-        game.players.get_mut(actor).unwrap().gold = -2_000;
+        game.players.get_mut(actor).unwrap().gold.set_cents(-2_000);
         assert_eq!(
             settle(&rules, &mut game, actor),
             [disband_event(actor, first)]

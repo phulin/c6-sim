@@ -287,7 +287,7 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
     });
     sim.game.diplomacy.relation_mut(actor, enemy).at_war = true;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let gold = sim.game.players.get(actor).unwrap().gold;
+    let gold = sim.game.players.get(actor).unwrap().gold.cents();
     let streams = serde_json::to_string(&sim.game.rng).unwrap();
     let command = Command::System(SystemCommand::Tactics(Tactics::Pillage {
         unit: warrior,
@@ -312,7 +312,7 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
             .unwrap()
             .pillaged
     );
-    assert!(sim.game.players.get(actor).unwrap().gold > gold);
+    assert!(sim.game.players.get(actor).unwrap().gold.cents() > gold);
     assert_eq!(streams, serde_json::to_string(&sim.game.rng).unwrap());
     let snapshot = sim.snapshot_json().unwrap();
     assert!(

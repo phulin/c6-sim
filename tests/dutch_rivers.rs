@@ -466,7 +466,7 @@ fn legal_gold_purchase_of_new_or_paused_harbor_triggers_completion() {
             select(&mut sim, own, Production::Unit("scout".into()));
         }
         let p = sim.game.players.get_mut(DUTCH).unwrap();
-        p.gold = 1_000_000;
+        p.gold.set_cents(1_000_000);
         p.governors.push(Governor {
             kind: "reyna".into(),
             city: Some(own),

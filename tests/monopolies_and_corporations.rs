@@ -106,7 +106,7 @@ fn fixture(enabled: bool) -> (Simulator, CityId, [(UnitId, PlotId); 2]) {
     player
         .technologies
         .extend(["currency", "economics", "irrigation"].map(String::from));
-    player.gold = 1_000_000;
+    player.gold.set_cents(1_000_000);
     let city = player.capital.unwrap();
     let center = sim.game.cities.get(city).unwrap().plot;
     let plots = sim.game.board.neighbors(center);

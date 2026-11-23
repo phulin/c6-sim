@@ -290,7 +290,7 @@ impl Payment {
     fn balance(&self, player: &Player, class: Class) -> i32 {
         match self {
             Self::Points => player.great_people_points.balance(class),
-            Self::Gold => player.gold,
+            Self::Gold => player.gold.cents(),
             Self::Faith => player.faith,
         }
     }

@@ -542,7 +542,7 @@ mod tests {
         let rival = PlayerId(1);
         let player = sim.game.players.get_mut(actor).unwrap();
         player.diplomatic_favor = 60;
-        player.gold = 500;
+        player.gold.set_cents(500);
         let turn = sim.game.turn;
         sim.game.phase = crate::model::Phase::WorldCongress(VotingSession::Regular);
         let congress = &mut sim.game.systems.congress;

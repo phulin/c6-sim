@@ -643,7 +643,12 @@ fn purchases_consume_unique_queue_entries_and_capture_discards_directives() {
     }
     let scout = unit("scout");
     let monument = building("monument");
-    sim.game.players.get_mut(actor).unwrap().gold = 100_000;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(100_000);
     for item in [&scout, &monument, &scout] {
         sim.execute(actor, append(city, item)).unwrap();
     }

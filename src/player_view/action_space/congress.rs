@@ -31,7 +31,7 @@ mod tests {
         let rival = PlayerId(1);
         let player = game.players.get_mut(actor).unwrap();
         player.diplomatic_favor = 60;
-        player.gold = 500;
+        player.gold.set_cents(500);
         let state = &mut game.systems.congress;
         state.last_session = 1;
         state.session = Some(Session {

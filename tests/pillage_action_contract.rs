@@ -257,7 +257,7 @@ fn direct_pillage_requires_neutral_or_wartime_ownership_and_ignores_guards() {
     assert_direct_admission(&sim, unit, PillageTarget::Improvement, false);
 
     sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Grassland;
-    let gold = sim.game.players.get(ACTOR).unwrap().gold;
+    let gold = sim.game.players.get(ACTOR).unwrap().gold.cents();
     sim.execute(
         ACTOR,
         tactical(Command::Pillage {
@@ -269,7 +269,7 @@ fn direct_pillage_requires_neutral_or_wartime_ownership_and_ignores_guards() {
     let tile = sim.game.board.get(ORIGIN).unwrap();
     assert!(tile.improvement.as_ref().unwrap().pillaged);
     assert_eq!(tile.operational_route(), RouteTier::Ancient);
-    assert_eq!(sim.game.players.get(ACTOR).unwrap().gold, gold);
+    assert_eq!(sim.game.players.get(ACTOR).unwrap().gold.cents(), gold);
 }
 
 #[test]
@@ -502,7 +502,7 @@ fn direct_encampment_pillage_keeps_intact_barracks_economy() {
         50
     );
 
-    let gold_before = sim.game.players.get(ENEMY).unwrap().gold;
+    let gold_before = sim.game.players.get(ENEMY).unwrap().gold.cents();
     for (state, status) in [
         (&mut sim, BuildingStatus::Intact),
         (&mut damaged, BuildingStatus::Pillaged),
@@ -514,11 +514,12 @@ fn direct_encampment_pillage_keeps_intact_barracks_economy() {
         assert_eq!(district.buildings.status("barracks"), Some(status));
     }
     assert_eq!(
-        sim.game.players.get(ENEMY).unwrap().gold - gold_before,
+        sim.game.players.get(ENEMY).unwrap().gold.cents() - gold_before,
         intact_income as i32
     );
     assert_eq!(
-        damaged.game.players.get(ENEMY).unwrap().gold - sim.game.players.get(ENEMY).unwrap().gold,
+        damaged.game.players.get(ENEMY).unwrap().gold.cents()
+            - sim.game.players.get(ENEMY).unwrap().gold.cents(),
         100
     );
 }
@@ -568,11 +569,11 @@ fn empty_government_plaza_offers_direct_district_pillage() {
 
     let before = sim.game.rng.clone();
     let player = sim.game.players.get(ACTOR).unwrap();
-    let (gold, culture) = (player.gold, player.civic_research.overflow);
+    let (gold, culture) = (player.gold.cents(), player.civic_research.overflow);
     sim.execute(ACTOR, tactical(present)).unwrap();
     assert!(sim.game.districts.get(district).unwrap().pillaged);
     let player = sim.game.players.get(ACTOR).unwrap();
-    assert_eq!(player.gold, gold);
+    assert_eq!(player.gold.cents(), gold);
     assert_eq!(
         player.civic_research.overflow.hundredths(),
         culture.hundredths() + 2500
@@ -598,7 +599,7 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
         remaining_owner_settlements: 1,
     };
     player.policies.clear();
-    let gold = player.gold;
+    let gold = player.gold.cents();
     let faith = player.faith;
     let plots: Vec<_> = sim.game.board.ids().take(4).collect();
     for (plot, kind) in [(plots[0], "mine"), (plots[1], "pasture")] {
@@ -629,7 +630,7 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
             .unwrap();
     }
     let player = sim.game.players.get(ACTOR).unwrap();
-    assert_eq!(player.gold, gold + 5000);
+    assert_eq!(player.gold.cents(), gold + 5000);
     assert_eq!(player.faith, faith + 2500);
     assert_eq!(player.civic_research.overflow, 2500);
     assert!(player.technologies.contains(goal));
@@ -692,7 +693,7 @@ fn grand_masters_chapel_adds_fixed_faith_after_positive_pillage_rewards() {
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(4);
     let player = sim.game.players.get(ACTOR).unwrap();
     let before = (
-        player.gold,
+        player.gold.cents(),
         player.faith,
         player.research.clone(),
         player.civic_research.clone(),
@@ -709,7 +710,7 @@ fn grand_masters_chapel_adds_fixed_faith_after_positive_pillage_rewards() {
     let player = sim.game.players.get(ACTOR).unwrap();
     assert_eq!(
         (
-            player.gold,
+            player.gold.cents(),
             player.faith,
             &player.research,
             &player.civic_research
@@ -994,7 +995,7 @@ fn signed_tile_reward_percentages_stack_with_legacy_effects_and_apply_to_healing
         kind: "mine".into(),
         pillaged: false,
     });
-    sim.game.players.get_mut(ACTOR).unwrap().gold = 1;
+    sim.game.players.get_mut(ACTOR).unwrap().gold.set_cents(1);
     refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(
         ACTOR,
@@ -1004,7 +1005,10 @@ fn signed_tile_reward_percentages_stack_with_legacy_effects_and_apply_to_healing
         }),
     )
     .unwrap();
-    assert_eq!(sim.game.players.get(ACTOR).unwrap().gold, i32::MAX);
+    assert_eq!(
+        sim.game.players.get(ACTOR).unwrap().gold,
+        c6_sim::model::Treasury::from_stock_q8(i32::MAX)
+    );
 }
 
 #[test]
@@ -1111,7 +1115,7 @@ fn direct_and_coastal_pillage_credit_installed_passage_when_the_family_has_no_aw
         }
         set_passage(&mut sim, true);
 
-        let before = [ACTOR, ally].map(|id| sim.game.players.get(id).unwrap().gold);
+        let before = [ACTOR, ally].map(|id| sim.game.players.get(id).unwrap().gold.cents());
         for (command, expected_gold) in [(building, 5000), (bare_district, 10000)] {
             sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(4);
             assert_eq!(
@@ -1122,7 +1126,7 @@ fn direct_and_coastal_pillage_credit_installed_passage_when_the_family_has_no_aw
             sim.execute(ACTOR, tactical(command)).unwrap();
             for (id, before) in [ACTOR, ally].into_iter().zip(before) {
                 assert_eq!(
-                    sim.game.players.get(id).unwrap().gold,
+                    sim.game.players.get(id).unwrap().gold.cents(),
                     before + expected_gold
                 );
             }

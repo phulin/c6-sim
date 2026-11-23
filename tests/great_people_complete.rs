@@ -36,7 +36,7 @@ fn fixture() -> (Ruleset, Game, CityId) {
         p.cities.clear();
         p.capital = None;
         p.visible = plots.clone().into();
-        p.gold = 1_000_000;
+        p.gold.set_cents(1_000_000);
         p.faith = 1_000_000;
         p.civilization = "rome".into();
         p.leader = "trajan".into();
@@ -1519,10 +1519,13 @@ fn merchant_city_and_empire_bonuses_resources_and_governor_are_real() {
     assert_eq!(g.players.get(PlayerId(0)).unwrap().resources["toys"], 1);
     assert_eq!(c6_sim::query::luxury_amenities(&r, &g, c), 1);
     let p = person(&mut g, "adam_smith", PlotId(65));
-    let gold = g.players.get(PlayerId(0)).unwrap().gold;
+    let gold = g.players.get(PlayerId(0)).unwrap().gold.cents();
     activate(&r, &mut g, p, Target::City(c));
     assert_eq!(g.players.get(PlayerId(0)).unwrap().governor_titles, 1);
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, gold + 50000);
+    assert_eq!(
+        g.players.get(PlayerId(0)).unwrap().gold.cents(),
+        gold + 50000
+    );
 }
 #[test]
 fn boosts_randomness_uses_gameplay_only_and_science_adjacency_counts_actual_tiles() {
@@ -1709,14 +1712,16 @@ fn alfred_nobel_scales_lifetime_recruitment_credit_at_activation() {
         ] {
             let mut sim = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
             let player = sim.game.players.get_mut(actor).unwrap();
-            (player.gold, player.faith) = (gold - 1, faith - 1);
+            player.gold.set_cents(gold - 1);
+            player.faith = faith - 1;
             let command = stacking_command(Command::Recruit { class, payment });
             assert!(sim.execute(actor, command.clone()).is_err());
             let player = sim.game.players.get_mut(actor).unwrap();
-            (player.gold, player.faith) = funds;
+            player.gold.set_cents(funds.0);
+            player.faith = funds.1;
             sim.execute(actor, command).unwrap();
             let player = sim.game.players.get(actor).unwrap();
-            assert_eq!((player.gold, player.faith), remaining);
+            assert_eq!((player.gold.cents(), player.faith), remaining);
             assert!(sim.game.systems.culture.claimed.contains(&next.id));
         }
     }
@@ -1784,7 +1789,8 @@ fn stock_patronage_quotes_and_debits_the_same_whole_currency() {
         let mut sim = c6_sim::Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
         let command = stacking_command(Command::Recruit { class, payment });
         let player = sim.game.players.get_mut(actor).unwrap();
-        (player.gold, player.faith) = (gold.saturating_sub(1), faith.saturating_sub(1));
+        player.gold.set_cents(gold.saturating_sub(1));
+        player.faith = faith.saturating_sub(1);
         let before = sim.snapshot_json().unwrap();
         assert!(
             !sim.player_view()
@@ -1797,7 +1803,8 @@ fn stock_patronage_quotes_and_debits_the_same_whole_currency() {
         assert_eq!(sim.snapshot_json().unwrap(), before);
 
         let player = sim.game.players.get_mut(actor).unwrap();
-        (player.gold, player.faith) = (gold, faith);
+        player.gold.set_cents(gold);
+        player.faith = faith;
         assert!(
             sim.player_view()
                 .unwrap()
@@ -1807,7 +1814,7 @@ fn stock_patronage_quotes_and_debits_the_same_whole_currency() {
         );
         sim.execute(actor, command).unwrap();
         let player = sim.game.players.get(actor).unwrap();
-        assert_eq!((player.gold, player.faith), (0, 0));
+        assert_eq!((player.gold.cents(), player.faith), (0, 0));
         assert_eq!(player.great_people_points.get_class(class), Some(&50));
         assert!(sim.game.systems.culture.claimed.contains(&candidate.id));
         assert_eq!(
@@ -1973,7 +1980,7 @@ fn stock_pedro_refund_settles_once_before_clamping_and_preserves_q8_on_save() {
         .insert(candidate.id.clone(), 1_200);
     let player = sim.game.players.get_mut(actor).unwrap();
     player.great_people_points.insert_class(class, 550);
-    player.gold = 69_500;
+    player.gold.set_cents(69_500);
     assert_eq!(culture::patronage_cost(&sim.game, actor, candidate), 69_500);
     sim.execute(
         actor,
@@ -2038,7 +2045,12 @@ fn stock_patronage_respects_a_pending_claim() {
     let rival = PlayerId(1);
     let class = Class::Scientist;
     let candidate = culture::candidate(&sim.game, class).unwrap();
-    sim.game.players.get_mut(actor).unwrap().gold = 200_000;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(200_000);
     let quote = culture::patronage_cost(&sim.game, actor, candidate);
     let command = stacking_command(Command::Recruit {
         class,

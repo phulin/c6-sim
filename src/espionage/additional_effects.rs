@@ -170,7 +170,7 @@ fn deliver_gold(game: &mut Game, actor: PlayerId, city: CityId, owner: PlayerId,
     }
     let treasury = &mut game.players.get_mut(actor).unwrap().gold;
     let credited = gold.saturating_mul(100);
-    *treasury = (i64::from(*treasury).saturating_add(credited)).min(i64::from(i32::MAX)) as i32;
+    treasury.add_cents(credited);
     let debt = game
         .systems
         .espionage

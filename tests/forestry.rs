@@ -282,7 +282,7 @@ fn repeated_second_growth_clears_have_no_rewards_even_with_bonuses() {
         ready(&mut sim, builder);
         let c = sim.game.cities.get(city).unwrap();
         let city_before = (c.food, c.population, c.production_bank.clone());
-        let gold = sim.game.players.get(actor).unwrap().gold;
+        let gold = sim.game.players.get(actor).unwrap().gold.cents();
         let climate = c6_sim::environment::deforestation_percent(&sim.game);
         let rng = sim.game.rng.clone();
         sim.execute(actor, Command::RemoveFeature { builder })
@@ -300,7 +300,7 @@ fn repeated_second_growth_clears_have_no_rewards_even_with_bonuses() {
                 serde_json::to_value(city_before.2).unwrap()
             )
         );
-        assert_eq!(sim.game.players.get(actor).unwrap().gold, gold);
+        assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), gold);
         assert_eq!(sim.game.rng, rng);
         assert_eq!(
             c6_sim::environment::deforestation_percent(&sim.game),

@@ -40,13 +40,14 @@ impl crate::model::Player {
         if self.in_anarchy() { 0 } else { amount }
     }
     pub(crate) fn add_generated_gold(&mut self, amount: i32) {
-        self.gold += self.generated_income(amount);
+        self.add_generated_gold_saturating(amount);
     }
     pub(crate) fn add_generated_faith(&mut self, amount: i32) {
         self.faith += self.generated_income(amount);
     }
     pub(crate) fn add_generated_gold_saturating(&mut self, amount: i32) {
-        self.gold = self.gold.saturating_add(self.generated_income(amount));
+        self.gold
+            .add_yield_cents(i64::from(self.generated_income(amount)));
     }
     pub(crate) fn add_generated_faith_saturating(&mut self, amount: i32) {
         self.faith = self.faith.saturating_add(self.generated_income(amount));
@@ -774,7 +775,7 @@ fn make_quote(
 ) -> ConfigurationQuote {
     ConfigurationQuote {
         gold_cost,
-        affordable: gold_cost == 0 || p.gold >= gold_cost,
+        affordable: gold_cost == 0 || p.gold.cents() >= gold_cost,
         free_opportunity,
         repair_required,
     }

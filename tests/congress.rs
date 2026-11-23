@@ -36,7 +36,7 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     for (_, p) in g.players.iter_mut() {
         p.era = Era::Modern;
         p.diplomatic_favor = 1000;
-        p.gold = 10000;
+        p.gold.set_cents(10000);
     }
     for a in 0..3 {
         for b in 0..3 {
@@ -608,7 +608,7 @@ fn aid_requires_proposal_and_invitation_and_conserves_gold() {
             }),
         );
     }
-    let before: i32 = g.players.iter().map(|(_, p)| p.gold).sum();
+    let before: i32 = g.players.iter().map(|(_, p)| p.gold.cents()).sum();
     act(
         &r,
         &mut g,
@@ -618,7 +618,10 @@ fn aid_requires_proposal_and_invitation_and_conserves_gold() {
             gold: 1000,
         }),
     );
-    assert_eq!(before, g.players.iter().map(|(_, p)| p.gold).sum::<i32>());
+    assert_eq!(
+        before,
+        g.players.iter().map(|(_, p)| p.gold.cents()).sum::<i32>()
+    );
     g.turn = g.systems.congress.competitions[1].deadline;
     c::on_round(&r, &mut g);
     assert_eq!(

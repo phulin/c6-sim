@@ -217,7 +217,7 @@ fn city_state_decisions_exclude_tile_purchase_and_culture_leaves_borders() {
     let plot = economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
     assert!(economy::eligible_border_tile(&sim.game, city, plot, 3));
     sim.game.active_player = CS;
-    sim.game.players.get_mut(CS).unwrap().gold = 1_000;
+    sim.game.players.get_mut(CS).unwrap().gold.set_cents(1_000);
     assert_eq!(
         economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
         None

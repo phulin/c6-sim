@@ -61,7 +61,7 @@ fn fixture_with_rules(mut r: Ruleset) -> (Simulator, CityId) {
     for (_, p) in s.game.players.iter_mut() {
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
-        p.gold = 1_000_000;
+        p.gold.set_cents(1_000_000);
     }
     s.execute(
         actor,
@@ -449,7 +449,7 @@ fn project_completion_rewards_suppressed_but_points_and_callback_survive() {
     s.rules = Arc::new(rules);
     return_chiefdom(&mut s);
     let actor = PlayerId(0);
-    let gold = s.game.players.get(actor).unwrap().gold;
+    let gold = s.game.players.get(actor).unwrap().gold.cents();
     production::add(&s.rules, &mut s.game, city, 100).unwrap();
     assert!(engine::complete_city_production(
         &s.rules,
@@ -458,7 +458,7 @@ fn project_completion_rewards_suppressed_but_points_and_callback_survive() {
         &mut vec![]
     ));
     let p = s.game.players.get(actor).unwrap();
-    assert_eq!(p.gold, gold);
+    assert_eq!(p.gold.cents(), gold);
     assert_eq!(p.faith, 0);
     assert_eq!(p.great_people_points["great_scientist"], 100);
     assert_eq!(
@@ -560,13 +560,13 @@ fn maintenance_strategic_upkeep_and_stored_investments_survive() {
     p.faith = 1000;
     production::add(&s.rules, &mut s.game, city, 2345).unwrap();
     return_chiefdom(&mut s);
-    let gold = s.game.players.get(actor).unwrap().gold;
+    let gold = s.game.players.get(actor).unwrap().gold.cents();
     let maintenance = c6_sim::unit_economy::total_gold_maintenance(&s.rules, &s.game, actor);
     end(&mut s);
-    assert_eq!(s.game.players.get(actor).unwrap().gold, gold);
+    assert_eq!(s.game.players.get(actor).unwrap().gold.cents(), gold);
     end(&mut s);
     let p = s.game.players.get(actor).unwrap();
-    assert_eq!(p.gold, gold - maintenance);
+    assert_eq!(p.gold.cents(), gold - maintenance);
     assert_eq!(p.faith, 1000);
     assert_eq!(p.resources["iron"], 8);
     assert_eq!(p.research.investments["pottery"], 1234);

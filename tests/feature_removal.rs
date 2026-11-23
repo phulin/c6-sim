@@ -316,12 +316,15 @@ fn stock_deforestation_treaty_pays_without_a_recipient_city() {
         target: Target::Feature(ClearableFeature::Woods),
         expires: sim.game.turn + 1,
     });
-    let gold = sim.game.players.get(actor).unwrap().gold;
+    let gold = sim.game.players.get(actor).unwrap().gold.cents();
     let grant = scaled(&sim, actor, 2000);
     sim.execute(actor, cmd(builder)).unwrap();
     assert!(sim.game.board.get(plot).unwrap().feature.is_none());
     assert!(!sim.game.units.contains(builder));
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + grant);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold.cents(),
+        gold + grant
+    );
 }
 
 #[test]
@@ -393,7 +396,7 @@ fn research_speed_magnus_and_congress_use_both_scaled_yields() {
             target: Target::Feature(ClearableFeature::Rainforest),
             expires: sim.game.turn + 10,
         });
-        let gold = sim.game.players.get(actor).unwrap().gold;
+        let gold = sim.game.players.get(actor).unwrap().gold.cents();
         let food = sim.game.cities.get(city).unwrap().food;
         sim.execute(actor, cmd(builder)).unwrap();
         let expected = 1000 * 10 * speed as i32 / 100 * 150 / 100;
@@ -406,7 +409,7 @@ fn research_speed_magnus_and_congress_use_both_scaled_yields() {
             expected
         );
         assert_eq!(
-            sim.game.players.get(actor).unwrap().gold,
+            sim.game.players.get(actor).unwrap().gold.cents(),
             gold + expected * 2
         );
     }
@@ -623,7 +626,7 @@ fn district_purchase_records_only_new_destructive_sites() {
         if vietnam {
             p.civilization = "vietnam".into();
         }
-        p.gold = 10000000;
+        p.gold.set_cents(10000000);
         p.governors.push(Governor {
             kind: "reyna".into(),
             city: Some(city),

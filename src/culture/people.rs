@@ -1613,7 +1613,7 @@ impl EffectActivation {
                 PersonEffect::TreasuryWonder => {
                     production_credited = true;
                     let c = city.unwrap();
-                    let max = game.players.get(actor).unwrap().gold / 2;
+                    let max = game.players.get(actor).unwrap().gold.cents() / 2;
                     let remaining = game
                         .cities
                         .get(c)
@@ -1626,7 +1626,7 @@ impl EffectActivation {
                             (cost - crate::production::progress(game, c)).max(0)
                         });
                     let n = max.min(remaining);
-                    game.players.get_mut(actor).unwrap().gold -= 2 * n;
+                    game.players.get_mut(actor).unwrap().gold.spend_cents(2 * n);
                     crate::production::add(rules, game, c, n).expect("validated wonder commitment");
                 }
                 PersonEffect::ProjectProduction(n) => {
@@ -3146,7 +3146,7 @@ impl RecruitmentPlan {
         }
         match payment {
             Payment::Points => {}
-            Payment::Gold => player.gold -= cost,
+            Payment::Gold => player.gold.spend_cents(cost),
             Payment::Faith => player.faith -= cost,
         }
         let points_changed = points.exact_balance(class) != old_points;

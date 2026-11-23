@@ -31,14 +31,13 @@ fn siphon_owner_valid(player: &Player) -> bool {
     player.alive && player.kind == PlayerKind::Major
 }
 
-/// Return this activation's Siphon Funds deduction in treasury hundredths.
+/// Return this activation's Siphon Funds deduction in whole Gold.
 pub(crate) fn settle_siphoned_city_gold(
     game: &mut Game,
     owner: PlayerId,
     city: CityId,
-    gold: i32,
+    whole_gold: i32,
 ) -> i64 {
-    let whole_gold = gold.div_euclid(100);
     if whole_gold == 0 {
         return 0;
     }
@@ -57,7 +56,7 @@ pub(crate) fn settle_siphoned_city_gold(
     if debt.gold == 0 {
         entry.remove();
     }
-    withheld * 100
+    withheld
 }
 
 fn sample_siphon(

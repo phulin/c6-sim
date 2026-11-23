@@ -500,7 +500,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             };
             require(
                 match currency {
-                    Currency::Gold => p.gold,
+                    Currency::Gold => p.gold.cents(),
                     Currency::Faith => p.faith,
                 } >= currency_cost,
                 "insufficient currency",
@@ -1174,11 +1174,15 @@ pub(super) fn apply(
     match action {
         PreparedAction::UnlockPolicies(gold_cost) => {
             let p = game.players.get_mut(actor).unwrap();
-            p.gold -= gold_cost;
+            p.gold.spend_cents(gold_cost);
             p.free_configuration = true;
         }
         PreparedAction::Configuration { target, gold_cost } => {
-            game.players.get_mut(actor).unwrap().gold -= gold_cost;
+            game.players
+                .get_mut(actor)
+                .unwrap()
+                .gold
+                .spend_cents(gold_cost);
             match target {
                 ConfigurationTarget::Government(destination) => {
                     crate::government::adopt(rules, game, actor, destination)
@@ -1348,7 +1352,7 @@ pub(super) fn apply(
             crate::unit_economy::pay_resource(p, resource_payment.as_ref())
                 .expect("purchase quote is still funded");
             match currency {
-                Currency::Gold => p.gold -= currency_cost,
+                Currency::Gold => p.gold.spend_cents(currency_cost),
                 Currency::Faith => p.faith -= currency_cost,
             }
             if resource_payment.is_some() {

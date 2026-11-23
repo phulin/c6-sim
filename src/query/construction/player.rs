@@ -677,7 +677,7 @@ impl CityConstruction<'_, '_, '_> {
     ) {
         let rules = content.rules;
         let catalog = self.view.catalog.as_ref();
-        let budgets = [self.view.actor.gold, self.view.actor.faith];
+        let budgets = [self.view.actor.gold.cents(), self.view.actor.faith];
         let mut visit_funded = |item, costs: [Option<i32>; 2]| {
             let choices = std::array::from_fn(|index| {
                 let cost = costs[index].filter(|cost| *cost <= budgets[index])?;
@@ -1022,7 +1022,7 @@ impl CityConstruction<'_, '_, '_> {
             let budget = if faith {
                 self.view.actor.faith
             } else {
-                self.view.actor.gold
+                self.view.actor.gold.cents()
             };
             purchase_cost = if let Some(plan) = assessment.district_purchase {
                 Some(plan.currency_cost)
@@ -1511,7 +1511,7 @@ mod tests {
         game.cities.get_mut(city).unwrap().districts.push(district);
         let player = game.players.get_mut(owner).unwrap();
         player.cities.push(city);
-        player.gold = 100_000;
+        player.gold.set_cents(100_000);
         player.technologies.insert("writing".into());
         for (at, city, district) in [(plot, Some(city), Some(district)), (site, None, None)] {
             let tile = Plot {
@@ -1659,7 +1659,7 @@ mod tests {
         let monument = Production::Building("monument".into());
         for (gold, faith) in [(0, 0), (24, 4), (25, 4), (24, 5), (25, 5)] {
             let player = sim.game.players.get_mut(actor).unwrap();
-            player.gold = gold;
+            player.gold.set_cents(gold);
             player.faith = faith;
             let view = ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap();
             let local = view.city(city).unwrap();

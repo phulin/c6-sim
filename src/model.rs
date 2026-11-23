@@ -27,7 +27,10 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 mod shared;
+mod treasury;
 pub use shared::Shared;
+pub use treasury::Treasury;
+pub(crate) use treasury::{GOLD_Q8_SCALE, stock_q8_from_cents, stock_q8_to_cents};
 
 pub type Key = String;
 /// Explicit rule metadata independent of custom board dimensions and roster size.
@@ -223,7 +226,7 @@ pub struct Player {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<u32>,
     pub alive: bool,
-    pub gold: i32,
+    pub gold: Treasury,
     pub faith: i32,
     pub research: crate::research::ResearchTrack,
     pub civic_research: crate::research::ResearchTrack,

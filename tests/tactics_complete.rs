@@ -436,7 +436,7 @@ fn direct_coastal_raid_captures_the_selected_civilian_and_grants_loot() {
         .promotions
         .insert("loot".into());
     game.systems.environment.speed_percent = 67;
-    let gold = game.players.get(actor).unwrap().gold;
+    let gold = game.players.get(actor).unwrap().gold.cents();
     let before = game.rng.clone();
 
     let events = tactics::apply(
@@ -457,7 +457,7 @@ fn direct_coastal_raid_captures_the_selected_civilian_and_grants_loot() {
     assert_eq!(game.units.get(other).unwrap().owner, rival);
     assert_eq!(game.units.get(ship).unwrap().plot, sea);
     assert!(game.units.get(ship).unwrap().movement.is_empty());
-    assert_eq!(game.players.get(actor).unwrap().gold, gold + 3350);
+    assert_eq!(game.players.get(actor).unwrap().gold.cents(), gold + 3350);
     assert_eq!(game.rng, before);
 }
 

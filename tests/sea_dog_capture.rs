@@ -153,7 +153,7 @@ fn capability_transfer_formation_fresh_identity_and_rewards() {
     c6_sim::engine::transfer_unit(&r, &mut g, a, PlayerId(0)).unwrap();
     g.units.get_mut(a).unwrap().movement = c6_sim::MovementPoints::from_whole(4);
     g.units.get_mut(a).unwrap().attacks_remaining = 1;
-    let before = g.players.get(PlayerId(0)).unwrap().gold;
+    let before = g.players.get(PlayerId(0)).unwrap().gold.cents();
     let plot = g.units.get(b).unwrap().plot;
     let mut s = Simulator {
         rules: Arc::new(r),
@@ -173,7 +173,10 @@ fn capability_transfer_formation_fresh_identity_and_rewards() {
     assert_eq!(u.training_movement_bonus, 0);
     assert_eq!(tactics::formation(&s.game, id), 3);
     assert!(!s.game.systems.tactics.units.contains_key(&b));
-    assert_eq!(s.game.players.get(PlayerId(0)).unwrap().gold, before + 2000);
+    assert_eq!(
+        s.game.players.get(PlayerId(0)).unwrap().gold.cents(),
+        before + 2000
+    );
     assert_eq!(s.game.units.get(a).unwrap().plot, PlotId(0));
 }
 #[test]
@@ -443,7 +446,7 @@ fn sealed_prize_ring_skips_capture_roll_and_birth_callbacks() {
         let before = serde_json::to_value(&g.units).unwrap();
         let mut expected = g.rng.clone();
         expected.gameplay.below(12);
-        let before_gold = g.players.get(PlayerId(0)).unwrap().gold;
+        let before_gold = g.players.get(PlayerId(0)).unwrap().gold.cents();
         let mut s = Simulator {
             rules: Arc::new(r),
             game: g,
@@ -472,7 +475,7 @@ fn sealed_prize_ring_skips_capture_roll_and_birth_callbacks() {
             before["slots"].as_array().unwrap().len()
         );
         assert_eq!(
-            s.game.players.get(PlayerId(0)).unwrap().gold,
+            s.game.players.get(PlayerId(0)).unwrap().gold.cents(),
             before_gold + 5500
         );
         let text = format!("{report:?}");

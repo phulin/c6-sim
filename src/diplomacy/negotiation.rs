@@ -472,7 +472,7 @@ pub(super) fn validate_mission(
     }
     let p = game.players.get(actor).unwrap();
     if !mission_available(
-        p.gold,
+        p.gold.spendable_cents(),
         p.civics.contains("diplomatic_service"),
         game.systems
             .diplomacy

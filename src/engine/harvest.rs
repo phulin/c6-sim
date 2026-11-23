@@ -480,7 +480,7 @@ pub(super) fn credit_yield(
 pub(super) fn credit_gold(rules: &Ruleset, game: &mut Game, actor: PlayerId, amount: i32) {
     let player = game.players.get_mut(actor).unwrap();
     if uses_stock_credits(rules) {
-        player.gold = player.gold.saturating_add(amount);
+        player.gold.add_yield_cents(i64::from(amount));
     } else {
         player.add_generated_gold_saturating(amount);
     }

@@ -248,7 +248,7 @@ mod tests {
             .insert(expected.id.clone());
         let player = game.players.get_mut(ARABIA).unwrap();
         player.great_people_points.insert(class.key().into(), 2500);
-        player.gold = 3000;
+        player.gold.set_cents(3000);
         player.faith = 4000;
         add_empire(&mut game, ARABIA, EmpireBonusKind::FreePeoplePoints, 100);
         let cost = stock_shared_cost(&game, first);
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(
             (
                 player.great_people_points[class.key()],
-                player.gold,
+                player.gold.cents(),
                 player.faith
             ),
             (2500, 3000, 4000)

@@ -571,7 +571,7 @@ mod tests {
         drop(session);
         let player = sim.game.players.get_mut(actor).unwrap();
         if found_city {
-            player.gold = 100_000;
+            player.gold.set_cents(100_000);
         }
         let mut template = None;
         for id in &player.units {
@@ -613,7 +613,7 @@ mod tests {
         let sender = PlayerId(1);
         let proposer = sim.game.players.get_mut(sender).unwrap();
         proposer.met.insert(actor);
-        proposer.gold = 1000;
+        proposer.gold.set_cents(1000);
         diplomacy::apply_checked(
             &sim.rules,
             &mut sim.game,
@@ -1723,7 +1723,7 @@ mod tests {
         sim.execute(actor, Command::SetPolicies { policies })
             .unwrap();
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.gold = 0;
+        player.gold.set_cents(0);
         player.met.clear();
 
         let naturalist = Command::System(SystemCommand::Culture(

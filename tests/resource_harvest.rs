@@ -270,10 +270,10 @@ fn gold_goes_to_owner_and_magnus_requires_establishment_at_beneficiary() {
                 established_turn: turn + u32::from(!established),
                 ..Default::default()
             });
-        let gold = sim.game.players.get(actor).unwrap().gold;
+        let gold = sim.game.players.get(actor).unwrap().gold.cents();
         sim.execute(actor, command(builder, city)).unwrap();
         assert_eq!(
-            sim.game.players.get(actor).unwrap().gold,
+            sim.game.players.get(actor).unwrap().gold.cents(),
             gold + grant * multiplier / 10_000 * 100
         );
         assert_eq!(
@@ -305,10 +305,13 @@ fn sea_resources_use_celestial_navigation_and_yield_types() {
             .insert("celestial_navigation".into());
         let grant = amount(&sim, actor, resource);
         let food = sim.game.cities.get(city).unwrap().food;
-        let gold = sim.game.players.get(actor).unwrap().gold;
+        let gold = sim.game.players.get(actor).unwrap().gold.cents();
         sim.execute(actor, command(builder, city)).unwrap();
         if resource == "crabs" {
-            assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + grant);
+            assert_eq!(
+                sim.game.players.get(actor).unwrap().gold.cents(),
+                gold + grant
+            );
         } else {
             assert_eq!(
                 sim.game.cities.get(city).unwrap().food.raw_q8(),
@@ -646,7 +649,7 @@ fn stock_resource_harvest_without_a_city_removes_the_resource_without_gold() {
         .technologies
         .insert("mining".into());
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let gold = sim.game.players.get(actor).unwrap().gold;
+    let gold = sim.game.players.get(actor).unwrap().gold.cents();
     let cmd = Command::HarvestResource {
         builder,
         city: None,
@@ -667,7 +670,7 @@ fn stock_resource_harvest_without_a_city_removes_the_resource_without_gold() {
     sim.execute(actor, cmd).unwrap();
     assert!(sim.game.board.get(plot).unwrap().resource.is_none());
     assert!(!sim.game.units.contains(builder));
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, gold);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), gold);
 }
 
 #[test]
@@ -767,7 +770,7 @@ fn progression_uses_the_more_advanced_installed_research_tree() {
         let progress = (p.technologies.len() * 100 / sim.rules.technologies.len())
             .max(completed * 100 / sim.rules.civics.len());
         let expected = 40 * (100 + 9 * progress as i32) / 100 * 100;
-        let gold = p.gold;
+        let gold = p.gold.cents();
         let choices = sim.player_view().unwrap().action_space().unwrap();
         if let Some(policies) = choices.families.iter().find_map(|family| {
             if let c6_sim::action_space::ActionFamily::PolicyLoadout(options) = &family.choices {
@@ -780,7 +783,10 @@ fn progression_uses_the_more_advanced_installed_research_tree() {
                 .unwrap();
         }
         sim.execute(actor, command(builder, city)).unwrap();
-        assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + expected);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().gold.cents(),
+            gold + expected
+        );
     }
 }
 
@@ -826,9 +832,12 @@ fn quick_and_epic_speed_floor_before_magnus() {
                 established_turn: 0,
                 ..Default::default()
             });
-        let gold = sim.game.players.get(actor).unwrap().gold;
+        let gold = sim.game.players.get(actor).unwrap().gold.cents();
         sim.execute(actor, command(builder, city)).unwrap();
-        assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + expected);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().gold.cents(),
+            gold + expected
+        );
     }
 }
 
@@ -853,7 +862,7 @@ fn improvement_removal_is_charge_free_and_preserves_the_rest_of_the_tile() {
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let rng = serde_json::to_string(&sim.game.rng).unwrap();
         let food = sim.game.cities.get(city).unwrap().food;
-        let gold = sim.game.players.get(actor).unwrap().gold;
+        let gold = sim.game.players.get(actor).unwrap().gold.cents();
         let housing = city_economy::housing_hundredths(&sim.rules, &sim.game, city);
         let command = remove_improvement(builder);
         let json = sim.snapshot_json().unwrap();
@@ -877,7 +886,7 @@ fn improvement_removal_is_charge_free_and_preserves_the_rest_of_the_tile() {
             assert_eq!(unit.charges, 0);
             assert!(unit.movement.is_empty());
             assert_eq!(run.game.cities.get(city).unwrap().food, food);
-            assert_eq!(run.game.players.get(actor).unwrap().gold, gold);
+            assert_eq!(run.game.players.get(actor).unwrap().gold.cents(), gold);
             assert_eq!(serde_json::to_string(&run.game.rng).unwrap(), rng);
             let removed_housing = city_economy::housing_hundredths(&run.rules, &run.game, city);
             assert_eq!(removed_housing, housing - if pillaged { 0 } else { 50 });
@@ -946,9 +955,12 @@ fn improved_resource_requires_two_explicit_actions_across_activations() {
             .contains(&harvest)
     );
     let grant = amount(&sim, actor, "copper");
-    let gold = sim.game.players.get(actor).unwrap().gold;
+    let gold = sim.game.players.get(actor).unwrap().gold.cents();
     sim.execute(actor, harvest).unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + grant);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold.cents(),
+        gold + grant
+    );
     assert_eq!(sim.game.units.get(builder).unwrap().charges, charges - 1);
     assert!(sim.game.board.get(plot).unwrap().resource.is_none());
 }
@@ -1183,7 +1195,7 @@ fn stock_gold_harvest_bypasses_anarchy_income_suppression() {
             Arc::make_mut(&mut sim.rules).id = "authored-harvest".into();
         }
         government_fixture::enter(&sim.rules, &mut sim.game, actor);
-        let gold = sim.game.players.get(actor).unwrap().gold;
+        let gold = sim.game.players.get(actor).unwrap().gold.cents();
         let rng = sim.game.rng.clone();
         let charges = sim.game.units.get(builder).unwrap().charges;
         let expected = if stock {
@@ -1192,7 +1204,10 @@ fn stock_gold_harvest_bypasses_anarchy_income_suppression() {
             0
         };
         sim.execute(actor, command(builder, city)).unwrap();
-        assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + expected);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().gold.cents(),
+            gold + expected
+        );
         assert!(sim.game.board.get(plot).unwrap().resource.is_none());
         assert_eq!(sim.game.units.get(builder).unwrap().charges, charges - 1);
         assert_eq!(sim.game.rng, rng);

@@ -107,7 +107,7 @@ fn civic_opportunity_complete_commit_price_debit_and_rejection_purity() {
             },
         );
     }
-    s.game.players.get_mut(A).unwrap().gold = 30_000;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(30_000);
     set(&mut s, &["m1", "e1"]);
     assert!(!s.game.players.get(A).unwrap().free_configuration);
     assert_eq!(quote(&s, Kind::Policies).gold_cost, 10_500);
@@ -118,8 +118,8 @@ fn civic_opportunity_complete_commit_price_debit_and_rejection_purity() {
         },
     );
     set(&mut s, &["m2", "e1"]);
-    assert_eq!(s.game.players.get(A).unwrap().gold, 19_500);
-    s.game.players.get_mut(A).unwrap().gold = 10_499;
+    assert_eq!(s.game.players.get(A).unwrap().gold.cents(), 19_500);
+    s.game.players.get_mut(A).unwrap().gold.set_cents(10_499);
     reject_pure(
         &mut s,
         Command::SetPolicies {
@@ -133,7 +133,7 @@ fn civic_opportunity_complete_commit_price_debit_and_rejection_purity() {
 fn government_quote_ignores_repair_and_accompanying_cards_are_free() {
     let mut s = fixture(rules());
     grant(&mut s, "code_of_laws", true);
-    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(50_000);
     s.execute(
         A,
         Command::SetGovernment {
@@ -141,7 +141,7 @@ fn government_quote_ignores_repair_and_accompanying_cards_are_free() {
         },
     )
     .unwrap();
-    assert_eq!(s.game.players.get(A).unwrap().gold, 50_000);
+    assert_eq!(s.game.players.get(A).unwrap().gold.cents(), 50_000);
     assert_eq!(quote(&s, Kind::Policies).gold_cost, 0);
     assert_eq!(quote(&s, Kind::Government).gold_cost, 10_500);
     // Government changes remain available through the card-repair blocker but pay their own quote.
@@ -152,9 +152,9 @@ fn government_quote_ignores_repair_and_accompanying_cards_are_free() {
         },
     )
     .unwrap();
-    assert_eq!(s.game.players.get(A).unwrap().gold, 39_500);
+    assert_eq!(s.game.players.get(A).unwrap().gold.cents(), 39_500);
     set(&mut s, &["m1", "e1"]);
-    assert_eq!(s.game.players.get(A).unwrap().gold, 39_500);
+    assert_eq!(s.game.players.get(A).unwrap().gold.cents(), 39_500);
     s.execute(
         A,
         Command::SetGovernment {
@@ -162,7 +162,7 @@ fn government_quote_ignores_repair_and_accompanying_cards_are_free() {
         },
     )
     .unwrap();
-    assert_eq!(s.game.players.get(A).unwrap().gold, 29_000);
+    assert_eq!(s.game.players.get(A).unwrap().gold.cents(), 29_000);
     let loadout = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
     assert_eq!(loadout.current, BTreeSet::from(["m1".into()]));
     assert!(loadout.repair_required && !loadout.effects_enabled);
@@ -185,7 +185,7 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
     let mut s = fixture(r);
     grant(&mut s, "code_of_laws", true);
     grant(&mut s, "craftsmanship", true);
-    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(50_000);
     set(&mut s, &["m3", "m1", "m2", "m4", "e1"]);
     assert!(
         ordinary_content::active_policy_effects(&s.rules, &s.game, A)
@@ -250,7 +250,7 @@ fn adoption_visits_base_slots_before_a_leader_slot_grant() {
     let player = s.game.players.get_mut(A).unwrap();
     player.civilization = "germany".into();
     player.leader = "frederick_barbarossa".into();
-    player.gold = 50_000;
+    player.gold.set_cents(50_000);
     set(&mut s, &["m1", "m2", "e1"]);
     s.execute(
         A,
@@ -273,7 +273,7 @@ fn rejected_carry_leaves_a_hole_and_keeps_the_active_bit_after_confirmation() {
     r.policies.get_mut("m1").unwrap().eligibility.government = Some("chiefdom".into());
     let mut s = fixture(r);
     grant(&mut s, "code_of_laws", true);
-    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(50_000);
     set(&mut s, &["m1", "m2", "e1"]);
     s.execute(
         A,
@@ -313,7 +313,7 @@ fn rejected_carry_leaves_a_hole_and_keeps_the_active_bit_after_confirmation() {
 fn return_adoption_buffers_legacy_assignments_through_anarchy() {
     let mut s = fixture(rules());
     grant(&mut s, "code_of_laws", true);
-    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(50_000);
     for key in ["gov_a", "gov_b", "gov_a"] {
         s.execute(
             A,
@@ -364,7 +364,7 @@ fn government_unlock_stays_free_after_confirming_policies_in_chiefdom() {
     grant(&mut s, "early_empire", true);
     grant(&mut s, "political_philosophy", true);
     set(&mut s, &["m1", "land_surveyors"]);
-    s.game.players.get_mut(A).unwrap().gold = 1234;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(1234);
 
     let change = Command::SetGovernment {
         government: "classical_republic".into(),
@@ -409,7 +409,7 @@ fn government_unlock_stays_free_after_confirming_policies_in_chiefdom() {
     );
     // The stock American civilization converts its diplomatic slot to a second wildcard.
     set(&mut s, &["e1", "e2", "m1", "m2"]);
-    assert_eq!(s.game.players.get(A).unwrap().gold, 1234);
+    assert_eq!(s.game.players.get(A).unwrap().gold.cents(), 1234);
     assert_eq!(quote(&s, Kind::Policies).gold_cost, paid_policy_fee);
     assert!(!grant(&mut s, "political_philosophy", true));
     assert_eq!(
@@ -571,9 +571,19 @@ fn paid_policy_unlock_quote_debit_and_decay_use_confirmed_loadouts_across_snapsh
     let cmd = Command::SetPolicies {
         policies: vec!["m2".into(), "e1".into()],
     };
-    s.game.players.get_mut(A).unwrap().gold = discounted_fee - 1;
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .gold
+        .set_cents(discounted_fee - 1);
     reject_pure(&mut s, cmd.clone());
-    s.game.players.get_mut(A).unwrap().gold = discounted_fee;
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .gold
+        .set_cents(discounted_fee);
     let snapshot = s.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     let view = restored.player_view().unwrap();
@@ -583,7 +593,7 @@ fn paid_policy_unlock_quote_debit_and_decay_use_confirmed_loadouts_across_snapsh
     assert!(observed.affordable);
     assert!(view.allows(&cmd).unwrap());
     restored.execute(A, cmd).unwrap();
-    assert_eq!(restored.game.players.get(A).unwrap().gold, 0);
+    assert_eq!(restored.game.players.get(A).unwrap().gold.cents(), 0);
     assert_eq!(
         restored
             .game
@@ -1311,7 +1321,7 @@ fn repeated_wildcard_detach_removes_the_first_record_and_survives_replay() {
         }
         grant(sim, "code_of_laws", true);
         set(sim, &["m1", "m2", "e1", "w1"]);
-        sim.game.players.get_mut(A).unwrap().gold = 50_000;
+        sim.game.players.get_mut(A).unwrap().gold.set_cents(50_000);
     }
     let snapshot = s.snapshot_json().unwrap();
     assert_eq!(replay.snapshot_json().unwrap(), snapshot);
@@ -1392,7 +1402,7 @@ fn multi_wonder_transfer_uses_buildings_registration_order_for_policy_carry() {
     }
     grant(&mut s, "code_of_laws", true);
     set(&mut s, &["m1", "m2", "e1", "e2", "d1", "w1"]);
-    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(50_000);
     s.execute(
         A,
         Command::SetGovernment {
@@ -1489,7 +1499,7 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
     assert!(s.game.players.get(A).unwrap().free_configuration);
     assert!(s.game.players.get(PlayerId(1)).unwrap().free_configuration);
     set(&mut s, &["m1", "m2", "e1", "e2", "e3"]);
-    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(50_000);
     let replacement = assert_configuration_choices(&s).unwrap();
     assert_eq!(replacement.slots, [2, 1, 0, 2]);
     assert_eq!(replacement.maximum_cards, 5);
@@ -1543,7 +1553,7 @@ fn zero_cost_government_is_usable_and_purchase_discounts_do_not_change_configura
     grant(&mut s, "code_of_laws", true);
     set(&mut s, &["m1", "e1"]);
     assert_eq!(quote(&s, Kind::Policies).gold_cost, 10_500);
-    s.game.players.get_mut(A).unwrap().gold = 0;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(0);
     reject_pure(
         &mut s,
         Command::SetGovernment {
@@ -1555,7 +1565,7 @@ fn zero_cost_government_is_usable_and_purchase_discounts_do_not_change_configura
         per_completed_civic_gold: 0,
     };
     let mut s = fixture(r);
-    s.game.players.get_mut(A).unwrap().gold = 0;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(0);
     grant(&mut s, "code_of_laws", true);
     set(&mut s, &["m1", "e1"]);
     reject_pure(
@@ -1572,7 +1582,7 @@ fn zero_cost_government_is_usable_and_purchase_discounts_do_not_change_configura
     )
     .unwrap();
     set(&mut s, &["m1", "e2"]);
-    assert_eq!(s.game.players.get(A).unwrap().gold, 0);
+    assert_eq!(s.game.players.get(A).unwrap().gold.cents(), 0);
 }
 
 #[test]
@@ -1671,7 +1681,7 @@ fn policy_diagnostics_keep_owned_custom_reasons_and_anarchy_precedence() {
         Some(reason)
     );
     assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
-    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(50_000);
     s.execute(
         A,
         Command::SetGovernment {
@@ -1782,15 +1792,25 @@ fn scoped_configuration_choices_match_action_space_across_free_paid_and_anarchy(
     assert!(repair.quote.free_opportunity && repair.quote.repair_required);
 
     set(&mut s, &["m1", "e1"]);
-    s.game.players.get_mut(A).unwrap().gold = 0;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(0);
     assert!(assert_configuration_choices(&s).is_none());
 
     s.game.turn += 4;
     let paid = quote(&s, Kind::Policies);
     assert!(paid.gold_cost < 10_500);
-    s.game.players.get_mut(A).unwrap().gold = paid.gold_cost - 1;
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .gold
+        .set_cents(paid.gold_cost - 1);
     assert!(assert_configuration_choices(&s).is_none());
-    s.game.players.get_mut(A).unwrap().gold = paid.gold_cost;
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .gold
+        .set_cents(paid.gold_cost);
     let replacement = assert_configuration_choices(&s).unwrap();
     assert_eq!(replacement.quote, quote(&s, Kind::Policies));
     assert!(!replacement.quote.free_opportunity && !replacement.quote.repair_required);
@@ -1798,7 +1818,7 @@ fn scoped_configuration_choices_match_action_space_across_free_paid_and_anarchy(
     let player = s.game.players.get_mut(A).unwrap();
     player.policies.remove("e1");
     player.policies.insert("m2".into());
-    player.gold = 0;
+    player.gold.set_cents(0);
     let repair = assert_configuration_choices(&s).unwrap();
     assert_eq!(repair.current.len(), repair.maximum_cards);
     assert!(repair.quote.repair_required && !repair.quote.free_opportunity);
@@ -1807,7 +1827,7 @@ fn scoped_configuration_choices_match_action_space_across_free_paid_and_anarchy(
 
     assert!(grant(&mut s, "political_philosophy", true));
     set(&mut s, &["m2", "e1"]);
-    s.game.players.get_mut(A).unwrap().gold = 0;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(0);
     assert!(assert_configuration_choices(&s).is_none());
     let view = s.player_view().unwrap();
     assert_eq!(
@@ -1822,7 +1842,7 @@ fn scoped_configuration_choices_match_action_space_across_free_paid_and_anarchy(
         ]
     );
 
-    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(50_000);
     for government in ["gov_a", "chiefdom"] {
         s.execute(
             A,
@@ -1887,11 +1907,11 @@ fn stock_paid_unlock_is_explicit_and_shared_with_government() {
         .gold_cost;
     let changed_turn = s.game.players.get(A).unwrap().last_policy_change_turn;
     assert!(fee > 0);
-    s.game.players.get_mut(A).unwrap().gold = fee - 1;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(fee - 1);
     reject_pure(&mut s, Command::UnlockPolicies);
     assert!(s.player_view().unwrap().policy_unlock_option().is_none());
 
-    s.game.players.get_mut(A).unwrap().gold = fee;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(fee);
     let view = s.player_view().unwrap();
     assert!(view.allows(&Command::UnlockPolicies).unwrap());
     assert!(
@@ -1907,13 +1927,13 @@ fn stock_paid_unlock_is_explicit_and_shared_with_government() {
 
     s.execute(A, Command::UnlockPolicies).unwrap();
     let player = s.game.players.get(A).unwrap();
-    assert_eq!(player.gold, 0);
+    assert_eq!(player.gold.cents(), 0);
     assert_eq!(player.last_policy_change_turn, changed_turn);
     reject_pure(&mut s, Command::UnlockPolicies);
     s.execute(A, replace).unwrap();
     s.execute(A, change).unwrap();
     let player = s.game.players.get(A).unwrap();
-    assert_eq!(player.gold, 0);
+    assert_eq!(player.gold.cents(), 0);
     assert_eq!(player.last_policy_change_turn, None);
     assert_eq!(player.last_government_adoption_turn, Some(s.game.turn));
     assert!(player.free_configuration);
@@ -1941,7 +1961,7 @@ fn stock_civic_opens_old_destinations_and_adoption_reopens_policy_confirmation()
             .gold_cost,
         0
     );
-    let gold = s.game.players.get(A).unwrap().gold;
+    let gold = s.game.players.get(A).unwrap().gold.cents();
     s.execute(A, replace).unwrap();
     reject_pure(&mut s, policy_order(&["discipline", "urban_planning"]));
     s.execute(A, change).unwrap();
@@ -1949,7 +1969,7 @@ fn stock_civic_opens_old_destinations_and_adoption_reopens_policy_confirmation()
     s.execute(A, policy_fill).unwrap();
     reject_pure(&mut s, government_order("autocracy"));
     assert!(s.player_view().unwrap().government_options().is_empty());
-    assert_eq!(s.game.players.get(A).unwrap().gold, gold);
+    assert_eq!(s.game.players.get(A).unwrap().gold.cents(), gold);
 
     let snapshot = s.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
@@ -1975,7 +1995,7 @@ fn stock_vacancy_only_opens_policy_edit_and_keeps_the_same_turn_lock() {
     let mut s = stock_configuration_fixture();
     let player = s.game.players.get_mut(A).unwrap();
     player.free_configuration = false;
-    player.gold = 100_000;
+    player.gold.set_cents(100_000);
     assert!(
         s.player_view()
             .unwrap()

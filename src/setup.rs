@@ -762,21 +762,25 @@ pub fn new_game_with_roster(
                 PlayerKind::CityState,
             )
         };
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
+        let starting_gold = if kind == PlayerKind::Major || stock {
+            config.start_era.starting_gold(rules, config.game_speed)
+        } else {
+            10
+        };
         let owner = game.players.insert(Player {
             name,
             civilization,
             leader,
             kind,
             alive: true,
-            gold: if kind == PlayerKind::Major || rules.id == crate::content::STOCK_RULESET_ID {
-                config.start_era.starting_gold(rules, config.game_speed) * 100
+            gold: if stock {
+                crate::model::Treasury::from_stock_q8(starting_gold * 256)
             } else {
-                1_000
+                crate::model::Treasury::from_cents(starting_gold * 100)
             },
             government: "chiefdom".into(),
-            governor_titles_spent: (rules.id == crate::content::STOCK_RULESET_ID
-                && kind == PlayerKind::Major)
-                .then_some(0),
+            governor_titles_spent: (stock && kind == PlayerKind::Major).then_some(0),
             government_history: crate::government::initial_history("chiefdom"),
             last_adopted_government_by_tier: crate::government::initial_tier_history(
                 rules, "chiefdom",

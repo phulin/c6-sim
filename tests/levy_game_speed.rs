@@ -6,7 +6,7 @@ use c6_sim::{
     diplomacy::{self, Command as DiplomaticCommand},
     engine::Error,
     ids::{PlayerId, UnitId},
-    model::Unit,
+    model::{Treasury, Unit},
     query,
     setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
@@ -117,7 +117,12 @@ fn levy_quotes_and_saved_terms_scale_at_each_game_speed() {
             diplomacy::levy_price(&sim.rules, &sim.game, ACTOR, CITY_STATE),
             price
         );
-        sim.game.players.get_mut(ACTOR).unwrap().gold = price;
+        sim.game
+            .players
+            .get_mut(ACTOR)
+            .unwrap()
+            .gold
+            .set_cents(price);
         assert_levy_offer(&sim, None);
         let before = sim.snapshot_json().unwrap();
         assert!(matches!(
@@ -125,12 +130,16 @@ fn levy_quotes_and_saved_terms_scale_at_each_game_speed() {
             Err(Error::Invalid(message)) if message == "no eligible army or insufficient levy gold"
         ));
         assert_eq!(sim.snapshot_json().unwrap(), before);
-        sim.game.players.get_mut(ACTOR).unwrap().gold = price + 1;
+        let raw_price = price / 100 * 256;
+        sim.game.players.get_mut(ACTOR).unwrap().gold = Treasury::from_stock_q8(raw_price + 1);
         assert_levy_offer(&sim, Some(price));
 
         let expires = sim.game.turn + duration - 1;
         sim.execute(ACTOR, levy_command()).unwrap();
-        assert_eq!(sim.game.players.get(ACTOR).unwrap().gold, 1);
+        assert_eq!(
+            sim.game.players.get(ACTOR).unwrap().gold,
+            Treasury::from_stock_q8(1)
+        );
         assert_levy_offer(&sim, None);
         let levy = &sim.game.systems.diplomacy.levies[0];
         assert_eq!((levy.paid, levy.expires), (price, expires));
@@ -174,7 +183,12 @@ fn levy_quotes_and_saved_terms_scale_at_each_game_speed() {
 #[test]
 fn levy_expires_before_city_state_readiness_at_its_own_activation() {
     let (mut sim, units) = fixture(GameSpeed::Standard);
-    sim.game.players.get_mut(ACTOR).unwrap().gold = 20_000;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .gold
+        .set_cents(20_000);
     sim.execute(ACTOR, levy_command()).unwrap();
     sim.game.systems.diplomacy.levies[0].stock_turns_remaining = Some(1);
     for id in units {
@@ -225,7 +239,12 @@ fn stock_levy_checks_combat_support_and_original_ownership_after_import() {
     let builder = add(CITY_STATE, "builder", plots[2]);
     let transferred = add(RIVAL, "warrior", plots[3]);
     c6_sim::engine::transfer_unit(&sim.rules, &mut sim.game, transferred, CITY_STATE).unwrap();
-    sim.game.players.get_mut(ACTOR).unwrap().gold = 31_501;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .gold
+        .set_cents(31_501);
     let snapshot = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
 
@@ -262,7 +281,7 @@ fn stock_levy_rechecks_a_defended_foreign_city_center() {
         let mut game = sim.game.clone();
         game.units.get_mut(warrior).unwrap().plot = center;
         let actor = game.players.get_mut(ACTOR).unwrap();
-        actor.gold = 11_501;
+        actor.gold.set_cents(11_501);
         actor.discovered = exit.into_iter().collect();
         diplomacy::apply_checked(
             &sim.rules,
@@ -273,7 +292,7 @@ fn stock_levy_rechecks_a_defended_foreign_city_center() {
             },
         )
         .unwrap();
-        assert_eq!(game.players.get(ACTOR).unwrap().gold, 1);
+        assert_eq!(game.players.get(ACTOR).unwrap().gold.cents(), 1);
         assert_eq!(
             game.units.get(warrior).map(|u| (u.owner, u.plot)),
             exit.map(|plot| (ACTOR, plot))
@@ -284,7 +303,12 @@ fn stock_levy_rechecks_a_defended_foreign_city_center() {
 #[test]
 fn a_field_upgraded_levy_can_return_and_be_levied_again() {
     let (mut sim, [warrior, ..]) = fixture(GameSpeed::Standard);
-    sim.game.players.get_mut(ACTOR).unwrap().gold = 100_000;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .gold
+        .set_cents(100_000);
     sim.execute(ACTOR, levy_command()).unwrap();
     let plot = sim.game.units.get(warrior).unwrap().plot;
     sim.game.board.get_mut(plot).unwrap().owner = Some(ACTOR);
@@ -316,7 +340,12 @@ fn a_field_upgraded_levy_can_return_and_be_levied_again() {
 #[test]
 fn a_legacy_levy_returns_on_its_saved_round_and_can_be_levied_again() {
     let (mut sim, units) = fixture(GameSpeed::Standard);
-    sim.game.players.get_mut(ACTOR).unwrap().gold = 100_000;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .gold
+        .set_cents(100_000);
     sim.execute(ACTOR, levy_command()).unwrap();
     let mut snapshot: serde_json::Value =
         serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
@@ -348,7 +377,12 @@ fn authored_levy_keeps_fractional_prices_and_round_expiry() {
     let profile = "authored-levy-fixture";
     std::sync::Arc::make_mut(&mut sim.rules).id = profile.into();
     sim.game.ruleset_id = profile.into();
-    sim.game.players.get_mut(ACTOR).unwrap().gold = 7709;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .gold
+        .set_cents(7709);
     let unit = sim.game.units.get_mut(warrior).unwrap();
     unit.movement = c6_sim::MovementPoints::ONE;
     unit.attacks_remaining = 2;
@@ -380,7 +414,7 @@ fn discounted_levy_keeps_its_paid_terms_when_suzerainty_ends_early() {
     let actor = sim.game.players.get_mut(ACTOR).unwrap();
     actor.civilization = "sumeria".into();
     actor.leader = "gilgamesh".into();
-    actor.gold = 3701;
+    actor.gold.set_cents(3701);
     assert_eq!(
         diplomacy::levy_price(&sim.rules, &sim.game, ACTOR, CITY_STATE),
         3700
@@ -419,7 +453,7 @@ fn discounted_levy_keeps_its_paid_terms_when_suzerainty_ends_early() {
         (levy.paid, levy.expires, levy.returned),
         (3700, expires, true)
     );
-    assert_eq!(sim.game.players.get(ACTOR).unwrap().gold, 1);
+    assert_eq!(sim.game.players.get(ACTOR).unwrap().gold.cents(), 1);
     assert_eq!(sim.game.players.get(CITY_STATE).unwrap().units, units);
     assert_levy_offer(&sim, None);
 }
@@ -427,7 +461,12 @@ fn discounted_levy_keeps_its_paid_terms_when_suzerainty_ends_early() {
 #[test]
 fn levy_commands_finish_diplomacy_and_keep_public_reports() {
     let (mut sim, units) = fixture(GameSpeed::Quick);
-    sim.game.players.get_mut(ACTOR).unwrap().gold = 7501;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .gold
+        .set_cents(7501);
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
     let mut checked = sim.game.clone();
     let mut raw = sim.game.clone();
@@ -459,7 +498,7 @@ fn levy_commands_finish_diplomacy_and_keep_public_reports() {
     }
     assert!(!c6_sim::systems::is_at_war(&helper, CITY_STATE, RIVAL));
     for game in [&sim.game, &checked, &raw, &helper] {
-        assert_eq!(game.players.get(ACTOR).unwrap().gold, 1);
+        assert_eq!(game.players.get(ACTOR).unwrap().gold.cents(), 1);
         let record = &game.systems.diplomacy.levies[0];
         assert_eq!((record.paid, record.expires), (7500, game.turn + 19));
         assert_eq!(record.units, units);

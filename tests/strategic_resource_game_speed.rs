@@ -70,7 +70,7 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
     )
     .unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.gold = 1_000_000;
+    player.gold.set_cents(1_000_000);
     player.faith = 1_000_000;
     let city = player.cities[0];
     (sim, actor, city)
@@ -307,7 +307,12 @@ fn gold_army_purchase_uses_the_operating_academy_quote_and_whole_stock() {
         item: army,
         currency: Currency::Gold,
     };
-    sim.game.players.get_mut(actor).unwrap().gold = cost;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(cost);
     set_iron(&mut sim, actor, 29);
     assert!(!offered(&sim, actor, &purchase));
     rejected_without_payment(&mut sim, actor, &purchase);
@@ -315,7 +320,7 @@ fn gold_army_purchase_uses_the_operating_academy_quote_and_whole_stock() {
     assert!(offered(&sim, actor, &purchase));
     sim.execute(actor, purchase).unwrap();
     assert_eq!(iron(&sim, actor), 0);
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
 }
 
 #[test]
@@ -594,7 +599,12 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
             },
             speed.percent(),
         );
-        sim.game.players.get_mut(actor).unwrap().gold = quote.gold;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .gold
+            .set_cents(quote.gold);
         sim.game
             .players
             .get_mut(actor)
@@ -623,7 +633,7 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
             sim.game.players.get(actor).unwrap().reserved_resources["iron"],
             3
         );
-        assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+        assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
     }
 }
 

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::{
     city_economy::CityJobs,
-    model::{Era, Victory},
+    model::{Era, GOLD_Q8_SCALE, Victory},
     query,
     research::ResearchKind,
     systems::StockActivationResult,
@@ -682,6 +682,7 @@ fn city_yields_depend_on_stock(rules: &Ruleset, game: &Game, actor: PlayerId) ->
 struct CitySettlement {
     id: CityId,
     yields: Yields,
+    stock_gold_q8: i32,
     jobs: CityJobs,
     build_production: crate::production::BuildProduction,
 }
@@ -693,6 +694,7 @@ struct CitySettlements<'r> {
 
 struct OwnerIncome<'r> {
     city_gold: i32,
+    stock_city_gold_q8: i32,
     city_faith: i32,
     city_science: i64,
     city_culture: i64,
@@ -711,6 +713,7 @@ impl<'r> OwnerIncome<'r> {
         let player = game.players.get(actor).unwrap();
         let mut income = Self {
             city_gold: 0,
+            stock_city_gold_q8: 0,
             city_faith: 0,
             city_science: 0,
             city_culture: 0,
@@ -721,21 +724,25 @@ impl<'r> OwnerIncome<'r> {
                 queries: query::CitySettlementQueries::new(actor, improvements),
             },
         };
-        for (id, yields, jobs, build_production) in
-            income
-                .cities
-                .queries
-                .opening_yields(rules, game, &player.cities)
+        for (id, facts) in income
+            .cities
+            .queries
+            .opening_yields(rules, game, &player.cities)
         {
+            let yields = facts.yields;
             income.city_gold = income.city_gold.saturating_add(yields.gold);
+            income.stock_city_gold_q8 = income
+                .stock_city_gold_q8
+                .saturating_add(facts.stock_gold_q8);
             income.city_faith = income.city_faith.saturating_add(yields.faith);
             income.city_science += i64::from(yields.science);
             income.city_culture += i64::from(yields.culture);
             income.cities.opening.push(CitySettlement {
                 id,
                 yields,
-                jobs,
-                build_production,
+                stock_gold_q8: facts.stock_gold_q8,
+                jobs: facts.opening_jobs.expect("requested opening jobs"),
+                build_production: facts.build_production,
             });
         }
         income
@@ -767,14 +774,35 @@ impl<'r> OwnerIncome<'r> {
     }
 
     fn settle_treasury(&self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
         let siphon_losses = self.cities.opening.iter().fold(0i64, |losses, city| {
+            let whole_gold = if stock {
+                city.stock_gold_q8.div_euclid(GOLD_Q8_SCALE)
+            } else {
+                city.yields.gold.div_euclid(100)
+            };
             losses.saturating_add(crate::espionage::settle_siphoned_city_gold(
-                game,
-                actor,
-                city.id,
-                city.yields.gold,
+                game, actor, city.id, whole_gold,
             ))
         });
+        let installments = crate::diplomacy::installment_gold(game, actor);
+        if stock {
+            let rate = crate::diplomacy::StockTreasuryRate::new(
+                rules,
+                game,
+                actor,
+                self.stock_city_gold_q8,
+                self.policy.gold,
+                self.founder.gold,
+            );
+            let delta = rate.net_q8(installments, siphon_losses);
+            game.players
+                .get_mut(actor)
+                .unwrap()
+                .gold
+                .add_stock_q8(i64::from(delta));
+            return;
+        }
         let percent = crate::setup::game_difficulty::modifiers(game, actor).production_gold;
         let domestic_income = i64::from(self.city_gold).saturating_add(i64::from(self.policy.gold));
         let income = crate::diplomacy::recurring_treasury_gold(
@@ -782,31 +810,14 @@ impl<'r> OwnerIncome<'r> {
             game,
             actor,
             domestic_income,
-            crate::diplomacy::installment_gold(game, actor),
+            installments,
         );
         let p = game.players.get_mut(actor).unwrap();
-        if rules.id == crate::content::STOCK_RULESET_ID {
-            let founder_income = if p.kind == PlayerKind::Major {
-                p.generated_income(query::apply_percent(self.founder.gold, percent))
-            } else {
-                0
-            };
-            p.gold = i64::from(p.gold)
-                .saturating_add(income)
-                .saturating_add(i64::from(founder_income))
-                .saturating_sub(siphon_losses)
-                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            return;
+        if p.kind.uses_gold_budget() && p.gold.cents() < 0 {
+            p.gold.set_cents(0);
         }
-        let opening_gold = if p.kind.uses_gold_budget() {
-            p.gold.max(0)
-        } else {
-            p.gold
-        };
-        p.gold = i64::from(opening_gold)
-            .saturating_add(income)
-            .saturating_sub(siphon_losses)
-            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        p.gold
+            .add_cents(income.saturating_sub(siphon_losses.saturating_mul(100)));
         if p.kind == PlayerKind::Major {
             crate::religion::credit_founder_gold(p, self.founder.gold, percent);
         }

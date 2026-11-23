@@ -222,7 +222,7 @@ fn stock_cards_credit_fixed_national_income_and_pre_growth_city_yields_once() {
         i64::from(culture)
     );
     assert_eq!(
-        s.game.players.get(A).unwrap().gold - before.gold,
+        s.game.players.get(A).unwrap().gold.cents() - before.gold.cents(),
         local.gold + 500
     );
     assert_eq!(
@@ -747,7 +747,7 @@ fn authored_installment_budget_rechecks_policy_income_on_consent() {
     rules.id = "authored-policy-installment-budget".into();
     s.game.ruleset_id = rules.id.clone();
     let payer = s.game.players.get_mut(A).unwrap();
-    payer.gold = 3000;
+    payer.gold.set_cents(3000);
     payer.met.insert(partner);
     s.game.players.get_mut(partner).unwrap().met.insert(A);
     for (agreement, from, to, gold_per_turn, remaining) in [
@@ -830,7 +830,7 @@ fn authored_installment_budget_rechecks_policy_income_on_consent() {
         .unwrap();
         let state = &state.game;
         assert_eq!(state.systems.diplomacy.offers[0].outcome, Some(outcome));
-        assert_eq!(state.players.get(A).unwrap().gold, gold);
+        assert_eq!(state.players.get(A).unwrap().gold.cents(), gold);
         assert_eq!(state.systems.diplomacy.treaties.len(), treaty_count);
     }
 }
@@ -855,13 +855,13 @@ fn policy_income_changes_actual_bankruptcy_threshold_without_special_casing() {
         .get_mut("warrior")
         .unwrap()
         .maintenance = local_gold + 1000;
-    s.game.players.get_mut(A).unwrap().gold = 0;
+    s.game.players.get_mut(A).unwrap().gold.set_cents(0);
     let mut without = fork(&s);
     select(&mut without, &[]);
     next_activation(&mut s, A);
     next_activation(&mut without, A);
-    assert_eq!(s.game.players.get(A).unwrap().gold, 0);
-    assert_eq!(without.game.players.get(A).unwrap().gold, 0);
+    assert_eq!(s.game.players.get(A).unwrap().gold.cents(), 0);
+    assert_eq!(without.game.players.get(A).unwrap().gold.cents(), 0);
     assert_eq!(c6_sim::bankruptcy::amenity_penalty(&s.game, A), 1);
     assert_eq!(c6_sim::bankruptcy::amenity_penalty(&without.game, A), 2);
     assert!(s.game.units.contains(warrior));

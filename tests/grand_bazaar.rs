@@ -71,7 +71,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
         .push(district);
     let p = sim.game.players.get_mut(actor).unwrap();
     p.technologies.insert("banking".into());
-    p.gold = 1_000_000;
+    p.gold.set_cents(1_000_000);
     (sim, actor, city, district)
 }
 

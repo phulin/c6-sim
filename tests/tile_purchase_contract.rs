@@ -6,6 +6,7 @@ use c6_sim::{
     action_space::Availability,
     city_economy::{self as economy, BorderCulture, Command as Purchase},
     ids::*,
+    model::Treasury,
     modifier::{Operation, TilePurchaseCostModifier, TilePurchaseCostRecipient, Value},
     ordinary_content::{self as ordinary, PolicyEffect},
     production_rules::{ProductionRuleSource, adapter::unit_production_breakdown},
@@ -50,7 +51,12 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId, PlotId) {
         .ids()
         .find(|p| economy::eligible_border_tile(&sim.game, city, *p, 3))
         .unwrap();
-    sim.game.players.get_mut(actor).unwrap().gold = 1_000_000;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(1_000_000);
     let tile = sim.game.board.get(plot).unwrap().clone();
     sim.game
         .players
@@ -69,6 +75,30 @@ fn typed_discount(operation: Operation) -> PolicyEffect {
         recipient: TilePurchaseCostRecipient::OwnedCityBorderTilePurchase,
         operation,
     })
+}
+
+#[test]
+fn stock_whole_gold_purchase_preserves_the_raw_treasury_remainder() {
+    let (mut sim, actor, city, plot) = fixture(GameSpeed::Standard);
+    let cost = economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot).unwrap();
+    assert_eq!(cost % 100, 0);
+    let raw_cost = cost / 100 * 256;
+    let buy = command(city, plot);
+    sim.game.players.get_mut(actor).unwrap().gold = Treasury::from_stock_q8(raw_cost - 1);
+    assert!(sim.validate(actor, &buy).is_err());
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .city_economy_options(city)
+            .contains(&buy)
+    );
+
+    sim.game.players.get_mut(actor).unwrap().gold = Treasury::from_stock_q8(raw_cost + 3);
+    sim.execute(actor, buy).unwrap();
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold,
+        Treasury::from_stock_q8(3)
+    );
 }
 
 fn assert_quick_purchase(
@@ -90,7 +120,12 @@ fn assert_quick_purchase(
         economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
         Some(cost)
     );
-    sim.game.players.get_mut(actor).unwrap().gold = cost;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(cost);
     assert!(
         sim.player_view()
             .unwrap()
@@ -98,7 +133,7 @@ fn assert_quick_purchase(
             .contains(&command(city, plot))
     );
     sim.execute(actor, command(city, plot)).unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
     assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(actor));
 }
 
@@ -256,7 +291,12 @@ fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng()
             Some(cost)
         );
 
-        sim.game.players.get_mut(actor).unwrap().gold = cost - 1;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .gold
+            .set_cents(cost - 1);
         let view = sim.player_view().unwrap();
         assert!(
             !view
@@ -267,7 +307,12 @@ fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng()
         assert!(sim.execute(actor, command(city, plot)).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
 
-        sim.game.players.get_mut(actor).unwrap().gold = cost;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .gold
+            .set_cents(cost);
         let view = sim.player_view().unwrap();
         assert_eq!(view.city_economy_state(city).unwrap().border_culture, bank);
         assert_eq!(
@@ -286,7 +331,7 @@ fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng()
         let rng = serde_json::to_string(&sim.game.rng).unwrap();
         let report = sim.execute(actor, command(city, plot)).unwrap();
         assert_eq!(report.events[0], "City economy decision applied");
-        assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+        assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
         assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(actor));
         assert!(sim.game.cities.get(city).unwrap().territory.contains(&plot));
         let state = &sim.game.systems.city_economy.cities[&city];

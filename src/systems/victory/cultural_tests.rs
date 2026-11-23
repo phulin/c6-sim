@@ -262,8 +262,8 @@ fn same_turn_foreign_activation_keeps_settling_after_its_culture_victory_notific
         .get_mut("settler")
         .unwrap()
         .maintenance = 1_000;
-    sim.game.players.get_mut(A).unwrap().gold = 10_000;
-    sim.game.players.get_mut(B).unwrap().gold = 0;
+    sim.game.players.get_mut(A).unwrap().gold.set_cents(10_000);
+    sim.game.players.get_mut(B).unwrap().gold.set_cents(0);
     meet(&mut sim.game, A, B);
     lifetime_culture(&mut sim.game, B, 2);
     // A settles enough Tourism during this turn to cross the requirement.

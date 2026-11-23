@@ -1102,12 +1102,15 @@ fn plunder_uses_current_trader_position_and_destroys_that_unit() {
     assert!(trade::validate_plunder(&r, &g, PlayerId(1), raider, id).is_err());
     g.units.get_mut(raider).unwrap().plot = PlotId(1);
     trade::validate_plunder(&r, &g, PlayerId(1), raider, id).unwrap();
-    let gold = g.players.get(PlayerId(1)).unwrap().gold;
+    let gold = g.players.get(PlayerId(1)).unwrap().gold.cents();
     let score = g.players.get(PlayerId(1)).unwrap().era_score;
     let exp = g.units.get(raider).unwrap().experience;
     let events = trade::plunder(&r, &mut g, PlayerId(1), raider, id);
     assert_eq!(events, ["Trade route plundered for 50 Gold"]);
-    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold - gold, 5000);
+    assert_eq!(
+        g.players.get(PlayerId(1)).unwrap().gold.cents() - gold,
+        5000
+    );
     assert_eq!(g.players.get(PlayerId(1)).unwrap().era_score, score);
     assert_eq!(g.units.get(raider).unwrap().experience, exp);
     for endpoint in [a, b] {
@@ -1135,7 +1138,7 @@ fn plunder_uses_live_endpoint_yields_and_rounds_before_the_reward_modifier() {
     player.policies.insert("raid".into());
     rules.policies.get_mut("raid").unwrap().effects =
         vec![PolicyEffect::TradePlunderYieldPercent(25)];
-    let before = player.gold;
+    let before = player.gold.cents();
 
     // These live changes increase the route's origin yields and add destination yields.
     let campus = game.districts.insert(District {
@@ -1190,7 +1193,7 @@ fn plunder_uses_live_endpoint_yields_and_rounds_before_the_reward_modifier() {
             [format!("Trade route plundered for {expected} Gold")]
         );
         assert_eq!(
-            trial.players.get(actor).unwrap().gold - before,
+            trial.players.get(actor).unwrap().gold.cents() - before,
             expected * 100
         );
     }
@@ -1211,7 +1214,10 @@ fn plunder_uses_live_endpoint_yields_and_rounds_before_the_reward_modifier() {
     );
     let events = trade::plunder(&rules, &mut game, actor, raider, route);
     assert_eq!(events, ["Trade route plundered for 132 Gold"]);
-    assert_eq!(game.players.get(actor).unwrap().gold - before, 13_200);
+    assert_eq!(
+        game.players.get(actor).unwrap().gold.cents() - before,
+        13_200
+    );
 }
 
 #[test]
@@ -1293,7 +1299,7 @@ fn friendly_mandekalu_and_bireme_protect_the_trader_within_four_tiles() {
             game,
         };
         let order = plunder_order(raider, route);
-        let before = sim.game.players.get(actor).unwrap().gold;
+        let before = sim.game.players.get(actor).unwrap().gold.cents();
         let view = sim.player_view().unwrap();
         assert!(view.tactical_options(raider).iter().any(|family| {
             family.choices.contains(&order)
@@ -1323,7 +1329,10 @@ fn friendly_mandekalu_and_bireme_protect_the_trader_within_four_tiles() {
                 .iter()
                 .any(|event| event == "Trade route plundered for 50 Gold")
         );
-        assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 5_000);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().gold.cents() - before,
+            5_000
+        );
         assert!(!sim.game.trade_routes.contains(route));
         assert!(!sim.game.units.contains(trader));
     }
@@ -1449,11 +1458,14 @@ fn golden_gate_plunder_uses_raw_water_immunity_for_land_and_sea_attackers() {
             rules: Arc::clone(&rules),
             game: game.clone(),
         };
-        let before = sim.game.players.get(actor).unwrap().gold;
+        let before = sim.game.players.get(actor).unwrap().gold.cents();
         assert!(sim.player_view().unwrap().allows(&order).unwrap());
         sim.execute(actor, order).unwrap();
         let expected = if attacker == ship { 10_500 } else { 5_000 };
-        assert_eq!(sim.game.players.get(actor).unwrap().gold - before, expected);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().gold.cents() - before,
+            expected
+        );
         assert!(!sim.game.units.contains(trader));
     }
 }
@@ -1802,7 +1814,7 @@ fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
     raider.standing_order = StandingOrder::Sleep;
     raider.fortified = true;
     raider.fortified_turns = 2;
-    let before = g.players.get(actor).unwrap().gold;
+    let before = g.players.get(actor).unwrap().gold.cents();
     let mut sim = Simulator {
         rules: Arc::new(r),
         game: g,
@@ -1822,10 +1834,19 @@ fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
         .get_mut(&actor)
         .unwrap()
         .insert(c6_sim::culture::EmpireBonusKind::SeaPlunder, i32::MAX);
-    extreme.game.players.get_mut(actor).unwrap().gold = 500;
+    extreme
+        .game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(500);
     extreme.validate(actor, &order).unwrap();
     let extreme_report = extreme.execute(actor, order.clone()).unwrap();
-    assert_eq!(extreme.game.players.get(actor).unwrap().gold, i32::MAX);
+    assert_eq!(
+        extreme.game.players.get(actor).unwrap().gold,
+        Treasury::from_stock_q8(i32::MAX)
+    );
     assert_eq!(
         extreme_report.events[0],
         "Trade route plundered for 21474836 Gold"
@@ -1837,7 +1858,10 @@ fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
         "tactical action completed".into(),
     ]));
     assert!(report.movement.is_none());
-    assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 10_500);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold.cents() - before,
+        10_500
+    );
     assert!(!sim.game.units.contains(u));
     assert!(
         !sim.game
@@ -1855,7 +1879,10 @@ fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
     assert!(!raider.fortified);
     assert_eq!(raider.fortified_turns, 0);
     assert!(sim.execute(actor, order).is_err());
-    assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 10_500);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold.cents() - before,
+        10_500
+    );
 }
 #[test]
 fn district_gold_alone_receives_transport_multiplier() {
@@ -2038,7 +2065,7 @@ fn raid_total_war_and_legacy_policy_modifiers_are_scoped_for_trade_plunder() {
         .age = c6_sim::environment::Age::Dark;
     let p = g.players.get_mut(PlayerId(1)).unwrap();
     p.policies.clear();
-    let before = p.gold;
+    let before = p.gold.cents();
     for (civic, policies, expected) in [
         ("military_training", &["raid"][..], 5000),
         ("scorched_earth", &["total_war"][..], 7500),
@@ -2067,7 +2094,10 @@ fn raid_total_war_and_legacy_policy_modifiers_are_scoped_for_trade_plunder() {
         );
         trade::validate_plunder(&r, &game, actor, ship, id).unwrap();
         trade::plunder(&r, &mut game, actor, ship, id);
-        assert_eq!(game.players.get(actor).unwrap().gold - before, expected);
+        assert_eq!(
+            game.players.get(actor).unwrap().gold.cents() - before,
+            expected
+        );
     }
 
     r.policies.get_mut("raid").unwrap().effects = serde_json::from_str(
@@ -2093,7 +2123,7 @@ fn raid_total_war_and_legacy_policy_modifiers_are_scoped_for_trade_plunder() {
         trade::validate_plunder(&r, &game, PlayerId(1), ship, id).unwrap();
         trade::plunder(&r, &mut game, PlayerId(1), ship, id);
         assert_eq!(
-            game.players.get(PlayerId(1)).unwrap().gold - before,
+            game.players.get(PlayerId(1)).unwrap().gold.cents() - before,
             expected
         );
     }
@@ -2279,7 +2309,7 @@ fn foreign_trading_posts_pay_gold_in_route_quotes_and_turn_settlement() {
         let player = game.players.get_mut(owner).unwrap();
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
-        let opening_gold = player.gold;
+        let opening_gold = player.gold.cents();
         let mut sim = Simulator {
             rules: Arc::new(rules.clone()),
             game,
@@ -2298,7 +2328,7 @@ fn foreign_trading_posts_pay_gold_in_route_quotes_and_turn_settlement() {
             .unwrap();
         }
         next_activation(&mut sim, owner);
-        sim.game.players.get(owner).unwrap().gold - opening_gold
+        sim.game.players.get(owner).unwrap().gold.cents() - opening_gold
     };
     let baseline_gold = settle_gold(baseline.clone());
     assert_eq!(settle_gold(game.clone()) - baseline_gold, 200);
@@ -2897,7 +2927,7 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
         let player = game.players.get_mut(actor).unwrap();
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
-        let opening_gold = player.gold;
+        let opening_gold = player.gold.cents();
         let mut sim = Simulator {
             rules: Arc::new(rules.clone()),
             game,
@@ -2913,7 +2943,7 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
             .unwrap();
         }
         next_activation(&mut sim, actor);
-        sim.game.players.get(actor).unwrap().gold - opening_gold
+        sim.game.players.get(actor).unwrap().gold.cents() - opening_gold
     };
     assert_eq!(
         settle(game.clone(), Age::Heroic) - settle(game, Age::Normal),
@@ -3025,7 +3055,7 @@ fn follower_trade_modifiers_use_authored_rates_and_fall_back_by_channel() {
         let player = game.players.get_mut(actor).unwrap();
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
-        let opening_gold = player.gold;
+        let opening_gold = player.gold.cents();
         let mut sim = Simulator {
             rules: Arc::new(rules),
             game,
@@ -3041,7 +3071,7 @@ fn follower_trade_modifiers_use_authored_rates_and_fall_back_by_channel() {
             .unwrap();
         }
         next_activation(&mut sim, actor);
-        sim.game.players.get(actor).unwrap().gold - opening_gold
+        sim.game.players.get(actor).unwrap().gold.cents() - opening_gold
     };
     let with_modifier = activate(rules.clone(), game.clone());
     rules
@@ -4037,7 +4067,7 @@ fn trained_and_purchased_traders_deploy_in_the_city_center_with_a_civilian() {
     let (rules, mut game, city, _, trader) = fixture(5);
     let actor = PlayerId(0);
     let plot = game.cities.get(city).unwrap().plot;
-    game.players.get_mut(actor).unwrap().gold = 100_000;
+    game.players.get_mut(actor).unwrap().gold.set_cents(100_000);
     let builder = add_unit(&mut game, actor, "builder", plot);
     let rules = Arc::new(rules);
     let mut purchased = Simulator::new(rules.clone(), game).unwrap();

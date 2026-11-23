@@ -32,7 +32,7 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (c6_sim::rules::Ruleset, Game) {
     game.systems.congress.last_any_session = 1;
     for (_, p) in game.players.iter_mut() {
         p.era = Era::Modern;
-        p.gold = 50000;
+        p.gold.set_cents(50000);
         p.diplomatic_favor = 1000;
         p.met.extend([PlayerId(0), PlayerId(1), PlayerId(2)]);
     }
@@ -298,9 +298,17 @@ fn rejected_special_session_and_aid_commands_preserve_state() {
     };
     let aid_error = "aid unavailable or unaffordable";
     assert_rejected(&game, aid(50_001), aid_error);
-    game.players.get_mut(sponsor).unwrap().gold = i32::MAX;
+    game.players
+        .get_mut(sponsor)
+        .unwrap()
+        .gold
+        .set_cents(i32::MAX);
     assert_rejected(&game, aid(1), aid_error);
-    game.players.get_mut(sponsor).unwrap().gold = 50_000;
+    game.players
+        .get_mut(sponsor)
+        .unwrap()
+        .gold
+        .set_cents(50_000);
     game.systems.congress.competitions[0]
         .scores
         .insert(donor, i64::MAX);
@@ -345,10 +353,16 @@ fn full_aid_domain_conserves_gold_for_unsampled_fixed_point_contribution() {
     };
     assert!(options.contains(1234));
     assert!(view.allows(&contribution).unwrap());
-    let total: i32 = sim.game.players.iter().map(|(_, p)| p.gold).sum();
+    let total: i32 = sim.game.players.iter().map(|(_, p)| p.gold.cents()).sum();
     sim.execute(member, contribution).unwrap();
     let mut game = sim.game;
-    assert_eq!(total, game.players.iter().map(|(_, p)| p.gold).sum::<i32>());
+    assert_eq!(
+        total,
+        game.players
+            .iter()
+            .map(|(_, p)| p.gold.cents())
+            .sum::<i32>()
+    );
     assert_eq!(
         game.systems.congress.competitions[0].scores[&PlayerId(1)],
         12_340
@@ -357,7 +371,7 @@ fn full_aid_domain_conserves_gold_for_unsampled_fixed_point_contribution() {
     let member = PlayerId(1);
     assert!(c::send_aid_project_allowed(&game, member));
     assert!(!c::send_aid_project_allowed(&game, recipient));
-    let recipient_gold = game.players.get(recipient).unwrap().gold;
+    let recipient_gold = game.players.get(recipient).unwrap().gold.cents();
     c::send_aid_project_completed(&mut game, recipient);
     c::send_aid_project_completed(&mut game, member);
     assert_eq!(
@@ -365,7 +379,7 @@ fn full_aid_domain_conserves_gold_for_unsampled_fixed_point_contribution() {
         212_340
     );
     assert_eq!(
-        game.players.get(recipient).unwrap().gold,
+        game.players.get(recipient).unwrap().gold.cents(),
         recipient_gold + 20_000
     );
     assert!(
@@ -683,7 +697,12 @@ fn recipient_private_treasury_does_not_change_advertised_aid_space() {
     };
     assert!(sim.validate(donor, &aid).is_ok());
     let before = advertised(&sim);
-    sim.game.players.get_mut(PlayerId(0)).unwrap().gold = i32::MAX;
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .gold
+        .set_cents(i32::MAX);
     assert_eq!(advertised(&sim), before);
     assert!(sim.validate(donor, &aid).is_err());
 }

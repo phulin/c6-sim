@@ -62,7 +62,7 @@ fn fixture(occupied: u8) -> (Simulator, CityId, PlayerId) {
     sim.game.board.get_mut(plot).unwrap().district = Some(district);
     let p = sim.game.players.get_mut(actor).unwrap();
     p.civics.insert("natural_history".into());
-    p.gold = 1_000_000;
+    p.gold.set_cents(1_000_000);
     p.research.selected = Some("pottery".into());
     p.civic_research.selected = Some("code_of_laws".into());
     sim.game

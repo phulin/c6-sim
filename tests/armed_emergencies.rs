@@ -49,7 +49,7 @@ fn fixture() -> (Ruleset, Game) {
         p.known_plots.clear();
         p.met.extend((0..5).map(PlayerId));
         p.diplomatic_favor = 1000;
-        p.gold = 100_000;
+        p.gold.set_cents(100_000);
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
     }
@@ -297,11 +297,11 @@ fn normal_citystate_capture_enters_external_ballots_and_liberation_awards_once()
     assert_eq!(result.kind, ArmedKind::CityState);
     assert!(result.members_won);
     assert!(result.contributors.contains(&PlayerId(1)));
-    let before = sim.game.players.get(PlayerId(1)).unwrap().gold;
+    let before = sim.game.players.get(PlayerId(1)).unwrap().gold.cents();
     c::on_player_turn(&rules, &mut sim.game, PlayerId(1));
     let envoys = sim.game.players.get(PlayerId(1)).unwrap().envoys[&PlayerId(4)];
     assert_eq!(
-        sim.game.players.get(PlayerId(1)).unwrap().gold - before,
+        sim.game.players.get(PlayerId(1)).unwrap().gold.cents() - before,
         envoys as i32 * 100
     );
     let favor = sim.game.players.get(PlayerId(1)).unwrap().diplomatic_favor;

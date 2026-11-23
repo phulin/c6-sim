@@ -67,7 +67,7 @@ fn fixture() -> (Simulator, PlayerId, UnitId) {
     )
     .unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.gold = 1_000_000;
+    player.gold.set_cents(1_000_000);
     player.resources.extend([
         ("iron".into(), 100),
         ("niter".into(), 100),
@@ -201,7 +201,12 @@ fn city_state_actor_waives_strategic_cost_but_its_suzerain_pays() {
     assert_eq!(sim.game.units.get(resident).unwrap().kind, "warrior");
     sim.game.active_player = state;
     let funds = 100_000;
-    sim.game.players.get_mut(state).unwrap().gold = funds;
+    sim.game
+        .players
+        .get_mut(state)
+        .unwrap()
+        .gold
+        .set_cents(funds);
     unlock(&mut sim, state, &["swordsman"]);
     admitted(&sim, state, resident, true);
     let (_, quote) = plan(&sim, state, resident).unwrap();
@@ -209,7 +214,7 @@ fn city_state_actor_waives_strategic_cost_but_its_suzerain_pays() {
     let replacement = upgrade_replacement::upgrade(&mut sim, state, resident);
     assert_eq!(sim.game.units.get(replacement).unwrap().kind, "swordsman");
     assert_eq!(
-        sim.game.players.get(state).unwrap().gold,
+        sim.game.players.get(state).unwrap().gold.cents(),
         funds - quote.gold
     );
 }
@@ -796,8 +801,8 @@ fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
         expected_roster.push(upgraded_id);
         assert_eq!(sim.game.players.get(actor).unwrap().units, expected_roster);
         assert_eq!(
-            sim.game.players.get(actor).unwrap().gold,
-            player.gold - quote.gold
+            sim.game.players.get(actor).unwrap().gold.cents(),
+            player.gold.cents() - quote.gold
         );
         let payment = quote.resource.unwrap();
         assert_eq!(
@@ -837,13 +842,23 @@ fn final_funding_failure_does_not_fall_back_or_mutate_pending_quests() {
         .unwrap()
         .resources
         .insert(payment.resource.clone(), payment.amount);
-    sim.game.players.get_mut(actor).unwrap().gold = quote.gold - 1;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(quote.gold - 1);
     rejects_atomically(&mut sim, actor, unit, "insufficient");
-    sim.game.players.get_mut(actor).unwrap().gold = quote.gold;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(quote.gold);
     admitted(&sim, actor, unit, true);
     let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
     assert_eq!(sim.game.units.get(unit).unwrap().kind, "musketman");
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
     assert_eq!(
         sim.game.players.get(actor).unwrap().resources[&payment.resource],
         0
@@ -1070,10 +1085,13 @@ fn endpoint_resources_and_formation_discounts_are_applied_once() {
         assert_eq!(quote.resource.is_none(), same_resource);
         let iron = sim.game.players.get(actor).unwrap().resources["iron"];
         let niter = sim.game.players.get(actor).unwrap().resources["niter"];
-        let gold = sim.game.players.get(actor).unwrap().gold;
+        let gold = sim.game.players.get(actor).unwrap().gold.cents();
         admitted(&sim, actor, unit, true);
         let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
-        assert_eq!(sim.game.players.get(actor).unwrap().gold, gold - quote.gold);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().gold.cents(),
+            gold - quote.gold
+        );
         assert_eq!(sim.game.players.get(actor).unwrap().resources["iron"], iron);
         assert_eq!(
             sim.game.players.get(actor).unwrap().resources["niter"],
@@ -1209,13 +1227,23 @@ fn field_upgrade_uses_current_production_prices_at_game_speed() {
     };
     let expected = (670 + 2 * (cost("swordsman") - cost("warrior"))) / 500 * 500;
     assert_eq!(expected, 14_000);
-    sim.game.players.get_mut(actor).unwrap().gold = expected - 1;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(expected - 1);
     rejects_atomically(&mut sim, actor, unit, "insufficient gold");
-    sim.game.players.get_mut(actor).unwrap().gold = expected;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(expected);
     admitted(&sim, actor, unit, true);
     assert_eq!(plan(&sim, actor, unit).unwrap().1.gold, expected);
     sim.execute(actor, Command::UpgradeUnit { unit }).unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
 }
 
 #[test]
@@ -1247,13 +1275,23 @@ fn minimum_gold_precedes_levy_discount_and_final_rounding() {
                 });
         }
         if expected != 0 {
-            sim.game.players.get_mut(actor).unwrap().gold = expected - 1;
+            sim.game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .gold
+                .set_cents(expected - 1);
             rejects_atomically(&mut sim, actor, unit, "insufficient gold");
         }
-        sim.game.players.get_mut(actor).unwrap().gold = expected;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .gold
+            .set_cents(expected);
         admitted(&sim, actor, unit, true);
         assert_eq!(plan(&sim, actor, unit).unwrap().1.gold, expected);
         sim.execute(actor, Command::UpgradeUnit { unit }).unwrap();
-        assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+        assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
     }
 }

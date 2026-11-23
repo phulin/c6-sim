@@ -976,7 +976,7 @@ impl PlunderPlan {
             let route = remove_route(game, id).unwrap();
             let gold = plunder_gold(rules, game, &route, percent);
             let player = game.players.get_mut(self.actor).unwrap();
-            player.gold = player.gold.saturating_add(gold);
+            player.gold.add_yield_cents(i64::from(gold));
             crate::lifecycle::remove_unit(rules, game, route.trader);
             events.push(format!("Trade route plundered for {} Gold", gold / 100));
         }

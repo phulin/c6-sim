@@ -591,7 +591,7 @@ fn pillaged_buildings_require_repair_instead_of_new_construction() {
         .unwrap()
         .technologies
         .insert("writing".into());
-    game.players.get_mut(a).unwrap().gold = 100_000;
+    game.players.get_mut(a).unwrap().gold.set_cents(100_000);
     let building = Production::Building("library".into());
     assert!(query::can_purchase(&rules, &game, city_id, &building, false).is_ok());
     let inventory = &mut game.districts.get_mut(district).unwrap().buildings;
@@ -1344,7 +1344,7 @@ fn construction_fixture() -> (Ruleset, Game, PlayerId, CityId) {
     player.capital = Some(id);
     player.technologies = rules.technologies.keys().cloned().collect();
     player.civics = rules.civics.keys().cloned().collect();
-    player.gold = 1_000_000;
+    player.gold.set_cents(1_000_000);
     player.faith = 1_000_000;
     configuration_fixture::repair_state(&mut rules, &mut game, actor);
     reveal_construction_fixture(&mut game, actor);
@@ -2097,7 +2097,7 @@ fn stock_purchase_preview_checks_funds_and_leaves_occupancy_to_execution() {
     use c6_sim::{Command, Simulator, engine::Currency};
 
     let (rules, mut game, actor, city) = construction_fixture();
-    game.players.get_mut(actor).unwrap().gold = 0;
+    game.players.get_mut(actor).unwrap().gold.set_cents(0);
     game.players.get_mut(actor).unwrap().faith = 0;
     let mut sim = Simulator {
         rules: rules.into(),
@@ -2108,7 +2108,12 @@ fn stock_purchase_preview_checks_funds_and_leaves_occupancy_to_execution() {
             .iter()
             .any(|c| matches!(c, Command::Purchase { .. }))
     );
-    sim.game.players.get_mut(actor).unwrap().gold = 1_000_000;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(1_000_000);
     let kind = "spec_ops";
     let command = Command::Purchase {
         city,
@@ -2545,7 +2550,7 @@ fn stock_city_recruitment_without_a_legal_plot_preserves_owner_ids_and_gold_upke
     assert_eq!(bank.invested(&item), 0);
     assert_eq!(bank.overflow, 17);
     let charge = query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false).unwrap();
-    let starting_gold = sim.game.players.get(actor).unwrap().gold;
+    let starting_gold = sim.game.players.get(actor).unwrap().gold.cents();
     sim.execute(
         actor,
         Command::Purchase {
@@ -2556,7 +2561,7 @@ fn stock_city_recruitment_without_a_legal_plot_preserves_owner_ids_and_gold_upke
     )
     .unwrap();
     assert_eq!(
-        sim.game.players.get(actor).unwrap().gold,
+        sim.game.players.get(actor).unwrap().gold.cents(),
         starting_gold - charge
     );
     assert!(sim.game.units.is_empty());

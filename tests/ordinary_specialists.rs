@@ -874,7 +874,7 @@ fn all_yields_reach_actual_turn_sinks_once_and_assignments_add_no_great_person_p
     next_activation(&mut paired, actor);
     let a = sim.game.players.get(actor).unwrap();
     let b = paired.game.players.get(actor).unwrap();
-    assert_eq!(a.gold - b.gold, 250);
+    assert_eq!(a.gold.cents() - b.gold.cents(), 250);
     assert_eq!(a.faith - b.faith, 600);
     assert_eq!(a.research.invested(&tech) - b.research.invested(&tech), 400);
     assert_eq!(

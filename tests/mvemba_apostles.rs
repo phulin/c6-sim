@@ -82,7 +82,7 @@ fn fixture(leader: &str) -> (Simulator, CityId, ReligionId) {
     p.leader = leader.into();
     p.cities.push(city);
     p.capital = Some(city);
-    p.gold = 10_000_000;
+    p.gold.set_cents(10_000_000);
     p.technologies.extend(rules.technologies.keys().cloned());
     p.civics.extend(rules.civics.keys().cloned());
     p.visible.extend((0..144).map(PlotId));
@@ -139,7 +139,7 @@ fn apostles(sim: &Simulator) -> Vec<UnitId> {
 #[test]
 fn both_districts_grant_initialized_apostles_and_external_promotions_once() {
     let (mut sim, city, faith) = fixture("mvemba_a_nzinga");
-    let gold = sim.game.players.get(PlayerId(0)).unwrap().gold;
+    let gold = sim.game.players.get(PlayerId(0)).unwrap().gold.cents();
     for kind in ["mbanza", "theater_square"] {
         let target = item(&sim, city, kind);
         complete(&mut sim, city, target.clone());
@@ -171,7 +171,10 @@ fn both_districts_grant_initialized_apostles_and_external_promotions_once() {
         );
     }
     assert_eq!(apostles(&sim).len(), 2);
-    assert_eq!(sim.game.players.get(PlayerId(0)).unwrap().gold, gold);
+    assert_eq!(
+        sim.game.players.get(PlayerId(0)).unwrap().gold.cents(),
+        gold
+    );
     assert!(sim.game.systems.religion.purchase_counts.is_empty());
     let json = sim.snapshot_json().unwrap();
     let loaded = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();

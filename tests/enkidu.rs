@@ -135,8 +135,8 @@ fn actual_mine_pillage_bilateral_healing_and_snapshot_rng() {
     let b = unit(&mut g, 1, 41);
     let mut loaded: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
     let before = serde_json::to_string(&g.rng).unwrap();
-    let base_a = g.players.get(PlayerId(0)).unwrap().gold;
-    let base_b = g.players.get(PlayerId(1)).unwrap().gold;
+    let base_a = g.players.get(PlayerId(0)).unwrap().gold.cents();
+    let base_b = g.players.get(PlayerId(1)).unwrap().gold.cents();
     pillage(&r, &mut g, 0, a, "mine");
     pillage(&r, &mut loaded, 0, a, "mine");
     assert_eq!(
@@ -144,8 +144,8 @@ fn actual_mine_pillage_bilateral_healing_and_snapshot_rng() {
         serde_json::to_value(&loaded).unwrap()
     );
     assert_eq!(
-        g.players.get(PlayerId(0)).unwrap().gold - base_a,
-        g.players.get(PlayerId(1)).unwrap().gold - base_b
+        g.players.get(PlayerId(0)).unwrap().gold.cents() - base_a,
+        g.players.get(PlayerId(1)).unwrap().gold.cents() - base_b
     );
     assert_eq!(before, serde_json::to_string(&g.rng).unwrap());
     g.units.get_mut(a).unwrap().hp = 10;
@@ -420,7 +420,7 @@ fn coastal_infrastructure_raid_shares_base_and_scaled_loot_once() {
             .gold;
         assert!(base_gold > baseline);
 
-        let before = [actor, ally].map(|id| sim.game.players.get(id).unwrap().gold);
+        let before = [actor, ally].map(|id| sim.game.players.get(id).unwrap().gold.cents());
         let c = engine::Command::System(SystemCommand::Tactics(Command::CoastalRaid {
             unit: a,
             plot: PlotId(41),
@@ -430,7 +430,7 @@ fn coastal_infrastructure_raid_shares_base_and_scaled_loot_once() {
         assert!(sim.execute(actor, c).is_err());
         for (id, before) in [actor, ally].into_iter().zip(before) {
             assert_eq!(
-                sim.game.players.get(id).unwrap().gold - before,
+                sim.game.players.get(id).unwrap().gold.cents() - before,
                 base_gold + loot
             );
         }
@@ -473,8 +473,8 @@ fn coastal_tribal_village_reward_is_independent_of_loot() {
     promoted.execute(actor, c).unwrap();
     assert!(!promoted.game.systems.npc.villages.contains(&village));
     assert_eq!(
-        promoted.game.players.get(actor).unwrap().gold,
-        plain.game.players.get(actor).unwrap().gold
+        promoted.game.players.get(actor).unwrap().gold.cents(),
+        plain.game.players.get(actor).unwrap().gold.cents()
     );
 }
 #[test]

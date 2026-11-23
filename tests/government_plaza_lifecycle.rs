@@ -63,7 +63,7 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, PlotId) {
     }
     s.game.cities.get_mut(city).unwrap().population = 10;
     for (_, p) in s.game.players.iter_mut() {
-        p.gold = 1_000_000;
+        p.gold.set_cents(1_000_000);
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
     }

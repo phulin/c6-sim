@@ -30,7 +30,7 @@ fn fixture() -> (Ruleset, Game) {
         p.civilization = "canada".into();
         p.leader = "wilfrid_laurier".into();
         p.diplomatic_favor = 0;
-        p.gold = 100_000;
+        p.gold.set_cents(100_000);
     }
     let religion = game.world.religions.insert(Religion {
         founder: PlayerId(6),

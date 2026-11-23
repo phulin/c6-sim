@@ -470,7 +470,7 @@ fn district_purchase_uses_the_advertised_placed_site_and_locked_cost() {
     // Directly completing this track also consumes any setup boost investments.
     player.research = Default::default();
     let charge = locked_cost * 4;
-    player.gold = charge + 7;
+    player.gold.set_cents(charge + 7);
     assert!(
         c6_sim::city_economy::district_cost(&rules, &game, city, "campus").unwrap() * 4
             > charge + 7
@@ -495,7 +495,7 @@ fn district_purchase_uses_the_advertised_placed_site_and_locked_cost() {
     );
     sim.execute(actor, command).unwrap();
 
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 7);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 7);
     assert_eq!(sim.game.board.get(plot).unwrap().district, Some(site));
     let district = sim.game.districts.get(site).unwrap();
     assert_eq!(district.construction, ConstructionStatus::Complete);

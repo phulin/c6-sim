@@ -35,7 +35,11 @@ fn fixture() -> (Ruleset, Game) {
         .unwrap()
         .met
         .insert(PlayerId(0));
-    game.players.get_mut(PlayerId(1)).unwrap().gold = 10000;
+    game.players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .gold
+        .set_cents(10000);
     game.players
         .get_mut(PlayerId(0))
         .unwrap()
@@ -140,7 +144,7 @@ fn asymmetric_contact_receipt_grants_both_responses_through_view_and_engine() {
             })
         );
         assert_eq!(
-            sim.game.players.get(PlayerId(1)).unwrap().gold,
+            sim.game.players.get(PlayerId(1)).unwrap().gold.cents(),
             if accept { 9900 } else { 10000 }
         );
         assert!(responses(&rules, &sim.game, PlayerId(0)).is_empty());
@@ -204,7 +208,7 @@ fn accepted_response_applies_both_baskets_and_charges_mission_fee_once() {
     sender.diplomatic_favor = 10;
     sender.resources.insert("iron".into(), 8);
     let receiver = game.players.get_mut(recipient).unwrap();
-    receiver.gold = 1000;
+    receiver.gold.set_cents(1000);
     receiver.diplomatic_favor = 3;
     receiver.resources.insert("iron".into(), 2);
     receiver.resources.insert("horses".into(), 5);
@@ -239,7 +243,7 @@ fn accepted_response_applies_both_baskets_and_charges_mission_fee_once() {
     assert_eq!(sim.game.rng, rng);
     let sender = sim.game.players.get(proposer).unwrap();
     let receiver = sim.game.players.get(recipient).unwrap();
-    assert_eq!((sender.gold, receiver.gold), (7000, 1500));
+    assert_eq!((sender.gold.cents(), receiver.gold.cents()), (7000, 1500));
     assert_eq!((sender.diplomatic_favor, receiver.diplomatic_favor), (6, 7));
     assert_eq!(
         (sender.resources["iron"], receiver.resources["iron"]),
@@ -297,7 +301,11 @@ fn withdrawals_expiry_counteroffers_and_nonrecipient_privacy() {
         .unwrap()
         .met
         .insert(PlayerId(1));
-    game.players.get_mut(PlayerId(0)).unwrap().gold = 1000;
+    game.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .gold
+        .set_cents(1000);
     propose(&rules, &mut game, PlayerId(0), PlayerId(1));
     // Opposite directional offers are independent; each recipient gets only its own.
     assert_eq!(responses(&rules, &game, PlayerId(0)).len(), 2);
@@ -337,7 +345,7 @@ fn withdrawals_expiry_counteroffers_and_nonrecipient_privacy() {
 fn acceptance_rechecks_assets_without_leaking_foreign_inventory() {
     let (rules, mut game) = fixture();
     let before = serde_json::to_value(responses(&rules, &game, PlayerId(0))).unwrap();
-    game.players.get_mut(PlayerId(1)).unwrap().gold = 0;
+    game.players.get_mut(PlayerId(1)).unwrap().gold.set_cents(0);
     game.players
         .get_mut(PlayerId(1))
         .unwrap()

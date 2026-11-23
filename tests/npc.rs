@@ -552,7 +552,12 @@ fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
         .unwrap();
     let price = city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, village).unwrap();
     let original_gold = price + 1000;
-    sim.game.players.get_mut(actor).unwrap().gold = original_gold;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(original_gold);
     sim.game.rng.gameplay = Rng::stock_gameplay(40);
     let mut territorial_rng = sim.game.rng.clone();
     territorial_rng.gameplay.next_u64(); // Culture border selection.
@@ -595,7 +600,7 @@ fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
         assert!(game.cities.get(city).unwrap().territory.contains(&village));
         assert!(!game.systems.npc.villages.contains(&village));
         assert_eq!(
-            game.players.get(actor).unwrap().gold,
+            game.players.get(actor).unwrap().gold.cents(),
             original_gold + 4000 - spent
         );
         assert_eq!(village_moments(game), [(actor, village, 1)]);
@@ -2115,7 +2120,7 @@ fn sea_rise_removes_sites_and_releases_camp_units_without_a_reward() {
             .map(|(id, player)| {
                 (
                     id,
-                    player.gold,
+                    player.gold.cents(),
                     player.faith,
                     player.era_score,
                     player.units.clone(),
@@ -2244,7 +2249,7 @@ fn anarchy_sumerian_camp_clear_runs_reward_rng_and_callbacks_with_zero_gold() {
         game: sim.game.clone(),
     };
     government_fixture::enter(&sim.rules, &mut sim.game, actor);
-    let gold = sim.game.players.get(actor).unwrap().gold;
+    let gold = sim.game.players.get(actor).unwrap().gold.cents();
     let before_rng = sim.game.rng.clone();
     sim.execute(
         actor,
@@ -2263,7 +2268,7 @@ fn anarchy_sumerian_camp_clear_runs_reward_rng_and_callbacks_with_zero_gold() {
             },
         )
         .unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, gold);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), gold);
     assert_eq!(sim.game.rng, control.game.rng);
     let receipts = &sim.game.systems.npc.village_reward_receipts;
     assert_eq!(receipts, &control.game.systems.npc.village_reward_receipts);

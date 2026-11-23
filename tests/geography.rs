@@ -346,7 +346,7 @@ fn lysefjord_grants_one_next_promotion_per_ship_type() {
     game.units.get_mut(ship).unwrap().experience = 15;
     let player = game.players.get_mut(actor).unwrap();
     player.technologies.insert("cartography".into());
-    player.gold = 100_000;
+    player.gold.set_cents(100_000);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator {
         rules: Arc::new(rules),
@@ -446,7 +446,7 @@ fn adjacent_harbor_grants_lysefjord_promotion_at_alternate_deployment() {
     .unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
     let city = player.cities[0];
-    player.gold = 100_000;
+    player.gold.set_cents(100_000);
     player.technologies.insert("sailing".into());
     let district = sim.game.districts.insert(District {
         city,

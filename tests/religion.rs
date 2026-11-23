@@ -1609,9 +1609,9 @@ fn founder_benefits_and_worship_category_are_exclusive() {
         )
         .is_err()
     );
-    let before = g.players.get(PlayerId(0)).unwrap().gold;
+    let before = g.players.get(PlayerId(0)).unwrap().gold.cents();
     religion::on_player_turn(&r, &mut g, PlayerId(0));
-    assert!(g.players.get(PlayerId(0)).unwrap().gold > before);
+    assert!(g.players.get(PlayerId(0)).unwrap().gold.cents() > before);
     assert!(!religion::worship_building_allowed(&r, &g, a, "wat"));
     assert!(religion::worship_building_allowed(&r, &g, a, "mosque"));
 }
@@ -1645,9 +1645,9 @@ fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
         .insert("feed_the_world".into());
     assert_eq!(religion::housing(&r, &g, a), 4);
     assert_eq!(religion::city_yields(&r, &g, a).food, 600);
-    let gold = g.players.get(PlayerId(0)).unwrap().gold;
+    let gold = g.players.get(PlayerId(0)).unwrap().gold.cents();
     religion::on_player_turn(&r, &mut g, PlayerId(0));
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold - gold, 300);
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold.cents() - gold, 300);
 
     let campus = g.districts.insert(District {
         city: a,

@@ -368,13 +368,13 @@ fn direct_accession_requires_external_response_and_survives_snapshot() {
             .defection_options(target)
             .is_none()
     );
-    let old_gold = game.players.get(E).unwrap().gold;
+    let old_gold = game.players.get(E).unwrap().gold.cents();
     let old_grievances = game.systems.diplomacy.grievances.len();
     respond(&rules, &mut game, true, target);
     assert_eq!(game.cities.get(target).unwrap().owner, E);
     assert_eq!(game.cities.get(target).unwrap().loyalty, 100);
     assert!(!game.cities.get(target).unwrap().occupied);
-    assert_eq!(game.players.get(E).unwrap().gold, old_gold);
+    assert_eq!(game.players.get(E).unwrap().gold.cents(), old_gold);
     assert_eq!(game.systems.diplomacy.grievances.len(), old_grievances);
     assert!(
         !game

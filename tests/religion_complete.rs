@@ -351,7 +351,7 @@ fn translators_proselytizers_and_indulgence_rewards_are_atomic() {
         "indulgence_vendor".into(),
     ]);
     g.cities.get_mut(b).unwrap().population = 3;
-    let gold = g.players.get(PlayerId(0)).unwrap().gold;
+    let gold = g.players.get(PlayerId(0)).unwrap().gold.cents();
     religion::apply(
         &r,
         &mut g,
@@ -364,7 +364,10 @@ fn translators_proselytizers_and_indulgence_rewards_are_atomic() {
         64
     );
     assert_eq!(g.cities.get(b).unwrap().religious_pressure[&faith], 660);
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, gold + 10000);
+    assert_eq!(
+        g.players.get(PlayerId(0)).unwrap().gold.cents(),
+        gold + 10000
+    );
     let before = serde_json::to_string(&g).unwrap();
     let restored: Game = serde_json::from_str(&before).unwrap();
     assert_eq!(
@@ -2798,12 +2801,18 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
         religion::founder_recurring_yields(&rules, &game, adopter),
         Yields::ZERO
     );
-    let founder_gold = game.players.get(founder).unwrap().gold;
-    let adopter_gold = game.players.get(adopter).unwrap().gold;
+    let founder_gold = game.players.get(founder).unwrap().gold.cents();
+    let adopter_gold = game.players.get(adopter).unwrap().gold.cents();
     religion::on_player_turn(&rules, &mut game, founder);
     religion::on_player_turn(&rules, &mut game, adopter);
-    assert_eq!(game.players.get(founder).unwrap().gold - founder_gold, 600);
-    assert_eq!(game.players.get(adopter).unwrap().gold, adopter_gold);
+    assert_eq!(
+        game.players.get(founder).unwrap().gold.cents() - founder_gold,
+        600
+    );
+    assert_eq!(
+        game.players.get(adopter).unwrap().gold.cents(),
+        adopter_gold
+    );
     game.players.get_mut(adopter).unwrap().leader = "mvemba_a_nzinga".into();
     assert_eq!(
         religion::founder_recurring_yields(&rules, &game, adopter).gold,
@@ -2985,7 +2994,7 @@ fn unique_founder_districts_use_their_registered_base_families() {
     let before = g.players.get(PlayerId(0)).unwrap().clone();
     religion::on_player_turn(&r, &mut g, PlayerId(0));
     let p = g.players.get(PlayerId(0)).unwrap();
-    assert_eq!(p.gold - before.gold, 100);
+    assert_eq!(p.gold.cents() - before.gold.cents(), 100);
     // Founder Science is credited once with frozen city income by ordinary
     // settlement, rather than again by this later religion-system helper.
     assert_eq!(p.research.overflow, before.research.overflow);
@@ -3548,7 +3557,10 @@ fn founder_income_stays_suppressed_even_on_zero_remaining_foreign_interval() {
         let before = g.players.get(PlayerId(0)).unwrap().clone();
         religion::on_player_turn(&r, &mut g, PlayerId(0));
         let after = g.players.get(PlayerId(0)).unwrap();
-        assert_eq!((after.gold, after.faith), (before.gold, before.faith));
+        assert_eq!(
+            (after.gold.cents(), after.faith),
+            (before.gold.cents(), before.faith)
+        );
         assert_eq!(after.research.overflow, before.research.overflow);
         assert_eq!(after.civic_research.overflow, before.civic_research.overflow);
     }

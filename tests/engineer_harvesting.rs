@@ -171,7 +171,7 @@ fn authored_engineer_credits_all_three_yield_types_and_consumes_work_activation(
         sim.game.cities.get_mut(city).unwrap().food =
             FoodBank::from_raw_q8(FoodBank::from_hundredths(threshold).raw_q8() - 1);
         sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Marsh);
-        let gold = sim.game.players.get(actor).unwrap().gold;
+        let gold = sim.game.players.get(actor).unwrap().gold.cents();
         let rng = serde_json::to_string(&sim.game.rng).unwrap();
         let action = command(engineer, city);
         let view = sim.player_view().unwrap();
@@ -188,7 +188,10 @@ fn authored_engineer_credits_all_three_yield_types_and_consumes_work_activation(
                 );
             }
             "stone" => assert_eq!(c.production_bank.overflow, grant),
-            "copper" => assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + grant),
+            "copper" => assert_eq!(
+                sim.game.players.get(actor).unwrap().gold.cents(),
+                gold + grant
+            ),
             _ => unreachable!(),
         }
         let unit = sim.game.units.get(engineer).unwrap();
@@ -438,7 +441,7 @@ fn recruitment_fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
     player.technologies.insert("military_engineering".into());
     player.research.selected = Some("mining".into());
     player.civic_research.selected = Some("code_of_laws".into());
-    player.gold = 100_000;
+    player.gold.set_cents(100_000);
     assert!(grant_building(&sim.rules, &mut sim.game, city, "barracks").unwrap());
     (sim, actor, city, district)
 }
@@ -567,10 +570,13 @@ fn recruitment_choices_and_commands_require_an_intact_local_armory() {
     buildings.install("armory".into());
     check(&mut sim, None);
     let existing = sim.game.players.get(actor).unwrap().units.clone();
-    let gold = sim.game.players.get(actor).unwrap().gold;
+    let gold = sim.game.players.get(actor).unwrap().gold.cents();
     let price = query::purchase_cost(&sim.rules, &sim.game, actor, city, &engineer, false).unwrap();
     sim.execute(actor, purchase).unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, gold - price);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold.cents(),
+        gold - price
+    );
     let recruits: Vec<_> = sim
         .game
         .units

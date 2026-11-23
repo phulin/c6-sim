@@ -145,7 +145,12 @@ fn tying_the_lead_expels_the_former_suzerains_army_before_returning_the_levy() {
     let missionary = unit(&mut sim.game, FORMER, "missionary", BORDER);
     let levied = unit(&mut sim.game, CITY_STATE, "warrior", LEVY_PLOT);
     let price = diplomacy::levy_price(&sim.rules, &sim.game, FORMER, CITY_STATE);
-    sim.game.players.get_mut(FORMER).unwrap().gold = price + 1;
+    sim.game
+        .players
+        .get_mut(FORMER)
+        .unwrap()
+        .gold
+        .set_cents(price + 1);
     diplomacy::apply_checked(
         &sim.rules,
         &mut sim.game,
@@ -194,7 +199,12 @@ fn lost_suzerainty_expels_levied_units_before_aligning_the_new_suzerains_war() {
     let levied = unit(&mut sim.game, CITY_STATE, "warrior", LEVY_PLOT);
     sim.game.diplomacy.relation_mut(FORMER, RIVAL).at_war = true;
     let price = diplomacy::levy_price(&sim.rules, &sim.game, FORMER, CITY_STATE);
-    sim.game.players.get_mut(FORMER).unwrap().gold = price + 1;
+    sim.game
+        .players
+        .get_mut(FORMER)
+        .unwrap()
+        .gold
+        .set_cents(price + 1);
     diplomacy::apply_checked(
         &sim.rules,
         &mut sim.game,

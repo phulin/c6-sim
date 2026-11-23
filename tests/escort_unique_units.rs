@@ -512,7 +512,7 @@ fn upgrade_removes_unique_budget_and_bonus_and_preserves_companion() {
     linked(&mut s, j, c);
     s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(PlayerId(0));
     let p = s.game.players.get_mut(PlayerId(0)).unwrap();
-    p.gold = 1_000_000;
+    p.gold.set_cents(1_000_000);
     p.technologies.insert("refining".into());
     p.resources.insert("coal".into(), 100);
     let j = upgrade_replacement::upgrade(&mut s, PlayerId(0), j);

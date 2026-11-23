@@ -501,11 +501,15 @@ fn unique_wonder_race_preserves_the_losing_city_investment() {
 #[test]
 fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
     let (r, mut g, c) = fixture();
-    g.players.get_mut(PlayerId(0)).unwrap().gold = 10000;
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .gold
+        .set_cents(10000);
     completion(&mut g, &r, c, "big_ben", PlotId(1));
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, 15000);
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold.cents(), 15000);
     completion(&mut g, &r, c, "big_ben", PlotId(1));
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, 15000);
+    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold.cents(), 15000);
     assert_eq!(
         ordinary::policy_slot_bonus(&r, &g, PlayerId(0), PolicySlot::Economic),
         1
@@ -931,7 +935,7 @@ fn projected_policy_status_does_not_reveal_hidden_opponent_state() {
     let (r, g, _) = fixture();
     let mut other = g.clone();
     let opponent = other.players.get_mut(PlayerId(1)).unwrap();
-    opponent.gold = 123456;
+    opponent.gold.set_cents(123456);
     opponent.faith = 98765;
     opponent.policies.insert("cryptography".into());
     opponent.civics.extend(r.civics.keys().cloned());

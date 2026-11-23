@@ -86,7 +86,7 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, UnitId, PlotId) {
     });
     sim.game.players.get_mut(actor).unwrap().units.push(builder);
     for (_, p) in sim.game.players.iter_mut() {
-        p.gold = 100_000;
+        p.gold.set_cents(100_000);
         p.technologies
             .extend(["animal_husbandry", "mining", "sailing", "irrigation"].map(String::from));
         p.civics.insert("early_empire".into());
@@ -389,7 +389,7 @@ fn stale_acceptance_and_whole_agreement_cancellation_keep_completed_transfers_an
             .iter()
             .all(|t| t.until == sim.game.turn + 10)
     );
-    let gold = sim.game.players.get(PlayerId(0)).unwrap().gold;
+    let gold = sim.game.players.get(PlayerId(0)).unwrap().gold.cents();
     sim.game
         .board
         .get_mut(plot)
@@ -410,7 +410,10 @@ fn stale_acceptance_and_whole_agreement_cancellation_keep_completed_transfers_an
             .iter()
             .all(|t| t.agreement == silk)
     );
-    assert_eq!(sim.game.players.get(PlayerId(0)).unwrap().gold, gold);
+    assert_eq!(
+        sim.game.players.get(PlayerId(0)).unwrap().gold.cents(),
+        gold
+    );
     sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::from_whole(2);
     sim.execute(PlayerId(0), EngineCommand::RepairTile { builder })
         .unwrap();
@@ -432,13 +435,16 @@ fn stale_acceptance_and_whole_agreement_cancellation_keep_completed_transfers_an
         .as_mut()
         .unwrap()
         .pillaged = true;
-    let before = sim.game.players.get(PlayerId(2)).unwrap().gold;
+    let before = sim.game.players.get(PlayerId(2)).unwrap().gold.cents();
     accept(&mut sim, 2, stale);
     assert_eq!(
         sim.game.systems.diplomacy.offers[stale as usize].outcome,
         Some(d::OfferOutcome::Unavailable)
     );
-    assert_eq!(sim.game.players.get(PlayerId(2)).unwrap().gold, before);
+    assert_eq!(
+        sim.game.players.get(PlayerId(2)).unwrap().gold.cents(),
+        before
+    );
     assert!(
         sim.game
             .players
@@ -708,10 +714,13 @@ fn engine_source_removal_cancels_bilateral_installments_before_next_decision() {
             .any(|t| t.agreement == agreement)
     );
     assert_eq!(copies(&sim, 1, "honey"), 0);
-    let gold = sim.game.players.get(PlayerId(0)).unwrap().gold;
+    let gold = sim.game.players.get(PlayerId(0)).unwrap().gold.cents();
     sim.game.turn += 1;
     d::on_round(&sim.rules, &mut sim.game);
-    assert_eq!(sim.game.players.get(PlayerId(0)).unwrap().gold, gold);
+    assert_eq!(
+        sim.game.players.get(PlayerId(0)).unwrap().gold.cents(),
+        gold
+    );
 }
 
 #[test]

@@ -380,8 +380,8 @@ fn ordinary_activation_settles_bonus_once_and_preserves_rng() {
             baseline.execute(actor, EngineCommand::EndTurn).unwrap();
         }
         assert_eq!(
-            sim.game.players.get(PlayerId(0)).unwrap().gold
-                - baseline.game.players.get(PlayerId(0)).unwrap().gold,
+            sim.game.players.get(PlayerId(0)).unwrap().gold.cents()
+                - baseline.game.players.get(PlayerId(0)).unwrap().gold.cents(),
             if international { 0 } else { 400 }
         );
         assert_eq!(

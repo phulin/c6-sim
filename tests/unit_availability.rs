@@ -130,7 +130,7 @@ fn unlock(s: &mut Simulator, actor: PlayerId, kind: &str) {
         .technologies
         .extend(def.requirements.technology.clone());
     player.civics.extend(def.requirements.civic.clone());
-    player.gold = 10_000_000;
+    player.gold.set_cents(10_000_000);
     for key in s.rules.resources.keys() {
         player.resources.insert(key.clone(), 100);
     }
@@ -457,7 +457,7 @@ fn missing_unlock_stock_funds_and_spawn_never_prove_permanent_quest_failure() {
     issue(&mut s, actor, cs, "swordsman");
     let player = s.game.players.get_mut(actor).unwrap();
     player.resources.clear();
-    player.gold = 0;
+    player.gold.set_cents(0);
     let center = s.game.cities.get(city).unwrap().plot;
     for plot in std::iter::once(center).chain(s.game.board.neighbors(center)) {
         s.game.board.get_mut(plot).unwrap().terrain = c6_sim::model::Terrain::Ocean;
@@ -934,7 +934,7 @@ fn successor_affordability_uses_city_resource_discounts_and_purchase_currency() 
         .amount;
     let player = s.game.players.get_mut(actor).unwrap();
     player.cities.push(second);
-    player.gold = spendable_gold;
+    player.gold.set_cents(spendable_gold);
     player.faith = 10_000_000;
     player.resources.insert("iron".into(), stock);
     player.governors.push(Governor {

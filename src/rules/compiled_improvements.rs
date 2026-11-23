@@ -324,6 +324,7 @@ mod tests {
                     .next()
                     .unwrap()
                     .1
+                    .yields
             };
             assert_eq!(
                 opening_yields(CitySettlementQueries::new(actor, Some(&catalog))),

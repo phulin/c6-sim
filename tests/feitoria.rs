@@ -216,8 +216,8 @@ fn charges_host_yields_routes_stack_and_live_turn_income() {
         super::owner_activation::next_activation(s, PlayerId(0));
     }
     assert_eq!(
-        sim.game.players.get(PlayerId(0)).unwrap().gold
-            - control.game.players.get(PlayerId(0)).unwrap().gold,
+        sim.game.players.get(PlayerId(0)).unwrap().gold.cents()
+            - control.game.players.get(PlayerId(0)).unwrap().gold.cents(),
         600
     );
 }
@@ -378,9 +378,12 @@ fn normal_pillage_repair_permanence_and_city_transfer() {
         target: PillageTarget::Improvement,
     };
     tactics::validate(&r, &g, PlayerId(0), &pillage).unwrap();
-    let gold_before = g.players.get(PlayerId(0)).unwrap().gold;
+    let gold_before = g.players.get(PlayerId(0)).unwrap().gold.cents();
     tactics::apply(&r, &mut g, PlayerId(0), pillage);
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, gold_before);
+    assert_eq!(
+        g.players.get(PlayerId(0)).unwrap().gold.cents(),
+        gold_before
+    );
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = false;
     let suspended = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
     assert_eq!(full.gold - suspended.gold, 600);

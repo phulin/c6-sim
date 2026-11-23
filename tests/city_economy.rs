@@ -182,14 +182,14 @@ fn opening_cartography_increases_current_gold() {
     set_production(&mut sim, actor, city, Production::Unit("warrior".into()));
     prepare_opening_research(&mut sim, actor, ResearchKind::Technology, "cartography");
     let before = query::city_yields(&sim.rules, &sim.game, city).gold;
-    let opening_gold = sim.game.players.get(actor).unwrap().gold;
+    let opening_gold = sim.game.players.get(actor).unwrap().gold.cents();
     let upkeep = c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor);
 
     owner_activation::next_activation(&mut sim, actor);
 
     let p = sim.game.players.get(actor).unwrap();
     assert!(p.technologies.contains("cartography"));
-    assert_eq!(p.gold - opening_gold, before + 200 - upkeep);
+    assert_eq!(p.gold.cents() - opening_gold, before + 200 - upkeep);
 }
 
 #[test]
@@ -247,7 +247,7 @@ fn opening_feudalism_increases_current_faith_after_gold() {
     set_production(&mut sim, actor, city, Production::Unit("warrior".into()));
     prepare_opening_research(&mut sim, actor, ResearchKind::Civic, "feudalism");
     let p = sim.game.players.get(actor).unwrap();
-    let (opening_gold, opening_faith) = (p.gold, p.faith);
+    let (opening_gold, opening_faith) = (p.gold.cents(), p.faith);
     let before = query::city_yields(&sim.rules, &sim.game, city);
     let upkeep = c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor);
 
@@ -255,7 +255,7 @@ fn opening_feudalism_increases_current_faith_after_gold() {
 
     let p = sim.game.players.get(actor).unwrap();
     assert!(p.civics.contains("feudalism"));
-    assert_eq!(p.gold - opening_gold, before.gold - upkeep);
+    assert_eq!(p.gold.cents() - opening_gold, before.gold - upkeep);
     assert_eq!(p.faith - opening_faith, before.faith + 100);
 }
 
@@ -339,7 +339,7 @@ fn completed_shrine_supplies_faith_and_costs_gold_from_the_following_activation(
             assert!(before.faith >= shrine_faith);
         }
         let p = sim.game.players.get(actor).unwrap();
-        let (opening_gold, opening_faith) = (p.gold, p.faith);
+        let (opening_gold, opening_faith) = (p.gold.cents(), p.faith);
         let unit_upkeep =
             c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor);
 
@@ -355,7 +355,7 @@ fn completed_shrine_supplies_faith_and_costs_gold_from_the_following_activation(
                 .is_installed("shrine")
         );
         assert_eq!(
-            p.gold - opening_gold,
+            p.gold.cents() - opening_gold,
             before.gold - unit_upkeep - expected_upkeep
         );
         assert_eq!(p.faith - opening_faith, before.faith);
@@ -450,7 +450,7 @@ fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
     let rival = game.players.ids().find(|&p| p != actor).unwrap();
     game.players.get_mut(actor).unwrap().met.insert(rival);
     game.players.get_mut(rival).unwrap().met.insert(actor);
-    game.players.get_mut(actor).unwrap().gold = 10_000;
+    game.players.get_mut(actor).unwrap().gold.set_cents(10_000);
     let center = game.cities.get(city).unwrap().plot;
     let plot = query::workable_plots_with_rules(&rules, &game, city)
         .into_iter()
@@ -546,7 +546,7 @@ fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
     choose_research(&mut sim, rival);
     sim.execute(rival, EngineCommand::EndTurn).unwrap();
     assert_eq!(
-        i64::from(sim.game.players.get(actor).unwrap().gold),
+        i64::from(sim.game.players.get(actor).unwrap().gold.cents()),
         i64::from(budget.treasury) + budget.net_income
     );
 }
@@ -933,7 +933,7 @@ fn purchase_is_explicit_connected_and_insufficient_gold_does_not_mutate() {
         .find(|p| economy::eligible_border_tile(&game, city, *p, 3))
         .unwrap();
     let command = Command::BuyTile { city, plot };
-    game.players.get_mut(actor).unwrap().gold = 0;
+    game.players.get_mut(actor).unwrap().gold.set_cents(0);
     let before = serde_json::to_string(&game).unwrap();
     assert!(economy::validate(&rules, &game, actor, &command).is_err());
     assert_eq!(
@@ -943,10 +943,10 @@ fn purchase_is_explicit_connected_and_insufficient_gold_does_not_mutate() {
     assert_eq!(serde_json::to_string(&game).unwrap(), before);
     let cost = economy::tile_purchase_cost(&rules, &game, city, plot).unwrap();
     assert!(cost >= 5000);
-    game.players.get_mut(actor).unwrap().gold = cost;
+    game.players.get_mut(actor).unwrap().gold.set_cents(cost);
     economy::validate(&rules, &game, actor, &command).unwrap();
     economy::apply(&rules, &mut game, actor, command);
-    assert_eq!(game.players.get(actor).unwrap().gold, 0);
+    assert_eq!(game.players.get(actor).unwrap().gold.cents(), 0);
     assert!(game.cities.get(city).unwrap().territory.contains(&plot));
     assert_eq!(game.board.get(plot).unwrap().owner, Some(actor));
     assert!(economy::validate(&rules, &game, actor, &Command::BuyTile { city, plot }).is_err());
@@ -1335,7 +1335,7 @@ fn borrowed_city_economy_uses_exact_specialists_and_charted_purchase_permissions
         .find(|&plot| economy::eligible_border_tile(&game, city, plot, 3))
         .unwrap();
     let cost = economy::tile_purchase_cost(&rules, &game, city, lot).unwrap();
-    game.players.get_mut(actor).unwrap().gold = cost;
+    game.players.get_mut(actor).unwrap().gold.set_cents(cost);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
 
@@ -1405,10 +1405,15 @@ fn borrowed_city_economy_uses_exact_specialists_and_charted_purchase_permissions
     );
     sim.execute(actor, lock(false)).unwrap();
 
-    sim.game.players.get_mut(actor).unwrap().gold = cost - 1;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(cost - 1);
     check(&sim, &[(&buy, false)]);
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.gold = cost;
+    player.gold.set_cents(cost);
     player.visible.remove(&lot);
     sim.game.board.get_mut(lot).unwrap().owner = Some(competitor);
     check(&sim, &[(&buy, false)]);

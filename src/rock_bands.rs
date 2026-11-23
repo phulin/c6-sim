@@ -798,7 +798,7 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
                 let p = game.players.get_mut(actor).unwrap();
                 if stock {
                     let gold = ((venue_tourism / 400) * 100).min(i64::from(i32::MAX)) as i32;
-                    p.gold = p.gold.saturating_add(gold);
+                    p.gold.add_cents(i64::from(gold));
                 } else {
                     p.add_generated_gold_saturating(
                         (venue_tourism / 4).min(i64::from(i32::MAX)) as i32

@@ -71,7 +71,7 @@ fn fixture() -> (Simulator, CityId, PlotId) {
     };
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     for (id, player) in sim.game.players.iter_mut() {
-        player.gold = 1_000_000;
+        player.gold.set_cents(1_000_000);
         player.diplomatic_favor = 100;
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());

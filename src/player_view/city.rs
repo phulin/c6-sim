@@ -4,7 +4,7 @@ use crate::{city_economy::CityState, ids::CityId};
 impl PlayerView<'_> {
     /// The active player's stored Gold balance, in hundredths of Gold.
     pub fn gold(&self) -> i32 {
-        self.player.gold
+        self.player.gold.cents()
     }
 
     /// The active player's stored Faith balance, in hundredths of Faith.
@@ -66,7 +66,7 @@ mod tests {
         let foreign = add_city(&mut game, rival, PlotId(2));
         let missing = CityId(u32::MAX);
         let player = game.players.get_mut(actor).unwrap();
-        player.gold = 5823;
+        player.gold.set_cents(5823);
         player.faith = 479;
         let stored = &mut game.systems.city_economy.cities;
         stored.insert(

@@ -664,7 +664,7 @@ fn stock_deployment_handles_lost_destination_before_due() {
 }
 
 fn gold(sim: &Simulator, player: PlayerId) -> i32 {
-    sim.game.players.get(player).unwrap().gold
+    sim.game.players.get(player).unwrap().gold.cents()
 }
 
 fn budget_income(sim: &Simulator, actor: PlayerId) -> i32 {
@@ -979,12 +979,12 @@ fn pillaged_commercial_hub_is_a_siphon_target_outside_fallout() {
     };
     game.turn += 1;
     espionage::on_player_turn(&rules, &mut game, actor);
-    let before = game.players.get(actor).unwrap().gold;
+    let before = game.players.get(actor).unwrap().gold.cents();
     game.turn = due;
     force_success(&mut game);
     let events = espionage::on_player_turn(&rules, &mut game, actor);
     assert!(events.iter().any(|event| event.contains("success=true")));
-    assert!(game.players.get(actor).unwrap().gold > before);
+    assert!(game.players.get(actor).unwrap().gold.cents() > before);
 }
 
 #[test]

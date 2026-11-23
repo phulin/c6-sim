@@ -73,7 +73,7 @@ impl PlayerView<'_> {
     pub(crate) fn npc_construction_orders(&self) -> Vec<Command> {
         use ConstructionCategory::{Buildings, Districts, Units};
 
-        if self.player.gold <= 0 && self.player.faith <= 0 {
+        if self.player.gold.cents() <= 0 && self.player.faith <= 0 {
             return Vec::new();
         }
         let construction = self.construction();

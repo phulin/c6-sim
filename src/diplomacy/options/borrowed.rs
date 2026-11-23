@@ -96,7 +96,7 @@ impl<'a> BorrowedDiplomacy<'a> {
                 let facts = self.peer(*target)?;
                 (facts.can_negotiate_mission(self.pending_proposal(*target))
                     && mission_available(
-                        self.player.gold,
+                        self.player.gold.spendable_cents(),
                         self.player.civics.contains("diplomatic_service"),
                         self.mission(self.actor, *target),
                         *embassy,
@@ -114,7 +114,7 @@ impl<'a> BorrowedDiplomacy<'a> {
             } => {
                 let facts = self.peer(*target)?;
                 if !facts.can_propose(self.pending_proposal(*target))
-                    || give.immediate_gold_cost() > i64::from(self.player.gold)
+                    || give.immediate_gold_cost() > i64::from(self.player.gold.spendable_cents())
                 {
                     return None;
                 }

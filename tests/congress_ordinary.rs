@@ -35,7 +35,7 @@ fn fixture() -> (Ruleset, Game) {
     game.systems.congress.last_session = 10;
     for (_, player) in game.players.iter_mut() {
         player.diplomatic_favor = 1000;
-        player.gold = 100_000;
+        player.gold.set_cents(100_000);
     }
     (rules, game)
 }
@@ -771,7 +771,7 @@ fn deforestation_pays_real_gold_and_blocks_builder_and_observed_placement_until_
         Target::Feature(ClearableFeature::Woods),
         Side::A,
     );
-    let before = game.players.get(ACTOR).unwrap().gold;
+    let before = game.players.get(ACTOR).unwrap().gold.cents();
     let mut simulator = sim(rules, game);
     simulator
         .execute(ACTOR, EngineCommand::RemoveFeature { builder })
@@ -782,7 +782,7 @@ fn deforestation_pays_real_gold_and_blocks_builder_and_observed_placement_until_
     );
     let whole_gold = 20 * (100 + 9 * progress) / 100;
     assert_eq!(
-        simulator.game.players.get(ACTOR).unwrap().gold,
+        simulator.game.players.get(ACTOR).unwrap().gold.cents(),
         before + 100 * whole_gold
     );
     simulator.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
@@ -901,7 +901,12 @@ fn espionage_ban_cancels_running_operation_without_rng_and_keeps_observation_pri
             && law.target == Target::Mission(Mission::SiphonFunds)
             && law.side == Side::B
     }));
-    sim.game.players.get_mut(PlayerId(1)).unwrap().gold = 1;
+    sim.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .gold
+        .set_cents(1);
     assert_eq!(active_resolutions(&sim), active);
     expire(&mut sim.game);
     assert!(active_resolutions(&sim).is_empty());

@@ -438,7 +438,7 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     };
     assert_eq!(budget.net_income, i64::from(baseline.gold * 120 / 100));
     let player = sim.game.players.get(FIRST).unwrap();
-    let (gold, faith) = (player.gold, player.faith);
+    let (gold, faith) = (player.gold.cents(), player.faith);
     sim.execute(FIRST, Command::EndTurn).unwrap();
     for command in [
         Command::ChooseResearch {
@@ -455,7 +455,7 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     sim.execute(city_state, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, FIRST);
     let player = sim.game.players.get(FIRST).unwrap();
-    assert_eq!(player.gold - gold, baseline.gold * 120 / 100);
+    assert_eq!(player.gold.cents() - gold, baseline.gold * 120 / 100);
     assert_eq!(player.faith - faith, baseline.faith * 108 / 100);
     assert_eq!(
         player.research.invested("pottery"),
@@ -588,8 +588,11 @@ fn camp_reward_follows_the_human_seat_and_game_speed() {
             })
             .unwrap()
             .0;
-        let before = game.players.get(actor).unwrap().gold;
+        let before = game.players.get(actor).unwrap().gold.cents();
         assert!(tactics::clear_outpost(&rules, &mut game, unit, plot));
-        assert_eq!(game.players.get(actor).unwrap().gold - before, base * 67);
+        assert_eq!(
+            game.players.get(actor).unwrap().gold.cents() - before,
+            base * 67
+        );
     }
 }

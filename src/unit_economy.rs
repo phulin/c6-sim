@@ -554,7 +554,7 @@ pub fn pay_resource(player: &mut Player, payment: Option<&ResourcePayment>) -> R
 
 pub fn can_afford_upgrade(player: &Player, quote: &UpgradeQuote) -> bool {
     quote.gold >= 0
-        && (quote.gold == 0 || player.gold >= quote.gold)
+        && (quote.gold == 0 || player.gold.cents() >= quote.gold)
         && can_pay_available(player, quote.resource.as_ref())
 }
 
@@ -564,6 +564,6 @@ pub fn pay_upgrade(player: &mut Player, quote: &UpgradeQuote) -> Result<(), Stri
         return Err("insufficient gold or strategic stock for upgrade".into());
     }
     pay_resource(player, quote.resource.as_ref())?;
-    player.gold -= quote.gold;
+    player.gold.spend_cents(quote.gold);
     Ok(())
 }

@@ -94,7 +94,7 @@ fn fixture_for(leader: &str) -> (Simulator, CityId, DistrictId) {
     let p = g.players.get_mut(actor).unwrap();
     p.cities.push(city);
     p.capital = Some(city);
-    p.gold = 10_000_000;
+    p.gold.set_cents(10_000_000);
     p.technologies
         .extend(["sailing", "celestial_navigation", "shipbuilding"].map(str::to_owned));
     p.resources.insert("horses".into(), 1000);

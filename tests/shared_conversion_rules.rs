@@ -67,7 +67,7 @@ fn scenario_with_plots(plots: [PlotId; 3]) -> (Ruleset, Game, [CityId; 3]) {
             .ids()
             .map(|id| (id, g.board.get(id).unwrap().clone()))
             .collect();
-        p.gold = 1_000_000;
+        p.gold.set_cents(1_000_000);
     }
     let cities = [(A, plots[0]), (B, plots[1]), (C, plots[2])].map(|(owner, plot)| {
         let city = g.cities.insert(City {
@@ -1102,7 +1102,7 @@ fn stock_initiation_rewards_return_after_full_heresy_eviction() {
     actor.leader = "philip_ii".into();
     let city = cities[0];
     let plot = game.cities.get(city).unwrap().plot;
-    let gold = game.players.get(A).unwrap().gold;
+    let gold = game.players.get(A).unwrap().gold.cents();
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,
@@ -1119,7 +1119,7 @@ fn stock_initiation_rewards_return_after_full_heresy_eviction() {
     };
     spread(&mut sim);
     assert_eq!(sim.game.players.get(A).unwrap().research.overflow, 12000);
-    assert_eq!(sim.game.players.get(A).unwrap().gold, gold + 10000);
+    assert_eq!(sim.game.players.get(A).unwrap().gold.cents(), gold + 10000);
     let inquisitor = unit(&mut sim.game, A, "inquisitor", plot);
     let state = sim.game.units.get_mut(inquisitor).unwrap();
     state.religion = Some(heresy);
@@ -1149,7 +1149,7 @@ fn stock_initiation_rewards_return_after_full_heresy_eviction() {
     spread(&mut restored);
     assert_same(&sim, &restored);
     assert_eq!(sim.game.players.get(A).unwrap().research.overflow, 24000);
-    assert_eq!(sim.game.players.get(A).unwrap().gold, gold + 20000);
+    assert_eq!(sim.game.players.get(A).unwrap().gold.cents(), gold + 20000);
     assert_eq!(sim.game.rng, rng);
     for other in &cities[1..] {
         assert!(

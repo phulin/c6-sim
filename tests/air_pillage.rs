@@ -158,7 +158,7 @@ fn improvement_engine_execution_costs_one_attack_no_loot_healing_or_rng() {
     g.units.get_mut(bomber).unwrap().hp = 50;
     g.units.get_mut(bomber).unwrap().attacks_remaining = 2;
     let before = g.rng.clone();
-    let gold = g.players.get(PlayerId(0)).unwrap().gold;
+    let gold = g.players.get(PlayerId(0)).unwrap().gold.cents();
     assert!(advertised(&r, &g, &command));
     let mut sim = Simulator {
         rules: r.into(),
@@ -180,7 +180,10 @@ fn improvement_engine_execution_costs_one_attack_no_loot_healing_or_rng() {
         (u.hp, u.attacks_remaining, u.movement),
         (50, 1, MovementPoints::ZERO)
     );
-    assert_eq!(sim.game.players.get(PlayerId(0)).unwrap().gold, gold);
+    assert_eq!(
+        sim.game.players.get(PlayerId(0)).unwrap().gold.cents(),
+        gold
+    );
     assert_eq!(sim.game.units.get(bomber).unwrap().experience, 0);
     assert_eq!(sim.game.rng, before);
     air::validate_state(&sim.rules, &sim.game).unwrap();

@@ -542,7 +542,7 @@ fn late_start_purchases_are_free_for_the_established_governors_currency() {
             game.world.start_era = StartEra::Modern;
             game.systems.environment.speed_percent = 300;
             let p = game.players.get_mut(actor).unwrap();
-            p.gold = 0;
+            p.gold.set_cents(0);
             p.faith = 0;
             let item = item(&rules, &game, city, "campus");
             let Production::District { plot, .. } = item else {
@@ -617,7 +617,7 @@ fn late_start_purchases_are_free_for_the_established_governors_currency() {
             );
             assert!(district.construction_cost_is_fixed);
             let p = sim.game.players.get(actor).unwrap();
-            assert_eq!((p.gold, p.faith), (0, 0));
+            assert_eq!((p.gold.cents(), p.faith), (0, 0));
         }
     }
 }
@@ -642,7 +642,7 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borr
                 let percent = if speed == 0 { 100 } else { speed as i32 };
                 let charge = construction * if faith { 2 } else { 4 } * percent / 100;
                 let p = game.players.get_mut(actor).unwrap();
-                p.gold = charge;
+                p.gold.set_cents(charge);
                 p.faith = charge;
                 let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
                 let currency = if faith {
@@ -681,7 +681,7 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borr
                 if faith {
                     poor.faith -= 1;
                 } else {
-                    poor.gold -= 1;
+                    poor.gold.add_cents(-i64::from(1));
                 }
                 let rejected = serde_json::to_string(&sim.game).unwrap();
                 assert!(!sim.player_view().unwrap().allows(&command).unwrap());
@@ -703,7 +703,7 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borr
                     if faith {
                         sim.game.players.get(actor).unwrap().faith
                     } else {
-                        sim.game.players.get(actor).unwrap().gold
+                        sim.game.players.get(actor).unwrap().gold.cents()
                     },
                     0
                 );
@@ -943,7 +943,7 @@ fn a_fresh_nonfirst_purchase_receives_discount_and_completion_remains_deferred()
         let target = item(&rules, &game, cities[1], "theater_square");
         governor(&mut game, actor, cities[1], faith);
         let charge = 6_000 * if faith { 2 } else { 4 };
-        game.players.get_mut(actor).unwrap().gold = charge;
+        game.players.get_mut(actor).unwrap().gold.set_cents(charge);
         game.players.get_mut(actor).unwrap().faith = charge;
         let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
         let cmd = Command::Purchase {
@@ -1170,7 +1170,7 @@ fn diplomatic_quarter_reservation_blocks_other_cities_and_production_awards_one_
         .technologies
         .insert("mathematics".into());
     governor(&mut game, actor, other, false);
-    game.players.get_mut(actor).unwrap().gold = 100_000;
+    game.players.get_mut(actor).unwrap().gold.set_cents(100_000);
     let quarter = item(&rules, &game, host, kind);
     let other_quarter = item(&rules, &game, other, kind);
     let select_quarter = Command::SetProduction {
@@ -1261,7 +1261,7 @@ fn purchased_diplomatic_quarter_awards_envoy_only_beside_its_city_center() {
         let kind = "diplomatic_quarter";
         let player = game.players.get_mut(actor).unwrap();
         player.technologies.insert("mathematics".into());
-        player.gold = 100_000;
+        player.gold.set_cents(100_000);
         let before = player.unassigned_envoys;
         governor(&mut game, actor, host, false);
 

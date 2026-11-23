@@ -243,7 +243,7 @@ impl TilePurchaseOwnerFacts {
                 crate::civilization::traits::Trait::LastBestWest,
             ),
             speed: crate::environment::speed_percent(game),
-            gold: player.gold,
+            gold: player.gold.cents(),
         })
     }
 
@@ -658,7 +658,7 @@ impl Plan {
         let mut events = vec!["City economy decision applied".into()];
         match operation {
             Operation::BuyTile { actor, plot, cost } => {
-                game.players.get_mut(actor).unwrap().gold -= cost;
+                game.players.get_mut(actor).unwrap().gold.spend_cents(cost);
                 events.extend(claim(rules, game, city, plot));
                 let s = game.systems.city_economy.cities.entry(city).or_default();
                 s.purchased_tiles = s.purchased_tiles.saturating_add(1);

@@ -34,7 +34,7 @@ fn fixture_at_speed(game_speed: GameSpeed) -> (Simulator, [CityId; 3]) {
     )
     .unwrap();
     for (_, player) in game.players.iter_mut() {
-        player.gold = 1_000_000;
+        player.gold.set_cents(1_000_000);
         player.governor_titles = 20;
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());

@@ -644,7 +644,7 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
             started_turn: sim.game.turn,
         });
     let hidden_owner = sim.game.players.get_mut(B).unwrap();
-    hidden_owner.gold = 100;
+    hidden_owner.gold.set_cents(100);
     hidden_owner.resources.insert("aluminum".into(), 15);
     hidden_owner.space_race = SpaceRacePhase::Expedition(Expedition {
         light_years: 24,

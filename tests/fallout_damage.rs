@@ -33,7 +33,7 @@ fn fixture(city_states: u32, barbarians: bool) -> Simulator {
         .iter_mut()
         .filter(|(_, p)| p.kind == PlayerKind::Major)
     {
-        player.gold = 100_000;
+        player.gold.set_cents(100_000);
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
     }

@@ -390,7 +390,7 @@ fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() 
     .unwrap();
     let yields = query::city_yields(&sim.rules, &sim.game, city);
     let faith = sim.game.players.get(actor).unwrap().faith;
-    let gold = sim.game.players.get(actor).unwrap().gold;
+    let gold = sim.game.players.get(actor).unwrap().gold.cents();
     let theater_square_upkeep = sim.rules.districts["theater_square"].maintenance;
     let lifetime_culture = sim
         .game
@@ -419,7 +419,7 @@ fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() 
         yields.faith
     );
     assert_eq!(
-        sim.game.players.get(actor).unwrap().gold - gold,
+        sim.game.players.get(actor).unwrap().gold.cents() - gold,
         yields.gold - theater_square_upkeep
     );
     assert_eq!(

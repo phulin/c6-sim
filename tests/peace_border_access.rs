@@ -63,7 +63,7 @@ fn fixture() -> (Ruleset, Game) {
             .filter(|p| *p != id)
             .collect();
         player.civics.insert("early_empire".into());
-        player.gold = 10000;
+        player.gold.set_cents(10000);
     }
     for (at, owner) in [
         (8, Some(A)),
@@ -469,7 +469,7 @@ fn failed_and_declined_peace_responses_do_not_disturb_wartime_positions() {
     assert_plot(&declined, visitor, 28);
     assert!(is_at_war(&declined, A, B));
 
-    game.players.get_mut(B).unwrap().gold = 0;
+    game.players.get_mut(B).unwrap().gold.set_cents(0);
     let mut unavailable = game.clone();
     unavailable.systems.diplomacy.offers[0].resolved = true;
     unavailable.systems.diplomacy.offers[0].outcome = Some(OfferOutcome::Unavailable);

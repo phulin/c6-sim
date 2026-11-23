@@ -228,7 +228,7 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             let p = sim.game.players.get(actor).unwrap();
             let c = control.game.players.get(actor).unwrap();
             Yields {
-                gold: p.gold - c.gold,
+                gold: p.gold.cents() - c.gold.cents(),
                 faith: p.faith - c.faith,
                 science: p.research.invested("pottery") - c.research.invested("pottery"),
                 culture: p.civic_research.invested("code_of_laws")
@@ -573,7 +573,7 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
             .set_loyalty_units(70 * City::LOYALTY_SCALE + 100);
         let player = sim.game.players.get(actor).unwrap();
         let pre_award = (
-            player.gold,
+            player.gold.cents(),
             player.faith,
             player.great_people_points.clone(),
         );
@@ -606,7 +606,7 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
         let player = sim.game.players.get(actor).unwrap();
         assert_eq!(
             (
-                player.gold,
+                player.gold.cents(),
                 player.faith,
                 player.great_people_points.clone()
             ),

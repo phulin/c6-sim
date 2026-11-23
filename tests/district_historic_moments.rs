@@ -233,7 +233,7 @@ fn purchasing_a_harbor_uses_starting_adjacency_before_harbormaster() {
             tile.resource = Some("fish".into());
         }
         let player = game.players.get_mut(A).unwrap();
-        player.gold = 100_000;
+        player.gold.set_cents(100_000);
         player.governors.push(Governor {
             kind: "reyna".into(),
             city: Some(city),

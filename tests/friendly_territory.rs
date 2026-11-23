@@ -56,7 +56,7 @@ fn fixture() -> (Simulator, PlayerId, PlayerId, PlayerId, UnitId) {
         .unwrap();
     let p = sim.game.players.get_mut(actor).unwrap();
     p.met.extend([peer, cs]);
-    p.gold = 100_000;
+    p.gold.set_cents(100_000);
     p.resources.insert("iron".into(), 100);
     p.technologies.insert("iron_working".into());
     (sim, actor, peer, cs, unit)

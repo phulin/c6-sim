@@ -547,6 +547,11 @@ impl Simulator {
                 "schema or ruleset identity mismatch".into(),
             ));
         }
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            for (_, player) in game.players.iter_mut() {
+                player.gold.use_stock_precision();
+            }
+        }
         if matches!(
             game.systems.district_pricing,
             crate::district_pricing::State::Uninitialized

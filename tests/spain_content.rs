@@ -62,7 +62,7 @@ fn scenario() -> (Ruleset, Game, [CityId; 3]) {
             .ids()
             .map(|id| (id, g.board.get(id).unwrap().clone()))
             .collect();
-        p.gold = 1_000_000;
+        p.gold.set_cents(1_000_000);
     }
     g.players.get_mut(A).unwrap().civilization = "spain".into();
     let cities = [(A, PlotId(13)), (A, PlotId(57)), (B, PlotId(61))]
@@ -986,7 +986,7 @@ fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_e
     assert_eq!(resumed.snapshot_json().unwrap(), snapshot);
     let before = (
         s.game.players.get(A).unwrap().faith,
-        s.game.players.get(A).unwrap().gold,
+        s.game.players.get(A).unwrap().gold.cents(),
     );
     s.execute(A, Command::EndTurn).unwrap();
     resumed.execute(A, Command::EndTurn).unwrap();
@@ -994,7 +994,7 @@ fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_e
     assert_eq!(
         (
             s.game.players.get(A).unwrap().faith,
-            s.game.players.get(A).unwrap().gold
+            s.game.players.get(A).unwrap().gold.cents()
         ),
         before
     );
