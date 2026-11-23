@@ -380,7 +380,7 @@ fn free_great_person_grant_preserves_points_and_reports_frozen_cost() {
     );
     assert!(game.flow.pending_events.iter().any(|event| matches!(
         event,
-        GameEvent::GreatPersonRecruited { actor: owner, person, class: Class::Scientist, points_cost: price }
+        GameEvent::GreatPersonRecruited { actor: owner, person, class: Class::Scientist, points_cost: price, .. }
             if *owner == actor && person == &candidate.id && *price == points_cost
     )));
 }

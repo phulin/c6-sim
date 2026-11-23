@@ -46,12 +46,19 @@ pub(super) fn retry_at_world_era(rules: &Ruleset, game: &mut Game) {
 }
 
 pub(super) fn attempt_issue(rules: &Ruleset, game: &mut Game, issuer: PlayerId, major: PlayerId) {
-    if validate_quest_recipient(game, issuer, &major).is_err()
-        || !game.systems.diplomacy.city_states.contains_key(&issuer)
+    let Some(player) = quest_major_recipient(game, major) else {
+        return;
+    };
+    let Some(state) = game.systems.diplomacy.city_states.get(&issuer) else {
+        return;
+    };
+    if quest_issuer(game, issuer).is_none()
+        || !contact(game, issuer, major)
+        || crate::systems::is_at_war(game, issuer, major)
+        || state.quests.contains_key(&major)
     {
         return;
     }
-    let player = game.players.get(major).unwrap();
     let content = civilization::ContentAccess::new(rules, player);
     let previous_kind = game
         .systems

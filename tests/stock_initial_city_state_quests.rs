@@ -236,7 +236,33 @@ fn world_era_retries_peaceful_pairs_and_excludes_the_last_completed_kind() {
 }
 
 #[test]
-fn an_outpost_quest_stays_open_while_any_nearby_camp_remains() {
+fn world_era_can_reissue_the_same_kind_after_war_cancels_it() {
+    let mut sim = fixture(0);
+    encounter(&mut sim, MAJOR, ISSUER);
+    assert_eq!(quest(&sim), Some(&Quest::TradeRoute));
+    diplomacy::enact_war_obligation(&mut sim.game, ISSUER, MAJOR).unwrap();
+    assert_eq!(quest(&sim), None);
+    assert!(
+        sim.game
+            .systems
+            .diplomacy
+            .quest_failed_era
+            .contains(&(ISSUER, MAJOR, Era::Ancient))
+    );
+    diplomacy::peace_after_liberation(&mut sim.game, MAJOR, ISSUER);
+    assert_eq!(quest(&sim), None);
+
+    sim.game.turn += 1;
+    sim.game.systems.environment.world_era_transition_turn = Some(sim.game.turn);
+    sim.game.rng.gameplay = Rng::stock_gameplay(3);
+    environment::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.world.era, Era::Classical);
+    assert_eq!(quest(&sim), Some(&Quest::TradeRoute));
+    assert_eq!(sim.game.rng.gameplay.state, 465_823_161);
+}
+
+#[test]
+fn only_unit_clearing_checks_whether_an_outpost_quest_has_become_impossible() {
     let mut sim = fixture(1);
     let (_, center) = capital(&sim);
     let sites: Vec<_> = sim
@@ -261,6 +287,30 @@ fn an_outpost_quest_stays_open_while_any_nearby_camp_remains() {
     assert!(npc::remove_camp(&mut sim.game, first));
     assert_eq!(quest(&sim), Some(&Quest::ClearBarbarianOutpost));
     assert!(npc::remove_camp(&mut sim.game, second));
+    diplomacy::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(quest(&sim), Some(&Quest::ClearBarbarianOutpost));
+    assert_eq!(sim.game.rng.gameplay.state, 1_103_527_590);
+
+    let distant_sites: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| sim.game.board.distance(center, plot).is_some_and(|d| d > 5))
+        .collect();
+    let distant = distant_sites
+        .into_iter()
+        .find(|&plot| npc::place_camp(&mut sim.game, plot).is_ok())
+        .unwrap();
+    let unit = sim.game.players.get(RIVAL).unwrap().units[0];
+    sim.game.units.get_mut(unit).unwrap().plot = distant;
+    assert!(c6_sim::tactics::clear_outpost(
+        &sim.rules,
+        &mut sim.game,
+        unit,
+        distant
+    ));
+    let event = sim.game.flow.pending_events.pop_back().unwrap();
+    diplomacy::on_citystate_event(&sim.rules, &mut sim.game, &event);
     assert_eq!(quest(&sim), None);
     assert!(sim.game.systems.diplomacy.quest_failed_era.contains(&(
         ISSUER,
@@ -271,7 +321,7 @@ fn an_outpost_quest_stays_open_while_any_nearby_camp_remains() {
 }
 
 #[test]
-fn clearing_range_uses_the_clearing_unit_position() {
+fn clearing_range_uses_the_unit_position_at_clearing() {
     for (unit_distance, rewarded) in [(5, true), (6, false)] {
         let mut sim = fixture(1);
         let (_, center) = capital(&sim);
@@ -301,19 +351,24 @@ fn clearing_range_uses_the_clearing_unit_position() {
             .find(|&plot| sim.game.board.distance(center, plot) == Some(unit_distance))
             .unwrap();
         sim.game.units.get_mut(unit).unwrap().plot = position;
-        // The clearing producer has removed the camp before delivering this event.
-        sim.game.world.camps.remove(&camp);
-        diplomacy::on_citystate_event(
+        assert!(c6_sim::tactics::clear_outpost(
             &sim.rules,
             &mut sim.game,
-            &GameEvent::OutpostCleared {
-                actor: MAJOR,
-                actor_era: None,
-                archaeology_recorded: false,
-                plot: camp,
-                unit,
-            },
-        );
+            unit,
+            camp
+        ));
+        let event = sim.game.flow.pending_events.pop_back().unwrap();
+        let encoded = serde_json::to_string(&event).unwrap();
+        let event = serde_json::from_str(&encoded).unwrap();
+        // The raider can move or disappear before an outstanding clearing event settles.
+        let later_position = sim
+            .game
+            .board
+            .ids()
+            .find(|&plot| sim.game.board.distance(center, plot) == Some(11 - unit_distance))
+            .unwrap();
+        sim.game.units.get_mut(unit).unwrap().plot = later_position;
+        diplomacy::on_citystate_event(&sim.rules, &mut sim.game, &event);
         assert_eq!(quest(&sim), None);
         assert_eq!(envoys(&sim), 1 + u32::from(rewarded));
     }

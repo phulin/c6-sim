@@ -573,6 +573,12 @@ pub(super) fn on_recruit(game: &mut Game, actor: PlayerId, d: &PersonDef, points
     {
         prepare_race(game, d.class);
     }
+    let stock_closed_classes = (game.ruleset_id == crate::content::STOCK_RULESET_ID).then(|| {
+        Class::ALL
+            .into_iter()
+            .filter(|&class| !race_is_open(game, class))
+            .collect()
+    });
     crate::engine::emit_game_event(
         game,
         crate::engine::GameEvent::GreatPersonRecruited {
@@ -580,6 +586,7 @@ pub(super) fn on_recruit(game: &mut Game, actor: PlayerId, d: &PersonDef, points
             person: d.id.clone(),
             class: d.class,
             points_cost,
+            stock_closed_classes,
         },
     );
 }
@@ -3730,9 +3737,16 @@ pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::en
             person,
             class,
             points_cost,
+            stock_closed_classes,
         } => {
             crate::civilization::complete::gp_recruit(rules, game, *actor, *class, *points_cost);
-            crate::diplomacy::on_great_person_recruited(rules, game, *actor, *class);
+            crate::diplomacy::settle_great_person_recruitment_quests(
+                rules,
+                game,
+                *actor,
+                *class,
+                stock_closed_classes.as_deref(),
+            );
             crate::environment::historic_moment(
                 game,
                 *actor,

@@ -1122,6 +1122,7 @@ pub(crate) fn settle_round_relations(rules: &Ruleset, game: &mut Game) -> Vec<St
 pub(crate) fn settle_round_quests(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     ensure_city_states(game);
     reconcile_great_person_quests(rules, game);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let mut events = Vec::new();
     let quests: Vec<_> = game
         .systems
@@ -1131,7 +1132,9 @@ pub(crate) fn settle_round_quests(rules: &Ruleset, game: &mut Game) -> Vec<Strin
         .flat_map(|(&cs, s)| s.quests.iter().map(move |(&p, q)| (cs, p, q.clone())))
         .collect();
     for (cs, p, q) in quests {
-        if crate::systems::is_at_war(game, p, cs) {
+        if crate::systems::is_at_war(game, p, cs)
+            || (stock && matches!(q, Quest::BoostTechnology(_) | Quest::BoostCivic(_)))
+        {
             continue;
         }
         let done = match &q {

@@ -33,6 +33,9 @@ pub enum GameEvent {
         person: String,
         class: crate::culture::Class,
         points_cost: i32,
+        /// Shared candidates absent when the stock recruitment was recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stock_closed_classes: Option<Vec<crate::culture::Class>>,
     },
     ReligionConverted {
         /// Owner of the action causing this transition; passive pressure has none.
@@ -136,6 +139,9 @@ pub enum GameEvent {
         archaeology_recorded: bool,
         plot: PlotId,
         unit: UnitId,
+        /// Position of the clearing unit, which can differ from the outpost plot.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit_plot: Option<PlotId>,
     },
     CityLiberated {
         actor: PlayerId,

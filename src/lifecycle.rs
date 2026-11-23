@@ -304,6 +304,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
     player.alive = false;
     if player.kind == crate::model::PlayerKind::Major {
         if was_alive && stock {
+            crate::diplomacy::discard_quests_for_defeated_major(game, owner);
             cede_defeated_major_occupations(game, owner);
         }
         crate::congress::remove_emergency_sponsor(game, owner);

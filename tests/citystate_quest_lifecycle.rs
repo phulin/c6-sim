@@ -683,8 +683,9 @@ fn last_great_scientist_rewards_the_recruiter_and_fails_rival_quests() {
 }
 
 #[test]
-fn personal_pass_keeps_great_person_quests_until_the_race_closes() {
+fn stock_pass_leaves_the_quest_until_a_great_person_is_recruited() {
     let mut s = fixture();
+    found_capital(&mut s, B);
     let class = Class::Scientist;
     let last = keep_last_candidate(&mut s, class);
     let quest = Quest::RecruitGreatPerson(class);
@@ -705,9 +706,36 @@ fn personal_pass_keeps_great_person_quests_until_the_race_closes() {
     s.game.active_player = B;
     s.execute(B, pass).unwrap();
     assert!(s.game.systems.culture.skipped.contains(&last));
+    assert!(culture::candidate(&s.game, class).is_none());
+    d::on_round(&s.rules, &mut s.game);
+    assert_eq!(pending(&s, A), Some(&quest));
+
+    recruit(&mut s, B, Class::Merchant);
     assert!(pending(&s, A).is_none());
     assert!(resolution(&s, A, false));
     assert_eq!(envoys(&s, A), 0);
+}
+
+#[test]
+fn stock_final_recruitment_rewards_the_recruiter_then_fails_the_rival() {
+    let mut s = fixture();
+    found_capital(&mut s, A);
+    let class = Class::Scientist;
+    keep_last_candidate(&mut s, class);
+    for actor in [A, B] {
+        issue(&mut s, actor, Quest::RecruitGreatPerson(class));
+    }
+
+    recruit(&mut s, A, class);
+    assert!(culture::candidate(&s.game, class).is_none());
+    assert!(pending(&s, A).is_none());
+    assert!(pending(&s, B).is_none());
+    assert!(resolution(&s, A, true));
+    assert!(!resolution(&s, A, false));
+    assert!(!resolution(&s, B, true));
+    assert!(resolution(&s, B, false));
+    assert_eq!(envoys(&s, A), 1);
+    assert_eq!(envoys(&s, B), 0);
 }
 
 #[test]
@@ -754,9 +782,9 @@ fn permanent_personal_eligibility_filters_prophet_and_writer_requests() {
 }
 
 #[test]
-fn round_reconciles_founded_religion_and_global_slot_exhaustion() {
+fn authored_round_reconciles_founded_religion_and_global_slot_exhaustion() {
     for limit in [1, 2] {
-        let mut s = fixture();
+        let mut s = authored_fixture();
         s.game.max_religions = Some(limit);
         let quest = Quest::RecruitGreatPerson(Class::Prophet);
         issue(&mut s, A, quest.clone());
@@ -941,7 +969,7 @@ fn unboosted_research_fails_tech_and_civic_and_direct_research_succeeds() {
 #[test]
 fn compatibility_poll_resolves_boost_success_before_impossibility() {
     for boosted in [false, true] {
-        let mut s = fixture();
+        let mut s = authored_fixture();
         issue(&mut s, A, Quest::BoostTechnology("pottery".into()));
         let p = s.game.players.get_mut(A).unwrap();
         p.technologies.insert("pottery".into());
@@ -1568,6 +1596,7 @@ fn late_outpost_event_cannot_reward_a_different_new_objective() {
             archaeology_recorded: false,
             plot: PlotId(0),
             unit: c6_sim::ids::UnitId(0),
+            unit_plot: None,
         },
     );
     assert_eq!(pending(&s, A), Some(&Quest::TrainUnit("archer".into())));
@@ -1661,8 +1690,11 @@ fn opening_yields_fail_unboosted_requests_before_next_decision() {
 #[test]
 fn queued_research_snapshot_settles_once_and_reads_do_not_consume_rng() {
     let mut s = fixture();
-    issue(&mut s, A, Quest::BoostTechnology("pottery".into()));
+    let quest = Quest::BoostTechnology("pottery".into());
+    issue(&mut s, A, quest.clone());
     engine::grant_research(&s.rules, &mut s.game, A, "pottery", false).unwrap();
+    d::on_round(&s.rules, &mut s.game);
+    assert_eq!(pending(&s, A), Some(&quest));
     let saved = s.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &saved).unwrap();
     assert_eq!(restored.snapshot_json().unwrap(), saved);
@@ -1704,6 +1736,7 @@ fn war_before_queued_outpost_clear_cannot_reward_or_resurrect() {
             archaeology_recorded: false,
             plot: PlotId(0),
             unit: c6_sim::ids::UnitId(0),
+            unit_plot: None,
         },
     );
     d::enact_war_obligation(&mut s.game, CS, A).unwrap();
@@ -1778,6 +1811,31 @@ fn elimination_discards_pending_without_reward_and_liberation_retains_barrier() 
     assert!(resolution(&s, A, false));
     assert!(!resolution(&s, A, true));
 }
+
+#[test]
+fn defeating_a_major_discards_its_pending_quest() {
+    let mut s = fixture();
+    let quest = Quest::TrainUnit("archer".into());
+    issue(&mut s, A, quest.clone());
+    issue(&mut s, B, quest.clone());
+    let (settler, _) = s
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == A && unit.kind == "settler")
+        .unwrap();
+
+    s.game.active_player = A;
+    s.execute(A, Command::DisbandUnit { unit: settler })
+        .unwrap();
+    assert!(!s.game.players.get(A).unwrap().alive);
+    assert!(pending(&s, A).is_none());
+    assert_eq!(pending(&s, B), Some(&quest));
+    assert!(!resolution(&s, A, true));
+    assert!(!resolution(&s, A, false));
+    assert_eq!(envoys(&s, A), 0);
+}
+
 #[test]
 fn previous_snapshot_schema_cannot_guess_missing_war_history() {
     let s = fixture();

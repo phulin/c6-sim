@@ -2184,6 +2184,13 @@ pub(crate) fn on_citystate_city_lost(game: &mut Game, owner: PlayerId) {
         state.quests.clear();
     }
 }
+
+pub(crate) fn discard_quests_for_defeated_major(game: &mut Game, major: PlayerId) {
+    for state in game.systems.diplomacy.city_states.values_mut() {
+        state.quests.remove(&major);
+    }
+}
+
 pub(super) fn complete_quest(
     rules: &Ruleset,
     game: &mut Game,
@@ -2309,6 +2316,16 @@ pub fn on_great_person_recruited(
     actor: PlayerId,
     class: crate::culture::Class,
 ) {
+    settle_great_person_recruitment_quests(rules, game, actor, class, None);
+}
+
+pub(crate) fn settle_great_person_recruitment_quests(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    class: crate::culture::Class,
+    stock_closed_classes: Option<&[crate::culture::Class]>,
+) {
     let quests: Vec<_> = game
         .systems
         .diplomacy
@@ -2320,8 +2337,22 @@ pub fn on_great_person_recruited(
     for cs in quests {
         complete_quest(rules, game, cs, actor, &Quest::RecruitGreatPerson(class));
     }
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        fail_unavailable_great_person_quests(rules, game, stock_closed_classes);
+    }
 }
 pub(crate) fn reconcile_great_person_quests(rules: &Ruleset, game: &mut Game) {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        fail_unavailable_great_person_quests(rules, game, None);
+    }
+}
+
+fn fail_unavailable_great_person_quests(
+    rules: &Ruleset,
+    game: &mut Game,
+    stock_closed_classes: Option<&[crate::culture::Class]>,
+) {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let mut open_races = BTreeMap::new();
     let mut failed = Vec::new();
     for (&cs, state) in &game.systems.diplomacy.city_states {
@@ -2329,15 +2360,21 @@ pub(crate) fn reconcile_great_person_quests(rules: &Ruleset, game: &mut Game) {
             let Quest::RecruitGreatPerson(class) = *quest else {
                 continue;
             };
-            let open = *open_races
-                .entry(class)
-                .or_insert_with(|| crate::culture::race_is_open(game, class));
-            if (open && crate::culture::eligible_to_earn_person(rules, game, recipient, class))
-                || game.flow.pending_events.iter().any(|event| {
-                    matches!(event, crate::engine::GameEvent::GreatPersonRecruited {
+            let open = *open_races.entry(class).or_insert_with(|| {
+                stock_closed_classes.map_or_else(
+                    || crate::culture::race_is_open(game, class),
+                    |closed| !closed.contains(&class),
+                )
+            });
+            if (open
+                && (stock
+                    || crate::culture::eligible_to_earn_person(rules, game, recipient, class)))
+                || (stock_closed_classes.is_none()
+                    && game.flow.pending_events.iter().any(|event| {
+                        matches!(event, crate::engine::GameEvent::GreatPersonRecruited {
                         actor, class: recruited, ..
                     } if *actor == recipient && *recruited == class)
-                })
+                    }))
             {
                 continue;
             }
@@ -2348,9 +2385,19 @@ pub(crate) fn reconcile_great_person_quests(rules: &Ruleset, game: &mut Game) {
         fail_quest(game, cs, recipient, &Quest::RecruitGreatPerson(class));
     }
 }
-/// Resolve neutral removals immediately; successful clearing preserves only its
-/// actor until OutpostCleared reaches the normal envoy completion callback.
+/// Resolve explicit target removals immediately, preserving the clearing actor.
+/// Stock radius-based quests resolve when OutpostCleared reaches its listener.
 pub(crate) fn invalidate_outpost_quests(game: &mut Game, plot: PlotId, clearer: Option<PlayerId>) {
+    reconcile_outpost_quests(game, plot, clearer, false);
+}
+
+fn reconcile_outpost_quests(
+    game: &mut Game,
+    plot: PlotId,
+    clearer: Option<PlayerId>,
+    after_unit_cleared: bool,
+) {
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     let failed: Vec<_> = game
         .systems
         .diplomacy
@@ -2364,7 +2411,9 @@ pub(crate) fn invalidate_outpost_quests(game: &mut Game, plot: PlotId, clearer: 
                         *target == plot && Some(recipient) != clearer
                     }
                     Quest::ClearBarbarianOutpost => {
-                        Some(recipient) != clearer && !stock_quests::has_nearby_outpost(game, cs)
+                        (!stock || after_unit_cleared)
+                            && Some(recipient) != clearer
+                            && !stock_quests::has_nearby_outpost(game, cs)
                     }
                     _ => false,
                 };
@@ -2473,7 +2522,9 @@ fn complete_event_quests(
             .map(|(&cs, _)| cs)
             .collect();
         for cs in issuers {
-            if boost_quest_impossible(game, *actor, &quest) {
+            if rules.id == crate::content::STOCK_RULESET_ID
+                || boost_quest_impossible(game, *actor, &quest)
+            {
                 fail_quest(game, cs, *actor, &quest);
             } else {
                 complete_quest(rules, game, cs, *actor, &quest);
@@ -2496,9 +2547,24 @@ fn complete_event_quests(
         return;
     }
     if let GameEvent::OutpostCleared {
-        actor, plot, unit, ..
+        actor,
+        plot,
+        unit,
+        unit_plot,
+        ..
     } = event
     {
+        let live_unit_plot = || {
+            game.units
+                .get(*unit)
+                .filter(|unit| unit.owner == *actor)
+                .map(|unit| unit.plot)
+        };
+        let position = if rules.id == crate::content::STOCK_RULESET_ID {
+            Some(unit_plot.or_else(live_unit_plot).unwrap_or(*plot))
+        } else {
+            live_unit_plot()
+        };
         let issuers: Vec<_> = game
             .systems
             .diplomacy
@@ -2508,9 +2574,9 @@ fn complete_event_quests(
                 let quest = state.quests.get(actor)?;
                 let done = match quest {
                     Quest::DestroyBarbarianOutpost(target) => target == plot,
-                    Quest::ClearBarbarianOutpost => game.units.get(*unit).is_some_and(|unit| {
-                        unit.owner == *actor && stock_quests::near_capital(game, cs, unit.plot)
-                    }),
+                    Quest::ClearBarbarianOutpost => {
+                        position.is_some_and(|pos| stock_quests::near_capital(game, cs, pos))
+                    }
                     _ => false,
                 };
                 done.then(|| (cs, quest.clone()))
@@ -2519,8 +2585,8 @@ fn complete_event_quests(
         for (cs, quest) in issuers {
             complete_quest(rules, game, cs, *actor, &quest);
         }
-        // A wartime recipient cannot earn the reward, but the target is gone.
-        invalidate_outpost_quests(game, *plot, None);
+        // Reconcile outstanding requests after awarding any qualifying clearer.
+        reconcile_outpost_quests(game, *plot, None, true);
         return;
     }
     if let GameEvent::UnitCreated { actor, kind } = event {
