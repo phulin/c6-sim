@@ -532,12 +532,14 @@ fn snapshot_roundtrip_and_queries_preserve_grants_contracts_and_rng() {
     assert!(Simulator::from_snapshot_json(sim.rules.clone(), &bad.to_string()).is_err());
 }
 #[test]
-fn war_ends_imports_without_restoring_or_debiting_stored_copies() {
+fn war_cleanup_releases_imports_without_mutating_domestic_resources() {
     let (mut sim, _, builder, _) = fixture();
     improve(&mut sim, builder);
     let id = propose(&mut sim, 1, lease("honey"), Terms::default());
     accept(&mut sim, 1, id);
     d::enact_war_obligation(&mut sim.game, PlayerId(0), PlayerId(1)).unwrap();
+    assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (0, 1));
+    super::owner_activation::next_activation(&mut sim, PlayerId(0));
     assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (1, 0));
     assert!(
         sim.game
@@ -596,8 +598,15 @@ fn manufactured_great_person_grant_is_independent_and_lease_safe() {
         sim.game.players.get(PlayerId(0)).unwrap().resources["cosmetics"],
         2
     );
-    sim.game.turn += 10;
-    d::on_round(&sim.rules, &mut sim.game);
+    sim.game.districts.remove(district);
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .retain(|&id| id != district);
+    sim.game.turn += 29;
+    super::owner_activation::next_activation(&mut sim, PlayerId(0));
     assert_eq!(copies(&sim, 0, "cosmetics"), 2);
 }
 
