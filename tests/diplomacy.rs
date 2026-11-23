@@ -804,23 +804,23 @@ fn friendship_and_alliance_expire_without_allowing_early_war() {
     }
     assert!(d::has_open_borders(&rules, &game, a, b));
     assert!(d::has_open_borders(&rules, &game, b, a));
-    for turn in 1..=10 {
+    for turn in 1..=30 {
         game.turn = turn;
         d::on_round(&rules, &mut game);
     }
+    assert!(d::has_open_borders(&rules, &game, a, b));
+    assert!(d::has_open_borders(&rules, &game, b, a));
+    let declare_war = Command::DeclareWar {
+        target: b,
+        casus_belli: CasusBelli::Surprise,
+    };
+    assert!(d::validate(&rules, &game, a, &declare_war).is_err());
+
+    game.turn = 31;
+    d::on_round(&rules, &mut game);
     assert!(!d::has_open_borders(&rules, &game, a, b));
-    assert!(
-        d::validate(
-            &rules,
-            &game,
-            a,
-            &Command::DeclareWar {
-                target: b,
-                casus_belli: CasusBelli::Surprise
-            }
-        )
-        .is_ok()
-    );
+    assert!(!d::has_open_borders(&rules, &game, b, a));
+    assert!(d::validate(&rules, &game, a, &declare_war).is_ok());
 }
 
 #[test]

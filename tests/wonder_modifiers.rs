@@ -898,7 +898,9 @@ fn statue_of_liberty_blocks_foment_unrest_but_indie_changes_loyalty_directly() {
         espionage::on_player_turn(&rules, &mut control, RIVAL)
     );
     assert!(events.iter().any(|event| event.contains("success=true")));
-    assert_eq!(protected.systems.espionage.spies[&spy].level, 1);
+    let agent = &protected.systems.espionage.spies[&spy];
+    assert_eq!(agent.level, 0);
+    assert!(agent.promotion_pending);
     assert_eq!(protected.cities.get(target).unwrap().loyalty, 100);
     assert_eq!(control.cities.get(target).unwrap().loyalty, 80);
 
