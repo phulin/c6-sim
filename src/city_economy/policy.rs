@@ -115,27 +115,33 @@ impl<'g> Choices<'g> {
         let city = self.city;
         let mut push =
             |command| commands.push(EngineCommand::System(SystemCommand::CityEconomy(command)));
-        let lots = local_plots(
-            geometry,
-            self.owned.plot,
-            TILE_PURCHASE_RADIUS.max(TILE_SWAP_RADIUS),
-        );
-        let owner = std::cell::LazyCell::new(|| {
-            TilePurchaseOwnerFacts::read(self.rules, self.game, self.owned.owner)
-        });
-        for &plot in &lots {
-            if self.purchase_cost(plot, || *owner).is_some() {
-                push(Command::BuyTile { city, plot });
+        let can_buy = TilePurchaseOwnerFacts::allows_kind(self.player.kind);
+        let can_swap = self.player.cities.len() >= 2;
+        if can_buy || can_swap {
+            let lots = local_plots(
+                geometry,
+                self.owned.plot,
+                TILE_PURCHASE_RADIUS.max(TILE_SWAP_RADIUS),
+            );
+            if can_buy {
+                let owner = std::cell::LazyCell::new(|| {
+                    TilePurchaseOwnerFacts::read(self.rules, self.game, self.owned.owner)
+                });
+                for &plot in &lots {
+                    if self.purchase_cost(plot, || *owner).is_some() {
+                        push(Command::BuyTile { city, plot });
+                    }
+                }
             }
-        }
-        if self.player.cities.len() >= 2 {
-            for plot in lots {
-                if let Some(from_city) = self.swap_donor(plot) {
-                    push(Command::SwapTile {
-                        from_city,
-                        city,
-                        plot,
-                    });
+            if can_swap {
+                for plot in lots {
+                    if let Some(from_city) = self.swap_donor(plot) {
+                        push(Command::SwapTile {
+                            from_city,
+                            city,
+                            plot,
+                        });
+                    }
                 }
             }
         }

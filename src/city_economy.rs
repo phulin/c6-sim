@@ -215,9 +215,13 @@ struct TilePurchaseOwnerFacts {
 }
 
 impl TilePurchaseOwnerFacts {
+    fn allows_kind(kind: PlayerKind) -> bool {
+        kind != PlayerKind::CityState
+    }
+
     fn read(rules: &Ruleset, game: &Game, owner: PlayerId) -> Option<Self> {
         let player = game.players.get(owner)?;
-        if player.kind == PlayerKind::CityState {
+        if !Self::allows_kind(player.kind) {
             return None;
         }
         Some(Self {

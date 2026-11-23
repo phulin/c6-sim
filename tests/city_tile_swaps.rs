@@ -3,7 +3,9 @@ use c6_sim::{
     city_economy::{self, Command as CityCommand},
     culture, engine, environment, geography,
     ids::{CityId, PlayerId, PlotId},
-    model::{District, DistrictLayout, Improvement, Production, Terrain, Unit, WonderLayout},
+    model::{
+        District, DistrictLayout, Improvement, PlayerKind, Production, Terrain, Unit, WonderLayout,
+    },
     production::{ConstructionStatus, QueueEdit},
     query,
     rules::Ruleset,
@@ -155,6 +157,43 @@ fn campus(city: CityId, plot: PlotId) -> Command {
             layout: DistrictLayout::SinglePlot,
         },
     }
+}
+
+#[test]
+fn authored_city_state_keeps_swaps_between_its_cities() {
+    let Fixture {
+        mut sim,
+        actor,
+        donor,
+        receiver,
+        plot,
+        ..
+    } = fixture();
+    sim.game.players.get_mut(actor).unwrap().gold = i32::MAX;
+    let is_buy = |command: &Command| {
+        matches!(
+            command,
+            Command::System(SystemCommand::CityEconomy(CityCommand::BuyTile { .. }))
+        )
+    };
+    let original = sim.player_view().unwrap().city_economy_options(receiver);
+    let change = swap(donor, receiver, plot);
+    assert!(original.contains(&change));
+    let buy = original
+        .iter()
+        .find(|&command| is_buy(command))
+        .unwrap()
+        .clone();
+
+    sim.game.players.get_mut(actor).unwrap().kind = PlayerKind::CityState;
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&change).unwrap());
+    assert!(!view.allows(&buy).unwrap());
+    let expected: Vec<_> = original
+        .into_iter()
+        .filter(|command| !is_buy(command))
+        .collect();
+    assert_eq!(view.city_economy_options(receiver), expected);
 }
 
 #[test]
