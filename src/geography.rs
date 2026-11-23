@@ -1636,6 +1636,25 @@ fn register_natural_wonder_discovery(
     true
 }
 
+fn visible_continents<'a>(
+    continents: &'a BTreeMap<PlotId, ContinentId>,
+    plots: &'a BTreeSet<PlotId>,
+) -> impl Iterator<Item = ContinentId> + 'a {
+    let mut mapped = continents.range(plots.first().copied().unwrap_or(PlotId(0))..);
+    let mut next = mapped.next();
+    plots.iter().filter_map(move |&plot| {
+        // Sweep nearby entries in order and seek past gaps between sight regions.
+        if next.is_some_and(|(&ahead, _)| plot.0.saturating_sub(ahead.0) > 16) {
+            mapped = continents.range(plot..);
+            next = mapped.next();
+        }
+        while next.is_some_and(|(&ahead, _)| ahead < plot) {
+            next = mapped.next();
+        }
+        next.filter(|&(&ahead, _)| ahead == plot).map(|(_, &id)| id)
+    })
+}
+
 pub(crate) fn refresh_discoveries_with_passage(
     rules: &Ruleset,
     game: &mut Game,
@@ -1700,10 +1719,10 @@ pub(crate) fn refresh_discoveries_with_passage(
             .saturating_sub(knowledge.continents.len());
         if needs_home || remaining > 0 {
             let mut first_seen = None;
-            for plot in p.visible.iter().chain(journey.into_iter().flatten()) {
-                let Some(&id) = geography.continents.get(plot) else {
-                    continue;
-                };
+            let seen = std::iter::once(&*p.visible)
+                .chain(journey)
+                .flat_map(|plots| visible_continents(&geography.continents, plots));
+            for id in seen {
                 if needs_home && first_seen.is_none_or(|first| id < first) {
                     first_seen = Some(id);
                 }
@@ -2075,6 +2094,41 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
 mod tests {
     use super::*;
     use crate::setup::{GameConfig, new_game};
+
+    #[test]
+    fn visible_continents_match_pointwise_lookup_in_each_sight_set() {
+        let continents: BTreeMap<_, _> = (2..250)
+            .filter(|plot| plot % 3 != 0)
+            .map(|plot| (PlotId(plot), ContinentId((plot / 5) % 7)))
+            .collect();
+        let visible = (8..40)
+            .chain([101, 106, 190, 192, 193, 250, u32::MAX])
+            .map(PlotId)
+            .collect::<BTreeSet<_>>();
+        let journey = [0, 6, 7, 8, 9, 72, 101, 192, 195, 249, 250]
+            .map(PlotId)
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let actual: Vec<_> = visible_continents(&continents, &visible)
+            .chain(visible_continents(&continents, &journey))
+            .collect();
+        let pointwise: Vec<_> = visible
+            .iter()
+            .chain(&journey)
+            .filter_map(|plot| continents.get(plot).copied())
+            .collect();
+        assert_eq!(actual, pointwise);
+        assert!(
+            visible_continents(&continents, &BTreeSet::new())
+                .next()
+                .is_none()
+        );
+        assert!(
+            visible_continents(&BTreeMap::new(), &visible)
+                .next()
+                .is_none()
+        );
+    }
 
     #[test]
     fn compiled_short_sight_uses_absolute_coordinates_for_cube_rounding() {
