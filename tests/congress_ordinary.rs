@@ -207,6 +207,70 @@ fn every_ordinary_resolution_is_admitted_and_ballot_replay_is_deterministic() {
 }
 
 #[test]
+fn luxury_defaults_use_the_saved_stock_order_after_map_changes_and_reload() {
+    let (rules, mut initial) = fixture();
+    initial.turn = 42;
+    for plot in &mut initial.board.plots {
+        plot.resource = None;
+    }
+    initial.board.plots[0].resource = Some("amber".into());
+    initial.board.plots[1].resource = Some("cocoa".into());
+
+    let (mut game, luxury_index) = (0..128)
+        .find_map(|seed| {
+            let mut game = initial.clone();
+            game.rng.gameplay = c6_sim::rng::Rng::new(seed);
+            congress::on_round(&rules, &mut game);
+            assert!(congress::open_voting(&rules, &mut game, &mut vec![]));
+            let luxury = ballot_options(&rules, &game, ACTOR)
+                .into_iter()
+                .find(|option| option.resolution == Resolution::LuxuryPolicy)?;
+            Some((game, luxury.agenda))
+        })
+        .unwrap();
+    let cocoa = Target::Resource("cocoa".into());
+    let amber = Target::Resource("amber".into());
+    let last_voter = PlayerId(2);
+    let session = game.systems.congress.session.as_mut().unwrap();
+    for (index, agenda) in session.agenda.iter_mut().enumerate() {
+        for &actor in &session.participants {
+            if index != luxury_index || actor != last_voter {
+                agenda.ballots.insert(actor, None);
+            }
+        }
+    }
+    game.active_player = last_voter;
+    let mut restored: Game = serde_json::from_value(serde_json::to_value(&game).unwrap()).unwrap();
+    restored.board.plots[0].resource = Some("citrus".into());
+    restored.board.plots[1].resource = None;
+    congress::validate_state(&rules, &restored).unwrap();
+    assert_eq!(
+        targets(&rules, &restored, Resolution::LuxuryPolicy),
+        [Target::Resource("citrus".into())]
+    );
+    assert_eq!(
+        ballot_options(&rules, &restored, last_voter)[0].targets,
+        [cocoa.clone(), amber.clone()]
+    );
+    let vote = congress::Command::Vote {
+        agenda: luxury_index,
+        side: Side::B,
+        target: amber,
+        votes: 1,
+    };
+    congress::validate(&rules, &restored, last_voter, &vote).unwrap();
+    congress::apply(&rules, &mut restored, last_voter, vote);
+    let law = restored
+        .systems
+        .congress
+        .history
+        .iter()
+        .find(|law| law.resolution == Resolution::LuxuryPolicy)
+        .unwrap();
+    assert_eq!((law.side, &law.target), (Side::A, &cocoa));
+}
+
+#[test]
 fn migration_changes_actual_growth_and_loyalty_and_expires_at_the_boundary() {
     let (rules, mut game) = fixture();
     let id = city(&mut game, ACTOR, PlotId(0));
