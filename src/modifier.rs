@@ -174,7 +174,7 @@ impl ItemProductionSelector {
             }
             (Self::NonSpecialtyDistricts, Production::District { kind, .. }) => rules
                 .districts
-                .get(kind)
+                .get(kind.as_str())
                 .is_some_and(|district| !district.specialty),
             (Self::Wonders { from, through }, Production::Wonder { kind, .. }) => rules
                 .wonder_unlock_era(kind)
@@ -205,11 +205,11 @@ impl ItemProductionSelector {
             model::Production,
         };
         let district = match item {
-            Production::District { kind, .. } => Some(kind),
+            Production::District { kind, .. } => Some(kind.as_str()),
             Production::Building(kind) if include_buildings => rules
                 .buildings
                 .get(kind.as_str())
-                .map(|building| &building.district),
+                .map(|building| building.district.as_str()),
             _ => None,
         };
         district.is_some_and(|kind| {

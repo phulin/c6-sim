@@ -80,6 +80,7 @@ impl DecisionSession<'_> {
         };
         Compiled::unbind_membership(&mut oracle.game);
         oracle.game.unbind_building_types();
+        oracle.game.unbind_district_types();
         crate::research_boosts::untrack(&mut oracle.game);
         let command_description = format!("{command:?}");
         let expected = oracle.execute(actor, command.clone());
@@ -611,7 +612,7 @@ impl Simulator {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
         research.bind_membership(&mut self.game);
-        self.game.bind_district_types(&self.rules);
+        let district_names = self.game.bind_district_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
         let resource_names = self.game.ensure_resource_types(&self.rules);
         let building_names = self.game.bind_building_types(&self.rules);
@@ -627,6 +628,7 @@ impl Simulator {
                 resource_names,
                 building_names,
                 project_names,
+                district_names,
             ),
             publication: events::PublicationState::managed(!force_full),
             verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),

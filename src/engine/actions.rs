@@ -447,6 +447,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             )?;
             let mut item = item.clone();
             item.bind_building_kind(game.systems.building_names.as_ref());
+            item.bind_district_kind(game.systems.district_types.as_ref());
             let faith = *currency == Currency::Faith;
             let assessment = query::purchase_assessment(rules, game, *city, &item, faith)?;
             let (currency_cost, placement) = if let Some(plan) = assessment.district_purchase {
@@ -2602,7 +2603,7 @@ pub(super) fn complete_production(
                             game.world.start_era,
                         ),
                         city,
-                        kind: (&kind).into(),
+                        kind: kind.clone(),
                         plot,
                         ..District::default()
                     });

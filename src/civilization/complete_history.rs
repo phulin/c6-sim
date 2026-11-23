@@ -197,7 +197,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                             .insert(fam.clone())
                     {
                         if fam != "government_plaza"
-                            && r.districts.get(kind).is_some_and(|d| d.specialty)
+                            && r.districts.get(kind.as_str()).is_some_and(|d| d.specialty)
                         {
                             let building = r
                                 .buildings

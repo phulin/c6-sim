@@ -2374,7 +2374,7 @@ fn complete_event_quests(
             actor,
             item: Production::District { kind, .. },
             ..
-        } => Some((*actor, Quest::ConstructDistrict(kind.clone()), None)),
+        } => Some((*actor, Quest::ConstructDistrict(kind.to_string()), None)),
         GameEvent::TradeEstablished {
             actor, destination, ..
         } => game

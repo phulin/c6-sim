@@ -613,7 +613,7 @@ fn validate_production(
             "unknown production building or missing district",
         ),
         Production::District { kind, plot, .. } => require(
-            rules.districts.contains_key(kind) && city.territory.contains(plot),
+            rules.districts.contains_key(kind.as_str()) && city.territory.contains(plot),
             "invalid district production kind or plot",
         ),
         Production::Wonder { kind, plot, .. } => require(

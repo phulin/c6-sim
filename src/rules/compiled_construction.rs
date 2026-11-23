@@ -1,11 +1,11 @@
 use super::{
-    BuildingDef, DecisionRules, ProjectDef, Requirements, Ruleset, UnitDef,
+    BuildingDef, DecisionRules, DistrictDef, ProjectDef, Requirements, Ruleset, UnitDef,
     compiled_buildings::BuildingTypeId, compiled_projects::ProjectId,
     compiled_resources::CompiledResources,
 };
 use crate::{
     ids::Id,
-    model::{BuildingKind, Player, ProjectKind, UnitKind},
+    model::{BuildingKind, DistrictKind, Player, ProjectKind, UnitKind},
     query,
     research::membership::{CivicId, Domain, Domains, MembershipLookup, TechnologyId},
     resources::{ResourceTypeId, ResourceTypeNames},
@@ -236,6 +236,14 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
             .map(|(definition, _)| *definition)
     }
 
+    pub(crate) fn district_definition(&self, kind: &DistrictKind) -> Option<&'r DistrictDef> {
+        self.rules.districts.definition_for(kind)
+    }
+
+    pub(crate) fn districts(&self) -> impl Iterator<Item = (DistrictKind, &'r DistrictDef)> {
+        self.rules.districts.iter()
+    }
+
     pub(crate) fn project_definition(&self, kind: &ProjectKind) -> Option<&'r ProjectDef> {
         self.rules.projects.definition_for(kind)
     }
@@ -328,6 +336,7 @@ mod tests {
             ResourceTypeNames::new(&rules),
             crate::rules::compiled_buildings::BuildingNames::new(&rules),
             crate::rules::compiled_projects::ProjectNames::new(&rules),
+            crate::rules::compiled_districts::DistrictTypeNames::new(&rules),
         );
         let check = |player: &Player, eligible: (bool, bool)| {
             let catalog = ConstructionCatalog::new(&decision_rules);

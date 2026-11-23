@@ -111,7 +111,7 @@ fn unlock(game: &mut Game, city: CityId, req: &Requirements) {
 fn select(rules: &Ruleset, game: &mut Game, city: CityId, item: &Production) {
     match item {
         Production::District { kind, .. } => {
-            unlock(game, city, &rules.districts[kind].requirements)
+            unlock(game, city, &rules.districts[kind.as_str()].requirements)
         }
         Production::Building(key) => {
             unlock(game, city, &rules.buildings[key.as_str()].requirements)

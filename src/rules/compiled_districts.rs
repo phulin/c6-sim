@@ -1,7 +1,6 @@
 //! Dense district identities scoped to one installed ruleset.
-#[cfg(test)]
-use super::{DistrictDef, rule_keys::resolve_key};
-use super::{Ruleset, rule_keys::rule_kind};
+use super::{DistrictDef, Ruleset, rule_keys::rule_kind};
+use crate::ids::Id;
 use std::sync::Arc;
 
 rule_kind!(
@@ -19,41 +18,52 @@ impl DistrictTypeNames {
     pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
         self.matches_map(&rules.districts)
     }
+
+    pub(crate) fn kind(self: &Arc<Self>, id: DistrictTypeId) -> DistrictKind {
+        DistrictKind(self.bound_key(id))
+    }
 }
 
-#[cfg(test)]
+impl DistrictKind {
+    pub(crate) fn unbind(&mut self) {
+        self.0.unbind();
+    }
+}
+
+impl PartialEq<str> for DistrictKind {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
 pub(crate) struct CompiledDistricts<'r> {
-    names: Option<Arc<DistrictTypeNames>>,
-    entries: Vec<(&'r str, &'r DistrictDef)>,
+    names: Arc<DistrictTypeNames>,
+    entries: Vec<&'r DistrictDef>,
 }
 
-#[cfg(test)]
 impl<'r> CompiledDistricts<'r> {
-    pub(crate) fn new(rules: &'r Ruleset, names: Option<Arc<DistrictTypeNames>>) -> Self {
-        Self {
-            names: names.filter(|names| names.matches(rules)),
-            entries: rules
-                .districts
-                .iter()
-                .map(|(key, definition)| (key.as_str(), definition))
-                .collect(),
-        }
-    }
-
-    pub(crate) fn id_for(&self, kind: &DistrictKind) -> Option<DistrictTypeId> {
-        if let Some(names) = &self.names {
-            kind.0.id_for(names)
+    pub(crate) fn new(rules: &'r Ruleset, names: Arc<DistrictTypeNames>) -> Self {
+        let names = if names.matches(rules) {
+            names
         } else {
-            self.resolve(kind.as_str())
+            DistrictTypeNames::new(rules)
+        };
+        Self {
+            names,
+            entries: rules.districts.values().collect(),
         }
     }
 
-    pub(crate) fn resolve(&self, key: &str) -> Option<DistrictTypeId> {
-        resolve_key(&self.entries, key, |(name, _)| name)
+    pub(crate) fn definition_for(&self, kind: &DistrictKind) -> Option<&'r DistrictDef> {
+        let id = kind.0.id_for(&self.names)?;
+        self.entries.get(id.index()).copied()
     }
 
-    pub(crate) fn definition(&self, id: DistrictTypeId) -> &'r DistrictDef {
-        self.entries[id.0].1
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (DistrictKind, &'r DistrictDef)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .map(|(index, &def)| (self.names.kind(DistrictTypeId::from_index(index)), def))
     }
 }
 
@@ -61,10 +71,10 @@ impl<'r> CompiledDistricts<'r> {
 mod tests {
     use super::*;
     use crate::{
-        action_space::{ActionFamily, Availability},
+        action_space::{ActionFamily, ActionSpace, Availability},
         engine::{Command, Simulator},
         model::{District, DistrictLayout, Game, Production},
-        production::ConstructionStatus,
+        production::{ConstructionStatus, QueueEdit},
         rules::rule_keys::RuleKey,
         setup::{GameConfig, new_game},
     };
@@ -87,24 +97,26 @@ mod tests {
         }
         let source_names = DistrictTypeNames::new(&source);
         let target_names = DistrictTypeNames::new(&target);
-        let compiled = CompiledDistricts::new(&target, Some(Arc::clone(&source_names)));
-        let mut shared =
-            DistrictKind(source_names.bound_key(source_names.resolve("shared").unwrap()));
-        let mut zipped =
-            DistrictKind(source_names.bound_key(source_names.resolve("zipped").unwrap()));
+        let compiled = CompiledDistricts::new(&target, Arc::clone(&source_names));
+        let mut shared = source_names.kind(source_names.resolve("shared").unwrap());
+        let mut zipped = source_names.kind(source_names.resolve("zipped").unwrap());
         assert_eq!(shared.0.bound_id(&source_names), Some(DistrictTypeId(0)));
-        assert_eq!(compiled.resolve("authored"), Some(DistrictTypeId(0)));
-        assert_eq!(
-            compiled.definition(compiled.id_for(&shared).unwrap()).cost,
-            40
-        );
-        assert_eq!(compiled.id_for(&zipped), None);
+        assert_eq!(compiled.definition_for(&shared).unwrap().cost, 40);
+        assert!(compiled.definition_for(&zipped).is_none());
 
         shared.bind(&target_names);
         zipped.bind(&target_names);
         assert_eq!(shared.0.bound_id(&target_names), Some(DistrictTypeId(1)));
         assert!(matches!(zipped.0, RuleKey::Named(_)));
-        let authored = DistrictKind(target_names.bound_key(DistrictTypeId(0)));
+        let installed = CompiledDistricts::new(&target, Arc::clone(&target_names));
+        for (index, (kind, definition)) in installed.iter().enumerate() {
+            assert_eq!(kind.0.bound_id(&target_names), Some(DistrictTypeId(index)));
+            assert!(std::ptr::eq(
+                installed.definition_for(&kind).unwrap(),
+                definition
+            ));
+        }
+        let authored = target_names.kind(DistrictTypeId(0));
         assert!(authored < shared);
         assert_eq!(shared, DistrictKind::from("shared"));
         assert_eq!(serde_json::to_string(&shared).unwrap(), "\"shared\"");
@@ -114,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_districts_preserve_named_admission_and_snapshot_order() {
+    fn district_orders_bind_on_selection_and_reload_with_their_sites() {
         let custom = "authored_quarter";
         let mut rules = Ruleset::stock();
         rules.districts.insert(
@@ -152,24 +164,31 @@ mod tests {
                 serde_json::to_vec(&managed_actions).unwrap(),
                 serde_json::to_vec(&standalone_actions).unwrap()
             );
-            let command = standalone_actions
-                .families
-                .iter()
-                .filter_map(|family| match &family.choices {
-                    ActionFamily::Base(commands) if family.availability == Availability::Known => {
-                        Some(commands)
-                    }
-                    _ => None,
-                })
-                .flatten()
-                .find(|command| {
-                    matches!(command, Command::SetProduction {
-                        production: Production::District { kind, layout: DistrictLayout::SinglePlot, .. },
-                        ..
-                    } if kind == custom)
-                })
-                .expect("authored district available on a visible owned plot")
-                .clone();
+            let authored_district_command = |actions: &ActionSpace| {
+                actions
+                    .families
+                    .iter()
+                    .filter_map(|family| match &family.choices {
+                        ActionFamily::Base(commands)
+                            if family.availability == Availability::Known => Some(commands),
+                        _ => None,
+                    })
+                    .flatten()
+                    .find(|command| {
+                        matches!(command, Command::SetProduction {
+                            production: Production::District { kind, layout: DistrictLayout::SinglePlot, .. },
+                            ..
+                        } if kind == custom)
+                    })
+                    .expect("authored district available on a visible owned plot")
+                    .clone()
+            };
+            let managed_command = authored_district_command(&managed_actions);
+            assert!(matches!(&managed_command, Command::SetProduction {
+                production: Production::District { kind, .. }, ..
+            } if matches!(kind.0, RuleKey::Bound { .. })));
+            let command = authored_district_command(&standalone_actions);
+            assert_eq!(managed_command, command);
             let Command::SetProduction {
                 city,
                 production: Production::District { plot, .. },
@@ -200,6 +219,22 @@ mod tests {
                 assert_eq!(serde_json::to_value(district).unwrap()["kind"], key);
             }
             assert_eq!(game.board.get(plot).unwrap().district, Some(*placed));
+            let site = game.districts.get(*placed).unwrap();
+            let current = city_state.production.as_ref().unwrap();
+            for order in [
+                current,
+                &city_state.production_bank.investment(current).unwrap().item,
+            ] {
+                let Production::District { kind, plot, layout } = order else {
+                    panic!("expected a district order");
+                };
+                assert_eq!(kind.0.bound_id(names), site.kind.0.bound_id(names));
+                assert_eq!((*plot, layout), (site.plot, &site.layout));
+                assert_eq!(
+                    serde_json::to_value(order).unwrap()["District"]["kind"],
+                    custom
+                );
+            }
         };
         check(&managed.game);
         assert!(
@@ -213,10 +248,65 @@ mod tests {
             serde_json::to_vec(&managed.game.districts).unwrap(),
             serde_json::to_vec(&standalone.game.districts).unwrap()
         );
+        assert_eq!(
+            serde_json::to_vec(managed.game.cities.get(city).unwrap()).unwrap(),
+            serde_json::to_vec(standalone.game.cities.get(city).unwrap()).unwrap()
+        );
         let snapshot = managed.snapshot_json().unwrap();
         let imported = Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot).unwrap();
         check(&imported.game);
         assert_eq!(imported.snapshot_json().unwrap(), snapshot);
+
+        let mut imported = imported;
+        let order = serde_json::from_value(
+            serde_json::to_value(
+                imported
+                    .game
+                    .cities
+                    .get(city)
+                    .unwrap()
+                    .production
+                    .as_ref()
+                    .unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        imported
+            .execute(
+                actor,
+                Command::SetProduction {
+                    city,
+                    production: Production::Unit("scout".into()),
+                },
+            )
+            .unwrap();
+        imported
+            .execute(
+                actor,
+                Command::EditProductionQueue {
+                    city,
+                    edit: QueueEdit::Append { item: order },
+                },
+            )
+            .unwrap();
+        let check_queued = |game: &Game| {
+            let names = game.systems.district_types.as_ref().unwrap();
+            let c = game.cities.get(city).unwrap();
+            let [queued] = c.production_bank.queue.as_slice() else {
+                panic!("expected one queued district");
+            };
+            let id = names.resolve(custom).unwrap();
+            for order in [queued, &c.production_bank.investment(queued).unwrap().item] {
+                assert!(matches!(order, Production::District { kind, .. }
+                    if kind.0.bound_id(names) == Some(id)));
+            }
+        };
+        check_queued(&imported.game);
+        let queued_snapshot = imported.snapshot_json().unwrap();
+        let imported = Simulator::from_snapshot_json(Arc::clone(&rules), &queued_snapshot).unwrap();
+        check_queued(&imported.game);
+        assert_eq!(imported.snapshot_json().unwrap(), queued_snapshot);
 
         let mut game = imported.game;
         let unknown = game.insert_district(District {

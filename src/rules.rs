@@ -25,6 +25,7 @@ pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 pub(crate) struct DecisionRules<'r> {
     pub(crate) units: compiled_units::CompiledUnits<'r>,
     projects: compiled_projects::CompiledProjects<'r>,
+    districts: compiled_districts::CompiledDistricts<'r>,
     building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
     construction: compiled_construction::CompiledConstruction<'r>,
 }
@@ -37,6 +38,7 @@ impl<'r> DecisionRules<'r> {
         resource_names: std::sync::Arc<ResourceTypeNames>,
         building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
         project_names: std::sync::Arc<compiled_projects::ProjectNames>,
+        district_names: std::sync::Arc<compiled_districts::DistrictTypeNames>,
     ) -> Self {
         let construction = compiled_construction::CompiledConstruction::new(
             rules,
@@ -50,6 +52,7 @@ impl<'r> DecisionRules<'r> {
                 project_names,
                 &construction,
             ),
+            districts: compiled_districts::CompiledDistricts::new(rules, district_names),
             construction,
             building_names: if building_names.matches(rules) {
                 building_names

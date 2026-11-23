@@ -1032,10 +1032,12 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 if kind == "canal" {
                     moments.push((*actor, HistoricMoment::Canal { plot: *plot }));
                 }
-                if rules.unique_content.contains_key(kind) {
+                if rules.unique_content.contains_key(kind.as_str()) {
                     moments.push((
                         *actor,
-                        HistoricMoment::UniqueInfrastructure { key: kind.clone() },
+                        HistoricMoment::UniqueInfrastructure {
+                            key: kind.to_string(),
+                        },
                     ));
                 } else if kind == "neighborhood" {
                     moments.push((
@@ -1050,7 +1052,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                         *actor,
                         HistoricMoment::DistrictAdjacency {
                             city: *city,
-                            kind: kind.clone(),
+                            kind: kind.to_string(),
                             adjacency,
                         },
                     ));
@@ -1224,7 +1226,10 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                     .iter()
                     .find(|(_, d)| d.city == *city && d.plot == *plot)
                     .map(|(id, _)| id);
-                if rules.districts.get(kind).is_some_and(|d| d.specialty)
+                if rules
+                    .districts
+                    .get(kind.as_str())
+                    .is_some_and(|d| d.specialty)
                     && let Some(id) = district
                 {
                     dedication_score(

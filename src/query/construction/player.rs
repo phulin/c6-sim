@@ -338,10 +338,10 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 .projects
                 .get(key.as_str())
                 .is_some_and(|def| self.luxury_requirement(&def.requirements)),
-            Production::District { kind, .. } => rules
-                .districts
-                .get(kind)
-                .is_some_and(|def| self.luxury_requirement(&def.requirements)),
+            Production::District { kind, .. } => {
+                district_definition(rules, self.catalog.as_ref(), kind)
+                    .is_some_and(|def| self.luxury_requirement(&def.requirements))
+            }
             Production::Wonder { kind, .. } => {
                 rules
                     .wonders
@@ -1209,19 +1209,28 @@ impl CityConstruction<'_, '_, '_> {
                 }
             }
             ConstructionCategory::Districts => {
-                let kinds = rules
-                    .districts
-                    .iter()
-                    .filter(|(kind, def)| {
-                        kind.as_str() != "city_center"
-                            && district_unlock(content, kind, &def.requirements).is_ok()
-                    })
-                    .collect::<Vec<_>>();
+                let eligible = |kind: &str, def: &DistrictDef| {
+                    kind != "city_center"
+                        && district_unlock(content, kind, &def.requirements).is_ok()
+                };
+                let kinds: Vec<_> = if let Some(catalog) = &self.view.catalog {
+                    catalog
+                        .districts()
+                        .filter(|(kind, def)| eligible(kind, def))
+                        .collect()
+                } else {
+                    rules
+                        .districts
+                        .iter()
+                        .filter(|(kind, def)| eligible(kind, def))
+                        .map(|(kind, def)| (DistrictKind::from(kind), def))
+                        .collect()
+                };
                 for &plot in &self.city.territory {
-                    for &(kind, district) in &kinds {
+                    for (kind, district) in &kinds {
                         if !district.naval_passage {
                             visit(Production::District {
-                                kind: kind.into(),
+                                kind: kind.clone(),
                                 plot,
                                 layout: DistrictLayout::SinglePlot,
                             });
@@ -1232,7 +1241,7 @@ impl CityConstruction<'_, '_, '_> {
                             .find(|d| d.plot == plot && d.kind == kind)
                         {
                             visit(Production::District {
-                                kind: kind.into(),
+                                kind: kind.clone(),
                                 plot,
                                 layout: placed.layout.clone(),
                             });
@@ -1244,7 +1253,7 @@ impl CityConstruction<'_, '_, '_> {
                         ) {
                             for ports in pairs {
                                 visit(Production::District {
-                                    kind: kind.into(),
+                                    kind: kind.clone(),
                                     plot,
                                     layout: DistrictLayout::NavalPassage { ports },
                                 });

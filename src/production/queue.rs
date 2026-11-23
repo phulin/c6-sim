@@ -155,7 +155,7 @@ pub(crate) fn plan_queue_edit(
                 }
                 return Ok(QueuePlan::Append {
                     city,
-                    item: item.clone(),
+                    item: plan.item.clone(),
                     placement: Some(plan),
                 });
             }

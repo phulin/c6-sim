@@ -249,7 +249,10 @@ fn prepare_validated(
         let mut item = entry.item.clone();
         match &mut item {
             Production::District { kind, .. } => {
-                *kind = recipient_kind(rules, player, ContentKind::District, kind)?
+                let replacement = recipient_kind(rules, player, ContentKind::District, kind)?;
+                if kind.as_str() != replacement {
+                    *kind = game.district_kind_for_key(&replacement);
+                }
             }
             Production::Building(key) => {
                 let replacement = recipient_kind(rules, player, ContentKind::Building, key)?;

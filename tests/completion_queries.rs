@@ -1712,7 +1712,7 @@ fn construction_choices_include_spatial_production_and_unit_purchases_with_known
     for plot in &game.cities.get(city).unwrap().territory {
         for kind in rules.districts.keys() {
             let item = Production::District {
-                kind: kind.clone(),
+                kind: kind.into(),
                 plot: *plot,
                 layout: Default::default(),
             };

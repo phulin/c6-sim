@@ -8,7 +8,7 @@ use crate::environment::{
 };
 use crate::geography::ContinentId;
 use crate::hex::{Board, HexGeometry};
-use crate::model::{BuildingKind, Terrain as TileTerrain};
+use crate::model::{BuildingKind, DistrictKind, Terrain as TileTerrain};
 use crate::ordinary_content::WonderPlacement;
 use crate::production::ConstructionStatus;
 use crate::rules::{
@@ -32,7 +32,7 @@ const DAM_RIVER_UNCONFIRMED: &str = "Dam river availability depends on unexplore
 pub enum PurchaseItem {
     Unit(UnitOrder),
     Building(BuildingKind),
-    District(Key),
+    District(DistrictKind),
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PurchasePrices {
@@ -353,6 +353,17 @@ fn building_definition<'r>(
     match catalog {
         Some(catalog) => catalog.building_definition(kind),
         None => rules.buildings.get(kind.as_str()),
+    }
+}
+
+fn district_definition<'r>(
+    rules: &'r Ruleset,
+    catalog: Option<&ConstructionCatalog<'_, 'r>>,
+    kind: &DistrictKind,
+) -> Option<&'r DistrictDef> {
+    match catalog {
+        Some(catalog) => catalog.district_definition(kind),
+        None => rules.districts.get(kind.as_str()),
     }
 }
 
@@ -892,7 +903,7 @@ struct DistrictFacts<'a> {
     construction: ConstructionStatus,
     construction_cost: Option<i32>,
     city: CityId,
-    kind: &'a str,
+    kind: &'a DistrictKind,
     pillaged: bool,
     buildings: Option<&'a BuildingInventory>,
     plot: PlotId,
@@ -904,7 +915,7 @@ impl<'a> DistrictFacts<'a> {
             construction: d.construction,
             construction_cost: owned.then_some(d.construction_cost),
             city: d.city,
-            kind: d.kind.as_str(),
+            kind: &d.kind,
             pillaged: d.pillaged,
             buildings: owned.then_some(&d.buildings),
             plot: d.plot,
@@ -1425,12 +1436,13 @@ fn ordinary_district_site(
 fn district_placement<'a>(
     context: &ConstructionContext<'a>,
     plot: PlotId,
-    kind: &str,
+    kind: &DistrictKind,
     uncertain: &mut Option<String>,
     virtual_water: Option<PlotId>,
     bonus: bool,
 ) -> Result<(Option<DistrictId>, &'a DistrictDef), String> {
     let ConstructionContext {
+        catalog,
         content,
         city_id: city,
         city: c,
@@ -1440,7 +1452,7 @@ fn district_placement<'a>(
         ..
     } = *context;
     let (rules, player) = (content.rules, content.player);
-    let def = rules.districts.get(kind).ok_or("unknown district")?;
+    let def = district_definition(rules, catalog, kind).ok_or("unknown district")?;
     district_unlock(content, kind, &def.requirements)?;
     let distance = map.geometry.distance(c.plot, plot);
     if kind == "city_center" || !c.territory.contains(&plot) || distance.is_none_or(|d| d > 3) {
@@ -1510,7 +1522,9 @@ fn district_placement<'a>(
     }
     if def.specialty
         && existing()
-            .filter(|(_, d)| rules.districts.get(d.kind).is_some_and(|d| d.specialty))
+            .filter(|(_, d)| {
+                district_definition(rules, catalog, d.kind).is_some_and(|d| d.specialty)
+            })
             .count()
             >= crate::city_economy::specialty_district_cap(c.population)
                 + civilization::traits::specialty_district_capacity_bonus(rules, player) as usize
@@ -1618,7 +1632,7 @@ fn district_placement<'a>(
             }
         }
     }
-    if matches!(kind, "seowon" | "acropolis") {
+    if matches!(kind.as_str(), "seowon" | "acropolis") {
         require(
             check_tile(tile, |p| p.hills),
             "unique district requires hills",
@@ -1691,6 +1705,7 @@ fn canal_plans(
     }) else {
         return (vec![], false);
     };
+    let district_kind = DistrictKind::from(kind);
     let mut plans = Vec::new();
     let mut unknown = false;
     for axis in 0..3 {
@@ -1714,7 +1729,16 @@ fn canal_plans(
                 continue;
             }
             let mut uncertain = None;
-            if district_placement(context, side, kind, &mut uncertain, Some(plot), true).is_err() {
+            if district_placement(
+                context,
+                side,
+                &district_kind,
+                &mut uncertain,
+                Some(plot),
+                true,
+            )
+            .is_err()
+            {
                 combinations.clear();
                 break;
             }
@@ -3283,6 +3307,7 @@ mod tests {
                 ResourceTypeNames::new(rules),
                 names,
                 ProjectNames::new(rules),
+                crate::rules::compiled_districts::DistrictTypeNames::new(rules),
             );
             let mut foreign = named.clone();
             let foreign_names = foreign.bind_building_types(&foreign_rules);
@@ -3572,6 +3597,7 @@ mod tests {
             resource_names,
             BuildingNames::new(rules),
             ProjectNames::new(rules),
+            crate::rules::compiled_districts::DistrictTypeNames::new(rules),
         );
         let commands = [
             select(city, Production::Unit("scout".into())),

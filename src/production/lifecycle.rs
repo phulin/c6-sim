@@ -3,7 +3,7 @@ use crate::{
     civilization::{ContentKind, replacement_for},
     environment::{CarbonUsage, record_carbon_payment, record_carbon_use},
     ids::{CityId, DistrictId},
-    model::{District, Game, Player, UnitFormation, UnitOrder},
+    model::{District, DistrictKind, Game, Player, UnitFormation, UnitOrder},
     rules::Ruleset,
     unit_economy::ResourcePayment,
 };
@@ -33,12 +33,12 @@ pub fn progress(game: &Game, city: CityId) -> i32 {
 pub fn placed_district(
     game: &Game,
     city: CityId,
-    kind: &str,
+    kind: &DistrictKind,
     plot: crate::ids::PlotId,
 ) -> Option<DistrictId> {
     let id = game.board.get(plot)?.district?;
     let district = game.districts.get(id)?;
-    (district.city == city && district.kind == kind && !district_completed(district)).then_some(id)
+    (district.city == city && &district.kind == kind && !district_completed(district)).then_some(id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ pub enum SelectionChange {
 pub struct SelectionPlan {
     city: CityId,
     owner: crate::ids::PlayerId,
-    item: Production,
+    pub(super) item: Production,
     existing: bool,
     finite: bool,
     cost_basis: Option<i32>,
@@ -86,6 +86,7 @@ fn plan_selection(
     item.bind_unit_kind(&game.units);
     item.bind_project_kind(game.systems.project_names.as_ref());
     item.bind_building_kind(game.systems.building_names.as_ref());
+    item.bind_district_kind(game.systems.district_types.as_ref());
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
     }
@@ -174,7 +175,7 @@ pub(super) fn apply_investment(
                     game.world.start_era,
                 ),
                 city,
-                kind: kind.into(),
+                kind: kind.clone(),
                 plot: *plot,
                 ..District::default()
             });
@@ -918,7 +919,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             };
             if !district_completed(d) {
                 let target = Production::District {
-                    kind: d.kind.to_string(),
+                    kind: d.kind.clone(),
                     plot: d.plot,
                     layout: d.layout.clone(),
                 };

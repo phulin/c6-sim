@@ -50,7 +50,7 @@ pub(super) fn contribution_site(
         Production::District { kind, plot, .. } => {
             let base = rules
                 .unique_content
-                .get(kind)
+                .get(kind.as_str())
                 .and_then(|d| d.replaces.as_deref())
                 .unwrap_or(kind);
             (crate::canals::is_canal(rules, kind) || matches!(base, "aqueduct" | "dam"))

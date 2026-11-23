@@ -1860,7 +1860,7 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
             .get(k.as_str())
             .map(|d| crate::formation_production::production_cost(d.cost, k)),
         Production::Building(k) => rules.buildings.get(k.as_str()).map(|d| d.cost),
-        Production::District { kind, .. } => rules.districts.get(kind).map(|d| d.cost),
+        Production::District { kind, .. } => rules.districts.get(kind.as_str()).map(|d| d.cost),
         Production::Wonder { kind, .. } => rules.wonders.get(kind).map(|d| d.cost),
         Production::Project(k) => rules
             .projects
@@ -2298,7 +2298,7 @@ pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> 
         context.district = Some(
             rules
                 .unique_content
-                .get(kind)
+                .get(kind.as_str())
                 .and_then(|u| u.replaces.as_deref())
                 .unwrap_or(kind),
         );

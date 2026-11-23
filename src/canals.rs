@@ -191,7 +191,7 @@ pub(crate) fn complete_sides(rules: &Ruleset, game: &mut Game, city: CityId, pla
             crate::production::ConstructionStatus::Complete;
         crate::religion::district_completed(rules, game, city, id);
         let item = Production::District {
-            kind: side.kind.clone(),
+            kind: game.district_kind_for_key(&side.kind),
             plot: side.plot,
             layout: DistrictLayout::NavalPassage { ports: side.ports },
         };

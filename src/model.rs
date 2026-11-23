@@ -503,7 +503,7 @@ pub enum Production {
     Unit(UnitOrder),
     Building(BuildingKind),
     District {
-        kind: Key,
+        kind: DistrictKind,
         plot: PlotId,
         #[serde(default)]
         layout: DistrictLayout,
@@ -520,6 +520,14 @@ pub enum Production {
 impl Production {
     pub(crate) fn bind_building_kind(&mut self, names: Option<&Arc<BuildingNames>>) {
         if let Self::Building(kind) = self
+            && let Some(names) = names
+        {
+            kind.bind(names);
+        }
+    }
+
+    pub(crate) fn bind_district_kind(&mut self, names: Option<&Arc<DistrictTypeNames>>) {
+        if let Self::District { kind, .. } = self
             && let Some(names) = names
         {
             kind.bind(names);
@@ -1415,7 +1423,34 @@ impl Game {
         for (_, district) in self.districts.iter_mut() {
             district.kind.bind(&names);
         }
+        for (_, city) in self.cities.iter_mut() {
+            for item in city.production_orders_mut() {
+                item.bind_district_kind(Some(&names));
+            }
+        }
         names
+    }
+
+    pub(crate) fn district_kind_for_key(&self, key: &str) -> DistrictKind {
+        self.systems
+            .district_types
+            .as_ref()
+            .and_then(|names| names.resolve(key).map(|id| names.kind(id)))
+            .unwrap_or_else(|| key.into())
+    }
+
+    pub(crate) fn unbind_district_types(&mut self) {
+        self.systems.district_types = None;
+        for (_, district) in self.districts.iter_mut() {
+            district.kind.unbind();
+        }
+        for (_, city) in self.cities.iter_mut() {
+            for item in city.production_orders_mut() {
+                if let Production::District { kind, .. } = item {
+                    kind.unbind();
+                }
+            }
+        }
     }
 
     pub(crate) fn insert_district(&mut self, mut district: District) -> DistrictId {

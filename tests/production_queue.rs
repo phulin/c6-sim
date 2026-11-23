@@ -368,6 +368,98 @@ fn queued_district_reserves_its_site_and_unlocks_queued_dependents_after_complet
 }
 
 #[test]
+fn district_order_round_trips_from_pause_through_queued_completion() {
+    let (mut sim, actor, city) = fixture(Ruleset::stock());
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("writing".into());
+    let plot = current(&sim, city)
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            query::can_place_district(&sim.rules, &sim.game, city, plot, "campus").is_ok()
+        })
+        .unwrap();
+    let order = Production::District {
+        kind: "campus".into(),
+        plot,
+        layout: Default::default(),
+    };
+    let append_campus = append(city, &order);
+    let serialized_command = serde_json::to_value(&append_campus).unwrap();
+    assert_eq!(
+        serialized_command["EditProductionQueue"]["edit"]["Append"]["item"]["District"]["kind"],
+        "campus"
+    );
+    sim.execute(actor, serde_json::from_value(serialized_command).unwrap())
+        .unwrap();
+    production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
+    let site = sim.game.board.get(plot).unwrap().district.unwrap();
+    let locked_cost = sim.game.districts.get(site).unwrap().construction_cost;
+    let scout = unit("scout");
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: scout.clone(),
+        },
+    )
+    .unwrap();
+
+    let restore = |sim: &Simulator| {
+        let snapshot = sim.snapshot_json().unwrap();
+        let restored = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+        assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+        assert_eq!(restored.game.board.get(plot).unwrap().district, Some(site));
+        let district = restored.game.districts.get(site).unwrap();
+        assert_eq!(district.kind, "campus");
+        assert_eq!(district.construction, ConstructionStatus::Placed);
+        assert_eq!(district.construction_cost, locked_cost);
+        assert_eq!(
+            current(&restored, city).production_bank.invested(&order),
+            123
+        );
+        restored
+    };
+    sim = restore(&sim);
+    assert!(current(&sim, city).production_bank.queue.is_empty());
+    assert_eq!(current(&sim, city).production, Some(scout));
+
+    sim.execute(actor, append_campus).unwrap();
+    sim = restore(&sim);
+    assert_eq!(
+        current(&sim, city).production_bank.queue,
+        vec![order.clone()]
+    );
+    sim.execute(actor, edit(city, QueueEdit::RemoveActive))
+        .unwrap();
+    assert_eq!(current(&sim, city).production.as_ref(), Some(&order));
+    assert_eq!(production::progress(&sim.game, city), 123);
+
+    add_to_completion(&mut sim, city, 0);
+    assert!(complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut Vec::new()
+    ));
+    assert_eq!(sim.game.board.get(plot).unwrap().district, Some(site));
+    assert!(production::district_operational(
+        sim.game.districts.get(site).unwrap()
+    ));
+    assert!(
+        current(&sim, city)
+            .production_bank
+            .investment(&order)
+            .is_none()
+    );
+}
+
+#[test]
 fn malformed_saved_queue_rejects_unplaced_sites_duplicates_and_excess_orders() {
     let (mut sim, actor, city) = fixture(Ruleset::stock());
     sim.execute(actor, append(city, &building("monument")))
