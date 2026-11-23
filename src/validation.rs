@@ -318,7 +318,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
         crate::government::validate(rules, p, game.turn)?;
         crate::ordinary_content::validate_policy_slot_grants(rules, game, id, p)?;
         crate::research::validate_player(rules, game, p)?;
-        crate::space_race::validate_player(p, expedition_destination)?;
+        crate::space_race::validate_player(rules, p, expedition_destination)?;
         for k in p.technologies.iter().chain(p.boosted_techs.iter()) {
             require(
                 rules.technologies.contains_key(k),

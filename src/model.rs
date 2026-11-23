@@ -295,6 +295,11 @@ pub struct Player {
     pub diplomatic_favor: i32,
     pub diplomatic_victory_points: u32,
     pub space_race: crate::space_race::SpaceRacePhase,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::space_race::ExpeditionProjectSources::is_legacy"
+    )]
+    pub expedition_project_sources: crate::space_race::ExpeditionProjectSources,
     pub modifiers: Vec<Modifier>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

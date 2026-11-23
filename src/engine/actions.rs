@@ -2832,7 +2832,7 @@ pub(super) fn complete_production(
                 if project == crate::space_race::SpaceProject::TerrestrialLaser {
                     crate::environment::refresh_city_required_power(rules, game, city);
                 }
-                crate::space_race::complete_project(rules, game, actor, project);
+                crate::space_race::complete_project(rules, game, actor, city, project);
             }
             if k == "move_capital" {
                 crate::capital::move_capital(game, actor, city);

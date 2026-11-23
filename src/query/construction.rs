@@ -2643,9 +2643,9 @@ fn eligibility(
             }) {
                 return Err("project district missing".into());
             }
-            if SpaceProject::from_key(kind)
-                .is_some_and(|project| !project.allows_at(player, context.expedition_destination))
-            {
+            if SpaceProject::from_key(kind).is_some_and(|project| {
+                !project.allows_in_ruleset(rules, player, context.expedition_destination)
+            }) {
                 return Err("space project sequence unmet".into());
             }
             if matches!(

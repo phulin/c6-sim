@@ -380,9 +380,7 @@ impl CityTransfer {
         state.owner = recipient;
         state.food = Default::default();
         state.power = Default::default();
-        state
-            .completed_projects
-            .remove(crate::space_race::SpaceProject::TerrestrialLaser.key());
+        crate::space_race::clear_captured_project_effects(rules, state);
         state.liberator = None;
         state.governor = None;
         state.worked_plots.clear();

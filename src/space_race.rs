@@ -1,7 +1,8 @@
 //! Gathering Storm-inspired space race and expedition settlement.
 use crate::{
+    content::STOCK_RULESET_ID,
     ids::{CityId, PlayerId},
-    model::{Game, Player, PlayerKind, Production},
+    model::{City, Game, Player, PlayerKind, Production, Victory, VictoryKind},
     research_boosts::{self, Event as BoostEvent, Historical},
     rules::Ruleset,
 };
@@ -55,14 +56,31 @@ impl SpaceRacePhase {
     }
 
     pub fn has_arrived_at(self, destination: ExpeditionDestination) -> bool {
-        matches!(self, Self::Expedition(e) if e.light_years == destination.whole_light_years())
+        matches!(self, Self::Expedition(e) if e.light_years >= destination.whole_light_years())
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Expedition {
     pub light_years: u32,
+    /// Lagrange speed recorded without city provenance in authored and older state.
     pub lagrange_stations: u32,
+}
+
+/// How to read the city's completed space projects for a launched expedition.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExpeditionProjectSources {
+    #[default]
+    Legacy,
+    CityProjects,
+    CityProjectsWithLegacyLaunch,
+}
+
+impl ExpeditionProjectSources {
+    pub(crate) fn is_legacy(&self) -> bool {
+        *self == Self::Legacy
+    }
 }
 
 /// The stable stock project identities whose effects belong to the space race.
@@ -107,6 +125,23 @@ impl SpaceProject {
     }
 
     pub fn allows_at(self, player: &Player, destination: ExpeditionDestination) -> bool {
+        self.has_prerequisite(player) && !player.space_race.has_arrived_at(destination)
+    }
+
+    pub(crate) fn allows_in_ruleset(
+        self,
+        rules: &Ruleset,
+        player: &Player,
+        destination: ExpeditionDestination,
+    ) -> bool {
+        if rules.id == STOCK_RULESET_ID {
+            self.has_prerequisite(player)
+        } else {
+            self.allows_at(player, destination)
+        }
+    }
+
+    fn has_prerequisite(self, player: &Player) -> bool {
         use SpaceRacePhase as Phase;
         player.alive
             && player.kind == PlayerKind::Major
@@ -121,68 +156,118 @@ impl SpaceProject {
                         Phase::Expedition(_)
                     )
             )
-            && !player.space_race.has_arrived_at(destination)
     }
 }
 
 pub(crate) fn terrestrial_power_demand(game: &Game, city: CityId) -> u32 {
-    terrestrial_stations(game, city).saturating_mul(TERRESTRIAL_POWER)
+    game.cities.get(city).map_or(0, |city| {
+        city_projects(city, SpaceProject::TerrestrialLaser).saturating_mul(TERRESTRIAL_POWER)
+    })
 }
 
-fn terrestrial_stations(game: &Game, city: CityId) -> u32 {
-    game.cities
-        .get(city)
-        .and_then(|c| {
-            c.completed_projects
-                .get(SpaceProject::TerrestrialLaser.key())
-        })
+fn city_projects(city: &City, project: SpaceProject) -> u32 {
+    city.completed_projects
+        .get(project.key())
         .copied()
         .unwrap_or_default()
 }
 
-/// Speed at the current paid power state. Recomputed after power settlement.
+/// Speed from installed city project effects and the current paid Power.
 pub fn expedition_speed(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<u32> {
-    let power = crate::environment::actor_power_lookup(rules, game, actor);
-    expedition_speed_with_power(game, actor, |city| power(city).is_powered())
-}
-
-pub(crate) fn expedition_speed_with_power(
-    game: &Game,
-    actor: PlayerId,
-    is_powered: impl Fn(CityId) -> bool,
-) -> Option<u32> {
     let player = game.players.get(actor)?;
     let SpaceRacePhase::Expedition(expedition) = player.space_race else {
         return None;
     };
-    let mut speed = 1u32
+    let sources = player.expedition_project_sources;
+    let mut speed = u32::from(sources != ExpeditionProjectSources::CityProjects)
         .saturating_add(expedition.lagrange_stations)
         .saturating_add(crate::congress::expedition_speed_bonus(game, actor));
-    for &city in &player.cities {
-        let stations = terrestrial_stations(game, city);
-        if stations > 0 && is_powered(city) {
+    let power = crate::environment::actor_power_lookup(rules, game, actor);
+    for &id in &player.cities {
+        let Some(city) = game.cities.get(id).filter(|city| city.owner == actor) else {
+            continue;
+        };
+        if !sources.is_legacy() {
+            speed = speed
+                .saturating_add(city_projects(city, SpaceProject::ExoplanetExpedition))
+                .saturating_add(city_projects(city, SpaceProject::LagrangeLaser));
+        }
+        let stations = city_projects(city, SpaceProject::TerrestrialLaser);
+        if stations > 0 && power(id).is_powered() {
             speed = speed.saturating_add(stations);
         }
     }
     Some(speed)
 }
 
-/// Use the pre-production power settlement so a new launch starts at zero.
-pub(crate) fn settle_expedition(game: &mut Game, actor: PlayerId, speed: Option<u32>) {
-    let Some(speed) = speed else {
-        return;
-    };
+/// Advance from the speed sampled before the owner's city turns.
+pub(crate) fn settle_expedition(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    speed: Option<u32>,
+) -> Option<Victory> {
+    let speed = speed?;
     let destination = expedition_destination(game).whole_light_years();
-    if let SpaceRacePhase::Expedition(expedition) = &mut game
-        .players
-        .get_mut(actor)
-        .expect("known expedition owner")
-        .space_race
-    {
-        expedition.light_years = expedition
-            .light_years
-            .saturating_add(speed)
-            .min(destination);
+    let player = game.players.get_mut(actor)?;
+    let SpaceRacePhase::Expedition(expedition) = &mut player.space_race else {
+        return None;
+    };
+    let before = expedition.light_years;
+    expedition.light_years = before.saturating_add(speed);
+    if rules.id != STOCK_RULESET_ID {
+        expedition.light_years = expedition.light_years.min(destination);
+        return None;
+    }
+    (player.alive
+        && before < destination
+        && expedition.light_years >= destination
+        && game
+            .world
+            .victory_conditions
+            .is_enabled(VictoryKind::Science))
+    .then_some(Victory {
+        player: actor,
+        kind: VictoryKind::Science,
+        turn: game.turn,
+    })
+}
+
+fn track_city_projects(game: &mut Game, actor: PlayerId, city: CityId, project: SpaceProject) {
+    let player = game.players.get_mut(actor).unwrap();
+    if !player.expedition_project_sources.is_legacy() {
+        return;
+    }
+    player.expedition_project_sources = if project == SpaceProject::ExoplanetExpedition {
+        ExpeditionProjectSources::CityProjects
+    } else {
+        ExpeditionProjectSources::CityProjectsWithLegacyLaunch
+    };
+    // Older city records can follow a transferred city. Keep the old player
+    // credit and start tracking city sources with this verified completion.
+    for &id in &player.cities {
+        let completed = &mut game.cities.get_mut(id).unwrap().completed_projects;
+        for source in [
+            SpaceProject::ExoplanetExpedition,
+            SpaceProject::LagrangeLaser,
+        ] {
+            if id == city && source == project {
+                *completed
+                    .get_mut(source.key())
+                    .expect("city completed project") = 1;
+            } else {
+                completed.remove(source.key());
+            }
+        }
+    }
+}
+
+pub(crate) fn clear_captured_project_effects(rules: &Ruleset, city: &mut City) {
+    let completed = &mut city.completed_projects;
+    completed.remove(SpaceProject::TerrestrialLaser.key());
+    if rules.id == STOCK_RULESET_ID {
+        completed.remove(SpaceProject::ExoplanetExpedition.key());
+        completed.remove(SpaceProject::LagrangeLaser.key());
     }
 }
 
@@ -190,11 +275,12 @@ pub(crate) fn complete_project(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
+    city: CityId,
     project: SpaceProject,
 ) {
     use SpaceRacePhase as Phase;
     let player = game.players.get(actor).expect("known project owner");
-    debug_assert!(project.allows_at(player, expedition_destination(game)));
+    debug_assert!(project.allows_in_ruleset(rules, player, expedition_destination(game)));
     let (phase, history) = match project {
         SpaceProject::EarthSatellite => {
             (Phase::EarthSatellite, Some(Historical::SatelliteLaunched))
@@ -206,13 +292,23 @@ pub(crate) fn complete_project(
             let Phase::Expedition(mut expedition) = player.space_race else {
                 unreachable!("validated expedition prerequisite")
             };
-            expedition.lagrange_stations = expedition.lagrange_stations.saturating_add(1);
+            if rules.id != STOCK_RULESET_ID {
+                expedition.lagrange_stations = expedition.lagrange_stations.saturating_add(1);
+            }
             (Phase::Expedition(expedition), None)
         }
         // The city's canonical completed-project count supplies this effect.
         SpaceProject::TerrestrialLaser => return,
     };
     game.players.get_mut(actor).unwrap().space_race = phase;
+    if rules.id == STOCK_RULESET_ID
+        && matches!(
+            project,
+            SpaceProject::ExoplanetExpedition | SpaceProject::LagrangeLaser
+        )
+    {
+        track_city_projects(game, actor, city, project);
+    }
     if let Some(history) = history {
         research_boosts::record(game, actor, BoostEvent::Occurred(history));
     }
@@ -245,13 +341,15 @@ pub(crate) fn complete_project(
 }
 
 pub(crate) fn validate_player(
+    rules: &Ruleset,
     player: &Player,
     destination: ExpeditionDestination,
 ) -> Result<(), String> {
     if player.kind != PlayerKind::Major && player.space_race != SpaceRacePhase::BeforeLaunch {
         return Err("non-major player has a space race phase".into());
     }
-    if let SpaceRacePhase::Expedition(expedition) = player.space_race
+    if rules.id != STOCK_RULESET_ID
+        && let SpaceRacePhase::Expedition(expedition) = player.space_race
         && expedition.light_years > destination.whole_light_years()
     {
         return Err("expedition distance exceeds its destination".into());

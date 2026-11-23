@@ -2,7 +2,13 @@ use super::{
     events::{finish_if_no_surviving_majors, publish_decisions, settle_semantic_effects},
     *,
 };
-use crate::{city_economy::CityJobs, model::Era, query, research::ResearchKind, yields::Yields};
+use crate::{
+    city_economy::CityJobs,
+    model::{Era, Victory},
+    query,
+    research::ResearchKind,
+    yields::Yields,
+};
 pub(super) fn end_turn(
     rules: &Ruleset,
     game: &mut Game,
@@ -299,9 +305,14 @@ fn begin_activation(
     // Deferred grants that can deploy now join the same readiness reset.
     settle_semantic_effects(rules, game, events);
     crate::setup::game_difficulty::deploy_pending_builder(rules, game, actor, events);
-    settle_owner_economy(rules, game, actor, events, compiled);
+    let science_victory = settle_owner_economy(rules, game, actor, events, compiled);
     // Expire anarchy after its final economy settlement, before the next decision.
     crate::government::begin_activation(rules, game, actor);
+    if let Some(victory) = science_victory {
+        game.world.winner = Some(victory);
+        game.phase = Phase::Finished;
+        return true;
+    }
     if finish_if_no_surviving_majors(game, events)
         || finish_at_activation(rules, game, actor, false, events)
     {
@@ -416,9 +427,14 @@ fn settle_owner_economy(
     actor: PlayerId,
     events: &mut Vec<String>,
     compiled: Option<ActivationRules<'_, '_>>,
-) {
-    // Capture travel speed before production can launch or accelerate an expedition.
-    let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
+) -> Option<Victory> {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let speed = crate::space_race::expedition_speed(rules, game, actor);
+    let science_victory = if stock {
+        crate::space_race::settle_expedition(rules, game, actor, speed)
+    } else {
+        None
+    };
     let mut opening_cities = settle_owner_income(rules, game, actor, events, compiled);
     if crate::religion::settle_passive_spread(rules, game, actor) {
         settle_semantic_effects(rules, game, events);
@@ -439,7 +455,9 @@ fn settle_owner_economy(
     }
     crate::congress::sample_owner_favor(game, actor);
     settle_cities(rules, game, actor, events, opening_cities);
-    crate::space_race::settle_expedition(game, actor, expedition_speed);
+    if !stock {
+        crate::space_race::settle_expedition(rules, game, actor, speed);
+    }
 
     settle_semantic_effects(rules, game, events);
     // Income and city settlement use the preceding paid Power. Settle new
@@ -450,6 +468,7 @@ fn settle_owner_economy(
     events.extend(crate::systems::settle_post_city_economy(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     crate::government::finish_settlement(game, actor);
+    science_victory
 }
 
 fn city_yields_depend_on_stock(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {

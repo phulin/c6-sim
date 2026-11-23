@@ -117,7 +117,7 @@ fn project_order(city: CityId, project: SpaceProject) -> Command {
     }
 }
 
-fn complete(sim: &mut Simulator, city: CityId) {
+fn fund_active_order(sim: &mut Simulator, city: CityId) {
     let item = sim
         .game
         .cities
@@ -129,6 +129,10 @@ fn complete(sim: &mut Simulator, city: CityId) {
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
     let remaining = cost - production::progress(&sim.game, city);
     production::add(&sim.rules, &mut sim.game, city, remaining.max(0)).unwrap();
+}
+
+fn complete(sim: &mut Simulator, city: CityId) {
+    fund_active_order(sim, city);
     assert!(complete_city_production(
         &sim.rules,
         &mut sim.game,
@@ -146,6 +150,14 @@ fn launch_to_mars(sim: &mut Simulator, actor: PlayerId, city: CityId) {
         sim.execute(actor, project_order(city, project)).unwrap();
         complete(sim, city);
     }
+}
+
+fn expedition(sim: &Simulator, actor: PlayerId) -> Expedition {
+    let SpaceRacePhase::Expedition(expedition) = sim.game.players.get(actor).unwrap().space_race
+    else {
+        panic!("expedition has not launched");
+    };
+    expedition
 }
 
 fn end_turn(sim: &mut Simulator, actor: PlayerId) {
@@ -402,9 +414,7 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
     complete(&mut sim, city);
     let launch = project_order(city, SpaceProject::ExoplanetExpedition);
     sim.execute(actor, launch).unwrap();
-    let item = Production::Project(SpaceProject::ExoplanetExpedition.key().into());
-    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
-    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    fund_active_order(&mut sim, city);
     end_turn(&mut sim, actor);
     assert_eq!(
         sim.game.players.get(actor).unwrap().space_race,
@@ -417,6 +427,7 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
         sim.game.players.get(actor).unwrap().space_race,
         SpaceRacePhase::Expedition(Expedition::default())
     );
+    assert_eq!(sim.player_view().unwrap().expedition_speed(), Some(1));
     sim.game.players.get_mut(actor).unwrap().space_race = SpaceRacePhase::Expedition(Expedition {
         light_years: EXPEDITION_DESTINATION - 1,
         lagrange_stations: 0,
@@ -510,7 +521,7 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
         assert_eq!(winner.player, actor);
         assert_eq!(winner.kind, VictoryKind::Science);
         let arrived = Expedition {
-            light_years: threshold,
+            light_years: threshold + 2,
             lagrange_stations: 2,
         };
         assert_eq!(
@@ -520,23 +531,16 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
 
         let serialized = sim.snapshot_json().unwrap();
         sim = Simulator::from_snapshot_json(sim.rules.clone(), &serialized).unwrap();
-        sim.game.players.get_mut(actor).unwrap().space_race =
-            SpaceRacePhase::Expedition(Expedition {
-                light_years: threshold + 1,
-                ..arrived
-            });
-        let serialized = sim.snapshot_json().unwrap();
-        assert!(matches!(
-            Simulator::from_snapshot_json(sim.rules.clone(), &serialized),
-            Err(c6_sim::engine::Error::Snapshot(message))
-                if message == "expedition distance exceeds its destination"
-        ));
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().space_race,
+            SpaceRacePhase::Expedition(arrived)
+        );
     }
 }
 
 #[test]
-fn laser_projects_follow_arrival_even_when_science_victory_is_disabled() {
-    for (game_speed, arrived) in [(GameSpeed::Online, true), (GameSpeed::Marathon, false)] {
+fn laser_projects_continue_after_arrival_when_science_victory_is_disabled() {
+    for game_speed in [GameSpeed::Online, GameSpeed::Marathon] {
         let (mut sim, actor, city, _) = fixture_with_config(GameConfig {
             game_speed,
             no_turn_limit: true,
@@ -550,7 +554,7 @@ fn laser_projects_follow_arrival_even_when_science_victory_is_disabled() {
         )
         .unwrap();
         complete(&mut sim, city);
-        let boundary = if arrived { 25 } else { EXPEDITION_DESTINATION };
+        let boundary = space_race::expedition_destination(&sim.game).whole_light_years();
         sim.game.players.get_mut(actor).unwrap().space_race =
             SpaceRacePhase::Expedition(Expedition {
                 light_years: boundary - 1,
@@ -565,31 +569,120 @@ fn laser_projects_follow_arrival_even_when_science_victory_is_disabled() {
                 .unwrap()
                 .contains(&laser)
         );
+        sim.execute(actor, laser.clone()).unwrap();
+        fund_active_order(&mut sim, city);
         end_turn(&mut sim, actor);
         let other = sim.game.active_player;
         end_turn(&mut sim, other);
         assert_eq!(sim.game.phase, Phase::Decisions);
         assert!(sim.game.world.winner.is_none());
         assert_eq!(
+            sim.game.cities.get(city).unwrap().completed_projects
+                [SpaceProject::TerrestrialLaser.key()],
+            1
+        );
+        assert!(
             sim.player_view()
                 .unwrap()
                 .action_space()
                 .unwrap()
-                .contains(&laser),
-            !arrived
+                .contains(&laser)
         );
-        assert_eq!(sim.execute(actor, laser).is_ok(), !arrived);
+        sim.execute(actor, laser).unwrap();
 
         end_turn(&mut sim, actor);
         end_turn(&mut sim, other);
         assert_eq!(
             sim.game.players.get(actor).unwrap().space_race,
             SpaceRacePhase::Expedition(Expedition {
-                light_years: if arrived { boundary } else { boundary + 1 },
+                light_years: boundary + 1,
                 lagrange_stations: 0,
             })
         );
     }
+}
+
+#[test]
+fn lagrange_completions_speed_up_subsequent_owner_activations_after_snapshot() {
+    let (mut sim, actor, city, _) = fixture(None);
+    launch_to_mars(&mut sim, actor, city);
+    sim.execute(
+        actor,
+        project_order(city, SpaceProject::ExoplanetExpedition),
+    )
+    .unwrap();
+    complete(&mut sim, city);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("aluminum".into(), 30);
+    sim.execute(actor, project_order(city, SpaceProject::LagrangeLaser))
+        .unwrap();
+    fund_active_order(&mut sim, city);
+    let prior = sim.snapshot_json().unwrap();
+    let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &prior).unwrap();
+    for run in [&mut sim, &mut resumed] {
+        end_turn(run, actor);
+        let rival = run.game.active_player;
+        assert_eq!(expedition(run, actor).light_years, 0);
+        end_turn(run, rival);
+        assert_eq!(expedition(run, actor).light_years, 1);
+        assert_eq!(run.player_view().unwrap().expedition_speed(), Some(2));
+        end_turn(run, actor);
+        assert_eq!(expedition(run, actor).light_years, 1);
+        end_turn(run, rival);
+        assert_eq!(expedition(run, actor).light_years, 3);
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        resumed.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn transferred_launch_and_lagrange_sources_stop_without_erasing_distance() {
+    let (mut sim, actor, city, _) = fixture(None);
+    launch_to_mars(&mut sim, actor, city);
+    sim.execute(
+        actor,
+        project_order(city, SpaceProject::ExoplanetExpedition),
+    )
+    .unwrap();
+    complete(&mut sim, city);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("aluminum".into(), 30);
+    sim.execute(actor, project_order(city, SpaceProject::LagrangeLaser))
+        .unwrap();
+    complete(&mut sim, city);
+    end_turn(&mut sim, actor);
+    let rival = sim.game.active_player;
+    end_turn(&mut sim, rival);
+    assert_eq!(expedition(&sim, actor).light_years, 2);
+
+    transfer_city(&sim.rules, &mut sim.game, city, rival).unwrap();
+    assert_eq!(
+        space_race::expedition_speed(&sim.rules, &sim.game, actor),
+        Some(0)
+    );
+    assert_eq!(
+        space_race::expedition_speed(&sim.rules, &sim.game, rival),
+        None
+    );
+    assert_eq!(expedition(&sim, actor).light_years, 2);
+
+    transfer_city(&sim.rules, &mut sim.game, city, actor).unwrap();
+    let saved = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    assert_eq!(sim.player_view().unwrap().expedition_speed(), Some(0));
+    end_turn(&mut sim, actor);
+    end_turn(&mut sim, rival);
+    assert_eq!(expedition(&sim, actor).light_years, 2);
 }
 
 #[test]
@@ -946,7 +1039,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
     );
     assert_eq!(
         space_race::expedition_speed(&sim.rules, &sim.game, actor),
-        Some(4)
+        Some(3)
     );
     assert_eq!(
         space_race::expedition_speed(&sim.rules, &sim.game, other),
