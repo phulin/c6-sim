@@ -72,6 +72,96 @@ pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     crate::espionage::unit_removed(game, unit);
 }
 
+/// Apply one major's defeat during the stock end-of-match callback.
+pub(crate) fn defeat_major_at_turn_limit(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    let player = game.players.get_mut(owner).unwrap();
+    player.alive = false;
+    for unit in player.units.clone() {
+        remove_unit(rules, game, unit);
+    }
+
+    let occupations: Vec<_> = game
+        .cities
+        .iter()
+        .filter_map(|(id, city)| {
+            (city.occupied
+                && game
+                    .players
+                    .get(city.owner)
+                    .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+                && crate::diplomacy::owner_before_occupation(game, id, city.founder) == owner)
+                .then_some(id)
+        })
+        .collect();
+    if !occupations.is_empty() {
+        crate::diplomacy::preserve_stock_grievance_occupations(game);
+    }
+    for city in occupations {
+        let state = game.cities.get_mut(city).unwrap();
+        state.occupied = false;
+        let occupier = state.owner;
+        // Occupation stores the former owner's penalty. Other observers' cached penalties are absent.
+        if let Some(occupation) = game.systems.diplomacy.occupations.get(&city)
+            && occupation.occupier == occupier
+            && occupation.victim == owner
+            && game.players.get(owner).unwrap().met.contains(&occupier)
+        {
+            crate::diplomacy::add_direct_grievances(
+                game,
+                owner,
+                occupier,
+                occupation.grievances,
+                "city ceded",
+            );
+        }
+    }
+
+    use crate::espionage::MissionState;
+    let prisoners: Vec<_> = game
+        .systems
+        .espionage
+        .spies
+        .iter()
+        .filter_map(|(&id, spy)| {
+            matches!(spy.status, MissionState::Captured { captor } if captor == owner)
+                .then_some((id, spy.owner))
+        })
+        .collect();
+    for (spy, original_owner) in prisoners {
+        let capital = game
+            .players
+            .get(original_owner)
+            .filter(|player| player.alive)
+            .and_then(|player| player.capital)
+            .and_then(|id| game.cities.get(id));
+        if let Some(capital) = capital {
+            let plot = capital.plot;
+            // The simulator retains the unit and its experience while the Spy is captive.
+            crate::espionage::return_home(game, spy);
+            game.units.get_mut(spy).unwrap().plot = plot;
+        } else {
+            remove_unit(rules, game, spy);
+        }
+    }
+    clear_stock_wars(game, owner);
+    game.systems
+        .diplomacy
+        .promises
+        .retain(|promise| promise.by != owner && promise.to != owner);
+}
+
+fn clear_stock_wars(game: &mut Game, owner: PlayerId) {
+    for other in game.players.ids().filter(|&id| id != owner) {
+        if let Some(relation) = game
+            .diplomacy
+            .relations
+            .get_mut(&Diplomacy::key(owner, other))
+        {
+            relation.at_war = false;
+        }
+    }
+}
+
 /// Complete military defeat after the caller establishes that the player has lost.
 pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
     let units = game.players.get(owner).unwrap().units.clone();
@@ -90,15 +180,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
     }
     if was_alive {
         if rules.id == crate::content::STOCK_RULESET_ID {
-            for other in game.players.ids().filter(|&id| id != owner) {
-                if let Some(relation) = game
-                    .diplomacy
-                    .relations
-                    .get_mut(&Diplomacy::key(owner, other))
-                {
-                    relation.at_war = false;
-                }
-            }
+            clear_stock_wars(game, owner);
         }
         crate::systems::retest_victory_after_player_change(game, owner);
     }

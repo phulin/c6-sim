@@ -253,7 +253,7 @@ fn append_grievances(
         reason: reason.into(),
     });
 }
-pub(super) fn add_direct_grievances(
+pub(crate) fn add_direct_grievances(
     game: &mut Game,
     victim: PlayerId,
     offender: PlayerId,

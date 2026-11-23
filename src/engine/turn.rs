@@ -256,6 +256,24 @@ fn finish_activation_result(
     }
 }
 
+fn finish_stock_time_defeat(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    events: &mut Vec<String>,
+) {
+    // Stop victory listeners before marking any major defeated.
+    finish_activation_result(game, actor, None, events);
+    let majors: Vec<_> = game
+        .players
+        .iter()
+        .filter_map(|(id, player)| (player.alive && player.kind == PlayerKind::Major).then_some(id))
+        .collect();
+    for major in majors {
+        crate::lifecycle::defeat_major_at_turn_limit(rules, game, major);
+    }
+}
+
 fn living_players(game: &Game) -> impl Iterator<Item = PlayerId> + '_ {
     game.players
         .iter()
@@ -349,7 +367,7 @@ fn begin_activation(
                 true
             }
             Some(StockActivationResult::TimeDefeat) => {
-                finish_activation_result(game, actor, None, events);
+                finish_stock_time_defeat(rules, game, actor, events);
                 return true;
             }
             None => {

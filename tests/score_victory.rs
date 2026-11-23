@@ -814,31 +814,180 @@ fn winnerless_turn_limit_finishes_and_resumes_with_persisted_settings() {
 
 #[test]
 fn time_defeat_precedes_a_diplomatic_callback_when_score_is_disabled() {
+    use c6_sim::espionage::{MissionState, Spy};
+
     let rules = Arc::new(Ruleset::stock());
     let config = GameConfig {
         victory_conditions: VictoryConditions::from_enabled([VictoryKind::Diplomacy]),
+        city_states: 1,
         ..match_config()
     };
     let game = new_game(&rules, config).unwrap();
-    let mut sim = Simulator::new(rules, game).unwrap();
-    end_first_activation(&mut sim, A);
-    end_first_activation(&mut sim, B);
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    let city_state = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::CityState)
+        .unwrap()
+        .0;
+    for actor in [A, B] {
+        let settler = sim
+            .game
+            .units
+            .iter()
+            .find(|(_, unit)| unit.owner == actor && unit.kind == "settler")
+            .unwrap()
+            .0;
+        sim.execute(
+            actor,
+            Command::FoundCity {
+                settler,
+                name: format!("Capital {}", actor.0),
+            },
+        )
+        .unwrap();
+        let city = sim.game.players.get(actor).unwrap().capital.unwrap();
+        sim.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: Production::Unit("warrior".into()),
+            },
+        )
+        .unwrap();
+        end_first_activation(&mut sim, actor);
+    }
+    sim.execute(city_state, Command::EndTurn).unwrap();
     sim.execute(A, Command::EndTurn).unwrap();
+    sim.execute(B, Command::EndTurn).unwrap();
     sim.game
         .players
         .get_mut(A)
         .unwrap()
         .diplomatic_victory_points = 20;
-    let report = sim.execute(B, Command::EndTurn).unwrap();
+    for (occupier, former_owner) in [(A, B), (B, A)] {
+        let player = sim.game.players.get_mut(occupier).unwrap();
+        player.met.insert(former_owner);
+        let city = player.capital.unwrap();
+        let state = sim.game.cities.get_mut(city).unwrap();
+        state.occupied = true;
+        state.owner_before_occupation = Some(former_owner);
+        sim.game.systems.diplomacy.occupations.insert(
+            city,
+            c6_sim::diplomacy::Occupation {
+                occupier,
+                victim: former_owner,
+                grievances: 50,
+            },
+        );
+    }
+    sim.game.diplomacy.relation_mut(A, B).at_war = true;
+    let [a_capital, b_capital] =
+        [A, B].map(|actor| sim.game.players.get(actor).unwrap().capital.unwrap());
+    let npc_capital = sim.game.players.get(city_state).unwrap().capital.unwrap();
+    // Give a surviving owner a captive Spy to observe its return on the finished board.
+    let captive = sim.game.units.insert(Unit {
+        kind: "spy".into(),
+        owner: city_state,
+        plot: sim.game.cities.get(a_capital).unwrap().plot,
+        experience: 15,
+        hp: 100,
+        ..Unit::default()
+    });
+    sim.game
+        .players
+        .get_mut(city_state)
+        .unwrap()
+        .units
+        .push(captive);
+    sim.game.systems.espionage.spies.insert(
+        captive,
+        Spy {
+            owner: city_state,
+            level: 1,
+            status: MissionState::Captured { captor: A },
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            promotion_offers: Default::default(),
+            intel: vec![],
+        },
+    );
+    let major_units: Vec<_> = [A, B]
+        .into_iter()
+        .flat_map(|actor| {
+            let player = sim.game.players.get(actor).unwrap();
+            assert!(!player.units.is_empty());
+            player.units.iter().copied()
+        })
+        .collect();
+    let cities: Vec<_> = sim
+        .game
+        .cities
+        .iter()
+        .map(|(id, city)| (id, city.owner, city.territory.clone()))
+        .collect();
+    let npc_units = sim.game.players.get(city_state).unwrap().units.clone();
+    assert!(!npc_units.is_empty());
+    let report = sim.execute(city_state, Command::EndTurn).unwrap();
     assert_eq!((report.round, report.next_player), (3, None));
+    assert_eq!(sim.game.active_player, A);
     assert_eq!(sim.game.phase, Phase::Finished);
     assert!(sim.game.world.winner.is_none());
+    for actor in [A, B] {
+        let player = sim.game.players.get(actor).unwrap();
+        assert!(!player.alive);
+        assert!(player.units.is_empty());
+        assert_eq!(player.cities.len(), 1);
+    }
+    assert!(major_units.iter().all(|&id| !sim.game.units.contains(id)));
+    assert!(!sim.game.diplomacy.relation(A, B).unwrap().at_war);
+    assert!(sim.game.cities.get(a_capital).unwrap().occupied);
+    assert!(!sim.game.cities.get(b_capital).unwrap().occupied);
+    assert!(sim.game.systems.diplomacy.grievances.iter().any(|event| {
+        event.victim == A
+            && event.offender == B
+            && event.remaining == 50
+            && event.reason == "city ceded"
+    }));
+    let npc = sim.game.players.get(city_state).unwrap();
+    assert!(npc.alive);
+    assert_eq!(npc.units, npc_units);
+    let returned = sim.game.units.get(captive).unwrap();
+    assert_eq!(
+        returned.plot,
+        sim.game.cities.get(npc_capital).unwrap().plot
+    );
+    assert_eq!(returned.experience, 15);
+    let spy = &sim.game.systems.espionage.spies[&captive];
+    assert_eq!((spy.level, &spy.status), (1, &MissionState::Home));
+    assert!(
+        npc_units
+            .into_iter()
+            .all(|id| sim.game.units.get(id).unwrap().owner == city_state)
+    );
+    assert_eq!(
+        sim.game
+            .cities
+            .iter()
+            .map(|(id, city)| (id, city.owner, city.territory.clone()))
+            .collect::<Vec<_>>(),
+        cities
+    );
     assert!(
         report
             .events
             .iter()
             .any(|event| event == "Turn limit reached without a winner")
     );
+    assert!(matches!(
+        sim.execute(city_state, Command::EndTurn),
+        Err(Error::GameOver)
+    ));
+    let json = sim.snapshot_json().unwrap();
+    let loaded = Simulator::from_snapshot_json(rules, &json).unwrap();
+    assert_eq!(loaded.snapshot_json().unwrap(), json);
 }
 
 #[test]
