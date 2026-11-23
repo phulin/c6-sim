@@ -15,7 +15,17 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fixture() -> (Simulator, CityId, UnitId, PlotId) {
-    let rules = Arc::new(Ruleset::stock());
+    fixture_with_rules(Ruleset::stock())
+}
+
+fn authored_lease_fixture() -> (Simulator, CityId, UnitId, PlotId) {
+    let mut rules = Ruleset::stock();
+    rules.id = "authored-luxury-cancellation".into();
+    fixture_with_rules(rules)
+}
+
+fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, UnitId, PlotId) {
+    let rules = Arc::new(rules);
     let game = new_game(
         &rules,
         GameConfig {
@@ -121,13 +131,6 @@ fn propose(sim: &mut Simulator, target: u32, give: Terms, receive: Terms) -> u32
     .unwrap();
     id
 }
-fn authored_lease_rules(sim: &mut Simulator) {
-    let rules = Arc::make_mut(&mut sim.rules);
-    rules.id = "authored-luxury-cancellation".into();
-    sim.game.ruleset_id = rules.id.clone();
-    sim.game.systems.geography.river_names.clear();
-}
-
 fn accept(sim: &mut Simulator, target: u32, id: u32) {
     d::apply_checked(
         &sim.rules,
@@ -352,9 +355,8 @@ fn overlapping_pending_offers_recheck_supply_on_acceptance_without_double_spendi
 #[test]
 fn stale_acceptance_and_whole_agreement_cancellation_keep_completed_transfers_and_unrelated_deals()
 {
-    let (mut sim, _, builder, plot) = fixture();
+    let (mut sim, _, builder, plot) = authored_lease_fixture();
     improve(&mut sim, builder);
-    authored_lease_rules(&mut sim);
     sim.game
         .players
         .get_mut(PlayerId(0))
@@ -682,9 +684,8 @@ fn own_projection_never_discloses_foreign_inventory_or_changes_from_hidden_stock
 
 #[test]
 fn engine_source_removal_cancels_bilateral_installments_before_next_decision() {
-    let (mut sim, _, builder, _) = fixture();
+    let (mut sim, _, builder, _) = authored_lease_fixture();
     improve(&mut sim, builder);
-    authored_lease_rules(&mut sim);
     let agreement = propose(
         &mut sim,
         1,
@@ -757,9 +758,8 @@ fn aztec_combat_uses_domestic_physical_types_independently_of_exports_and_grants
 
 #[test]
 fn interrupted_leases_keep_actual_acceptance_order_when_proposals_are_reversed() {
-    let (mut sim, city, builder, plot) = fixture();
+    let (mut sim, city, builder, plot) = authored_lease_fixture();
     improve(&mut sim, builder);
-    authored_lease_rules(&mut sim);
     let center = sim.game.cities.get(city).unwrap().plot;
     let second = sim
         .game
