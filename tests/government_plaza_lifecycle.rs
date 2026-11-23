@@ -26,6 +26,11 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, PlotId) {
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
+            victory_conditions: VictoryConditions::from_enabled(
+                VictoryKind::ALL
+                    .into_iter()
+                    .filter(|&kind| kind != VictoryKind::Domination),
+            ),
             ..Default::default()
         },
     )
