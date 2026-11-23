@@ -1,6 +1,6 @@
 use super::PlayerView;
 use crate::{
-    geography::{self, ContinentId, NaturalWonder, WonderId},
+    geography::{self, ContinentId, NaturalWonder, WonderId, river_names::StockRiverNameOrdinal},
     ids::{PlotId, RiverId},
 };
 
@@ -13,6 +13,20 @@ impl PlayerView<'_> {
             .then(|| geography::river_names::named_at(self.rules, self.game, plot))
             .into_iter()
             .flatten()
+    }
+
+    /// Stock River name ordinals on a charted bank, including banks under fog.
+    pub fn known_stock_river_names_at(
+        &self,
+        plot: PlotId,
+    ) -> impl Iterator<Item = (RiverId, StockRiverNameOrdinal)> {
+        self.player
+            .discovered
+            .contains(&plot)
+            .then(|| geography::river_names::records_at(self.game, plot))
+            .into_iter()
+            .flatten()
+            .filter_map(|(river, record)| Some((river, record.stock_name_ordinal?)))
     }
 
     /// Continent at a plot the actor has discovered.

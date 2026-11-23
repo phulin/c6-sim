@@ -170,7 +170,7 @@ pub struct Board {
     pub river_edges: BTreeSet<RiverEdge>,
     /// River instances in creation order, each with its own mapped Floodplains.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    rivers: Vec<(RiverId, BTreeSet<PlotId>)>,
+    rivers: Vec<(RiverId, Vec<PlotId>)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     river_registrations: Vec<(RiverEdge, RiverId)>,
     #[serde(skip)]
@@ -284,17 +284,22 @@ impl Board {
         if self.river_floodplains(id).is_some() {
             return false;
         }
-        self.rivers.push((id, BTreeSet::new()));
+        self.rivers.push((id, Vec::new()));
         true
     }
 
-    /// Replace a river's mapped Floodplains. Edge registration is independent of this list.
+    /// Replace a river's mapped Floodplains, keeping the first occurrence of each plot.
+    /// Edge registration is independent of this list.
     pub fn set_river_floodplains(
         &mut self,
         id: RiverId,
         plots: impl IntoIterator<Item = PlotId>,
     ) -> bool {
-        let plots: BTreeSet<_> = plots.into_iter().collect();
+        let mut seen = BTreeSet::new();
+        let plots: Vec<_> = plots
+            .into_iter()
+            .filter(|&plot| seen.insert(plot))
+            .collect();
         if plots.iter().any(|&plot| self.get(plot).is_none()) {
             return false;
         }
@@ -305,10 +310,10 @@ impl Board {
         true
     }
 
-    pub fn river_floodplains(&self, id: RiverId) -> Option<&BTreeSet<PlotId>> {
+    pub fn river_floodplains(&self, id: RiverId) -> Option<&[PlotId]> {
         self.rivers
             .iter()
-            .find_map(|(river, members)| (*river == id).then_some(members))
+            .find_map(|(river, members)| (*river == id).then_some(members.as_slice()))
     }
 
     /// The first created river with this plot in its mapped Floodplains.
@@ -318,8 +323,10 @@ impl Board {
             .find_map(|(id, members)| members.contains(&plot).then_some(*id))
     }
 
-    pub(crate) fn rivers(&self) -> impl Iterator<Item = (RiverId, &BTreeSet<PlotId>)> {
-        self.rivers.iter().map(|(id, members)| (*id, members))
+    pub(crate) fn rivers(&self) -> impl ExactSizeIterator<Item = (RiverId, &[PlotId])> {
+        self.rivers
+            .iter()
+            .map(|(id, members)| (*id, members.as_slice()))
     }
 
     /// The explicit identity on a shared river edge, in either endpoint order.
@@ -452,11 +459,14 @@ mod tests {
         assert!(board.has_river(plot));
         assert_eq!(board.river_ids_at(plot), [first, second]);
         assert!(board.set_river_floodplains(second, [plot]));
-        assert!(board.set_river_floodplains(first, [plot]));
+        let ordered = [plot, PlotId(0), PlotId(2)];
+        assert!(board.set_river_floodplains(first, [plot, PlotId(0), plot, PlotId(2)]));
+        assert_eq!(board.river_floodplains(first), Some(ordered.as_slice()));
         assert!(!board.set_river_floodplains(first, [PlotId(99)]));
         assert_eq!(board.first_floodplain_river(plot), Some(first));
 
         let loaded: Board = serde_json::from_str(&serde_json::to_string(&board).unwrap()).unwrap();
+        assert_eq!(loaded.river_floodplains(first), Some(ordered.as_slice()));
         assert_eq!(loaded.river_ids_at(plot), [first, second]);
         assert_eq!(loaded.river_id(banks[2], plot), Some(second));
         assert_eq!(loaded.first_floodplain_river(plot), Some(first));

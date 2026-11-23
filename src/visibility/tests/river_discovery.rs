@@ -398,6 +398,8 @@ fn river_names_accept_legacy_saves_without_replaying_already_visible_plots() {
             .is_none()
     );
     let mut game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
+    assert!(!game.systems.geography.river_names.is_empty());
+    game.systems.geography.river_names.clear();
     let actor = game.active_player;
     let origin = game.players.get(actor).unwrap().units[0];
     let bank = game.units.get(origin).unwrap().plot;
@@ -413,7 +415,7 @@ fn river_names_accept_legacy_saves_without_replaying_already_visible_plots() {
                 )
         })
         .unwrap();
-    assert!(game.board.set_river_id(bank, other_bank, RiverId(2)));
+    assert!(game.board.set_river_id(bank, other_bank, RiverId(u32::MAX)));
     let simulator = crate::engine::Simulator::new(rules.clone(), game).unwrap();
     let snapshot = simulator.snapshot_json().unwrap();
     let saved: serde_json::Value = serde_json::from_str(&snapshot).unwrap();

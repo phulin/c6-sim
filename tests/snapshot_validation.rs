@@ -97,42 +97,48 @@ fn snapshot_preserves_authored_great_person_points() {
 fn snapshot_preserves_explicit_river_order_and_rebuilds_the_selected_rivers_history() {
     use c6_sim::environment::{resolve_river_flood, river_flood_count};
 
-    let mut sim = simulator();
-    let legacy: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
-    assert!(legacy["game"]["board"].get("rivers").is_none());
-    assert!(legacy["game"]["board"].get("river_registrations").is_none());
-    let legacy_loaded =
+    let sim = simulator();
+    let mut legacy: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let board = legacy["game"]["board"].as_object_mut().unwrap();
+    assert!(board.remove("rivers").is_some());
+    assert!(board.remove("river_registrations").is_some());
+    legacy["game"]["systems"]["geography"]
+        .as_object_mut()
+        .unwrap()
+        .remove("river_names");
+    let mut legacy_loaded =
         Simulator::from_snapshot_json(sim.rules.clone(), &legacy.to_string()).unwrap();
     assert_eq!(
         legacy_loaded.game.board.river_edges,
         sim.game.board.river_edges
     );
 
-    let (plot, across) = sim
+    let (plot, across) = legacy_loaded
         .game
         .board
         .river_edges
         .iter()
         .flat_map(|&(a, b)| [(a, b), (b, a)])
         .find(|&(bank, _)| {
-            sim.game.board.get(bank).unwrap().feature == Some(c6_sim::model::Feature::Floodplains)
+            legacy_loaded.game.board.get(bank).unwrap().feature
+                == Some(c6_sim::model::Feature::Floodplains)
         })
         .unwrap();
     let first = RiverId(18);
     let second = RiverId(5);
-    let board = &mut sim.game.board;
+    let board = &mut legacy_loaded.game.board;
     assert!(board.register_river(first));
     assert!(board.set_river_id(plot, across, second));
     assert!(board.set_river_floodplains(first, [plot]));
     assert!(board.set_river_floodplains(second, [plot]));
     assert!(resolve_river_flood(
         &sim.rules,
-        &mut sim.game,
+        &mut legacy_loaded.game,
         second,
         plot,
         1
     ));
-    let saved = sim.snapshot_json().unwrap();
+    let saved = legacy_loaded.snapshot_json().unwrap();
     let mut without_history: Value = serde_json::from_str(&saved).unwrap();
     assert!(
         without_history["game"]["systems"]["environment"]
@@ -181,6 +187,9 @@ fn malformed_board_and_identity_rejected_without_panicking() {
 
 #[test]
 fn malformed_explicit_river_registrations_are_rejected() {
+    reject(|v| {
+        v["game"]["board"]["rivers"][0][1] = serde_json::json!([0, 0]);
+    });
     reject(|v| {
         let board = &mut v["game"]["board"];
         board["rivers"] = serde_json::json!([[3, []], [3, []]]);

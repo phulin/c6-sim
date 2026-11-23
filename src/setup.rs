@@ -154,7 +154,8 @@ use crate::{
     diplomacy::{
         CITY_STATE_ROSTER, CityStateDefinition, STOCK_CITY_STATE_KEYS, city_state_definition,
     },
-    hex::Board,
+    environment::RiverNetwork,
+    hex::{Board, RiverEdge, river_edge},
     ids::*,
     model::*,
     rng::{Rng, RngStreams},
@@ -363,8 +364,16 @@ fn floodplain_rank(seed: u64, plot: PlotId) -> u64 {
     crate::rng::mix_u64(seed ^ 0x9d6c_10b7_fe90_5a3d ^ u64::from(plot.0))
 }
 
+fn seed_river_edge(board: &mut Board, edges: &mut Vec<RiverEdge>, a: PlotId, b: PlotId) {
+    let edge = river_edge(a, b);
+    if !board.river_edges.contains(&edge) && board.set_river(a, b, true) {
+        edges.push(edge);
+    }
+}
+
 fn seed_start_rivers(
     board: &mut Board,
+    edges: &mut Vec<RiverEdge>,
     starts: &[PlotId],
     major_count: usize,
     seed: u64,
@@ -377,7 +386,7 @@ fn seed_start_rivers(
             .into_iter()
             .find(|&p| crate::query::is_passable_land(board.get(p).unwrap()))
         {
-            board.set_river(start, bank, true);
+            seed_river_edge(board, edges, start, bank);
         }
     }
     for &start in &starts[..major_count] {
@@ -406,9 +415,9 @@ fn seed_start_rivers(
                 )
             });
         if let Some((bank, other)) = best {
-            board.set_river(start, bank, true);
-            board.set_river(bank, other, true);
-            board.set_river(start, other, true);
+            seed_river_edge(board, edges, start, bank);
+            seed_river_edge(board, edges, bank, other);
+            seed_river_edge(board, edges, start, other);
             start_banks.extend([bank, other]);
         }
     }
@@ -425,7 +434,37 @@ fn floodplain_terrain(tile: &Plot) -> bool {
         && tile.resource.is_none()
 }
 
-fn seed_floodplains(game: &mut Game, starts: &[PlotId], start_banks: &BTreeSet<PlotId>) {
+fn register_generated_rivers(
+    board: &mut Board,
+    network: &RiverNetwork,
+    edges: &[RiverEdge],
+) -> BTreeMap<RiverEdge, RiverId> {
+    let components: BTreeMap<_, _> = network
+        .components()
+        .flat_map(|(component, river)| river.edges.iter().map(move |&edge| (edge, component)))
+        .collect();
+    let mut ids = BTreeMap::new();
+    let mut next = 0..;
+    // The first generated edge in each final component determines creation order.
+    for &(a, b) in edges {
+        let id = *ids.entry(components[&(a, b)]).or_insert_with(|| {
+            let id = RiverId(next.next().unwrap());
+            assert!(board.register_river(id));
+            id
+        });
+        assert!(board.set_river_id(a, b, id));
+    }
+    ids
+}
+
+fn seed_floodplains(
+    game: &mut Game,
+    starts: &[PlotId],
+    start_banks: &BTreeSet<PlotId>,
+    edges: &[RiverEdge],
+) {
+    let network = RiverNetwork::for_board(&game.board);
+    let ids = register_generated_rivers(&mut game.board, &network, edges);
     let seed = game.map_seed.unwrap_or(game.seed);
     let eligible = |game: &Game, plot: PlotId| {
         let tile = game.board.get(plot).unwrap();
@@ -439,18 +478,24 @@ fn seed_floodplains(game: &mut Game, starts: &[PlotId], start_banks: &BTreeSet<P
             && !game.systems.npc.villages.contains(&plot)
             && crate::geography::natural_wonder_at(game, plot).is_none()
     };
-    let banks: BTreeSet<_> = game
-        .board
-        .river_edges
+    let mut seen = BTreeSet::new();
+    let mut floodplains = BTreeMap::<RiverId, Vec<PlotId>>::new();
+    for plot in edges
         .iter()
         .flat_map(|&(a, b)| [a, b])
-        .collect();
-    for plot in banks {
+        .filter(|&plot| seen.insert(plot))
+    {
         if (start_banks.contains(&plot) || floodplain_rank(seed, plot).is_multiple_of(2))
             && eligible(game, plot)
         {
             game.board.get_mut(plot).unwrap().feature = Some(Feature::Floodplains);
+            // Preserve the most-sides rule used by Dam placement on inferred Rivers.
+            let (component, _) = network.river_at(plot).unwrap();
+            floodplains.entry(ids[&component]).or_default().push(plot);
         }
+    }
+    for (river, plots) in floodplains {
+        assert!(game.board.set_river_floodplains(river, plots));
     }
 }
 
@@ -553,6 +598,7 @@ pub fn new_game_with_roster(
     let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
     let projection =
         map_options::LatitudeProjection::new(config.map_profile, board.width, board.height);
+    let mut river_edges = Vec::new();
     for id in board.ids().collect::<Vec<_>>() {
         if board.get(id).unwrap().terrain == Terrain::Ocean
             && (lakes
@@ -569,7 +615,7 @@ pub fn new_game_with_roster(
         {
             let neighbors = board.neighbors(id);
             if let Some(n) = rng.map.below(neighbors.len() as u32) {
-                board.set_river(id, neighbors[n as usize], true);
+                seed_river_edge(&mut board, &mut river_edges, id, neighbors[n as usize]);
             }
         }
         // Independent map profile: ordinary reefs on 12% of coast plots within
@@ -652,6 +698,7 @@ pub fn new_game_with_roster(
     crate::cliffs::generate(&mut board, &mut rng.map);
     let start_banks = seed_start_rivers(
         &mut board,
+        &mut river_edges,
         &starts,
         roster.len(),
         config.map_seed.unwrap_or(config.seed),
@@ -916,7 +963,7 @@ pub fn new_game_with_roster(
     if config.tribal_villages {
         crate::npc::seed_villages(&mut game, &starts, config.major_players as usize);
     }
-    seed_floodplains(&mut game, &starts, &start_banks);
+    seed_floodplains(&mut game, &starts, &start_banks, &river_edges);
     config.start_position.enrich(
         &mut game.board,
         rules,
@@ -958,6 +1005,110 @@ pub fn new_game_with_roster(
     game.bind_resource_balances(&resource_names);
     crate::engine::initialize_first_activation(rules, &mut game);
     Ok(game)
+}
+
+#[cfg(test)]
+mod river_tests {
+    use super::*;
+    use crate::{Command, Simulator, hex::Hex};
+
+    #[test]
+    fn generated_registration_uses_component_creation_order_without_drawing() {
+        let mut game = new_game(&Ruleset::stock(), GameConfig::default()).unwrap();
+        game.board = Board::new(5, 5, false, Plot::default());
+        game.systems.geography.river_names.clear();
+        game.systems.geography.wonders.clear();
+        game.world.camps.clear();
+        game.systems.npc.villages.clear();
+        let center = Hex { q: 1, r: 2 };
+        let bank = game.board.id_at(center).unwrap();
+        let [alone, left, right] =
+            [3, 0, 1].map(|side| game.board.id_at(center.neighbor(side)).unwrap());
+        let mut edges = Vec::new();
+        for other in [alone, left, right] {
+            seed_river_edge(&mut game.board, &mut edges, bank, other);
+        }
+        let initial_rng = game.rng.clone();
+        seed_floodplains(
+            &mut game,
+            &[],
+            &BTreeSet::from([bank, alone, left, right]),
+            &edges,
+        );
+        assert_eq!(game.rng, initial_rng);
+        assert!(game.systems.geography.river_names.is_empty());
+        assert_eq!(game.board.river_id(bank, alone), Some(RiverId(0)));
+        assert_eq!(game.board.river_id(bank, left), Some(RiverId(1)));
+        assert_eq!(game.board.river_id(bank, right), Some(RiverId(1)));
+        assert_eq!(game.board.river_ids_at(bank), [RiverId(0), RiverId(1)]);
+        assert_eq!(game.board.first_floodplain_river(bank), Some(RiverId(1)));
+    }
+
+    #[test]
+    fn generated_start_has_named_river_identities_and_a_mapped_dam_site_after_reload() {
+        let rules = std::sync::Arc::new(Ruleset::stock());
+        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let settler = game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .find(|&unit| game.units.get(unit).unwrap().kind == "settler")
+            .unwrap();
+        let start = game.units.get(settler).unwrap().plot;
+        assert!(!game.systems.geography.river_names.is_empty());
+        for &(a, b) in &game.board.river_edges {
+            let river = game.board.river_id(a, b).unwrap();
+            assert!(game.board.river_ids_at(a).contains(&river));
+            assert!(game.board.river_ids_at(b).contains(&river));
+        }
+        for plot in game
+            .board
+            .ids()
+            .filter(|&id| game.board.get(id).unwrap().feature == Some(Feature::Floodplains))
+        {
+            let river = game.board.first_floodplain_river(plot).unwrap();
+            assert!(game.board.river_ids_at(plot).contains(&river));
+        }
+
+        let sim = Simulator::new(rules.clone(), game).unwrap();
+        let names: Vec<_> = sim
+            .player_view()
+            .unwrap()
+            .known_stock_river_names_at(start)
+            .collect();
+        assert!(!names.is_empty());
+        let saved = sim.snapshot_json().unwrap();
+        let mut loaded = Simulator::from_snapshot_json(rules.clone(), &saved).unwrap();
+        assert_eq!(loaded.snapshot_json().unwrap(), saved);
+        assert_eq!(
+            loaded
+                .player_view()
+                .unwrap()
+                .known_stock_river_names_at(start)
+                .collect::<Vec<_>>(),
+            names
+        );
+        loaded
+            .execute(
+                actor,
+                Command::FoundCity {
+                    settler,
+                    name: "River City".into(),
+                },
+            )
+            .unwrap();
+        let player = loaded.game.players.get_mut(actor).unwrap();
+        player.technologies.insert("buttress".into());
+        let city = player.capital.unwrap();
+        assert!(loaded.game.board.neighbors(start).into_iter().any(|plot| {
+            loaded.game.board.first_floodplain_river(plot).is_some()
+                && crate::query::can_place_district(&rules, &loaded.game, city, plot, "dam").is_ok()
+        }));
+    }
 }
 
 #[cfg(test)]

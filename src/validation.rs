@@ -118,9 +118,13 @@ fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     let mut river_ids = BTreeSet::new();
     for (id, members) in b.rivers() {
+        let mut seen = BTreeSet::new();
         require(
-            river_ids.insert(id) && members.iter().all(|&plot| b.get(plot).is_some()),
-            "river instance must have a unique ID and valid Floodplains plots",
+            river_ids.insert(id)
+                && members
+                    .iter()
+                    .all(|&plot| b.get(plot).is_some() && seen.insert(plot)),
+            "river instance must have a unique ID and unique valid Floodplains plots",
         )?;
     }
     let mut registered_river_edges = BTreeSet::new();

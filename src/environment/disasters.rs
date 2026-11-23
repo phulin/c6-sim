@@ -887,6 +887,10 @@ impl RiverNetwork {
     pub(crate) fn river(&self, id: RiverEdge) -> &River {
         &self.rivers[&id]
     }
+
+    pub(crate) fn components(&self) -> impl Iterator<Item = (RiverEdge, &River)> {
+        self.rivers.iter().map(|(&id, river)| (id, river))
+    }
 }
 
 pub(crate) fn on_dam_completed(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) {
