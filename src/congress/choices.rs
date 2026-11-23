@@ -24,13 +24,20 @@ impl AidOptions {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvitationOptions {
     pub competition: usize,
-    /// Both approval outcomes are available, with each integer vote count in
-    /// 1..=max_votes.
+    /// Each allowed side accepts every integer vote count in 1..=max_votes.
     pub max_votes: u32,
+    /// A designated target may vote only on this side. Invitees have both sides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_approval: Option<bool>,
     #[serde(default, skip_serializing_if = "VotePrice::is_standard")]
     pub price: VotePrice,
 }
 impl InvitationOptions {
+    pub fn allows_side(&self, approve: bool) -> bool {
+        self.required_approval
+            .is_none_or(|required| approve == required)
+    }
+
     pub fn contains_votes(&self, votes: u32) -> bool {
         votes > 0 && votes <= self.max_votes
     }
@@ -52,6 +59,7 @@ mod tests {
         let invitation = InvitationOptions {
             competition: 0,
             max_votes: 18,
+            required_approval: None,
             price: VotePrice::default(),
         };
         assert!(invitation.contains_votes(13));
@@ -85,6 +93,7 @@ mod tests {
         game.systems.congress.competitions.push(Competition {
             kind: EmergencyKind::Aid { victim: recipient },
             invited: vec![actor],
+            prepared_electorate: false,
             responses: [(actor, true)].into(),
             scores: Default::default(),
             deadline: game.turn + 10,
@@ -146,21 +155,14 @@ fn invitation_options(game: &Game, actor: PlayerId) -> Vec<InvitationOptions> {
     let price = VotePrice::for_game(game);
     let mut max_votes = None;
     (0..game.systems.congress.competitions.len())
-        .filter(|&competition| {
-            super::validate_emergency(
-                game,
-                actor,
-                &EmergencyCommand::Respond {
-                    competition,
-                    join: false,
-                },
-            )
-            .is_ok()
-        })
-        .map(|competition| InvitationOptions {
-            competition,
-            max_votes: *max_votes.get_or_insert_with(|| price.max_votes(favor(game, actor))),
-            price,
+        .filter_map(|competition| {
+            let voter = super::emergency_ballot_options(game, actor, competition)?;
+            Some(InvitationOptions {
+                competition,
+                max_votes: *max_votes.get_or_insert_with(|| price.max_votes(favor(game, actor))),
+                required_approval: voter.required_approval(),
+                price,
+            })
         })
         .collect()
 }
@@ -197,12 +199,15 @@ fn proposal_options(game: &Game, actor: PlayerId) -> impl Iterator<Item = Comman
 
 fn invitation_responses(invitations: &[InvitationOptions]) -> impl Iterator<Item = Command> {
     invitations.iter().flat_map(|options| {
-        [false, true].map(|join| {
-            Command::Emergency(EmergencyCommand::Respond {
-                competition: options.competition,
-                join,
+        [false, true]
+            .into_iter()
+            .filter(|&join| options.allows_side(join))
+            .map(|join| {
+                Command::Emergency(EmergencyCommand::Respond {
+                    competition: options.competition,
+                    join,
+                })
             })
-        })
     })
 }
 

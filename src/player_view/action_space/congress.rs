@@ -52,6 +52,7 @@ mod tests {
             state.competitions.push(Competition {
                 kind: EmergencyKind::Aid { victim: rival },
                 invited: vec![actor],
+                prepared_electorate: false,
                 responses: started.then_some((actor, true)).into_iter().collect(),
                 scores: Default::default(),
                 deadline: game.turn + 10,

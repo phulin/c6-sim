@@ -512,14 +512,15 @@ fn aid_requires_proposal_and_invitation_and_conserves_gold() {
         Command::Emergency(EmergencyCommand::Propose { opportunity: 0 }),
     );
     assert!(pending_decision(&g, PlayerId(1)).is_some());
-    for actor in [1, 2] {
+    for (actor, approve, votes) in [(0, true, 1), (1, true, 1), (2, false, 2)] {
         act(
             &r,
             &mut g,
             actor,
-            Command::Emergency(EmergencyCommand::Respond {
+            Command::Emergency(EmergencyCommand::Vote {
                 competition: 0,
-                join: actor == 1,
+                approve,
+                votes,
             }),
         );
     }
@@ -532,7 +533,7 @@ fn aid_requires_proposal_and_invitation_and_conserves_gold() {
         0,
         Command::Emergency(EmergencyCommand::Propose { opportunity: 1 }),
     );
-    for actor in [1, 2] {
+    for actor in [0, 1, 2] {
         act(
             &r,
             &mut g,
@@ -691,6 +692,15 @@ fn military_emergency_requires_external_join_and_rewards_liberation() {
     g.turn = 20;
     g.systems.congress.last_session = 1;
     g.systems.congress.last_any_session = 1;
+    let continent = c6_sim::geography::ContinentId(0);
+    g.systems.geography.continents.insert(PlotId(0), continent);
+    for actor in [PlayerId(0), PlayerId(1)] {
+        g.cities.insert(City {
+            owner: actor,
+            founder: actor,
+            ..Default::default()
+        });
+    }
     let city = g.cities.insert(City {
         owner: PlayerId(2),
         founder: PlayerId(0),
@@ -724,6 +734,15 @@ fn military_emergency_requires_external_join_and_rewards_liberation() {
         Command::Emergency(EmergencyCommand::Respond {
             competition: 0,
             join: true,
+        }),
+    );
+    act(
+        &r,
+        &mut g,
+        2,
+        Command::Emergency(EmergencyCommand::Respond {
+            competition: 0,
+            join: false,
         }),
     );
     assert!(
@@ -957,8 +976,10 @@ fn special_voting_uses_the_round_boundary_and_defers_a_due_regular_session() {
         assert!(!view.allows(&EngineCommand::EndTurn).unwrap());
         assert!(sim.validate(actors[0], &propose(3)).is_err());
         assert!(sim.execute(actors[0], EngineCommand::EndTurn).is_err());
+        sim.execute(actors[0], vote(0)).unwrap();
         sim.execute(actors[0], vote(1)).unwrap();
         sim.execute(actors[1], vote(0)).unwrap();
+        sim.execute(actors[1], vote(1)).unwrap();
         sim.execute(actors[2], vote(0)).unwrap();
         assert_eq!(sim.game.active_player, actors[2]);
         assert_eq!(sim.game.rng, before);
@@ -1031,7 +1052,7 @@ fn special_session_request_gate_is_unscaled_and_uses_the_actual_opening_turn() {
         act(&rules, &mut game, 0, proposal(0));
         let opening = game.turn;
         assert_eq!(opening, 16);
-        for actor in [1, 2] {
+        for actor in [0, 1, 2] {
             act(
                 &rules,
                 &mut game,

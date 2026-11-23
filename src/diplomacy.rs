@@ -53,6 +53,9 @@ pub struct State {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub weariness_battle_plots: BTreeMap<PlayerId, PlotId>,
     pub envoy_influence: BTreeMap<PlayerId, i32>,
+    /// Majors that have held at least one assigned Envoy at each city-state.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    envoy_history: BTreeMap<PlayerId, BTreeSet<PlayerId>>,
     pub nihang_training: BTreeMap<PlayerId, std::collections::BTreeSet<String>>,
     pub nalanda_technology_granted: std::collections::BTreeSet<PlayerId>,
     pub levies: Vec<ArmyLevy>,
@@ -1761,6 +1764,43 @@ pub fn grant_envoys(
     place_envoys(rules, game, actor, city_state, EnvoyAward::Automatic(count));
 }
 
+pub(crate) fn has_received_city_state_envoy(
+    game: &Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+) -> bool {
+    game.players
+        .get(actor)
+        .is_some_and(|p| p.envoys.get(&city_state).copied().unwrap_or(0) > 0)
+        || game
+            .systems
+            .diplomacy
+            .envoy_history
+            .get(&city_state)
+            .is_some_and(|history| history.contains(&actor))
+}
+
+fn record_envoy_presence(state: &mut State, actor: PlayerId, city_state: PlayerId, count: u32) {
+    if count > 0 {
+        state
+            .envoy_history
+            .entry(city_state)
+            .or_default()
+            .insert(actor);
+    }
+}
+
+fn clear_city_state_envoys(
+    state: &mut State,
+    actor: PlayerId,
+    player: &mut Player,
+    city_state: PlayerId,
+) {
+    if let Some(count) = player.envoys.remove(&city_state) {
+        record_envoy_presence(state, actor, city_state, count);
+    }
+}
+
 pub(crate) fn remove_city_state_envoys(
     rules: &Ruleset,
     game: &mut Game,
@@ -1774,6 +1814,7 @@ pub(crate) fn remove_city_state_envoys(
         .get_mut(actor)
         .and_then(|p| p.envoys.get_mut(&city_state))
     {
+        record_envoy_presence(&mut game.systems.diplomacy, actor, city_state, *envoys);
         *envoys = envoys.saturating_sub(count);
         settle_suzerainty_change(rules, game, previous, &mut Vec::new());
         crate::environment::refresh_cardiff_power(rules, game, city_state);
@@ -1799,8 +1840,9 @@ pub(crate) fn replace_city_state_envoys(
         if id == actor {
             let envoys = p.envoys.entry(city_state).or_default();
             *envoys = (*envoys).max(rival_max.saturating_add(1)).max(3);
+            record_envoy_presence(&mut game.systems.diplomacy, id, city_state, *envoys);
         } else {
-            p.envoys.remove(&city_state);
+            clear_city_state_envoys(&mut game.systems.diplomacy, id, p, city_state);
         }
     }
     settle_suzerainty_change(rules, game, previous, &mut Vec::new());
@@ -1915,6 +1957,7 @@ fn apply_envoy_placement(
         .envoys
         .entry(city_state)
         .or_default() += actual;
+    record_envoy_presence(&mut game.systems.diplomacy, actor, city_state, actual);
     crate::religion::on_envoys_added(game, actor, city_state, actual);
     // Religious Unity can grant another Envoy during the conversion hook.
     let displaced = previous_suzerain.filter(|&former| {

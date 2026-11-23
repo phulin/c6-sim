@@ -273,6 +273,7 @@ fn suzerainty_and_active_emergency_membership_block_owned_commitments() {
                 city,
             },
             invited: vec![ACTOR, ENEMY],
+            prepared_electorate: false,
             responses: [(ACTOR, true), (ENEMY, true)].into(),
             scores: Default::default(),
             deadline: sim.game.turn + 10,

@@ -1051,6 +1051,7 @@ fn nuclear_launch_preserves_direct_and_defensive_peace_locks() {
             city: emergency_city,
         },
         invited: vec![actor, protected_ally],
+        prepared_electorate: false,
         responses: [(actor, true), (protected_ally, true)].into(),
         scores: Default::default(),
         deadline: game.turn + 10,

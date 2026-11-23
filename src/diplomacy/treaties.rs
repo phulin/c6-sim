@@ -973,7 +973,7 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
     if offensive && target_is_city_state {
         let attacker = game.players.get_mut(actor).unwrap();
         if attacker.kind == PlayerKind::Major {
-            attacker.envoys.remove(&target);
+            clear_city_state_envoys(&mut game.systems.diplomacy, actor, attacker, target);
         }
     }
     game.systems.diplomacy.wars.insert(

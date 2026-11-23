@@ -320,6 +320,7 @@ fn sight_does_not_cross_agreements_and_war_retracts_only_alliance_sight() {
             city: CityId(0),
         },
         invited: vec![ALLY, THIRD],
+        prepared_electorate: false,
         responses: [(ALLY, true), (THIRD, true)].into(),
         scores: Default::default(),
         deadline: turn + 30,

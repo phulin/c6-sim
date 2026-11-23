@@ -75,6 +75,7 @@ fn emergency(game: &mut Game, kind: EmergencyKind, scores: &[i64]) {
     game.systems.congress.competitions.push(Competition {
         kind,
         invited: (0..scores.len() as u32).map(PlayerId).collect(),
+        prepared_electorate: false,
         responses: (0..scores.len() as u32)
             .map(|i| (PlayerId(i), true))
             .collect(),

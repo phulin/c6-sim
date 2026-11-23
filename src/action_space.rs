@@ -477,7 +477,10 @@ impl ActionFamily {
             Self::CongressInvitation(o) => Command::System(S::Congress(
                 crate::congress::Command::Emergency(crate::congress::EmergencyCommand::Vote {
                     competition: o.competition,
-                    approve: rng.below(2)? == 1,
+                    approve: match o.required_approval {
+                        Some(approve) => approve,
+                        None => rng.below(2)? == 1,
+                    },
                     votes: Quantity {
                         min: 1,
                         max: o.max_votes,
@@ -561,10 +564,14 @@ impl ActionFamily {
                 Self::CongressInvitation(o),
                 Command::System(S::Congress(crate::congress::Command::Emergency(
                     crate::congress::EmergencyCommand::Vote {
-                        competition, votes, ..
+                        competition,
+                        approve,
+                        votes,
                     },
                 ))),
-            ) => *competition == o.competition && *votes > 0 && *votes <= o.max_votes,
+            ) => {
+                *competition == o.competition && o.allows_side(*approve) && o.contains_votes(*votes)
+            }
             (Self::FoundReligion(o), Command::System(S::Religion(c))) => o.contains(c),
             (
                 Self::RockBandName(o),

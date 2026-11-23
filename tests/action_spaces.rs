@@ -570,6 +570,7 @@ fn parameterized_congress_emergencies_and_unicode_band_names_are_complete() {
         }))))
     );
     let invitation = ActionFamily::CongressInvitation(c6_sim::congress::InvitationOptions {
+        required_approval: None,
         competition: 4,
         max_votes: 100,
         price: Default::default(),

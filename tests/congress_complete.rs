@@ -38,15 +38,32 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (c6_sim::rules::Ruleset, Game) {
     }
     (rules, game)
 }
-fn command(rules: &c6_sim::rules::Ruleset, game: &mut Game, actor: u32, command: EmergencyCommand) {
-    let proposing = matches!(command, EmergencyCommand::Propose { .. });
-    let command = c::Command::Emergency(command);
-    c::validate(rules, game, PlayerId(actor), &command).unwrap();
-    c::apply(rules, game, PlayerId(actor), command);
+fn command(rules: &c6_sim::rules::Ruleset, game: &mut Game, actor: u32, order: EmergencyCommand) {
+    let proposing = matches!(order, EmergencyCommand::Propose { .. });
+    let order = c::Command::Emergency(order);
+    c::validate(rules, game, PlayerId(actor), &order).unwrap();
+    c::apply(rules, game, PlayerId(actor), order);
     if proposing {
         game.turn += 1;
         c::on_round(rules, game);
         assert!(c::open_voting(rules, game, &mut Vec::new()));
+        let competition = game.systems.congress.competitions.len() - 1;
+        let kind = &game.systems.congress.competitions[competition].kind;
+        let approve = kind.aid();
+        let target = if approve {
+            kind.victim()
+        } else {
+            kind.aggressor().unwrap()
+        };
+        command(
+            rules,
+            game,
+            target.0,
+            EmergencyCommand::Respond {
+                competition,
+                join: approve,
+            },
+        );
     }
 }
 #[test]
@@ -455,6 +472,7 @@ fn aid_round_uses_single_precision_before_truncating_whole_score() {
             victim: PlayerId(0),
         },
         invited: vec![member],
+        prepared_electorate: false,
         responses: [(member, true)].into(),
         scores: Default::default(),
         deadline: game.turn + 1,
@@ -896,4 +914,246 @@ fn religious_emergency_needs_sixteen_actual_consecutive_rounds() {
         game.players.get(PlayerId(1)).unwrap().diplomatic_favor,
         before + 100
     );
+}
+
+#[test]
+fn aid_target_ballot_is_one_sided_and_cannot_start_an_emergency_without_invitee_support() {
+    let (rules, mut game) = fixture();
+    let target = PlayerId(0);
+    let invitee = PlayerId(1);
+    let outsider = PlayerId(2);
+    game.players.get_mut(target).unwrap().met.remove(&target);
+    game.players.get_mut(invitee).unwrap().met.remove(&target);
+    c::disaster(&mut game, target);
+    c::apply(
+        &rules,
+        &mut game,
+        target,
+        c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 }),
+    );
+    let mut queued = serde_json::to_value(&game).unwrap();
+    queued["systems"]["congress"]["queued_emergencies"][0]["invited"] =
+        serde_json::json!([outsider]);
+    let mut game: Game = serde_json::from_value(queued).unwrap();
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    game.players.get_mut(invitee).unwrap().met.insert(target);
+    game.players.get_mut(outsider).unwrap().met.remove(&target);
+    assert!(c::open_voting(&rules, &mut game, &mut Vec::new()));
+    assert_eq!(game.systems.congress.competitions[0].invited, [invitee]);
+
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let vote = |approve, votes| {
+        EngineCommand::System(SystemCommand::Congress(c::Command::Emergency(
+            EmergencyCommand::Vote {
+                competition: 0,
+                approve,
+                votes,
+            },
+        )))
+    };
+    let respond = |join| {
+        EngineCommand::System(SystemCommand::Congress(c::Command::Emergency(
+            EmergencyCommand::Respond {
+                competition: 0,
+                join,
+            },
+        )))
+    };
+    let view = sim.player_view().unwrap();
+    let families = view.congress_options();
+    let family = families
+        .iter()
+        .find(|family| matches!(family.choices, ActionFamily::CongressInvitation(_)))
+        .unwrap();
+    for (approve, allowed) in [(false, false), (true, true)] {
+        assert_eq!(family.choices.contains(&vote(approve, 4)), allowed);
+        assert_eq!(view.allows(&vote(approve, 4)).unwrap(), allowed);
+        assert_eq!(view.allows(&respond(approve)).unwrap(), allowed);
+        assert_eq!(sim.validate(target, &vote(approve, 4)).is_ok(), allowed);
+    }
+    let mut rng = sim.game.rng.policy.clone();
+    for _ in 0..12 {
+        let sampled = family.choices.sample(&mut rng).unwrap();
+        assert!(matches!(
+            sampled,
+            EngineCommand::System(SystemCommand::Congress(c::Command::Emergency(
+                EmergencyCommand::Vote { approve: true, .. }
+            )))
+        ));
+    }
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(target, vote(false, 4)).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    let favor = sim.game.players.get(target).unwrap().diplomatic_favor;
+    sim.execute(target, vote(true, 4)).unwrap();
+    assert_eq!(sim.game.active_player, invitee);
+    let c = &sim.game.systems.congress.competitions[0];
+    assert!(c.ballots[&target].approve);
+    assert!(c.responses.is_empty());
+    assert!(c.scores.is_empty());
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut invalid = sim.game.clone();
+    invalid.systems.congress.competitions[0]
+        .ballots
+        .get_mut(&target)
+        .unwrap()
+        .approve = false;
+    assert!(Simulator::new(sim.rules.clone(), invalid).is_err());
+    let mut invalid = sim.game.clone();
+    invalid.systems.congress.competitions[0]
+        .responses
+        .insert(target, true);
+    assert!(Simulator::new(sim.rules.clone(), invalid).is_err());
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+    sim.execute(invitee, vote(false, 1)).unwrap();
+    let c = &sim.game.systems.congress.competitions[0];
+    assert!(c.resolved);
+    assert!(!c.started);
+    assert!(c.scores.is_empty());
+    assert_eq!(
+        sim.game.players.get(target).unwrap().diplomatic_favor,
+        favor
+    );
+}
+
+#[test]
+fn older_open_special_session_preserves_its_voter_and_cast_ballot() {
+    let (rules, mut game) = fixture();
+    let target = PlayerId(0);
+    let invitee = PlayerId(1);
+    let other = PlayerId(2);
+    c::disaster(&mut game, target);
+    c::apply(
+        &rules,
+        &mut game,
+        target,
+        c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 }),
+    );
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert!(c::open_voting(&rules, &mut game, &mut Vec::new()));
+    let vote = |approve, votes| {
+        c::Command::Emergency(EmergencyCommand::Vote {
+            competition: 0,
+            approve,
+            votes,
+        })
+    };
+    c::apply(&rules, &mut game, other, vote(false, 1));
+    game.active_player = invitee;
+    game.players.get_mut(invitee).unwrap().met.remove(&target);
+    let rng = game.rng.clone();
+    let mut old = serde_json::to_value(&game).unwrap();
+    old["systems"]["congress"]["competitions"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("prepared_electorate");
+
+    let game: Game = serde_json::from_value(old).unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    assert_eq!(sim.game.active_player, invitee);
+    assert_eq!(sim.game.rng, rng);
+    assert!(c::validate(&sim.rules, &sim.game, target, &vote(true, 1)).is_err());
+    sim.execute(
+        invitee,
+        EngineCommand::System(SystemCommand::Congress(vote(true, 2))),
+    )
+    .unwrap();
+    let c = &sim.game.systems.congress.competitions[0];
+    assert!(c.started);
+    assert!(!c.responses[&other]);
+    assert_eq!(c.ballots[&other].votes, 1);
+}
+
+#[test]
+fn military_aid_invites_the_aggressor_and_contact_is_with_the_beneficiary() {
+    let (rules, mut game) = fixture();
+    let beneficiary = PlayerId(0);
+    let aggressor = PlayerId(1);
+    let third = PlayerId(2);
+    game.players.get_mut(aggressor).unwrap().team = Some(4);
+    game.players.get_mut(beneficiary).unwrap().team = Some(4);
+    game.players.get_mut(third).unwrap().met.remove(&aggressor);
+    game.players
+        .get_mut(beneficiary)
+        .unwrap()
+        .met
+        .remove(&beneficiary);
+    game.diplomacy.relation_mut(beneficiary, aggressor).at_war = true;
+    c6_sim::diplomacy::add_grievances(&mut game, beneficiary, aggressor, 200, "test");
+    c::war_declared(&mut game, beneficiary, aggressor, 0);
+    command(
+        &rules,
+        &mut game,
+        beneficiary.0,
+        EmergencyCommand::Propose { opportunity: 0 },
+    );
+    let c = &game.systems.congress.competitions[0];
+    assert!(matches!(c.kind, EmergencyKind::MilitaryAid { .. }));
+    assert_eq!(c.invited, [aggressor, third]);
+    assert!(c.ballots[&beneficiary].approve);
+    assert!(!c.responses.contains_key(&beneficiary));
+}
+
+#[test]
+fn religious_emergency_targets_the_religion_founder_even_if_another_player_converted_the_city() {
+    let (rules, mut game) = fixture();
+    let victim = PlayerId(0);
+    let converter = PlayerId(1);
+    let founder = PlayerId(2);
+    let city = game.cities.insert(City {
+        owner: victim,
+        founder: victim,
+        population: 4,
+        ..Default::default()
+    });
+    game.world.religions.insert(Religion {
+        founder: victim,
+        holy_city: Some(city),
+        ..Default::default()
+    });
+    let imposed = game.world.religions.insert(Religion {
+        founder,
+        ..Default::default()
+    });
+    game.world.religions.insert(Religion {
+        founder: converter,
+        ..Default::default()
+    });
+    game.players.get_mut(converter).unwrap().religion = Some(imposed);
+    c6_sim::religion::force_majority(&mut game, city, imposed);
+    c::holy_city_converted(&mut game, city, victim, converter, imposed);
+    let proposal = c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
+    c::validate(&rules, &game, victim, &proposal).unwrap();
+    c::apply(&rules, &mut game, victim, proposal);
+    let mut invalid = serde_json::to_value(&game).unwrap();
+    invalid["systems"]["congress"]["queued_emergencies"][0]["kind"]["Religious"]["religion"] =
+        serde_json::json!(u32::MAX);
+    let invalid: Game = serde_json::from_value(invalid).unwrap();
+    assert_eq!(
+        c::validate_state(&rules, &invalid),
+        Err("pending Special Session request has no valid voting target".into())
+    );
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert!(c::open_voting(&rules, &mut game, &mut Vec::new()));
+    assert_eq!(
+        game.systems.congress.competitions[0].invited,
+        [victim, converter]
+    );
+    for (actor, approve, allowed) in [
+        (founder, true, false),
+        (founder, false, true),
+        (converter, true, true),
+        (converter, false, true),
+    ] {
+        let order = c::Command::Emergency(EmergencyCommand::Vote {
+            competition: 0,
+            approve,
+            votes: 1,
+        });
+        assert_eq!(c::validate(&rules, &game, actor, &order).is_ok(), allowed);
+    }
 }

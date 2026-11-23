@@ -120,20 +120,35 @@ fn propose(rules: &Ruleset, game: &mut Game, actor: u32, opportunity: usize) -> 
     assert!(c::open_voting(rules, game, &mut Vec::new()));
     index
 }
+fn vote_against(rules: &Ruleset, game: &mut Game, competition: usize) {
+    let target = game.systems.congress.competitions[competition]
+        .kind
+        .aggressor()
+        .unwrap();
+    decision(
+        rules,
+        game,
+        target.0,
+        E::Respond {
+            competition,
+            join: false,
+        },
+    );
+}
 fn join_all(rules: &Ruleset, game: &mut Game, index: usize) {
     let invited = game.systems.congress.competitions[index].invited.clone();
-    for id in invited {
-        if game.players.get(id).unwrap().alive {
-            decision(
-                rules,
-                game,
-                id.0,
-                E::Respond {
-                    competition: index,
-                    join: true,
-                },
-            );
-        }
+    vote_against(rules, game, index);
+    for &id in &invited {
+        decision(
+            rules,
+            game,
+            id.0,
+            E::Vote {
+                competition: index,
+                approve: true,
+                votes: if invited.len() == 1 { 2 } else { 1 },
+            },
+        );
     }
     assert!(game.systems.congress.competitions[index].started);
 }
@@ -214,16 +229,26 @@ fn normal_citystate_capture_enters_external_ballots_and_liberation_awards_once()
         .iter()
         .position(|o| matches!(o.kind, EmergencyKind::CityState { .. }))
         .unwrap();
-    // Captured city-states can be eliminated; their existing envoy claims survive.
+    // Capture clears current assignments. Both former Envoy senders can still vote.
     sim.game.players.get_mut(PlayerId(4)).unwrap().alive = false;
+    for actor in [PlayerId(1), PlayerId(2)] {
+        assert!(
+            !sim.game
+                .players
+                .get(actor)
+                .unwrap()
+                .envoys
+                .contains_key(&PlayerId(4))
+        );
+    }
     let index = propose(&rules, &mut sim.game, 1, opportunity);
     assert_eq!(
         sim.game.systems.congress.competitions[index].invited,
         vec![PlayerId(1), PlayerId(2)]
     );
-    assert_eq!(sim.game.active_player, PlayerId(1));
+    assert_eq!(sim.game.active_player, PlayerId(0));
     let before = serde_json::to_value(&sim.game).unwrap();
-    assert!(sim.validate(PlayerId(1), &Command::EndTurn).is_err());
+    assert!(sim.validate(PlayerId(0), &Command::EndTurn).is_err());
     // The failed admission neither answers a ballot nor consumes RNG.
     assert_eq!(before, serde_json::to_value(&sim.game).unwrap());
     join_all(&rules, &mut sim.game, index);
@@ -523,14 +548,18 @@ fn armed(rules: &Ruleset, game: &mut Game, nuclear: bool, members: &[u32]) -> us
     let opportunity = game.systems.congress.opportunities.len() - 1;
     let index = propose(rules, game, 1, opportunity);
     let invited = game.systems.congress.competitions[index].invited.clone();
+    vote_against(rules, game, index);
+    let additional_support = members.len() * 2 <= invited.len() + 1;
     for id in invited {
+        let approve = members.contains(&id.0);
         decision(
             rules,
             game,
             id.0,
-            E::Respond {
+            E::Vote {
                 competition: index,
-                join: members.contains(&id.0),
+                approve,
+                votes: if approve && additional_support { 2 } else { 1 },
             },
         );
     }
@@ -789,6 +818,7 @@ fn eliminated_invitee_does_not_block_or_supply_tie_break_and_dead_contributor_is
     city(&mut game, 0, 200);
     nuclear_opportunity(&mut game);
     let index = propose(&rules, &mut game, 1, 0);
+    vote_against(&rules, &mut game, index);
     decision(
         &rules,
         &mut game,
@@ -994,6 +1024,15 @@ fn military_healing_prize_reaches_round_recovery_in_target_territory() {
     let (rules, mut game) = fixture();
     let liberated = city(&mut game, 1, 10);
     city(&mut game, 0, 200);
+    city(&mut game, 1, 50);
+    let continent = c6_sim::geography::ContinentId(0);
+    game.systems
+        .geography
+        .continent_names
+        .insert(continent, "Pangaea".into());
+    for plot in [PlotId(10), PlotId(50)] {
+        game.systems.geography.continents.insert(plot, continent);
+    }
     c6_sim::engine::transfer_city(&rules, &mut game, liberated, PlayerId(0)).unwrap();
     game.players
         .get_mut(PlayerId(0))
@@ -1162,6 +1201,7 @@ fn announced_emergency_hides_pending_members_and_hidden_failed_step_stays_exhaus
     city(&mut game, 0, 200);
     nuclear_opportunity(&mut game);
     let index = propose(&rules, &mut game, 1, 0);
+    vote_against(&rules, &mut game, index);
     decision(
         &rules,
         &mut game,
@@ -1390,4 +1430,69 @@ fn stationary_units_follow_capture_claim_and_raze_owner_changes_without_reviving
         );
         let _ = restore(&rules, sim.game);
     }
+}
+
+#[test]
+fn military_electorate_uses_current_contact_cities_teams_and_diplomacy() {
+    let (rules, mut game) = fixture();
+    let target = PlayerId(0);
+    let sponsor = PlayerId(1);
+    let newcomer = PlayerId(2);
+    let ally = PlayerId(3);
+    let emergency_city = city(&mut game, 0, 10);
+    city(&mut game, 1, 20);
+    city(&mut game, 2, 30);
+    city(&mut game, 3, 40);
+    let continent = c6_sim::geography::ContinentId(0);
+    game.systems.geography.continents.extend([
+        (PlotId(10), continent),
+        (PlotId(20), c6_sim::geography::ContinentId(1)),
+        (PlotId(30), continent),
+        (PlotId(40), continent),
+    ]);
+    game.players.get_mut(target).unwrap().met.remove(&target);
+    game.players.get_mut(newcomer).unwrap().met.remove(&target);
+    c::city_captured(&rules, &mut game, emergency_city, sponsor, target);
+    decision(&rules, &mut game, sponsor.0, E::Propose { opportunity: 0 });
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    game.players.get_mut(newcomer).unwrap().met.insert(target);
+    let mut teammate = game.clone();
+    teammate.players.get_mut(target).unwrap().team = Some(7);
+    teammate.players.get_mut(ally).unwrap().team = Some(7);
+    assert!(c::open_voting(&rules, &mut teammate, &mut Vec::new()));
+    assert_eq!(
+        teammate.systems.congress.competitions[0].invited,
+        [newcomer]
+    );
+
+    game.diplomacy.relation_mut(ally, target).friendship = true;
+    assert!(c::open_voting(&rules, &mut game, &mut Vec::new()));
+    assert_eq!(game.active_player, target);
+    assert_eq!(game.systems.congress.competitions[0].invited, [newcomer]);
+    let approve = c::Command::Emergency(E::Respond {
+        competition: 0,
+        join: true,
+    });
+    assert!(c::validate(&rules, &game, target, &approve).is_err());
+    assert!(c::validate(&rules, &game, sponsor, &approve).is_err());
+    assert!(c::validate(&rules, &game, ally, &approve).is_err());
+    vote_against(&rules, &mut game, 0);
+    decision(
+        &rules,
+        &mut game,
+        newcomer.0,
+        E::Vote {
+            competition: 0,
+            approve: true,
+            votes: 2,
+        },
+    );
+    let competition = &game.systems.congress.competitions[0];
+    assert!(competition.started);
+    assert_eq!(
+        competition.responses.keys().copied().collect::<Vec<_>>(),
+        [newcomer]
+    );
+    assert!(!competition.scores.contains_key(&target));
 }

@@ -86,6 +86,16 @@ impl EmergencyKind {
             _ => None,
         }
     }
+    fn voting_target(&self, game: &Game) -> Option<PlayerId> {
+        match *self {
+            Self::Aid { victim } | Self::MilitaryAid { victim, .. } => Some(victim),
+            Self::Religious { religion, .. } => {
+                game.world.religions.get(religion).map(|r| r.founder)
+            }
+            _ => self.aggressor(),
+        }
+    }
+
     fn turns(&self) -> u32 {
         self.armed().map_or(30, ArmedKind::standard_turns)
     }
@@ -109,13 +119,17 @@ pub struct EmergencyBallot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct PendingEmergency {
     kind: EmergencyKind,
-    invited: Vec<PlayerId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Competition {
     pub kind: EmergencyKind,
     pub invited: Vec<PlayerId>,
+    /// Whether the electorate was prepared at Special Session opening.
+    /// Older open sessions retain their saved invitees as the full electorate.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prepared_electorate: bool,
+    /// Invitees' responses. The designated target can vote independently in `ballots`.
     pub responses: BTreeMap<PlayerId, bool>,
     pub scores: BTreeMap<PlayerId, i64>,
     pub deadline: u32,
@@ -134,7 +148,41 @@ pub struct Competition {
     #[serde(default)]
     pub previous_open_borders: BTreeMap<u64, bool>,
 }
+#[derive(Clone, Copy)]
+pub(super) enum EmergencyVoter {
+    Invitee,
+    Target { approve: bool },
+}
+
+impl EmergencyVoter {
+    pub(super) fn required_approval(self) -> Option<bool> {
+        match self {
+            Self::Invitee => None,
+            Self::Target { approve } => Some(approve),
+        }
+    }
+}
+
 impl Competition {
+    fn awaiting_preparation(&self) -> bool {
+        !self.announced
+            && !self.started
+            && !self.resolved
+            && self.responses.is_empty()
+            && self.ballots.is_empty()
+    }
+
+    fn voter(&self, game: &Game, actor: PlayerId) -> Option<EmergencyVoter> {
+        if self.prepared_electorate && self.kind.voting_target(game) == Some(actor) {
+            return Some(EmergencyVoter::Target {
+                approve: self.kind.aid(),
+            });
+        }
+        self.invited
+            .contains(&actor)
+            .then_some(EmergencyVoter::Invitee)
+    }
+
     fn aid_open(&self, turn: u32) -> bool {
         self.kind.aid() && self.started && !self.resolved && turn < self.deadline
     }
@@ -358,17 +406,21 @@ fn reason_valid(game: &Game, kind: &EmergencyKind) -> bool {
         EmergencyKind::MilitaryAid { victim, aggressor } => {
             crate::systems::is_at_war(game, victim, aggressor)
         }
-        EmergencyKind::Religious { city, religion, .. } => game
-            .cities
-            .get(city)
-            .is_some_and(|c| crate::religion::majority(c) == Some(religion)),
+        EmergencyKind::Religious { city, religion, .. } => {
+            kind.voting_target(game)
+                .is_some_and(|target| game.players.contains(target))
+                && game
+                    .cities
+                    .get(city)
+                    .is_some_and(|c| crate::religion::majority(c) == Some(religion))
+        }
         _ => kind
             .city()
             .zip(kind.aggressor())
             .is_some_and(|(city, target)| game.cities.get(city).is_some_and(|c| c.owner == target)),
     }
 }
-fn eligible(game: &Game, actor: PlayerId, kind: &EmergencyKind) -> bool {
+fn eligible_sponsor(game: &Game, actor: PlayerId, kind: &EmergencyKind) -> bool {
     let Some(player) = game.players.get(actor).filter(|p| is_living_major(p)) else {
         return false;
     };
@@ -417,14 +469,119 @@ fn eligible(game: &Game, actor: PlayerId, kind: &EmergencyKind) -> bool {
         _ => actor == kind.victim() || player.met.contains(&kind.victim()),
     }
 }
+fn emergency_invitees(game: &Game, kind: &EmergencyKind) -> Vec<PlayerId> {
+    let Some(target) = kind.voting_target(game) else {
+        return Vec::new();
+    };
+    let target_team = game.players.get(target).and_then(|p| p.team);
+    game.players
+        .iter()
+        .filter(|(actor, player)| {
+            if !is_living_major(player) || *actor == target || !player.met.contains(&target) {
+                return false;
+            }
+            if kind.aid() {
+                return true;
+            }
+            if target_team.is_some() && player.team == target_team {
+                return false;
+            }
+            if matches!(kind, EmergencyKind::Betrayal { .. }) {
+                return true;
+            }
+            if game
+                .diplomacy
+                .relation(*actor, target)
+                .is_some_and(|r| r.friendship || r.alliance)
+            {
+                return false;
+            }
+            match *kind {
+                EmergencyKind::Military { city, .. } => {
+                    let continent = game
+                        .cities
+                        .get(city)
+                        .and_then(|c| crate::geography::continent(game, c.plot));
+                    continent.is_some_and(|continent| {
+                        game.cities.iter().any(|(_, c)| {
+                            c.owner == *actor
+                                && crate::geography::continent(game, c.plot) == Some(continent)
+                        })
+                    })
+                }
+                EmergencyKind::CityState { city, .. } => {
+                    game.cities.get(city).is_some_and(|city| {
+                        game.players
+                            .get(city.founder)
+                            .is_some_and(|p| p.kind == PlayerKind::CityState)
+                            && crate::diplomacy::has_received_city_state_envoy(
+                                game,
+                                *actor,
+                                city.founder,
+                            )
+                    })
+                }
+                EmergencyKind::Religious { .. } => game
+                    .world
+                    .religions
+                    .iter()
+                    .any(|(_, r)| r.founder == *actor),
+                _ => true,
+            }
+        })
+        .map(|(actor, _)| actor)
+        .collect()
+}
+
+fn unanswered_special_ballot(
+    game: &Game,
+    c: &Competition,
+    actor: PlayerId,
+) -> Option<EmergencyVoter> {
+    let player = game.players.get(actor).filter(|p| is_living_major(p))?;
+    if c.resolved
+        || c.started
+        || c.opens > game.turn
+        || c.responses.contains_key(&actor)
+        || c.ballots.contains_key(&actor)
+    {
+        return None;
+    }
+    let voter = c.voter(game, actor)?;
+    if c.prepared_electorate
+        && matches!(voter, EmergencyVoter::Invitee)
+        && c.kind
+            .voting_target(game)
+            .is_none_or(|target| !player.met.contains(&target))
+    {
+        return None;
+    }
+    Some(voter)
+}
+
+pub(super) fn emergency_ballot_options(
+    game: &Game,
+    actor: PlayerId,
+    competition: usize,
+) -> Option<EmergencyVoter> {
+    if !matches!(
+        &game.phase,
+        Phase::WorldCongress(VotingSession::Special { agenda }) if agenda.contains(&competition)
+    ) {
+        return None;
+    }
+    let c = game.systems.congress.competitions.get(competition)?;
+    unanswered_special_ballot(game, c, actor)
+}
+
 pub(super) fn emergency_pending(game: &Game, actor: PlayerId, agenda: &[usize]) -> Option<String> {
     agenda
         .iter()
         .any(|&index| {
             let c = &game.systems.congress.competitions[index];
-            c.invited.contains(&actor) && !c.responses.contains_key(&actor)
+            unanswered_special_ballot(game, c, actor).is_some()
         })
-        .then(|| "Congress emergency ballot: explicitly approve/join or reject".into())
+        .then(|| "Congress emergency ballot: choose an available side".into())
 }
 const PROPOSAL_COST: i32 = 30;
 
@@ -440,6 +597,7 @@ enum EmergencyAction {
     },
     Ballot {
         competition: usize,
+        voter: EmergencyVoter,
         ballot: EmergencyBallot,
     },
     SendAid {
@@ -504,11 +662,11 @@ fn proposal_kind(
         return Err("emergency effect integration is incomplete".into());
     }
     let sponsor = if matches!(o.kind, EmergencyKind::Religious { .. }) {
-        actor == o.kind.victim() || eligible(game, actor, &o.kind)
+        actor == o.kind.victim() || eligible_sponsor(game, actor, &o.kind)
     } else {
         (o.eligible_proposers.contains(&actor)
             || (o.eligible_proposers.is_empty() && o.kind.victim() == actor))
-            && (o.kind.aid() || eligible(game, actor, &o.kind))
+            && (o.kind.aid() || eligible_sponsor(game, actor, &o.kind))
     };
     if o.proposed
         || o.expires < game.turn
@@ -530,13 +688,9 @@ fn prepare_emergency_action(
     Ok(match *cmd {
         EmergencyCommand::Propose { opportunity } => {
             let kind = proposal_kind(game, actor, opportunity)?.clone();
-            let invited = majors(game)
-                .into_iter()
-                .filter(|&actor| eligible(game, actor, &kind))
-                .collect();
             EmergencyAction::Propose {
                 opportunity,
-                request: PendingEmergency { kind, invited },
+                request: PendingEmergency { kind },
             }
         }
         EmergencyCommand::Respond { competition, join } => {
@@ -608,13 +762,12 @@ fn prepare_emergency_ballot(
         .get(actor)
         .filter(|p| is_living_major(p))
         .ok_or("invitation unavailable")?;
-    if c.resolved
-        || c.started
-        || c.opens > game.turn
-        || !c.invited.contains(&actor)
-        || c.responses.contains_key(&actor)
+    let voter = unanswered_special_ballot(game, c, actor).ok_or("invitation unavailable")?;
+    if voter
+        .required_approval()
+        .is_some_and(|required| approve != required)
     {
-        return Err("invitation unavailable".into());
+        return Err("this side is unavailable for the emergency ballot".into());
     }
     let favor_before = player.diplomatic_favor.max(0);
     let cost = VotePrice::for_game(game)
@@ -622,6 +775,7 @@ fn prepare_emergency_ballot(
         .ok_or("invalid or unaffordable emergency votes")?;
     Ok(EmergencyAction::Ballot {
         competition,
+        voter,
         ballot: EmergencyBallot {
             approve,
             votes,
@@ -646,11 +800,14 @@ impl EmergencyPlan {
             }
             EmergencyAction::Ballot {
                 competition,
+                voter,
                 ballot,
             } => {
                 game.players.get_mut(actor).unwrap().diplomatic_favor -= ballot.cost;
                 let c = &mut state.competitions[competition];
-                c.responses.insert(actor, ballot.approve);
+                if matches!(voter, EmergencyVoter::Invitee) {
+                    c.responses.insert(actor, ballot.approve);
+                }
                 c.ballots.insert(actor, ballot);
             }
             EmergencyAction::SendAid {
@@ -718,24 +875,36 @@ pub(super) fn legacy_special_due(c: &Competition, turn: u32) -> bool {
 pub(super) fn open_special(game: &mut Game) -> Vec<usize> {
     let mut agenda = Vec::new();
     let mut distinct = Vec::new();
-    for (index, c) in game.systems.congress.competitions.iter_mut().enumerate() {
-        if legacy_special_due(c, game.turn) {
-            c.announced = true;
-            c.opens = game.turn;
-            agenda.push(index);
-            distinct.push(c.kind.clone());
+    for index in 0..game.systems.congress.competitions.len() {
+        let c = &game.systems.congress.competitions[index];
+        if !legacy_special_due(c, game.turn) {
+            continue;
         }
+        let invited = c
+            .awaiting_preparation()
+            .then(|| emergency_invitees(game, &c.kind));
+        let c = &mut game.systems.congress.competitions[index];
+        if let Some(invited) = invited {
+            c.invited = invited;
+            c.prepared_electorate = true;
+        }
+        c.announced = true;
+        c.opens = game.turn;
+        agenda.push(index);
+        distinct.push(c.kind.clone());
     }
     let queued = std::mem::take(&mut game.systems.congress.queued_emergencies);
-    for PendingEmergency { kind, invited } in queued {
+    for PendingEmergency { kind } in queued {
         if distinct.contains(&kind) {
             continue;
         }
         distinct.push(kind.clone());
         agenda.push(game.systems.congress.competitions.len());
+        let invited = emergency_invitees(game, &kind);
         game.systems.congress.competitions.push(Competition {
             kind,
             invited,
+            prepared_electorate: true,
             responses: BTreeMap::new(),
             scores: BTreeMap::new(),
             deadline: 0,
@@ -755,24 +924,25 @@ pub(super) fn open_special(game: &mut Game) -> Vec<usize> {
 pub(super) fn resolve_special(game: &mut Game, agenda: Vec<usize>, events: &mut Vec<String>) {
     for i in agenda {
         let c = &game.systems.congress.competitions[i];
-        let sum = |approve| {
-            c.responses
-                .iter()
-                .filter(|(id, b)| **b == approve && game.players.get(**id).is_some_and(|p| p.alive))
-                .map(|(id, _)| u64::from(c.ballots.get(id).map_or(1, |b| b.votes)))
-                .sum::<u64>()
-        };
-        let (yes, no) = (sum(true), sum(false));
-        let best = c
-            .ballots
-            .iter()
-            .filter(|(id, _)| game.players.get(**id).is_some_and(|p| p.alive))
-            .max_by(|(a, b), (d, e)| {
-                (i64::from(b.cost) * i64::from(e.favor_before.max(1)))
-                    .cmp(&(i64::from(e.cost) * i64::from(b.favor_before.max(1))))
-                    .then_with(|| d.cmp(a))
-            });
-        let passed = yes > no || (yes == no && best.is_some_and(|(_, b)| b.cost > 0 && b.approve));
+        let mut net_votes = 0_i64;
+        let mut invitee_support = false;
+        for (&id, &approve) in &c.responses {
+            if !game.players.get(id).is_some_and(is_living_major) {
+                continue;
+            }
+            let votes = i64::from(c.ballots.get(&id).map_or(1, |b| b.votes));
+            net_votes += if approve { votes } else { -votes };
+            invitee_support |= approve && votes > 0;
+        }
+        if c.prepared_electorate
+            && let Some(target) = c.kind.voting_target(game)
+            && let Some(ballot) = c.ballots.get(&target)
+            && game.players.get(target).is_some_and(is_living_major)
+        {
+            let votes = i64::from(ballot.votes);
+            net_votes += if ballot.approve { votes } else { -votes };
+        }
+        let passed = net_votes > 0 && invitee_support;
         let refunds: Vec<_> = c
             .ballots
             .iter()
@@ -1141,14 +1311,15 @@ pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
                 .kind
                 .aggressor()
                 .is_some_and(|id| !game.players.contains(id))
-            || request.invited.iter().any(|&id| {
-                game.players
-                    .get(id)
-                    .is_none_or(|player| player.kind != PlayerKind::Major)
-            })
-            || !request.invited.windows(2).all(|pair| pair[0] < pair[1])
         {
             return Err("invalid pending Special Session request".into());
+        }
+        if request
+            .kind
+            .voting_target(game)
+            .is_none_or(|target| !game.players.contains(target))
+        {
+            return Err("pending Special Session request has no valid voting target".into());
         }
     }
     for opportunity in &game.systems.congress.opportunities {
@@ -1162,16 +1333,39 @@ pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
         }
     }
     for c in &game.systems.congress.competitions {
+        if c.awaiting_preparation()
+            && c.kind
+                .voting_target(game)
+                .is_none_or(|target| !game.players.contains(target))
+        {
+            return Err("pending Special Session competition has no valid voting target".into());
+        }
         if !game.players.contains(c.kind.victim())
             || c.kind
                 .aggressor()
                 .is_some_and(|id| !game.players.contains(id))
+            || (c.prepared_electorate
+                && (c.kind.voting_target(game).is_none_or(|target| {
+                    !game.players.contains(target) || c.invited.contains(&target)
+                }) || c.invited.iter().any(|&id| {
+                    game.players
+                        .get(id)
+                        .is_none_or(|p| p.kind != PlayerKind::Major)
+                })))
             || c.responses.keys().any(|id| !c.invited.contains(id))
             || c.scores.iter().any(|(id, score)| {
                 c.responses.get(id) != Some(&true) || (!c.kind.aid() && *score < 0)
             })
             || c.ballots.iter().any(|(id, b)| {
-                c.responses.get(id) != Some(&b.approve)
+                (match c.voter(game, *id) {
+                    Some(EmergencyVoter::Invitee) => c.responses.get(id) != Some(&b.approve),
+                    Some(EmergencyVoter::Target { approve }) => approve != b.approve,
+                    None => true,
+                }) || (c.prepared_electorate
+                    && game
+                        .players
+                        .get(*id)
+                        .is_none_or(|p| p.kind != PlayerKind::Major))
                     || price.affordable_cost(b.votes, b.favor_before) != Some(b.cost)
             })
             || c.started && c.deadline == 0

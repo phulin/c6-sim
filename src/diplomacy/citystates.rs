@@ -1791,8 +1791,8 @@ pub fn on_citystate_event(
                 .get(*previous_owner)
                 .is_some_and(|p| p.kind == PlayerKind::CityState && p.cities.is_empty()) =>
         {
-            for (_, p) in game.players.iter_mut() {
-                p.envoys.remove(previous_owner);
+            for (id, p) in game.players.iter_mut() {
+                clear_city_state_envoys(&mut game.systems.diplomacy, id, p, *previous_owner);
             }
         }
         GameEvent::CityLiberated { actor, city } => {

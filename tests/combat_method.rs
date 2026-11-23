@@ -512,6 +512,7 @@ fn emergency_unit_strength_does_not_apply_to_city_encounters() {
             city: target_city,
         },
         invited: vec![PlayerId(0)],
+        prepared_electorate: false,
         responses: [(PlayerId(0), true)].into(),
         scores: Default::default(),
         deadline: 30,
