@@ -321,7 +321,7 @@ mod tests {
     };
 
     #[test]
-    fn capture_retains_banked_site_and_raze_destroys_it() {
+    fn stock_capture_discards_unfinished_wonder_and_raze_destroys_restarted_site() {
         let rules = Ruleset::stock();
         let mut game = new_game(
             &rules,
@@ -380,8 +380,6 @@ mod tests {
         };
         super::super::select(&rules, &mut game, city, target.clone()).unwrap();
         super::super::add(&rules, &mut game, city, 100).unwrap();
-        crate::lifecycle::transfer_city(&rules, &mut game, city, recipient).unwrap();
-        assert!(game.cities.get(city).unwrap().production.is_none());
         assert_eq!(
             game.cities
                 .get(city)
@@ -391,12 +389,21 @@ mod tests {
             100
         );
         assert_eq!(game.world.wonder_sites[&site_plot].city, city);
+
+        crate::lifecycle::transfer_city(&rules, &mut game, city, recipient).unwrap();
+        let captured = game.cities.get(city).unwrap();
+        assert!(captured.production.is_none());
+        assert!(captured.production_bank.investment(&target).is_none());
+        assert!(!game.world.wonder_sites.contains_key(&site_plot));
+
         game.players
             .get_mut(recipient)
             .unwrap()
             .technologies
             .insert("masonry".into());
         super::super::select(&rules, &mut game, city, target).unwrap();
+        super::super::add(&rules, &mut game, city, 50).unwrap();
+        assert_eq!(game.world.wonder_sites[&site_plot].city, city);
         crate::lifecycle::raze_city(&rules, &mut game, city).unwrap();
         assert!(!game.world.wonder_sites.contains_key(&site_plot));
         assert!(!game.cities.contains(city));

@@ -1419,6 +1419,11 @@ mod tests {
             ScoredDiscussion::Rejected { end: 100 }
         ));
         assert_eq!(approved.systems.congress.scored[0].members, [PlayerId(0)]);
+        approved.turn = approved.systems.congress.scored[0].deadline;
+        assert_eq!(approved.turn, 160);
+        scored_round(&rules, &mut approved);
+        assert!(approved.systems.congress.scored[0].resolved);
+        assert_eq!(approved.systems.congress.scored[0].deadline, 159);
 
         for (state, ready, speed) in [(&mut game, 160, 50), (&mut approved, 219, 300)] {
             state.systems.environment.speed_percent = speed;

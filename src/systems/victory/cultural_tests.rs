@@ -241,21 +241,28 @@ fn same_turn_foreign_activation_keeps_settling_after_its_culture_victory_notific
         Some(B)
     );
     choose_opening_research(&mut sim, B);
-    for unit in sim.game.players.get(B).unwrap().units.clone() {
-        if sim.game.units.get(unit).unwrap().kind != "warrior" {
-            sim.execute(B, Command::DisbandUnit { unit }).unwrap();
-        }
-    }
     assert_eq!(
         sim.execute(B, Command::EndTurn).unwrap().next_player,
         Some(A)
     );
 
+    let settler = sim
+        .game
+        .players
+        .get(B)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|&unit| sim.game.units.get(unit).unwrap().kind == "settler")
+        .unwrap();
+    // Bankruptcy defeats a cityless major when it destroys the last Settler.
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("warrior")
+        .get_mut("settler")
         .unwrap()
         .maintenance = 1_000;
+    sim.game.players.get_mut(A).unwrap().gold = 10_000;
     sim.game.players.get_mut(B).unwrap().gold = 0;
     meet(&mut sim.game, A, B);
     lifetime_culture(&mut sim.game, B, 2);
@@ -266,6 +273,10 @@ fn same_turn_foreign_activation_keeps_settling_after_its_culture_victory_notific
     let report = sim.execute(A, Command::EndTurn).unwrap();
     assert_eq!((report.round, report.next_player), (2, None));
     assert_eq!(sim.game.active_player, B);
+    assert!(report.events.contains(&format!(
+        "Bankruptcy disbanded unit {} for player {}",
+        settler.0, B.0
+    )));
     assert!(!sim.game.players.get(B).unwrap().alive);
     let victory = sim.game.world.winner.as_ref().unwrap();
     assert_eq!(

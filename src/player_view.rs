@@ -2039,15 +2039,17 @@ mod tests {
         let mountain = PlotId(28);
         let exit = PlotId(29);
         let army = PlotId(39);
+        let formation_peer = PlotId(40);
         let unit = add_unit(&mut sim.game, actor, origin, "giant_death_robot", 100);
         let worker = add_worker(&mut sim, actor, origin, "military_engineer");
         let pair = add_unit(&mut sim.game, actor, army, "warrior", 100);
-        let second = add_unit(&mut sim.game, actor, army, "warrior", 100);
+        let second = add_unit(&mut sim.game, actor, formation_peer, "warrior", 100);
         let civilian = add_worker(&mut sim, actor, army, "builder");
         work_tile(&mut sim, origin);
         work_tile(&mut sim, mountain).terrain = Terrain::Mountain;
         work_tile(&mut sim, exit);
         work_tile(&mut sim, army);
+        work_tile(&mut sim, formation_peer);
         let player = sim.game.players.get_mut(actor).unwrap();
         player.civics.insert("nationalism".into());
         player.technologies.extend(
@@ -2214,10 +2216,10 @@ mod tests {
         let warrior = sim.game.units.get_mut(unit).unwrap();
         warrior.promotions.insert("battlecry".into());
         warrior.promotions.insert("authored_ability".into());
-        warrior.experience = 29;
+        warrior.experience = 44;
         sim.game.systems.tactics.promotion_levels.insert(unit, 1);
         assert_promotion_options(&sim, unit, &[]);
-        sim.game.units.get_mut(unit).unwrap().experience = 30;
+        sim.game.units.get_mut(unit).unwrap().experience = 45;
         assert_promotion_options(&sim, unit, &["tortoise", "commando"]);
         assert!(!sim.player_view().unwrap().is_visible(plot));
 
