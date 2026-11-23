@@ -560,6 +560,7 @@ fn recruit_partisans_blocks_both_neighborhoods_until_repair_with_no_deployment()
         plot: game.cities.get(home).unwrap().plot,
         kind: "spy".into(),
         hp: 100,
+        movement: c6_sim::MovementPoints::ONE,
         ..Default::default()
     });
     game.players.get_mut(actor).unwrap().units.push(active_spy);
