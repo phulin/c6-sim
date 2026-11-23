@@ -45,37 +45,31 @@ fn check_command_trajectory(seed: u64, civs: [&str; 2]) {
     while sim.game.phase != Phase::Finished {
         // Compare all authoritative state, including every RNG stream. Rules are immutable.
         let before = serde_json::to_vec(&sim.game).unwrap();
-        let frame = sim.decision_frame().unwrap();
-        let actor = frame.player();
-        let observation = frame.observation();
-        assert_eq!(
-            before,
-            serde_json::to_vec(&sim.game).unwrap(),
-            "queries mutated state/RNG"
-        );
-        assert_eq!(
-            frame.obligations(),
-            observation.pending_obligations.as_slice()
-        );
-        assert!(
-            observation
-                .units
-                .iter()
-                .all(|(_, u)| u.owner == actor || observation.visible.contains(&u.plot))
-        );
-        assert!(
-            observation
-                .cities
-                .iter()
-                .all(|(_, c)| c.owner == actor || observation.visible.contains(&c.plot))
-        );
-        for command in frame.action_space().representative_commands() {
-            if frame.action_space().availability(&command) == Some(&Availability::Known) {
+        let view = sim.player_view().unwrap();
+        let actor = view.player();
+        let space = view.action_space().unwrap();
+        assert_eq!(view.obligations(), space.obligations.as_slice());
+        if let Some(entities) = view.entity_knowledge() {
+            assert!(
+                entities
+                    .units
+                    .current_entries()
+                    .all(|(_, unit)| { unit.owner != actor && view.is_visible(unit.plot) })
+            );
+            assert!(
+                entities
+                    .cities
+                    .current_entries()
+                    .all(|(_, city)| { city.owner != actor && view.is_visible(city.plot) })
+            );
+        }
+        for command in space.representative_commands() {
+            if space.availability(&command) == Some(&Availability::Known) {
                 sim.validate(actor, &command)
                     .unwrap_or_else(|error| panic!("Known action {command:?} rejects: {error}"));
             }
         }
-        let kind = observation.player.kind;
+        let kind = view.kind();
         let policy = policies.entry(actor).or_insert_with(|| {
             if kind == PlayerKind::Major {
                 Box::new(RandomPolicy::with_budget(seed, 8))
@@ -83,9 +77,13 @@ fn check_command_trajectory(seed: u64, civs: [&str; 2]) {
                 Box::new(NpcPolicy::new(seed))
             }
         });
-        let view = sim.player_view().unwrap();
         let command = policy.choose_view(&view).unwrap().expect("policy stalled");
-        assert!(frame.action_space().contains(&command));
+        assert!(space.contains(&command));
+        assert_eq!(
+            before,
+            serde_json::to_vec(&sim.game).unwrap(),
+            "queries mutated state/RNG"
+        );
         sim.execute(actor, command).unwrap();
         actions += 1;
         if actions % 17 == 0 {
@@ -93,18 +91,20 @@ fn check_command_trajectory(seed: u64, civs: [&str; 2]) {
             let resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
             assert_eq!(snapshot, resumed.snapshot_json().unwrap());
             assert_eq!(
-                sim.decision_frame()
-                    .map(|f| f.action_space().representative_commands()),
+                sim.player_view()
+                    .and_then(|view| view.action_space())
+                    .map(|space| space.representative_commands()),
                 resumed
-                    .decision_frame()
-                    .map(|f| f.action_space().representative_commands())
+                    .player_view()
+                    .and_then(|view| view.action_space())
+                    .map(|space| space.representative_commands())
             );
         }
         assert!(actions < 10000, "trajectory stalled");
     }
     assert!(sim.game.cities.len() >= 2);
     assert!(sim.game.turn >= 7 || sim.game.world.winner.is_some());
-    assert!(matches!(sim.decision_frame(), Err(Error::GameOver)));
+    assert!(matches!(sim.player_view(), Err(Error::GameOver)));
     assert!(sim.decision().legal_commands.is_empty());
 }
 

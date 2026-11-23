@@ -4,7 +4,7 @@ mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
-    Command, MovementPoints, Simulator, action_space,
+    Command, MovementPoints, Simulator,
     diplomacy::{self as d, Quest},
     ids::{PlayerId, PlotId, UnitId},
     model::{Era, Player, PlayerKind, Terrain, Unit},
@@ -113,12 +113,7 @@ fn target(s: &Simulator, distance: u32) -> PlotId {
 fn issue(s: &mut Simulator, recipient: PlayerId, plot: PlotId) {
     s.game.active_player = CS;
     let command = order(recipient, plot);
-    assert!(
-        s.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(s.player_view().unwrap().allows(&command).unwrap());
     s.execute(CS, command).unwrap();
 }
 fn order(recipient: PlayerId, plot: PlotId) -> Command {
@@ -185,12 +180,7 @@ fn actual_move_and_coastal_raid_award_once_and_change_suzerainty() {
         assert_eq!(d::suzerain(&s.game, CS), None);
         s.game.diplomacy.relation_mut(A, B).at_war = true;
         let command = prepare_clear(&mut s, A, plot, coastal);
-        assert!(
-            s.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&command)
-        );
+        assert!(s.player_view().unwrap().allows(&command).unwrap());
         let mut expected_rng = s.game.rng.clone();
         let gold = s.game.players.get(A).unwrap().gold;
         s.execute(A, command.clone()).unwrap();
@@ -283,29 +273,40 @@ fn admission_distance_contact_ownership_and_hidden_target_projection() {
     let far = target(&s, 6);
     npc::place_camp(&mut s.game, near).unwrap();
     npc::place_camp(&mut s.game, far).unwrap();
-    s.game.players.get_mut(A).unwrap().visible.clear();
-    s.game.players.get_mut(A).unwrap().discovered.clear();
+    let recipient = s.game.players.get_mut(A).unwrap();
+    recipient.visible.clear();
+    recipient.discovered.clear();
+    recipient.known_plots.clear();
     let before = s.snapshot_json().unwrap();
     let rng = s.game.rng.clone();
-    let view = visibility::observe_with_rules(&s.rules, &s.game, CS).unwrap();
-    let space = action_space::from_observation(&s.rules, &view);
-    assert!(space.contains(&order(A, near)));
-    assert!(!space.contains(&order(A, far)));
+    let view = s.player_view().unwrap();
+    assert_eq!(view.player(), CS);
+    let quests = view.diplomatic_quest_options(A);
+    assert!(
+        quests
+            .iter()
+            .any(|family| family.choices.contains(&order(A, near)))
+    );
+    assert!(
+        quests
+            .iter()
+            .all(|family| !family.choices.contains(&order(A, far)))
+    );
     assert!(
         d::legal_commands(&s.rules, &s.game, CS).contains(&d::Command::IssueQuest {
             target: A,
             quest: Quest::DestroyBarbarianOutpost(near)
         })
     );
-    let major = d::observe(&s.rules, &s.game, A);
-    assert!(major.eligibility.quest_offers.is_empty());
+    s.game.active_player = A;
+    let view = s.player_view().unwrap();
     assert!(
-        major
-            .governors_citystates
-            .city_states
-            .iter()
-            .all(|cs| cs.quest.is_none())
+        view.diplomatic_scopes()
+            .all(|scope| { !matches!(scope, d::DecisionScope::QuestRecipient(_)) })
     );
+    s.game.active_player = CS;
+    let major = d::observe_governors_citystates(&s.rules, &s.game, A);
+    assert!(major.city_states.iter().all(|cs| cs.quest.is_none()));
     assert_eq!(s.snapshot_json().unwrap(), before);
     assert_eq!(s.game.rng, rng);
     s.game.players.get_mut(CS).unwrap().met.remove(&A);
@@ -315,10 +316,9 @@ fn admission_distance_contact_ownership_and_hidden_target_projection() {
     assert!(s.execute(CS, order(A, near)).is_err());
     s.game.board.get_mut(near).unwrap().owner = None;
     issue(&mut s, A, near);
-    let major = d::observe(&s.rules, &s.game, A);
+    let major = d::observe_governors_citystates(&s.rules, &s.game, A);
     assert_eq!(
         major
-            .governors_citystates
             .city_states
             .iter()
             .find(|cs| cs.player == CS)
@@ -326,10 +326,12 @@ fn admission_distance_contact_ownership_and_hidden_target_projection() {
             .quest,
         Some(Quest::DestroyBarbarianOutpost(near))
     );
-    assert!(!s.game.players.get(A).unwrap().discovered.contains(&near));
+    s.game.active_player = A;
+    let view = s.player_view().unwrap();
+    assert!(!view.is_visible(near));
+    assert!(view.known_plot(near).is_none());
     assert!(
-        d::observe(&s.rules, &s.game, B)
-            .governors_citystates
+        d::observe_governors_citystates(&s.rules, &s.game, B)
             .city_states
             .iter()
             .all(|cs| cs.quest.is_none())

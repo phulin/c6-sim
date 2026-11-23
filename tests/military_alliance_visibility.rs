@@ -198,12 +198,18 @@ fn round_publication_grants_level_two_sight_and_expires_it_into_fog() {
     sim.game.active_player = THIRD;
     sim.execute(THIRD, Command::EndTurn).unwrap();
     assert_eq!(sim.game.turn, turn + 2);
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, PLAYER).unwrap();
-    assert!(view.visible.contains(&PLAYER_PLOT));
-    assert!(!view.visible.contains(&ALLY_PLOT));
-    assert_eq!(view.known_tiles[&ALLY_PLOT].terrain, Terrain::Grassland);
-    assert!(view.player.discovered.contains(&ALLY_PLOT));
-    assert!(view.units.iter().all(|(_, unit)| unit.owner != ALLY));
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), PLAYER);
+    assert!(view.is_visible(PLAYER_PLOT));
+    assert!(!view.is_visible(ALLY_PLOT));
+    assert_eq!(
+        view.known_plot(ALLY_PLOT).unwrap().terrain,
+        Terrain::Grassland
+    );
+    let units = &view.entity_knowledge().unwrap().units;
+    let ally_unit = sim.game.players.get(ALLY).unwrap().units[0];
+    assert!(units.current(ally_unit).is_none());
+    assert_eq!(units.last_seen(ally_unit).unwrap().plot, ALLY_PLOT);
 }
 
 #[test]
@@ -257,26 +263,27 @@ fn renewing_and_moving_share_current_tiles_with_viewer_redaction() {
         })),
     )
     .unwrap();
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, PLAYER).unwrap();
-    assert!(view.visible.contains(&old_plot));
-    assert!(!view.visible.contains(&new_plot));
-    assert_eq!(view.known_tiles[&ALLY_PLOT].resource, None);
+    sim.game.active_player = PLAYER;
+    let view = sim.player_view().unwrap();
+    assert!(view.is_visible(old_plot));
+    assert!(!view.is_visible(new_plot));
+    assert_eq!(view.known_plot(ALLY_PLOT).unwrap().resource, None);
+    assert!(view.known_plot(explored).is_none());
+    let units = &view.entity_knowledge().unwrap().units;
+    assert_eq!(units.current(public_unit).unwrap().owner, THIRD);
+    assert!(view.owned_unit(public_unit).is_none());
+    assert!(units.current(concealed).is_none());
+    assert!(units.current(spy).is_none());
+
+    sim.game.active_player = ALLY;
     assert_eq!(
-        sim.game.players.get(ALLY).unwrap().known_plots[&ALLY_PLOT]
+        sim.player_view()
+            .unwrap()
+            .known_plot(ALLY_PLOT)
+            .unwrap()
             .resource
             .as_deref(),
         Some("uranium")
-    );
-    assert!(!view.known_tiles.contains_key(&explored));
-    assert!(
-        view.units
-            .iter()
-            .any(|(id, unit)| *id == public_unit && unit.owned.is_none())
-    );
-    assert!(
-        view.units
-            .iter()
-            .all(|(id, _)| *id != concealed && *id != spy)
     );
     assert!(visibility::unit_visible(
         &sim.rules, &sim.game, ALLY, concealed
@@ -294,10 +301,11 @@ fn renewing_and_moving_share_current_tiles_with_viewer_redaction() {
         },
     )
     .unwrap();
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, PLAYER).unwrap();
-    assert!(view.visible.contains(&new_plot));
-    assert!(!view.visible.contains(&old_plot));
-    assert!(view.known_tiles.contains_key(&old_plot));
+    sim.game.active_player = PLAYER;
+    let view = sim.player_view().unwrap();
+    assert!(view.is_visible(new_plot));
+    assert!(!view.is_visible(old_plot));
+    assert!(view.known_plot(old_plot).is_some());
 }
 
 #[test]

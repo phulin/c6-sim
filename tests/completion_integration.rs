@@ -6,7 +6,7 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameConfig, new_game},
     validation::validate_game,
-    visibility::observe,
+    visibility::refresh_visibility,
 };
 use std::sync::Arc;
 
@@ -186,28 +186,28 @@ fn foreign_views_do_not_fabricate_private_gameplay_fields() {
     let city = sim.game.players.get(actor).unwrap().cities[0];
     let plot = sim.game.cities.get(city).unwrap().plot;
     let observer = PlayerId(1);
-    sim.game
-        .players
-        .get_mut(observer)
+    let scout = sim.game.players.get(observer).unwrap().units[0];
+    let approach = sim.game.board.neighbors(plot)[0];
+    sim.game.units.get_mut(scout).unwrap().plot = approach;
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    let own = sim.player_view().unwrap();
+    assert_eq!(own.owned_city(city).unwrap().plot, plot);
+    sim.game.active_player = observer;
+    let view = sim.player_view().unwrap();
+    assert!(view.owned_city(city).is_none());
+    assert!(view.city_economy_state(city).is_none());
+    let foreign = view
+        .entity_knowledge()
         .unwrap()
-        .visible
-        .insert(plot);
-    let view = observe(&sim.rules, &sim.game, observer).unwrap();
-    let foreign = &view.cities.iter().find(|(id, _)| *id == city).unwrap().1;
-    assert!(foreign.owned.is_none());
+        .cities
+        .current(city)
+        .unwrap();
+    assert_eq!(foreign.plot, plot);
+    assert_eq!(foreign.owner, actor);
     let serialized = serde_json::to_value(foreign).unwrap();
     assert!(serialized.get("production").is_none());
     assert!(serialized.get("religious_pressure").is_none());
-    let own = observe(&sim.rules, &sim.game, actor).unwrap();
-    assert!(
-        own.cities
-            .iter()
-            .find(|(id, _)| *id == city)
-            .unwrap()
-            .1
-            .owned
-            .is_some()
-    );
     assert!(sim.game.flow.pending_events.is_empty());
     assert_eq!(
         sim.game.flow.phase,

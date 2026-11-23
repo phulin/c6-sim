@@ -141,6 +141,7 @@ fn suzerain_sight_uses_city_geometry_and_stays_with_its_recipient() {
 
     let key = Diplomacy::key(PLAYER, RIVAL);
     for kind in [AllianceKind::Military, AllianceKind::Economic] {
+        let game = &mut sim.game;
         game.systems.diplomacy.alliances.insert(
             key,
             Alliance {
@@ -153,23 +154,22 @@ fn suzerain_sight_uses_city_geometry_and_stays_with_its_recipient() {
             },
         );
         visibility::refresh_visibility(&sim.rules, game);
-        let view = visibility::observe_with_rules(&sim.rules, game, PLAYER).unwrap();
         assert_eq!(game.board.distance(center, shared), Some(3));
-        assert!(view.visible.contains(&shared));
-        assert!(view.player.discovered.contains(&shared));
-        assert_eq!(view.known_tiles[&shared].resource, None);
-        assert!(view.units.iter().any(|(id, _)| *id == exposed));
-        assert!(view.visible.contains(&concealed_plot));
-        assert!(!view.units.iter().any(|(id, _)| *id == concealed));
-        assert_eq!(
-            view.visible.contains(&ally_plot),
-            kind == AllianceKind::Military
-        );
-        for hidden in [outside, blocked, remote_unit] {
-            assert!(!view.visible.contains(&hidden));
-        }
         assert!(!sees(game, RIVAL, plot(2, 8)));
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.player(), PLAYER);
+        let units = &view.entity_knowledge().unwrap().units;
+        assert!(view.is_visible(shared));
+        assert_eq!(view.known_plot(shared).unwrap().resource, None);
+        assert!(units.current(exposed).is_some());
+        assert!(view.is_visible(concealed_plot));
+        assert!(units.current(concealed).is_none());
+        assert_eq!(view.is_visible(ally_plot), kind == AllianceKind::Military);
+        for hidden in [outside, blocked, remote_unit] {
+            assert!(!view.is_visible(hidden));
+        }
     }
+    let game = &mut sim.game;
     assert!(diplomacy::alliance_shared_suzerain(game, RIVAL, CITY_STATE));
     game.players
         .get_mut(PLAYER)
@@ -229,12 +229,12 @@ fn effective_envoys_grant_sight_and_ties_war_and_capture_retract_it() {
         .insert(CITY_STATE, 3);
     game.board.get_mut(center).unwrap().terrain = Terrain::Plains;
     visibility::refresh_visibility(&sim.rules, game);
-    let view = visibility::observe_with_rules(&sim.rules, game, PLAYER).unwrap();
-    assert!(!view.visible.contains(&center));
-    assert!(view.player.discovered.contains(&center));
-    assert_eq!(view.known_tiles[&center].terrain, Terrain::Grassland);
     assert!(!sees(game, RIVAL, center));
+    let view = sim.player_view().unwrap();
+    assert!(!view.is_visible(center));
+    assert_eq!(view.known_plot(center).unwrap().terrain, Terrain::Grassland);
 
+    let game = &mut sim.game;
     game.players
         .get_mut(RIVAL)
         .unwrap()
@@ -300,11 +300,18 @@ fn first_contact_cascade_settles_before_the_moving_player_observes() {
         },
     )
     .unwrap();
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, PLAYER).unwrap();
+    let view = sim.player_view().unwrap();
+    let delegation = diplomacy::observe_governors_citystates(&sim.rules, &sim.game, PLAYER);
     for state in [CITY_STATE, SECOND_STATE] {
-        assert_eq!(view.player.envoys[&state], 4);
-        assert_eq!(diplomacy::suzerain(&sim.game, state), Some(PLAYER));
+        assert!(view.known_player(state).is_some());
+        let contact = delegation
+            .city_states
+            .iter()
+            .find(|contact| contact.player == state)
+            .unwrap();
+        assert_eq!(contact.envoys, 4);
+        assert_eq!(contact.known_suzerain, Some(PLAYER));
     }
-    assert!(view.visible.contains(&plot(13, 6)));
-    assert!(view.player.discovered.contains(&plot(13, 6)));
+    assert!(view.is_visible(plot(13, 6)));
+    assert!(view.known_plot(plot(13, 6)).is_some());
 }

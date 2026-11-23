@@ -13,7 +13,7 @@ use c6_sim::{
     setup::{DifficultySettings, GameConfig, GameDifficulty, new_game},
     systems::SystemCommand,
     tactics::{Command as Tactical, PillageTarget},
-    visibility::{observe_with_rules, refresh_visibility},
+    visibility::refresh_visibility,
 };
 use std::sync::Arc;
 
@@ -164,7 +164,7 @@ fn ordinary_setup_seeds_map_objects_before_research_layout_rng() {
 }
 
 #[test]
-fn movement_claims_village_once_and_decision_frame_respects_fog() {
+fn movement_claims_village_once_and_player_knowledge_respects_fog() {
     let mut sim = blank();
     let actor = PlayerId(0);
     let scout = unit(&mut sim.game, actor, "scout", PlotId(100));
@@ -178,8 +178,11 @@ fn movement_claims_village_once_and_decision_frame_respects_fog() {
     player.discovered.insert(distant);
     player.known_plots.insert(distant, remembered);
 
-    let frame = sim.decision_frame().unwrap();
-    let view = frame.observation().domains.npc.as_ref().unwrap();
+    let view = npc::observe(&sim.game, actor);
+    let player_view = sim.player_view().unwrap();
+    assert!(player_view.is_visible(plot));
+    assert!(!player_view.is_visible(distant));
+    assert!(player_view.known_plot(distant).is_some());
     assert!(view.visible_villages.contains(&plot));
     assert!(!view.visible_villages.contains(&distant));
 
@@ -190,7 +193,8 @@ fn movement_claims_village_once_and_decision_frame_respects_fog() {
         unit: scout,
         to: plot,
     };
-    assert!(frame.action_space().contains(&cmd));
+    assert!(player_view.move_unit_destinations(scout).contains(&plot));
+    assert!(player_view.allows(&cmd).unwrap());
     let report = sim.execute(actor, cmd.clone()).unwrap();
     replay.execute(actor, cmd).unwrap();
 
@@ -306,12 +310,7 @@ fn coastal_collection_is_an_observed_command_with_no_repeat_or_movement() {
         plot: village,
         target: PillageTarget::TribalVillage,
     }));
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
     sim.execute(actor, command.clone()).unwrap();
     assert_eq!(sim.game.units.get(ship).unwrap().plot, water);
     assert_eq!(
@@ -323,12 +322,7 @@ fn coastal_collection_is_an_observed_command_with_no_repeat_or_movement() {
 
     sim.game.units.get_mut(ship).unwrap().movement = c6_sim::MovementPoints::from_whole(3);
     let before = sim.snapshot_json().unwrap();
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
     assert!(sim.execute(actor, command).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
 }
@@ -599,8 +593,7 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
     );
 
     refresh_visibility(&sim.rules, &mut sim.game);
-    let major = observe_with_rules(&sim.rules, &sim.game, PlayerId(0)).unwrap();
-    assert!(major.domains.npc.unwrap().missions.is_empty());
+    assert!(npc::observe(&sim.game, PlayerId(0)).missions.is_empty());
     let view = sim.player_view().unwrap();
     let mut policy = NpcPolicy::new(3);
     assert_eq!(

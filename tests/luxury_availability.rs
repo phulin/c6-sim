@@ -142,7 +142,7 @@ fn improve(sim: &mut Simulator, builder: UnitId) {
     .unwrap();
 }
 #[test]
-fn honey_build_connects_amenity_observation_trade_and_expiry_without_accumulation() {
+fn honey_build_connects_amenities_trade_and_expiry_without_accumulation() {
     let (mut sim, city, builder, _) = fixture();
     assert_eq!(copies(&sim, 0, "honey"), 0);
     improve(&mut sim, builder);
@@ -156,9 +156,10 @@ fn honey_build_connects_amenity_observation_trade_and_expiry_without_accumulatio
             .resources
             .contains_key("honey")
     );
-    let observed = visibility::observe_with_rules(&sim.rules, &sim.game, PlayerId(0)).unwrap();
-    assert_eq!(observed.player.resources["honey"], 1);
-    let families = d::action_options(&sim.rules, &observed);
+    let families = sim
+        .player_view()
+        .unwrap()
+        .diplomatic_peer_options(PlayerId(1));
     let options = families
         .iter()
         .find_map(|f| match &f.choices {
@@ -405,9 +406,14 @@ fn snapshot_roundtrip_and_queries_preserve_grants_contracts_and_rng() {
     for actor in [PlayerId(0), PlayerId(1)] {
         let _ = luxury_availability(&sim.rules, &sim.game, actor);
         let _ = domestic_luxuries(&sim.rules, &sim.game, actor);
-        let _ = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        let _ = d::observe_with_rules(&sim.rules, &sim.game, actor);
     }
+    let view = sim.player_view().unwrap();
+    let peer = if view.player() == PlayerId(0) {
+        PlayerId(1)
+    } else {
+        PlayerId(0)
+    };
+    let _ = view.diplomatic_peer_options(peer);
     assert_eq!(sim.snapshot_json().unwrap(), before);
     let mut bad: serde_json::Value = serde_json::from_str(&before).unwrap();
     bad["game"]["systems"]["diplomacy"]["treaties"][0]["agreement"] = 999.into();
@@ -518,20 +524,31 @@ fn city_state_amenities_require_real_connection_and_do_not_create_export_stock()
 fn own_projection_never_discloses_foreign_inventory_or_changes_from_hidden_stock() {
     let (mut sim, _, builder, _) = fixture();
     improve(&mut sim, builder);
-    let before = serde_json::to_value(
-        visibility::observe_with_rules(&sim.rules, &sim.game, PlayerId(0)).unwrap(),
-    )
-    .unwrap();
+    let choices = |sim: &Simulator| {
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.player(), PlayerId(0));
+        let families = view.diplomatic_peer_options(PlayerId(1));
+        let options = families
+            .iter()
+            .find_map(|family| match &family.choices {
+                c6_sim::action_space::ActionFamily::NegotiatedDeal(deal) => Some(deal),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            options.receive.luxuries["cosmetics"].maximum,
+            c6_sim::action_space::Knowledge::Unknown
+        );
+        families
+    };
+    let before = serde_json::to_value(choices(&sim)).unwrap();
     sim.game
         .players
         .get_mut(PlayerId(1))
         .unwrap()
         .resources
         .insert("cosmetics".into(), 99);
-    let after = serde_json::to_value(
-        visibility::observe_with_rules(&sim.rules, &sim.game, PlayerId(0)).unwrap(),
-    )
-    .unwrap();
+    let after = serde_json::to_value(choices(&sim)).unwrap();
     assert_eq!(before, after);
 }
 

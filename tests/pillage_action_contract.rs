@@ -7,11 +7,12 @@ use c6_sim::{
     engine::{Command as EngineCommand, Error, Simulator},
     ids::*,
     model::*,
+    player_view::PlayerView,
     production::ConstructionStatus,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
     tactics::{self, Command, PillageTarget},
-    visibility::{Observation, observe_with_rules, refresh_visibility},
+    visibility::refresh_visibility,
 };
 use std::sync::Arc;
 
@@ -89,9 +90,9 @@ fn add_district(game: &mut Game, plot: PlotId, kind: &str, buildings: &[&str]) -
     id
 }
 
-fn district_choices(sim: &Simulator, observation: &Observation) -> Vec<Command> {
+fn district_choices(view: &PlayerView<'_>, unit: UnitId) -> Vec<Command> {
     let mut result = Vec::new();
-    for family in tactics::action_options(&sim.rules, observation) {
+    for family in view.tactical_options(unit) {
         if let ActionFamily::Tactics(commands) = family.choices {
             for cmd in commands {
                 if matches!(
@@ -113,10 +114,6 @@ fn district_choices(sim: &Simulator, observation: &Observation) -> Vec<Command> 
     result
 }
 
-fn observe(sim: &Simulator) -> Observation {
-    observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap()
-}
-
 fn tactical(cmd: Command) -> EngineCommand {
     EngineCommand::System(SystemCommand::Tactics(cmd))
 }
@@ -136,10 +133,11 @@ fn empty_government_plaza_offers_direct_district_pillage() {
         unit,
         target: PillageTarget::District,
     };
-    let observation = observe(&sim);
-    assert!(observation.known_players[&ENEMY].at_war);
+    sim.game.players.get_mut(ACTOR).unwrap().met.insert(ENEMY);
+    let view = sim.player_view().unwrap();
+    assert!(view.known_player(ENEMY).unwrap().at_war);
     assert_eq!(
-        district_choices(&sim, &observation),
+        district_choices(&view, unit),
         std::slice::from_ref(&present)
     );
     assert!(sim.validate(ACTOR, &tactical(absent)).is_err());
@@ -171,7 +169,9 @@ fn same_tile_route_pillage_and_repair_apply_only_the_selected_damage() {
         target: PillageTarget::Route,
     };
     assert!(
-        tactics::action_options(&sim.rules, &observe(&sim))
+        sim.player_view()
+            .unwrap()
+            .tactical_options(raider)
             .iter()
             .any(|family| matches!(
                 (&family.availability, &family.choices),
@@ -456,7 +456,7 @@ fn direct_and_coastal_pillage_credit_installed_passage_when_the_family_has_no_aw
         };
 
         set_passage(&mut sim, false);
-        assert!(district_choices(&sim, &observe(&sim)).is_empty());
+        assert!(district_choices(&sim.player_view().unwrap(), unit).is_empty());
         assert!(sim.validate(ACTOR, &tactical(building.clone())).is_err());
         set_passage(&mut sim, true);
 
@@ -464,7 +464,7 @@ fn direct_and_coastal_pillage_credit_installed_passage_when_the_family_has_no_aw
         for (command, expected_gold) in [(building, 5000), (bare_district, 10000)] {
             sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(4);
             assert_eq!(
-                district_choices(&sim, &observe(&sim)),
+                district_choices(&sim.player_view().unwrap(), unit),
                 std::slice::from_ref(&command)
             );
             sim.validate(ACTOR, &tactical(command.clone())).unwrap();
@@ -506,16 +506,12 @@ fn based_aircraft_cannot_directly_pillage_its_neutral_airstrip() {
         unit,
         target: PillageTarget::Improvement,
     };
-    let observation = observe(&sim);
-    assert!(observation.visible.contains(&ORIGIN));
-    assert!(
-        tactics::action_options(&sim.rules, &observation)
-            .iter()
-            .all(|family| !matches!(
-                &family.choices,
-                ActionFamily::Tactics(commands) if commands.contains(&command)
-            ))
-    );
+    let view = sim.player_view().unwrap();
+    assert!(view.is_visible(ORIGIN));
+    assert!(view.tactical_options(unit).iter().all(|family| !matches!(
+        &family.choices,
+        ActionFamily::Tactics(commands) if commands.contains(&command)
+    )));
     let before = serde_json::to_value(&sim.game).unwrap();
     assert_eq!(
         sim.execute(ACTOR, tactical(command)).unwrap_err(),
@@ -539,7 +535,7 @@ fn coastal_raids_use_actual_prerequisites_and_visible_guards() {
     let absent = raid(PillageTarget::Building("research_lab".into()));
     let bare = raid(PillageTarget::District);
     assert_eq!(
-        district_choices(&sim, &observe(&sim)),
+        district_choices(&sim.player_view().unwrap(), unit),
         std::slice::from_ref(&university)
     );
     for command in [library.clone(), absent, bare] {
@@ -559,9 +555,15 @@ fn coastal_raids_use_actual_prerequisites_and_visible_guards() {
         .promotions
         .insert("camouflage".into());
     refresh_visibility(&guarded.rules, &mut guarded.game);
-    let observed = observe(&guarded);
-    assert!(observed.units.iter().any(|(id, _)| *id == guard));
-    assert!(district_choices(&guarded, &observed).is_empty());
+    let view = guarded.player_view().unwrap();
+    assert!(
+        view.entity_knowledge()
+            .unwrap()
+            .units
+            .current(guard)
+            .is_some()
+    );
+    assert!(district_choices(&view, unit).is_empty());
     assert!(
         guarded
             .validate(ACTOR, &tactical(university.clone()))
@@ -578,7 +580,7 @@ fn coastal_raids_use_actual_prerequisites_and_visible_guards() {
         .get_mut(district)
         .unwrap()
         .construction = ConstructionStatus::Placed;
-    assert!(district_choices(&unfinished, &observe(&unfinished)).is_empty());
+    assert!(district_choices(&unfinished.player_view().unwrap(), unit).is_empty());
     assert!(
         unfinished
             .validate(ACTOR, &tactical(university.clone()))
@@ -589,14 +591,17 @@ fn coastal_raids_use_actual_prerequisites_and_visible_guards() {
     sim.execute(ACTOR, tactical(university)).unwrap();
     assert_eq!(sim.game.units.get(unit).unwrap().plot, ORIGIN);
     assert_eq!(sim.game.rng, before);
-    assert_eq!(district_choices(&sim, &observe(&sim)), [library]);
+    assert_eq!(
+        district_choices(&sim.player_view().unwrap(), unit),
+        [library]
+    );
 }
 
 #[test]
 fn foreign_building_changes_outside_the_raid_footprint_are_indistinguishable() {
     let mut sim = fixture();
     sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
-    add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
+    let unit = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
     let at_distance = |n| {
         sim.game
             .board
@@ -609,18 +614,23 @@ fn foreign_building_changes_outside_the_raid_footprint_are_indistinguishable() {
     let visible_district = add_district(&mut sim.game, distant_visible, "campus", &["library"]);
     let hidden_district = add_district(&mut sim.game, hidden, "campus", &["library"]);
     refresh_visibility(&sim.rules, &mut sim.game);
-    let first = observe(&sim);
-    assert!(first.visible.contains(&distant_visible));
-    assert!(!first.visible.contains(&hidden));
-    assert!(
-        first
-            .domains
-            .tactics
-            .as_ref()
-            .unwrap()
-            .local_pillage_buildings
-            .is_empty()
-    );
+    let disclosed = |sim: &Simulator| {
+        let view = sim.player_view().unwrap();
+        assert!(view.is_visible(distant_visible));
+        assert!(!view.is_visible(hidden));
+        let districts = &view.entity_knowledge().unwrap().districts;
+        assert!(districts.last_seen(hidden_district).is_none());
+        let public = districts.current(visible_district).unwrap();
+        assert_eq!(public.plot, distant_visible);
+        let public = serde_json::to_value(public).unwrap();
+        assert!(public.get("buildings").is_none());
+        assert!(district_choices(&view, unit).is_empty());
+        (
+            public,
+            serde_json::to_value(view.tactical_options(unit)).unwrap(),
+        )
+    };
+    let before = disclosed(&sim);
 
     for id in [visible_district, hidden_district] {
         sim.game
@@ -630,13 +640,6 @@ fn foreign_building_changes_outside_the_raid_footprint_are_indistinguishable() {
             .buildings
             .extend(["university".to_owned()]);
     }
-    let second = observe(&sim);
-    assert_eq!(
-        serde_json::to_value(&first).unwrap(),
-        serde_json::to_value(&second).unwrap()
-    );
-    assert_eq!(
-        district_choices(&sim, &first),
-        district_choices(&sim, &second)
-    );
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(before, disclosed(&sim));
 }

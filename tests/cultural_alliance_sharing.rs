@@ -10,7 +10,6 @@ use c6_sim::{
     query, religion,
     rules::{DistrictAdjacencyRule, DistrictAdjacencySource, ProjectDef, Ruleset},
     setup::{DifficultySettings, GameConfig, GameDifficulty, new_game_with_roster},
-    visibility,
 };
 use std::{num::NonZeroU8, sync::Arc};
 
@@ -389,16 +388,17 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
         culture::tourism_sources_in_city(&sim.rules, &sim.game, A, a_city).secular,
         own
     );
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, A)
-        .unwrap()
-        .domains
-        .culture
-        .unwrap();
-    assert_eq!(view.tourism, total);
-    assert_eq!(view.works.len(), 1);
-    assert!(view.works.iter().all(|(_, w)| w.origin == A));
-    assert!(view.slots.iter().all(|s| s.city == a_city));
-    assert!(view.lifetime_pressure.is_empty());
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), A);
+    assert_eq!(view.culture_work_ids().collect::<Vec<_>>(), [0]);
+    assert!(
+        view.culture_options(culture::DecisionScope::Work(1))
+            .is_empty()
+    );
+    let culture = culture::observation(&sim.rules, &sim.game, A);
+    assert_eq!(culture.tourism, total);
+    assert!(culture.slots.iter().all(|slot| slot.city == a_city));
+    assert!(culture.lifetime_pressure.is_empty());
 
     let vs_b = i64::from(total) * 125 / 100;
     let vs_c = (own + secular + religious / 2) * 80 / 100;

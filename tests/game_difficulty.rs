@@ -10,7 +10,6 @@ use c6_sim::{
     rules::{AttackMode, Ruleset},
     setup::{BuilderGrant, GameSpeed, StartEra, new_game_with_roster},
     tactics::{self, AttackMethod, Experience},
-    visibility,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -72,7 +71,7 @@ fn omitted_difficulty_keeps_symmetric_legacy_saves_and_prince_enables_opponent_b
         assert_eq!(unit_count(&symmetric.game, actor, "warrior"), 1);
     }
 
-    let prince = Simulator::new(
+    let mut prince = Simulator::new(
         rules.clone(),
         game(&rules, config(Some(GameDifficulty::Prince))),
     )
@@ -82,12 +81,11 @@ fn omitted_difficulty_keeps_symmetric_legacy_saves_and_prince_enables_opponent_b
         human_player: FIRST,
     });
     assert_eq!(prince.game.world.difficulty, settings);
-    assert_eq!(
-        visibility::observe(&rules, &prince.game, SECOND)
-            .unwrap()
-            .difficulty,
-        settings
-    );
+    assert_eq!(symmetric.player_view().unwrap().difficulty(), None);
+    assert_eq!(prince.player_view().unwrap().difficulty(), settings);
+    prince.game.active_player = SECOND;
+    assert_eq!(prince.player_view().unwrap().difficulty(), settings);
+    prince.game.active_player = FIRST;
     assert!(
         prince
             .game
@@ -424,8 +422,17 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
         query::player_recurring_culture(&rules, &sim.game, FIRST),
         baseline.culture * 108 / 100
     );
-    let diplomacy = c6_sim::diplomacy::observe_with_rules(&rules, &sim.game, FIRST);
-    let c6_sim::action_space::Knowledge::Known(budget) = diplomacy.eligibility.budget else {
+    use c6_sim::action_space::{ActionFamily, Knowledge};
+
+    sim.game.players.get_mut(FIRST).unwrap().met.insert(SECOND);
+    sim.game.players.get_mut(SECOND).unwrap().met.insert(FIRST);
+    let view = sim.player_view().unwrap();
+    let deals = view.diplomatic_peer_options(SECOND);
+    let budget = deals.iter().find_map(|family| match &family.choices {
+        ActionFamily::NegotiatedDeal(deal) => Some(&deal.give.budget),
+        _ => None,
+    });
+    let Some(Knowledge::Known(budget)) = budget else {
         panic!("expected the player's known recurring budget");
     };
     assert_eq!(budget.net_income, i64::from(baseline.gold * 120 / 100));

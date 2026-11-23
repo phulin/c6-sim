@@ -10,14 +10,15 @@ use c6_sim::{
     diplomacy::{self as d, Quest},
     engine::{self, Currency, GameEvent},
     ids::{CityId, PlayerId},
-    model::{District, Era, Production, UnitFormation, UnitOrder},
+    model::{City, District, Era, Governor, Production, Terrain, UnitFormation, UnitOrder},
+    player_view::ConstructionMethod,
     production::{self, QueueEdit},
     query,
     rules::{Ruleset, UnitAcquisition},
     setup::{GameConfig, new_game_with_roster},
     systems::SystemCommand,
     unit_economy,
-    visibility::{observe_with_rules, refresh_visibility},
+    visibility::refresh_visibility,
 };
 use std::sync::Arc;
 
@@ -97,11 +98,22 @@ fn import_train_unit_quest(s: &mut Simulator, actor: PlayerId, cs: PlayerId, kin
         .quests
         .insert(actor, Quest::TrainUnit(kind.into()));
 }
-fn observed(s: &Simulator, actor: PlayerId, command: &Command) -> bool {
-    let view = observe_with_rules(&s.rules, &s.game, actor).unwrap();
-    query::construction::observed_production_options(&s.rules, &view)
-        .iter()
-        .any(|family| family.choices.contains(command))
+fn offered(s: &Simulator, actor: PlayerId, command: &Command) -> bool {
+    let view = s.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    match command {
+        Command::SetProduction { city, production } => {
+            view.assess_construction(*city, production, ConstructionMethod::Select)
+        }
+        Command::EditProductionQueue { city, edit } => view.assess_production_queue(*city, edit),
+        Command::Purchase {
+            city,
+            item,
+            currency,
+        } => view.assess_construction(*city, item, ConstructionMethod::Purchase(*currency)),
+        _ => panic!("expected a construction command, got {command:?}"),
+    }
+    .is_ok()
 }
 fn unlock(s: &mut Simulator, actor: PlayerId, kind: &str) {
     let def = &s.rules.units[kind];
@@ -168,7 +180,7 @@ fn explicit_stock_cutoffs_gate_production_purchase_and_observed_commands_atomica
             },
         ] {
             let before = s.snapshot_json().unwrap();
-            assert!(!observed(&s, actor, &command), "{kind}");
+            assert!(!offered(&s, actor, &command), "{kind}");
             assert!(s.execute(actor, command).is_err(), "{kind}");
             assert_eq!(
                 s.snapshot_json().unwrap(),
@@ -257,10 +269,11 @@ fn custom_cutoffs_are_independent_or_conditions_and_serde_defaults_are_unknown()
 }
 
 #[test]
-fn stale_recruitment_keeps_unknown_local_gates_for_available_replacements() {
+fn formation_recruitment_respects_replacement_unlock_and_obsolescence() {
     use c6_sim::action_space::Availability;
 
     let (mut s, actor, city, _) = fixture();
+    enable_land_formations(&mut s, actor, city);
     let rules = Arc::make_mut(&mut s.rules);
     let replacement = "custom_scout";
     let mut def = rules.units["scout"].clone();
@@ -279,48 +292,30 @@ fn stale_recruitment_keeps_unknown_local_gates_for_available_replacements() {
         },
     );
     let order = |kind| UnitOrder::new(kind, UnitFormation::CorpsOrFleet);
-    let append = |kind| Command::EditProductionQueue {
-        city,
-        edit: QueueEdit::Append {
-            item: Production::Unit(order(kind)),
-        },
+    let append = |kind| QueueEdit::Append {
+        item: Production::Unit(order(kind)),
     };
     s.game.cities.get_mut(city).unwrap().production = Some(Production::Unit("builder".into()));
-    let mut view = observe_with_rules(&s.rules, &s.game, actor).unwrap();
-    let facts = view
-        .construction
-        .as_mut()
-        .unwrap()
-        .cities
-        .get_mut(&city)
-        .unwrap();
-    for kind in ["scout", replacement] {
-        facts.unit_recruitment.remove(&order(kind));
-    }
-    view.player.technologies.remove("pottery");
-    view.player.civics.remove("craftsmanship");
     for (technology, civic, should_offer) in [
         (None, None, false),
         (Some("pottery"), None, true),
-        (None, Some("craftsmanship"), false),
+        (Some("pottery"), Some("craftsmanship"), false),
     ] {
-        view.player
-            .technologies
-            .extend(technology.map(str::to_owned));
-        view.player.civics.extend(civic.map(str::to_owned));
-        let families = query::construction::observed_production_options(&s.rules, &view);
-        let choice = |kind| {
-            let command = append(kind);
-            families
-                .iter()
-                .find(|family| family.choices.contains(&command))
-                .map(|family| &family.availability)
-        };
-        assert_eq!(choice("scout"), None);
-        let expected = should_offer.then(|| Availability::Conditional {
-            reason: "own construction context unavailable".into(),
-        });
-        assert_eq!(choice(replacement), expected.as_ref());
+        let player = s.game.players.get_mut(actor).unwrap();
+        player.technologies.remove("pottery");
+        player.civics.remove("craftsmanship");
+        player.technologies.extend(technology.map(str::to_owned));
+        player.civics.extend(civic.map(str::to_owned));
+        let view = s.player_view().unwrap();
+        let choice = view.assess_production_queue(city, &append(replacement));
+        assert_eq!(choice.is_ok(), should_offer, "{choice:?}");
+        if let Ok(choice) = choice {
+            assert_eq!(choice.availability, Availability::Known);
+        }
+        assert!(
+            view.assess_production_queue(city, &append("scout"))
+                .is_err()
+        );
     }
 }
 
@@ -349,24 +344,29 @@ fn quest_offers_use_exact_identity_trainability_and_the_prerequisite_era() {
     player.era = Era::Classical;
     assert!(!available(&s, actor, "swordsman").owned_identity);
     assert!(!available(&s, actor, "custom_replacement").unlocked);
-    let offers = d::observe(&s.rules, &s.game, cs).eligibility.quest_offers;
+    s.game.active_player = cs;
+    let quest_offered = |s: &Simulator, kind| {
+        let order = Command::System(SystemCommand::Diplomacy(quest_command(actor, kind)));
+        s.player_view()
+            .unwrap()
+            .diplomatic_quest_options(actor)
+            .iter()
+            .any(|family| family.choices.contains(&order))
+    };
     for kind in [
         "swordsman",
         "custom_replacement",
         "legion",
         "comandante_general",
     ] {
-        assert!(!offers[&actor].contains(&Quest::TrainUnit(kind.into())));
+        assert!(!quest_offered(&s, kind));
         assert!(
             d::validate(&s.rules, &s.game, cs, &quest_command(actor, kind)).is_err(),
             "{kind}"
         );
     }
     s.game.players.get_mut(actor).unwrap().era = Era::Medieval;
-    assert!(
-        d::observe(&s.rules, &s.game, cs).eligibility.quest_offers[&actor]
-            .contains(&Quest::TrainUnit("custom_replacement".into()))
-    );
+    assert!(quest_offered(&s, "custom_replacement"));
     assert!(!available(&s, actor, "custom_replacement").unlocked);
     assert!(
         d::validate(
@@ -516,7 +516,7 @@ fn strategic_stock_switches_production_and_purchase_but_is_irrelevant_to_quest_c
                     currency: Currency::Gold,
                 },
             ] {
-                assert_eq!(observed(&s, actor, &command), expected, "{command:?}");
+                assert_eq!(offered(&s, actor, &command), expected, "{command:?}");
                 if !expected {
                     let before = s.snapshot_json().unwrap();
                     assert!(s.execute(actor, command).is_err());
@@ -573,11 +573,11 @@ fn superseded_waiting_unit_pops_at_front_and_banked_unit_stays_available_to_dire
     production::select(&s.rules, &mut s.game, city, warrior.clone()).unwrap();
     production::add(&s.rules, &mut s.game, city, 123).unwrap();
     production::select(&s.rules, &mut s.game, city, scout).unwrap();
-    assert!(observed(&s, actor, &append));
+    assert!(offered(&s, actor, &append));
     s.execute(actor, append).unwrap();
     set_stock(&mut s, 20);
     let swap = edit(QueueEdit::SwapActive { index: 0 });
-    assert!(!observed(&s, actor, &swap));
+    assert!(!offered(&s, actor, &swap));
     assert!(s.execute(actor, swap).is_err());
     s.execute(actor, edit(QueueEdit::RemoveActive)).unwrap();
     let current = s.game.cities.get(city).unwrap();
@@ -588,7 +588,7 @@ fn superseded_waiting_unit_pops_at_front_and_banked_unit_stays_available_to_dire
         city,
         production: warrior.clone(),
     };
-    assert!(observed(&s, actor, &resume));
+    assert!(offered(&s, actor, &resume));
     s.execute(actor, resume).unwrap();
     assert_eq!(production::progress(&s.game, city), 123);
     assert_eq!(s.game.players.get(actor).unwrap().resources["iron"], 20);
@@ -649,7 +649,7 @@ fn newer_affordable_kind_suppresses_past_unfunded_tiers_after_actual_unlocks() {
         currency: Currency::Gold,
     };
     assert!(query::can_purchase(&s.rules, &s.game, city, &warrior, false).is_ok());
-    assert!(observed(&s, actor, &command));
+    assert!(offered(&s, actor, &command));
     Arc::make_mut(&mut s.rules)
         .units
         .get_mut("man_at_arms")
@@ -824,7 +824,7 @@ fn fresh_suppression_uses_same_rank_and_city_resource_discount() {
                     "{item:?}"
                 );
                 assert_eq!(
-                    observed(
+                    offered(
                         &s,
                         actor,
                         &Command::SetProduction {
@@ -841,87 +841,101 @@ fn fresh_suppression_uses_same_rank_and_city_resource_discount() {
 }
 
 #[test]
-fn observed_successors_keep_city_discounts_and_purchase_quotes_local() {
-    use query::construction::PurchaseItem;
-
+fn successor_affordability_uses_city_resource_discounts_and_purchase_currency() {
     let (mut s, actor, city, _) = fixture();
     unlock(&mut s, actor, "swordsman");
-    s.game.cities.get_mut(city).unwrap().production = Some(Production::Unit("builder".into()));
-    let mut view = observe_with_rules(&s.rules, &s.game, actor).unwrap();
-    view.player.resources.insert("iron".into(), 10);
-    view.player.faith = view.player.gold;
-    let warrior = UnitOrder::from("warrior");
-    let swordsman = UnitOrder::from("swordsman");
+    let active_item = Production::Unit("builder".into());
+    s.game.cities.get_mut(city).unwrap().production = Some(active_item.clone());
 
-    let facts = view.construction.as_mut().unwrap();
-    let base = facts.cities.get_mut(&city).unwrap();
-    let warrior_prices = base
-        .prices
-        .get_mut(&PurchaseItem::Unit(warrior.clone()))
+    let second_plot = s
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            let tile = s.game.board.get(plot).unwrap();
+            tile.owner.is_none()
+                && !matches!(
+                    tile.terrain,
+                    Terrain::Coast | Terrain::Ocean | Terrain::Mountain
+                )
+                && tile.district.is_none()
+                && s.game.units.iter().all(|(_, unit)| unit.plot != plot)
+        })
         .unwrap();
-    warrior_prices.faith = warrior_prices.gold;
-    let swordsman_prices = base
-        .prices
-        .get_mut(&PurchaseItem::Unit(swordsman.clone()))
-        .unwrap();
-    swordsman_prices.faith = swordsman_prices.gold.take();
-    base.resource_retained_percent = Some(20);
-    let mut undiscounted = base.clone();
-    undiscounted.resource_retained_percent = None;
-    let mut stale = base.clone();
-    stale.unit_recruitment.remove(&swordsman);
+    let second = s.game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        name: "Second city".into(),
+        plot: second_plot,
+        population: 1,
+        territory: [second_plot].into(),
+        production: Some(active_item),
+        ..Default::default()
+    });
+    let tile = s.game.board.get_mut(second_plot).unwrap();
+    tile.owner = Some(actor);
+    tile.city = Some(second);
+    let chapel = s.game.districts.insert(District {
+        city,
+        kind: "government_plaza".into(),
+        buildings: ["grand_masters_chapel".into()].into(),
+        ..Default::default()
+    });
+    s.game.cities.get_mut(city).unwrap().districts.push(chapel);
 
-    // Imported observations can have different local facts for cities that
-    // otherwise look alike, and can omit resource or recruitment facts.
-    let city_view = view
-        .cities
-        .iter()
-        .find(|(id, _)| *id == city)
+    let warrior = Production::Unit("warrior".into());
+    let swordsman = Production::Unit("swordsman".into());
+    Arc::make_mut(&mut s.rules)
+        .units
+        .get_mut("swordsman")
         .unwrap()
-        .1
-        .clone();
-    let other = CityId(view.cities.iter().map(|(id, _)| id.0).max().unwrap() + 1);
-    let third = CityId(other.0 + 1);
-    facts.cities.insert(other, undiscounted);
-    facts.cities.insert(third, stale);
-    view.cities.push((other, city_view.clone()));
-    view.cities.push((third, city_view));
-    let families = query::construction::observed_production_options(&s.rules, &view);
-    let item = Production::Unit(warrior);
-    for (city, expected) in [
-        (city, [false, false, true, false]),
-        (other, [true; 4]),
-        (third, [true; 4]),
-    ] {
-        let methods = [
-            Command::SetProduction {
-                city,
-                production: item.clone(),
-            },
-            Command::EditProductionQueue {
-                city,
-                edit: QueueEdit::Append { item: item.clone() },
-            },
-            Command::Purchase {
-                city,
-                item: item.clone(),
-                currency: Currency::Gold,
-            },
-            Command::Purchase {
-                city,
-                item: item.clone(),
-                currency: Currency::Faith,
-            },
-        ];
-        for (command, expected) in methods.into_iter().zip(expected) {
+        .gold_cost = 0;
+    let gold_price = |s: &Simulator, city, item| {
+        query::purchase_cost(&s.rules, &s.game, actor, city, item, false).unwrap()
+    };
+    let spendable_gold = gold_price(&s, second, &warrior);
+    assert_eq!(
+        query::purchase_cost(&s.rules, &s.game, actor, city, &swordsman, false),
+        None
+    );
+    assert!(query::purchase_cost(&s.rules, &s.game, actor, city, &swordsman, true).is_some());
+    let stock = unit_economy::acquisition_cost(&s.rules.units["swordsman"], 20)
+        .unwrap()
+        .amount;
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.cities.push(second);
+    player.gold = spendable_gold;
+    player.faith = 10_000_000;
+    player.resources.insert("iron".into(), stock);
+    player.governors.push(Governor {
+        kind: "magnus".into(),
+        promotions: ["black_marketeer".into()].into(),
+        city: Some(city),
+        established_turn: s.game.turn,
+        ..Default::default()
+    });
+    refresh_visibility(&s.rules, &mut s.game);
+
+    let view = s.player_view().unwrap();
+    let methods = [
+        ConstructionMethod::Select,
+        ConstructionMethod::Append,
+        ConstructionMethod::Purchase(Currency::Gold),
+        ConstructionMethod::Purchase(Currency::Faith),
+    ];
+    for (city, expected) in [(city, [false, false, true, false]), (second, [true; 4])] {
+        for (method, should_offer) in methods.into_iter().zip(expected) {
+            let choice = view.assess_construction(city, &warrior, method);
             assert_eq!(
-                families
-                    .iter()
-                    .any(|family| family.choices.contains(&command)),
-                expected,
-                "{command:?}"
+                choice.is_ok(),
+                should_offer,
+                "{city:?} {method:?}: {choice:?}"
             );
         }
+        let quote = view
+            .assess_construction(city, &warrior, ConstructionMethod::Purchase(Currency::Gold))
+            .unwrap();
+        assert_eq!(quote.purchase_cost, Some(gold_price(&s, city, &warrior)));
     }
 }
 
@@ -1471,7 +1485,7 @@ fn specialized_purchase_uses_domain_action_and_existing_exact_kind_quest_complet
         },
     ] {
         let before = s.snapshot_json().unwrap();
-        assert!(!observed(&s, actor, &command));
+        assert!(!offered(&s, actor, &command));
         assert!(s.execute(actor, command).is_err());
         assert_eq!(s.snapshot_json().unwrap(), before);
     }
@@ -1612,13 +1626,13 @@ fn stock_support_progression_supersedes_fresh_training() {
             city,
             production: item.clone(),
         };
-        assert!(observed(&s, actor, &train(&previous)), "{old}");
-        assert!(!observed(&s, actor, &train(&successor)), "{next}");
+        assert!(offered(&s, actor, &train(&previous)), "{old}");
+        assert!(!offered(&s, actor, &train(&successor)), "{next}");
 
         unlock(&mut s, actor, next);
         assert!(available(&s, actor, old).can_train(), "{old}");
-        assert!(!observed(&s, actor, &train(&previous)), "{old}");
-        assert!(observed(&s, actor, &train(&successor)), "{next}");
+        assert!(!offered(&s, actor, &train(&previous)), "{old}");
+        assert!(offered(&s, actor, &train(&successor)), "{next}");
         let before = s.snapshot_json().unwrap();
         assert!(s.execute(actor, train(&previous)).is_err(), "{old}");
         assert_eq!(s.snapshot_json().unwrap(), before);
@@ -1629,7 +1643,7 @@ fn stock_support_progression_supersedes_fresh_training() {
             item: previous,
             currency: Currency::Gold,
         };
-        assert!(observed(&s, actor, &purchase), "{old}");
+        assert!(offered(&s, actor, &purchase), "{old}");
         s.execute(actor, purchase).unwrap();
     }
 }
@@ -1673,7 +1687,7 @@ fn support_supersession_needs_successor_stock_and_operating_local_building() {
                 city,
                 production: item.clone(),
             };
-            assert_eq!(observed(&s, actor, &command), expected);
+            assert_eq!(offered(&s, actor, &command), expected);
         }
     }
 }
@@ -1705,7 +1719,7 @@ fn superseded_support_queue_rejects_fresh_copies_and_keeps_banked_work() {
         .unwrap();
 
     unlock(&mut s, actor, "drone");
-    assert!(!observed(&s, actor, &append));
+    assert!(!offered(&s, actor, &append));
     let before = s.snapshot_json().unwrap();
     assert!(s.execute(actor, append.clone()).is_err());
     assert_eq!(s.snapshot_json().unwrap(), before);
@@ -1721,9 +1735,9 @@ fn superseded_support_queue_rejects_fresh_copies_and_keeps_banked_work() {
     );
 
     unlock(&mut banked, actor, "drone");
-    assert!(!observed(&banked, actor, &append));
+    assert!(!offered(&banked, actor, &append));
     let swap = edit(QueueEdit::SwapActive { index: 0 });
-    assert!(!observed(&banked, actor, &swap));
+    assert!(!offered(&banked, actor, &swap));
     assert!(banked.execute(actor, swap).is_err());
     banked
         .execute(actor, edit(QueueEdit::RemoveActive))

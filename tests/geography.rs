@@ -665,7 +665,7 @@ fn live_barbarian_outposts_reduce_adjacent_appeal_until_cleared() {
     use c6_sim::{
         engine::{Command, Simulator},
         npc::place_camp,
-        visibility::{observe_with_rules, refresh_visibility},
+        visibility::refresh_visibility,
     };
     use std::sync::Arc;
 
@@ -681,13 +681,6 @@ fn live_barbarian_outposts_reduce_adjacent_appeal_until_cleared() {
     game.board.get_mut(camp).unwrap().feature = Some(Feature::Woods);
     game.board.get_mut(recipient).unwrap().owner = Some(actor);
     let warrior = unit(&mut game, actor, "warrior", (5, 3));
-    let observe_appeal = |rules: &Ruleset, game: &Game| {
-        observe_with_rules(rules, game, actor)
-            .unwrap()
-            .domains
-            .derived_appeal
-            .unwrap()[&recipient]
-    };
 
     assert_eq!(appeal_value(&game, recipient), 1);
     place_camp(&mut game, camp).unwrap();
@@ -700,7 +693,6 @@ fn live_barbarian_outposts_reduce_adjacent_appeal_until_cleared() {
     assert!(game.board.get(camp).unwrap().improvement.is_none());
 
     refresh_visibility(&rules, &mut game);
-    assert_eq!(observe_appeal(&rules, &game), -1);
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,
@@ -715,7 +707,6 @@ fn live_barbarian_outposts_reduce_adjacent_appeal_until_cleared() {
     .unwrap();
     assert!(!sim.game.world.camps.contains_key(&camp));
     assert_eq!(appeal_value(&sim.game, recipient), 0);
-    assert_eq!(observe_appeal(&sim.rules, &sim.game), 0);
 }
 
 #[test]
@@ -1076,20 +1067,43 @@ fn pillaged_improvements_and_districts_each_lower_adjacent_appeal() {
 }
 #[test]
 fn observer_does_not_leak_hidden_continents_or_wonder_footprints() {
-    let (_, mut g, p) = fixture();
-    let id = put(&mut g, NaturalWonder::ChocolateHills);
-    let seen = at(&g, 3, 3);
-    g.players.get_mut(p).unwrap().discovered.insert(seen);
-    g.systems
+    let (rules, mut game, actor) = fixture();
+    let id = put(&mut game, NaturalWonder::ChocolateHills);
+    let seen = at(&game, 3, 3);
+    let hidden = game.systems.geography.wonders[&id]
+        .tiles
+        .iter()
+        .copied()
+        .find(|&plot| plot != seen)
+        .unwrap();
+    game.systems
+        .geography
+        .continents
+        .extend([(seen, ContinentId(0)), (hidden, ContinentId(0))]);
+    game.players.get_mut(actor).unwrap().discovered.insert(seen);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.known_natural_wonder_at(seen), None);
+    sim.game
+        .systems
         .geography
         .knowledge
-        .entry(p)
+        .entry(actor)
         .or_default()
         .wonders
         .insert(id);
-    let o = observe(&g, p);
-    assert_eq!(o.wonders[&id].tiles, [seen].into());
-    assert!(o.continents.is_empty());
+
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.known_natural_wonder_at(seen),
+        Some((id, NaturalWonder::ChocolateHills))
+    );
+    assert_eq!(view.known_natural_wonder_at(hidden), None);
+    assert_eq!(view.known_continent_at(seen), Some(ContinentId(0)));
+    assert_eq!(view.known_continent_at(hidden), None);
 }
 #[test]
 fn distinct_wonder_effects_city_scope_and_freshwater() {

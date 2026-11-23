@@ -6,6 +6,7 @@ mod civilization;
 mod culture;
 mod diplomacy;
 mod espionage;
+mod geography;
 mod npc;
 mod religion;
 mod required_systems;
@@ -126,6 +127,11 @@ impl<'g> PlayerView<'g> {
 
     pub fn turn(&self) -> u32 {
         self.game.turn
+    }
+
+    /// Public difficulty settings selected for this game.
+    pub fn difficulty(&self) -> Option<crate::setup::DifficultySettings> {
+        self.game.world.difficulty
     }
 
     pub fn kind(&self) -> PlayerKind {
