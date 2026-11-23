@@ -126,23 +126,21 @@ fn legacy_name(key: &str) -> Option<&'static str> {
         .find_map(|&(legacy, label)| (key == legacy).then_some(label))
 }
 
+fn land(board: &Board, plot: PlotId) -> bool {
+    board
+        .get(plot)
+        .is_some_and(|p| !matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
+}
+
 fn land_crossings(board: &Board) -> impl Iterator<Item = ((PlotId, PlotId), RiverId)> {
-    let land = |plot| {
-        board
-            .get(plot)
-            .is_some_and(|p| !matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
-    };
     board
         .river_registrations()
         .iter()
         .copied()
-        .filter(move |&((a, b), _)| land(a) && land(b))
+        .filter(move |&((a, b), _)| land(board, a) && land(board, b))
 }
 
-pub(crate) type PendingPlots = BTreeMap<PlotId, Vec<RiverId>>;
-
-pub(crate) fn pending_plots(rules: &Ruleset, game: &Game) -> PendingPlots {
-    let mut plots = BTreeMap::<_, Vec<_>>::new();
+pub(crate) fn has_pending_plots(rules: &Ruleset, game: &Game) -> bool {
     let names = &game.systems.geography.river_names;
     if game.board.river_registrations().is_empty()
         || names.len() == game.board.rivers().len()
@@ -157,19 +155,21 @@ pub(crate) fn pending_plots(rules: &Ruleset, game: &Game) -> PendingPlots {
             names.len() >= catalog(rules).len()
         }
     {
-        return plots;
+        return false;
     }
-    for ((a, b), river) in land_crossings(&game.board) {
-        if !names.contains_key(&river) {
-            for plot in [a, b] {
-                let rivers = plots.entry(plot).or_default();
-                if !rivers.contains(&river) {
-                    rivers.push(river);
-                }
-            }
-        }
-    }
-    plots
+    land_crossings(&game.board).any(|(_, river)| !names.contains_key(&river))
+}
+
+pub(crate) fn pending_at(game: &Game, plot: PlotId) -> impl Iterator<Item = RiverId> + '_ {
+    let board = &game.board;
+    let names = &game.systems.geography.river_names;
+    let bank_is_land = land(board, plot);
+    board
+        .river_crossings_at(plot)
+        .iter()
+        .filter_map(move |&(opposite, river)| {
+            (bank_is_land && !names.contains_key(&river) && land(board, opposite)).then_some(river)
+        })
 }
 
 pub(crate) fn records_at(
@@ -292,7 +292,17 @@ impl<'a> NamePools<'a> {
     }
 }
 
-pub(crate) fn discover(rules: &Ruleset, game: &mut Game, actor: PlayerId, ids: Vec<RiverId>) {
+pub(crate) fn discover_at(rules: &Ruleset, game: &mut Game, actor: PlayerId, plot: PlotId) {
+    let mut rivers = Vec::new();
+    for river in pending_at(game, plot) {
+        if !rivers.contains(&river) {
+            rivers.push(river);
+        }
+    }
+    discover(rules, game, actor, rivers);
+}
+
+fn discover(rules: &Ruleset, game: &mut Game, actor: PlayerId, ids: Vec<RiverId>) {
     if ids.is_empty() {
         return;
     }
@@ -402,6 +412,60 @@ pub(super) fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::rng::Rng;
+
+    #[test]
+    fn pending_banks_preserve_qualified_edge_order_after_terrain_changes() {
+        use crate::{
+            model::Plot,
+            setup::{GameConfig, new_game},
+        };
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        game.board = Board::new(4, 3, false, Plot::default());
+        game.systems.geography.river_names.clear();
+        let bank = PlotId(6);
+        let neighbors = game.board.neighbors(bank);
+        let [first, second] = [RiverId(11), RiverId(3)];
+        for (&opposite, river) in neighbors.iter().zip([first, second, first, second]) {
+            assert!(game.board.set_river_id(bank, opposite, river));
+        }
+        assert_eq!(game.board.river_ids_at(bank), [first, second]);
+
+        for (terrain, candidates, order) in [
+            (
+                Terrain::Coast,
+                &[second, first, second][..],
+                [second, first],
+            ),
+            (
+                Terrain::Grassland,
+                &[first, second, first, second][..],
+                [first, second],
+            ),
+        ] {
+            game.board.get_mut(neighbors[0]).unwrap().terrain = terrain;
+            assert!(has_pending_plots(&rules, &game));
+            assert_eq!(pending_at(&game, bank).collect::<Vec<_>>(), candidates);
+            let mut expected = game.clone();
+            let mut actual = game.clone();
+            discover(&rules, &mut expected, actor, order.to_vec());
+            discover_at(&rules, &mut actual, actor, bank);
+            assert_eq!(
+                actual.systems.geography.river_names,
+                expected.systems.geography.river_names
+            );
+            assert_eq!(actual.rng, expected.rng);
+            assert!(!has_pending_plots(&rules, &actual));
+        }
+
+        assert!(game.board.set_river(bank, neighbors[0], false));
+        assert_eq!(
+            pending_at(&game, bank).collect::<Vec<_>>(),
+            [second, first, second]
+        );
+    }
 
     #[test]
     fn stock_names_draw_the_exact_american_and_japanese_pools_in_order() {

@@ -1,7 +1,7 @@
 use crate::ids::{PlotId, RiverId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 pub(crate) type RiverEdge = (PlotId, PlotId);
 
@@ -159,6 +159,12 @@ impl HexGeometry {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+struct PlotRivers {
+    ids: Vec<RiverId>,
+    crossings: Vec<(PlotId, RiverId)>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Board {
     pub width: u32,
@@ -175,7 +181,7 @@ pub struct Board {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     river_registrations: Vec<(RiverEdge, RiverId)>,
     #[serde(skip)]
-    plot_river_ids: OnceLock<BTreeMap<PlotId, Vec<RiverId>>>,
+    rivers_by_plot: OnceLock<Arc<BTreeMap<PlotId, PlotRivers>>>,
 }
 impl Board {
     pub fn new(width: u32, height: u32, wrap_x: bool, plot: crate::model::Plot) -> Self {
@@ -193,7 +199,7 @@ impl Board {
             cliff_edges: Default::default(),
             rivers: Vec::new(),
             river_registrations: Vec::new(),
-            plot_river_ids: OnceLock::new(),
+            rivers_by_plot: OnceLock::new(),
         }
     }
     pub fn geometry(&self) -> HexGeometry {
@@ -247,7 +253,7 @@ impl Board {
                 .position(|&(registered, _)| registered == edge)
             {
                 self.river_registrations.remove(index);
-                self.plot_river_ids.take();
+                self.rivers_by_plot.take();
             }
         }
         for id in [a, b] {
@@ -262,7 +268,7 @@ impl Board {
         self.river_edges.clear();
         self.rivers.clear();
         self.river_registrations.clear();
-        self.plot_river_ids.take();
+        self.rivers_by_plot.take();
         for plot in &mut self.plots {
             plot.river = false;
         }
@@ -287,7 +293,7 @@ impl Board {
             self.river_registrations.remove(index);
         }
         self.river_registrations.push((edge, id));
-        self.plot_river_ids.take();
+        self.rivers_by_plot.take();
         true
     }
 
@@ -351,21 +357,32 @@ impl Board {
 
     /// Distinct explicit river identities in the order of their earliest remaining edge at the plot.
     pub fn river_ids_at(&self, plot: PlotId) -> &[RiverId] {
-        self.plot_river_ids
+        self.rivers_at(plot)
+            .map_or(&[], |rivers| rivers.ids.as_slice())
+    }
+
+    /// Opposite endpoints and identities in edge registration order.
+    pub(crate) fn river_crossings_at(&self, plot: PlotId) -> &[(PlotId, RiverId)] {
+        self.rivers_at(plot)
+            .map_or(&[], |rivers| rivers.crossings.as_slice())
+    }
+
+    fn rivers_at(&self, plot: PlotId) -> Option<&PlotRivers> {
+        self.rivers_by_plot
             .get_or_init(|| {
-                let mut index = BTreeMap::<PlotId, Vec<RiverId>>::new();
+                let mut index = BTreeMap::<PlotId, PlotRivers>::new();
                 for &((a, b), river) in &self.river_registrations {
-                    for bank in [a, b] {
-                        let ids = index.entry(bank).or_default();
-                        if !ids.contains(&river) {
-                            ids.push(river);
+                    for (bank, opposite) in [(a, b), (b, a)] {
+                        let rivers = index.entry(bank).or_default();
+                        rivers.crossings.push((opposite, river));
+                        if !rivers.ids.contains(&river) {
+                            rivers.ids.push(river);
                         }
                     }
                 }
-                index
+                Arc::new(index)
             })
             .get(&plot)
-            .map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn river_registrations(&self) -> &[(RiverEdge, RiverId)] {

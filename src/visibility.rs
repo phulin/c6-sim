@@ -405,17 +405,18 @@ pub(crate) fn refresh_visibility_for_changes(
 }
 
 struct SightInterests {
-    rivers: river_names::PendingPlots,
+    rivers: bool,
     volcanoes: BTreeSet<PlotId>,
 }
 
 impl SightInterests {
     fn has_discoveries(&self) -> bool {
-        !self.rivers.is_empty() || !self.volcanoes.is_empty()
+        self.rivers || !self.volcanoes.is_empty()
     }
 
-    fn contains(&self, plot: &PlotId) -> bool {
-        self.volcanoes.contains(plot) || self.rivers.contains_key(plot)
+    fn contains(&self, game: &Game, plot: &PlotId) -> bool {
+        self.volcanoes.contains(plot)
+            || self.rivers && river_names::pending_at(game, *plot).next().is_some()
     }
 }
 
@@ -591,7 +592,7 @@ fn refresh(
         .filter(|id| game.players.get(*id).is_some())
         .collect();
     let interests = SightInterests {
-        rivers: river_names::pending_plots(rules, game),
+        rivers: river_names::has_pending_plots(rules, game),
         volcanoes: crate::environment::pending_volcanoes(rules, game),
     };
     let discoveries = interests.has_discoveries();
@@ -849,8 +850,8 @@ fn refresh(
                 if interests.volcanoes.contains(&addition.plot) {
                     crate::environment::discover_volcano(game, id, addition.plot);
                 }
-                if let Some(rivers) = interests.rivers.get(&addition.plot) {
-                    river_names::discover(rules, game, id, rivers.clone());
+                if interests.rivers {
+                    river_names::discover_at(rules, game, id, addition.plot);
                 }
             }
         }
@@ -1099,7 +1100,9 @@ impl SightPlots {
             self.additions.extend(
                 self.plots[first..]
                     .iter()
-                    .filter(|plot| scout || interests.is_some_and(|pending| pending.contains(plot)))
+                    .filter(|plot| {
+                        scout || interests.is_some_and(|pending| pending.contains(game, plot))
+                    })
                     .map(|&plot| UnitSightAddition { unit, owner, plot }),
             );
         }
