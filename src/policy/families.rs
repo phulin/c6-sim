@@ -1855,8 +1855,9 @@ mod tests {
 
         let mut sim = optional_sim(0, false);
         let actor = sim.game.active_player;
+        let faith = religion::pantheon_faith_cost(crate::environment::speed_percent(&sim.game));
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.faith = 100_000;
+        player.faith = faith;
         for unit in std::mem::take(&mut player.units) {
             sim.game.units.remove(unit);
         }
@@ -1865,6 +1866,7 @@ mod tests {
         let view = session.player_view().unwrap();
         assert!(view.obligations().is_empty());
         assert_eq!(view.religion_scopes().len(), 1);
+        assert!(view.culture_scopes().is_empty());
 
         let seed = seed_for_previous_kind(&view, 0, 2);
         let mut first = RandomPolicy::new(seed);
