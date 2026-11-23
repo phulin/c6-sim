@@ -1,7 +1,8 @@
-//! Shared, deterministic fortification profile. Public prose inspired; not native parity.
+//! Combat profiles and recovery for City Centers and defensible districts.
 use crate::{
+    content::STOCK_RULESET_ID,
     ids::*,
-    model::{Game, PlayerKind, Production, Terrain, Unit},
+    model::{Feature, Game, PlayerKind, Production, Terrain, Unit},
     query,
     rules::{Domain, Ruleset},
     tactics::CombatDamageRoll,
@@ -361,20 +362,25 @@ pub fn protects(game: &Game, owner: PlayerId, plot: PlotId) -> bool {
 /// Authoritative siege status for a City Center or defensible district.
 pub fn under_siege(rules: &Ruleset, game: &Game, id: FortifiedSiteId) -> bool {
     site(rules, game, id)
-        .is_some_and(|site| site_under_siege(rules, game, id, site.owner, site.plot))
+        .is_some_and(|site| site_under_siege(rules, game, id, site.city, site.owner, site.plot))
 }
 
 fn site_under_siege(
     rules: &Ruleset,
     game: &Game,
     id: FortifiedSiteId,
+    city: CityId,
     owner: PlayerId,
     site_plot: PlotId,
 ) -> bool {
-    if let FortifiedSiteId::City(city) = id
+    let stock = rules.id == STOCK_RULESET_ID;
+    if (stock || matches!(id, FortifiedSiteId::City(_)))
         && crate::diplomacy::prevents_siege(game, city)
     {
         return false;
+    }
+    if stock {
+        return stock_site_under_siege(rules, game, owner, site_plot);
     }
 
     let contributes = |id: UnitId, unit: &Unit| {
@@ -413,26 +419,71 @@ fn site_under_siege(
     closed && under_pressure
 }
 
+fn stock_site_under_siege(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    site_plot: PlotId,
+) -> bool {
+    let occupied = |plot| {
+        game.units.iter().any(|(id, unit)| {
+            unit.plot == plot
+                && unit.hp > 0
+                && query::at_war(game, owner, unit.owner)
+                && rules.units.get_kind(&unit.kind).is_some_and(|def| {
+                    def.domain != Domain::Air
+                        && (def.melee > 0 || def.ranged > 0 || def.bombard > 0)
+                })
+                && crate::visibility::unit_visible(rules, game, owner, id)
+        })
+    };
+    if occupied(site_plot) {
+        return true;
+    }
+
+    let mut neighbors = [PlotId(0); 6];
+    game.board
+        .neighbors_into(site_plot, &mut neighbors)
+        .iter()
+        .copied()
+        .all(|plot| {
+            let Some(tile) = game.board.get(plot) else {
+                return true;
+            };
+            if tile.terrain == Terrain::Mountain
+                || tile.feature == Some(Feature::Ice)
+                || !crate::geography::passable(game, plot)
+            {
+                return true;
+            }
+            let domain = if query::is_water(tile) {
+                Domain::Sea
+            } else {
+                Domain::Land
+            };
+            occupied(plot)
+                || query::movement::stock_siege_zone_of_control(rules, game, owner, plot, domain)
+        })
+}
+
 pub fn recover_inner(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId) {
-    let (owner, plot, inner_hp, inner_max) = match id {
-        FortifiedSiteId::City(city) => {
-            let Some(city) = game.cities.get(city) else {
+    let stock = rules.id == STOCK_RULESET_ID;
+    let (city, owner, plot, inner_hp, inner_max, pillaged) = match id {
+        FortifiedSiteId::City(id) => {
+            let Some(city) = game.cities.get(id) else {
                 return;
             };
-            if crate::air::fallout_at(game, city.plot)
-                || game
-                    .board
-                    .get(city.plot)
-                    .and_then(|p| p.district)
-                    .and_then(|id| game.districts.get(id))
-                    .is_some_and(|district| district.pillaged)
-            {
-                return;
-            }
-            (city.owner, city.plot, city.hp, CITY_INNER_MAX)
+            (
+                id,
+                city.owner,
+                city.plot,
+                city.hp,
+                CITY_INNER_MAX,
+                city_center_pillaged(game, city.plot),
+            )
         }
-        FortifiedSiteId::District(district) => {
-            let Some(district) = game.districts.get(district) else {
+        FortifiedSiteId::District(id) => {
+            let Some(district) = game.districts.get(id) else {
                 return;
             };
             let (Some(fortification), Some(city)) =
@@ -441,23 +492,69 @@ pub fn recover_inner(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId) {
                 return;
             };
             (
+                district.city,
                 city.owner,
                 district.plot,
                 fortification.inner_hp,
                 DISTRICT_INNER_MAX,
+                district.pillaged,
             )
         }
     };
-    if inner_hp < inner_max
-        && !(matches!(id, FortifiedSiteId::District(_))
-            && game
-                .units
-                .iter()
-                .any(|(_, unit)| unit.plot == plot && query::at_war(game, owner, unit.owner)))
-        && !site_under_siege(rules, game, id, owner, plot)
+    if inner_hp >= inner_max {
+        return;
+    }
+    if stock || matches!(id, FortifiedSiteId::City(_)) {
+        if pillaged || crate::air::fallout_at(game, plot) {
+            return;
+        }
+    } else if game
+        .units
+        .iter()
+        .any(|(_, unit)| unit.plot == plot && query::at_war(game, owner, unit.owner))
     {
+        return;
+    }
+    if !site_under_siege(rules, game, id, city, owner, plot) {
         set_inner(game, id, (inner_hp + 20).min(inner_max));
     }
+}
+
+fn city_center_pillaged(game: &Game, plot: PlotId) -> bool {
+    game.board
+        .get(plot)
+        .and_then(|tile| tile.district)
+        .and_then(|id| game.districts.get(id))
+        .is_some_and(|district| district.pillaged)
+}
+
+pub(crate) fn stock_garrison_recovery_sites(game: &Game, owner: PlayerId) -> Vec<FortifiedSiteId> {
+    let mut sites = Vec::new();
+    for &id in &game.players.get(owner).unwrap().cities {
+        let Some(city) = game.cities.get(id).filter(|city| city.owner == owner) else {
+            continue;
+        };
+        if city.hp < CITY_INNER_MAX
+            && !city_center_pillaged(game, city.plot)
+            && !crate::air::fallout_at(game, city.plot)
+        {
+            sites.push(FortifiedSiteId::City(id));
+        }
+        for &district in &city.districts {
+            if game.districts.get(district).is_some_and(|district| {
+                district.city == id
+                    && district
+                        .fortification
+                        .as_ref()
+                        .is_some_and(|f| f.inner_hp < DISTRICT_INNER_MAX)
+                    && !district.pillaged
+                    && !crate::air::fallout_at(game, district.plot)
+            }) {
+                sites.push(FortifiedSiteId::District(district));
+            }
+        }
+    }
+    sites
 }
 
 pub(crate) fn recover_districts(rules: &Ruleset, game: &mut Game, owner: PlayerId) {

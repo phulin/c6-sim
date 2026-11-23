@@ -399,15 +399,14 @@ fn projectors_on_adjacent_plots(
     controlled
 }
 
-fn stock_truth_zone_of_control(
+fn stock_zone_of_control(
     rules: &Ruleset,
     game: &Game,
-    (id, mover): (UnitId, &Unit),
+    (owner, target): (PlayerId, Option<ZoneOfControlTarget>),
     (to, exception): (PlotId, Option<PlotId>),
-    domain: Domain,
     include: impl Fn(UnitId) -> bool,
+    open: impl FnOnce() -> bool,
 ) -> bool {
-    let target = stock_control_target(rules, mover, domain);
     let geometry = game.board.geometry();
     let mut buffer = [PlotId(0); 6];
     let neighbors = geometry.neighbors_into(to, &mut buffer);
@@ -417,7 +416,7 @@ fn stock_truth_zone_of_control(
             let sources = unit_projectors.get_or_init(|| {
                 let mut sources = [false; 6];
                 for (id, unit) in game.units.iter() {
-                    if unit.owner == mover.owner || unit.hp <= 0 {
+                    if unit.owner == owner || unit.hp <= 0 {
                         continue;
                     }
                     let Some(index) = neighbors.iter().position(|&plot| plot == unit.plot) else {
@@ -438,7 +437,7 @@ fn stock_truth_zone_of_control(
                             source,
                             unit.promotions.contains("suppression"),
                             unit.embarked,
-                            || super::at_war(game, mover.owner, unit.owner),
+                            || super::at_war(game, owner, unit.owner),
                             |faith| religious_hostility(unit.religion, faith),
                         )
                     }) && include(id);
@@ -454,10 +453,44 @@ fn stock_truth_zone_of_control(
     projectors_on_adjacent_plots(
         geometry,
         (to, exception),
-        |plot| {
-            enemy_defensible_district(rules, game, mover.owner, plot) || projects_from_unit(plot)
-        },
+        |plot| enemy_defensible_district(rules, game, owner, plot) || projects_from_unit(plot),
+        open,
+    )
+}
+
+fn stock_truth_zone_of_control(
+    rules: &Ruleset,
+    game: &Game,
+    (id, mover): (UnitId, &Unit),
+    (to, exception): (PlotId, Option<PlotId>),
+    domain: Domain,
+    include: impl Fn(UnitId) -> bool,
+) -> bool {
+    stock_zone_of_control(
+        rules,
+        game,
+        (mover.owner, stock_control_target(rules, mover, domain)),
+        (to, exception),
+        include,
         || stock_control_destination_open(rules, game, id, to, |_| true),
+    )
+}
+
+/// Siege checks ordinary enemy projection against a plot, without a moving unit.
+pub(crate) fn stock_siege_zone_of_control(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    plot: PlotId,
+    domain: Domain,
+) -> bool {
+    stock_zone_of_control(
+        rules,
+        game,
+        (owner, Some(ZoneOfControlTarget::Military(domain))),
+        (plot, None),
+        |id| crate::visibility::unit_visible(rules, game, owner, id),
+        || false,
     )
 }
 
