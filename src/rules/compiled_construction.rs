@@ -1,7 +1,7 @@
 use super::{
     BuildingDef, DecisionRules, DistrictDef, ProjectDef, Requirements, Ruleset, UnitDef, WonderDef,
     compiled_buildings::BuildingTypeId, compiled_projects::ProjectId,
-    compiled_resources::CompiledResources,
+    compiled_resources::CompiledResources, compiled_units::UnitTypeId,
 };
 use crate::{
     ids::Id,
@@ -9,15 +9,15 @@ use crate::{
     query,
     research::membership::{CivicId, Domain, Domains, MembershipLookup, TechnologyId},
     resources::{ResourceTypeId, ResourceTypeNames},
-    unit_economy,
 };
 use std::{cell::OnceCell, sync::Arc};
 
-enum ResourceRequirement<'r> {
+pub(super) enum ResourceRequirement<'r> {
     Installed(ResourceTypeId),
     Named(&'r str),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ResearchRequirement<'r, I> {
     Installed { id: I, key: &'r str },
     Named(&'r str),
@@ -38,13 +38,14 @@ impl<'r, I: Id> ResearchRequirement<'r, I> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct ResearchPrerequisites<'r> {
     technology: Option<ResearchRequirement<'r, TechnologyId>>,
     civic: Option<ResearchRequirement<'r, CivicId>>,
 }
 
 impl ResearchPrerequisites<'_> {
-    fn met(&self, research: &ResearchCompletions<'_>) -> bool {
+    pub(super) fn met(&self, research: &ResearchCompletions<'_>) -> bool {
         self.technology
             .as_ref()
             .is_none_or(|requirement| requirement.completed(&research.technologies))
@@ -54,7 +55,7 @@ impl ResearchPrerequisites<'_> {
                 .is_none_or(|requirement| requirement.completed(&research.civics))
     }
 
-    fn any_completed(&self, research: &ResearchCompletions<'_>) -> bool {
+    pub(super) fn any_completed(&self, research: &ResearchCompletions<'_>) -> bool {
         self.technology
             .as_ref()
             .is_some_and(|requirement| requirement.completed(&research.technologies))
@@ -65,7 +66,7 @@ impl ResearchPrerequisites<'_> {
     }
 }
 
-struct ResearchCompletions<'a> {
+pub(super) struct ResearchCompletions<'a> {
     technologies: MembershipLookup<'a, TechnologyId>,
     civics: MembershipLookup<'a, CivicId>,
 }
@@ -107,13 +108,17 @@ impl<'r> CompiledConstruction<'r> {
                 requirements.technology.as_deref(),
                 requirements.civic.as_deref(),
             ),
-            resource: requirements.resource.as_deref().map(|key| {
-                self.resources.names.resolve(key).map_or(
-                    ResourceRequirement::Named(key),
-                    ResourceRequirement::Installed,
-                )
-            }),
+            resource: self.compile_resource(requirements.resource.as_deref()),
         }
+    }
+
+    pub(super) fn compile_resource(&self, key: Option<&'r str>) -> Option<ResourceRequirement<'r>> {
+        key.map(|key| {
+            self.resources.names.resolve(key).map_or(
+                ResourceRequirement::Named(key),
+                ResourceRequirement::Installed,
+            )
+        })
     }
 
     pub(super) fn compile_research(
@@ -140,7 +145,7 @@ impl<'r> CompiledConstruction<'r> {
 /// for one decision. The observed owner includes connected luxury availability.
 pub(crate) struct ConstructionCatalog<'a, 'r> {
     rules: &'a DecisionRules<'r>,
-    eligible_units: OnceCell<Vec<super::compiled_units::UnitTypeId>>,
+    eligible_units: OnceCell<Vec<UnitTypeId>>,
     eligible_projects: OnceCell<Vec<ProjectId>>,
 }
 
@@ -178,41 +183,29 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         }
     }
 
+    fn eligible_unit_ids(&self, player: &Player) -> &[UnitTypeId] {
+        self.eligible_units.get_or_init(|| {
+            let research = self.rules.construction.research_completions(player);
+            self.rules
+                .units
+                .eligible_with_research(&research)
+                .filter(|&id| {
+                    let unit = self.rules.units.get(id).expect("installed unit");
+                    self.meets_resource_requirement(player, unit.resource.as_ref())
+                        && unit.available_to(id, player)
+                })
+                .collect()
+        })
+    }
+
     pub(crate) fn eligible_units(
         &self,
         player: &Player,
     ) -> impl Iterator<Item = (UnitKind, &'r UnitDef)> {
-        self.eligible_units
-            .get_or_init(|| {
-                let research = self.rules.construction.research_completions(player);
-                self.rules
-                    .units
-                    .iter()
-                    .filter(|(id, unit)| {
-                        unit_economy::can_recruit_definition(
-                            || unit.prerequisites.research.met(&research),
-                            || unit.obsolete.any_completed(&research),
-                            || {
-                                self.meets_resource_requirement(
-                                    player,
-                                    unit.prerequisites.resource.as_ref(),
-                                )
-                            },
-                            || unit.available_to(*id, player),
-                        )
-                    })
-                    .map(|(id, _)| id)
-                    .collect()
-            })
-            .iter()
-            .map(|id| {
-                let unit = self
-                    .rules
-                    .units
-                    .get(*id)
-                    .expect("eligible unit in installed catalog");
-                (self.rules.units.kind(*id), unit.definition)
-            })
+        self.eligible_unit_ids(player).iter().map(|&id| {
+            let unit = self.rules.units.get(id).expect("eligible installed unit");
+            (self.rules.units.kind(id), unit.definition)
+        })
     }
 
     pub(crate) fn eligible_buildings(&self, player: &Player) -> impl Iterator<Item = BuildingKind> {
@@ -302,6 +295,85 @@ mod tests {
         rules::{BuildingDef, ProjectDef, ResearchDef, compiled_units::UnitTypeNames},
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn grouped_unit_research_preserves_dense_order_and_live_resources() {
+        use crate::{civilization::ContentAccess, unit_economy};
+
+        let mut rules = Ruleset::default();
+        rules
+            .technologies
+            .insert("unlock".into(), ResearchDef::default());
+        rules
+            .technologies
+            .insert("obsolete".into(), ResearchDef::default());
+        rules.resources.insert("iron".into(), Default::default());
+        for index in 0..130 {
+            rules.units.insert(
+                format!("unit_{index:03}"),
+                UnitDef {
+                    requirements: Requirements {
+                        technology: (index % 2 == 0).then(|| "unlock".into()),
+                        civic: (index % 3 == 0).then(|| "named_civic".into()),
+                        resource: (index % 4 == 0).then(|| "iron".into()),
+                    },
+                    obsolete_technology: (index % 5 == 0).then(|| "obsolete".into()),
+                    ..UnitDef::default()
+                },
+            );
+        }
+        let domains = Domains::new(&rules);
+        let resources = ResourceTypeNames::new(&rules);
+        let decision_rules = DecisionRules::new(
+            &rules,
+            UnitTypeNames::new(&rules),
+            domains,
+            Arc::clone(&resources),
+            crate::rules::compiled_buildings::BuildingNames::new(&rules),
+            crate::rules::compiled_projects::ProjectNames::new(&rules),
+            &Default::default(),
+        );
+        let check = |player: &Player| {
+            let content = ContentAccess::new(&rules, player);
+            let expected: Vec<_> = rules
+                .units
+                .iter()
+                .filter(|(key, definition)| {
+                    unit_economy::can_recruit_definition(
+                        || unit_economy::unlocked(player, definition),
+                        || unit_economy::hard_obsolete(player, definition),
+                        || {
+                            definition
+                                .requirements
+                                .resource
+                                .as_deref()
+                                .is_none_or(|key| query::has_resource(player, key))
+                        },
+                        || content.available(crate::civilization::ContentKind::Unit, key),
+                    )
+                })
+                .map(|(key, _)| key.as_str())
+                .collect();
+            let actual: Vec<_> = ConstructionCatalog::new(&decision_rules)
+                .eligible_units(player)
+                .map(|(kind, _)| kind.as_str().to_owned())
+                .collect();
+            assert_eq!(actual, expected);
+        };
+
+        let mut player = Player::default();
+        check(&player);
+        player.technologies.insert("unlock".into());
+        player.civics.insert("named_civic".into());
+        check(&player);
+        player.resources.bind(&resources);
+        player.resources.insert("iron".into(), 1);
+        check(&player);
+        player.technologies.insert("obsolete".into());
+        check(&player);
+        player.resources.insert("iron".into(), 0);
+        check(&player);
+    }
 
     #[test]
     fn compiled_research_checks_bound_named_and_foreign_completions() {

@@ -1,7 +1,9 @@
 //! Dense unit identities scoped to one installed ruleset.
 use super::{
     Ruleset, UnitDef,
-    compiled_construction::{CompiledConstruction, Prerequisites, ResearchPrerequisites},
+    compiled_construction::{
+        CompiledConstruction, ResearchCompletions, ResearchPrerequisites, ResourceRequirement,
+    },
     rule_keys::rule_kind,
 };
 use crate::{
@@ -37,14 +39,22 @@ impl UnitKind {
 pub(crate) struct CompiledUnits<'r> {
     names: Arc<UnitTypeNames>,
     entries: Vec<UnitType<'r>>,
+    research: Vec<Vec<UnitResearch<'r>>>,
 }
 
 pub(crate) struct UnitType<'r> {
     pub(crate) definition: &'r UnitDef,
-    pub(super) prerequisites: Prerequisites<'r>,
-    pub(super) obsolete: ResearchPrerequisites<'r>,
+    pub(super) resource: Option<ResourceRequirement<'r>>,
     unique: Option<&'r UniqueContent>,
     replacements: Vec<(Option<UnitTypeId>, &'r UniqueContent)>,
+}
+
+// Within each consecutive block of 64 dense IDs, definitions with the same
+// research requirements share one test. Bit order preserves catalog order.
+struct UnitResearch<'r> {
+    unlock: ResearchPrerequisites<'r>,
+    obsolete: ResearchPrerequisites<'r>,
+    mask: u64,
 }
 
 impl<'r> CompiledUnits<'r> {
@@ -58,18 +68,45 @@ impl<'r> CompiledUnits<'r> {
         } else {
             UnitTypeNames::new(rules)
         };
+        let mut research: Vec<Vec<UnitResearch<'r>>> = Vec::new();
+        for (id, definition) in rules.units.values().enumerate() {
+            let bit = id % u64::BITS as usize;
+            if bit == 0 {
+                research.push(Vec::new());
+            }
+            let block = research.last_mut().expect("installed research block");
+            let unlock = construction.compile_research(
+                definition.requirements.technology.as_deref(),
+                definition.requirements.civic.as_deref(),
+            );
+            let obsolete = construction.compile_research(
+                definition.obsolete_technology.as_deref(),
+                definition.obsolete_civic.as_deref(),
+            );
+            let mask = 1 << bit;
+            if let Some(group) = block
+                .iter_mut()
+                .find(|group| group.unlock == unlock && group.obsolete == obsolete)
+            {
+                group.mask |= mask;
+            } else {
+                block.push(UnitResearch {
+                    unlock,
+                    obsolete,
+                    mask,
+                });
+            }
+        }
         let mut units = Self {
             names,
+            research,
             entries: rules
                 .units
                 .values()
                 .map(|definition| UnitType {
                     definition,
-                    prerequisites: construction.compile(&definition.requirements),
-                    obsolete: construction.compile_research(
-                        definition.obsolete_technology.as_deref(),
-                        definition.obsolete_civic.as_deref(),
-                    ),
+                    resource: construction
+                        .compile_resource(definition.requirements.resource.as_deref()),
                     unique: None,
                     replacements: Vec::new(),
                 })
@@ -108,11 +145,29 @@ impl<'r> CompiledUnits<'r> {
         UnitKind(self.names.bound_key(id))
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = (UnitTypeId, &UnitType<'r>)> {
-        self.entries
+    pub(super) fn eligible_with_research<'a>(
+        &'a self,
+        research: &'a ResearchCompletions<'_>,
+    ) -> impl Iterator<Item = UnitTypeId> + 'a {
+        self.research
             .iter()
             .enumerate()
-            .map(|(i, unit)| (UnitTypeId(i), unit))
+            .flat_map(move |(block, groups)| {
+                let mut available = 0_u64;
+                for group in groups {
+                    if group.unlock.met(research) && !group.obsolete.any_completed(research) {
+                        available |= group.mask;
+                    }
+                }
+                std::iter::from_fn(move || {
+                    if available == 0 {
+                        return None;
+                    }
+                    let index = block * u64::BITS as usize + available.trailing_zeros() as usize;
+                    available &= available - 1;
+                    Some(UnitTypeId(index))
+                })
+            })
     }
 }
 

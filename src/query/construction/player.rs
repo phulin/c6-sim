@@ -688,7 +688,7 @@ impl CityConstruction<'_, '_, '_> {
         };
         match category {
             ConstructionCategory::Units => {
-                for (kind, definition) in eligible_unit_definitions(content, catalog) {
+                let mut visit_unit = |kind: UnitKind, definition: &UnitDef| {
                     let terms: [_; 2] = std::array::from_fn(|index| {
                         requested[index]
                             .then(|| {
@@ -698,10 +698,15 @@ impl CityConstruction<'_, '_, '_> {
                             .flatten()
                     });
                     if terms.iter().all(Option::is_none) {
-                        continue;
+                        return;
                     }
-                    for order in crate::formation_production::orders(kind) {
-                        if order.formation != UnitFormation::Single
+                    let mut order = UnitOrder::new(kind, UnitFormation::Single);
+                    for formation in [
+                        UnitFormation::Single,
+                        UnitFormation::CorpsOrFleet,
+                        UnitFormation::ArmyOrArmada,
+                    ] {
+                        if formation != UnitFormation::Single
                             && (!crate::formation_production::eligible(definition)
                                 || self
                                     .formation_gates
@@ -710,18 +715,34 @@ impl CityConstruction<'_, '_, '_> {
                                         self.view.quotes.game,
                                         self.id,
                                         definition.domain,
-                                        order.formation,
+                                        formation,
                                     )
                                     .is_err())
                         {
                             continue;
                         }
+                        order.formation = formation;
                         let costs = std::array::from_fn(|index| {
                             terms[index]
                                 .as_ref()
                                 .map(|terms| terms.cost(&order, self.view.quotes.speed))
                         });
-                        visit_funded(Production::Unit(order), costs);
+                        if costs
+                            .iter()
+                            .zip(budgets)
+                            .any(|(cost, budget)| cost.is_some_and(|cost| cost <= budget))
+                        {
+                            visit_funded(Production::Unit(order.clone()), costs);
+                        }
+                    }
+                };
+                if let Some(catalog) = catalog {
+                    for (kind, definition) in catalog.eligible_units(content.player) {
+                        visit_unit(kind, definition);
+                    }
+                } else {
+                    for (kind, definition) in eligible_unit_definitions(content, None) {
+                        visit_unit(kind, definition);
                     }
                 }
             }
