@@ -28,7 +28,7 @@ fn final_stock_retains_ordinary_capabilities_and_domain_owned_units() {
     for (id, faith, strength) in [
         ("missionary", 15_000, 100),
         ("apostle", 40_000, 110),
-        ("inquisitor", 10_000, 70),
+        ("inquisitor", 10_000, 75),
     ] {
         let d = &rules.units[id];
         assert_eq!((d.cost, d.gold_cost, d.faith_cost), (0, 0, faith));

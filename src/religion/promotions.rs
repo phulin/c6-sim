@@ -282,9 +282,7 @@ impl CondemnPlan {
                 let secular = game.systems.religion.secular_pressure[&c];
                 let before = game.cities.get(c).and_then(majority);
                 let city = game.cities.get_mut(c).unwrap();
-                if let Some(p) = city.religious_pressure.get_mut(&religion) {
-                    *p = (*p - 125).max(0);
-                }
+                subtract_pressure(city, religion, 125);
                 recompute_city_followers(game, c, secular, before);
                 notify_majority_changed_by(
                     game,

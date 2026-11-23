@@ -184,13 +184,28 @@ impl<'a> Choices<'a> {
         if charged_religious_unit(unit) {
             match unit.kind.as_str() {
                 "missionary" | "apostle" | "inquisitor" => {
-                    for (city, owner, plot) in self.visible_cities_near(unit.plot) {
-                        let distance = self.game.board.distance(unit.plot, plot);
-                        if SpreadKind::Spread.permits(unit, self.actor, owner, distance) {
-                            add(Command::Spread { unit: id, city }, false);
+                    if self.rules.id == crate::content::STOCK_RULESET_ID {
+                        for kind in [SpreadKind::Spread, SpreadKind::RemoveHeresy] {
+                            if let Some((city, conditional)) = self.stock_spread_target(unit, kind)
+                            {
+                                let command = match kind {
+                                    SpreadKind::Spread => Command::Spread { unit: id, city },
+                                    SpreadKind::RemoveHeresy => {
+                                        Command::RemoveHeresy { unit: id, city }
+                                    }
+                                };
+                                add(command, conditional);
+                            }
                         }
-                        if SpreadKind::RemoveHeresy.permits(unit, self.actor, owner, distance) {
-                            add(Command::RemoveHeresy { unit: id, city }, false);
+                    } else {
+                        for (city, owner, plot) in self.visible_cities_near(unit.plot) {
+                            let distance = self.game.board.distance(unit.plot, plot);
+                            if SpreadKind::Spread.permits(unit, self.actor, owner, distance) {
+                                add(Command::Spread { unit: id, city }, false);
+                            }
+                            if SpreadKind::RemoveHeresy.permits(unit, self.actor, owner, distance) {
+                                add(Command::RemoveHeresy { unit: id, city }, false);
+                            }
                         }
                     }
                 }
@@ -527,6 +542,12 @@ impl<'a> Choices<'a> {
     }
 
     fn can_spread(&self, unit: UnitId, city: CityId, kind: SpreadKind) -> bool {
+        if self.rules.id == crate::content::STOCK_RULESET_ID {
+            return self.owned_unit(unit).is_some_and(|unit| {
+                self.stock_spread_target(unit, kind)
+                    .is_some_and(|(target, _)| target == city)
+            });
+        }
         self.owned_unit(unit)
             .zip(self.visible_city(city))
             .is_some_and(|(unit, (owner, plot))| {
@@ -537,6 +558,29 @@ impl<'a> Choices<'a> {
                     self.game.board.distance(unit.plot, plot),
                 )
             })
+    }
+
+    fn stock_spread_target(&self, unit: &Unit, kind: SpreadKind) -> Option<(CityId, bool)> {
+        if !kind.ready(unit) {
+            return None;
+        }
+        let plots = stock_spread_plots(&self.game.board, unit.plot)?;
+        let visible = self.visible_cities_near(unit.plot);
+        let owned = self
+            .player
+            .cities
+            .iter()
+            .filter_map(|&id| self.owned_city(id).map(|city| (id, city.owner, city.plot)));
+        let (rank, city) = kind.stock_target(unit, &plots, visible.into_iter().chain(owned))?;
+        self.visible_city(city)?;
+        let conditional = matches!(kind, SpreadKind::Spread)
+            && plots
+                .iter()
+                .take(rank)
+                .skip(1)
+                .flatten()
+                .any(|plot| !self.player.visible.contains(plot));
+        Some((city, conditional))
     }
 
     fn heal(&self, unit: &Unit) -> Option<bool> {

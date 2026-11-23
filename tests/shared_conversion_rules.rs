@@ -123,6 +123,7 @@ fn unit(g: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
 fn faith(g: &mut Game, city: CityId, faith: ReligionId, amount: i32) {
     let c = g.cities.get_mut(city).unwrap();
     c.religious_pressure = [(faith, amount)].into();
+    c.religious_pressure_subunits.clear();
     religion::recompute_followers(c);
 }
 fn religions(g: &mut Game) -> [ReligionId; 3] {
@@ -254,7 +255,7 @@ fn foreign_faith_spread_separates_converter_beliefs_quest_and_dedication() {
         religion::majority(s.game.cities.get(c[2]).unwrap()),
         Some(f[1])
     );
-    assert_eq!(s.game.players.get(A).unwrap().research.overflow, 8040);
+    assert_eq!(s.game.players.get(A).unwrap().research.overflow, 8000);
     assert_eq!(s.game.players.get(B).unwrap().research.overflow, 0);
     assert_eq!(s.game.players.get(B).unwrap().envoys[&cs], 2); // Unity plus quest
     assert!(
@@ -270,17 +271,28 @@ fn foreign_faith_spread_separates_converter_beliefs_quest_and_dedication() {
     assert_eq!(s.game.players.get(A).unwrap().era_score, actor_score);
     assert_eq!(s.game.players.get(B).unwrap().era_score, founder_score + 2);
     assert_eq!(s.game.systems.diplomacy.conversions.last().unwrap().by, A);
-    assert!(s.game.systems.diplomacy.fez_converted.contains(&(A, c[2])));
-    assert!(!s.game.systems.diplomacy.fez_converted.contains(&(B, c[2])));
+    assert!(
+        s.game
+            .cities
+            .get(c[2])
+            .unwrap()
+            .religion_status
+            .as_ref()
+            .unwrap()
+            .initiated
+            .contains(&f[1])
+    );
     assert_eq!(s.game.rng, rng);
     assert_same(&s, &replay(&s));
 }
 #[test]
-fn first_actor_history_survives_no_suzerainty_anarchy_and_multiple_actors() {
+fn authored_first_actor_history_survives_no_suzerainty_anarchy_and_multiple_actors() {
     for (anarchy, speed_percent, science_reward) in
         [(false, GameSpeed::Epic.percent(), 18000), (true, 0, 12000)]
     {
-        let (r, mut g, c) = scenario();
+        let (mut r, mut g, c) = scenario();
+        r.id = "authored-conversion".into();
+        g.ruleset_id = r.id.clone();
         g.systems.environment.speed_percent = speed_percent;
         let f = religions(&mut g);
         let cs = fez(&r, &mut g, A);
@@ -511,7 +523,7 @@ fn removal_foreign_faith_and_forced_conversion_do_not_invent_spread_offenses() {
         religion::majority(s.game.cities.get(c[0]).unwrap()),
         Some(f[1])
     );
-    assert_eq!(s.game.players.get(A).unwrap().research.overflow, 12000);
+    assert_eq!(s.game.players.get(A).unwrap().research.overflow, 0);
     assert_eq!(s.game.players.get(B).unwrap().era_score, 2);
     assert!(s.game.systems.diplomacy.conversions.is_empty());
     assert!(s.game.systems.congress.opportunities.is_empty());
@@ -693,7 +705,7 @@ fn stock_theological_defeat_settles_at_the_winners_plot_with_two_pressure_source
     let f = religions(&mut g);
     let [subtraction, addition, edge] = cities;
     let c = g.cities.get_mut(subtraction).unwrap();
-    c.religious_pressure = [(f[1], 250), (f[2], 500)].into();
+    c.religious_pressure = [(f[1], 250), (f[2], 400)].into();
     religion::recompute_followers(c);
     assert_eq!(religion::majority(c), None);
     faith(&mut g, addition, f[0], 300);
@@ -1017,7 +1029,10 @@ fn loss_and_regain_of_fez_cannot_replay_an_earned_conversion() {
     let reward = s.game.players.get(A).unwrap().research.overflow;
     assert_eq!(reward, 12000);
     s.game.players.get_mut(A).unwrap().envoys.remove(&cs);
-    faith(&mut s.game, c[2], f[2], 100);
+    let city = s.game.cities.get_mut(c[2]).unwrap();
+    city.religious_pressure.insert(f[2], 3000);
+    religion::recompute_followers(city);
+    assert_eq!(religion::majority(city), Some(f[2]));
     let u = missionary(&mut s.game, A, c[2], f[1]);
     execute(
         &mut s,
@@ -1028,7 +1043,10 @@ fn loss_and_regain_of_fez_cannot_replay_an_earned_conversion() {
         },
     );
     s.game.players.get_mut(A).unwrap().envoys.insert(cs, 3);
-    faith(&mut s.game, c[2], f[2], 100);
+    let city = s.game.cities.get_mut(c[2]).unwrap();
+    city.religious_pressure.insert(f[2], 4500);
+    religion::recompute_followers(city);
+    assert_eq!(religion::majority(city), Some(f[2]));
     let u = missionary(&mut s.game, A, c[2], f[1]);
     let mut restored = replay(&s);
     execute(
@@ -1048,7 +1066,82 @@ fn loss_and_regain_of_fez_cannot_replay_an_earned_conversion() {
         },
     );
     assert_same(&s, &restored);
+    assert_eq!(
+        religion::majority(s.game.cities.get(c[2]).unwrap()),
+        Some(f[1])
+    );
     assert_eq!(s.game.players.get(A).unwrap().research.overflow, reward);
+}
+
+#[test]
+fn stock_initiation_rewards_return_after_full_heresy_eviction() {
+    let (rules, mut game, cities) = scenario();
+    let [_, faith, heresy] = religions(&mut game);
+    fez(&rules, &mut game, A);
+    let actor = game.players.get_mut(A).unwrap();
+    actor.civilization = "spain".into();
+    actor.leader = "philip_ii".into();
+    let city = cities[0];
+    let plot = game.cities.get(city).unwrap().plot;
+    let gold = game.players.get(A).unwrap().gold;
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let spread = |sim: &mut Simulator| {
+        let id = unit(&mut sim.game, A, "apostle", plot);
+        let apostle = sim.game.units.get_mut(id).unwrap();
+        apostle.religion = Some(faith);
+        apostle.religious_strength = 500;
+        apostle.charges = 1;
+        apostle.promotions.insert("indulgence_vendor".into());
+        execute(sim, A, ReligionCommand::Spread { unit: id, city });
+        assert!(!sim.game.units.contains(id));
+    };
+    spread(&mut sim);
+    assert_eq!(sim.game.players.get(A).unwrap().research.overflow, 12000);
+    assert_eq!(sim.game.players.get(A).unwrap().gold, gold + 10000);
+    let inquisitor = unit(&mut sim.game, A, "inquisitor", plot);
+    let state = sim.game.units.get_mut(inquisitor).unwrap();
+    state.religion = Some(heresy);
+    state.religious_strength = 75;
+    state.charges = 1;
+    execute(
+        &mut sim,
+        A,
+        ReligionCommand::RemoveHeresy {
+            unit: inquisitor,
+            city,
+        },
+    );
+    let after = sim.game.cities.get(city).unwrap();
+    assert!(!after.religious_pressure.contains_key(&faith));
+    assert!(
+        !after
+            .religion_status
+            .as_ref()
+            .unwrap()
+            .initiated
+            .contains(&faith)
+    );
+    let rng = sim.game.rng.clone();
+    let mut restored = replay(&sim);
+    spread(&mut sim);
+    spread(&mut restored);
+    assert_same(&sim, &restored);
+    assert_eq!(sim.game.players.get(A).unwrap().research.overflow, 24000);
+    assert_eq!(sim.game.players.get(A).unwrap().gold, gold + 20000);
+    assert_eq!(sim.game.rng, rng);
+    for other in &cities[1..] {
+        assert!(
+            sim.game
+                .cities
+                .get(*other)
+                .unwrap()
+                .religious_pressure
+                .is_empty()
+        );
+    }
 }
 
 #[test]

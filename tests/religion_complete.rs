@@ -53,6 +53,17 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
     }
     (r, g, a, b)
 }
+fn adjacent_only(game: &Game, target: PlotId, other: PlotId) -> PlotId {
+    game.board
+        .neighbors(target)
+        .into_iter()
+        .find(|&plot| {
+            game.board
+                .distance(plot, other)
+                .is_some_and(|distance| distance > 1)
+        })
+        .unwrap()
+}
 fn add_unit(
     g: &mut Game,
     owner: PlayerId,
@@ -327,9 +338,10 @@ fn translators_proselytizers_and_indulgence_rewards_are_atomic() {
         .get_mut(b)
         .unwrap()
         .religious_pressure
-        .insert(rival, 1000);
+        .insert(rival, 1001);
     religion::recompute_followers(g.cities.get_mut(b).unwrap());
-    let id = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let plot = adjacent_only(&g, PlotId(11), PlotId(10));
+    let id = add_unit(&mut g, PlayerId(0), plot, "apostle", Some(faith), 3);
     g.units.get_mut(id).unwrap().promotions.extend([
         "translator".into(),
         "proselytizer".into(),
@@ -344,9 +356,18 @@ fn translators_proselytizers_and_indulgence_rewards_are_atomic() {
         Command::Spread { unit: id, city: b },
     );
     assert_eq!(g.cities.get(b).unwrap().religious_pressure[&rival], 250);
+    assert_eq!(
+        g.cities.get(b).unwrap().religious_pressure_subunits[&rival],
+        64
+    );
     assert_eq!(g.cities.get(b).unwrap().religious_pressure[&faith], 660);
     assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, gold + 10000);
     let before = serde_json::to_string(&g).unwrap();
+    let restored: Game = serde_json::from_str(&before).unwrap();
+    assert_eq!(
+        restored.cities.get(b).unwrap().religious_pressure_subunits[&rival],
+        64
+    );
     religion::apply(
         &r,
         &mut g,
@@ -354,6 +375,142 @@ fn translators_proselytizers_and_indulgence_rewards_are_atomic() {
         Command::Spread { unit: id, city: b },
     );
     assert_eq!(before, serde_json::to_string(&g).unwrap());
+}
+
+#[test]
+fn stock_active_spread_subtracts_damage_and_ignores_game_speed() {
+    use c6_sim::setup::GameSpeed;
+
+    let (rules, mut game, home, foreign) = fixture();
+    let actor = PlayerId(0);
+    let faith = found(&rules, &mut game, home);
+    let home_plot = game.cities.get(home).unwrap().plot;
+    let foreign_plot = game.cities.get(foreign).unwrap().plot;
+    for (kind, strength, target, hp, translator, expected) in [
+        ("missionary", 100, foreign, 100, false, 200),
+        ("missionary", 100, foreign, 63, false, 163),
+        ("apostle", 110, foreign, 1, false, 121),
+        ("apostle", 110, foreign, 63, true, 549),
+        ("apostle", 110, home, 63, true, 183),
+    ] {
+        for speed in [GameSpeed::Online, GameSpeed::Marathon] {
+            let mut game = game.clone();
+            game.systems.environment.speed_percent = speed.percent();
+            let (target_plot, other_plot) = if target == home {
+                (home_plot, foreign_plot)
+            } else {
+                (foreign_plot, home_plot)
+            };
+            let plot = adjacent_only(&game, target_plot, other_plot);
+            let id = add_unit(&mut game, actor, plot, kind, Some(faith), 2);
+            let unit = game.units.get_mut(id).unwrap();
+            unit.religious_strength = strength;
+            unit.hp = hp;
+            if translator {
+                unit.promotions.insert("translator".into());
+            }
+            let command = Command::Spread {
+                unit: id,
+                city: target,
+            };
+            let before = game
+                .cities
+                .get(target)
+                .unwrap()
+                .religious_pressure
+                .get(&faith)
+                .copied()
+                .unwrap_or(0);
+            let rng = game.rng.clone();
+            assert!(religion::validate(&rules, &game, actor, &command).is_ok());
+            religion::apply(&rules, &mut game, actor, command);
+            assert_eq!(
+                game.cities.get(target).unwrap().religious_pressure[&faith] - before,
+                expected
+            );
+            let unit = game.units.get(id).unwrap();
+            assert_eq!(unit.charges, 1);
+            assert!(unit.movement.is_empty());
+            assert_eq!(game.rng, rng);
+        }
+    }
+}
+
+#[test]
+fn stock_followers_use_truncated_pressure_per_follower_and_allow_exact_half() {
+    let (rules, mut game, _, target) = fixture();
+    let actor = PlayerId(0);
+    let [first, second] = [actor, PlayerId(1)].map(|founder| {
+        game.world.religions.insert(Religion {
+            founder,
+            ..Default::default()
+        })
+    });
+    let city = game.cities.get_mut(target).unwrap();
+    city.population = 9;
+    city.religious_pressure = [(first, 20), (second, 7)].into();
+    city.religious_pressure_order = vec![first, second];
+    game.systems.religion.secular_pressure.insert(target, 75);
+    religion::on_population_changed(&mut game, target, 9);
+    let city = game.cities.get(target).unwrap();
+    assert_eq!(city.religion_followers, [(first, 2), (second, 0)].into());
+    assert_eq!(religion::majority(city), None);
+
+    let city = game.cities.get_mut(target).unwrap();
+    city.population = 4;
+    city.religious_pressure = [(first, 100)].into();
+    game.systems.religion.secular_pressure.insert(target, 99);
+    religion::on_population_changed(&mut game, target, 4);
+    let city = game.cities.get(target).unwrap();
+    assert_eq!(city.religion_followers[&first], 2);
+    assert_eq!(religion::majority(city), Some(first));
+
+    let mut authored = game.clone();
+    authored.ruleset_id = "authored-pressure".into();
+    authored.cities.get_mut(target).unwrap().religion_status = None;
+    religion::on_population_changed(&mut authored, target, 4);
+    let city = authored.cities.get(target).unwrap();
+    assert_eq!(city.religion_followers[&first], 2);
+    assert_eq!(religion::majority(city), None);
+    assert!(religion::validate_state(&rules, &game).is_ok());
+}
+
+#[test]
+fn stock_partial_eviction_keeps_a_live_bucket_that_rounds_to_zero() {
+    let (rules, mut game, home, target) = fixture();
+    let actor = PlayerId(0);
+    let faith = found(&rules, &mut game, home);
+    let rival = game.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        ..Default::default()
+    });
+    let city = game.cities.get_mut(target).unwrap();
+    city.religious_pressure.insert(rival, 0);
+    city.religious_pressure_subunits.insert(rival, 1);
+    city.religion_status = Some(CityReligionStatus {
+        majority: None,
+        initiated: [rival].into(),
+    });
+    let plot = adjacent_only(&game, PlotId(11), PlotId(10));
+    let unit = add_unit(&mut game, actor, plot, "missionary", Some(faith), 1);
+    religion::apply(
+        &rules,
+        &mut game,
+        actor,
+        Command::Spread { unit, city: target },
+    );
+    let city = game.cities.get(target).unwrap();
+    assert_eq!(city.religious_pressure[&rival], 0);
+    assert!(!city.religious_pressure_subunits.contains_key(&rival));
+    assert_eq!(city.religious_pressure_order, [rival, faith]);
+    assert!(
+        city.religion_status
+            .as_ref()
+            .unwrap()
+            .initiated
+            .contains(&rival)
+    );
+    assert!(!game.units.contains(unit));
 }
 #[test]
 fn secular_pressure_births_deaths_trade_and_holy_city_sources() {
@@ -601,13 +758,12 @@ fn territorial_beliefs_follow_the_current_city_assignment_owner_and_majority() {
         0
     );
     let city = game.cities.get_mut(foreign).unwrap();
-    city.religion_followers.insert(faith, 2);
-    assert_eq!(bonus(&game), 0, "exactly half is below a majority");
-    game.cities
-        .get_mut(foreign)
-        .unwrap()
-        .religion_followers
-        .insert(faith, 3);
+    city.religious_pressure.insert(faith, 150);
+    religion::recompute_followers(city);
+    assert_eq!(bonus(&game), 0, "secular pressure wins at equal followers");
+    let city = game.cities.get_mut(foreign).unwrap();
+    city.religious_pressure.insert(faith, 350);
+    religion::recompute_followers(city);
     assert_eq!(bonus(&game), 10);
 
     let set_enhancer = |game: &mut Game, previous: &str, next: &str| {
@@ -740,7 +896,7 @@ fn territorial_beliefs_apply_once_to_ranged_attack_and_defense() {
         ..Default::default()
     });
     game.players.get_mut(rival).unwrap().religion = Some(defender_faith);
-    game.cities.get_mut(foreign).unwrap().religion_followers = [(defender_faith, 4)].into();
+    religion::force_majority(&mut game, foreign, defender_faith);
     assert_eq!(damage(game), combat_damage(baseline - 5, roll));
 }
 
@@ -2093,7 +2249,8 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
     game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
     game.players.get_mut(PlayerId(1)).unwrap().civilization = "india".into();
     let captured = game.cities.get_mut(city).unwrap();
-    captured.religion_followers = [(faith, 1), (duplicate, 1)].into();
+    captured.religious_pressure = [(faith, 60), (duplicate, 60)].into();
+    religion::recompute_followers(captured);
     assert_effects(&rules, &game, 0, 0, &[]);
     game.cities.get_mut(city).unwrap().owner = PlayerId(1);
     assert_effects(&rules, &game, 435, 5, &[("prasat", 500)]);
@@ -2224,13 +2381,17 @@ fn zen_meditation_applies_once_to_following_cities_with_two_placed_specialties()
         beliefs: ["zen_meditation".into()].into(),
         ..Default::default()
     });
-    game.cities.get_mut(city).unwrap().religion_followers = [(faith, 2), (duplicate, 2)].into();
+    let state = game.cities.get_mut(city).unwrap();
+    state.religious_pressure = [(faith, 60), (duplicate, 60)].into();
+    religion::recompute_followers(state);
     game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
     assert_eq!(religion::amenities(&rules, &game, city), 0);
     game.players.get_mut(PlayerId(0)).unwrap().civilization = "india".into();
     assert_eq!(religion::amenities(&rules, &game, city), 3);
 
-    game.cities.get_mut(city).unwrap().religion_followers.clear();
+    let state = game.cities.get_mut(city).unwrap();
+    state.religious_pressure.clear();
+    religion::recompute_followers(state);
     game.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("zen_meditation".into());
     assert_eq!(religion::amenities(&rules, &game, city), 0);
 }
@@ -3273,6 +3434,8 @@ fn religion_orders_match_full_choices_for_owned_scopes_and_visible_contacts() {
     game.board.set_river(home_plot, rival_plot, false);
     game.board.set_cliff(home_plot, rival_plot, false);
     let apostle = add_unit(&mut game, actor, home_plot, "apostle", Some(faith), 3);
+    let staging = adjacent_only(&game, rival_plot, home_plot);
+    let missionary = add_unit(&mut game, actor, staging, "missionary", Some(faith), 3);
     let inquisitor = add_unit(&mut game, actor, home_plot, "inquisitor", Some(faith), 0);
     let defender = add_unit(
         &mut game,
@@ -3310,7 +3473,7 @@ fn religion_orders_match_full_choices_for_owned_scopes_and_visible_contacts() {
         );
     };
     let spread = Command::Spread {
-        unit: apostle,
+        unit: missionary,
         city: rival_city,
     };
     let attack = Command::TheologicalCombat {

@@ -44,8 +44,10 @@ pub enum ConversionSource {
 impl ConversionSource {
     /// Independent profile: attributable religious/ability conversions qualify;
     /// anonymous pressure and military condemnation do not earn Fez rewards.
-    pub(crate) fn qualifies_for_fez(self) -> bool {
+    pub(crate) fn qualifies_for_fez(self, rules: &Ruleset) -> bool {
         !matches!(self, Self::Passive | Self::Condemn)
+            && !(rules.id == crate::content::STOCK_RULESET_ID
+                && matches!(self, Self::Spread | Self::RemoveHeresy))
     }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -197,6 +199,9 @@ pub fn majority(city: &City) -> Option<ReligionId> {
 }
 
 fn majority_at_population(city: &City, population: u32) -> Option<ReligionId> {
+    if let Some(status) = &city.religion_status {
+        return status.majority;
+    }
     city.religion_followers
         .iter()
         .find_map(|(&id, &n)| (n > population / 2).then_some(id))
@@ -343,6 +348,14 @@ fn charged_religious_unit(unit: &Unit) -> bool {
 }
 
 impl SpreadKind {
+    fn ready(self, unit: &Unit) -> bool {
+        let allowed = match self {
+            Self::Spread => matches!(unit.kind.as_str(), "missionary" | "apostle"),
+            Self::RemoveHeresy => unit.kind == "inquisitor",
+        };
+        allowed && charged_religious_unit(unit)
+    }
+
     fn permits(
         self,
         unit: &Unit,
@@ -350,12 +363,37 @@ impl SpreadKind {
         city_owner: PlayerId,
         distance: Option<u32>,
     ) -> bool {
-        let allowed = match self {
-            Self::Spread => matches!(unit.kind.as_str(), "missionary" | "apostle"),
-            Self::RemoveHeresy => unit.kind == "inquisitor" && city_owner == actor,
-        };
-        allowed && charged_religious_unit(unit) && city_center_in_reach(actor, city_owner, distance)
+        self.ready(unit)
+            && (matches!(self, Self::Spread) || city_owner == actor)
+            && city_center_in_reach(actor, city_owner, distance)
     }
+
+    fn stock_target(
+        self,
+        unit: &Unit,
+        plots: &[Option<PlotId>; 7],
+        cities: impl Iterator<Item = (CityId, PlayerId, PlotId)>,
+    ) -> Option<(usize, CityId)> {
+        if !self.ready(unit) {
+            return None;
+        }
+        cities
+            .filter_map(|(id, owner, plot)| {
+                let rank = plots
+                    .iter()
+                    .position(|&candidate| candidate == Some(plot))?;
+                (owner == unit.owner || rank != 0 && matches!(self, Self::Spread))
+                    .then_some((rank, id))
+            })
+            .min()
+    }
+}
+
+fn stock_spread_plots(board: &crate::hex::Board, plot: PlotId) -> Option<[Option<PlotId>; 7]> {
+    let origin = board.hex(plot)?;
+    let [ne, e, se, sw, w, nw] =
+        [5, 0, 1, 2, 3, 4].map(|direction| board.id_at(origin.neighbor(direction)));
+    Some([Some(plot), ne, e, se, sw, w, nw])
 }
 
 pub(crate) struct SpreadPlan {
@@ -366,6 +404,7 @@ pub(crate) struct SpreadPlan {
 }
 
 pub(crate) fn prepare_spread(
+    rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     unit_id: UnitId,
@@ -375,17 +414,23 @@ pub(crate) fn prepare_spread(
     let p = living_major(game, actor)?;
     let u = unit(game, actor, unit_id, None)?;
     let c = game.cities.get(city).ok_or("unknown city")?;
-    let religion = u
-        .religion
-        .filter(|_| {
-            p.visible.contains(&c.plot)
-                && kind.permits(u, actor, c.owner, game.board.distance(u.plot, c.plot))
-        })
-        .ok_or("visible city in reach and religious charge required")?;
+    let requirements = "visible city in reach and religious charge required";
+    if !p.visible.contains(&c.plot)
+        || !kind.permits(u, actor, c.owner, game.board.distance(u.plot, c.plot))
+    {
+        return Err(requirements.into());
+    }
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        let plots = stock_spread_plots(&game.board, u.plot).ok_or(requirements)?;
+        let cities = game.cities.iter().map(|(id, c)| (id, c.owner, c.plot));
+        if kind.stock_target(u, &plots, cities).map(|(_, id)| id) != Some(city) {
+            return Err("religious order targets a different city from this plot".into());
+        }
+    }
     Ok(SpreadPlan {
         unit: unit_id,
         city,
-        religion,
+        religion: u.religion.unwrap(),
         kind,
     })
 }
@@ -567,10 +612,10 @@ pub fn validate(
             ApostleDecisionPlan::prepare(rules, game, actor, cmd).map(|_| ())
         }
         Command::Spread { unit, city } => {
-            prepare_spread(game, actor, *unit, *city, SpreadKind::Spread).map(|_| ())
+            prepare_spread(rules, game, actor, *unit, *city, SpreadKind::Spread).map(|_| ())
         }
         Command::RemoveHeresy { unit, city } => {
-            prepare_spread(game, actor, *unit, *city, SpreadKind::RemoveHeresy).map(|_| ())
+            prepare_spread(rules, game, actor, *unit, *city, SpreadKind::RemoveHeresy).map(|_| ())
         }
         Command::Heal { guru } => prepare_heal(game, actor, *guru).map(|_| ()),
         Command::TheologicalCombat { attacker, defender } => {
@@ -621,9 +666,41 @@ fn recompute_city_followers(
     city: CityId,
     secular: i32,
     before: Option<ReligionId>,
-) {
-    recompute_with_secular(game.cities.get_mut(city).unwrap(), secular);
+) -> Option<ReligionId> {
+    initialize_city_religion_status(game, city, before);
+    let state = game.cities.get_mut(city).unwrap();
+    let previous = before.map(|id| (id, state.religion_followers.get(&id).copied().unwrap_or(0)));
+    if recompute_with_secular(state, secular) {
+        game.systems.religion.secular_pressure.insert(city, 50);
+    }
     record_majority_transition(game, city, before);
+    let state = game.cities.get_mut(city).unwrap();
+    let status = state.religion_status.as_mut()?;
+    status.majority.filter(|&religion| {
+        previous != Some((religion, state.religion_followers[&religion]))
+            && status.initiated.insert(religion)
+    })
+}
+
+fn initialize_city_religion_status(game: &mut Game, city: CityId, majority: Option<ReligionId>) {
+    let state = game.cities.get(city).unwrap();
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID || state.religion_status.is_some() {
+        return;
+    }
+    let initiated = state
+        .religious_pressure
+        .keys()
+        .copied()
+        .filter(|&religion| {
+            pressure_raw(state, religion) > 0
+                && (majority == Some(religion)
+                    || game.systems.religion.converted.contains(&(religion, city)))
+        })
+        .collect();
+    game.cities.get_mut(city).unwrap().religion_status = Some(CityReligionStatus {
+        majority,
+        initiated,
+    });
 }
 
 fn record_majority_transition(game: &mut Game, city: CityId, before: Option<ReligionId>) {
@@ -659,20 +736,101 @@ fn record_pressure_bucket(city: &mut City, religion: ReligionId) {
     }
 }
 
-fn recompute_with_secular(city: &mut City, secular: i32) {
+const PRESSURE_SCALE: i64 = 256;
+
+fn pressure_raw(city: &City, religion: ReligionId) -> i64 {
+    let whole = city.religious_pressure.get(&religion).copied().unwrap_or(0);
+    let subunits = city
+        .religious_pressure_subunits
+        .get(&religion)
+        .copied()
+        .unwrap_or(0);
+    i64::from(whole) * PRESSURE_SCALE + i64::from(subunits)
+}
+
+fn set_pressure_raw(city: &mut City, religion: ReligionId, raw: i64) {
+    if raw > 0 || city.religion_status.is_some() {
+        record_pressure_bucket(city, religion);
+        let max_subunits = if city.religion_status.is_some() {
+            PRESSURE_SCALE - 1
+        } else {
+            0
+        };
+        let raw = raw.clamp(0, i64::from(i32::MAX) * PRESSURE_SCALE + max_subunits);
+        city.religious_pressure
+            .insert(religion, (raw / PRESSURE_SCALE) as i32);
+        let subunits = (raw % PRESSURE_SCALE) as u8;
+        if subunits > 0 {
+            city.religious_pressure_subunits.insert(religion, subunits);
+            return;
+        }
+    } else {
+        city.religious_pressure.remove(&religion);
+    }
+    city.religious_pressure_subunits.remove(&religion);
+}
+
+fn subtract_pressure(city: &mut City, religion: ReligionId, whole: i32) {
+    let raw = pressure_raw(city, religion);
+    if raw > 0 {
+        set_pressure_raw(city, religion, raw - i64::from(whole) * PRESSURE_SCALE);
+    }
+}
+
+fn remove_pressure_bucket(city: &mut City, religion: ReligionId) {
+    city.religious_pressure.remove(&religion);
+    city.religious_pressure_subunits.remove(&religion);
+    if let Some(status) = &mut city.religion_status {
+        status.initiated.remove(&religion);
+        city.religious_pressure_order.retain(|&id| id != religion);
+    }
+}
+
+fn evict_competing_pressure(city: &mut City, religion: ReligionId, percent: i32, precise: bool) {
+    if percent <= 0 {
+        return;
+    }
     sync_pressure_buckets(city);
-    city.religious_pressure.retain(|_, pressure| *pressure > 0);
-    let buckets = std::iter::once((None, secular.max(0))).chain(
+    let competitors: Vec<_> = city
+        .religious_pressure
+        .keys()
+        .copied()
+        .filter(|&id| id != religion)
+        .collect();
+    for id in competitors {
+        if percent >= 100 {
+            remove_pressure_bucket(city, id);
+        } else {
+            let raw = pressure_raw(city, id);
+            let retained_percent = i64::from(100 - percent);
+            let retained = if precise || city.religious_pressure_subunits.contains_key(&id) {
+                raw * retained_percent / 100
+            } else {
+                raw / PRESSURE_SCALE * retained_percent / 100 * PRESSURE_SCALE
+            };
+            set_pressure_raw(city, id, retained);
+        }
+    }
+}
+
+fn recompute_with_secular(city: &mut City, secular: i32) -> bool {
+    sync_pressure_buckets(city);
+    if city.religion_status.is_some() {
+        return recompute_stock_followers(city, secular);
+    }
+    city.religious_pressure.retain(|religion, pressure| {
+        *pressure > 0 || city.religious_pressure_subunits.contains_key(religion)
+    });
+    let buckets = std::iter::once((None, i64::from(secular.max(0)) * PRESSURE_SCALE)).chain(
         city.religious_pressure_order.iter().filter_map(|id| {
-            city.religious_pressure
-                .get(id)
-                .map(|&pressure| (Some(*id), pressure))
+            let raw = pressure_raw(city, *id);
+            (raw > 0).then_some((Some(*id), raw))
         }),
     );
     let total: u128 = buckets.clone().map(|(_, pressure)| pressure as u128).sum();
     if total == 0 {
         city.religion_followers.clear();
-        return;
+        return false;
     }
     let population = u128::from(city.population);
     let mut pieces: Vec<_> = buckets
@@ -691,6 +849,97 @@ fn recompute_with_secular(city: &mut City, secular: i32) {
         .into_iter()
         .filter_map(|(religion, followers, _, _)| religion.map(|id| (id, followers as u32)))
         .collect();
+    false
+}
+
+struct PressureFollowers {
+    religion: Option<ReligionId>,
+    raw: u128,
+    followers: u128,
+    remainder: u128,
+}
+
+fn recompute_stock_followers(city: &mut City, secular: i32) -> bool {
+    let mut buckets: Vec<_> = std::iter::once((None, i64::from(secular.max(0)) * PRESSURE_SCALE))
+        .chain(city.religious_pressure_order.iter().filter_map(|&id| {
+            city.religious_pressure
+                .contains_key(&id)
+                .then(|| (Some(id), pressure_raw(city, id)))
+        }))
+        .map(|(religion, raw)| PressureFollowers {
+            religion,
+            raw: raw.max(0) as u128,
+            followers: 0,
+            remainder: 0,
+        })
+        .collect();
+    let total: u128 = buckets.iter().map(|bucket| bucket.raw).sum();
+    let status = city.religion_status.as_mut().unwrap();
+    status
+        .initiated
+        .retain(|id| city.religious_pressure.contains_key(id));
+    if total == 0 {
+        city.religion_followers.clear();
+        city.religious_pressure.clear();
+        city.religious_pressure_subunits.clear();
+        city.religious_pressure_order.clear();
+        status.majority = None;
+        status.initiated.clear();
+        return true;
+    }
+    let population = u128::from(city.population);
+    let per_follower = total / population.max(1);
+    if population > 0 {
+        for bucket in &mut buckets {
+            // Exact ratios avoid a zero divisor if a synthetic city has less than
+            // one pressure subunit per resident.
+            let (numerator, denominator) = if per_follower == 0 {
+                (bucket.raw * population, total)
+            } else {
+                (bucket.raw, per_follower)
+            };
+            bucket.followers = numerator / denominator;
+            bucket.remainder = numerator % denominator;
+        }
+    }
+    let assigned: u128 = buckets.iter().map(|bucket| bucket.followers).sum();
+    let mut extras: Vec<_> = buckets
+        .iter()
+        .enumerate()
+        .filter_map(|(position, bucket)| {
+            (bucket.remainder > 0).then_some((bucket.remainder, position))
+        })
+        .collect();
+    extras.sort_unstable_by(|a, b| b.cmp(a));
+    for (_, position) in extras
+        .into_iter()
+        .take(population.saturating_sub(assigned) as usize)
+    {
+        buckets[position].followers += 1;
+    }
+    let assigned: u128 = buckets.iter().map(|bucket| bucket.followers).sum();
+    let incumbent = buckets
+        .iter()
+        .reduce(|incumbent, candidate| {
+            if candidate.followers >= incumbent.followers && candidate.raw >= incumbent.raw {
+                candidate
+            } else {
+                incumbent
+            }
+        })
+        .unwrap();
+    status.majority = (assigned > 0 && incumbent.followers * 2 >= assigned)
+        .then_some(incumbent.religion)
+        .flatten();
+    city.religion_followers = buckets
+        .into_iter()
+        .filter_map(|bucket| {
+            bucket
+                .religion
+                .map(|id| (id, u32::try_from(bucket.followers).unwrap_or(u32::MAX)))
+        })
+        .collect();
+    false
 }
 
 fn pressure(game: &mut Game, city: CityId, religion: ReligionId, amount: i32, remove_percent: i32) {
@@ -712,10 +961,11 @@ fn pressure_by(
     remove_percent: i32,
     converter: Option<PlayerId>,
     source: ConversionSource,
-) {
+) -> Option<ReligionId> {
     let before = game.cities.get(city).and_then(majority);
-    apply_pressure(game, city, religion, amount, remove_percent);
+    let initiated = apply_pressure(game, city, religion, amount, remove_percent);
     notify_majority_changed_by(game, city, before, converter, source);
+    initiated
 }
 fn apply_pressure(
     game: &mut Game,
@@ -723,22 +973,17 @@ fn apply_pressure(
     religion: ReligionId,
     amount: i32,
     remove_percent: i32,
-) {
+) -> Option<ReligionId> {
     effects::initialize_population(game, city);
     let secular = game.systems.religion.secular_pressure[&city];
     let before = game.cities.get(city).and_then(majority);
     let c = game.cities.get_mut(city).unwrap();
-    for (&id, p) in &mut c.religious_pressure {
-        if id != religion {
-            *p = (*p as i64 * i64::from(100 - remove_percent) / 100) as i32;
-        }
-    }
+    evict_competing_pressure(c, religion, remove_percent, false);
     if amount > 0 {
-        record_pressure_bucket(c, religion);
-        let entry = c.religious_pressure.entry(religion).or_default();
-        *entry = entry.saturating_add(amount);
+        let raw = pressure_raw(c, religion);
+        set_pressure_raw(c, religion, raw + i64::from(amount) * PRESSURE_SCALE);
     }
-    recompute_city_followers(game, city, secular, before);
+    recompute_city_followers(game, city, secular, before)
 }
 fn notify_majority_changed(game: &mut Game, city: CityId, before: Option<ReligionId>) {
     notify_majority_changed_by(game, city, before, None, ConversionSource::Passive);
@@ -835,6 +1080,84 @@ fn wonder_founding_site(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId
 
 impl SpreadPlan {
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            self.apply_stock(rules, game, actor);
+        } else {
+            self.apply_authored(rules, game, actor);
+        }
+        vec!["religion command completed".into()]
+    }
+
+    fn apply_stock(self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+        let Self {
+            unit,
+            city,
+            religion,
+            kind,
+        } = self;
+        let u = game.units.get(unit).unwrap();
+        let c = game.cities.get(city).unwrap();
+        let multiplier = if c.owner != actor && u.promotions.contains("translator") {
+            3
+        } else {
+            1
+        };
+        let amount = (i64::from(u.religious_strength) * 2 - (100 - i64::from(u.hp)))
+            .max(0)
+            .saturating_mul(multiplier)
+            .min(i64::from(i32::MAX)) as i32;
+        let indulgence = u.promotions.contains("indulgence_vendor");
+        let proselytizer = u.promotions.contains("proselytizer");
+        let (percent, source) = match kind {
+            SpreadKind::Spread => {
+                let base = if u.kind == "apostle" { 25 } else { 10 };
+                (
+                    base + i32::from(proselytizer) * 50,
+                    ConversionSource::Spread,
+                )
+            }
+            SpreadKind::RemoveHeresy => {
+                let el_escorial = game.players.get(actor).is_some_and(|p| {
+                    crate::civilization::traits::has(
+                        rules,
+                        p,
+                        crate::civilization::traits::Trait::ElEscorial,
+                    )
+                });
+                (
+                    75 + i32::from(el_escorial) * 25,
+                    ConversionSource::RemoveHeresy,
+                )
+            }
+        };
+        initialize_population(game, city);
+        evict_competing_pressure(game.cities.get_mut(city).unwrap(), religion, percent, true);
+        if percent >= 100 {
+            clear_competing_pressure_carry(game, city, religion);
+        }
+        let initiated = pressure_by(game, city, religion, amount, 0, Some(actor), source);
+        if matches!(kind, SpreadKind::Spread) && initiated == Some(religion) {
+            if indulgence {
+                game.players
+                    .get_mut(actor)
+                    .unwrap()
+                    .add_generated_gold_saturating(10000);
+            }
+            if crate::diplomacy::has_suzerain_ability(
+                game,
+                actor,
+                crate::diplomacy::SuzerainAbility::Fez,
+            ) {
+                let population = i64::from(game.cities.get(city).unwrap().population);
+                let speed = i64::from(crate::environment::speed_percent(game));
+                let science = (population * 20 * speed / 100 * 100).min(i64::from(i32::MAX)) as i32;
+                crate::research::credit_yields(rules, game, actor, science, 0);
+            }
+        }
+        charge(rules, game, unit);
+    }
+
+    fn apply_authored(self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         let Self {
             unit,
             city,
@@ -893,13 +1216,7 @@ impl SpreadPlan {
                 // Remove all competing presence, including unspent fractional passive
                 // pressure, without inventing pressure for the Inquisitor's own faith.
                 if full_removal {
-                    let state = &mut game.systems.religion;
-                    if let Some(carry) = state.fractional_pressure.get_mut(&city) {
-                        carry.retain(|id, _| *id == religion);
-                    }
-                    if let Some(carry) = state.city_pressure_remainder.get_mut(&city) {
-                        carry.retain(|id, _| *id == religion);
-                    }
+                    clear_competing_pressure_carry(game, city, religion);
                 }
                 pressure_by(
                     game,
@@ -913,7 +1230,16 @@ impl SpreadPlan {
             }
         }
         charge(rules, game, unit);
-        vec!["religion command completed".into()]
+    }
+}
+
+fn clear_competing_pressure_carry(game: &mut Game, city: CityId, religion: ReligionId) {
+    let state = &mut game.systems.religion;
+    if let Some(carry) = state.fractional_pressure.get_mut(&city) {
+        carry.retain(|id, _| *id == religion);
+    }
+    if let Some(carry) = state.city_pressure_remainder.get_mut(&city) {
+        carry.retain(|id, _| *id == religion);
     }
 }
 
@@ -1162,9 +1488,7 @@ impl TheologicalCombatPlan {
         for city in cities {
             if !protected {
                 let city = game.cities.get_mut(city).unwrap();
-                if let Some(pressure) = city.religious_pressure.get_mut(&loser.religion) {
-                    *pressure = pressure.saturating_sub(250).max(0);
-                }
+                subtract_pressure(city, loser.religion, 250);
             }
             pressure_by(
                 game,
@@ -1205,11 +1529,11 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                     .map(|plan| plan.apply(rules, game))
             }
             Command::Spread { unit, city } => {
-                prepare_spread(game, actor, *unit, *city, SpreadKind::Spread)
+                prepare_spread(rules, game, actor, *unit, *city, SpreadKind::Spread)
                     .map(|plan| plan.apply(rules, game, actor))
             }
             Command::RemoveHeresy { unit, city } => {
-                prepare_spread(game, actor, *unit, *city, SpreadKind::RemoveHeresy)
+                prepare_spread(rules, game, actor, *unit, *city, SpreadKind::RemoveHeresy)
                     .map(|plan| plan.apply(rules, game, actor))
             }
             Command::Heal { guru } => {
@@ -1589,14 +1913,28 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         {
             return Err("invalid religious pressure bucket order".into());
         }
+        let follower_limit =
+            u64::from(c.population) * if c.religion_status.is_some() { 2 } else { 1 };
         if c.religion_followers
             .values()
             .map(|&n| u64::from(n))
             .sum::<u64>()
-            > u64::from(c.population)
+            > follower_limit
             || c.religious_pressure
                 .iter()
                 .any(|(id, p)| *p < 0 || !game.world.religions.contains(*id))
+            || c.religious_pressure_subunits
+                .iter()
+                .any(|(id, subunits)| *subunits == 0 || !c.religious_pressure.contains_key(id))
+            || c.religion_status.as_ref().is_some_and(|status| {
+                status
+                    .majority
+                    .is_some_and(|id| !c.religion_followers.contains_key(&id))
+                    || status
+                        .initiated
+                        .iter()
+                        .any(|id| !c.religious_pressure.contains_key(id))
+            })
         {
             return Err("invalid city religion state".into());
         }

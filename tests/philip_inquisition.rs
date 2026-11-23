@@ -188,7 +188,7 @@ fn purchase_full_removal_preserves_unit_faith_and_last_charge_lifecycle() {
     remove(&sim.rules, g, u, city);
     let g = &sim.game;
     let c = g.cities.get(city).unwrap();
-    assert_eq!(c.religious_pressure, [(f[0], 1000)].into());
+    assert_eq!(c.religious_pressure, [(f[0], 1150)].into());
     assert_eq!(religion::majority(c), Some(f[0]));
     assert!(!c.religion_followers.contains_key(&f[1]));
     assert!(!c.religion_followers.contains_key(&f[2]));
@@ -218,15 +218,21 @@ fn purchase_full_removal_preserves_unit_faith_and_last_charge_lifecycle() {
     assert!(!g.systems.religion.initialized_units.contains(&u));
 }
 #[test]
-fn no_unit_faith_presence_is_not_synthesized_and_upkeep_is_stable() {
+fn removal_adds_unit_faith_to_an_unrepresented_city_and_upkeep_is_stable() {
     let (r, mut g, [city, other], f) = fixture();
     let u = purchase(&r, &mut g, city);
     set_pressure(&mut g, city, &[(f[1], 10000), (f[2], 5000)]);
     // No external religious source after removal: only secular growth is possible.
     set_pressure(&mut g, other, &[]);
     remove(&r, &mut g, u, city);
-    assert!(g.cities.get(city).unwrap().religious_pressure.is_empty());
-    assert!(g.cities.get(city).unwrap().religion_followers.is_empty());
+    assert_eq!(
+        g.cities.get(city).unwrap().religious_pressure,
+        [(f[0], 150)].into()
+    );
+    assert_eq!(
+        g.cities.get(city).unwrap().religion_followers,
+        [(f[0], 2)].into()
+    );
     assert_eq!(religion::majority(g.cities.get(city).unwrap()), None);
     let json = serde_json::to_string(&g).unwrap();
     let mut replay: Game = serde_json::from_str(&json).unwrap();
@@ -236,7 +242,10 @@ fn no_unit_faith_presence_is_not_synthesized_and_upkeep_is_stable() {
         serde_json::to_string(&g).unwrap(),
         serde_json::to_string(&replay).unwrap()
     );
-    assert!(g.cities.get(city).unwrap().religious_pressure.is_empty());
+    assert_eq!(
+        g.cities.get(city).unwrap().religious_pressure,
+        [(f[0], 150)].into()
+    );
 }
 #[test]
 fn ordinary_control_and_removed_installed_trait_do_not_use_philip_name() {
@@ -249,11 +258,16 @@ fn ordinary_control_and_removed_installed_trait_do_not_use_philip_name() {
         .retain(|a| !matches!(a, Ability::Rule(Trait::ElEscorial)));
     let u = purchase(&r, &mut g, city);
     assert_eq!(g.units.get(u).unwrap().charges, 3);
-    set_pressure(&mut g, city, &[(f[0], 1000), (f[1], 8000), (f[2], 504)]);
+    g.units.get_mut(u).unwrap().hp = 63;
+    set_pressure(&mut g, city, &[(f[0], 1000), (f[1], 8000), (f[2], 505)]);
     remove(&r, &mut g, u, city);
     assert_eq!(
         g.cities.get(city).unwrap().religious_pressure,
-        [(f[0], 1000), (f[1], 2000), (f[2], 126)].into()
+        [(f[0], 1113), (f[1], 2000), (f[2], 126)].into()
+    );
+    assert_eq!(
+        g.cities.get(city).unwrap().religious_pressure_subunits,
+        [(f[2], 64)].into()
     );
 }
 #[test]
@@ -288,6 +302,7 @@ fn ownership_visibility_range_and_charge_rejections_are_atomic() {
     }
     // Captured cities use current ownership, not founder or old city index.
     g.cities.get_mut(other).unwrap().owner = OWNER;
+    g.units.get_mut(u).unwrap().plot = g.cities.get(other).unwrap().plot;
     remove(&r, &mut g, u, other);
 }
 #[test]
@@ -465,7 +480,7 @@ fn grants_share_charge_factory_and_anarchy_does_not_disable_leader_trait() {
     remove(&r, &mut g, u, city);
     assert_eq!(
         g.cities.get(city).unwrap().religious_pressure,
-        [(f[2], 1000)].into()
+        [(f[2], 1150)].into()
     );
     assert_eq!(
         civilization::complete::religious_strength_bonus(

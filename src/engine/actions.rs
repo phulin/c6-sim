@@ -929,7 +929,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             } else {
                 religion::SpreadKind::Spread
             };
-            return religion::prepare_spread(game, actor, *unit, *city, kind)
+            return religion::prepare_spread(rules, game, actor, *unit, *city, kind)
                 .map(PreparedAction::ReligiousSpread);
         }
         Command::System(SystemCommand::Religion(religion::Command::Heal { guru })) => {

@@ -476,15 +476,6 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
         {
             require(game.world.religions.contains(*r), "missing city religion")?;
         }
-        require(
-            c.religion_followers
-                .values()
-                .map(|&n| u64::from(n))
-                .sum::<u64>()
-                <= u64::from(c.population)
-                && c.religious_pressure.values().all(|n| *n >= 0),
-            "invalid religious population or pressure",
-        )?;
         for k in c.completed_projects.keys() {
             require(
                 rules.projects.contains_key(k.as_str()),

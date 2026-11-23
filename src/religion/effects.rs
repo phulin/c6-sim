@@ -298,7 +298,9 @@ pub fn on_envoys_added(game: &mut Game, actor: PlayerId, city_state: PlayerId, c
     }
 }
 pub(super) fn initialize_population(game: &mut Game, city: CityId) {
-    let pop = game.cities.get(city).unwrap().population;
+    let state = game.cities.get(city).unwrap();
+    let pop = state.population;
+    initialize_city_religion_status(game, city, majority(state));
     game.systems
         .religion
         .secular_pressure
@@ -313,6 +315,7 @@ pub fn on_population_changed(game: &mut Game, city: CityId, old: u32) {
     let pop = c.population;
     let owner = c.owner;
     let religion = majority_at_population(c, old);
+    initialize_city_religion_status(game, city, religion);
     game.systems
         .religion
         .secular_pressure
@@ -321,14 +324,9 @@ pub fn on_population_changed(game: &mut Game, city: CityId, old: u32) {
     if pop > old {
         let amount = ((pop - old) as i32).saturating_mul(50);
         if let Some(r) = religion {
-            let value = game
-                .cities
-                .get_mut(city)
-                .unwrap()
-                .religious_pressure
-                .entry(r)
-                .or_default();
-            *value = value.saturating_add(amount);
+            let city = game.cities.get_mut(city).unwrap();
+            let raw = pressure_raw(city, r);
+            set_pressure_raw(city, r, raw + i64::from(amount) * PRESSURE_SCALE);
         } else {
             let value = game
                 .systems
@@ -478,17 +476,13 @@ pub(super) fn theological_defeat_pressure(
         );
         if !suppress_loss
             && !(protected && founded == Some(loser.religion))
-            && state
-                .religious_pressure
-                .get(&loser.religion)
-                .is_some_and(|&pressure| pressure > 0)
+            && pressure_raw(state, loser.religion) > 0
         {
             initialize_population(game, city);
             let before = game.cities.get(city).and_then(majority);
             let secular = game.systems.religion.secular_pressure[&city];
             let state = game.cities.get_mut(city).unwrap();
-            let pressure = state.religious_pressure.get_mut(&loser.religion).unwrap();
-            *pressure = pressure.saturating_sub(PRESSURE).max(0);
+            subtract_pressure(state, loser.religion, PRESSURE);
             recompute_city_followers(game, city, secular, before);
             notify_majority_changed_by(
                 game,
@@ -707,6 +701,9 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
         u.religious_strength = match kind.as_str() {
             "apostle" => 110,
             "missionary" => 100,
+            "inquisitor" if rules.id == crate::content::STOCK_RULESET_ID => {
+                rules.units.get("inquisitor").map_or(75, |def| def.melee)
+            }
             "inquisitor" => 70,
             "guru" => 90,
             _ => 0,
@@ -1000,6 +997,10 @@ fn clear_city_religion(game: &mut Game, city: CityId) {
     let before = game.cities.get(city).and_then(majority);
     let c = game.cities.get_mut(city).unwrap();
     c.religious_pressure.clear();
+    c.religious_pressure_subunits.clear();
+    if let Some(status) = &mut c.religion_status {
+        status.initiated.clear();
+    }
     game.systems.religion.fractional_pressure.remove(&city);
     game.systems.religion.city_pressure_remainder.remove(&city);
     let secular = game.systems.religion.secular_pressure[&city];

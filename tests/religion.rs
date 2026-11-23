@@ -136,7 +136,17 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
     let actor = PlayerId(0);
     let faith = found(&r, &mut g, a);
     g.cities.get_mut(b).unwrap().population = 3;
-    let unit = add_unit(&mut g, actor, PlotId(10), "missionary", Some(faith), 1);
+    let plot = g
+        .board
+        .neighbors(PlotId(11))
+        .into_iter()
+        .find(|&plot| {
+            g.board
+                .distance(plot, PlotId(10))
+                .is_some_and(|distance| distance > 1)
+        })
+        .unwrap();
+    let unit = add_unit(&mut g, actor, plot, "missionary", Some(faith), 1);
     let cmd = Command::Spread { unit, city: b };
     g.players
         .get_mut(actor)
@@ -354,7 +364,12 @@ fn spread_from_a_city_center_requires_current_ownership() {
     let tile = game.board.get_mut(center).unwrap();
     tile.city = Some(city);
     tile.owner = Some(actor);
-    game.players.get_mut(actor).unwrap().visible.insert(center);
+    let discovered = game.board.neighbors(adjacent);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .extend(discovered);
     let faith = found(&rules, &mut game, city);
     let unit = add_unit(&mut game, actor, center, "missionary", Some(faith), 3);
     let command = Command::Spread { unit, city };
@@ -392,6 +407,107 @@ fn spread_from_a_city_center_requires_current_ownership() {
     check(&sim, true);
     sim.game.units.get_mut(unit).unwrap().plot = distant;
     check(&sim, false);
+}
+
+#[test]
+fn stock_spread_targets_the_first_eligible_city_and_respects_fog() {
+    use c6_sim::{Command as EngineCommand, action_space::Availability, systems::SystemCommand};
+
+    let (rules, mut game, home, east) = fixture();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let faith = found(&rules, &mut game, home);
+    let from = PlotId(50);
+    let origin = game.board.hex(from).unwrap();
+    let [ne_plot, e_plot, nw_plot] =
+        [5, 0, 4].map(|i| game.board.id_at(origin.neighbor(i)).unwrap());
+    game.cities.get_mut(home).unwrap().plot = from;
+    game.cities.get_mut(east).unwrap().plot = e_plot;
+    let northeast = game.cities.insert(City {
+        owner: rival,
+        founder: rival,
+        plot: ne_plot,
+        population: 4,
+        ..Default::default()
+    });
+    game.players.get_mut(rival).unwrap().cities.push(northeast);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .extend([from, ne_plot, e_plot, nw_plot]);
+    let missionary = add_unit(&mut game, actor, from, "missionary", Some(faith), 3);
+    let inquisitor = add_unit(&mut game, actor, from, "inquisitor", Some(faith), 3);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let order = |city| {
+        EngineCommand::System(SystemCommand::Religion(Command::Spread {
+            unit: missionary,
+            city,
+        }))
+    };
+    let availability = |sim: &Simulator, city| {
+        let view = sim.player_view().unwrap();
+        let command = order(city);
+        let family = view
+            .religion_unit_options(missionary)
+            .into_iter()
+            .find(|family| family.choices.contains(&command));
+        assert_eq!(view.allows(&command).unwrap(), family.is_some());
+        family.map(|family| family.availability)
+    };
+    assert!(sim.validate(actor, &order(home)).is_ok());
+    assert!(matches!(
+        availability(&sim, home),
+        Some(Availability::Known)
+    ));
+    assert!(sim.validate(actor, &order(northeast)).is_err());
+    assert!(availability(&sim, northeast).is_none());
+
+    sim.game.cities.get_mut(home).unwrap().plot = nw_plot;
+    assert!(sim.validate(actor, &order(northeast)).is_ok());
+    assert!(matches!(
+        availability(&sim, northeast),
+        Some(Availability::Known)
+    ));
+    assert!(sim.validate(actor, &order(east)).is_err());
+    assert!(availability(&sim, east).is_none());
+    let remove = EngineCommand::System(SystemCommand::Religion(Command::RemoveHeresy {
+        unit: inquisitor,
+        city: home,
+    }));
+    assert!(sim.validate(actor, &remove).is_ok());
+    assert!(sim.player_view().unwrap().allows(&remove).unwrap());
+
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&ne_plot);
+    assert!(matches!(
+        availability(&sim, east),
+        Some(Availability::Conditional { .. })
+    ));
+    assert!(availability(&sim, northeast).is_none());
+    let before = serde_json::to_value(&sim.game).unwrap();
+    let legacy = EngineCommand::System(SystemCommand::SpreadReligion {
+        unit: missionary,
+        city: east,
+    });
+    for command in [order(east), legacy] {
+        assert!(sim.execute(actor, command).is_err());
+        assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
+    }
+
+    Arc::make_mut(&mut sim.rules).id = "authored-spread".into();
+    assert!(sim.validate(actor, &order(east)).is_ok());
+    assert!(matches!(
+        availability(&sim, east),
+        Some(Availability::Known)
+    ));
 }
 
 #[test]
@@ -1016,6 +1132,7 @@ fn holy_site_prayers_boost_only_the_active_city_source() {
     let city = secular.cities.get_mut(source).unwrap();
     city.religion_followers.clear();
     city.religious_pressure.clear();
+    city.religion_status = None;
     assert_eq!(pressure_at_target(secular), 2);
 
     let scout = Production::Unit("scout".into());

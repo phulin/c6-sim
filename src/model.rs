@@ -338,6 +338,14 @@ impl GovernorDeparture {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CityReligionStatus {
+    pub majority: Option<ReligionId>,
+    /// Religions that have held this city's majority with their current pressure bucket.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub initiated: BTreeSet<ReligionId>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct City {
     pub owner: PlayerId,
     pub founder: PlayerId,
@@ -367,10 +375,17 @@ pub struct City {
     pub housing_bonus: i32,
     pub amenities_bonus: i32,
     pub religion_followers: BTreeMap<ReligionId, u32>,
+    /// Whole component of each organized pressure bucket.
     pub religious_pressure: BTreeMap<ReligionId, i32>,
+    /// Fractional component of the same pressure buckets, in units of 1/256.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub religious_pressure_subunits: BTreeMap<ReligionId, u8>,
     /// Organized pressure buckets in discovery order. Unaffiliated pressure is first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub religious_pressure_order: Vec<ReligionId>,
+    /// Missing for authored rules and saves from before stock majority settlement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub religion_status: Option<CityReligionStatus>,
     pub governor: Option<Key>,
     pub occupied: bool,
     /// Owner at the start of the city's latest occupation, retained after peace or cession.

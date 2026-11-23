@@ -1959,7 +1959,7 @@ pub fn on_citystate_event(
             city,
             source,
             ..
-        } if source.qualifies_for_fez() => {
+        } if source.qualifies_for_fez(rules) => {
             // First attributable conversion is history even before suzerainty or
             // during anarchy. A later reconversion cannot manufacture a reward.
             let first = game.systems.diplomacy.fez_converted.insert((*actor, *city));

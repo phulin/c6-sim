@@ -152,7 +152,7 @@ fn legal_targets_do_not_reveal_hidden_foreign_cities() {
     let missionary = game.units.insert(Unit {
         owner: actor,
         kind: "missionary".into(),
-        plot: PlotId(0),
+        plot: PlotId(2),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(200),
         charges: 3,

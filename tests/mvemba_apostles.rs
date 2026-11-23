@@ -76,7 +76,7 @@ fn fixture(leader: &str) -> (Simulator, CityId, ReligionId) {
     let c = game.cities.get_mut(city).unwrap();
     c.territory = territory;
     c.districts.push(center);
-    c.religion_followers.insert(faith, 8);
+    religion::force_majority(&mut game, city, faith);
     let p = game.players.get_mut(actor).unwrap();
     p.civilization = "kongo".into();
     p.leader = leader.into();
@@ -197,23 +197,15 @@ fn no_majority_no_retroactive_reward_and_other_kongo_leader_excluded() {
     for leader in ["mvemba_a_nzinga", "nzinga_mbande"] {
         let (mut sim, city, _) = fixture(leader);
         if leader == "mvemba_a_nzinga" {
-            sim.game
-                .cities
-                .get_mut(city)
-                .unwrap()
-                .religion_followers
-                .clear();
+            let state = sim.game.cities.get_mut(city).unwrap();
+            state.religious_pressure.clear();
+            religion::recompute_followers(state);
         }
         let target = item(&sim, city, "theater_square");
         complete(&mut sim, city, target);
         assert!(apostles(&sim).is_empty());
         let faith = sim.game.world.religions.ids().next().unwrap();
-        sim.game
-            .cities
-            .get_mut(city)
-            .unwrap()
-            .religion_followers
-            .insert(faith, 8);
+        religion::force_majority(&mut sim.game, city, faith);
         religion::on_player_turn(&sim.rules, &mut sim.game, PlayerId(0));
         assert!(apostles(&sim).is_empty());
     }
@@ -331,7 +323,7 @@ fn blocked_reward_keeps_completion_faith_and_survives_city_transfer() {
         name: "Later faith".into(),
         ..Default::default()
     });
-    sim.game.cities.get_mut(city).unwrap().religion_followers = [(other, 8)].into();
+    religion::force_majority(&mut sim.game, city, other);
     let json = sim.snapshot_json().unwrap();
     let mut loaded = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
     for g in [&mut sim.game, &mut loaded.game] {
@@ -419,7 +411,7 @@ fn faith_is_local_and_sampled_at_completion_instead_of_placement() {
         name: "Completion faith".into(),
         ..Default::default()
     });
-    sim.game.cities.get_mut(city).unwrap().religion_followers = [(second, 8)].into();
+    religion::force_majority(&mut sim.game, city, second);
     production::add(&sim.rules, &mut sim.game, city, 1_000_000).unwrap();
     assert!(engine::complete_city_production(
         &sim.rules,
@@ -448,12 +440,9 @@ fn faith_is_local_and_sampled_at_completion_instead_of_placement() {
             .cities
             .push(other);
     }
-    sim.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .religion_followers
-        .clear();
+    let state = sim.game.cities.get_mut(city).unwrap();
+    state.religious_pressure.clear();
+    religion::recompute_followers(state);
     assert_eq!(
         religion::effective_religion(&sim.game, PlayerId(0)),
         Some(first)

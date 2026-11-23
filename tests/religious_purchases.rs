@@ -246,12 +246,9 @@ fn stale_choice_is_rejected_if_the_city_loses_a_purchase_prerequisite() {
         .buildings
         .set_pillaged("prasat", false);
 
-    sim.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .religion_followers
-        .clear();
+    let state = sim.game.cities.get_mut(city).unwrap();
+    state.religious_pressure.clear();
+    religion::recompute_followers(state);
     assert_eq!(offer(&sim, actor, city, "apostle"), None);
     assert_rejected(&mut sim, actor, command.clone(), "majority religion");
     religion::force_majority(&mut sim.game, city, religion);
