@@ -1115,7 +1115,7 @@ pub fn resolve_disaster(
         return;
     }
     if kind == DisasterKind::NuclearAccident {
-        reactors::resolve_accident(rules, game, epicenter, severity);
+        reactors::resolve_authored_accident(rules, game, epicenter, severity);
         return;
     }
     if kind == DisasterKind::Drought {
@@ -1818,6 +1818,8 @@ fn apply_scheduled_disaster(rules: &Ruleset, game: &mut Game, occurrence: Disast
         }
     } else if kind == DisasterKind::Drought {
         resolve_drought(game, plot, severity, true);
+    } else if kind == DisasterKind::NuclearAccident {
+        reactors::resolve_scheduled_accident(rules, game, occurrence);
     } else if let Some(profile) = kind.storm_profile(severity) {
         storm_tracks::begin(rules, game, occurrence, profile);
     } else {

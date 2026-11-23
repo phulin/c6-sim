@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use c6_sim::{
     MovementPoints, Simulator, air,
+    congress::EmergencyKind,
     engine::Command,
     environment::{self, DisasterKind, Event},
     ids::*,
-    model::{District, Improvement, Production, Terrain, Unit},
+    model::{District, Improvement, Production, StandingOrder, Terrain, Unit},
     production, query,
     rng::Rng,
     rules::Ruleset,
@@ -105,6 +106,31 @@ fn add_unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> U
     });
     sim.game.players.get_mut(owner).unwrap().units.push(id);
     id
+}
+
+fn accident_rng(
+    sim: &Simulator,
+    plot: PlotId,
+    severity: u32,
+    accept_rows: impl Fn(&mut Rng) -> bool,
+) -> Rng {
+    (0..10_000)
+        .find_map(|seed| {
+            let initial = Rng::stock_gameplay(seed);
+            let mut effect_rng = initial.clone();
+            effect_rng.below(200);
+            if !accept_rows(&mut effect_rng) {
+                return None;
+            }
+            let mut game = sim.game.clone();
+            game.rng.gameplay = initial.clone();
+            environment::on_round(&sim.rules, &mut game);
+            matches!(game.systems.environment.events.last(), Some(Event::Disaster {
+                kind: DisasterKind::NuclearAccident, epicenter, severity: grade, ..
+            }) if *epicenter == plot && *grade == severity)
+            .then_some(initial)
+        })
+        .expect("world lottery selects the requested reactor accident and effect rolls")
 }
 
 fn funded_order(sim: &mut Simulator, actor: PlayerId, city: CityId, order: Production) {
@@ -297,9 +323,31 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     sim.game.rng.gameplay = Rng::new(trigger_seed);
     let mut expected_rng = sim.game.rng.clone();
     expected_rng.gameplay.below(200);
+    for _ in 0..3 {
+        expected_rng.gameplay.below(100);
+    }
     environment::on_round(&sim.rules, &mut sim.game);
     assert_eq!(sim.game.rng, expected_rng);
     assert_eq!(environment::reactor_age(&sim.game, city), Some(11));
+    assert_eq!(
+        sim.game.systems.environment.events.last(),
+        Some(&Event::Disaster {
+            turn: sim.game.turn,
+            kind: DisasterKind::NuclearAccident,
+            epicenter: plot,
+            severity: 1,
+            affected: vec![plot],
+            river: None,
+        }),
+    );
+    assert!(air::fallout_at(&sim.game, plot));
+    assert!(
+        sim.game
+            .board
+            .neighbors(plot)
+            .into_iter()
+            .all(|neighbor| !air::fallout_at(&sim.game, neighbor))
+    );
     assert_eq!(
         environment::effective_power(&sim.rules, &sim.game, city).supplied,
         credited
@@ -372,6 +420,162 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     );
     assert_eq!(environment::reactor_age(&sim.game, city), Some(0));
     assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn scheduled_radiation_leak_pillages_one_building_and_damages_only_exposed_units() {
+    let (mut sim, actor, city, reactor, plot) = fixture();
+    sim.game
+        .districts
+        .get_mut(reactor)
+        .unwrap()
+        .buildings
+        .install(NUCLEAR.into());
+    sim.game.systems.environment.reactor_age.insert(reactor, 22);
+    sim.game.systems.environment.speed_percent = 67;
+    sim.game.world.turn_limit = 21;
+    sim.game.turn += 1;
+    sim.game.cities.get_mut(city).unwrap().population = 5;
+    let builder = add_unit(&mut sim, actor, "builder", plot);
+    let trader = add_unit(&mut sim, actor, "trader", plot);
+    let warrior = add_unit(&mut sim, actor, "warrior", plot);
+    sim.game.units.get_mut(warrior).unwrap().standing_order = StandingOrder::Sleep;
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let neighbor = add_unit(&mut sim, actor, "scout", center);
+    sim.game.rng.gameplay = accident_rng(&sim, plot, 2, |rng| {
+        let kills_civilian = rng.below(100).unwrap() < 50;
+        rng.below(100); // Improvement
+        let skips_district = rng.below(100).unwrap() >= 50;
+        rng.below(100); // Building
+        rng.below(100); // Fallout
+        let harms_land_unit = rng.below(100).unwrap() < 50;
+        kills_civilian && skips_district && harms_land_unit
+    });
+
+    let mut expected_rng = sim.game.rng.clone();
+    expected_rng.gameplay.below(200);
+    for _ in 0..6 {
+        expected_rng.gameplay.below(100);
+    }
+    let damage = 20 + expected_rng.gameplay.below(30).unwrap() as i32;
+    expected_rng.gameplay.below(100);
+    expected_rng.gameplay.below(100);
+
+    environment::on_round(&sim.rules, &mut sim.game);
+
+    assert_eq!(
+        sim.game.systems.environment.events.last(),
+        Some(&Event::Disaster {
+            turn: sim.game.turn,
+            kind: DisasterKind::NuclearAccident,
+            epicenter: plot,
+            severity: 2,
+            affected: vec![plot],
+            river: None,
+        }),
+    );
+    assert_eq!(sim.game.rng, expected_rng);
+    let district = sim.game.districts.get(reactor).unwrap();
+    assert!(!district.pillaged);
+    assert!(district.buildings.is_pillaged(NUCLEAR));
+    assert!(district.buildings.is_pillaged("factory"));
+    assert!(district.buildings.is_unpillaged("workshop"));
+    assert_eq!(
+        sim.game.systems.environment.hazards[&plot].fallout_until,
+        sim.game.turn + 10
+    );
+    assert!(!air::fallout_at(&sim.game, center));
+    assert!(!sim.game.units.contains(builder));
+    assert_eq!(sim.game.units.get(trader).unwrap().hp, 100);
+    let warrior = sim.game.units.get(warrior).unwrap();
+    assert_eq!(warrior.hp, 100 - damage);
+    assert_eq!(warrior.standing_order, StandingOrder::None);
+    assert_eq!(warrior.recovery_eligible, Some(false));
+    assert_eq!(sim.game.units.get(neighbor).unwrap().hp, 100);
+    assert_eq!(sim.game.cities.get(city).unwrap().population, 5);
+    assert!(sim.game.systems.congress.opportunities.is_empty());
+}
+
+#[test]
+fn scheduled_meltdown_preserves_longer_fallout_and_records_aid_for_lives_lost() {
+    let (mut sim, actor, city, reactor, plot) = fixture();
+    sim.game
+        .districts
+        .get_mut(reactor)
+        .unwrap()
+        .buildings
+        .install(NUCLEAR.into());
+    sim.game.systems.environment.reactor_age.insert(reactor, 31);
+    sim.game.world.turn_limit = 21;
+    sim.game.turn += 1;
+    sim.game.cities.get_mut(city).unwrap().population = 5;
+    let center_hp = sim.game.cities.get(city).unwrap().hp;
+    let longer_fallout = sim.game.turn + 25;
+    sim.game.systems.environment.climate_phase = 5;
+    let hazard = sim
+        .game
+        .systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default();
+    hazard.fallout_until = longer_fallout;
+    hazard.fertility.food = 500;
+    hazard.desertifiable_fertility.food = 500;
+    let warrior = add_unit(&mut sim, actor, "warrior", plot);
+    let ram = add_unit(&mut sim, actor, "battering_ram", plot);
+    let builder = add_unit(&mut sim, actor, "builder", plot);
+    for unit in [warrior, ram] {
+        sim.game.units.get_mut(unit).unwrap().hp = 1;
+    }
+    sim.game.rng.gameplay = accident_rng(&sim, plot, 3, |rng| {
+        for _ in 0..3 {
+            rng.below(100);
+        }
+        rng.below(100).unwrap() < 80
+    });
+
+    let mut expected_rng = sim.game.rng.clone();
+    expected_rng.gameplay.below(200);
+    for bound in [100, 100, 100, 100, 100, 100, 30, 30, 100, 100, 100] {
+        expected_rng.gameplay.below(bound);
+    }
+
+    environment::on_round(&sim.rules, &mut sim.game);
+
+    assert_eq!(
+        sim.game.systems.environment.events.last(),
+        Some(&Event::Disaster {
+            turn: sim.game.turn,
+            kind: DisasterKind::NuclearAccident,
+            epicenter: plot,
+            severity: 3,
+            affected: vec![plot],
+            river: None,
+        }),
+    );
+    assert_eq!(sim.game.rng, expected_rng);
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(32));
+    let district = sim.game.districts.get(reactor).unwrap();
+    assert!(district.pillaged);
+    assert!(district.buildings.is_pillaged(NUCLEAR));
+    assert!(district.buildings.is_pillaged("factory"));
+    assert!(district.buildings.is_pillaged("workshop"));
+    let city = sim.game.cities.get(city).unwrap();
+    assert_eq!(city.hp, center_hp);
+    assert_eq!(city.outer_defense.damage, 0);
+    assert_eq!(city.population, 4);
+    for unit in [warrior, ram, builder] {
+        assert!(!sim.game.units.contains(unit));
+    }
+    let hazard = &sim.game.systems.environment.hazards[&plot];
+    assert_eq!(hazard.fallout_until, longer_fallout);
+    assert_eq!(hazard.fertility.food, 500);
+    assert_eq!(sim.game.systems.congress.opportunities.len(), 1);
+    assert_eq!(
+        sim.game.systems.congress.opportunities[0].kind,
+        EmergencyKind::Aid { victim: actor }
+    );
 }
 
 #[test]

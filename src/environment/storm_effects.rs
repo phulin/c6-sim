@@ -8,7 +8,7 @@ use crate::{
     rng::Rng,
     rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
 };
-use std::{cmp::Reverse, collections::BTreeSet};
+use std::{cmp::Reverse, collections::BTreeSet, ops::Range};
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -195,7 +195,7 @@ pub(super) fn apply(
     let effects = StormEffects::for_storm(occurrence.kind, occurrence.severity);
     let mut victims = BTreeSet::new();
     for &plot in footprint {
-        let site = StormPlot::new(game, plot);
+        let site = DisasterPlot::new(game, plot);
         let mut property_damaged = false;
         let mut population_changed = false;
         for row in effects.damage {
@@ -209,19 +209,34 @@ pub(super) fn apply(
             }
             match row.effect {
                 Damage::DestroyImprovement => {
-                    property_damaged |= site.damage_improvement(game, true)
+                    property_damaged |= site.damage_improvement(game, true).unwrap_or(false)
                 }
                 Damage::PillageImprovement => {
-                    property_damaged |= site.damage_improvement(game, false)
+                    property_damaged |= site.damage_improvement(game, false).unwrap_or(false)
                 }
-                Damage::PillageDistrict => property_damaged |= site.pillage_district(game),
+                Damage::PillageDistrict => {
+                    property_damaged |= site.pillage_district(game).unwrap_or(false)
+                }
                 Damage::PillageBuilding => property_damaged |= site.pillage_building(rules, game),
                 Damage::LosePopulation => population_changed |= site.lose_population(game),
                 Damage::KillCivilian => {
-                    site.kill_civilians(rules, game, occurrence.kind, &mut victims)
+                    site.kill_civilians(rules, game, occurrence.kind, |owner| {
+                        victims.insert(owner);
+                    })
                 }
                 Damage::UnitHp { domain, min } => {
-                    site.damage_units(rules, game, occurrence.kind, domain, min, &mut victims)
+                    site.damage_units(
+                        rules,
+                        game,
+                        occurrence.kind,
+                        domain,
+                        min..min + 20,
+                        |owner, damaged, _| {
+                            if damaged {
+                                victims.insert(owner);
+                            }
+                        },
+                    );
                 }
             }
         }
@@ -251,7 +266,7 @@ fn hit(rng: &mut Rng, chance: u8, override_chance: Option<u8>, strength: StormSt
     rng.native_below(100) < chance
 }
 
-struct StormPlot {
+pub(super) struct DisasterPlot {
     plot: PlotId,
     owner: Option<PlayerId>,
     city: Option<CityId>,
@@ -262,9 +277,12 @@ struct StormPlot {
     passable: bool,
 }
 
-impl StormPlot {
-    fn new(game: &Game, plot: PlotId) -> Self {
-        let tile = game.board.get(plot).expect("storm footprint is on the map");
+impl DisasterPlot {
+    pub(super) fn new(game: &Game, plot: PlotId) -> Self {
+        let tile = game
+            .board
+            .get(plot)
+            .expect("disaster footprint is on the map");
         let owner = tile.owner;
         let city = owner.and_then(|owner| {
             game.cities.iter().find_map(|(id, city)| {
@@ -300,33 +318,32 @@ impl StormPlot {
         }
     }
 
-    fn damage_improvement(&self, game: &mut Game, destroy: bool) -> bool {
+    pub(super) fn damage_improvement(&self, game: &mut Game, destroy: bool) -> Option<bool> {
         if self.city.is_none() || self.protected_property {
-            return false;
+            return None;
         }
         let tile = game.board.get_mut(self.plot).unwrap();
-        let Some(improvement) = tile.improvement.as_mut() else {
-            return false;
-        };
+        let improvement = tile.improvement.as_mut()?;
         let resistant = matches!(
             improvement.kind.as_str(),
             "ski_resort" | "mountain_tunnel" | "great_wall" | "qhapaq_nan" | "rock_hewn_church"
         );
         if destroy && !resistant {
             tile.improvement = None;
-            return true;
+            return Some(true);
         }
-        if self.passable && !improvement.pillaged {
-            improvement.pillaged = true;
-            return true;
+        if !self.passable {
+            return None;
         }
-        false
+        let changed = !improvement.pillaged;
+        improvement.pillaged = true;
+        Some(changed)
     }
 
-    fn pillage_district(&self, game: &mut Game) -> bool {
-        let Some(id) = self.eligible_district.filter(|_| !self.protected_property) else {
-            return false;
-        };
+    pub(super) fn pillage_district(&self, game: &mut Game) -> Option<bool> {
+        let id = self
+            .eligible_district
+            .filter(|_| !self.protected_property)?;
         crate::religion::on_natural_disaster_district_pillaged(game, id);
         let district = game.districts.get_mut(id).unwrap();
         let mut changed = !district.pillaged;
@@ -335,10 +352,10 @@ impl StormPlot {
             changed |= pillage_storm_building(district, &building);
         }
         district.pillaged = true;
-        changed
+        Some(changed)
     }
 
-    fn pillage_building(&self, rules: &Ruleset, game: &mut Game) -> bool {
+    pub(super) fn pillage_building(&self, rules: &Ruleset, game: &mut Game) -> bool {
         let Some(id) = self.eligible_district.filter(|_| !self.protected_property) else {
             return false;
         };
@@ -361,7 +378,7 @@ impl StormPlot {
         building.is_some_and(|key| pillage_storm_building(district, &key))
     }
 
-    fn lose_population(&self, game: &mut Game) -> bool {
+    pub(super) fn lose_population(&self, game: &mut Game) -> bool {
         let Some(id) = self.city else {
             return false;
         };
@@ -375,12 +392,12 @@ impl StormPlot {
         true
     }
 
-    fn kill_civilians(
+    pub(super) fn kill_civilians(
         &self,
         rules: &Ruleset,
         game: &mut Game,
         kind: DisasterKind,
-        victims: &mut BTreeSet<PlayerId>,
+        mut record: impl FnMut(PlayerId),
     ) {
         let civilians: Vec<_> = storm_plot_units(rules, game, self.plot)
             .filter_map(|(id, unit, definition)| {
@@ -395,18 +412,18 @@ impl StormPlot {
             .collect();
         for (id, owner) in civilians {
             crate::lifecycle::remove_unit(rules, game, id);
-            victims.insert(owner);
+            record(owner);
         }
     }
 
-    fn damage_units(
+    pub(super) fn damage_units(
         &self,
         rules: &Ruleset,
         game: &mut Game,
         kind: DisasterKind,
         domain: Domain,
-        min: i32,
-        victims: &mut BTreeSet<PlayerId>,
+        range: Range<i32>,
+        mut record: impl FnMut(PlayerId, bool, bool),
     ) {
         let units: Vec<_> = storm_plot_units(rules, game, self.plot)
             .filter_map(|(id, unit, definition)| {
@@ -416,7 +433,11 @@ impl StormPlot {
             })
             .collect();
         for (id, owner) in units {
-            let rolled_damage = min + game.rng.gameplay.native_below(20) as i32;
+            let rolled_damage = range.start
+                + game
+                    .rng
+                    .gameplay
+                    .native_below((range.end - range.start) as u16) as i32;
             let damage = if storm_immune(game, kind, owner) {
                 0
             } else if self.owner.is_some_and(|landowner| {
@@ -432,8 +453,8 @@ impl StormPlot {
             unit.hp -= damage;
             if damage != 0 {
                 unit.recovery_eligible = Some(false);
-                victims.insert(owner);
             }
+            record(owner, damage != 0, unit.hp <= 0);
             if unit.hp <= 0 {
                 crate::lifecycle::remove_unit(rules, game, id);
             } else {
@@ -482,7 +503,7 @@ fn storm_plot_units<'a>(
 
 fn apply_fertility(
     game: &mut Game,
-    site: &StormPlot,
+    site: &DisasterPlot,
     effects: &StormEffects,
     strength: StormStrength,
 ) {

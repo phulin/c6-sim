@@ -1,5 +1,9 @@
+use super::storm_effects::DisasterPlot;
 use super::*;
-use crate::fortifications::{self, FortifiedSiteId};
+use crate::{
+    fortifications::{self, FortifiedSiteId},
+    rules::Domain,
+};
 
 pub(super) const NUCLEAR_PLANT: &str = "nuclear_power_plant";
 
@@ -39,7 +43,159 @@ pub(super) fn accident_weight(game: &Game, id: DistrictId, severity: u32) -> Opt
 }
 
 #[derive(Clone, Copy)]
-struct Impact {
+enum AccidentEffect {
+    PillageImprovement,
+    PillageBuilding,
+    DestroyBuilding,
+    PillageDistrict,
+    LosePopulation,
+    Fallout(u32),
+    UnitHp(Domain),
+    GarrisonHp,
+    KillCivilian,
+}
+
+fn accident_effects(severity: u32) -> &'static [(u32, AccidentEffect)] {
+    use AccidentEffect::*;
+    match severity {
+        1 => &[
+            (10, PillageImprovement),
+            (20, PillageBuilding),
+            (100, Fallout(2)),
+        ],
+        2 => &[
+            (50, KillCivilian),
+            (40, PillageImprovement),
+            (50, PillageDistrict),
+            (100, PillageBuilding),
+            (100, Fallout(10)),
+            (50, UnitHp(Domain::Land)),
+            (50, UnitHp(Domain::Sea)),
+            (50, GarrisonHp),
+        ],
+        3 => &[
+            (100, PillageImprovement),
+            (100, DestroyBuilding),
+            (100, PillageDistrict),
+            (80, LosePopulation),
+            (100, Fallout(20)),
+            (100, UnitHp(Domain::Land)),
+            (100, UnitHp(Domain::Sea)),
+            (100, GarrisonHp),
+            (100, KillCivilian),
+        ],
+        _ => unreachable!("scheduled reactor accident without an effect table"),
+    }
+}
+
+pub(super) fn resolve_scheduled_accident(
+    rules: &Ruleset,
+    game: &mut Game,
+    occurrence: DisasterOccurrence,
+) {
+    use AccidentEffect::*;
+    let plot = occurrence.epicenter;
+    let Some((id, district)) = reactor_at(game, plot) else {
+        return;
+    };
+    if !district.buildings.is_unpillaged(NUCLEAR_PLANT) {
+        return;
+    }
+    let Some(tile) = game.board.get(plot) else {
+        return;
+    };
+    let city = district.city;
+    let owner = tile.owner;
+    let site = DisasterPlot::new(game, plot);
+    // Structural effects score half an Aid point. Deaths score one point.
+    let mut aid_half_points = BTreeMap::<PlayerId, usize>::new();
+    for &(chance, effect) in accident_effects(occurrence.severity) {
+        let roll = game.rng.gameplay.native_below(100);
+        game.districts
+            .get_mut(id)
+            .unwrap()
+            .buildings
+            .set_pillaged(NUCLEAR_PLANT, true);
+        if roll >= chance {
+            continue;
+        }
+        let plot_owner_half_points = match effect {
+            PillageImprovement => usize::from(site.damage_improvement(game, false).is_some()),
+            PillageBuilding => usize::from(site.pillage_building(rules, game)),
+            PillageDistrict => usize::from(site.pillage_district(game).is_some()),
+            LosePopulation => 2 * usize::from(site.lose_population(game)),
+            // The stock destruction row has no handler after its chance draw.
+            DestroyBuilding => 0,
+            Fallout(duration) => {
+                let hazard = game.systems.environment.hazards.entry(plot).or_default();
+                hazard.fallout_until = hazard.fallout_until.max(game.turn.saturating_add(duration));
+                0
+            }
+            UnitHp(domain) => {
+                let (mut last_owner, mut deaths) = (None, 0);
+                site.damage_units(
+                    rules,
+                    game,
+                    occurrence.kind,
+                    domain,
+                    20..50,
+                    |owner, _, killed| {
+                        last_owner = Some(owner);
+                        deaths += usize::from(killed);
+                    },
+                );
+                if let Some(owner) = last_owner {
+                    *aid_half_points.entry(owner).or_default() += 2 * deaths;
+                }
+                0
+            }
+            GarrisonHp => {
+                damage_garrison(rules, game, id);
+                0
+            }
+            KillCivilian => {
+                let (mut last_owner, mut deaths) = (None, 0);
+                site.kill_civilians(rules, game, occurrence.kind, |owner| {
+                    last_owner = Some(owner);
+                    deaths += 1;
+                });
+                if let Some(owner) = last_owner {
+                    *aid_half_points.entry(owner).or_default() += 2 * deaths;
+                }
+                0
+            }
+        };
+        if plot_owner_half_points > 0
+            && let Some(owner) = owner
+        {
+            *aid_half_points.entry(owner).or_default() += plot_owner_half_points;
+        }
+    }
+    refresh_city_free_power(rules, game, city);
+    crate::city_economy::assign_citizens(rules, game, city);
+    for (victim, half_points) in aid_half_points {
+        if half_points >= 8 {
+            crate::congress::disaster(game, victim);
+        }
+    }
+    occurrence.record(game, vec![plot]);
+}
+
+fn damage_garrison(rules: &Ruleset, game: &mut Game, id: DistrictId) {
+    let district = game.districts.get_mut(id).unwrap();
+    if rules
+        .districts
+        .get(district.kind.as_str())
+        .is_some_and(|definition| definition.defensible)
+        && let Some(garrison) = district.fortification.as_mut()
+    {
+        let damage = 20 + game.rng.gameplay.native_below(30) as i32;
+        garrison.inner_hp = garrison.inner_hp.saturating_sub(damage).max(0);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct AuthoredImpact {
     pillage_improvement: bool,
     pillage_buildings: bool,
     pillage_district: bool,
@@ -48,7 +204,7 @@ struct Impact {
     inner_damage: i32,
 }
 
-impl Impact {
+impl AuthoredImpact {
     fn at(severity: u32, seed: u64, plot: PlotId) -> Self {
         // Tile-dependent collateral damage without advancing any RNG stream.
         let roll = mix_u64(seed ^ u64::from(plot.0));
@@ -72,7 +228,12 @@ impl Impact {
     }
 }
 
-pub(super) fn resolve_accident(rules: &Ruleset, game: &mut Game, epicenter: PlotId, severity: u32) {
+pub(super) fn resolve_authored_accident(
+    rules: &Ruleset,
+    game: &mut Game,
+    epicenter: PlotId,
+    severity: u32,
+) {
     let mut victims = BTreeSet::new();
     let reactor = if let Some((id, district)) = reactor_at(game, epicenter) {
         if !district.buildings.is_unpillaged(NUCLEAR_PLANT) {
@@ -125,7 +286,7 @@ pub(super) fn resolve_accident(rules: &Ruleset, game: &mut Game, epicenter: Plot
     let seed = mix_u64((u64::from(game.turn) << 32) | u64::from(epicenter.0));
     let impacts: BTreeMap<_, _> = affected
         .iter()
-        .map(|&plot| (plot, Impact::at(severity, seed, plot)))
+        .map(|&plot| (plot, AuthoredImpact::at(severity, seed, plot)))
         .collect();
     for (&plot, &impact) in &impacts {
         let tile = game.board.get(plot).unwrap();
