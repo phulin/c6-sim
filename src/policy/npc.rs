@@ -156,19 +156,25 @@ impl NpcPolicy {
     pub(super) fn choose_stock_view(
         &mut self,
         view: &PlayerView<'_>,
-        legacy_inputs: impl FnOnce() -> Result<(Observation, ActionSpace), Error>,
+        _legacy_inputs: impl FnOnce() -> Result<(Observation, ActionSpace), Error>,
     ) -> Result<Option<Command>, Error> {
-        if let Some(choices) = self.borrowed_choices(view) {
-            self.activation.begin(view.turn(), view.player());
-            return Ok(self.choose_best(
-                &view.npc_policy_facts(),
-                choices.commands.iter(),
-                &choices.routes,
-            ));
-        }
-        let (observation, actions) = legacy_inputs()?;
+        self.choose_borrowed_view(view)
+    }
+
+    pub(super) fn choose_borrowed_view(
+        &mut self,
+        view: &PlayerView<'_>,
+    ) -> Result<Option<Command>, Error> {
+        let choices = self.borrowed_choices(view)?;
         self.activation.begin(view.turn(), view.player());
-        Ok(self.choose_available(&observation, &actions, &actions.obligations))
+        if choices.commands.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.choose_best(
+            &view.npc_policy_facts(),
+            choices.commands.iter(),
+            &choices.routes,
+        ))
     }
 
     fn choose_available(
@@ -245,11 +251,7 @@ impl NpcPolicy {
 }
 impl Policy for NpcPolicy {
     fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
-        self.choose_stock_view(view, || {
-            let observation = view.export()?;
-            let actions = view.action_space_for(&observation);
-            Ok((observation, actions))
-        })
+        self.choose_borrowed_view(view)
     }
 
     fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
@@ -289,7 +291,7 @@ fn selectable_defensive_strikes<'a>(
         FortifiedSiteId::City(id) => (1, id.0),
     });
     sites.into_iter().flat_map(|site| {
-        view.defensive_strike_options(site)
+        view.npc_strike_options(site)
             .into_iter()
             .filter_map(move |choice| {
                 if choice.availability != TacticalAvailability::Conditional {

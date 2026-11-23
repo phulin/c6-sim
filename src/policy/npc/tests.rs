@@ -86,19 +86,11 @@ fn budgeted_stock_npcs_bypass_the_export_and_draw_once_for_end_turn() {
         assert!(view.obligations().is_empty());
         let frame = sim.decision_frame().unwrap();
         let mut legacy = budgeted(7, &view);
-        let mut stock = super::super::StockPolicy::Npc(budgeted(7, &view));
+        let mut borrowed = budgeted(7, &view);
         let mut once = Rng::new(7);
         once.below(1).unwrap();
         assert_eq!(legacy.choose_frame(&frame), Some(Command::EndTurn));
-        assert_eq!(
-            stock
-                .choose_view(&view, || panic!("budgeted NPC built a frame"))
-                .unwrap(),
-            Some(Command::EndTurn)
-        );
-        let super::super::StockPolicy::Npc(borrowed) = stock else {
-            unreachable!();
-        };
+        assert_eq!(borrowed.choose_view(&view).unwrap(), Some(Command::EndTurn));
         assert_same_state(&legacy, &borrowed);
         assert_eq!(borrowed.rng, once);
         assert_eq!(borrowed.activation.count, borrowed.activation.budget + 1);
@@ -124,12 +116,7 @@ fn budgeted_end_turn_matches_denied_authored_transfer_preflight() {
     let mut legacy = budgeted(3, &view);
     let mut borrowed = budgeted(3, &view);
     assert_eq!(legacy.choose_frame(&frame), None);
-    assert_eq!(
-        borrowed
-            .choose_stock_view(&view, || panic!("denied End Turn built a frame"))
-            .unwrap(),
-        None
-    );
+    assert_eq!(borrowed.choose_view(&view).unwrap(), None);
     assert_same_state(&legacy, &borrowed);
     assert_eq!(borrowed.rng, Rng::new(3));
 }
@@ -162,9 +149,7 @@ fn captured_city_ties_match_export_order_even_after_budget_is_used() {
         let mut legacy = budgeted(seed, &view);
         let mut borrowed = budgeted(seed, &view);
         assert_eq!(
-            borrowed
-                .choose_stock_view(&view, || panic!("captured-city choice built a frame"))
-                .unwrap(),
+            borrowed.choose_view(&view).unwrap(),
             legacy.choose_frame(&frame),
         );
         assert_same_state(&legacy, &borrowed);
@@ -178,12 +163,7 @@ fn captured_city_ties_match_export_order_even_after_budget_is_used() {
     let mut legacy = budgeted(9, &view);
     let mut borrowed = budgeted(9, &view);
     assert_eq!(legacy.choose_frame(&frame), None);
-    assert_eq!(
-        borrowed
-            .choose_stock_view(&view, || panic!("empty capture list built a frame"))
-            .unwrap(),
-        None
-    );
+    assert_eq!(borrowed.choose_view(&view).unwrap(), None);
     assert_same_state(&legacy, &borrowed);
 }
 
@@ -203,12 +183,7 @@ fn research_and_civic_ties_match_export_order_and_activation() {
         .filter(|c| view.obligations().iter().any(|o| o.resolves(c)))
         .collect();
     let sample = NpcPolicy::new(0);
-    assert_eq!(
-        sample
-            .borrowed_choices(&view)
-            .map(|choices| choices.commands),
-        Some(choices)
-    );
+    assert_eq!(sample.borrowed_choices(&view).unwrap().commands, choices);
     for seed in 0..16 {
         let mut legacy = NpcPolicy::new(seed);
         let mut borrowed = NpcPolicy::new(seed);
@@ -445,7 +420,16 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
     {
         let view = sim.player_view().unwrap();
         assert!(selectable_defensive_strikes(&view).next().is_some());
-        assert!(NpcPolicy::new(0).borrowed_choices(&view).is_none());
+        let first = sim.decision_frame().unwrap();
+        for seed in 0..16 {
+            let mut legacy = NpcPolicy::new(seed);
+            let mut borrowed = NpcPolicy::new(seed);
+            assert_eq!(
+                borrowed.choose_view(&view).unwrap(),
+                legacy.choose_frame(&first)
+            );
+            assert_same_state(&legacy, &borrowed);
+        }
     }
     sim.game.units.get_mut(garrison).unwrap().standing_order = StandingOrder::None;
 
@@ -480,16 +464,9 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
         for seed in 0..16 {
             let mut legacy = NpcPolicy::new(seed);
             let mut borrowed = NpcPolicy::new(seed);
+            assert_eq!(borrowed.borrowed_choices(&view).unwrap().commands, expected);
             assert_eq!(
-                borrowed
-                    .borrowed_choices(&view)
-                    .map(|choices| choices.commands),
-                Some(expected.clone())
-            );
-            assert_eq!(
-                borrowed
-                    .choose_stock_view(&view, || panic!("stationary defense built a frame"))
-                    .unwrap(),
+                borrowed.choose_view(&view).unwrap(),
                 legacy.choose_frame(&frame),
             );
             assert_same_state(&legacy, &borrowed);
@@ -499,19 +476,15 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
         for command in &expected {
             used.activation.record(command);
         }
-        if let Some(choices) = used.borrowed_choices(&view) {
-            assert!(
-                choices
-                    .commands
-                    .iter()
-                    .all(|command| !is_defensive(command))
-            );
-        }
-        used.activation.current = Some((view.turn().saturating_sub(1), view.player()));
-        assert_eq!(
-            used.borrowed_choices(&view).map(|choices| choices.commands),
-            Some(expected)
+        assert!(
+            used.borrowed_choices(&view)
+                .unwrap()
+                .commands
+                .iter()
+                .all(|command| !is_defensive(command))
         );
+        used.activation.current = Some((view.turn().saturating_sub(1), view.player()));
+        assert_eq!(used.borrowed_choices(&view).unwrap().commands, expected);
     }
 
     session
@@ -523,9 +496,7 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
     let mut legacy = NpcPolicy::new(0);
     let mut borrowed = NpcPolicy::new(0);
     assert_eq!(
-        borrowed
-            .choose_stock_view(&view, || panic!("active defense built a frame"))
-            .unwrap(),
+        borrowed.choose_view(&view).unwrap(),
         legacy.choose_frame(&frame),
     );
     assert_same_state(&legacy, &borrowed);
@@ -536,8 +507,14 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
 
 fn flat_npc_fixture(kind: PlayerKind) -> (Simulator, PlayerId) {
     let mut sim = fixture();
-    let actor = actor_of(&sim, kind);
+    let roster_kind = if kind == PlayerKind::FreeCities {
+        PlayerKind::CityState
+    } else {
+        kind
+    };
+    let actor = actor_of(&sim, roster_kind);
     sim.game.active_player = actor;
+    sim.game.players.get_mut(actor).unwrap().kind = kind;
     sim.game.board.plots.fill(Default::default());
     sim.game.board.cliff_edges.clear();
     sim.game.board.river_edges.clear();
@@ -622,11 +599,7 @@ fn compare_borrowed(sim: &Simulator, expected: &[Command]) {
     for seed in 0..16 {
         let mut legacy = NpcPolicy::new(seed);
         let mut borrowed = NpcPolicy::new(seed);
-        let selected = borrowed
-            .choose_stock_view(&view, || {
-                panic!("confirmed ordinary NPC choice built a frame")
-            })
-            .unwrap();
+        let selected = borrowed.choose_view(&view).unwrap();
         assert_eq!(selected, legacy.choose_frame(&frame));
         assert_same_state(&legacy, &borrowed);
     }
@@ -789,7 +762,7 @@ fn npc_policy_can_resolve_normal_required_production_on_an_authored_major() {
 }
 
 #[test]
-fn npc_falls_back_when_citizen_and_other_zero_score_orders_can_win() {
+fn borrowed_zero_score_orders_keep_citizen_choices_and_activation_order() {
     let (mut sim, actor) = flat_npc_fixture(PlayerKind::CityState);
     sim.game.players.get_mut(actor).unwrap().met.clear();
     let plot = PlotId(4 * sim.game.board.width + 5);
@@ -807,18 +780,11 @@ fn npc_falls_back_when_citizen_and_other_zero_score_orders_can_win() {
     for seed in 0..24 {
         let mut legacy = NpcPolicy::new(seed);
         let mut borrowed = NpcPolicy::new(seed);
-        let selected = borrowed
-            .choose_stock_view(&view, || {
-                let observation = view.export()?;
-                let space = view.action_space_for(&observation);
-                Ok((observation, space))
-            })
-            .unwrap();
+        let selected = borrowed.choose_view(&view).unwrap();
         selected_citizens |=
             matches!(selected, Some(Command::SetCitizenFocus { city: id, .. }) if id == city);
         assert_eq!(selected, legacy.choose_frame(&frame));
         assert_same_state(&legacy, &borrowed);
-        assert!(borrowed.borrowed_choices(&view).is_none());
     }
     assert!(selected_citizens);
 }
@@ -865,4 +831,224 @@ fn borrowed_tactical_pillage_preserves_base_worker_ties() {
             }),
         ],
     );
+}
+
+#[test]
+fn npc_issues_city_state_quests_in_export_order() {
+    use crate::diplomacy::Command::IssueQuest;
+
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::CityState);
+    let plot = PlotId(4 * sim.game.board.width + 5);
+    let city = authored_city(&mut sim, actor, plot);
+    sim.game.cities.get_mut(city).unwrap().production = Some(Production::Unit("warrior".into()));
+    let major_ids: Vec<_> = sim
+        .game
+        .players
+        .iter()
+        .filter_map(|(id, player)| (player.kind == PlayerKind::Major).then_some(id))
+        .collect();
+    for id in major_ids {
+        sim.game.players.get_mut(actor).unwrap().met.insert(id);
+        sim.game.players.get_mut(id).unwrap().met.insert(actor);
+    }
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let frame = sim.decision_frame().unwrap();
+    let quests: Vec<_> = frame
+        .action_space()
+        .representative_commands()
+        .into_iter()
+        .filter(|command| {
+            matches!(
+                command,
+                Command::System(SystemCommand::Diplomacy(IssueQuest { .. }))
+            )
+        })
+        .collect();
+    assert!(quests.len() > 2);
+    compare_borrowed(&sim, &quests);
+
+    let fresh = sim.decision_session();
+    let view = fresh.player_view().unwrap();
+    assert!(!view.has_published_sightings());
+    for seed in 0..24 {
+        let mut legacy = NpcPolicy::new(seed);
+        let mut npc = NpcPolicy::new(seed);
+        assert_eq!(npc.choose_view(&view).unwrap(), legacy.choose_frame(&frame));
+        assert_same_state(&legacy, &npc);
+    }
+}
+
+#[test]
+fn npc_matches_zero_score_and_lower_choices_for_each_minor_kind() {
+    for kind in [
+        PlayerKind::CityState,
+        PlayerKind::FreeCities,
+        PlayerKind::Barbarian,
+    ] {
+        let (mut sim, actor) = flat_npc_fixture(kind);
+        let center = PlotId(4 * sim.game.board.width + 5);
+        let city = authored_city(&mut sim, actor, center);
+        sim.game.players.get_mut(actor).unwrap().met.clear();
+        sim.game.cities.get_mut(city).unwrap().production =
+            Some(Production::Unit("warrior".into()));
+        let unit = place_npc_unit(&mut sim, actor, center, "warrior", 100);
+        sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let frame = sim.decision_frame().unwrap();
+        let facts = PolicyFacts::Observed(frame.observation());
+        let representatives = frame.action_space().representative_commands();
+        let routes = ScoutRoutes::default();
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        assert!(!view.has_published_sightings());
+        let mut seen = Vec::new();
+        for seed in 0..16 {
+            let mut legacy = NpcPolicy::new(seed);
+            let mut npc = NpcPolicy::new(seed);
+            for _ in 0..18 {
+                let selected = legacy.choose_frame(&frame);
+                assert_eq!(npc.choose_view(&view).unwrap(), selected, "{kind:?}");
+                assert_same_state(&legacy, &npc);
+                if let Some(command) = selected {
+                    if !seen.contains(&command) {
+                        seen.push(command);
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+        let has_zero = |command: &Command| NpcPolicy::score(&facts, command, &routes) == 0;
+        assert!(seen.iter().filter(|command| has_zero(command)).count() > 1);
+        assert!(seen.contains(&Command::EndTurn));
+        assert!(seen.iter().all(|command| representatives.contains(command)));
+    }
+}
+
+#[test]
+fn first_npc_session_uses_redacted_sight_after_authored_unit_changes() {
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::Barbarian);
+    let rival = actor_of(&sim, PlayerKind::Major);
+    let center = PlotId(4 * sim.game.board.width + 5);
+    let neighbors = sim.game.board.geometry().neighbors(center);
+    let attacker = place_npc_unit(&mut sim, actor, center, "warrior", 100);
+    let old = place_npc_unit(&mut sim, rival, neighbors[0], "warrior", 10);
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let moved = sim.game.units.get_mut(old).unwrap();
+    moved.hp = 100;
+    moved.plot = neighbors[1];
+    let new = place_npc_unit(&mut sim, rival, neighbors[2], "warrior", 30);
+    let concealed = place_npc_unit(&mut sim, rival, neighbors[3], "spy", 1);
+    let frame = sim.decision_frame().unwrap();
+    let fresh = sim.decision_session();
+    let view = fresh.player_view().unwrap();
+    assert!(!view.has_published_sightings());
+    assert!(
+        view.entity_knowledge()
+            .unwrap()
+            .units
+            .current(new)
+            .is_none()
+    );
+    let facts = view.npc_policy_facts();
+    assert_eq!(facts.attack_target_hp(AttackTarget::Unit(concealed)), None);
+    let mut legacy = NpcPolicy::new(1);
+    let mut policy = NpcPolicy::new(1);
+    let selected = policy.choose_view(&view).unwrap();
+    assert_eq!(
+        selected,
+        Some(Command::Attack {
+            attacker,
+            mode: crate::engine::AttackMode::Melee,
+            target: AttackTarget::Unit(new),
+        }),
+    );
+    assert_eq!(selected, legacy.choose_frame(&frame));
+    assert_same_state(&legacy, &policy);
+}
+
+#[test]
+fn npc_mandatory_congress_matches_exported_compound_representatives() {
+    use crate::congress::{Agenda, Resolution, Session};
+
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::Major);
+    let rival = PlayerId(1);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.diplomatic_favor = 70;
+    let center = PlotId(4 * sim.game.board.width + 5);
+    let _unit = place_npc_unit(&mut sim, actor, center, "warrior", 100);
+    sim.game.systems.congress.session = Some(Session {
+        opened: sim.game.turn,
+        participants: vec![actor, rival],
+        agenda: vec![
+            Agenda {
+                resolution: Resolution::MilitaryAdvisory,
+                ballots: Default::default(),
+            },
+            Agenda {
+                resolution: Resolution::UrbanDevelopment,
+                ballots: Default::default(),
+            },
+        ],
+    });
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let frame = sim.decision_frame().unwrap();
+    assert_eq!(frame.obligations(), &[Obligation::Congress]);
+    let expected: Vec<_> = frame
+        .action_space()
+        .representative_commands()
+        .into_iter()
+        .filter(|command| Obligation::Congress.resolves(command))
+        .collect();
+    assert_eq!(expected.len(), 2);
+    compare_borrowed(&sim, &expected);
+}
+
+#[test]
+fn npc_mandatory_policy_loadout_keeps_government_and_compound_ties() {
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::Major);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics.insert("code_of_laws".into());
+    player.civics.insert("political_philosophy".into());
+    player.free_configuration = true;
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.obligations().contains(&Obligation::PolicyLoadout));
+    let expected = frame.action_space().representative_commands();
+    assert!(matches!(
+        expected.first(),
+        Some(Command::SetGovernment { .. })
+    ));
+    assert!(matches!(expected.last(), Some(Command::SetPolicies { .. })));
+    compare_borrowed(&sim, &expected);
+
+    let view = sim.player_view().unwrap();
+    for seed in 0..24 {
+        let mut legacy = budgeted(seed, &view);
+        let mut borrowed = budgeted(seed, &view);
+        for _ in 0..2 {
+            assert_eq!(
+                borrowed.choose_view(&view).unwrap(),
+                legacy.choose_frame(&frame)
+            );
+            assert_same_state(&legacy, &borrowed);
+        }
+    }
+}
+
+#[test]
+fn npc_preserves_the_unknown_authored_government_error() {
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::Major);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.government = "unknown".into();
+    player.free_configuration = true;
+    assert!(
+        matches!(sim.decision_frame(), Err(Error::Invalid(reason)) if reason == "unknown government")
+    );
+
+    let view = sim.player_view().unwrap();
+    let mut policy = NpcPolicy::new(42);
+    assert!(
+        matches!(policy.choose_view(&view), Err(Error::Invalid(reason)) if reason == "unknown government")
+    );
+    assert_same_state(&NpcPolicy::new(42), &policy);
 }

@@ -43,11 +43,23 @@ struct DisclosedUnit<'a> {
 
 impl<'a> Disclosed<'a> {
     pub(super) fn new(game: &'a Game, actor: PlayerId) -> Option<Self> {
+        Self::with_entities(
+            game,
+            actor,
+            game.systems.entity_knowledge.for_player(actor)?,
+        )
+    }
+
+    pub(super) fn with_entities(
+        game: &'a Game,
+        actor: PlayerId,
+        entities: &'a PlayerEntityKnowledge,
+    ) -> Option<Self> {
         Some(Self {
             game,
             actor,
             player: game.players.get(actor)?,
-            entities: game.systems.entity_knowledge.for_player(actor)?,
+            entities,
         })
     }
 

@@ -248,6 +248,31 @@ pub struct PlayerEntityKnowledge {
 }
 
 impl PlayerEntityKnowledge {
+    /// Recreate current disclosures from the actor's existing sight, without
+    /// publishing encounters or modifying remembered sightings.
+    pub(crate) fn local(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Self> {
+        let player = game.players.get(actor)?;
+        let mut known = Self::default();
+        if player.visible.is_empty() {
+            return Some(known);
+        }
+        let sites = Sites::new(game);
+        let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
+        Observer {
+            actor,
+            visible: &player.visible,
+            observed: &player.visible,
+            sight_changed: false,
+            reconcile_roster: false,
+            passage: None,
+            emergency_partners: &crate::congress::emergency_vision_partners(game, actor),
+            detects_in_passage: false,
+            carrier_ranges: &carrier_ranges,
+        }
+        .update(rules, game, &sites, &mut known);
+        Some(known)
+    }
+
     pub fn current_units_at(&self, plot: PlotId) -> impl Iterator<Item = (UnitId, &PublicUnit)> {
         self.units.current_at(plot)
     }

@@ -56,6 +56,7 @@ pub struct PlayerView<'g> {
     player: &'g Player,
     actor: PlayerId,
     obligations: OnceLock<Vec<Obligation>>,
+    local_npc_sightings: OnceLock<PlayerEntityKnowledge>,
     research: Option<&'g Compiled>,
     published_sightings: bool,
     decision_rules: Option<&'g crate::rules::DecisionRules<'g>>,
@@ -82,6 +83,7 @@ impl<'g> PlayerView<'g> {
             player,
             actor,
             obligations: OnceLock::new(),
+            local_npc_sightings: OnceLock::new(),
             research: None,
             published_sightings: false,
             decision_rules: None,
@@ -239,16 +241,6 @@ impl<'g> PlayerView<'g> {
         self.player.met.iter().filter_map(move |&id| {
             known_player(self.rules, self.game, self.actor, id).map(|contact| (id, contact))
         })
-    }
-
-    pub(crate) fn npc_policy_facts(&self) -> crate::npc::PolicyFacts<'_> {
-        crate::npc::PolicyFacts::borrowed(
-            self.rules,
-            self.game,
-            self.actor,
-            self.player,
-            self.entity_knowledge(),
-        )
     }
 
     pub fn obligations(&self) -> &[Obligation] {

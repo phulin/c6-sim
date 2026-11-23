@@ -5,7 +5,9 @@ use crate::action_space::{ActionFamily, Availability, Family, distance, neighbor
 
 #[path = "attack_discovery.rs"]
 pub(super) mod attack_discovery;
-pub(crate) use attack_discovery::{attack_availability, attack_options, attack_sight};
+pub(crate) use attack_discovery::{
+    attack_availability, attack_options, attack_options_with_entities, attack_sight,
+};
 #[path = "local_units.rs"]
 pub(super) mod local_units;
 

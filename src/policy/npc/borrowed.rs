@@ -1,11 +1,12 @@
 use super::{NpcPolicy, PolicyFacts, ScoutRoutes, selectable_defensive_strikes, unit_ready};
 use crate::{
-    action_space::{ActionFamily, Availability},
-    engine::{AttackTarget, Command, Obligation},
+    action_space::{ActionFamily, Availability, Family},
+    engine::{AttackTarget, Command, Error, Obligation},
     ids::{CityId, UnitId},
-    model::{PlayerKind, Unit},
+    model::Unit,
     player_view::{PlayerView, TacticalAvailability},
     research::ResearchKind,
+    rng::Rng,
     systems::SystemCommand,
     tactics::Command as Tactical,
 };
@@ -17,77 +18,43 @@ pub(super) struct BorrowedChoices {
 }
 
 impl NpcPolicy {
-    pub(super) fn borrowed_choices(&self, view: &PlayerView<'_>) -> Option<BorrowedChoices> {
+    pub(super) fn borrowed_choices(&self, view: &PlayerView<'_>) -> Result<BorrowedChoices, Error> {
         let fixed = |commands| BorrowedChoices {
             commands,
             ..Default::default()
         };
         if !view.is_alive() {
-            return Some(fixed(Vec::new()));
+            return Ok(BorrowedChoices::default());
         }
         let obligations = view.obligations();
-        if obligations.is_empty()
-            && self.activation.current == Some((view.turn(), view.player()))
-            && self.activation.count >= self.activation.budget
-        {
-            // Budgeted End Turn still enters the scoring and selection pass.
-            return Some(fixed(view.end_turn_option().into_iter().collect()));
-        }
         if let Some(commands) = view.captured_city_options() {
-            return Some(fixed(commands));
+            return Ok(fixed(commands));
         }
-        if obligations.is_empty() {
-            return self.borrowed_optional(view);
+        if obligations.contains(&Obligation::PolicyLoadout) {
+            let loadout = view.policy_loadout_options()?;
+            let mut commands: Vec<_> = government_orders(view).collect();
+            commands.extend(
+                loadout.and_then(|options| {
+                    ActionFamily::PolicyLoadout(options).sample(&mut Rng::new(0))
+                }),
+            );
+            return Ok(fixed(commands));
         }
-        self.borrowed_required(view).map(fixed)
-    }
-
-    fn borrowed_required(&self, view: &PlayerView<'_>) -> Option<Vec<Command>> {
-        let obligations = view.obligations();
-        if obligations.iter().any(|need| {
-            !matches!(
-                need,
-                Obligation::Research | Obligation::Civic | Obligation::Production(_)
-            )
-        }) {
-            return None;
-        }
-        let mut research = Vec::new();
-        for kind in ResearchKind::ALL {
-            let need = match kind {
-                ResearchKind::Technology => Obligation::Research,
-                ResearchKind::Civic => Obligation::Civic,
-            };
-            if obligations.contains(&need) {
-                let commands = view.research_options(kind);
-                // The first direct selection creates this track's family
-                // before destination choices are appended to it.
-                if !commands.first().is_some_and(is_direct_research) {
-                    return None;
-                }
-                research.extend(
-                    commands
-                        .into_iter()
-                        .filter(|command| need.resolves(command)),
-                );
+        if !obligations.is_empty() {
+            let commands = required_orders(view);
+            if !commands.is_empty() {
+                return Ok(fixed(commands));
             }
         }
-        if !research.is_empty() {
-            // A required research order outranks every way to start Production.
-            return Some(research);
+        if self.activation.current == Some((view.turn(), view.player()))
+            && self.activation.count >= self.activation.budget
+        {
+            return Ok(fixed(view.end_turn_option().into_iter().collect()));
         }
-        let cities = city_ids(view, |id| obligations.contains(&Obligation::Production(id)));
-        let commands = view.npc_production_orders(cities, true);
-        // The legacy ranking uses optional choices if none of the representatives
-        // resolve a need.
-        (!commands.is_empty()).then_some(commands)
+        Ok(self.borrowed_optional(view))
     }
 
-    fn borrowed_optional(&self, view: &PlayerView<'_>) -> Option<BorrowedChoices> {
-        if view.kind() == PlayerKind::Major || !view.has_published_sightings() {
-            return None;
-        }
-        view.entity_knowledge()?;
+    fn borrowed_optional(&self, view: &PlayerView<'_>) -> BorrowedChoices {
         let facts = view.npc_policy_facts();
         let current = self.activation.current == Some((view.turn(), view.player()));
         let allowed = |command: &Command| {
@@ -102,11 +69,22 @@ impl NpcPolicy {
         // Follow the representative order across Base, Navigation, Attack and
         // Tactics families. Production follows the domain families.
         let mut commands = positive_base_orders(view, &facts, &units);
-        commands.extend(units.iter().flat_map(|&(unit, _)| {
-            view.move_unit_destinations(unit)
-                .into_iter()
-                .map(move |to| Command::MoveUnit { unit, to })
-        }));
+        let base_len = commands.len();
+        let founders = view.eligible_founders();
+        for &(unit, _) in &units {
+            commands.extend(
+                view.move_unit_destinations(unit)
+                    .into_iter()
+                    .map(|to| Command::MoveUnit { unit, to }),
+            );
+            if founders.binary_search(&unit).is_ok() {
+                commands.push(Command::FoundCity {
+                    settler: unit,
+                    name: view.founding_option(unit).suggested_name,
+                });
+            }
+        }
+        let navigation_len = commands.len();
         commands.extend(
             units
                 .iter()
@@ -114,8 +92,10 @@ impl NpcPolicy {
         );
         let mut paradrops = Vec::new();
         let mut conditional = Vec::new();
-        let tactics = view.tactical_orders()?;
-        let has_captures = view.has_civilian_capture_contacts();
+        let Some(tactics) = view.tactical_orders() else {
+            return BorrowedChoices::default();
+        };
+        let has_captures = view.npc_has_civilian_capture_contacts();
         for &(unit, state) in &units {
             commands.extend(promotions(view, unit, state));
             let options = tactics.options(unit);
@@ -129,7 +109,7 @@ impl NpcPolicy {
         }
         commands.extend(paradrops);
         commands.extend(conditional);
-        if view.has_defensive_strike_contacts() {
+        if view.npc_has_defensive_strike_contacts() {
             commands.extend(
                 selectable_defensive_strikes(view).filter(|command| match command {
                     Command::System(SystemCommand::Tactics(
@@ -140,27 +120,50 @@ impl NpcPolicy {
                 }),
             );
         }
-        commands.retain(allowed);
-        let routes = ScoutRoutes::for_choices(&facts, commands.iter());
-        let mut highest = max_score(&facts, &routes, &commands);
+        let routes = ScoutRoutes::for_choices(&facts, commands.iter().filter(|c| allowed(c)));
+        let mut highest = max_score(&facts, &routes, commands.iter().filter(|c| allowed(c)));
 
         // Production cannot change the result above the best possible Builder.
-        if highest <= 7100 {
-            let cities = city_ids(view, |id| facts.needs_production(id));
-            if !cities.is_empty() {
-                let mut production = view.npc_production_orders(cities, false);
-                production.retain(allowed);
-                highest = highest.max(max_score(&facts, &routes, &production));
-                commands.extend(production);
+        let production = if highest <= 7100 {
+            view.npc_production_orders(city_ids(view, |id| facts.needs_production(id)), false)
+        } else {
+            Vec::new()
+        };
+        highest = highest.max(max_score(
+            &facts,
+            &routes,
+            production.iter().filter(|c| allowed(c)),
+        ));
+        if highest <= 2000 && view.kind() == crate::model::PlayerKind::CityState {
+            let quests = view.npc_quest_orders();
+            highest = highest.max(max_score(
+                &facts,
+                &routes,
+                quests.iter().filter(|c| allowed(c)),
+            ));
+            if highest > 0 {
+                commands.extend(quests);
             }
         }
-        // Score-zero primitives and compound representatives can still win
-        // after actions are exhausted. Keep their exact legacy candidate set.
-        if highest <= unported_ceiling(view) {
-            return None;
+        if highest <= 0 {
+            // Primitive and domain choices at zero can tie even when all
+            // positive orders have already been used during this activation.
+            let mut ordered = residual_base_orders(view, &units);
+            ordered.extend(commands.drain(base_len..navigation_len));
+            ordered.extend(view.npc_environment_orders());
+            ordered.extend(view.npc_city_economy_orders(true));
+            ordered.extend(commands.drain(base_len..));
+            ordered.extend(residual_domain_orders(view));
+            ordered.extend(production);
+            ordered.extend(view.npc_construction_orders());
+            commands = ordered;
+            highest = max_score(&facts, &routes, commands.iter().filter(|c| allowed(c)));
+        } else {
+            commands.extend(production);
         }
-        commands.retain(|command| Self::score(&facts, command, &routes) == highest);
-        Some(BorrowedChoices { commands, routes })
+        commands
+            .retain(|command| allowed(command) && Self::score(&facts, command, &routes) == highest);
+        BorrowedChoices { commands, routes }
     }
 }
 
@@ -237,7 +240,7 @@ fn attack_orders(
     unit: &Unit,
 ) -> impl Iterator<Item = Command> {
     let families = if unit.attacks_remaining > 0 && view.has_ordinary_attack_modes(unit) {
-        view.attack_options(attacker)
+        view.npc_attack_options(attacker)
     } else {
         Vec::new()
     };
@@ -284,7 +287,7 @@ fn promotions<'a>(
 
 fn captures(view: &PlayerView<'_>, unit: UnitId, state: &Unit) -> impl Iterator<Item = Command> {
     let targets = if view.may_offer_civilian_captures(unit, state) {
-        view.civilian_capture_options(unit)
+        view.npc_capture_options(unit)
     } else {
         Vec::new()
     };
@@ -302,17 +305,278 @@ fn tactical(command: Tactical) -> Command {
     Command::System(SystemCommand::Tactics(command))
 }
 
-fn max_score(facts: &PolicyFacts<'_>, routes: &ScoutRoutes, commands: &[Command]) -> i64 {
+fn max_score<'a>(
+    facts: &PolicyFacts<'_>,
+    routes: &ScoutRoutes,
+    commands: impl IntoIterator<Item = &'a Command>,
+) -> i64 {
     commands
-        .iter()
+        .into_iter()
         .map(|command| NpcPolicy::score(facts, command, routes))
         .max()
         .unwrap_or(i64::MIN)
 }
 
-fn unported_ceiling(view: &PlayerView<'_>) -> i64 {
-    if view.npc_may_issue_quests() {
-        return 2000;
+fn required_orders(view: &PlayerView<'_>) -> Vec<Command> {
+    let obligations = view.obligations();
+    let mut tracks: Vec<_> = ResearchKind::ALL
+        .into_iter()
+        .filter_map(|kind| {
+            let need = match kind {
+                ResearchKind::Technology => Obligation::Research,
+                ResearchKind::Civic => Obligation::Civic,
+            };
+            if !obligations.contains(&need) {
+                return None;
+            }
+            let mut orders = view.research_options(kind);
+            orders.retain(|command| need.resolves(command));
+            Some(orders)
+        })
+        .collect();
+    // A family's first direct choice sets its position in the primitive stream.
+    tracks.sort_by_key(|orders| !orders.first().is_some_and(is_direct_research));
+    let mut commands: Vec<_> = tracks.into_iter().flatten().collect();
+    if !commands.is_empty() {
+        return commands;
     }
-    0
+
+    let needs_congress = obligations.contains(&Obligation::Congress);
+    let mut rng = if needs_congress {
+        representative_rng(view)
+    } else {
+        Rng::new(0)
+    };
+    commands.extend(representatives(view.dedication_options(), &mut rng));
+    if needs_congress {
+        commands.extend(representatives(view.required_congress_options(), &mut rng));
+    }
+    commands.extend(representatives(
+        obligations.iter().filter_map(|need| match need {
+            Obligation::Defection(city) => view.defection_options(*city),
+            _ => None,
+        }),
+        &mut rng,
+    ));
+    // The observation advertises spy orders in owned unit ID order.
+    let mut spies: Vec<_> = obligations
+        .iter()
+        .filter_map(|need| match need {
+            Obligation::SpyEscape(spy) => Some(*spy),
+            _ => None,
+        })
+        .collect();
+    spies.sort_unstable();
+    commands.extend(
+        spies
+            .into_iter()
+            .flat_map(|spy| view.spy_escape_options(spy))
+            .map(|order| Command::System(SystemCommand::Espionage(order))),
+    );
+    let cities = city_ids(view, |city| {
+        obligations.contains(&Obligation::Production(city))
+    });
+    commands.extend(view.npc_production_orders(cities, true));
+    commands.retain(|command| obligations.iter().any(|need| need.resolves(command)));
+    commands
+}
+
+fn government_orders(view: &PlayerView<'_>) -> impl Iterator<Item = Command> {
+    view.government_options()
+        .into_iter()
+        .map(|(government, _)| Command::SetGovernment { government })
+}
+
+fn policy_loadout_representative(view: &PlayerView<'_>, rng: &mut Rng) -> Option<Command> {
+    ActionFamily::PolicyLoadout(view.policy_loadout_options().ok().flatten()?).sample(rng)
+}
+
+fn representative_rng(view: &PlayerView<'_>) -> Rng {
+    let mut rng = Rng::new(0);
+    let _ = policy_loadout_representative(view, &mut rng);
+    let mut units: Vec<_> = view.owned_units().map(|(id, _)| id).collect();
+    units.sort_unstable();
+    // Move To is excluded by NPC ranking, but its representative still
+    // advances the temporary stream before later compound domains.
+    for unit in units {
+        let _ = rng.below(view.move_to_suggestions(unit).len() as u32);
+    }
+    rng
+}
+
+fn residual_base_orders(view: &PlayerView<'_>, units: &[(UnitId, &Unit)]) -> Vec<Command> {
+    let tracks = ResearchKind::ALL.map(|kind| view.research_options(kind));
+    let mut commands: Vec<_> = tracks
+        .iter()
+        .flatten()
+        .filter(|command| is_direct_research(command))
+        .cloned()
+        .collect();
+    commands.extend(government_orders(view));
+    commands.extend(
+        units
+            .iter()
+            .flat_map(|&(unit, _)| view.npc_unit_order_options(unit)),
+    );
+    commands.extend(view.npc_city_economy_orders(false));
+    commands.extend(view.end_turn_option());
+    commands.extend(
+        tracks
+            .into_iter()
+            .flatten()
+            .filter(|command| !is_direct_research(command)),
+    );
+    let (work, harvest): (Vec<_>, Vec<_>) = units
+        .iter()
+        .filter(|&&(id, unit)| view.may_offer_worker_options(id, unit))
+        .flat_map(|&(id, _)| view.worker_options(id))
+        .partition(|command| {
+            !matches!(
+                command,
+                Command::HarvestResource { .. } | Command::RemoveImprovement { .. }
+            )
+        });
+    commands.extend(work);
+    commands.extend(
+        units
+            .iter()
+            .filter(|&&(_, unit)| view.may_offer_upgrade_option(unit))
+            .filter_map(|&(unit, _)| {
+                view.upgrade_option(unit)
+                    .map(|_| Command::UpgradeUnit { unit })
+            }),
+    );
+    commands.extend(harvest);
+    commands.extend(policy_loadout_representative(view, &mut Rng::new(0)));
+    commands
+}
+
+fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
+    use crate::{
+        air::Command as Air, culture::Command as Culture, espionage::Command as Spy,
+        rock_bands::Command as Band,
+    };
+
+    let mut rng = representative_rng(view);
+    let mut units: Vec<_> = view.owned_units().map(|(id, _)| id).collect();
+    units.sort_unstable();
+    let mut civilization = Vec::new();
+    let mut conditional = Vec::new();
+    for family in units
+        .into_iter()
+        .flat_map(|unit| view.civilization_unit_options(unit))
+    {
+        if !matches!(family.availability, Availability::Unconfirmed { .. }) {
+            let into = if family.availability == Availability::Known {
+                &mut civilization
+            } else {
+                &mut conditional
+            };
+            into.extend(family.choices.representative_commands(&mut rng));
+        }
+    }
+    let mut commands = civilization;
+    commands.extend(conditional);
+    commands.extend(representatives(view.congress_options(), &mut rng));
+
+    let mut culture: Vec<_> = view
+        .culture_scopes()
+        .into_iter()
+        .flat_map(|scope| view.culture_options(scope))
+        .filter(|choice| !matches!(choice.availability, Availability::Unconfirmed { .. }))
+        .collect();
+    culture.sort_by_key(|choice| {
+        let group = match choice.command {
+            Culture::Pass { .. } | Culture::Recruit { .. } => 0,
+            Culture::PurchaseNaturalist { .. } => 1,
+            Culture::PlaceProduct { .. } => 2,
+            Culture::MovePerson { .. }
+            | Culture::TransferPerson { .. }
+            | Culture::Activate { .. }
+            | Culture::CreateCorporation { .. } => 3,
+            Culture::MoveWork { .. } | Culture::SwapWorks { .. } => 4,
+            Culture::Excavate { .. }
+            | Culture::FoundPark { .. }
+            | Culture::BuildIndustry { .. } => 5,
+        };
+        (choice.availability != Availability::Known, group)
+    });
+    commands.extend(
+        culture
+            .into_iter()
+            .map(|choice| Command::System(SystemCommand::Culture(choice.command))),
+    );
+    let mut bands = representatives(
+        view.rock_band_scopes()
+            .into_iter()
+            .flat_map(|scope| view.rock_band_scope_options(scope)),
+        &mut rng,
+    );
+    bands.sort_by_key(|command| match command {
+        Command::System(SystemCommand::RockBand(Band::Purchase { .. })) => 0,
+        Command::System(SystemCommand::RockBand(Band::Name { .. })) => 1,
+        Command::System(SystemCommand::RockBand(Band::Promote { .. })) => 2,
+        _ => 3,
+    });
+    commands.extend(bands);
+
+    let mut air = representatives(
+        view.air_scopes()
+            .into_iter()
+            .flat_map(|scope| view.air_scope_options(scope)),
+        &mut rng,
+    );
+    air.sort_by_key(|command| match command {
+        Command::System(SystemCommand::Air(Air::Strike { .. })) => 1,
+        Command::System(SystemCommand::Air(Air::Launch { .. })) => 2,
+        Command::System(SystemCommand::Air(Air::Pillage { .. })) => 3,
+        Command::System(SystemCommand::Air(Air::Airlift { .. })) => 4,
+        _ => 0,
+    });
+    commands.extend(air);
+    let mut religion = view.religion_scopes();
+    religion.sort_by_key(|scope| match scope {
+        crate::religion::DecisionScope::Pantheon => 0,
+        crate::religion::DecisionScope::Unit(_) => 1,
+        crate::religion::DecisionScope::City(_) => 2,
+        crate::religion::DecisionScope::Founding(_) => 3,
+    });
+    commands.extend(representatives(
+        religion
+            .into_iter()
+            .flat_map(|scope| view.religion_scope_options(scope)),
+        &mut rng,
+    ));
+    commands.extend(representatives(
+        view.diplomatic_scopes()
+            .flat_map(|scope| view.diplomatic_scope_options(scope)),
+        &mut rng,
+    ));
+    let mut espionage = representatives(
+        view.espionage_spies()
+            .flat_map(|spy| view.espionage_options(spy)),
+        &mut rng,
+    );
+    espionage.sort_by_key(|command| {
+        matches!(
+            command,
+            Command::System(SystemCommand::Espionage(Spy::Release { .. }))
+        )
+    });
+    commands.extend(espionage);
+    commands.extend(
+        view.owned_units()
+            .filter(|&(_, unit)| view.may_offer_trade_options(unit))
+            .flat_map(|(id, _)| view.trade_options(id))
+            .map(|order| Command::System(SystemCommand::Trade(order))),
+    );
+    commands
+}
+
+fn representatives(families: impl IntoIterator<Item = Family>, rng: &mut Rng) -> Vec<Command> {
+    families
+        .into_iter()
+        .filter(|family| !matches!(family.availability, Availability::Unconfirmed { .. }))
+        .flat_map(|family| family.choices.representative_commands(rng))
+        .collect()
 }

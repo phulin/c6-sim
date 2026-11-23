@@ -905,7 +905,9 @@ mod engineer_scopes;
 pub(crate) mod local_actions;
 mod observation;
 pub use observation::{action_options, concealed, reveals_concealed};
-pub(crate) use observation::{attack_availability, attack_options, attack_sight};
+pub(crate) use observation::{
+    attack_availability, attack_options, attack_options_with_entities, attack_sight,
+};
 mod cities;
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
 pub(crate) use cities::{garrisoned_district_base_strength, historical_district_base_strength};

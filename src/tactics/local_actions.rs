@@ -379,7 +379,21 @@ pub(crate) struct Borrowed<'a> {
 
 impl<'a> Borrowed<'a> {
     pub(crate) fn new(rules: &'a Ruleset, game: &'a Game, actor: PlayerId) -> Option<Self> {
-        let disclosed = Disclosed::new(game, actor)?;
+        Self::with_entities(
+            rules,
+            game,
+            actor,
+            game.systems.entity_knowledge.for_player(actor)?,
+        )
+    }
+
+    pub(crate) fn with_entities(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        actor: PlayerId,
+        entities: &'a crate::visibility::intelligence::PlayerEntityKnowledge,
+    ) -> Option<Self> {
+        let disclosed = Disclosed::with_entities(game, actor, entities)?;
         Some(Self {
             rules,
             game,

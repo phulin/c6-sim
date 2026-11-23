@@ -12,7 +12,7 @@ use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::Game,
     rules::Ruleset,
-    visibility::{CityView, Observation, UnitView},
+    visibility::{CityView, Observation, UnitView, intelligence::PlayerEntityKnowledge},
 };
 
 pub(crate) fn attack_sight(
@@ -35,7 +35,20 @@ pub(crate) fn attack_options(
     actor: PlayerId,
     attacker: UnitId,
 ) -> Vec<Family> {
-    let Some(disclosed) = Disclosed::new(game, actor) else {
+    let Some(entities) = game.systems.entity_knowledge.for_player(actor) else {
+        return Vec::new();
+    };
+    attack_options_with_entities(rules, game, actor, attacker, entities)
+}
+
+pub(crate) fn attack_options_with_entities(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    attacker: UnitId,
+    entities: &PlayerEntityKnowledge,
+) -> Vec<Family> {
+    let Some(disclosed) = Disclosed::with_entities(game, actor, entities) else {
         return Vec::new();
     };
     let Ok(assessment) = Assessment::borrowed(rules, disclosed, attacker) else {
