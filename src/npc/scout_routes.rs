@@ -13,6 +13,8 @@ use std::{
 
 const MAX_CONTINUATION_STEPS: u8 = 12;
 const UNREACHED: u8 = u8::MAX;
+// Cache plot eligibility within one search. A blocked edge can be retried from another neighbor.
+const UNENTERABLE: u8 = u8::MAX - 1;
 
 #[derive(Default)]
 pub(crate) struct ScoutRoutes(BTreeMap<UnitId, BTreeSet<PlotId>>);
@@ -202,7 +204,12 @@ fn return_steps(
         for to in layer.drain(..) {
             for &from in geometry.neighbors_into(to, &mut adjacent) {
                 let depth = &mut reached[from.index()];
-                if *depth == UNREACHED && enterable(from) && search.open_edge(caps, from, to) {
+                if *depth != UNREACHED {
+                    continue;
+                }
+                if !enterable(from) {
+                    *depth = UNENTERABLE;
+                } else if search.open_edge(caps, from, to) {
                     *depth = steps;
                     next_layer.push(from);
                 }
@@ -234,7 +241,7 @@ fn exploration_steps(
     // Each offer begins at depth zero, including distant tunnel exits.
     // Exclude the origin from continuations unless it is itself offered.
     if let Some(depth) = reached.get_mut(origin.index()) {
-        *depth = MAX_CONTINUATION_STEPS + 1;
+        *depth = UNENTERABLE;
     }
     let mut layer = Vec::new();
     for &plot in offered {
@@ -259,11 +266,12 @@ fn exploration_steps(
         for plot in layer.drain(..) {
             for &next in geometry.neighbors_into(plot, &mut adjacent) {
                 let depth = &mut reached[next.index()];
-                if *depth == UNREACHED
-                    && !search.occupied.contains(&next)
-                    && search.passable(caps, next)
-                    && search.open_edge(caps, plot, next)
-                {
+                if *depth != UNREACHED {
+                    continue;
+                }
+                if search.occupied.contains(&next) || !search.passable(caps, next) {
+                    *depth = UNENTERABLE;
+                } else if search.open_edge(caps, plot, next) {
                     *depth = steps;
                     next_layer.push(next);
                 }

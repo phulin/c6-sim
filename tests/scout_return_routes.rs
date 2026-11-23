@@ -524,7 +524,8 @@ fn searching_scout_preserves_tied_first_steps_across_the_wrap_with_many_offers()
         );
     }
 
-    // Both first steps stay available, but the cliff blocks the water crossing.
+    // The first offer's Cliff blocks its edge. The later offer can still reach the same merge.
+    assert!(starts[0] < starts[1]);
     let player = sim.game.players.get_mut(barbarian).unwrap();
     player.technologies.insert("shipbuilding".into());
     sim.game.board.get_mut(starts[0]).unwrap().terrain = Terrain::Coast;
