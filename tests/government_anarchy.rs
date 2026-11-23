@@ -1,9 +1,10 @@
-//! Approximate public-description government-return profile; no native parity claim.
+//! Government return, Anarchy settlement, and snapshot compatibility.
 use c6_sim::{
     Command, Simulator, engine,
     government::{self, GovernmentPhase},
     ids::*,
     model::*,
+    modifier::{Condition, Effect, Modifier, Target},
     ordinary_content, production, query,
     research::{self, ResearchKind},
     rules::{GovernmentDef, ProjectDef, Ruleset},
@@ -13,7 +14,10 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fixture() -> (Simulator, CityId) {
-    let mut r = Ruleset::stock();
+    fixture_with_rules(Ruleset::stock())
+}
+
+fn fixture_with_rules(mut r: Ruleset) -> (Simulator, CityId) {
     r.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
     r.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
     r.governments
@@ -94,8 +98,7 @@ fn return_chiefdom(s: &mut Simulator) {
 }
 
 #[test]
-fn new_adoptions_and_repeated_returns_are_speed_independent() {
-    let (duration, repeat_duration) = (3, 4);
+fn stock_repeated_returns_always_end_three_turns_later() {
     for speed in [50, 67, 100, 150, 300] {
         let (mut s, _) = fixture();
         s.game.systems.environment.speed_percent = speed;
@@ -106,66 +109,119 @@ fn new_adoptions_and_repeated_returns_are_speed_independent() {
         adopt(&mut s, "test_a");
         adopt(&mut s, "test_b");
         assert_eq!(phase(&s), &GovernmentPhase::Stable);
-        adopt(&mut s, "test_a");
-        assert_eq!(
-            phase(&s),
-            &GovernmentPhase::Anarchy {
-                remaining_owner_settlements: duration
+        for destination in ["test_a", "test_b", "test_a", "test_b", "test_a"] {
+            adopt(&mut s, destination);
+            let end_turn = s.game.turn + 3;
+            let anarchy = GovernmentPhase::StockAnarchy { end_turn };
+            assert_eq!(phase(&s), &anarchy);
+            let before = serde_json::to_string(&s.game).unwrap();
+            for command in [
+                Command::SetGovernment {
+                    government: "test_b".into(),
+                },
+                Command::SetGovernment {
+                    government: "test_a".into(),
+                },
+                Command::SetPolicies { policies: vec![] },
+            ] {
+                assert!(s.execute(PlayerId(0), command).is_err());
+                assert_eq!(before, serde_json::to_string(&s.game).unwrap());
             }
-        );
-        let before = serde_json::to_string(&s.game).unwrap();
-        for command in [
-            Command::SetGovernment {
-                government: "test_b".into(),
-            },
-            Command::SetGovernment {
-                government: "test_a".into(),
-            },
-            Command::SetPolicies { policies: vec![] },
-        ] {
-            assert!(s.execute(PlayerId(0), command).is_err());
-            assert_eq!(before, serde_json::to_string(&s.game).unwrap());
+            while s.game.turn < end_turn {
+                assert_eq!(phase(&s), &anarchy);
+                end(&mut s);
+                assert_eq!(phase(&s), &anarchy);
+                assert_eq!(s.game.active_player, PlayerId(1));
+                end(&mut s);
+            }
+            assert_eq!(phase(&s), &GovernmentPhase::Stable);
         }
-        for left in (0..duration).rev() {
+        assert_eq!(
+            s.game.players.get(PlayerId(0)).unwrap().government_history["test_a"],
+            4
+        );
+    }
+}
+
+#[test]
+fn authored_repeated_returns_keep_the_owner_settlement_countdown() {
+    let mut rules = Ruleset::stock();
+    rules.id = "authored-anarchy".into();
+    let (mut s, _) = fixture_with_rules(rules);
+    adopt(&mut s, "test_a");
+    adopt(&mut s, "test_b");
+    for (destination, duration) in [("test_a", 3), ("test_b", 3), ("test_a", 4)] {
+        adopt(&mut s, destination);
+        for remaining_owner_settlements in (1..=duration).rev() {
+            let expected = GovernmentPhase::Anarchy {
+                remaining_owner_settlements,
+            };
+            assert_eq!(phase(&s), &expected);
             end(&mut s);
-            assert_eq!(
-                phase(&s),
-                &GovernmentPhase::Anarchy {
-                    remaining_owner_settlements: left + 1
-                }
-            );
-            assert_eq!(s.game.active_player, PlayerId(1));
+            assert_eq!(phase(&s), &expected);
             end(&mut s);
-            if left > 0 {
-                assert_eq!(
-                    phase(&s),
-                    &GovernmentPhase::Anarchy {
-                        remaining_owner_settlements: left
-                    }
-                );
-            }
         }
         assert_eq!(phase(&s), &GovernmentPhase::Stable);
-        adopt(&mut s, "test_b");
-        let duration_b = duration;
-        for _ in 0..duration_b {
-            end(&mut s);
-            end(&mut s);
-        }
-        adopt(&mut s, "test_a");
-        assert_eq!(
-            phase(&s),
-            &GovernmentPhase::Anarchy {
-                remaining_owner_settlements: repeat_duration
-            }
-        );
     }
     assert_eq!(government::return_duration(u32::MAX), u32::MAX);
 }
 
 #[test]
-fn full_last_settlement_economy_progress_and_next_activation_boundary() {
-    let (mut s, city) = fixture();
+fn stock_anarchy_is_still_active_on_its_end_turn_before_the_owners_activation() {
+    let (mut s, _) = fixture();
+    end(&mut s);
+    let owner = s.game.active_player;
+    assert_eq!(owner, PlayerId(1));
+    return_chiefdom(&mut s);
+    let end_turn = s.game.turn + 3;
+    end(&mut s);
+    while s.game.turn < end_turn {
+        end(&mut s);
+        end(&mut s);
+    }
+    let player = s.game.players.get(owner).unwrap();
+    assert_eq!(s.game.active_player, PlayerId(0));
+    assert_eq!(
+        player.government_phase,
+        GovernmentPhase::StockAnarchy { end_turn }
+    );
+    assert!(player.in_anarchy());
+    assert_eq!(player.active_government(), None);
+
+    let mut s =
+        Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
+    end(&mut s);
+    let player = s.game.players.get(owner).unwrap();
+    assert_eq!(s.game.active_player, owner);
+    assert_eq!(s.game.turn, end_turn);
+    assert_eq!(player.government_phase, GovernmentPhase::Stable);
+    assert_eq!(player.active_government(), Some("chiefdom"));
+}
+
+#[test]
+fn stock_expiry_restores_culture_faith_and_city_production_before_science_and_gold() {
+    for legacy in [false, true] {
+        check_stock_expiry(legacy);
+    }
+}
+
+fn check_stock_expiry(legacy: bool) {
+    let mut rules = Ruleset::stock();
+    rules
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .modifiers
+        .push(Modifier {
+            target: Target::City,
+            condition: Condition::Always,
+            effect: Effect::FlatYields(Yields {
+                faith: 200,
+                production: 300,
+                ..Yields::ZERO
+            }),
+        });
+    let (mut s, city) = fixture_with_rules(rules);
     let actor = PlayerId(0);
     let initial = query::city_yields(&s.rules, &s.game, city);
     assert!(
@@ -174,10 +230,20 @@ fn full_last_settlement_economy_progress_and_next_activation_boundary() {
             && initial.gold > 0
             && initial.science > 0
             && initial.culture > 0
+            && initial.faith > 0
     );
     return_chiefdom(&mut s);
-    let before_research =
-        serde_json::to_string(&s.game.players.get(actor).unwrap().research).unwrap();
+    let expiry_turn = s.game.turn + 3;
+    if legacy {
+        s.game.players.get_mut(actor).unwrap().government_phase = GovernmentPhase::Anarchy {
+            remaining_owner_settlements: 3,
+        };
+        s = Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
+    }
+    let p = s.game.players.get(actor).unwrap();
+    let (gold, faith) = (p.gold, p.faith);
+    let science_before = serde_json::to_string(&p.research).unwrap();
+    let culture_before = p.civic_research.investments.clone();
     let border = s
         .game
         .systems
@@ -186,8 +252,9 @@ fn full_last_settlement_economy_progress_and_next_activation_boundary() {
         .get(&city)
         .map(|c| c.border_culture)
         .unwrap_or_default();
-    let progress = production::progress(&s.game, city);
-    for left in (0..3).rev() {
+    let mut previous_progress = production::progress(&s.game, city);
+    let mut suppressed_production = 0;
+    while s.game.turn < expiry_turn {
         let y = query::city_yields(&s.rules, &s.game, city);
         assert_eq!((y.gold, y.science, y.culture, y.faith), (0, 0, 0, 0));
         assert!(y.food > 0 && y.production > 0);
@@ -211,33 +278,38 @@ fn full_last_settlement_economy_progress_and_next_activation_boundary() {
                 ))
         );
         end(&mut s);
-        assert_eq!(
-            phase(&s),
-            &GovernmentPhase::Anarchy {
-                remaining_owner_settlements: left + 1
-            }
-        );
+        assert!(s.game.players.get(actor).unwrap().in_anarchy());
         let frozen = query::city_yields(&s.rules, &s.game, city);
         assert_eq!(
             (frozen.gold, frozen.science, frozen.culture, frozen.faith),
             (0, 0, 0, 0)
         );
         end(&mut s);
+        let progress = production::progress(&s.game, city);
+        if s.game.turn < expiry_turn {
+            let p = s.game.players.get(actor).unwrap();
+            assert_eq!((p.gold, p.faith), (gold, faith));
+            assert_eq!(p.civic_research.investments, culture_before);
+            assert_eq!(
+                s.game.systems.city_economy.cities[&city].border_culture,
+                border
+            );
+            suppressed_production = progress - previous_progress;
+        } else {
+            assert!(progress - previous_progress > suppressed_production);
+        }
+        previous_progress = progress;
     }
-    assert!(!s.game.players.get(actor).unwrap().in_anarchy());
-    assert_eq!(
-        query::city_yields(&s.rules, &s.game, city).gold,
-        initial.gold
-    );
-    assert_eq!(
-        before_research,
-        serde_json::to_string(&s.game.players.get(actor).unwrap().research).unwrap()
-    );
-    assert_eq!(
+    let p = s.game.players.get(actor).unwrap();
+    assert!(!p.in_anarchy());
+    assert_eq!(p.gold, gold);
+    assert!(p.faith > faith);
+    assert_ne!(p.civic_research.investments, culture_before);
+    assert_eq!(serde_json::to_string(&p.research).unwrap(), science_before);
+    assert_ne!(
         border,
         s.game.systems.city_economy.cities[&city].border_culture
     );
-    assert!(production::progress(&s.game, city) > progress);
     assert!(
         ordinary_content::policy_slots(&s.rules, &s.game, actor)
             .unwrap()
@@ -245,6 +317,11 @@ fn full_last_settlement_economy_progress_and_next_activation_boundary() {
             .sum::<u32>()
             > 0
     );
+    end(&mut s);
+    end(&mut s);
+    let p = s.game.players.get(actor).unwrap();
+    assert!(p.gold > gold);
+    assert_ne!(serde_json::to_string(&p.research).unwrap(), science_before);
 }
 
 #[test]
@@ -265,6 +342,23 @@ fn snapshots_and_invalid_history_are_strict_and_boosts_are_non_yield_grants() {
     let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
     // Alter through typed state to avoid relying on arena wire representation.
     let mut invalid = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
+    let player = invalid.game.players.get_mut(PlayerId(0)).unwrap();
+    let valid_phase = std::mem::replace(
+        &mut player.government_phase,
+        GovernmentPhase::StockAnarchy {
+            end_turn: invalid.game.turn + 2,
+        },
+    );
+    assert!(
+        Simulator::from_snapshot_json(s.rules.clone(), &invalid.snapshot_json().unwrap())
+            .is_err_and(|err| err.contains("invalid stock anarchy end turn"))
+    );
+    invalid
+        .game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .government_phase = valid_phase;
     invalid
         .game
         .players
@@ -372,7 +466,6 @@ fn project_completion_rewards_suppressed_but_points_and_callback_survive() {
 
 #[test]
 fn government_generic_modifiers_policy_effects_and_earned_legacy_are_inactive() {
-    use c6_sim::modifier::{Condition, Effect, Modifier, Target};
     let (mut s, city) = fixture();
     let mut rules = (*s.rules).clone();
     let g = rules.governments.get_mut("test_a").unwrap();

@@ -7,18 +7,18 @@ mod adoption;
 use adoption::GovernmentKey;
 pub use adoption::{FreeGovernmentDestinations, GovernmentHistory};
 
-/// Zero remaining settlements still suppresses effects until the next own activation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GovernmentPhase {
     #[default]
     Stable,
-    Anarchy {
-        remaining_owner_settlements: u32,
-    },
+    /// Countdown used by authored rules and older snapshots.
+    Anarchy { remaining_owner_settlements: u32 },
+    /// Stock Anarchy remains active until the owner reaches Culture settlement.
+    StockAnarchy { end_turn: u32 },
 }
 impl crate::model::Player {
     pub fn in_anarchy(&self) -> bool {
-        matches!(self.government_phase, GovernmentPhase::Anarchy { .. })
+        self.government_phase != GovernmentPhase::Stable
     }
     pub fn active_government(&self) -> Option<&str> {
         (!self.in_anarchy() && !self.government.is_empty()).then_some(self.government.as_str())
@@ -57,9 +57,11 @@ pub fn initial_history(name: &str) -> GovernmentHistory {
     history.record_adoption(GovernmentKey::new(name));
     history
 }
+/// Authored Anarchy countdown based on the number of prior adoptions.
 pub fn return_duration(prior_adoptions: u32) -> u32 {
     prior_adoptions.saturating_add(2)
 }
+const STOCK_ANARCHY_DURATION: u32 = 3;
 pub fn initial_tier_history(rules: &Ruleset, key: &str) -> BTreeMap<u8, String> {
     rules
         .governments
@@ -81,7 +83,8 @@ pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, adoption:
     let old = std::mem::take(&mut p.policies);
     let previous = previous_policy_slots(rules, &old, capacity);
     let unassigned_active = old.unassigned_active().to_vec();
-    if uses_stock_access(rules) {
+    let stock = uses_stock_access(rules);
+    if stock {
         p.free_configuration = stock_configuration_open(p);
         p.last_government_adoption_turn = Some(game.turn);
         p.last_policy_change_turn = None;
@@ -92,6 +95,10 @@ pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, adoption:
     let prior = p.government_history.record_adoption(adoption.destination);
     p.government_phase = if prior == 0 {
         GovernmentPhase::Stable
+    } else if stock {
+        GovernmentPhase::StockAnarchy {
+            end_turn: game.turn.saturating_add(STOCK_ANARCHY_DURATION),
+        }
     } else {
         GovernmentPhase::Anarchy {
             remaining_owner_settlements: return_duration(prior),
@@ -120,37 +127,63 @@ pub(crate) fn finish_settlement(game: &mut Game, actor: PlayerId) {
         *remaining_owner_settlements = remaining_owner_settlements.saturating_sub(1);
     }
 }
-pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let p = game.players.get_mut(actor).unwrap();
-    if p.government_phase
-        == (GovernmentPhase::Anarchy {
-            remaining_owner_settlements: 0,
-        })
+pub(crate) fn restore_finished_countdown(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    if !uses_stock_access(rules)
+        && matches!(
+            game.players.get(actor).unwrap().government_phase,
+            GovernmentPhase::Anarchy {
+                remaining_owner_settlements: 0
+            }
+        )
     {
-        p.government_phase = GovernmentPhase::Stable;
-        if uses_stock_access(rules) {
-            p.last_government_adoption_turn = Some(game.turn);
-            p.last_policy_change_turn = None;
-            p.free_configuration = true;
-        }
-        let old = std::mem::take(&mut p.policies);
-        let previous = old
-            .buffered_slots()
-            .map_or_else(Default::default, |groups| {
-                groups
-                    .each_ref()
-                    .map(|group| group.iter().map(Option::as_ref).collect())
-            });
-        let policies = crate::ordinary_content::carry_policy_loadout(
-            rules,
-            game,
-            actor,
-            previous,
-            old.unassigned_active().to_vec(),
-        );
-        game.players.get_mut(actor).unwrap().policies = policies;
-        crate::environment::refresh_owner_free_power(rules, game, actor);
+        restore_government(rules, game, actor);
     }
+}
+
+pub(crate) fn expire_stock_anarchy(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> bool {
+    if !uses_stock_access(rules) {
+        return false;
+    }
+    let expired = match game.players.get(actor).unwrap().government_phase {
+        GovernmentPhase::Stable => false,
+        // Older snapshots count this activation as the last suppressed settlement.
+        GovernmentPhase::Anarchy {
+            remaining_owner_settlements,
+        } => remaining_owner_settlements <= 1,
+        GovernmentPhase::StockAnarchy { end_turn } => game.turn >= end_turn,
+    };
+    if expired {
+        restore_government(rules, game, actor);
+    }
+    expired
+}
+
+fn restore_government(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let p = game.players.get_mut(actor).unwrap();
+    p.government_phase = GovernmentPhase::Stable;
+    if uses_stock_access(rules) {
+        p.last_government_adoption_turn = Some(game.turn);
+    }
+    let old = std::mem::take(&mut p.policies);
+    if uses_stock_access(rules) {
+        grant_policy_configuration(rules, game, actor);
+    }
+    let previous = old
+        .buffered_slots()
+        .map_or_else(Default::default, |groups| {
+            groups
+                .each_ref()
+                .map(|group| group.iter().map(Option::as_ref).collect())
+        });
+    let policies = crate::ordinary_content::carry_policy_loadout(
+        rules,
+        game,
+        actor,
+        previous,
+        old.unassigned_active().to_vec(),
+    );
+    game.players.get_mut(actor).unwrap().policies = policies;
+    crate::environment::refresh_owner_free_power(rules, game, actor);
 }
 pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player, turn: u32) -> Result<(), String> {
     if p.policies
@@ -255,6 +288,13 @@ pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player, turn: u32) -> 
         && remaining_owner_settlements > return_duration(selected_count.saturating_sub(1))
     {
         return Err("anarchy interval exceeds adoption profile".into());
+    }
+    if let GovernmentPhase::StockAnarchy { end_turn } = p.government_phase
+        && (!uses_stock_access(rules)
+            || p.last_government_adoption_turn
+                .is_none_or(|adopted| end_turn != adopted.saturating_add(STOCK_ANARCHY_DURATION)))
+    {
+        return Err("invalid stock anarchy end turn".into());
     }
     if p.in_anarchy()
         && (!p.policies.is_empty() || p.policies.effects_detached() || selected_count < 2)

@@ -206,8 +206,9 @@ fn adoption_order_return_anarchy_and_late_lower_tier_awards_are_distinct_from_co
     assert!(s.game.players.get(ACTOR).unwrap().in_anarchy());
     assert!(ordinary_content::policy_allowed(&s.rules, &s.game, ACTOR, "gov_oligarchy").is_err());
     assert_eq!(serde_json::to_value(&s.game.rng).unwrap(), before);
-    // Finish the actual owner settlements; the foreign interval at zero remains anarchy.
-    for _ in 0..6 {
+    let end_turn = s.game.turn + 3;
+    while s.game.turn < end_turn || s.game.active_player != ACTOR {
+        assert!(s.game.players.get(ACTOR).unwrap().in_anarchy());
         let actor = s.game.active_player;
         configuration_fixture::repair(&mut s, actor);
         s.execute(s.game.active_player, Command::EndTurn).unwrap();

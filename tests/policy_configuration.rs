@@ -2012,11 +2012,17 @@ fn stock_anarchy_return_reopens_policy_access_and_stamps_adoption_turn() {
     finish_round(&mut s);
     assert!(grant(&mut s, "military_tradition", true));
     s.execute(A, government_order("chiefdom")).unwrap();
-    assert!(s.game.players.get(A).unwrap().in_anarchy());
+    let end_turn = s.game.turn + 3;
+    let player = s.game.players.get_mut(A).unwrap();
+    assert_eq!(
+        player.government_phase,
+        government::GovernmentPhase::StockAnarchy { end_turn }
+    );
+    player.free_configuration = false;
     reject_pure(&mut s, Command::UnlockPolicies);
     reject_pure(&mut s, government_order("autocracy"));
 
-    for _ in 0..government::return_duration(1) {
+    while s.game.turn < end_turn {
         finish_round(&mut s);
     }
     let player = s.game.players.get(A).unwrap();
@@ -2024,7 +2030,16 @@ fn stock_anarchy_return_reopens_policy_access_and_stamps_adoption_turn() {
     assert!(player.free_configuration);
     assert_eq!(player.last_policy_change_turn, None);
     assert_eq!(player.last_government_adoption_turn, Some(s.game.turn));
+    assert_eq!(player.policies.len(), 1);
+    assert!(!ordinary_content::policy_effects_enabled(
+        &s.rules, &s.game, A
+    ));
     reject_pure(&mut s, government_order("autocracy"));
+    let fill = first_policy_order(&s);
+    s.execute(A, fill).unwrap();
+    assert!(ordinary_content::policy_effects_enabled(
+        &s.rules, &s.game, A
+    ));
 }
 
 #[test]

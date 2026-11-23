@@ -383,7 +383,7 @@ fn begin_activation(
         }
         None => {}
     }
-    crate::government::begin_activation(rules, game, actor);
+    crate::government::restore_finished_countdown(rules, game, actor);
     game.active_player = actor;
     events.extend(crate::diplomacy::on_player_turn(rules, game, actor));
     crate::diplomacy::first_impressions::on_activation(game, actor);
@@ -410,8 +410,7 @@ fn begin_activation(
         BTreeSet::new()
     };
     settle_owner_economy(rules, game, actor, events, compiled);
-    // Expire anarchy after its final economy settlement, before the next decision.
-    crate::government::begin_activation(rules, game, actor);
+    crate::government::restore_finished_countdown(rules, game, actor);
     let actor_alive = game.players.get(actor).is_some_and(|player| player.alive);
     if stock {
         latch_pending_stock_victory(game);
@@ -867,6 +866,7 @@ fn settle_owner_income<'r>(
             queries: query::CitySettlementQueries::new(actor, improvements),
         };
     }
+    refresh |= crate::government::expire_stock_anarchy(rules, game, actor);
     if refresh {
         income = OwnerIncome::read(rules, game, actor, improvements);
     }
