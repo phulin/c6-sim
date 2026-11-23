@@ -16,9 +16,9 @@ An explicit command ends the activation and settles recurring systems such as To
 
 All choices for major civilizations belong to external policies. Required decisions such as city dispositions, research choices, policy repair and ballots remain pending at their gameplay boundary. City-states, barbarians and free cities use explicit NPC policies.
 
-## Observation and admission
+## Player queries and admission
 
-The observation path projects current visible facts, remembered facts and actor-owned details. It redacts unrevealed strategic resources and concealed units. The action space is a pure function of that projection and the rules. Keep permission facts bounded to what the actor can attempt. For example, a purchase can be unavailable after an unseen ownership change while the remembered tile still omits the present owner.
+`PlayerView` derives visible facts, remembered facts, actor-owned details and available choices from the current game and rules. Queries redact unrevealed strategic resources and concealed units. Keep permission facts bounded to what the actor can attempt. For example, a purchase can be unavailable after an unseen ownership change while the remembered tile still omits the present owner.
 
 A shared assessment can expose documented conditional choices when hidden facts affect outcomes. Navigation permits a known destination even if a hidden obstruction will stop the movement and update knowledge. Typed diplomacy proposals defer private counterpart resource checks until the recipient accepts. Use [the library contract](api-contract.md#structured-choices-and-fog-of-war) for the policy-facing behavior.
 

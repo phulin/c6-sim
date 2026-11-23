@@ -22,5 +22,5 @@ The stock rules cover ordinary Gathering Storm-style matches through the Future 
 
 ## Develop the simulator
 
-- [Architecture](design.md) describes authoritative state, command preparation, observations, turn settlement and modifier ownership.
+- [Architecture](design.md) describes authoritative state, command preparation, player queries, turn settlement and modifier ownership.
 - [Development](development.md) maps features to source files and gives the local test and benchmark commands.
