@@ -257,9 +257,10 @@ fn checked_apostle_promotion_consumes_the_offer_and_draws_extras_once() {
     let selection = EngineCommand::System(SystemCommand::Religion(command("orator")));
     let before = serde_json::to_vec(&sim.game).unwrap();
     assert!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .contains(&selection)
     );
     sim.validate(actor, &selection).unwrap();
@@ -893,10 +894,8 @@ fn pilgrim_chaplain_and_heathen_conversion_have_live_effects() {
 #[test]
 fn checked_heathen_conversion_transfers_only_visible_targets_and_pays_once() {
     use c6_sim::{
-        Command as EngineCommand, Simulator,
-        action_space::{ActionFamily, Availability},
-        systems::SystemCommand,
-        visibility,
+        Command as EngineCommand, Simulator, action_space::Availability, systems::SystemCommand,
+        visibility::unit_visible,
     };
     use std::sync::Arc;
 
@@ -944,15 +943,15 @@ fn checked_heathen_conversion_transfers_only_visible_targets_and_pays_once() {
         rules: Arc::new(rules),
         game,
     };
-    let observe =
-        |sim: &Simulator| visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    let availability = |sim: &Simulator, view: &visibility::Observation| {
-        religion::action_options(&sim.rules, view)
+    let availability = |sim: &Simulator| {
+        sim.player_view()
+            .unwrap()
+            .religion_unit_options(apostle)
             .into_iter()
-            .find(|family| matches!(&family.choices, ActionFamily::Religion(commands) if commands.contains(&command)))
+            .find(|family| family.choices.contains(&order))
             .map(|family| family.availability)
     };
-    assert_eq!(availability(&sim, &observe(&sim)), None);
+    assert_eq!(availability(&sim), None);
     assert_apostle_rejection(
         &mut sim,
         actor,
@@ -981,13 +980,8 @@ fn checked_heathen_conversion_transfers_only_visible_targets_and_pays_once() {
         "exceptional archaeologist ownership transfer unsupported",
     );
 
-    let mut view = observe(&sim);
-    assert_eq!(availability(&sim, &view), Some(Availability::Known));
-    view.known_players.remove(&barbarian);
-    assert!(matches!(
-        availability(&sim, &view),
-        Some(Availability::Conditional { .. })
-    ));
+    assert_eq!(availability(&sim), Some(Availability::Known));
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
 
     let mut standalone = sim.game.clone();
     assert_eq!(
@@ -1028,12 +1022,7 @@ fn checked_heathen_conversion_transfers_only_visible_targets_and_pays_once() {
         sim.game.players.get(barbarian).unwrap().units,
         [concealed_spy, unseen, out_of_range]
     );
-    assert!(
-        !observe(&sim)
-            .units
-            .iter()
-            .any(|(id, _)| *id == concealed_spy)
-    );
+    assert!(!unit_visible(&sim.rules, &sim.game, actor, concealed_spy));
     assert!(!sim.game.units.contains(apostle));
     assert!(
         !sim.game
@@ -1338,13 +1327,9 @@ fn checked_evangelize_exhausts_apostles_and_completes_the_religion_once() {
         rules: Arc::new(rules),
         game,
     };
-    let frame = sim.decision_frame().unwrap();
-    assert!(
-        frame
-            .action_space()
-            .contains(&engine_religion(add_mosque.clone()))
-    );
-    assert!(frame.action_space().contains(&stale_category));
+    let space = sim.player_view().unwrap().action_space().unwrap();
+    assert!(space.contains(&engine_religion(add_mosque.clone())));
+    assert!(space.contains(&stale_category));
     let before = serde_json::to_vec(&sim.game).unwrap();
     for command in [
         evangelize(first, "cathedral"),
@@ -1353,7 +1338,7 @@ fn checked_evangelize_exhausts_apostles_and_completes_the_religion_once() {
         evangelize(foreign_faith, "mosque"),
     ] {
         let command = engine_religion(command);
-        assert!(!frame.action_space().contains(&command));
+        assert!(!space.contains(&command));
         assert!(matches!(
             sim.execute(actor, command),
             Err(Error::Invalid(_))
@@ -1380,9 +1365,10 @@ fn checked_evangelize_exhausts_apostles_and_completes_the_religion_once() {
 
     let finish = engine_religion(add_holy_order);
     assert!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .contains(&finish)
     );
     sim.execute(actor, finish.clone()).unwrap();
@@ -1442,11 +1428,11 @@ fn apostle_decision_offers_respect_known_ownership() {
         Command::LaunchInquisition { apostle },
     ]
     .map(|command| EngineCommand::System(SystemCommand::Religion(command)));
-    let frame = sim.decision_frame().unwrap();
+    let space = sim.player_view().unwrap().action_space().unwrap();
     let before = serde_json::to_vec(&sim.game).unwrap();
     for command in &commands {
         assert!(matches!(
-            frame.action_space().availability(command),
+            space.availability(command),
             Some(Availability::Conditional { .. })
         ));
         assert!(matches!(
@@ -1462,9 +1448,9 @@ fn apostle_decision_offers_respect_known_ownership() {
         .unwrap()
         .known_plots
         .insert(plot, tile);
-    let frame = sim.decision_frame().unwrap();
+    let space = sim.player_view().unwrap().action_space().unwrap();
     for command in commands {
-        assert!(frame.action_space().availability(&command).is_none());
+        assert!(space.availability(&command).is_none());
     }
 }
 
@@ -1498,17 +1484,18 @@ fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
     let stale = EngineCommand::System(SystemCommand::Religion(Command::LaunchInquisition {
         apostle: reserve,
     }));
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&command));
-    assert!(frame.action_space().contains(&stale));
+    let space = sim.player_view().unwrap().action_space().unwrap();
+    assert!(space.contains(&command));
+    assert!(space.contains(&stale));
     let report = sim.execute(actor, command).unwrap();
     assert!(report.events.contains(&"religion command completed".into()));
     assert!(!sim.game.units.contains(apostle));
     assert!(sim.game.systems.religion.inquisitions.contains(&faith));
     assert!(
-        !sim.decision_frame()
+        !sim.player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .contains(&stale)
     );
     let state = serde_json::to_vec(&sim.game).unwrap();
@@ -2744,44 +2731,45 @@ fn unique_founder_districts_use_their_registered_base_families() {
 }
 
 #[test]
-fn observed_religion_choices_do_not_read_foreign_unit_faith_or_rng() {
-    use c6_sim::action_space::{ActionFamily, Availability};
+fn religion_choices_do_not_read_foreign_unit_faith_or_rng() {
+    use c6_sim::{Simulator, action_space::Availability, systems::SystemCommand};
+
     let (r, mut g, a, _) = fixture();
     assert_eq!(g.board.distance(PlotId(10), PlotId(11)), Some(1));
     let faith = found(&r, &mut g, a);
     let own = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
     let enemy = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(faith), 3);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
-    let state = serde_json::to_value(&g).unwrap();
-    let first = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    let choices = religion::action_options(&r, &first);
-    let attack = Command::TheologicalCombat {
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let state = serde_json::to_value(&sim.game).unwrap();
+    let choices = |sim: &Simulator| sim.player_view().unwrap().religion_unit_options(own);
+    let first = choices(&sim);
+    let attack = c6_sim::Command::System(SystemCommand::Religion(Command::TheologicalCombat {
         attacker: own,
         defender: enemy,
-    };
-    assert!(choices.iter().any(|f| {
-        matches!(f.availability, Availability::Conditional { .. })
-            && matches!(&f.choices, ActionFamily::Religion(commands) if commands.contains(&attack))
     }));
-    assert_eq!(state, serde_json::to_value(&g).unwrap());
-    let u = g.units.get_mut(enemy).unwrap();
-    u.religion = None;
-    u.charges = 0;
-    u.promotions.insert("debater".into());
-    let second = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
+    assert!(first.iter().any(|family| {
+        matches!(family.availability, Availability::Conditional { .. })
+            && family.choices.contains(&attack)
+    }));
+    assert_eq!(state, serde_json::to_value(&sim.game).unwrap());
+
+    let unit = sim.game.units.get_mut(enemy).unwrap();
+    unit.religion = None;
+    unit.charges = 0;
+    unit.promotions.insert("debater".into());
     assert_eq!(
-        serde_json::to_value(&first.domains.religion).unwrap(),
-        serde_json::to_value(&second.domains.religion).unwrap()
-    );
-    assert_eq!(
-        serde_json::to_value(choices).unwrap(),
-        serde_json::to_value(religion::action_options(&r, &second)).unwrap()
+        serde_json::to_value(first).unwrap(),
+        serde_json::to_value(choices(&sim)).unwrap()
     );
 }
 
 #[test]
-fn observed_founding_exposes_full_additional_categories_and_name_constraints() {
-    use c6_sim::action_space::ActionFamily;
+fn founding_choices_expose_full_additional_categories_and_name_constraints() {
+    use c6_sim::{Simulator, action_space::ActionFamily};
     let (r, mut g, a, _) = fixture();
     religion::apply(
         &r,
@@ -2792,15 +2780,15 @@ fn observed_founding_exposes_full_additional_categories_and_name_constraints() {
         },
     );
     let prophet = add_unit(&mut g, PlayerId(0), PlotId(10), "great_prophet", None, 0);
-    let o = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    let families = religion::action_options(&r, &o);
-    let options = families
-        .iter()
-        .find_map(|f| match &f.choices {
-            ActionFamily::FoundReligion(x) if x.prophet == prophet => Some(x),
-            _ => None,
-        })
-        .unwrap();
+    let sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let view = sim.player_view().unwrap();
+    let family = view.religion_founding_options(prophet).unwrap();
+    let ActionFamily::FoundReligion(options) = family.choices else {
+        panic!("expected compound founding choices");
+    };
     for additional in ["tithe", "mosque", "holy_order"] {
         let cmd = Command::Found {
             prophet,
@@ -2810,7 +2798,7 @@ fn observed_founding_exposes_full_additional_categories_and_name_constraints() {
             follower: "choral_music".into(),
         };
         assert!(options.contains(&cmd));
-        assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
+        assert!(religion::validate(&sim.rules, &sim.game, PlayerId(0), &cmd).is_ok());
     }
     assert!(!options.name.contains(" "));
 }
@@ -2872,9 +2860,10 @@ fn founding_converts_selected_cities_in_order_and_expends_the_prophet() {
     };
     let command = EngineCommand::System(command);
     assert!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .contains(&command)
     );
     let report = sim.execute(actor, command).unwrap();
@@ -2912,34 +2901,70 @@ fn founding_converts_selected_cities_in_order_and_expends_the_prophet() {
 
 #[test]
 fn unseen_remembered_deployment_owner_is_conditional() {
-    use c6_sim::action_space::{ActionFamily, Availability};
-    let (r, mut g, a, _) = fixture();
-    g.players.get_mut(PlayerId(0)).unwrap().capital = Some(a);
-    let mut o = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    let center = g.cities.get(a).unwrap().plot;
-    let candidates = g.board.neighbors(center);
-    for plot in std::iter::once(center).chain(candidates.iter().copied()) {
-        o.known_tiles.insert(
-            plot,
+    use c6_sim::{Simulator, action_space::Availability, systems::SystemCommand};
+
+    let (rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let center = game.cities.get(city).unwrap().plot;
+    let candidates = game.board.neighbors(center);
+    let hidden = candidates
+        .iter()
+        .copied()
+        .find(|&plot| plot != PlotId(11) && !game.units.iter().any(|(_, unit)| unit.plot == plot))
+        .unwrap();
+    let player = game.players.get_mut(actor).unwrap();
+    player.capital = Some(city);
+    for plot in std::iter::once(center).chain(candidates) {
+        let tile = if plot == hidden {
+            Plot {
+                terrain: Terrain::Grassland,
+                owner: Some(rival),
+                ..Default::default()
+            }
+        } else {
             Plot {
                 terrain: Terrain::Mountain,
                 ..Default::default()
-            },
-        );
-        o.visible.insert(plot);
+            }
+        };
+        player.known_plots.insert(plot, tile.clone());
+        player.visible.insert(plot);
+        *game.board.get_mut(plot).unwrap() = tile;
     }
-    let hidden = candidates[0];
-    o.known_tiles.get_mut(&hidden).unwrap().terrain = Terrain::Grassland;
-    o.known_tiles.get_mut(&hidden).unwrap().owner = Some(PlayerId(1));
-    o.visible.remove(&hidden);
-    assert!(religion::action_options(&r,&o).iter().any(|f|matches!(f.availability,Availability::Conditional{..})&&matches!(&f.choices,ActionFamily::Religion(commands)if commands.contains(&Command::SelectPantheon{belief:"fertility_rites".into()}))));
+    player.visible.remove(&hidden);
+
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let command = c6_sim::Command::System(SystemCommand::Religion(Command::SelectPantheon {
+        belief: "fertility_rites".into(),
+    }));
+    let availability = |sim: &Simulator| {
+        let view = sim.player_view().unwrap();
+        assert!(!view.is_visible(hidden));
+        assert_eq!(view.known_plot(hidden).unwrap().owner, Some(rival));
+        view.pantheon_options()
+            .into_iter()
+            .find(|family| family.choices.contains(&command))
+            .map(|family| family.availability)
+    };
+    let expected = availability(&sim);
+    assert!(matches!(expected, Some(Availability::Conditional { .. })));
+    assert!(sim.validate(actor, &command).is_err());
+    sim.game.board.get_mut(hidden).unwrap().owner = Some(actor);
+    assert!(sim.validate(actor, &command).is_ok());
+    assert_eq!(availability(&sim), expected);
 }
 
 #[test]
 fn congress_religion_resolution_controls_combat_and_foreign_condemnation() {
     use c6_sim::{
-        action_space::{ActionFamily, Availability},
+        Simulator,
+        action_space::Availability,
         congress::{Enactment, Resolution, Side, Target},
+        systems::SystemCommand,
     };
     let (r, mut g, a, _) = fixture();
     let faith = found(&r, &mut g, a);
@@ -2998,11 +3023,20 @@ fn congress_religion_resolution_controls_combat_and_foreign_condemnation() {
         expires: g.turn + 20,
     });
     assert!(religion::validate(&r, &g, PlayerId(0), &condemn).is_ok());
-    let o = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    assert!(religion::action_options(&r, &o).iter().any(|f| matches!(
-        f.availability,
-        Availability::Conditional { .. }
-    ) && matches!(&f.choices,ActionFamily::Religion(cs) if cs.contains(&condemn))));
+    let sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let view = sim.player_view().unwrap();
+    let order = c6_sim::Command::System(SystemCommand::Religion(condemn.clone()));
+    assert!(view.religion_unit_options(military).iter().any(|family| {
+        matches!(family.availability, Availability::Conditional { .. })
+            && family.choices.contains(&order)
+    }));
+    let Simulator {
+        rules: r,
+        game: mut g,
+    } = sim;
     let own = add_unit(
         &mut g,
         PlayerId(0),
@@ -3127,7 +3161,7 @@ fn founder_income_stays_suppressed_even_on_zero_remaining_foreign_interval() {
 }
 
 #[test]
-fn borrowed_religion_orders_match_export_for_owned_scopes_and_visible_contacts() {
+fn religion_orders_match_full_choices_for_owned_scopes_and_visible_contacts() {
     use c6_sim::{
         Simulator,
         action_space::Availability,

@@ -8,7 +8,6 @@ use c6_sim::{
     religion,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
-    visibility,
 };
 
 const MAJOR: PlayerId = PlayerId(0);
@@ -52,28 +51,32 @@ fn issue(target: PlayerId, quest: Quest) -> Command {
     }))
 }
 fn space(sim: &Simulator) -> action_space::ActionSpace {
-    action_space::from_observation(
-        &sim.rules,
-        &visibility::observe_with_rules(&sim.rules, &sim.game, ISSUER).unwrap(),
-    )
+    sim.player_view().unwrap().action_space().unwrap()
 }
 fn offers(sim: &Simulator) -> Vec<Command> {
-    d::observe(&sim.rules, &sim.game, ISSUER)
-        .eligibility
-        .quest_offers
+    let view = sim.player_view().unwrap();
+    [MAJOR, OTHER]
         .into_iter()
-        .flat_map(|(target, quests)| quests.into_iter().map(move |q| issue(target, q)))
+        .flat_map(|target| view.diplomatic_quest_options(target))
+        .flat_map(|family| {
+            let action_space::ActionFamily::Diplomacy(choices) = family.choices else {
+                panic!("expected a quest choice");
+            };
+            choices
+                .into_iter()
+                .map(|choice| Command::System(SystemCommand::Diplomacy(choice)))
+        })
         .collect()
 }
 
 #[test]
-fn normal_city_state_frame_advertises_only_executable_owned_quest_offers() {
+fn city_state_advertises_only_executable_owned_quest_offers() {
     let mut sim = fixture();
     // Actual replay failure: a religion conversion request for a recipient with no religion.
     assert!(sim.game.players.get(MAJOR).unwrap().religion.is_none());
     let impossible = issue(MAJOR, Quest::ConvertReligion);
-    let frame = sim.decision_frame().unwrap();
-    assert!(!frame.action_space().contains(&impossible));
+    let available = space(&sim);
+    assert!(!available.contains(&impossible));
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(ISSUER, impossible.clone()).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
@@ -87,12 +90,7 @@ fn normal_city_state_frame_advertises_only_executable_owned_quest_offers() {
         }
     }
     let command = issue(MAJOR, Quest::TrainUnit("archer".into()));
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(space(&sim).contains(&command));
     {
         let session = sim.decision_session();
         let view = session.player_view().unwrap();
@@ -131,12 +129,7 @@ fn stale_offer_cannot_replace_a_pending_quest() {
     let mut sim = fixture();
     let pending = Quest::TrainUnit("archer".into());
     let stale = issue(MAJOR, Quest::BoostTechnology("pottery".into()));
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&stale)
-    );
+    assert!(space(&sim).contains(&stale));
 
     let report = sim.execute(ISSUER, issue(MAJOR, pending.clone())).unwrap();
     assert!(
@@ -145,12 +138,7 @@ fn stale_offer_cannot_replace_a_pending_quest() {
             .iter()
             .any(|event| event == "Diplomatic action completed")
     );
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&stale)
-    );
+    assert!(!space(&sim).contains(&stale));
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(ISSUER, stale.clone()).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
@@ -218,18 +206,13 @@ fn conversion_offers_exclude_the_city_states_current_religion() {
     });
     let satisfied = issue(MAJOR, Quest::ConvertReligion);
     let replacement = issue(OTHER, Quest::ConvertReligion);
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&satisfied)
-    );
+    assert!(space(&sim).contains(&satisfied));
 
     let city = sim.game.players.get(ISSUER).unwrap().cities[0];
     religion::force_majority(&mut sim.game, city, faith);
-    let frame = sim.decision_frame().unwrap();
-    assert!(!frame.action_space().contains(&satisfied));
-    assert!(frame.action_space().contains(&replacement));
+    let available = space(&sim);
+    assert!(!available.contains(&satisfied));
+    assert!(available.contains(&replacement));
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(ISSUER, satisfied).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
@@ -327,7 +310,7 @@ fn same_kind_can_be_reissued_next_era_but_not_after_completion_in_current_era() 
 }
 
 #[test]
-fn major_observations_do_not_receive_issuer_grants_or_other_recipients_quests() {
+fn major_diplomacy_does_not_disclose_issuer_grants_or_other_recipients_quests() {
     let mut sim = fixture();
     sim.game
         .systems
@@ -348,16 +331,30 @@ fn major_observations_do_not_receive_issuer_grants_or_other_recipients_quests() 
     let json = serde_json::to_string(&major).unwrap();
     assert!(!json.contains("private_recipient_quest"));
     assert!(!json.contains("private_recipient_research"));
-    let mut observation = visibility::observe_with_rules(&sim.rules, &sim.game, ISSUER).unwrap();
-    let mut historical =
-        serde_json::to_value(observation.domains.diplomacy.as_ref().unwrap()).unwrap();
-    historical["eligibility"]
-        .as_object_mut()
-        .unwrap()
-        .remove("quest_offers");
-    observation.domains.diplomacy = Some(serde_json::from_value(historical).unwrap());
+    sim.game.active_player = MAJOR;
+    let view = sim.player_view().unwrap();
+    assert!(view.diplomatic_quest_options(MAJOR).is_empty());
+    assert!(view.diplomatic_quest_options(OTHER).is_empty());
     assert!(
-        !action_space::from_observation(&sim.rules, &observation)
-            .contains(&issue(MAJOR, Quest::TrainUnit("archer".into())))
+        !view
+            .allows(&issue(
+                OTHER,
+                Quest::Research("private_recipient_quest".into())
+            ))
+            .unwrap()
     );
+    let families: Vec<_> = view
+        .diplomatic_scopes()
+        .flat_map(|scope| view.diplomatic_scope_options(scope))
+        .collect();
+    let json = serde_json::to_string(&families).unwrap();
+    assert!(!json.contains("private_recipient_quest"));
+    assert!(!json.contains("private_recipient_research"));
+
+    let issuer = d::observe(&sim.rules, &sim.game, ISSUER);
+    assert!(!issuer.eligibility.quest_offers.is_empty());
+    let mut historical = serde_json::to_value(issuer.eligibility).unwrap();
+    historical.as_object_mut().unwrap().remove("quest_offers");
+    let legacy: d::DiplomacyEligibility = serde_json::from_value(historical).unwrap();
+    assert!(legacy.quest_offers.is_empty());
 }

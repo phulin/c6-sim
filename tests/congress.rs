@@ -2,7 +2,7 @@
 mod fortified_sites;
 
 use c6_sim::{
-    action_space,
+    action_space::{ActionFamily, Family},
     congress::{self as c, *},
     content::stock_ruleset,
     engine::{Command as EngineCommand, Simulator},
@@ -115,7 +115,7 @@ fn explicit_ballots_increasing_cost_refunds_and_outcome_target_tally() {
     );
 }
 #[test]
-fn regular_ballot_price_survives_observation_and_snapshot_round_trips() {
+fn regular_ballot_price_survives_choice_and_snapshot_round_trips() {
     let actor = PlayerId(0);
     for (speed, cost) in [
         (GameSpeed::Online, 50),
@@ -136,16 +136,23 @@ fn regular_ballot_price_survives_observation_and_snapshot_round_trips() {
                 votes,
             }))
         };
-        let frame = sim.decision_frame().unwrap();
-        let json = serde_json::to_string(frame.observation()).unwrap();
-        let observation: c6_sim::visibility::Observation = serde_json::from_str(&json).unwrap();
-        let options = &observation.domains.congress.as_ref().unwrap().ballots[0];
-        assert_eq!(options.max_votes, 5);
+        let view = sim.player_view().unwrap();
+        let family = view
+            .congress_options()
+            .into_iter()
+            .find(|family| matches!(family.choices, ActionFamily::CongressBallot(_)))
+            .unwrap();
+        let json = serde_json::to_string(&family).unwrap();
+        let restored: Family = serde_json::from_str(&json).unwrap();
+        let ActionFamily::CongressBallot(options) = &restored.choices else {
+            panic!("expected a regular ballot family");
+        };
+        assert_eq!(options.votes.max, 5);
         assert_eq!(options.price.cost(1), 0);
         assert_eq!(options.price.cost(5), i64::from(cost));
-        let space = action_space::from_observation(&sim.rules, &observation);
         for (count, accepted) in [(0, false), (1, true), (5, true), (6, false)] {
-            assert_eq!(space.contains(&ballot(count)), accepted);
+            assert_eq!(restored.choices.contains(&ballot(count)), accepted);
+            assert_eq!(view.allows(&ballot(count)).unwrap(), accepted);
             assert_eq!(sim.validate(actor, &ballot(count)).is_ok(), accepted);
         }
         assert!(sim.execute(actor, ballot(6)).is_err());

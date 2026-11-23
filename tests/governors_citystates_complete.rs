@@ -173,12 +173,11 @@ fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
     assert_eq!(rng, serde_json::to_string(&g.rng).unwrap());
 }
 #[test]
-fn levy_decision_frame_only_offers_an_executable_quote() {
+fn levy_options_only_offer_an_executable_quote() {
     use c6_sim::{
         action_space::Availability,
         engine::{Command as EngineCommand, Error, Simulator},
         systems::SystemCommand,
-        visibility::observe_with_rules,
     };
 
     let (mut rules, mut game, _) = fixture();
@@ -221,12 +220,10 @@ fn levy_decision_frame_only_offers_an_executable_quote() {
         game,
     };
     let assert_offer = |sim: &mut Simulator, expected| {
-        let frame = sim.decision_frame().unwrap();
-        let view = frame.observation().domains.diplomacy.as_ref().unwrap();
-        assert_eq!(view.governors_citystates.city_states[0].levy_gold, expected);
+        let diplomacy = d::observe_with_rules(&sim.rules, &sim.game, actor);
         assert_eq!(
-            frame.action_space().availability(&order),
-            expected.as_ref().map(|_| &Availability::Known)
+            diplomacy.governors_citystates.city_states[0].levy_gold,
+            expected
         );
         let session = sim.decision_session();
         let view = session.player_view().unwrap();
@@ -253,7 +250,15 @@ fn levy_decision_frame_only_offers_an_executable_quote() {
     let unavailable = "no eligible army or insufficient levy gold";
     assert_offer(&mut sim, None);
     assert_rejected(&mut sim, unavailable);
-    let rival_before = observe_with_rules(&sim.rules, &sim.game, rival).unwrap();
+    let rival_options = |sim: &mut Simulator| {
+        sim.game.active_player = rival;
+        let view = sim.player_view().unwrap();
+        assert!(!view.is_visible(plot));
+        let options = view.diplomatic_peer_options(cs);
+        sim.game.active_player = actor;
+        serde_json::to_vec(&options).unwrap()
+    };
+    let rival_before = rival_options(&mut sim);
     let warrior = sim.game.units.insert(Unit {
         owner: cs,
         kind: "warrior".into(),
@@ -262,19 +267,12 @@ fn levy_decision_frame_only_offers_an_executable_quote() {
         ..Unit::default()
     });
     sim.game.players.get_mut(cs).unwrap().units.push(warrior);
-    let rival_after = observe_with_rules(&sim.rules, &sim.game, rival).unwrap();
-    assert_eq!(
-        serde_json::to_vec(&rival_after).unwrap(),
-        serde_json::to_vec(&rival_before).unwrap()
-    );
-    let own_view = sim.decision_frame().unwrap();
-    assert!(
-        !own_view
-            .observation()
-            .units
-            .iter()
-            .any(|(id, _)| *id == warrior)
-    );
+    assert_eq!(rival_options(&mut sim), rival_before);
+    let view = sim.player_view().unwrap();
+    assert!(!view.is_visible(plot));
+    assert!(!c6_sim::visibility::unit_visible(
+        &sim.rules, &sim.game, actor, warrior
+    ));
     assert_offer(&mut sim, Some(gold));
 
     sim.game.players.get_mut(actor).unwrap().gold = gold - 1;
@@ -705,12 +703,7 @@ fn influence_round_checkpoint_and_private_observation_work_without_city_states()
         .diplomacy
         .envoy_influence
         .insert(actor, 9900);
-    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor)
-        .unwrap()
-        .domains
-        .diplomacy
-        .unwrap()
-        .governors_citystates;
+    let view = d::observe_governors_citystates(&sim.rules, &sim.game, actor);
     assert!(view.city_states.is_empty());
     assert_eq!(view.envoy_influence_progress.unwrap().bank, 9900);
 

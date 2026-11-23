@@ -1,6 +1,6 @@
 //! Independent approximate public-profile Congress lifecycle tests; no native parity claim.
 use c6_sim::{
-    action_space,
+    action_space::{ActionFamily, Family},
     congress::{self as c, *},
     content::stock_ruleset,
     engine::{Command as EngineCommand, Simulator},
@@ -145,15 +145,22 @@ fn special_ballot_price_bounds_and_refunds_follow_saved_speed() {
                 },
             )))
         };
-        let frame = sim.decision_frame().unwrap();
-        let json = serde_json::to_string(frame.observation()).unwrap();
-        let observation: c6_sim::visibility::Observation = serde_json::from_str(&json).unwrap();
-        let options = &observation.domains.congress.as_ref().unwrap().invitations[0];
+        let view = sim.player_view().unwrap();
+        let family = view
+            .congress_options()
+            .into_iter()
+            .find(|family| matches!(family.choices, ActionFamily::CongressInvitation(_)))
+            .unwrap();
+        let json = serde_json::to_string(&family).unwrap();
+        let restored: Family = serde_json::from_str(&json).unwrap();
+        let ActionFamily::CongressInvitation(options) = &restored.choices else {
+            panic!("expected a special session invitation family");
+        };
         assert_eq!(options.max_votes, 2);
         assert_eq!(options.price.cost(2), i64::from(cost));
-        let space = action_space::from_observation(&sim.rules, &observation);
         for (count, accepted) in [(0, false), (1, true), (2, true), (3, false)] {
-            assert_eq!(space.contains(&ballot(false, count)), accepted);
+            assert_eq!(restored.choices.contains(&ballot(false, count)), accepted);
+            assert_eq!(view.allows(&ballot(false, count)).unwrap(), accepted);
             assert_eq!(sim.validate(actor, &ballot(false, count)).is_ok(), accepted);
         }
         assert!(sim.execute(actor, ballot(false, 3)).is_err());

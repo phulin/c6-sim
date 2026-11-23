@@ -244,9 +244,14 @@ fn holy_site_offer_respects_mvembas_construction_ban() {
             quest: Quest::ConstructDistrict("holy_site".into()),
         }))
     };
-    let frame = s.decision_frame().unwrap();
-    assert!(!frame.action_space().contains(&request(A)));
-    assert!(frame.action_space().contains(&request(B)));
+    let view = s.player_view().unwrap();
+    assert!(!view.allows(&request(A)).unwrap());
+    assert!(view.allows(&request(B)).unwrap());
+    assert!(
+        view.diplomatic_quest_options(B)
+            .iter()
+            .any(|family| family.choices.contains(&request(B)))
+    );
     let before = s.snapshot_json().unwrap();
     assert!(s.execute(CS, request(A)).is_err());
     assert_eq!(s.snapshot_json().unwrap(), before);
@@ -961,12 +966,7 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
         target: B,
         quest: scout_quest.clone(),
     }));
-    assert!(
-        !s.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&request)
-    );
+    assert!(!s.player_view().unwrap().allows(&request).unwrap());
     let before = s.snapshot_json().unwrap();
     assert!(s.execute(CS, request).is_err());
     assert_eq!(s.snapshot_json().unwrap(), before);

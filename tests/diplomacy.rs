@@ -1,5 +1,5 @@
 use c6_sim::{
-    action_space::from_observation,
+    action_space::Availability,
     content::stock_ruleset,
     diplomacy::{self as d, CasusBelli, Command, GovernorKind, Promotion, Terms},
     engine::Simulator,
@@ -201,9 +201,10 @@ fn strategic_trade_uses_available_offer_stock_and_settles_the_accepted_quote() {
     let seller = game.players.get_mut(a).unwrap();
     seller.resources.insert("iron".into(), 15);
     seller.reserved_resources.insert("iron".into(), 6);
-    let offer_options = |game: &Game, actor, target| {
-        let observation = c6_sim::visibility::observe_with_rules(&rules, game, actor).unwrap();
-        d::action_options(&rules, &observation)
+    let offer_options = |sim: &Simulator, target| {
+        sim.player_view()
+            .unwrap()
+            .diplomatic_peer_options(target)
             .into_iter()
             .find_map(|family| match family.choices {
                 ActionFamily::NegotiatedDeal(options) if options.target == target => Some(options),
@@ -215,7 +216,16 @@ fn strategic_trade_uses_available_offer_stock_and_settles_the_accepted_quote() {
     let recipient = game.players.get_mut(b).unwrap();
     recipient.resources.insert("iron".into(), cap);
     recipient.reserved_resources.insert("iron".into(), 1);
-    assert!(matches!(offer_options(&game, b, a).receive.resources["iron"].maximum, Knowledge::Known(1)));
+    game.active_player = b;
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    assert!(matches!(
+        offer_options(&sim, a).receive.resources["iron"].maximum,
+        Knowledge::Known(1)
+    ));
+    sim.game.active_player = a;
     let proposal = Command::Propose {
         target: b,
         give: Terms {
@@ -225,14 +235,16 @@ fn strategic_trade_uses_available_offer_stock_and_settles_the_accepted_quote() {
         receive: Terms::default(),
         duration: 30,
     };
-    assert!(d::validate(&rules, &game, a, &proposal).is_err());
-    assert!(!offer_options(&game, a, b).contains(&proposal));
-    game.players
+    assert!(d::validate(&sim.rules, &sim.game, a, &proposal).is_err());
+    assert!(!offer_options(&sim, b).contains(&proposal));
+    sim.game
+        .players
         .get_mut(a)
         .unwrap()
         .resources
         .insert("iron".into(), 16);
-    assert!(offer_options(&game, a, b).contains(&proposal));
+    assert!(offer_options(&sim, b).contains(&proposal));
+    let Simulator { rules, mut game } = sim;
     act(&rules, &mut game, a, proposal);
 
     // The recipient has room for one. The accepted quantity still settles in full.
@@ -956,15 +968,16 @@ fn direct_citystate_war_forfeits_envoys_even_after_the_citystate_accepts_peace()
     assert_eq!(d::grievances(&game, b, a), 50);
     assert_eq!(d::city_yields(&rules, &game, home).science, 0);
     assert!(d::validate(&rules, &game, a, &Command::SendEnvoy { city_state: cs }).is_err());
-    let observation = c6_sim::visibility::observe_with_rules(&rules, &game, a).unwrap();
-    let send_envoy = c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Diplomacy(
-        Command::SendEnvoy { city_state: cs },
-    ));
-    assert!(
-        !from_observation(&rules, &observation)
-            .representative_commands()
-            .contains(&send_envoy)
+    let sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let envoy = Command::SendEnvoy { city_state: cs };
+    assert_eq!(
+        sim.player_view().unwrap().diplomatic_availability(&envoy),
+        None
     );
+    let Simulator { rules, mut game } = sim;
 
     game.turn = 15;
     let terms = Terms {
@@ -1216,26 +1229,26 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
     assert!(c6_sim::systems::is_at_war(&game, a, cs));
     let envoy = Command::SendEnvoy { city_state: cs };
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    let frame = sim.decision_frame().unwrap();
-    let engine_envoy = frame
-        .action_space()
-        .representative_commands()
-        .into_iter()
-        .find(|command| *command == EngineCommand::System(SystemCommand::Diplomacy(envoy.clone())))
-        .unwrap();
-    let mut legacy = frame.observation().clone();
-    let eligibility = &mut legacy.domains.diplomacy.as_mut().unwrap().eligibility;
-    let mut historical_eligibility = serde_json::to_value(&*eligibility).unwrap();
-    historical_eligibility
+    let engine_envoy = EngineCommand::System(SystemCommand::Diplomacy(envoy.clone()));
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.diplomatic_availability(&envoy),
+        Some(Availability::Known)
+    );
+    assert!(
+        view.diplomatic_peer_options(cs)
+            .iter()
+            .any(|family| family.choices.contains(&engine_envoy))
+    );
+    let diplomacy = d::observe(&sim.rules, &sim.game, a);
+    assert!(diplomacy.eligibility.wartime_envoy_targets.contains(&cs));
+    let mut historical = serde_json::to_value(diplomacy.eligibility).unwrap();
+    historical
         .as_object_mut()
         .unwrap()
         .remove("wartime_envoy_targets");
-    *eligibility = serde_json::from_value(historical_eligibility).unwrap();
-    assert!(
-        !from_observation(&sim.rules, &legacy)
-            .representative_commands()
-            .contains(&engine_envoy)
-    );
+    let legacy: d::DiplomacyEligibility = serde_json::from_value(historical).unwrap();
+    assert!(legacy.wartime_envoy_targets.is_empty());
     let first_score = era_score_without_discoveries(&sim.game);
     sim.execute(a, engine_envoy.clone()).unwrap();
     assert!(c6_sim::systems::is_at_war(&sim.game, a, cs));
@@ -2181,7 +2194,7 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
     assert_eq!(sim.game.rng, control.game.rng);
     assert_eq!(sim.game.units.get(missionary).unwrap().plot, religious_plot);
     assert_eq!(sim.game.units.get(invader).unwrap().plot, enemy_plot);
-    assert_eq!(sim.decision_frame().unwrap().player(), owner);
+    assert_eq!(sim.player_view().unwrap().player(), owner);
     assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
     assert!(sim.game.flow.pending_events.is_empty());
     let position = sim.game.units.get(warrior).unwrap().plot;
@@ -2197,22 +2210,17 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
     .unwrap();
     let report = sim.execute(owner, EngineCommand::EndTurn).unwrap();
     assert_eq!(report.next_player, Some(visitor));
-    let frame = sim.decision_frame().unwrap();
-    assert_eq!(frame.player(), visitor);
-    assert!(!frame.observation().known_players[&owner].open_borders);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), visitor);
+    assert!(!view.known_player(owner).unwrap().open_borders);
     assert!(d::has_open_borders(&sim.rules, &sim.game, visitor, owner));
-    let observed_position = frame
-        .observation()
-        .units
-        .iter()
-        .find_map(|(id, unit)| (*id == warrior).then_some(unit.plot))
-        .unwrap();
-    assert_eq!(observed_position, position);
+    assert_eq!(view.owned_unit(warrior).unwrap().plot, position);
     let reentry = EngineCommand::MoveUnit {
         unit: warrior,
         to: inside,
     };
-    assert!(!frame.action_space().contains(&reentry));
+    assert!(!view.move_unit_destinations(warrior).contains(&inside));
+    assert!(!view.allows(&reentry).unwrap());
     assert!(matches!(
         sim.validate(visitor, &reentry),
         Err(EngineError::Invalid(reason)) if reason == "destination is impassable, closed, or occupied"
