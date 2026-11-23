@@ -682,8 +682,18 @@ fn sail_to_land(sim: &mut Simulator, settler: UnitId) {
         if sim.game.units.get(settler).unwrap().movement.is_empty() {
             next_voyage_turn(sim);
         }
-        sim.execute(PlayerId(0), Command::MoveUnit { unit: settler, to })
-            .unwrap();
+        let command = Command::MoveUnit { unit: settler, to };
+        match sim.execute(PlayerId(0), command.clone()) {
+            Err(c6_sim::engine::Error::Invalid(reason))
+                if reason == "insufficient movement for terrain" =>
+            {
+                next_voyage_turn(sim);
+                sim.execute(PlayerId(0), command).unwrap();
+            }
+            result => {
+                result.unwrap();
+            }
+        }
         assert_eq!(sim.game.units.get(settler).unwrap().plot, to);
     }
 }
