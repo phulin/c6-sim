@@ -860,34 +860,3 @@ pub fn recovery_view(rules: &Ruleset, game: &Game, city: CityId) -> RecoveryView
             .is_some_and(|p| recovery(rules, p)),
     }
 }
-
-/// Visible bars are public; dormant injury, attack history and usage are owner-only.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FortifiedSiteView {
-    pub city: CityId,
-    pub owner: PlayerId,
-    pub plot: PlotId,
-    pub inner_hp: i32,
-    pub capacity: u32,
-    pub remaining: u32,
-    pub completed: bool,
-    pub owned: Option<FortifiedSite>,
-}
-pub fn observe_site(
-    rules: &Ruleset,
-    game: &Game,
-    id: FortifiedSiteId,
-    actor: PlayerId,
-) -> Option<FortifiedSiteView> {
-    let s = site(rules, game, id)?;
-    Some(FortifiedSiteView {
-        city: s.city,
-        owner: s.owner,
-        plot: s.plot,
-        inner_hp: s.inner_hp,
-        capacity: s.capacity,
-        remaining: s.remaining,
-        completed: s.completed,
-        owned: (actor == s.owner).then_some(s),
-    })
-}

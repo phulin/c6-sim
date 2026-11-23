@@ -1669,6 +1669,8 @@ fn rock_band_purchase_uses_owned_city_deployment_and_name_constraint() {
 
 #[test]
 fn rock_band_decisions_rng_venue_and_retirement() {
+    use c6_sim::{action_space::ActionFamily, congress::VotingSession};
+
     let (r, mut g, c, foreign) = fixture();
     let actor = PlayerId(0);
     {
@@ -1698,11 +1700,32 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     let rng = sim.game.rng.clone();
     sim.game.players.get_mut(actor).unwrap().free_configuration = true;
     configuration_fixture::select(&mut sim, actor, &["future_victory_culture"]);
-    let observer = rock_bands::observation(&sim.rules, &sim.game, actor);
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::ZERO;
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.pending_rock_band_promotion_choices(unit)
+            .collect::<Vec<_>>(),
+        rock_bands::PROMOTIONS
+    );
+    assert!(
+        view.rock_band_options(unit)
+            .iter()
+            .all(|option| !matches!(&option.choices, ActionFamily::RockBand(_)))
+    );
+
     sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::ONE;
+    sim.game.phase = Phase::WorldCongress(VotingSession::Regular);
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.pending_rock_band_promotion_choices(unit)
+            .collect::<Vec<_>>(),
+        rock_bands::PROMOTIONS
+    );
+    assert!(view.rock_band_options(unit).is_empty());
+    sim.game.phase = Phase::Decisions;
+
     let view = sim.player_view().unwrap();
     let options = view.rock_band_options(unit);
-    use c6_sim::action_space::ActionFamily;
     assert!(options.iter().any(
         |option| matches!(&option.choices, ActionFamily::RockBand(promotions)
         if promotions.len() == 12)
@@ -1713,17 +1736,40 @@ fn rock_band_decisions_rng_venue_and_retirement() {
             .any(|option| matches!(&option.choices, ActionFamily::RockBandName(_)))
     );
     assert!(view.rock_band_options(UnitId(u32::MAX)).is_empty());
-    assert_eq!(observer.bands[&unit].offered.len(), 12);
     assert!(
-        rock_bands::observation(&sim.rules, &sim.game, PlayerId(1))
-            .bands
-            .is_empty()
+        view.pending_rock_band_promotion_choices(UnitId(u32::MAX))
+            .next()
+            .is_none()
     );
+    let host = PlayerId(1);
+    let plot = sim.game.units.get(unit).unwrap().plot;
+    sim.game.players.get_mut(host).unwrap().visible.insert(plot);
+    sim.game.active_player = host;
+    let rival_view = sim.player_view().unwrap();
+    assert!(rival_view.is_visible(plot));
+    assert!(
+        rival_view
+            .pending_rock_band_promotion_choices(unit)
+            .next()
+            .is_none()
+    );
+    sim.game.active_player = actor;
+
     sim.game.players.get_mut(actor).unwrap().free_configuration = true;
     configuration_fixture::select(&mut sim, actor, &[]);
     assert_eq!(
         sim.game.systems.culture.rock_bands.bands[&unit].offered,
         sampled
+    );
+    assert_eq!(
+        sim.player_view()
+            .unwrap()
+            .pending_rock_band_promotion_choices(unit)
+            .collect::<Vec<_>>(),
+        rock_bands::PROMOTIONS
+            .into_iter()
+            .filter(|promotion| sampled.contains(promotion))
+            .collect::<Vec<_>>()
     );
     assert_eq!(sim.game.rng, rng);
     sim.game.players.get_mut(actor).unwrap().free_configuration = true;
@@ -1750,7 +1796,6 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     u.movement = c6_sim::MovementPoints::from_whole(400);
     assert_eq!(rock_bands::venue(&r, &g, unit).unwrap().base_tourism, 1000);
     assert_eq!(rock_bands::venue(&r, &g, unit).unwrap().level_bonus, 2);
-    let host = PlayerId(1);
     configuration_fixture::neutral_government(&mut r, &mut g, host, [0, 0, 1, 1]);
     g.players
         .get_mut(host)

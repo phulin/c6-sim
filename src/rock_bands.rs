@@ -387,7 +387,7 @@ pub(crate) fn prepare(
     };
     Ok(Plan { actor, operation })
 }
-fn promotion_choices<'a>(
+pub(crate) fn promotion_choices<'a>(
     rules: &Ruleset,
     game: &Game,
     band: &'a Band,
@@ -642,32 +642,6 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     }
     out.retain(|c| validate(rules, game, actor, c).is_ok());
     out
-}
-pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> State {
-    State {
-        purchased: state(game)
-            .purchased
-            .iter()
-            .filter(|(p, _)| **p == actor)
-            .map(|(&p, &n)| (p, n))
-            .collect(),
-        bands: state(game)
-            .bands
-            .iter()
-            .filter(|(_, b)| b.owner == actor)
-            .map(|(&u, b)| {
-                let mut band = b.clone();
-                band.offered = promotion_choices(rules, game, b).collect();
-                (u, band)
-            })
-            .collect(),
-        concerts: state(game)
-            .concerts
-            .iter()
-            .filter(|c| c.owner == actor)
-            .cloned()
-            .collect(),
-    }
 }
 pub fn install_rules(rules: &mut Ruleset) {
     rules.units.insert(

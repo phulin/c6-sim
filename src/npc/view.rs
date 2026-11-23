@@ -298,11 +298,10 @@ impl PolicyFacts<'_> {
             return None;
         }
         // The fortification bar is public for a current, still visible site.
-        crate::fortifications::observe_site(
+        crate::fortifications::site(
             self.rules,
             self.game,
             crate::fortifications::FortifiedSiteId::District(id),
-            self.actor,
         )
         .filter(|site| site.owner == district.owner && site.plot == district.plot)
         .map(|site| site.inner_hp)

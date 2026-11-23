@@ -69,6 +69,20 @@ impl PlayerView<'_> {
             .flat_map(|decisions| decisions.ids())
     }
 
+    /// Pending promotions for one owned Rock Band, including while orders are blocked.
+    /// See [`Self::rock_band_options`] for currently selectable orders.
+    pub fn pending_rock_band_promotion_choices(
+        &self,
+        unit: UnitId,
+    ) -> impl Iterator<Item = rock_bands::Promotion> + '_ {
+        self.owned_unit(unit)
+            .filter(|unit| unit.kind == "rock_band")
+            .and_then(|_| self.game.systems.culture.rock_bands.bands.get(&unit))
+            .filter(|band| band.owner == self.actor)
+            .into_iter()
+            .flat_map(|band| rock_bands::promotion_choices(self.rules, self.game, band))
+    }
+
     /// Owned cities and Rock Bands that may have Rock Band decisions.
     /// Use [`Self::rock_band_scope_options`] to generate choices for one scope,
     /// which may return an empty list.
