@@ -10,6 +10,9 @@ pub struct SystemsState {
     pub(crate) district_types:
         Option<std::sync::Arc<crate::rules::compiled_districts::DistrictTypeNames>>,
     #[serde(skip)]
+    pub(crate) wonder_types:
+        Option<std::sync::Arc<crate::rules::compiled_wonders::WonderTypeNames>>,
+    #[serde(skip)]
     pub(crate) project_names: Option<std::sync::Arc<crate::rules::compiled_projects::ProjectNames>>,
     #[serde(
         default,

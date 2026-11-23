@@ -1321,7 +1321,7 @@ fn army_levy_scores_each_purchase_with_a_six_tile_wartime_threshold() {
     let home = free_plot_at(1);
     city(&mut game, b, far, 1);
     let taj = city(&mut game, a, home, 1);
-    game.world.wonders.insert("taj_mahal".to_string(), taj);
+    game.world.wonders.insert("taj_mahal".into(), taj);
     d::grant_envoys(&rules, &mut game, a, cs, 3);
     game.players.get_mut(a).unwrap().gold = 50_000;
     let score = game.players.get(a).unwrap().era_score;

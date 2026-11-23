@@ -802,7 +802,7 @@ pub fn contextual_production_percent(
     }
     if has(r, p, Trait::GrandTour)
         && let Production::Wonder { kind, .. } = production
-        && r.wonders.get(kind).is_some_and(|d| {
+        && r.wonders.get(kind.as_str()).is_some_and(|d| {
             d.requirements
                 .technology
                 .as_ref()

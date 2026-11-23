@@ -197,7 +197,7 @@ impl<'a> ActivationFacts<'a> {
 fn slot_plot(game: &Game, actor: PlayerId, city: &City, slot: &Slot) -> PlotId {
     game.world
         .wonders
-        .get(&slot.building)
+        .get(slot.building.as_str())
         .and_then(|_| {
             game.board.ids().find(|&id| {
                 game.board.get(id).is_some_and(|tile| {

@@ -152,7 +152,7 @@ fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
             let city = game
                 .world
                 .wonders
-                .get(kind)
+                .get(kind.as_str())
                 .and_then(|id| game.cities.get(*id));
             require(
                 city.is_some_and(|c| plot.owner == Some(c.owner) && c.territory.contains(&id)),
@@ -617,7 +617,7 @@ fn validate_production(
             "invalid district production kind or plot",
         ),
         Production::Wonder { kind, plot, .. } => require(
-            rules.wonders.contains_key(kind) && city.territory.contains(plot),
+            rules.wonders.contains_key(kind.as_str()) && city.territory.contains(plot),
             "invalid wonder production kind or plot",
         ),
         Production::Project(k) => require(
@@ -699,7 +699,7 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     for (k, &city) in &game.world.wonders {
         require(
-            rules.wonders.contains_key(k) && game.cities.contains(city),
+            rules.wonders.contains_key(k.as_str()) && game.cities.contains(city),
             "invalid world wonder",
         )?;
     }

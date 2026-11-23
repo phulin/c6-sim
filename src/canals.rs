@@ -107,10 +107,10 @@ pub fn is_canal(rules: &Ruleset, kind: &str) -> bool {
     rules.districts.get(kind).is_some_and(|d| d.naval_passage)
 }
 pub fn is_panama(rules: &Ruleset, kind: &str) -> bool {
-    rules.wonders.get(kind).is_some_and(|w| {
-        w.effects
-            .contains(&crate::ordinary_content::WonderEffect::Canals)
-    })
+    rules
+        .wonders
+        .get(kind)
+        .is_some_and(crate::rules::WonderDef::has_canal_layout)
 }
 
 pub fn naval_passage(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
@@ -122,9 +122,9 @@ pub fn naval_passage(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
         .is_some_and(|d| {
             d.plot == plot && is_canal(rules, &d.kind) && crate::production::district_operational(d)
         })
-        || p.wonder
-            .as_ref()
-            .is_some_and(|kind| is_panama(rules, kind) && game.world.wonders.contains_key(kind))
+        || p.wonder.as_ref().is_some_and(|kind| {
+            is_panama(rules, kind) && game.world.wonders.contains_key(kind.as_str())
+        })
 }
 
 pub(crate) fn disclosed_naval_passage(

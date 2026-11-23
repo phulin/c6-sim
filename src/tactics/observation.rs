@@ -122,12 +122,12 @@ mod tests {
             let tile = game.board.get_mut(plot).unwrap();
             tile.terrain = Terrain::Coast;
             tile.wonder = Some(kind.clone());
-            game.world.wonders.insert(kind.clone(), CityId(0));
+            game.world.wonders.insert((&kind).into(), CityId(0));
             game.world.wonder_sites.insert(
                 plot,
                 WonderSite {
                     city: CityId(0),
-                    kind,
+                    kind: kind.into(),
                     layout: WonderLayout::Bridge { axis: 0 },
                     status: crate::production::ConstructionStatus::Complete,
                     admitted_feature: None,

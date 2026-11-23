@@ -523,8 +523,14 @@ pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: Unit
             .cities
             .get(*city)
             .is_some_and(|c| c.owner == recipient.owner)
-            && let Some(amount) = rules.wonders.get(key).and_then(wonder_builder_charges)
-            && ledger.entry(key.clone()).or_default().insert(unit)
+            && let Some(amount) = rules
+                .wonders
+                .get(key.as_str())
+                .and_then(wonder_builder_charges)
+            && ledger
+                .entry(key.as_str().to_owned())
+                .or_default()
+                .insert(unit)
         {
             total = total.saturating_add(amount);
         }
@@ -540,7 +546,11 @@ fn grant_existing_builder_charges(rules: &Ruleset, game: &mut Game, actor: Playe
         if source != city {
             continue;
         }
-        let Some(amount) = rules.wonders.get(key).and_then(wonder_builder_charges) else {
+        let Some(amount) = rules
+            .wonders
+            .get(key.as_str())
+            .and_then(wonder_builder_charges)
+        else {
             continue;
         };
         if amount == 0 {
@@ -550,7 +560,7 @@ fn grant_existing_builder_charges(rules: &Ruleset, game: &mut Game, actor: Playe
             .systems
             .ordinary_content
             .builder_charged_units
-            .entry(key.clone())
+            .entry(key.as_str().to_owned())
             .or_default();
         for (id, unit) in game.units.iter_mut().filter(|(_, unit)| {
             unit.owner == actor

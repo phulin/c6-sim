@@ -1078,7 +1078,7 @@ impl TradeRouteContext {
                 .wonders
                 .iter()
                 .filter(move |&(_, &city)| city == source)
-                .filter_map(|(key, _)| rules.wonders.get(key))
+                .filter_map(|(key, _)| rules.wonders.get(key.as_str()))
         };
         if recipient == TradeRouteEndpoint::Origin {
             // Host bonuses precede the destination's international sender payouts.
@@ -2228,7 +2228,7 @@ fn wonder_sources<'a>(
             key,
             city,
             owner: game.cities.get(city)?.owner,
-            definition: rules.wonders.get(key)?,
+            definition: rules.wonders.get(key.as_str())?,
         })
     })
 }

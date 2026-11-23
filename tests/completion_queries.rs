@@ -1728,7 +1728,7 @@ fn construction_choices_include_spatial_production_and_unit_purchases_with_known
         }
         for kind in rules.wonders.keys() {
             let item = Production::Wonder {
-                kind: kind.clone(),
+                kind: kind.into(),
                 plot: *plot,
                 layout: Default::default(),
             };

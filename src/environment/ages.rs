@@ -997,14 +997,14 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
             Production::Wonder { kind, .. } => {
                 let era = rules
                     .wonders
-                    .get(kind)
+                    .get(kind.as_str())
                     .and_then(|d| d.requirements.technology.as_ref())
                     .and_then(|t| rules.technologies.get(t))
                     .map_or(game.world.era, |t| t.era);
                 moments.push((
                     *actor,
                     HistoricMoment::Wonder {
-                        key: kind.clone(),
+                        key: kind.as_str().to_owned(),
                         era,
                     },
                 ));

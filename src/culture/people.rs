@@ -1382,7 +1382,7 @@ impl EffectActivation {
                 } => {
                     production_credited = true;
                     let c = city.unwrap();
-                    let double=early_double&&game.cities.get(c).and_then(|c|c.production.as_ref()).is_some_and(|p|matches!(p,Production::Wonder{kind,..} if rules.wonders.get(kind).is_some_and(|w|w.requirements.technology.as_ref().and_then(|k|rules.technologies.get(k)).is_none_or(|d|d.era<=Era::Classical)&&w.requirements.civic.as_ref().and_then(|k|rules.civics.get(k)).is_none_or(|d|d.era<=Era::Classical))));
+                    let double=early_double&&game.cities.get(c).and_then(|c|c.production.as_ref()).is_some_and(|p|matches!(p,Production::Wonder{kind,..} if rules.wonders.get(kind.as_str()).is_some_and(|w|w.requirements.technology.as_ref().and_then(|k|rules.technologies.get(k)).is_none_or(|d|d.era<=Era::Classical)&&w.requirements.civic.as_ref().and_then(|k|rules.civics.get(k)).is_none_or(|d|d.era<=Era::Classical))));
                     crate::production::add_great_person(
                         rules,
                         game,
@@ -3243,7 +3243,7 @@ pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::en
             actor,
             item: Production::Wonder { kind, .. },
             ..
-        } if rules.wonders.get(kind).is_some_and(|w| {
+        } if rules.wonders.get(kind.as_str()).is_some_and(|w| {
             w.effects
                 .contains(&crate::ordinary_content::WonderEffect::EngineerChargeGrant)
         }) =>

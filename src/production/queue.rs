@@ -1,13 +1,13 @@
 //! Saved future orders share the city's existing placement and investment lifecycle.
 use super::{
     SelectionPlan, apply_investment, apply_selection, continuous, placed_district,
-    plan_queue_activation, plan_start_or_resume, release_unstarted, retire_active,
+    plan_queue_activation, release_unstarted, retire_active,
 };
 use crate::{
     ids::CityId,
     model::{City, Game, Production},
     query::construction,
-    rules::Ruleset,
+    rules::{Ruleset, compiled_construction::ConstructionCatalog},
 };
 use serde::{Deserialize, Serialize};
 
@@ -130,6 +130,7 @@ pub(crate) fn plan_queue_edit(
     game: &Game,
     city: CityId,
     edit: &QueueEdit,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<QueuePlan, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
     let queue = &c.production_bank.queue;
@@ -148,8 +149,11 @@ pub(crate) fn plan_queue_edit(
                 Production::District { .. } | Production::Wonder { .. }
             );
             if starting || spatial {
-                construction::confirm_spatial_acquisition(rules, game, city, item, None)?;
-                let plan = plan_start_or_resume(rules, game, city, item.clone())?;
+                let mut item = item.clone();
+                item.bind_wonder_kind(game.systems.wonder_types.as_ref());
+                construction::confirm_spatial_acquisition(rules, game, city, &item, None, catalog)?;
+                let plan =
+                    super::lifecycle::plan_selection(rules, game, city, item, false, catalog)?;
                 if starting {
                     return Ok(QueuePlan::Start(plan));
                 }
@@ -199,12 +203,13 @@ pub(crate) fn plan_queue_edit(
             Ok(QueuePlan::SwapActive {
                 city,
                 index,
-                selection: plan_queue_activation(rules, game, city, item.clone())?,
+                selection: plan_queue_activation(rules, game, city, item.clone(), catalog)?,
             })
         }
         QueueEdit::Retry => Ok(QueuePlan::Retry {
             city,
-            selection: plan_head(rules, game, city)?.ok_or("no waiting production queue head")?,
+            selection: plan_head(rules, game, city, catalog)?
+                .ok_or("no waiting production queue head")?,
         }),
     }
 }
@@ -265,14 +270,19 @@ pub(crate) fn apply_queue_edit(rules: &Ruleset, game: &mut Game, plan: QueuePlan
     }
 }
 
-fn plan_head(rules: &Ruleset, game: &Game, city: CityId) -> Result<Option<SelectionPlan>, String> {
+fn plan_head(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
+) -> Result<Option<SelectionPlan>, String> {
     let Some(c) = game.cities.get(city).filter(|c| c.production.is_none()) else {
         return Ok(None);
     };
     c.production_bank
         .queue
         .first()
-        .map(|item| plan_queue_activation(rules, game, city, item.clone()))
+        .map(|item| plan_queue_activation(rules, game, city, item.clone(), catalog))
         .transpose()
 }
 
@@ -289,7 +299,7 @@ fn start_head(rules: &Ruleset, game: &mut Game, city: CityId, selection: Selecti
 /// Waiting units pass ordinary training checks when they reach the front.
 pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
     loop {
-        match plan_head(rules, game, city) {
+        match plan_head(rules, game, city, None) {
             Ok(Some(selection)) => {
                 start_head(rules, game, city, selection);
                 return;
@@ -317,7 +327,7 @@ pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
 /// Readiness of the first waiting order when the city has no active order.
 /// A blocked head remains a valid saved directive, and the policy can edit it.
 pub fn queue_head_status(rules: &Ruleset, game: &Game, city: CityId) -> Option<Result<(), String>> {
-    plan_head(rules, game, city)
+    plan_head(rules, game, city, None)
         .transpose()
         .map(|plan| plan.map(|_| ()))
 }

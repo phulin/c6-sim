@@ -2,6 +2,7 @@ use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::{
     InstalledPolicies, compiled_buildings::BuildingKind, compiled_districts::DistrictKind,
     compiled_projects::ProjectKind, compiled_resources::ResourceKind, compiled_units::UnitKind,
+    compiled_wonders::WonderKind,
 };
 use crate::{
     hex::Board,
@@ -15,6 +16,7 @@ use crate::{
         compiled_districts::DistrictTypeNames,
         compiled_projects::ProjectNames,
         compiled_units::UnitTypeNames,
+        compiled_wonders::WonderTypeNames,
     },
     store::Store,
 };
@@ -509,7 +511,7 @@ pub enum Production {
         layout: DistrictLayout,
     },
     Wonder {
-        kind: Key,
+        kind: WonderKind,
         plot: PlotId,
         #[serde(default)]
         layout: WonderLayout,
@@ -528,6 +530,14 @@ impl Production {
 
     pub(crate) fn bind_district_kind(&mut self, names: Option<&Arc<DistrictTypeNames>>) {
         if let Self::District { kind, .. } = self
+            && let Some(names) = names
+        {
+            kind.bind(names);
+        }
+    }
+
+    pub(crate) fn bind_wonder_kind(&mut self, names: Option<&Arc<WonderTypeNames>>) {
+        if let Self::Wonder { kind, .. } = self
             && let Some(names) = names
         {
             kind.bind(names);
@@ -554,7 +564,7 @@ impl Production {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WonderSite {
     pub city: CityId,
-    pub kind: Key,
+    pub kind: WonderKind,
     pub layout: WonderLayout,
     pub status: crate::production::ConstructionStatus,
     /// Historical placement prerequisite, not a feature to recreate on resume.
@@ -1239,7 +1249,7 @@ pub struct World {
     pub difficulty: Option<crate::setup::DifficultySettings>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub king_builder_grants: BTreeMap<PlayerId, crate::setup::BuilderGrant>,
-    pub wonders: BTreeMap<Key, CityId>,
+    pub wonders: BTreeMap<WonderKind, CityId>,
     #[serde(default)]
     pub wonder_sites: BTreeMap<PlotId, WonderSite>,
     pub religions: Store<ReligionId, Religion>,
@@ -1464,6 +1474,60 @@ impl Game {
     pub(crate) fn bind_district_kind(&self, kind: &mut DistrictKind) {
         if let Some(names) = &self.systems.district_types {
             kind.bind(names);
+        }
+    }
+
+    pub(crate) fn bind_wonder_types(&mut self, rules: &Ruleset) {
+        let names = match &self.systems.wonder_types {
+            Some(names) if names.matches(rules) => Arc::clone(names),
+            _ => {
+                let names = WonderTypeNames::new(rules);
+                self.systems.wonder_types = Some(Arc::clone(&names));
+                names
+            }
+        };
+        for site in self.world.wonder_sites.values_mut() {
+            site.kind.bind(&names);
+        }
+        if self
+            .world
+            .wonders
+            .keys()
+            .any(|kind| !kind.is_bound_to(&names))
+        {
+            self.world.wonders = std::mem::take(&mut self.world.wonders)
+                .into_iter()
+                .map(|(mut kind, city)| {
+                    kind.bind(&names);
+                    (kind, city)
+                })
+                .collect();
+        }
+        for (_, city) in self.cities.iter_mut() {
+            for item in city.production_orders_mut() {
+                item.bind_wonder_kind(Some(&names));
+            }
+        }
+    }
+
+    pub(crate) fn unbind_wonder_types(&mut self) {
+        self.systems.wonder_types = None;
+        for site in self.world.wonder_sites.values_mut() {
+            site.kind.unbind();
+        }
+        self.world.wonders = std::mem::take(&mut self.world.wonders)
+            .into_iter()
+            .map(|(mut kind, city)| {
+                kind.unbind();
+                (kind, city)
+            })
+            .collect();
+        for (_, city) in self.cities.iter_mut() {
+            for item in city.production_orders_mut() {
+                if let Production::Wonder { kind, .. } = item {
+                    kind.unbind();
+                }
+            }
         }
     }
 

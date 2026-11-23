@@ -18,6 +18,7 @@ mod compiled_policies;
 pub(crate) mod compiled_projects;
 pub(crate) mod compiled_resources;
 pub(crate) mod compiled_units;
+pub(crate) mod compiled_wonders;
 mod rule_keys;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 
@@ -26,6 +27,7 @@ pub(crate) struct DecisionRules<'r> {
     pub(crate) units: compiled_units::CompiledUnits<'r>,
     projects: compiled_projects::CompiledProjects<'r>,
     districts: compiled_districts::CompiledDistricts<'r>,
+    wonders: compiled_wonders::CompiledWonders<'r>,
     building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
     construction: compiled_construction::CompiledConstruction<'r>,
 }
@@ -38,7 +40,7 @@ impl<'r> DecisionRules<'r> {
         resource_names: std::sync::Arc<ResourceTypeNames>,
         building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
         project_names: std::sync::Arc<compiled_projects::ProjectNames>,
-        district_names: std::sync::Arc<compiled_districts::DistrictTypeNames>,
+        systems: &crate::systems::SystemsState,
     ) -> Self {
         let construction = compiled_construction::CompiledConstruction::new(
             rules,
@@ -52,7 +54,14 @@ impl<'r> DecisionRules<'r> {
                 project_names,
                 &construction,
             ),
-            districts: compiled_districts::CompiledDistricts::new(rules, district_names),
+            districts: compiled_districts::CompiledDistricts::new(
+                rules,
+                systems.district_types.as_ref().map_or_else(
+                    || compiled_districts::DistrictTypeNames::new(rules),
+                    std::sync::Arc::clone,
+                ),
+            ),
+            wonders: compiled_wonders::CompiledWonders::new(rules, systems.wonder_types.as_ref()),
             construction,
             building_names: if building_names.matches(rules) {
                 building_names
@@ -867,6 +876,18 @@ pub struct WonderDef {
     pub amenities: i32,
     pub modifiers: Vec<Modifier>,
 }
+impl WonderDef {
+    pub(crate) fn has_canal_layout(&self) -> bool {
+        self.effects
+            .contains(&crate::ordinary_content::WonderEffect::Canals)
+    }
+
+    pub(crate) fn has_bridge_layout(&self) -> bool {
+        self.placement
+            .contains(&crate::ordinary_content::WonderPlacement::Bridge)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProjectProcess {
     Food,

@@ -343,14 +343,14 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                     .is_some_and(|def| self.luxury_requirement(&def.requirements))
             }
             Production::Wonder { kind, .. } => {
-                rules
-                    .wonders
-                    .get(kind)
-                    .is_some_and(|def| self.luxury_requirement(&def.requirements))
-                    || crate::canals::is_panama(rules, kind)
-                        && rules.districts.values().any(|def| {
-                            def.naval_passage && self.luxury_requirement(&def.requirements)
-                        })
+                wonder_definition(rules, self.catalog.as_ref(), kind).is_some_and(|def| {
+                    self.luxury_requirement(&def.requirements)
+                        || def.has_canal_layout()
+                            && rules.districts.values().any(|district| {
+                                district.naval_passage
+                                    && self.luxury_requirement(&district.requirements)
+                            })
+                })
             }
             Production::Repair(_) => false,
         };
@@ -489,10 +489,12 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             |plot| {
                 self.disclosed_wonder_site(plot).is_some_and(|site| {
                     site.status == ConstructionStatus::Complete
-                        && crate::bridges::is_bridge(rules, &site.kind)
+                        && wonder_definition(rules, self.catalog.as_ref(), &site.kind)
+                            .is_some_and(WonderDef::has_bridge_layout)
                         && matches!(site.layout, WonderLayout::Bridge { .. })
                         && self.actor.known_plots.get(&plot).is_some_and(|p| {
-                            p.wonder.as_ref() == Some(&site.kind) && p.terrain == TileTerrain::Coast
+                            p.wonder.as_deref() == Some(site.kind.as_str())
+                                && p.terrain == TileTerrain::Coast
                         })
                 })
             },
@@ -1035,8 +1037,9 @@ impl CityConstruction<'_, '_, '_> {
         let geometry = self.map.geometry;
         let player = self.view.actor;
         let neighbors = geometry.neighbors(plot);
-        let is_panama =
-            matches!(item, Production::Wonder {kind, ..} if crate::canals::is_panama(rules, kind));
+        let is_panama = matches!(item, Production::Wonder {kind, ..}
+                if wonder_definition(rules, self.view.catalog.as_ref(), kind)
+                    .is_some_and(WonderDef::has_canal_layout));
         let relevant_plots =
             std::iter::once(plot).chain(neighbors.iter().copied().filter(|_| is_panama));
         facts.start_era = game.world.start_era;
@@ -1079,12 +1082,14 @@ impl CityConstruction<'_, '_, '_> {
                     .systems
                     .ordinary_content
                     .completed_wonder_grants
-                    .contains(kind)
+                    .contains(kind.as_str())
             {
-                facts.completed_wonders.insert(kind.clone());
+                facts.completed_wonders.insert(kind.as_str().to_owned());
             }
             if let Some(city) = self.view.own_placed_wonder(kind) {
-                facts.own_wonders_in_progress.insert(kind.clone(), city);
+                facts
+                    .own_wonders_in_progress
+                    .insert(kind.as_str().to_owned(), city);
             }
             if let Some(resources) = game
                 .systems
@@ -1264,23 +1269,32 @@ impl CityConstruction<'_, '_, '_> {
             }
             ConstructionCategory::Wonders => {
                 let game = self.view.quotes.game;
-                let kinds = rules
-                    .wonders
-                    .iter()
-                    .filter(|(kind, def)| {
-                        !game.world.wonders.contains_key(*kind)
-                            && !game
-                                .systems
-                                .ordinary_content
-                                .completed_wonder_grants
-                                .contains(*kind)
-                            && game.world.start_era.allows_wonder(rules, def)
-                            && super::super::requirements_met(content.player, &def.requirements)
-                    })
-                    .collect::<Vec<_>>();
+                let available = |kind: &WonderKind, def: &WonderDef| {
+                    !game.world.wonders.contains_key(kind)
+                        && !game
+                            .systems
+                            .ordinary_content
+                            .completed_wonder_grants
+                            .contains(kind.as_str())
+                        && game.world.start_era.allows_wonder(rules, def)
+                        && super::super::requirements_met(content.player, &def.requirements)
+                };
+                let kinds: Vec<_> = if let Some(catalog) = &self.view.catalog {
+                    catalog
+                        .wonders()
+                        .filter(|(kind, def)| available(kind, def))
+                        .collect()
+                } else {
+                    rules
+                        .wonders
+                        .iter()
+                        .map(|(key, def)| (WonderKind::from(key), def))
+                        .filter(|(kind, def)| available(kind, def))
+                        .collect()
+                };
                 for &plot in &self.city.territory {
-                    for &(kind, _) in &kinds {
-                        if crate::canals::is_panama(rules, kind) {
+                    for (kind, def) in &kinds {
+                        if def.has_canal_layout() {
                             let item = Production::Wonder {
                                 kind: kind.clone(),
                                 plot,
@@ -1309,7 +1323,7 @@ impl CityConstruction<'_, '_, '_> {
                                     layout: WonderLayout::Canal(plan),
                                 });
                             }
-                        } else if crate::bridges::is_bridge(rules, kind) {
+                        } else if def.has_bridge_layout() {
                             if let Some(site) = self.view.disclosed_wonder_site(plot) {
                                 visit(Production::Wonder {
                                     kind: kind.clone(),

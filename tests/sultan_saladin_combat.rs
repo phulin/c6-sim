@@ -428,12 +428,12 @@ fn same_surface_support_follows_bridge_and_canal_connections() {
         let target = g.units.get(b).unwrap().plot;
         let city = fortified_sites::city(&mut g, 1, PlotId(0));
         let kind = "golden_gate_bridge".to_owned();
-        g.world.wonders.insert(kind.clone(), city);
+        g.world.wonders.insert((&kind).into(), city);
         g.world.wonder_sites.insert(
             plot,
             WonderSite {
                 city,
-                kind: kind.clone(),
+                kind: (&kind).into(),
                 layout: WonderLayout::Bridge {
                     axis: u8::from(!connects),
                 },

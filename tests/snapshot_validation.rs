@@ -415,7 +415,7 @@ fn placed_wonders_require_consistent_unique_city_links() {
         .unwrap();
     let kind = sim.rules.wonders.keys().next().unwrap().clone();
     sim.game.board.get_mut(plot).unwrap().wonder = Some(kind.clone());
-    sim.game.world.wonders.insert(kind.clone(), city_id);
+    sim.game.world.wonders.insert((&kind).into(), city_id);
     validate_game(&sim.rules, &sim.game).unwrap();
     let json = sim.snapshot_json().unwrap();
     Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
@@ -434,20 +434,20 @@ fn placed_wonders_require_consistent_unique_city_links() {
 
     let mut game = sim.game.clone();
     game.board.get_mut(plot).unwrap().wonder = None;
-    game.world.wonders.remove(&kind);
+    game.world.wonders.remove(kind.as_str());
     validate_game(&sim.rules, &game).unwrap();
 
     let mut game = sim.game.clone();
     game.board.get_mut(other).unwrap().wonder = Some(kind.clone());
     assert!(validate_game(&sim.rules, &game).is_err());
     let mut game = sim.game.clone();
-    game.world.wonders.remove(&kind);
+    game.world.wonders.remove(kind.as_str());
     assert!(validate_game(&sim.rules, &game).is_err());
     let mut game = sim.game.clone();
     game.board.get_mut(plot).unwrap().wonder = None;
     assert!(validate_game(&sim.rules, &game).is_err());
     let mut game = sim.game.clone();
-    game.world.wonders.insert(kind.clone(), CityId(999));
+    game.world.wonders.insert((&kind).into(), CityId(999));
     assert!(validate_game(&sim.rules, &game).is_err());
     let mut game = sim.game.clone();
     game.board.get_mut(plot).unwrap().owner = Some(PlayerId(0));

@@ -8,11 +8,11 @@ use crate::environment::{
 };
 use crate::geography::ContinentId;
 use crate::hex::{Board, HexGeometry};
-use crate::model::{BuildingKind, DistrictKind, Terrain as TileTerrain};
+use crate::model::{BuildingKind, DistrictKind, Terrain as TileTerrain, WonderKind};
 use crate::ordinary_content::WonderPlacement;
 use crate::production::ConstructionStatus;
 use crate::rules::{
-    ProjectDef, ResourceDef, compiled_construction::ConstructionCatalog,
+    ProjectDef, ResourceDef, WonderDef, compiled_construction::ConstructionCatalog,
     compiled_resources::CompiledResources,
 };
 use crate::space_race::{ExpeditionDestination, SpaceProject, expedition_destination};
@@ -367,6 +367,17 @@ fn district_definition<'r>(
     }
 }
 
+pub(crate) fn wonder_definition<'r>(
+    rules: &'r Ruleset,
+    catalog: Option<&ConstructionCatalog<'_, 'r>>,
+    kind: &WonderKind,
+) -> Option<&'r WonderDef> {
+    match catalog {
+        Some(catalog) => catalog.wonder_definition(kind),
+        None => rules.wonders.get(kind.as_str()),
+    }
+}
+
 fn project_definition<'r>(
     rules: &'r Ruleset,
     catalog: Option<&ConstructionCatalog<'_, 'r>>,
@@ -707,7 +718,7 @@ fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
                 site.status == ConstructionStatus::Placed
                     && game.cities.get(site.city).is_some_and(|c| c.owner == actor)
             })
-            .map(|site| (site.kind.clone(), site.city))
+            .map(|site| (site.kind.as_str().to_owned(), site.city))
             .collect(),
         revealed_resources: game
             .systems
@@ -722,8 +733,9 @@ fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
             .ordinary_content
             .completed_wonder_grants
             .iter()
-            .chain(game.world.wonders.keys())
-            .cloned()
+            .map(String::as_str)
+            .chain(game.world.wonders.keys().map(WonderKind::as_str))
+            .map(str::to_owned)
             .collect(),
         completed_wonders_known: true,
         protected_features: crate::congress::ClearableFeature::ALL
@@ -1179,6 +1191,7 @@ pub(crate) fn confirm_spatial_acquisition(
     city: CityId,
     item: &Production,
     currency: Option<Currency>,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<(), String> {
     let Some(site) = spatial_site(item) else {
         return Ok(());
@@ -1291,7 +1304,7 @@ pub(crate) fn confirm_spatial_acquisition(
         ..Default::default()
     };
     let context = ConstructionContext {
-        catalog: None,
+        catalog,
         content: &ContentAccess::new(rules, player),
         city_id: city,
         city: c,
@@ -1796,6 +1809,7 @@ fn wonder_placement(
     context: &ConstructionContext<'_>,
     plot: PlotId,
     kind: &str,
+    def: &WonderDef,
     uncertain: &mut Option<String>,
 ) -> Result<(), String> {
     let ConstructionContext {
@@ -1807,7 +1821,6 @@ fn wonder_placement(
         ..
     } = *context;
     let (rules, player) = (content.rules, content.player);
-    let def = rules.wonders.get(kind).ok_or("unknown wonder")?;
     if !facts.start_era.allows_wonder(rules, def) {
         return Err("wonder unavailable for the selected Start Era".into());
     }
@@ -2415,8 +2428,9 @@ fn eligibility(
             }) {
                 return Err("city is already constructing this wonder on another plot".into());
             }
-            wonder_placement(context, *plot, kind, unknown)?;
-            if crate::canals::is_panama(rules, kind) {
+            let def = wonder_definition(rules, context.catalog, kind).ok_or("unknown wonder")?;
+            wonder_placement(context, *plot, kind, def, unknown)?;
+            if def.has_canal_layout() {
                 let WonderLayout::Canal(plan) = layout else {
                     return Err("Canal wonder requires an explicit layout".into());
                 };
@@ -2431,7 +2445,7 @@ fn eligibility(
                         return Err("invalid Canal wonder layout or side footprint".into());
                     }
                 }
-            } else if crate::bridges::is_bridge(rules, kind) {
+            } else if def.has_bridge_layout() {
                 let WonderLayout::Bridge { axis } = layout else {
                     return Err("bridge requires an explicit axis".into());
                 };
@@ -2451,7 +2465,7 @@ fn eligibility(
             } else if !matches!(layout, WonderLayout::SinglePlot) {
                 return Err("wonder does not support the selected layout".into());
             }
-            &rules.wonders[kind].requirements
+            &def.requirements
         }
         Production::Project(k) => {
             let kind = k.as_str();
@@ -2881,6 +2895,7 @@ fn truth_acquisition_assessment(
     city: CityId,
     item: &Production,
     method: AcquisitionMethod,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<AcquisitionAssessment, String> {
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
@@ -2944,7 +2959,7 @@ fn truth_acquisition_assessment(
     }
     let map = truth_map(game);
     let context = ConstructionContext {
-        catalog: None,
+        catalog,
         content: &content,
         city_id: city,
         city: c,
@@ -2974,6 +2989,7 @@ pub(crate) fn truth_can_construct_building(
         city,
         &Production::Building(game.building_kind_for_key(key)),
         AcquisitionMethod::Production,
+        None,
     )
     .map(|_| ())
 }
@@ -3041,7 +3057,8 @@ pub(crate) fn truth_wonder_placement(
         fundable_successors: None,
     };
     let mut uncertain = None;
-    wonder_placement(&context, plot, kind, &mut uncertain)?;
+    let def = rules.wonders.get(kind).ok_or("unknown wonder")?;
+    wonder_placement(&context, plot, kind, def, &mut uncertain)?;
     if let Some(reason) = uncertain {
         return Err(format!("incomplete placement context: {reason}"));
     }
@@ -3055,26 +3072,23 @@ pub(super) fn truth_can_acquire(
     item: &Production,
     method: AcquisitionMethod,
 ) -> Result<(), String> {
-    truth_acquisition_assessment(rules, game, city, item, method).map(|_| ())
+    truth_acquisition_assessment(rules, game, city, item, method, None).map(|_| ())
 }
 
-pub(super) fn truth_selection_payment(
+pub(crate) fn selection_payment(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     item: &Production,
+    from_queue: bool,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<Option<ResourcePayment>, String> {
-    truth_acquisition_assessment(rules, game, city, item, AcquisitionMethod::Selection)
-        .map(|assessment| assessment.resource_payment)
-}
-
-pub(crate) fn queue_front_payment(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    item: &Production,
-) -> Result<Option<ResourcePayment>, String> {
-    truth_acquisition_assessment(rules, game, city, item, AcquisitionMethod::QueuePromotion)
+    let method = if from_queue {
+        AcquisitionMethod::QueuePromotion
+    } else {
+        AcquisitionMethod::Selection
+    };
+    truth_acquisition_assessment(rules, game, city, item, method, catalog)
         .map(|assessment| assessment.resource_payment)
 }
 
@@ -3109,6 +3123,7 @@ pub(super) fn truth_purchase_assessment(
         city,
         item,
         AcquisitionMethod::Purchase { faith },
+        None,
     )
 }
 
@@ -3307,7 +3322,7 @@ mod tests {
                 ResourceTypeNames::new(rules),
                 names,
                 ProjectNames::new(rules),
-                crate::rules::compiled_districts::DistrictTypeNames::new(rules),
+                &bound.systems,
             );
             let mut foreign = named.clone();
             let foreign_names = foreign.bind_building_types(&foreign_rules);
@@ -3597,7 +3612,7 @@ mod tests {
             resource_names,
             BuildingNames::new(rules),
             ProjectNames::new(rules),
-            crate::rules::compiled_districts::DistrictTypeNames::new(rules),
+            &sim.game.systems,
         );
         let commands = [
             select(city, Production::Unit("scout".into())),

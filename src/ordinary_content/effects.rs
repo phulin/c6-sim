@@ -29,7 +29,12 @@ pub(crate) fn owned_wonder_definitions<'a>(
         .wonders
         .iter()
         .filter(move |(_, city)| game.cities.get(**city).is_some_and(|c| c.owner == actor))
-        .filter_map(|(key, city)| rules.wonders.get(key).map(|w| (key.as_str(), *city, w)))
+        .filter_map(|(key, city)| {
+            rules
+                .wonders
+                .get(key.as_str())
+                .map(|w| (key.as_str(), *city, w))
+        })
 }
 pub fn has_building(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> bool {
     game.cities
@@ -837,7 +842,7 @@ pub(crate) fn loyalty_wonder_areas<'a>(
         }
         let radius = rules
             .wonders
-            .get(key)?
+            .get(key.as_str())?
             .effects
             .iter()
             .filter_map(|effect| match *effect {

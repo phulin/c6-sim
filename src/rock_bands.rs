@@ -161,7 +161,7 @@ fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> 
     if plot
         .wonder
         .as_ref()
-        .is_some_and(|w| game.world.wonders.contains_key(w))
+        .is_some_and(|w| game.world.wonders.contains_key(w.as_str()))
     {
         consider(1000, u8::from(has(Promotion::AlbumCoverArt)));
     }

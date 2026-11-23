@@ -745,7 +745,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
         }) {
             let key = r.wonders.keys().next().unwrap().clone();
             g.cities.get_mut(c).unwrap().production = Some(Production::Wonder {
-                kind: key,
+                kind: key.into(),
                 plot: PlotId(66),
                 layout: Default::default(),
             });

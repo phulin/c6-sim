@@ -278,7 +278,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 Production::Wonder { kind, .. } => {
                     if source == crate::engine::ProductionSource::Production
                         && owns(r, g, actor, Trait::AbuSimbel)
-                        && let Some(d) = r.wonders.get(kind)
+                        && let Some(d) = r.wonders.get(kind.as_str())
                     {
                         reward(
                             r,
@@ -296,7 +296,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     {
                         let era = r
                             .wonders
-                            .get(kind)
+                            .get(kind.as_str())
                             .and_then(|w| {
                                 w.requirements
                                     .technology
@@ -737,7 +737,7 @@ pub(crate) fn culture_bomb_plots(
             || tile
                 .wonder
                 .as_ref()
-                .is_some_and(|key| g.world.wonders.contains_key(key))
+                .is_some_and(|key| g.world.wonders.contains_key(key.as_str()))
         {
             continue;
         }

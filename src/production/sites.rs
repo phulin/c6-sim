@@ -2,8 +2,8 @@
 use super::ConstructionStatus;
 use crate::{
     ids::{CityId, PlotId},
-    model::{Feature, Game, Production, WonderLayout, WonderSite},
-    rules::{ResourceClass, Ruleset},
+    model::{Feature, Game, Production, WonderKind, WonderLayout, WonderSite},
+    rules::{ResourceClass, Ruleset, WonderDef},
 };
 
 pub fn wonder_layout(game: &Game, plot: PlotId) -> Option<&WonderLayout> {
@@ -17,9 +17,13 @@ pub fn wonder_site_reserved(game: &Game, plot: PlotId) -> bool {
 /// Retention belongs to the installed definition, including custom content.
 /// Floodplains and other non-clearable features remain independently of vegetation.
 pub fn wonder_preserves_feature(rules: &Ruleset, kind: &str, feature: Option<Feature>) -> bool {
+    preserves_feature(rules.wonders.get(kind), feature)
+}
+
+pub(super) fn preserves_feature(definition: Option<&WonderDef>, feature: Option<Feature>) -> bool {
     feature.is_some_and(|feature| {
         crate::feature_removal::definition(feature).is_none()
-            || rules.wonders.get(kind).is_some_and(|definition| {
+            || definition.is_some_and(|definition| {
                 definition.effects.contains(
                     &crate::ordinary_content::WonderEffect::PreserveFeature(feature),
                 )
@@ -31,14 +35,15 @@ pub(crate) fn place_wonder(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    kind: &str,
+    kind: &WonderKind,
     plot: PlotId,
     layout: &WonderLayout,
+    preserve_feature: bool,
 ) {
     let admitted_feature = game.board.get(plot).expect("validated wonder plot").feature;
     let site = WonderSite {
         city,
-        kind: kind.into(),
+        kind: kind.clone(),
         layout: layout.clone(),
         status: ConstructionStatus::Placed,
         admitted_feature,
@@ -49,7 +54,7 @@ pub(crate) fn place_wonder(
     );
     let owner = game.cities.get(city).unwrap().owner;
     let road = crate::RouteTier::for_era(game.players.get(owner).unwrap().era);
-    if !wonder_preserves_feature(rules, kind, admitted_feature) {
+    if !preserve_feature {
         crate::vegetation::set_feature(game, plot, None);
     }
     let tile = game.board.get_mut(plot).unwrap();
@@ -74,20 +79,23 @@ pub(crate) fn complete_wonder_site(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    kind: &str,
+    kind: &WonderKind,
     plot: PlotId,
     layout: &WonderLayout,
 ) {
     if !game.world.wonder_sites.contains_key(&plot) {
-        place_wonder(rules, game, city, kind, plot, layout);
+        let feature = game.board.get(plot).expect("validated wonder plot").feature;
+        let preserve_feature = wonder_preserves_feature(rules, kind, feature);
+        place_wonder(rules, game, city, kind, plot, layout, preserve_feature);
     }
     let site = game.world.wonder_sites.get_mut(&plot).unwrap();
     assert!(
-        site.city == city && site.kind == kind && site.layout == *layout,
+        site.city == city && site.kind == *kind && site.layout == *layout,
         "validated wonder completion site"
     );
+    site.kind = kind.clone();
     site.status = ConstructionStatus::Complete;
-    game.board.get_mut(plot).unwrap().wonder = Some(kind.into());
+    game.board.get_mut(plot).unwrap().wonder = Some(kind.as_str().to_owned());
 }
 
 /// Destruction removes a physical footprint and its matching commitment. Historical
@@ -158,7 +166,7 @@ pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), 
             if !game.world.wonder_sites.get(&plot).is_some_and(|site| {
                 site.kind == *kind
                     && site.status == ConstructionStatus::Complete
-                    && game.world.wonders.get(kind) == Some(&site.city)
+                    && game.world.wonders.get(kind.as_str()) == Some(&site.city)
                     && matches!(&site.layout, WonderLayout::Canal(_))
             }) {
                 return Err(
@@ -173,7 +181,7 @@ pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), 
             .get(site.city)
             .ok_or("wonder site city missing")?;
         let tile = game.board.get(plot).ok_or("wonder site plot missing")?;
-        if !rules.wonders.contains_key(&site.kind)
+        if !rules.wonders.contains_key(site.kind.as_str())
             || !c.territory.contains(&plot)
             || tile.owner != Some(c.owner)
             || tile.city.is_some()
@@ -194,7 +202,7 @@ pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), 
                 }
             }
             ConstructionStatus::Complete => {
-                if tile.wonder.as_ref() != Some(&site.kind)
+                if tile.wonder.as_deref() != Some(site.kind.as_str())
                     || game.world.wonders.get(&site.kind) != Some(&site.city)
                     || c.production_bank.investment(&target).is_some()
                 {

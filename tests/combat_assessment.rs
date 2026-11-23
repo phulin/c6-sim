@@ -660,12 +660,12 @@ fn robot_bridge_arrival_matches_authoritative_nonembarking_surface() {
         .cities
         .push(city);
     let kind = "golden_gate_bridge".to_string();
-    s.game.world.wonders.insert(kind.clone(), city);
+    s.game.world.wonders.insert((&kind).into(), city);
     s.game.world.wonder_sites.insert(
         center,
         WonderSite {
             city,
-            kind: kind.clone(),
+            kind: (&kind).into(),
             layout: WonderLayout::Bridge { axis: 0 },
             status: c6_sim::production::ConstructionStatus::Complete,
             admitted_feature: None,

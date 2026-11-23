@@ -234,7 +234,7 @@ fn non_luxury_amenities_with_modifiers(
     }
     for (kind, id) in &game.world.wonders {
         if game.cities.get(*id).is_some_and(|c| c.plot == city.plot) {
-            total += rules.wonders.get(kind).map_or(0, |d| d.amenities);
+            total += rules.wonders.get(kind.as_str()).map_or(0, |d| d.amenities);
         }
     }
     let (trait_amenities, trait_luxuries) =
@@ -1861,7 +1861,7 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
             .map(|d| crate::formation_production::production_cost(d.cost, k)),
         Production::Building(k) => rules.buildings.get(k.as_str()).map(|d| d.cost),
         Production::District { kind, .. } => rules.districts.get(kind.as_str()).map(|d| d.cost),
-        Production::Wonder { kind, .. } => rules.wonders.get(kind).map(|d| d.cost),
+        Production::Wonder { kind, .. } => rules.wonders.get(kind.as_str()).map(|d| d.cost),
         Production::Project(k) => rules
             .projects
             .get(k.as_str())
@@ -2049,15 +2049,6 @@ pub fn can_purchase(
     )
 }
 
-pub(crate) fn selection_payment(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    item: &Production,
-) -> Result<Option<crate::unit_economy::ResourcePayment>, String> {
-    construction::truth_selection_payment(rules, game, city, item)
-}
-
 pub(crate) fn purchase_assessment(
     rules: &Ruleset,
     game: &Game,
@@ -2175,7 +2166,7 @@ pub(crate) fn modifiers<'a>(
     }
     for (kind, id) in &game.world.wonders {
         if let Some(source) = game.cities.get(*id).filter(|c| c.owner == owner)
-            && let Some(w) = rules.wonders.get(kind)
+            && let Some(w) = rules.wonders.get(kind.as_str())
         {
             result.extend(w.modifiers.iter().filter(|m| relevant(source, m)));
         }

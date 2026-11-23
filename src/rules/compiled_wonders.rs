@@ -1,0 +1,300 @@
+//! Dense world wonder identities scoped to one installed ruleset.
+use super::{Ruleset, WonderDef, rule_keys::rule_kind};
+use crate::ids::Id;
+use std::{borrow::Borrow, sync::Arc};
+
+rule_kind!(
+    /// The ruleset key shared by world wonder orders, sites, and ownership.
+    WonderKind,
+    WonderTypeId,
+    WonderTypeNames
+);
+
+impl WonderTypeNames {
+    pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
+        Self::from_map(&rules.wonders)
+    }
+
+    pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
+        self.matches_map(&rules.wonders)
+    }
+
+    fn kind(self: &Arc<Self>, id: WonderTypeId) -> WonderKind {
+        WonderKind(self.bound_key(id))
+    }
+}
+
+impl WonderKind {
+    pub(crate) fn is_bound_to(&self, names: &Arc<WonderTypeNames>) -> bool {
+        self.0.bound_id(names).is_some()
+    }
+
+    pub(crate) fn unbind(&mut self) {
+        self.0.unbind();
+    }
+}
+
+impl PartialEq<str> for WonderKind {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl Borrow<str> for WonderKind {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+pub(crate) struct CompiledWonders<'r> {
+    names: Arc<WonderTypeNames>,
+    entries: Vec<&'r WonderDef>,
+}
+
+impl<'r> CompiledWonders<'r> {
+    pub(crate) fn new(rules: &'r Ruleset, names: Option<&Arc<WonderTypeNames>>) -> Self {
+        Self {
+            names: names
+                .filter(|names| names.matches(rules))
+                .map_or_else(|| WonderTypeNames::new(rules), Arc::clone),
+            entries: rules.wonders.values().collect(),
+        }
+    }
+
+    pub(crate) fn definition_for(&self, kind: &WonderKind) -> Option<&'r WonderDef> {
+        let id = kind.0.id_for(&self.names)?;
+        self.entries.get(id.index()).copied()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (WonderKind, &'r WonderDef)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .map(|(index, &def)| (self.names.kind(WonderTypeId::from_index(index)), def))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        action_space::{ActionFamily, Availability},
+        engine::{Command, Simulator, complete_city_production},
+        ids::CityId,
+        model::{Game, Production, WonderLayout},
+        production::{self, ConstructionStatus, QueueEdit},
+        rules::rule_keys::RuleKey,
+        setup::{GameConfig, new_game},
+    };
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn wonder_ordinals_are_checked_against_the_installed_names() {
+        let mut source = Ruleset::default();
+        for key in ["shared", "source_only"] {
+            source.wonders.insert(key.into(), WonderDef::default());
+        }
+        let mut target = Ruleset::default();
+        for (key, cost) in [("authored", 20), ("shared", 40)] {
+            target.wonders.insert(
+                key.into(),
+                WonderDef {
+                    cost,
+                    ..WonderDef::default()
+                },
+            );
+        }
+        let source_names = WonderTypeNames::new(&source);
+        let target_names = WonderTypeNames::new(&target);
+        let mut shared = source_names.kind(WonderTypeId(0));
+        let mut removed = source_names.kind(WonderTypeId(1));
+        let compiled = CompiledWonders::new(&target, Some(&source_names));
+        assert_eq!(compiled.definition_for(&shared).unwrap().cost, 40);
+        assert!(compiled.definition_for(&removed).is_none());
+
+        shared.bind(&target_names);
+        removed.bind(&target_names);
+        assert_eq!(shared.0.bound_id(&target_names), Some(WonderTypeId(1)));
+        assert!(matches!(removed.0, RuleKey::Named(_)));
+        assert_eq!(removed, "source_only");
+
+        let installed = CompiledWonders::new(&target, Some(&target_names));
+        for (index, (kind, definition)) in installed.iter().enumerate() {
+            assert_eq!(kind.0.bound_id(&target_names), Some(WonderTypeId(index)));
+            assert!(std::ptr::eq(
+                installed.definition_for(&kind).unwrap(),
+                definition,
+            ));
+        }
+
+        let world_wonders = BTreeMap::from([
+            (shared, CityId(4)),
+            (target_names.kind(WonderTypeId(0)), CityId(5)),
+            (removed, CityId(6)),
+        ]);
+        let json = serde_json::to_string(&world_wonders).unwrap();
+        assert_eq!(json, r#"{"authored":5,"shared":4,"source_only":6}"#);
+        let decoded: BTreeMap<WonderKind, CityId> = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, world_wonders);
+        assert_eq!(decoded.get("shared"), Some(&CityId(4)));
+        assert!(
+            decoded
+                .keys()
+                .all(|kind| matches!(kind.0, RuleKey::Named(_)))
+        );
+    }
+
+    #[test]
+    fn wonder_commands_bind_saved_orders_and_their_physical_reservation() {
+        let key = "authored_world_wonder";
+        let mut rules = Ruleset::stock();
+        rules.wonders.insert(
+            key.into(),
+            WonderDef {
+                name: "Authored World Wonder".into(),
+                cost: 500,
+                ..WonderDef::default()
+            },
+        );
+        let rules = Arc::new(rules);
+        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+        let actor = sim.game.active_player;
+        let founding = sim
+            .decision()
+            .legal_commands
+            .into_iter()
+            .find(|command| matches!(command, Command::FoundCity { .. }))
+            .unwrap();
+        sim.execute(actor, founding).unwrap();
+        let command = {
+            let session = sim.decision_session();
+            session
+                .player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .families
+                .into_iter()
+                .filter(|family| family.availability == Availability::Known)
+                .filter_map(|family| match family.choices {
+                    ActionFamily::Base(commands) => Some(commands),
+                    _ => None,
+                })
+                .flatten()
+                .find(|command| {
+                    matches!(command, Command::SetProduction {
+                        production: Production::Wonder { kind, layout: WonderLayout::SinglePlot, .. },
+                        ..
+                    } if kind == key)
+                })
+                .expect("the installed wonder is advertised on a visible owned plot")
+        };
+        assert!(matches!(&command, Command::SetProduction {
+            production: Production::Wonder { kind, .. }, ..
+        } if matches!(kind.0, RuleKey::Bound { .. })));
+
+        let wire = serde_json::to_string(&command).unwrap();
+        let command = serde_json::from_str::<Command>(&wire).unwrap();
+        let Command::SetProduction {
+            city,
+            production: order @ Production::Wonder { plot, .. },
+        } = command.clone()
+        else {
+            panic!("expected a Wonder order");
+        };
+        assert!(
+            matches!(&order, Production::Wonder { kind, .. } if matches!(kind.0, RuleKey::Named(_)))
+        );
+
+        let check = |game: &Game, active: bool| {
+            let names = game.systems.wonder_types.as_ref().unwrap();
+            let installed = names.resolve(key).unwrap();
+            let site = &game.world.wonder_sites[&plot];
+            assert_eq!(site.kind.0.bound_id(names), Some(installed));
+            assert_eq!(site.status, ConstructionStatus::Placed);
+            let city = game.cities.get(city).unwrap();
+            let current = if active {
+                city.production.as_ref().unwrap()
+            } else {
+                city.production_bank.queue.first().unwrap()
+            };
+            for item in [
+                current,
+                &city.production_bank.investment(&order).unwrap().item,
+            ] {
+                let Production::Wonder { kind, .. } = item else {
+                    panic!("expected the reserved Wonder order");
+                };
+                assert_eq!(item, &order);
+                assert_eq!(kind.0.bound_id(names), Some(installed));
+            }
+        };
+
+        sim.decision_session().execute(actor, command).unwrap();
+        check(&sim.game, true);
+        production::add(&rules, &mut sim.game, city, 123).unwrap();
+        sim.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: Production::Unit("scout".into()),
+            },
+        )
+        .unwrap();
+        sim.decision_session()
+            .execute(
+                actor,
+                Command::EditProductionQueue {
+                    city,
+                    edit: QueueEdit::Append {
+                        item: order.clone(),
+                    },
+                },
+            )
+            .unwrap();
+        check(&sim.game, false);
+
+        let json = sim.snapshot_json().unwrap();
+        let snapshot: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let named: Game = serde_json::from_value(snapshot["game"].clone()).unwrap();
+        assert!(matches!(
+            named.world.wonder_sites[&plot].kind.0,
+            RuleKey::Named(_)
+        ));
+        let mut reloaded = Simulator::from_snapshot_json(rules, &json).unwrap();
+        assert_eq!(reloaded.snapshot_json().unwrap(), json);
+        check(&reloaded.game, false);
+        reloaded
+            .decision_session()
+            .execute(
+                actor,
+                Command::EditProductionQueue {
+                    city,
+                    edit: QueueEdit::SwapActive { index: 0 },
+                },
+            )
+            .unwrap();
+        check(&reloaded.game, true);
+        assert_eq!(production::progress(&reloaded.game, city), 123);
+
+        production::add(&reloaded.rules, &mut reloaded.game, city, 377).unwrap();
+        assert!(complete_city_production(
+            &reloaded.rules,
+            &mut reloaded.game,
+            city,
+            &mut Vec::new(),
+        ));
+        let names = reloaded.game.systems.wonder_types.as_ref().unwrap();
+        let (completed, owner) = reloaded.game.world.wonders.get_key_value(key).unwrap();
+        assert_eq!(*owner, city);
+        assert_eq!(completed.0.bound_id(names), names.resolve(key));
+        let site = &reloaded.game.world.wonder_sites[&plot];
+        assert_eq!(site.kind.0.bound_id(names), completed.0.bound_id(names));
+        assert_eq!(site.status, ConstructionStatus::Complete);
+        assert_eq!(
+            crate::query::can_produce(&reloaded.rules, &reloaded.game, city, &order).unwrap_err(),
+            "wonder already completed",
+        );
+    }
+}

@@ -1324,7 +1324,7 @@ pub fn on_game_event(
             *actor,
             GossipKind::Wonder {
                 city: *city,
-                kind: kind.clone(),
+                kind: kind.as_str().to_owned(),
             },
             1,
         ),

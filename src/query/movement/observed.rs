@@ -92,7 +92,7 @@ impl<'a> Facts<'a> {
             .zip(self.wonder_site(plot))
             .is_some_and(|(tile, site)| {
                 tile.terrain == Terrain::Coast
-                    && tile.wonder.as_ref() == Some(&site.kind)
+                    && tile.wonder.as_deref() == Some(site.kind.as_str())
                     && site.status == crate::production::ConstructionStatus::Complete
                     && crate::bridges::is_bridge(rules, &site.kind)
                     && matches!(site.layout, WonderLayout::Bridge { .. })

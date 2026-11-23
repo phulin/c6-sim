@@ -4,7 +4,7 @@ use crate::{
     environment::{CarbonUsage, record_carbon_payment, record_carbon_use},
     ids::{CityId, DistrictId},
     model::{District, DistrictKind, Game, Player, UnitFormation, UnitOrder},
-    rules::Ruleset,
+    rules::{Ruleset, compiled_construction::ConstructionCatalog},
     unit_economy::ResourcePayment,
 };
 use std::collections::BTreeSet;
@@ -54,6 +54,7 @@ pub struct SelectionPlan {
     existing: bool,
     finite: bool,
     cost_basis: Option<i32>,
+    preserve_wonder_feature: bool,
     payment: Option<ResourcePayment>,
 }
 
@@ -63,7 +64,7 @@ pub fn plan_start_or_resume(
     city: CityId,
     item: Production,
 ) -> Result<SelectionPlan, String> {
-    plan_selection(rules, game, city, item, false)
+    plan_selection(rules, game, city, item, false, None)
 }
 
 pub(super) fn plan_queue_activation(
@@ -71,41 +72,57 @@ pub(super) fn plan_queue_activation(
     game: &Game,
     city: CityId,
     item: Production,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<SelectionPlan, String> {
-    plan_selection(rules, game, city, item, true)
+    plan_selection(rules, game, city, item, true, catalog)
 }
 
-fn plan_selection(
+pub(super) fn plan_selection(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     mut item: Production,
     from_queue: bool,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<SelectionPlan, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
     item.bind_unit_kind(&game.units);
     item.bind_project_kind(game.systems.project_names.as_ref());
     item.bind_building_kind(game.systems.building_names.as_ref());
     item.bind_district_kind(game.systems.district_types.as_ref());
+    item.bind_wonder_kind(game.systems.wonder_types.as_ref());
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
     }
-    let payment = if from_queue {
-        crate::query::construction::queue_front_payment(rules, game, city, &item)?
-    } else {
-        crate::query::selection_payment(rules, game, city, &item)?
-    };
+    let payment = crate::query::construction::selection_payment(
+        rules, game, city, &item, from_queue, catalog,
+    )?;
     let owner = c.owner;
     let existing = c.production_bank.investment(&item).is_some();
     let finite = !continuous(rules, &item);
-    let cost_basis = if !existing && finite {
-        Some(
-            crate::query::production_cost_basis(rules, game, city, &item)
-                .filter(|cost| *cost >= 0)
-                .ok_or("production cost unavailable")?,
+    let (cost_basis, preserve_wonder_feature) = if !existing && finite {
+        let (cost, preserve) = if let Production::Wonder { kind, plot, .. } = &item {
+            let definition = crate::query::construction::wonder_definition(rules, catalog, kind);
+            let feature = game.board.get(*plot).and_then(|tile| tile.feature);
+            (
+                definition.map(|def| def.cost),
+                super::sites::preserves_feature(definition, feature),
+            )
+        } else {
+            (
+                crate::query::production_cost_basis(rules, game, city, &item),
+                false,
+            )
+        };
+        (
+            Some(
+                cost.filter(|cost| *cost >= 0)
+                    .ok_or("production cost unavailable")?,
+            ),
+            preserve,
         )
     } else {
-        None
+        (None, false)
     };
     Ok(SelectionPlan {
         city,
@@ -114,6 +131,7 @@ fn plan_selection(
         existing,
         finite,
         cost_basis,
+        preserve_wonder_feature,
         payment,
     })
 }
@@ -212,7 +230,15 @@ pub(super) fn apply_investment(
             None
         };
         if let Production::Wonder { kind, plot, layout } = item {
-            super::place_wonder(rules, game, city, kind, *plot, layout);
+            super::place_wonder(
+                rules,
+                game,
+                city,
+                kind,
+                *plot,
+                layout,
+                plan.preserve_wonder_feature,
+            );
             if let crate::model::WonderLayout::Canal(plan) = layout {
                 crate::canals::place_sides(rules, game, city, plan);
             }
@@ -300,10 +326,11 @@ pub(crate) fn plan_direct_selection(
     game: &Game,
     city: CityId,
     item: Production,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<SelectionPlan, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
     super::check_direct_selection(rules, c, &item)?;
-    plan_start_or_resume(rules, game, city, item)
+    plan_selection(rules, game, city, item, false, catalog)
 }
 
 pub(crate) fn apply_direct_selection(
@@ -329,7 +356,7 @@ pub fn select(
     city: CityId,
     item: Production,
 ) -> Result<SelectionChange, String> {
-    let plan = plan_direct_selection(rules, game, city, item)?;
+    let plan = plan_direct_selection(rules, game, city, item, None)?;
     Ok(apply_direct_selection(rules, game, plan))
 }
 
@@ -736,7 +763,9 @@ fn update_unit_progress(
     let kind = game.units.kind_for_key(next);
     let next_order = UnitOrder::new(kind.clone(), order.formation);
     let single = Production::Unit(UnitOrder::new(kind, UnitFormation::Single));
-    if crate::query::construction::queue_front_payment(rules, game, city, &single).is_err() {
+    if crate::query::construction::selection_payment(rules, game, city, &single, true, None)
+        .is_err()
+    {
         game.cities.get_mut(city).unwrap().production_bank.overflow = 0;
         return Ok(Some(0));
     }

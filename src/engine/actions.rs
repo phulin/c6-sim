@@ -266,7 +266,7 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
     game: &Game,
     actor: PlayerId,
     command: C,
-    compiled: Option<&Compiled>,
+    compiled: Option<(&Compiled, &ConstructionCatalog<'_, 'r>)>,
 ) -> Result<PreparedAction<'r, C>, String> {
     let player = validate_action_actor(rules, game, actor, command.borrow())?;
     prepare_admitted(rules, game, actor, player, command, None, compiled)
@@ -279,9 +279,10 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
     p: &Player,
     command: C,
     observed_obligations: Option<&[Obligation]>,
-    compiled: Option<&Compiled>,
+    compiled: Option<(&Compiled, &ConstructionCatalog<'_, 'r>)>,
 ) -> Result<PreparedAction<'r, C>, String> {
     let cmd = command.borrow();
+    let catalog = compiled.map(|(_, catalog)| catalog);
     match cmd {
         Command::MoveUnit { unit, to } => {
             let u = own_unit(game, actor, *unit)?;
@@ -414,18 +415,17 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         }
         Command::SetProduction { city, production } => {
             own_city(game, actor, *city)?;
-            query::construction::confirm_spatial_acquisition(rules, game, *city, production, None)?;
-            return crate::production::plan_direct_selection(
-                rules,
-                game,
-                *city,
-                production.clone(),
-            )
-            .map(PreparedAction::SelectProduction);
+            let mut item = production.clone();
+            item.bind_wonder_kind(game.systems.wonder_types.as_ref());
+            query::construction::confirm_spatial_acquisition(
+                rules, game, *city, &item, None, catalog,
+            )?;
+            return crate::production::plan_direct_selection(rules, game, *city, item, catalog)
+                .map(PreparedAction::SelectProduction);
         }
         Command::EditProductionQueue { city, edit } => {
             own_city(game, actor, *city)?;
-            return crate::production::plan_queue_edit(rules, game, *city, edit)
+            return crate::production::plan_queue_edit(rules, game, *city, edit, catalog)
                 .map(PreparedAction::EditProductionQueue);
         }
         Command::Purchase {
@@ -444,6 +444,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 *city,
                 item,
                 Some(*currency),
+                catalog,
             )?;
             let mut item = item.clone();
             item.bind_building_kind(game.systems.building_names.as_ref());
@@ -510,9 +511,15 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return Ok(PreparedAction::SelectResearch(plan));
         }
         Command::ChooseResearchDestination { kind, destination } => {
-            let plan =
-                research::SelectionPlan::destination(rules, game, p, *kind, destination, compiled)
-                    .ok_or("research destination unavailable")?;
+            let plan = research::SelectionPlan::destination(
+                rules,
+                game,
+                p,
+                *kind,
+                destination,
+                compiled.map(|(research, _)| research),
+            )
+            .ok_or("research destination unavailable")?;
             return Ok(PreparedAction::SelectResearch(plan));
         }
         Command::CancelResearchDestination { kind } => {
@@ -2498,11 +2505,12 @@ pub(super) fn complete_production(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    item: Production,
+    mut item: Production,
     source: ProductionSource,
     placement: CompletionPlacement,
     events: &mut Vec<String>,
 ) {
+    item.bind_wonder_kind(game.systems.wonder_types.as_ref());
     let c = game.cities.get(city).unwrap();
     let actor = c.owner;
     let completed_item = item.clone();

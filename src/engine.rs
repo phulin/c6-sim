@@ -23,7 +23,7 @@ use crate::{
     model::{City, District, Feature, Game, Improvement, Phase, PlayerKind, Unit},
     modifier::UnitAcquisitionSource,
     research::planning::Compiled,
-    rules::{DecisionRules, Ruleset},
+    rules::{DecisionRules, Ruleset, compiled_construction::ConstructionCatalog},
 };
 pub use commands::*;
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,8 @@ impl DecisionSession<'_> {
     }
 
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
+        let catalog = ConstructionCatalog::new(&self.compiled_rules);
+        let compiled = Some((&self.research, &catalog));
         if !self.verify {
             return Simulator::execute_with_publication(
                 self.rules,
@@ -71,7 +73,7 @@ impl DecisionSession<'_> {
                 actor,
                 command,
                 &mut self.publication,
-                Some(&self.research),
+                compiled,
             );
         }
         let mut oracle = Simulator {
@@ -81,6 +83,7 @@ impl DecisionSession<'_> {
         Compiled::unbind_membership(&mut oracle.game);
         oracle.game.unbind_building_types();
         oracle.game.unbind_district_types();
+        oracle.game.unbind_wonder_types();
         crate::research_boosts::untrack(&mut oracle.game);
         let command_description = format!("{command:?}");
         let expected = oracle.execute(actor, command.clone());
@@ -90,7 +93,7 @@ impl DecisionSession<'_> {
             actor,
             command,
             &mut self.publication,
-            Some(&self.research),
+            compiled,
         );
         assert_eq!(
             serde_json::to_value(&actual).expect("command result is serializable"),
@@ -543,6 +546,7 @@ impl Simulator {
         }
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
         game.bind_district_types(&rules);
+        game.bind_wonder_types(&rules);
         game.bind_unit_types(&rules);
         game.bind_resource_types(&rules);
         game.bind_building_types(&rules);
@@ -612,7 +616,8 @@ impl Simulator {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
         research.bind_membership(&mut self.game);
-        let district_names = self.game.bind_district_types(&self.rules);
+        self.game.bind_district_types(&self.rules);
+        self.game.bind_wonder_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
         let resource_names = self.game.ensure_resource_types(&self.rules);
         let building_names = self.game.bind_building_types(&self.rules);
@@ -622,7 +627,6 @@ impl Simulator {
             crate::research_boosts::IndexedTriggers::new(&self.rules, research.domains());
         DecisionSession {
             rules: &self.rules,
-            game: &mut self.game,
             compiled_rules: DecisionRules::new(
                 &self.rules,
                 unit_names,
@@ -630,8 +634,9 @@ impl Simulator {
                 resource_names,
                 building_names,
                 project_names,
-                district_names,
+                &self.game.systems,
             ),
+            game: &mut self.game,
             publication: events::PublicationState::managed(!force_full)
                 .with_boost_catalog(boost_catalog),
             verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),
@@ -656,7 +661,7 @@ impl Simulator {
         actor: PlayerId,
         command: Command,
         publication: &mut events::PublicationState,
-        compiled: Option<&Compiled>,
+        compiled: Option<(&Compiled, &ConstructionCatalog<'_, '_>)>,
     ) -> Result<Report, Error> {
         Self::validate_actor(game, actor)?;
         let opening_turn = game.turn;
@@ -672,7 +677,13 @@ impl Simulator {
         let actions::AppliedAction {
             mut events,
             movement,
-        } = actions::apply(rules, game, actor, action, compiled);
+        } = actions::apply(
+            rules,
+            game,
+            actor,
+            action,
+            compiled.map(|(research, _)| research),
+        );
         if let Some(unit) = routed_unit {
             routes::advance(rules, game, unit, &mut events, publication);
         }
