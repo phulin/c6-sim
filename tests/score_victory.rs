@@ -43,7 +43,7 @@ fn fixture() -> (Ruleset, Game) {
 fn player_rankings(sim: &Simulator) -> WorldRankings {
     let view = sim.player_view().unwrap();
     assert_eq!(view.player(), A);
-    view.export().unwrap().domains.world_rankings.unwrap()
+    view.world_rankings().unwrap()
 }
 
 fn rankings(rules: &Ruleset, game: &Game) -> WorldRankings {
