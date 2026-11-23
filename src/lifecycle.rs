@@ -72,8 +72,8 @@ fn destroy_unit_core(
     })
 }
 
-/// Stock Fallout destroys same-owner pairing children before marking their carrier.
-pub(crate) fn mark_fallout_casualty(rules: &Ruleset, game: &mut Game, unit: UnitId) {
+/// Stock environmental casualties mark same-owner pairing children before their carrier.
+pub(crate) fn mark_environmental_casualty(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     let Some(owner) = game.units.get(unit).map(|unit| unit.owner) else {
         return;
     };
@@ -89,7 +89,7 @@ pub(crate) fn mark_fallout_casualty(rules: &Ruleset, game: &mut Game, unit: Unit
         })
         .collect();
     for child in cargo {
-        mark_fallout_casualty(rules, game, child);
+        mark_environmental_casualty(rules, game, child);
     }
     destroy_unit_with_delayed_owner_slot(rules, game, unit);
 }

@@ -568,6 +568,16 @@ fn scheduled_meltdown_preserves_longer_fallout_and_records_aid_for_lives_lost() 
     for unit in [warrior, ram, builder] {
         assert!(!sim.game.units.contains(unit));
     }
+    let stored = serde_json::to_value(&sim.game.units).unwrap();
+    let slots = stored["owner_rosters"][actor.0.to_string()]["slots"]
+        .as_array()
+        .unwrap();
+    for (id, hp) in [(warrior, 0), (ram, 0), (builder, 100)] {
+        assert!(slots.iter().any(|slot| {
+            slot.get("id") == Some(&serde_json::json!(id))
+                && slot["unit"]["hp"] == serde_json::json!(hp)
+        }));
+    }
     let hazard = &sim.game.systems.environment.hazards[&plot];
     assert_eq!(hazard.fallout_until, longer_fallout);
     assert_eq!(hazard.fertility.food, 500);

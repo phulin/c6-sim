@@ -1420,7 +1420,7 @@ pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) -
         return false;
     }
     if stock {
-        crate::lifecycle::mark_fallout_casualty(rules, game, id);
+        crate::lifecycle::mark_environmental_casualty(rules, game, id);
     } else {
         remove_unit(rules, game, id);
     }

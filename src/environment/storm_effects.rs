@@ -8,7 +8,7 @@ use crate::{
     rng::Rng,
     rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
 };
-use std::{cmp::Reverse, collections::BTreeSet, ops::Range};
+use std::{cmp::Reverse, collections::BTreeMap, ops::Range};
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -193,7 +193,13 @@ pub(super) fn apply(
     strength: StormStrength,
 ) {
     let effects = StormEffects::for_storm(occurrence.kind, occurrence.severity);
-    let mut victims = BTreeSet::new();
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let mut aid_half_points = BTreeMap::<PlayerId, usize>::new();
+    let mut record = |owner, half_points, changed| {
+        if stock && half_points > 0 || !stock && changed {
+            *aid_half_points.entry(owner).or_default() += half_points;
+        }
+    };
     for &plot in footprint {
         let site = DisasterPlot::new(game, plot);
         let mut property_damaged = false;
@@ -207,43 +213,65 @@ pub(super) fn apply(
             ) {
                 continue;
             }
-            match row.effect {
-                Damage::DestroyImprovement => {
-                    property_damaged |= site.damage_improvement(game, true).unwrap_or(false)
+            let property = match row.effect {
+                Damage::DestroyImprovement => site.damage_improvement(game, true),
+                Damage::PillageImprovement => site.damage_improvement(game, false),
+                Damage::PillageDistrict => site.pillage_district(game),
+                Damage::PillageBuilding => site.pillage_building(rules, game).then_some(true),
+                Damage::LosePopulation => {
+                    let changed = site.lose_population(rules, game);
+                    population_changed |= changed;
+                    if changed && let Some(owner) = site.owner {
+                        record(owner, 2, true);
+                    }
+                    continue;
                 }
-                Damage::PillageImprovement => {
-                    property_damaged |= site.damage_improvement(game, false).unwrap_or(false)
-                }
-                Damage::PillageDistrict => {
-                    property_damaged |= site.pillage_district(game).unwrap_or(false)
-                }
-                Damage::PillageBuilding => property_damaged |= site.pillage_building(rules, game),
-                Damage::LosePopulation => population_changed |= site.lose_population(rules, game),
                 Damage::KillCivilian => {
+                    let (mut last_owner, mut deaths) = (None, 0);
                     site.kill_civilians(rules, game, occurrence.kind, |owner| {
-                        victims.insert(owner);
-                    })
+                        last_owner = Some(owner);
+                        deaths += 1;
+                        if !stock {
+                            record(owner, 0, true);
+                        }
+                    });
+                    if let Some(owner) = last_owner {
+                        record(owner, 2 * deaths, false);
+                    }
+                    continue;
                 }
                 Damage::UnitHp { domain, min } => {
+                    let (mut last_owner, mut deaths) = (None, 0);
                     site.damage_units(
                         rules,
                         game,
                         occurrence.kind,
                         domain,
                         min..min + 20,
-                        |owner, damaged, _| {
-                            if damaged {
-                                victims.insert(owner);
+                        |owner, damaged, killed| {
+                            last_owner = Some(owner);
+                            deaths += usize::from(killed);
+                            if !stock && damaged {
+                                record(owner, 0, true);
                             }
                         },
                     );
+                    if let Some(owner) = last_owner {
+                        record(owner, 2 * deaths, false);
+                    }
+                    continue;
                 }
+            };
+            let changed = property.unwrap_or(false);
+            property_damaged |= changed;
+            if let Some(owner) = site.owner {
+                let counted = property.is_some()
+                    && (!matches!(row.effect, Damage::DestroyImprovement)
+                        || !site.resistant_improvement(game));
+                record(owner, usize::from(counted), changed);
             }
         }
         apply_fertility(game, &site, &effects, strength);
-        if property_damaged || population_changed {
-            victims.extend(site.owner);
-        }
         if let Some(city) = site.city {
             if property_damaged {
                 refresh_city_free_power(rules, game, city);
@@ -255,8 +283,10 @@ pub(super) fn apply(
             }
         }
     }
-    for victim in victims {
-        crate::congress::disaster(game, victim);
+    for (victim, half_points) in aid_half_points {
+        if !stock || half_points >= 8 {
+            crate::congress::disaster(game, victim);
+        }
     }
 }
 
@@ -298,6 +328,7 @@ impl DisasterPlot {
                 && game.districts.get(id).is_some_and(|district| {
                     Some(district.city) == city
                         && district.kind != "city_center"
+                        && district.kind != "wonder"
                         && crate::production::district_completed(district)
                 })
         });
@@ -320,6 +351,15 @@ impl DisasterPlot {
         }
     }
 
+    pub(super) fn resistant_improvement(&self, game: &Game) -> bool {
+        game.board
+            .get(self.plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .is_some_and(|improvement| disaster_resistant_improvement(improvement.kind.as_str()))
+    }
+
     pub(super) fn damage_improvement(&self, game: &mut Game, destroy: bool) -> Option<bool> {
         if self.city.is_none() || self.protected_property {
             return None;
@@ -332,7 +372,7 @@ impl DisasterPlot {
             return Some(true);
         }
         if !self.passable {
-            return None;
+            return Some(false);
         }
         let changed = !improvement.pillaged;
         improvement.pillaged = true;
@@ -404,8 +444,12 @@ impl DisasterPlot {
         kind: DisasterKind,
         mut record: impl FnMut(PlayerId),
     ) {
-        let civilians: Vec<_> = storm_plot_units(rules, game, self.plot)
-            .filter_map(|(id, unit, definition)| {
+        let civilians: Vec<_> = game
+            .units
+            .ids_at_plot_in_entry_order(self.plot)
+            .into_iter()
+            .filter_map(|id| {
+                let (unit, definition) = exposed_unit(rules, game, id)?;
                 (definition.formation_class() == FormationClass::Civilian
                     && !matches!(
                         unit.kind.as_str(),
@@ -416,7 +460,8 @@ impl DisasterPlot {
             })
             .collect();
         for (id, owner) in civilians {
-            crate::lifecycle::remove_unit(rules, game, id);
+            remove_casualty(rules, game, id);
+            // The effect counts every collected civilian, even after owner defeat.
             record(owner);
         }
     }
@@ -430,14 +475,17 @@ impl DisasterPlot {
         range: Range<i32>,
         mut record: impl FnMut(PlayerId, bool, bool),
     ) {
-        let units: Vec<_> = storm_plot_units(rules, game, self.plot)
-            .filter_map(|(id, unit, definition)| {
-                (definition.domain == domain
-                    && definition.formation_class() != FormationClass::Civilian)
-                    .then_some((id, unit.owner))
-            })
-            .collect();
-        for (id, owner) in units {
+        for id in game.units.ids_at_plot_in_entry_order(self.plot) {
+            // Settling an earlier casualty can remove a later plot resident.
+            let Some((unit, definition)) = exposed_unit(rules, game, id) else {
+                continue;
+            };
+            if definition.domain != domain
+                || definition.formation_class() == FormationClass::Civilian
+            {
+                continue;
+            }
+            let owner = unit.owner;
             let rolled_damage = range.start
                 + game
                     .rng
@@ -455,13 +503,13 @@ impl DisasterPlot {
                 rolled_damage
             };
             let unit = game.units.get_mut(id).unwrap();
-            unit.hp -= damage;
+            unit.hp = unit.hp.saturating_sub(damage).max(0);
             if damage != 0 {
                 unit.recovery_eligible = Some(false);
             }
-            record(owner, damage != 0, unit.hp <= 0);
-            if unit.hp <= 0 {
-                crate::lifecycle::remove_unit(rules, game, id);
+            record(owner, damage != 0, unit.hp == 0);
+            if unit.hp == 0 {
+                remove_casualty(rules, game, id);
             } else {
                 unit.resume_attention();
             }
@@ -469,7 +517,7 @@ impl DisasterPlot {
     }
 }
 
-pub(super) fn disaster_resistant_improvement(kind: &str) -> bool {
+fn disaster_resistant_improvement(kind: &str) -> bool {
     matches!(
         kind,
         "ski_resort" | "mountain_tunnel" | "great_wall" | "qhapaq_nan" | "rock_hewn_church"
@@ -492,25 +540,28 @@ fn storm_immune(game: &Game, kind: DisasterKind, player: PlayerId) -> bool {
     })
 }
 
-fn storm_plot_units<'a>(
+fn remove_casualty(rules: &Ruleset, game: &mut Game, unit: UnitId) {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        crate::lifecycle::mark_environmental_casualty(rules, game, unit);
+    } else {
+        crate::lifecycle::remove_unit(rules, game, unit);
+    }
+}
+
+fn exposed_unit<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
-    plot: PlotId,
-) -> impl Iterator<Item = (UnitId, &'a Unit, &'a UnitDef)> {
-    game.units
-        .ids_at_plot_in_entry_order(plot)
-        .into_iter()
-        .filter_map(move |id| {
-            let unit = game.units.get(id)?;
-            if unit.hp <= 0
-                || crate::espionage::is_covert_unit(game, id)
-                || crate::trade::is_trader(&unit.kind)
-            {
-                return None;
-            }
-            let definition = rules.units.get(unit.kind.as_str())?;
-            (definition.class != UnitClass::Religious).then_some((id, unit, definition))
-        })
+    id: UnitId,
+) -> Option<(&'a Unit, &'a UnitDef)> {
+    let unit = game.units.get(id)?;
+    if unit.hp <= 0
+        || crate::espionage::is_covert_unit(game, id)
+        || crate::trade::is_trader(&unit.kind)
+    {
+        return None;
+    }
+    let definition = rules.units.get(unit.kind.as_str())?;
+    (definition.class != UnitClass::Religious).then_some((unit, definition))
 }
 
 fn apply_fertility(

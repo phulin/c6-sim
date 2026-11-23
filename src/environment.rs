@@ -22,10 +22,12 @@ mod ages;
 mod carbon;
 mod coastal_units;
 mod deforestation;
+mod disaster_damage;
 mod forest_fires;
 mod meteors;
 mod power;
 mod reactors;
+mod river_floods;
 mod scheduler;
 mod storm_effects;
 mod storm_tracks;
@@ -43,6 +45,7 @@ pub(crate) use deforestation::record_removed_feature;
 pub use meteors::has_meteor_site;
 pub(crate) use meteors::{collect_meteor_site, collect_meteor_site_on_entry};
 pub use power::*;
+use river_floods::{apply_river_flood_fertility, apply_scheduled_river_flood};
 use scheduler::{SelectedEvent, draw_world_event};
 pub use storm_tracks::{CitizenName, StormEndpoint, StormTrack};
 use volcanoes::volcanic_footprint;
@@ -1129,7 +1132,7 @@ pub fn resolve_disaster(
     let severity = severity.clamp(1, 3);
     if kind == DisasterKind::Flood {
         let river = game.board.first_floodplain_river(epicenter);
-        resolve_selected_river_flood(rules, game, epicenter, severity, river);
+        resolve_selected_river_flood(rules, game, epicenter, severity, river, false);
         return;
     }
     if kind == DisasterKind::NuclearAccident {
@@ -1172,7 +1175,14 @@ pub fn resolve_river_flood(
     epicenter: PlotId,
     severity: u32,
 ) -> bool {
-    resolve_selected_river_flood(rules, game, epicenter, severity.clamp(1, 3), Some(river))
+    resolve_selected_river_flood(
+        rules,
+        game,
+        epicenter,
+        severity.clamp(1, 3),
+        Some(river),
+        false,
+    )
 }
 
 fn resolve_selected_river_flood(
@@ -1181,6 +1191,7 @@ fn resolve_selected_river_flood(
     epicenter: PlotId,
     severity: u32,
     river: Option<RiverId>,
+    scheduled: bool,
 ) -> bool {
     let Some(flood) = river_flood(game, epicenter, severity, river) else {
         return false;
@@ -1189,18 +1200,18 @@ fn resolve_selected_river_flood(
         return false;
     }
     record_river_flood(game, river, flood.floodplains);
-    resolve_disaster_footprint(
-        rules,
-        game,
-        DisasterOccurrence {
-            kind: DisasterKind::Flood,
-            epicenter,
-            severity,
-            river,
-        },
-        flood.affected,
-        flood.protection,
-    );
+    let occurrence = DisasterOccurrence {
+        kind: DisasterKind::Flood,
+        epicenter,
+        severity,
+        river,
+    };
+    if scheduled && rules.id == crate::content::STOCK_RULESET_ID {
+        apply_scheduled_river_flood(rules, game, occurrence, &flood.affected, flood.protection);
+        occurrence.record(game, flood.affected);
+    } else {
+        resolve_disaster_footprint(rules, game, occurrence, flood.affected, flood.protection);
+    }
     true
 }
 
@@ -1376,23 +1387,19 @@ fn apply_disaster_footprint(
             h.fire_until = 0;
             h.fire_regrowth_until = 0;
         }
-        if kind == DisasterKind::Flood {
-            h.river_floods = h.river_floods.saturating_add(1);
-        }
         if let Some(desertification) = desertification
             && !query::is_water(p)
         {
             desertification.apply(h, id);
         }
         match kind {
-            DisasterKind::Flood if climate_phase < 4 => {
-                let fertility = if dam_protected || bath_protected {
-                    50
-                } else {
-                    100
-                };
-                let production = if severity >= 2 { fertility } else { 0 };
-                credit_desertifiable_fertility(h, fertility, production);
+            DisasterKind::Flood => {
+                apply_river_flood_fertility(
+                    h,
+                    climate_phase,
+                    severity,
+                    dam_protected || bath_protected,
+                );
             }
             DisasterKind::Volcano => {
                 let food = volcano_profile.map_or(100, |v| v.fertility_food);
@@ -2016,7 +2023,7 @@ fn apply_scheduled_disaster(rules: &Ruleset, game: &mut Game, occurrence: Disast
         river,
     } = occurrence;
     if kind == DisasterKind::Flood {
-        if !resolve_selected_river_flood(rules, game, plot, severity, river)
+        if !resolve_selected_river_flood(rules, game, plot, severity, river, true)
             && let Some(river) = river
         {
             // A scheduled flood still enters the river's history if its stored

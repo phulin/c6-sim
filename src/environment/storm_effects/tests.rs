@@ -206,7 +206,22 @@ fn hurricane_uses_hojo_wartime_territory_and_the_larger_naval_magnitude() {
     game.diplomacy.relation_mut(hojo, visitor).at_war = true;
     game.board.get_mut(OUTLYING).unwrap().owner = Some(hojo);
     let land = add_unit(&mut game, visitor, "warrior", false);
-    let sea = add_unit(&mut game, visitor, "galley", false);
+    let sea = add_unit(&mut game, visitor, "aircraft_carrier", false);
+    let fighter = add_unit(&mut game, visitor, "fighter", false);
+    crate::tactics::place_moving_unit(
+        &mut game,
+        fighter,
+        CENTER,
+        crate::MovementPoints::ZERO,
+        false,
+    );
+    game.systems.air.aircraft.insert(
+        fighter,
+        crate::air::Aircraft {
+            base: crate::air::Base::Carrier(sea),
+            patrol: Some(CENTER),
+        },
+    );
     let civilian = add_unit(&mut game, hojo, "builder", false);
 
     // Seed 3 misses the civilian row, deals 44 Land and 78 Naval,
@@ -222,7 +237,16 @@ fn hurricane_uses_hojo_wartime_territory_and_the_larger_naval_magnitude() {
     assert_eq!(game.rng.gameplay.state, 3_259_389_271);
     assert_eq!(game.units.get(land).unwrap().hp, 12);
     assert!(!game.units.contains(sea));
+    assert!(!game.units.contains(fighter));
+    assert!(!game.systems.air.aircraft.contains_key(&fighter));
+    let held: Vec<_> = game
+        .units
+        .units_for_owner_in_slot_order_including_held(visitor)
+        .filter_map(|(id, unit, facts)| facts.is_some().then_some((id, unit.hp)))
+        .collect();
+    assert_eq!(held, [(sea, 0), (fighter, 100)]);
     assert!(game.units.contains(civilian));
+    assert!(game.systems.congress.opportunities.is_empty());
 }
 
 #[test]
@@ -265,8 +289,72 @@ fn outlying_population_and_civilian_losses_happen_without_a_city_center_hit() {
     );
     assert!(!game.players.get(owner).unwrap().units.contains(&victim));
     assert!(!game.units.contains(victim));
+    assert!(
+        game.units
+            .units_for_owner_in_slot_order_including_held(owner)
+            .any(|(id, unit, facts)| id == victim && unit.hp == 100 && facts.is_some())
+    );
     assert!(game.units.contains(immune));
     assert!(protected.into_iter().all(|id| game.units.contains(id)));
+}
+
+#[test]
+fn civilian_deaths_preserve_the_collected_count_after_settler_defeat() {
+    let rules = Ruleset::stock();
+    let mut game = fixture(&rules, 0);
+    let owner = game.active_player;
+    let visitor = game.players.ids().find(|&id| id != owner).unwrap();
+    let settler = add_unit(&mut game, owner, "settler", false);
+    let builder = add_unit(&mut game, owner, "builder", false);
+    let warrior = add_unit(&mut game, owner, "warrior", false);
+    let survivor = add_unit(&mut game, visitor, "scout", false);
+    let site = DisasterPlot::new(&game, OUTLYING);
+    let mut civilian_deaths = Vec::new();
+
+    site.kill_civilians(&rules, &mut game, DisasterKind::Volcano, |owner| {
+        civilian_deaths.push(owner);
+    });
+
+    assert!(!game.players.get(owner).unwrap().alive);
+    assert_eq!(civilian_deaths, [owner, owner]);
+    assert_eq!(game.units.ids_at_plot_in_entry_order(OUTLYING), [survivor]);
+    let held: Vec<_> = game
+        .units
+        .units_for_owner_in_slot_order_including_held(owner)
+        .filter_map(|(id, _, facts)| facts.is_some().then_some(id))
+        .collect();
+    assert_eq!(held, [settler, builder, warrior]);
+}
+
+#[test]
+fn storm_aid_requires_four_direct_civilian_deaths_without_property_damage() {
+    let rules = Ruleset::stock();
+    let mut game = fixture(&rules, 50);
+    let owner = game.active_player;
+    for _ in 0..3 {
+        add_unit(&mut game, owner, "builder", false);
+    }
+    let mut four_casualties = game.clone();
+    add_unit(&mut four_casualties, owner, "builder", false);
+
+    for state in [&mut game, &mut four_casualties] {
+        apply_at(
+            &rules,
+            state,
+            DisasterKind::Blizzard,
+            3,
+            StormStrength::Full,
+            &[OUTLYING],
+        );
+        assert!(state.units.is_empty());
+    }
+
+    assert!(game.systems.congress.opportunities.is_empty());
+    assert_eq!(four_casualties.systems.congress.opportunities.len(), 1);
+    assert_eq!(
+        four_casualties.systems.congress.opportunities[0].kind,
+        crate::congress::EmergencyKind::Aid { victim: owner }
+    );
 }
 
 #[test]

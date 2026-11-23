@@ -863,6 +863,12 @@ mod tests {
         assert_eq!(game.cities.get(city).unwrap().population, 1);
         assert_eq!(game.cities.get(city).unwrap().hp, 200);
         assert!(game.units.get(first).is_none() && game.units.get(second).is_none());
+        let held: Vec<_> = game
+            .units
+            .units_for_owner_in_slot_order_including_held(owner)
+            .filter_map(|(id, unit, facts)| facts.is_some().then_some((id, unit.hp)))
+            .collect();
+        assert_eq!(held, [(first, 100), (second, 100)]);
         assert!(
             game.systems
                 .congress
