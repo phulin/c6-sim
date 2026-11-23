@@ -49,7 +49,7 @@ TYPES is a comma-separated list of domination, science, culture, religious, dipl
 --disaster-intensity sets natural disaster frequency and severity for a new game.\n\
 Levels are 0 Minimal, 1 Light, 2 Moderate (default), 3 Heavy, and 4 Hyperreal.\n\
 --monopolies-and-corporations enables the optional mode for a new game.\n\
---benchmark includes policy selection, observations, legal queries, and simulation.\n\
+--benchmark includes policy selection, player queries, legal queries, and simulation.\n\
 This is an approximate standalone model; it does not load Civilization VI saves.";
 struct Args {
     config: GameConfig,
@@ -554,7 +554,7 @@ fn run() -> Result<(), String> {
         total_turns,
         elapsed_seconds: args.benchmark.then_some(elapsed),
         actions_per_second: args.benchmark.then_some(total_actions as f64 / elapsed.max(f64::MIN_POSITIVE)),
-        benchmark_includes: args.benchmark.then_some("setup/load, policies, observations, legal-action queries, simulation, optional snapshot writing"),
+        benchmark_includes: args.benchmark.then_some("setup/load, policies, player queries, legal-action queries, simulation, optional snapshot writing"),
     };
     if args.json {
         println!(
