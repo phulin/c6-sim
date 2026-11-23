@@ -2859,6 +2859,35 @@ fn stock_city_gold_combines_native_modifiers_before_forecast_and_tax() {
 }
 
 #[test]
+fn stock_anarchy_suppresses_treasury_gross_and_keeps_city_siphon_deductions() {
+    let (rules, mut game) = fixture();
+    game.turn = 1;
+    let actor = PlayerId(0);
+    let city = stock_deal_income(&rules, &mut game, actor, 425);
+    let whole_gold = c6_sim::query::city_yields(&rules, &game, city).gold / 100;
+    assert!(whole_gold > 0);
+
+    let player = game.players.get_mut(actor).unwrap();
+    let opening_raw = 20 * 256 + 1;
+    player.gold = Treasury::from_stock_q8(opening_raw);
+    player.government_phase = c6_sim::government::GovernmentPhase::Anarchy {
+        remaining_owner_settlements: 2,
+    };
+    let mut espionage = serde_json::to_value(&game.systems.espionage).unwrap();
+    espionage["siphon_debt"] = serde_json::json!({
+        (city.0.to_string()): { "owner": actor, "gold": 30 },
+    });
+    game.systems.espionage = serde_json::from_value(espionage).unwrap();
+
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    super::owner_activation::next_activation(&mut sim, actor);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold,
+        Treasury::from_stock_q8(opening_raw - whole_gold * 256)
+    );
+}
+
+#[test]
 fn stock_gold_per_turn_uses_current_income_and_pays_the_recipient_through_bankruptcy() {
     let (rules, mut game) = fixture();
     game.turn = 1;

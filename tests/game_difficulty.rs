@@ -590,9 +590,10 @@ fn camp_reward_follows_the_human_seat_and_game_speed() {
             .0;
         let before = game.players.get(actor).unwrap().gold.cents();
         assert!(tactics::clear_outpost(&rules, &mut game, unit, plot));
+        let reward_q8 = base * 67 * 256 / 100;
         assert_eq!(
             game.players.get(actor).unwrap().gold.cents() - before,
-            base * 67
+            reward_q8 * 100 / 256
         );
     }
 }
