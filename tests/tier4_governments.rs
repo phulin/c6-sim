@@ -990,9 +990,16 @@ fn corporate_all_strategic_types_use_deposits_not_inventory_and_respect_caps() {
     for key in keys {
         assert_eq!(
             s.game.players.get(PlayerId(0)).unwrap().resources[key],
-            50,
+            49 + income[key],
             "{key}"
         );
+    }
+    let mut deactivating = paired(&s);
+    end(&mut deactivating);
+    assert_ne!(deactivating.game.active_player, PlayerId(0));
+    let player = deactivating.game.players.get(PlayerId(0)).unwrap();
+    for key in keys {
+        assert_eq!(player.resources[key], 50, "{key}");
     }
     neutral(&mut s);
     let ordinary = unit_economy::resource_income(&s.rules, &s.game, PlayerId(0));
