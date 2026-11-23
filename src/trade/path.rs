@@ -1,6 +1,10 @@
 use super::*;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, VecDeque};
+
+#[path = "stock_path.rs"]
+mod stock_path;
+
 fn water(game: &Game, plot: PlotId) -> bool {
     game.board
         .get(plot)
@@ -70,47 +74,6 @@ fn modes(rules: &Ruleset, game: &Game, plot: PlotId) -> &'static [bool] {
     }
 }
 
-// A coastal City Center and a naval passage can carry both domains for
-// range even when the itinerary stores only one traversal mode there.
-fn stock_range_domain(
-    rules: &Ruleset,
-    game: &Game,
-    player: &Player,
-    (plot, sea): (PlotId, bool),
-) -> Option<bool> {
-    let known_center = game
-        .board
-        .get(plot)
-        .and_then(|tile| tile.city)
-        .is_some_and(|city| {
-            player.visible.contains(&plot)
-                || player.cities.contains(&city)
-                || is_charted_destination(player, city, plot)
-        });
-    let coastal_center = known_center
-        && game
-            .board
-            .neighbors_into(plot, &mut [PlotId(0); 6])
-            .iter()
-            .any(|&neighbor| {
-                if player.visible.contains(&neighbor) {
-                    water(game, neighbor)
-                } else {
-                    player
-                        .known_plots
-                        .get(&neighbor)
-                        .is_some_and(crate::query::is_water)
-                }
-            });
-    if coastal_center
-        || crate::bridges::stock_deck(rules, game, plot)
-        || crate::canals::naval_passage(rules, game, plot)
-    {
-        None
-    } else {
-        Some(sea)
-    }
-}
 enum StepAccess {
     Open,
     Destination(CityId),
@@ -181,7 +144,10 @@ fn step_access(
     {
         return None;
     }
-    if tile.terrain == Terrain::Ocean && !player.technologies.contains("cartography") {
+    if rules.id != crate::content::STOCK_RULESET_ID
+        && tile.terrain == Terrain::Ocean
+        && !player.technologies.contains("cartography")
+    {
         return None;
     }
     if (current_sea || current_stock)
@@ -242,70 +208,21 @@ fn range_capacity(rules: &Ruleset, game: &Game, actor: PlayerId, player: &Player
         .clamp(0, 100) as u8;
     [15 + extra, if portuguese { 45 + extra } else { 30 + extra }]
 }
-struct TradeRange<'a> {
+struct AuthoredRange<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     actor: PlayerId,
     origin: CityId,
-    player: &'a Player,
     capacities: [u8; 2],
-    stock: bool,
 }
 
-#[derive(Clone, Copy)]
-enum StockDeparture {
-    Ordinary,
-    Refuel,
-    Terminal(CityId),
-}
-
-impl TradeRange<'_> {
-    fn stock_departure(&self, plot: PlotId) -> StockDeparture {
-        if !self.stock {
-            return StockDeparture::Ordinary;
-        }
-        let Some(city) = stock_trade_embark_city(self.game, plot, Some(self.player)) else {
-            return StockDeparture::Ordinary;
-        };
-        if city == self.origin
-            || has_post(self.game, city, self.actor)
-                && self.game.cities.get(city).is_some_and(|host| {
-                    !crate::systems::is_at_war(self.game, self.actor, host.owner)
-                })
-        {
-            StockDeparture::Refuel
-        } else {
-            StockDeparture::Terminal(city)
-        }
-    }
-
+impl AuthoredRange<'_> {
     fn remaining(
         &self,
         (current, current_sea): (PlotId, bool),
         (next, sea): (PlotId, bool),
         remaining: u8,
-        departure: StockDeparture,
-        destination: Option<CityId>,
     ) -> Option<u8> {
-        if self.stock {
-            let domain = |state| stock_range_domain(self.rules, self.game, self.player, state);
-            // A refill or terminal allowance replaces the budget before paying for the edge.
-            let available = match departure {
-                StockDeparture::Refuel => domain((next, sea))
-                    .map_or(self.capacities[0].max(self.capacities[1]), |sea| {
-                        self.capacities[usize::from(sea)]
-                    }),
-                StockDeparture::Terminal(city) if destination == Some(city) => 3,
-                _ if current_sea != sea
-                    && domain((current, current_sea)).is_some()
-                    && domain((next, sea)).is_some() =>
-                {
-                    remaining.min(1)
-                }
-                _ => remaining,
-            };
-            return available.checked_sub(1);
-        }
         let capacity = self.capacities[usize::from(sea)];
         let bridge = crate::bridges::step(self.rules, self.game, current, next);
         let available = if bridge.stock_destination()
@@ -358,20 +275,21 @@ pub fn find_itinerary(
     from: CityId,
     to: CityId,
 ) -> Option<Itinerary> {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return stock_path::find_itinerary(rules, game, actor, from, to);
+    }
     let player = game.players.get(actor)?;
     let start = game.cities.get(from)?.plot;
     let destination = game.cities.get(to)?;
     let goal = destination.plot;
     let foreign = destination.owner != actor;
     let capacities = range_capacity(rules, game, actor, player);
-    let range = TradeRange {
+    let range = AuthoredRange {
         rules,
         game,
         actor,
         origin: from,
-        player,
         capacities,
-        stock: rules.id == crate::content::STOCK_RULESET_ID,
     };
     type Node = (PlotId, bool, u8);
     let first = (start, false, capacities[0]);
@@ -397,7 +315,6 @@ pub fn find_itinerary(
             domains.reverse();
             return Some(Itinerary { path, domains });
         }
-        let departure = range.stock_departure(plot);
         let count = game.board.neighbors_into(plot, &mut neighbors).len();
         let adjacent = &mut neighbors[..count];
         adjacent.sort_unstable();
@@ -424,13 +341,7 @@ pub fn find_itinerary(
                 {
                     continue;
                 }
-                let Some(budget) = range.remaining(
-                    (plot, sea),
-                    (next, next_sea),
-                    remaining,
-                    departure,
-                    Some(to),
-                ) else {
+                let Some(budget) = range.remaining((plot, sea), (next, next_sea), remaining) else {
                     continue;
                 };
                 let state = (next, next_sea, budget);
@@ -476,6 +387,9 @@ pub(super) fn reachable_destinations(
     if destinations.is_empty() {
         return BTreeSet::new();
     }
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return stock_path::reachable_destinations(rules, game, actor, from, destinations);
+    }
     let (Some(player), Some(origin)) = (game.players.get(actor), game.cities.get(from)) else {
         return BTreeSet::new();
     };
@@ -491,14 +405,12 @@ pub(super) fn reachable_destinations(
             .collect();
     }
     let capacities = range_capacity(rules, game, actor, player);
-    let range = TradeRange {
+    let range = AuthoredRange {
         rules,
         game,
         actor,
         origin: from,
-        player,
         capacities,
-        stock: rules.id == crate::content::STOCK_RULESET_ID,
     };
     let mut goals: BTreeMap<PlotId, Vec<CityId>> = BTreeMap::new();
     for &to in destinations {
@@ -522,12 +434,6 @@ pub(super) fn reachable_destinations(
         if reached.len() == destinations.len() {
             break;
         }
-        let departure = range.stock_departure(plot);
-        if let StockDeparture::Terminal(city) = departure
-            && game.cities.get(city).is_some_and(|city| city.plot != plot)
-        {
-            ports.insert(city);
-        }
         for &next in game.board.neighbors_into(plot, &mut neighbors) {
             let discovered = player.discovered.contains(&next);
             let next_goals = goals.get(&next);
@@ -536,9 +442,7 @@ pub(super) fn reachable_destinations(
             }
             for &next_sea in modes(rules, game, next) {
                 let domain = usize::from(next_sea);
-                let Some(budget) =
-                    range.remaining((plot, sea), (next, next_sea), remaining, departure, None)
-                else {
+                let Some(budget) = range.remaining((plot, sea), (next, next_sea), remaining) else {
                     continue;
                 };
                 let prior = &mut best[next.0 as usize][domain];
@@ -576,11 +480,9 @@ pub(super) fn reachable_destinations(
     // A destination's remote port can change its range along an otherwise
     // common path. Recheck that destination using its own port rules.
     for &to in destinations {
-        if ports.contains(&to) && (range.stock || !reached.contains(&to)) {
+        if ports.contains(&to) && !reached.contains(&to) {
             if find_itinerary(rules, game, actor, from, to).is_some() {
                 reached.insert(to);
-            } else {
-                reached.remove(&to);
             }
         }
     }

@@ -683,13 +683,16 @@ fn sea_routes_require_technology_and_port_change() {
         20
     );
     g.board.get_mut(PlotId(10)).unwrap().terrain = Terrain::Ocean;
-    assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_none());
+    assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_some());
+    let mut authored = r.clone();
+    authored.id = "authored_trade_ocean_fixture".into();
+    assert!(trade::find_path(&authored, &g, PlayerId(0), a, b).is_none());
     g.players
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
         .insert("cartography".into());
-    assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_some());
+    assert!(trade::find_path(&authored, &g, PlayerId(0), a, b).is_some());
 }
 #[test]
 fn discovered_path_is_required_and_queries_do_not_draw_rng() {

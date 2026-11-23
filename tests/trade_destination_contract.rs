@@ -14,6 +14,18 @@ use c6_sim::{
     visibility,
 };
 fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
+    route_fixture(
+        Board::new(width, 1, false, Plot::default()),
+        PlotId(0),
+        PlotId(width - 1),
+    )
+}
+
+fn route_fixture(
+    board: Board,
+    origin: PlotId,
+    destination: PlotId,
+) -> (Ruleset, Game, CityId, CityId, UnitId) {
     let mut rules = stock_ruleset();
     let mut g = new_game(
         &rules,
@@ -29,7 +41,7 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
     for (_, player) in g.players.iter_mut() {
         player.known_cliff_edges.clear();
     }
-    g.board = Board::new(width, 1, false, Plot::default());
+    g.board = board;
     g.units = Default::default();
     g.cities = Default::default();
     g.districts = Default::default();
@@ -50,12 +62,12 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         p.civics.insert("foreign_trade".into());
         p.met.insert(PlayerId(1 - id.0));
     }
-    let a = city(&mut g, PlayerId(0), PlotId(0));
-    let b = city(&mut g, PlayerId(0), PlotId(width - 1));
+    let a = city(&mut g, PlayerId(0), origin);
+    let b = city(&mut g, PlayerId(0), destination);
     let u = g.units.insert(Unit {
         owner: PlayerId(0),
         kind: "trader".into(),
-        plot: PlotId(0),
+        plot: origin,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(2),
         ..Default::default()
@@ -574,6 +586,205 @@ fn destination_port_permission_does_not_extend_to_other_cities() {
         district.pillaged = false;
         district.construction = c6_sim::production::ConstructionStatus::Placed;
         assert_route_available(&r, &g, trader, other_city, true);
+    }
+}
+
+#[test]
+fn stock_trade_uses_plot_cost_and_neighbor_ties_for_domestic_and_foreign_routes() {
+    let actor = PlayerId(0);
+    let start = PlotId(4);
+    let goal = PlotId(0);
+    let west = PlotId(3);
+    let north = PlotId(1);
+    let mut board = Board::new(
+        3,
+        3,
+        false,
+        Plot {
+            terrain: Terrain::Mountain,
+            ..Default::default()
+        },
+    );
+    for plot in [start, goal, west, north] {
+        *board.get_mut(plot).unwrap() = Plot::default();
+    }
+    let (rules, mut game, origin, destination, trader) = route_fixture(board, start, goal);
+    for foreign in [false, true] {
+        if foreign {
+            remember_foreign(&mut game, destination);
+        }
+        for plot in [west, north] {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.road = c6_sim::RouteTier::None;
+            tile.route_pillaged = false;
+        }
+        game.board.get_mut(west).unwrap().feature = Some(Feature::Woods);
+        let tile = game.board.get_mut(north).unwrap();
+        tile.feature = None;
+        tile.hills = true;
+
+        let find = |g: &Game| trade::find_path(&rules, g, actor, origin, destination).unwrap();
+        assert_eq!(find(&game), [start, west, goal]);
+        for feature in [
+            Feature::BurningWoods,
+            Feature::BurntWoods,
+            Feature::BurningRainforest,
+            Feature::BurntRainforest,
+        ] {
+            let tile = game.board.get_mut(north).unwrap();
+            tile.hills = false;
+            tile.feature = Some(feature);
+            assert_eq!(find(&game), [start, west, goal]);
+        }
+        let tile = game.board.get_mut(north).unwrap();
+        tile.road = c6_sim::RouteTier::Ancient;
+        tile.route_pillaged = true;
+        assert_eq!(find(&game), [start, north, goal]);
+        game.board.get_mut(west).unwrap().road = c6_sim::RouteTier::Railroad;
+        let chosen = [start, west, goal];
+        assert_eq!(find(&game), chosen);
+        assert_route_available(&rules, &game, trader, destination, true);
+        assert_eq!(
+            trade::preview(&rules, &game, actor, trader, destination)
+                .unwrap()
+                .path,
+            chosen
+        );
+        let mut sim = simulator(&rules, &game);
+        sim.execute(actor, command(trader, destination)).unwrap();
+        assert_eq!(sim.game.trade_routes.iter().next().unwrap().1.path, chosen);
+    }
+
+    for plot in [west, north] {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.road = c6_sim::RouteTier::None;
+        tile.route_pillaged = false;
+    }
+    let dead_end = PlotId(8);
+    game.board.get_mut(dead_end).unwrap().terrain = Terrain::Grassland;
+    city(&mut game, actor, dead_end);
+    assert_eq!(
+        trade::find_path(&rules, &game, actor, origin, destination).unwrap(),
+        [start, north, goal]
+    );
+}
+
+#[test]
+fn stock_trade_prefers_a_sea_detour_to_a_hard_domain_switch() {
+    let actor = PlayerId(0);
+    let start = PlotId(4);
+    let walk = PlotId(5);
+    let harbor_plot = PlotId(6);
+    let goal = PlotId(7);
+    let coast = [PlotId(9), PlotId(10)];
+    let mut board = Board::new(
+        4,
+        3,
+        false,
+        Plot {
+            terrain: Terrain::Mountain,
+            ..Default::default()
+        },
+    );
+    for plot in [start, walk, goal] {
+        board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+    }
+    for plot in [harbor_plot, coast[0], coast[1]] {
+        board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    let (rules, mut game, origin, destination, trader) = route_fixture(board, start, goal);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
+    let harbor = game.districts.insert(District {
+        city: destination,
+        kind: "harbor".into(),
+        plot: harbor_plot,
+        ..Default::default()
+    });
+    game.board.get_mut(harbor_plot).unwrap().district = Some(harbor);
+
+    let find = |g: &Game| trade::find_path(&rules, g, actor, origin, destination).unwrap();
+    assert_eq!(find(&game), [start, coast[0], coast[1], harbor_plot, goal]);
+    game.board.get_mut(coast[1]).unwrap().terrain = Terrain::Mountain;
+    assert_route_available(&rules, &game, trader, destination, true);
+    assert_eq!(find(&game), [start, walk, harbor_plot, goal]);
+}
+
+#[test]
+fn stock_trade_keeps_the_cheapest_parent_even_when_its_range_is_exhausted() {
+    let width = 15;
+    let plot = |x, y| PlotId(y * width + x);
+    let start = plot(0, 2);
+    let goal = plot(14, 2);
+    let mut board = Board::new(
+        width,
+        3,
+        false,
+        Plot {
+            terrain: Terrain::Mountain,
+            ..Default::default()
+        },
+    );
+    for x in 0..width {
+        *board.get_mut(plot(x, 2)).unwrap() = Plot {
+            terrain: Terrain::Grassland,
+            hills: true,
+            feature: Some(Feature::Woods),
+            ..Default::default()
+        };
+    }
+    for id in (1..=12)
+        .map(|x| plot(x, 0))
+        .chain([plot(0, 1), plot(12, 1)])
+    {
+        *board.get_mut(id).unwrap() = Plot {
+            terrain: Terrain::Grassland,
+            road: c6_sim::RouteTier::Ancient,
+            ..Default::default()
+        };
+    }
+
+    let (rules, mut game, origin, destination, trader) = route_fixture(board, start, goal);
+    assert_route_available(&rules, &game, trader, destination, false);
+    game.board.get_mut(plot(6, 0)).unwrap().terrain = Terrain::Mountain;
+    assert_route_available(&rules, &game, trader, destination, true);
+    assert_eq!(
+        trade::find_path(&rules, &game, PlayerId(0), origin, destination).unwrap(),
+        (0..width).map(|x| plot(x, 2)).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn stock_trade_crosses_revealed_ocean_with_either_embarkation_unlock() {
+    let actor = PlayerId(0);
+    for technology in ["celestial_navigation", "shipbuilding"] {
+        let (rules, mut game, _, destination, trader) = fixture(5);
+        for x in 1..4 {
+            game.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Ocean;
+        }
+        assert_route_available(&rules, &game, trader, destination, false);
+        let player = game.players.get_mut(actor).unwrap();
+        player.technologies.insert(technology.into());
+        player.discovered.remove(&PlotId(2));
+        assert_route_available(&rules, &game, trader, destination, false);
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .discovered
+            .insert(PlotId(2));
+        assert_route_available(&rules, &game, trader, destination, true);
+
+        let mut sim = simulator(&rules, &game);
+        sim.execute(actor, command(trader, destination)).unwrap();
+        let route = trade::unit_route(&sim.game, trader).unwrap();
+        assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
+        sim.game.turn += 1;
+        trade::on_player_turn(&rules, &mut sim.game, actor);
+        assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(2));
+        assert!(sim.game.trade_routes.contains(route));
     }
 }
 
