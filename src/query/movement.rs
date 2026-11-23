@@ -10,7 +10,7 @@ use crate::{
     tactics,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{cell::OnceCell, collections::BTreeSet};
 
 pub(crate) mod observed;
 pub(crate) use observed::Navigation;
@@ -1101,10 +1101,12 @@ pub(crate) fn fact_affordability(
     let tunnels = fact_tunnel_exits(facts, geometry, unit.plot, rules, id);
     let assessed = query
         .affordability(
-            to,
+            RouteEdge {
+                to,
+                adjacent,
+                tunnel: tunnels.contains(&to),
+            },
             |id| facts.owned_unit(id),
-            adjacent,
-            tunnels.contains(&to),
             false,
         )
         .affordability();
@@ -1149,6 +1151,7 @@ impl<'a> StepQuery<'a, '_> {
         occupants: impl Fn(&mut OccupantTest<'a, '_>) -> bool,
         tunnels: &BTreeSet<PlotId>,
         quote_remaining: bool,
+        cost_profile: &OnceCell<Option<MovementCostProfile>>,
     ) -> StepAssessment {
         if self.unit.movement.is_empty()
             || self.geometry.hex(to).is_none()
@@ -1162,7 +1165,7 @@ impl<'a> StepQuery<'a, '_> {
         if !adjacent && !tunnel {
             return StepAssessment::Blocked;
         }
-        let complete = self.members().all(|peer| own_unit(peer).is_some());
+        let complete = self.group.is_none() || self.members().all(|peer| own_unit(peer).is_some());
         if complete && !self.escort_compatible(&own_unit, |unit| Some(unit.embarked)) {
             return StepAssessment::Blocked;
         }
@@ -1189,7 +1192,17 @@ impl<'a> StepQuery<'a, '_> {
         }) {
             return StepAssessment::Blocked;
         }
-        self.affordability(to, &own_unit, adjacent, tunnel, quote_remaining)
+        self.step_affordability(
+            RouteEdge {
+                to,
+                adjacent,
+                tunnel,
+            },
+            &own_unit,
+            quote_remaining,
+            complete,
+            Some(cost_profile),
+        )
     }
 
     fn escort_compatible(
@@ -1220,21 +1233,36 @@ impl<'a> StepQuery<'a, '_> {
 
     fn affordability(
         self,
-        to: PlotId,
+        edge: RouteEdge,
         own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
-        adjacent: bool,
-        tunnel: bool,
         quote_remaining: bool,
     ) -> StepAssessment {
         if !self.co_located(&own_unit)
             || self.members().any(|id| {
                 own_unit(id).is_some_and(|member| {
-                    member.movement.is_empty() || self.facts.cliff(self.rules, member, to)
+                    member.movement.is_empty() || self.facts.cliff(self.rules, member, edge.to)
                 })
             })
         {
             return StepAssessment::Blocked;
         }
+        let complete = self.group.is_none() || self.members().all(|peer| own_unit(peer).is_some());
+        self.step_affordability(edge, own_unit, quote_remaining, complete, None)
+    }
+
+    // The caller already checked co-location, movement and cliffs.
+    fn step_affordability(
+        self,
+        RouteEdge {
+            to,
+            adjacent,
+            tunnel,
+        }: RouteEdge,
+        own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
+        quote_remaining: bool,
+        complete: bool,
+        cost_profile: Option<&OnceCell<Option<MovementCostProfile>>>,
+    ) -> StepAssessment {
         let current = self.facts.visible(self.unit.plot) && self.facts.visible(to);
         let cost = |member| {
             let unit = own_unit(member)?;
@@ -1246,7 +1274,10 @@ impl<'a> StepQuery<'a, '_> {
             if adjacent && !current || !adjacent && !tunnel {
                 return None;
             }
-            let profile = self.facts.profile(self.rules, member)?;
+            let read_profile = || self.facts.profile(self.rules, member);
+            let profile = cost_profile
+                .filter(|_| member == self.id)
+                .map_or_else(read_profile, |profile| *profile.get_or_init(read_profile))?;
             let mut cost = fact_step_cost(
                 self.rules,
                 self.facts,
@@ -1284,7 +1315,6 @@ impl<'a> StepQuery<'a, '_> {
             }
             Some(cost)
         };
-        let complete = self.group.is_none() || self.members().all(|peer| own_unit(peer).is_some());
         let combined = if complete {
             let mut roster = self.members();
             roster.next().and_then(cost).and_then(|first| {

@@ -401,7 +401,8 @@ impl<'a> Facts<'a> {
 pub(crate) struct Navigation<'a> {
     query: StepQuery<'a, 'a>,
     player: &'a Player,
-    tunnels: std::cell::OnceCell<BTreeSet<PlotId>>,
+    tunnels: OnceCell<BTreeSet<PlotId>>,
+    cost_profile: OnceCell<Option<MovementCostProfile>>,
 }
 
 impl<'a> Navigation<'a> {
@@ -442,7 +443,8 @@ impl<'a> Navigation<'a> {
         Ok(Self {
             query,
             player,
-            tunnels: std::cell::OnceCell::new(),
+            tunnels: OnceCell::new(),
+            cost_profile: OnceCell::new(),
         })
     }
 
@@ -505,6 +507,7 @@ impl<'a> Navigation<'a> {
             },
             self.tunnels(),
             quote_remaining,
+            &self.cost_profile,
         )
     }
 
