@@ -79,6 +79,53 @@ fn add_unit(
     g.players.get_mut(owner).unwrap().units.push(id);
     id
 }
+
+#[test]
+fn reconcile_prunes_references_to_removed_cities_and_units() {
+    let (_, mut game, removed_city, live_city) = fixture();
+    let actor = PlayerId(0);
+    let plot = game.cities.get(live_city).unwrap().plot;
+    let removed_unit = add_unit(&mut game, actor, plot, "apostle", None, 0);
+    let live_unit = add_unit(&mut game, actor, plot, "apostle", None, 0);
+    let lost_holy_city = game.world.religions.insert(Religion {
+        holy_city: Some(removed_city),
+        ..Default::default()
+    });
+    let kept_holy_city = game.world.religions.insert(Religion {
+        holy_city: Some(live_city),
+        ..Default::default()
+    });
+    let religion = &mut game.systems.religion;
+    religion
+        .secular_pressure
+        .extend([(removed_city, 24), (live_city, 32)]);
+    religion
+        .extra_promotions
+        .extend([(removed_unit, 1), (live_unit, 2)]);
+    religion.indulgence_cities.extend([
+        (removed_unit, live_city),
+        (live_unit, removed_city),
+        (live_unit, live_city),
+    ]);
+    game.cities.remove(removed_city).unwrap();
+    game.units.remove(removed_unit).unwrap();
+
+    religion::reconcile(&mut game);
+
+    let religion = &game.systems.religion;
+    assert_eq!(religion.secular_pressure, [(live_city, 32)].into());
+    assert_eq!(religion.extra_promotions, [(live_unit, 2)].into());
+    assert_eq!(religion.indulgence_cities, [(live_unit, live_city)].into());
+    assert_eq!(
+        game.world.religions.get(lost_holy_city).unwrap().holy_city,
+        None
+    );
+    assert_eq!(
+        game.world.religions.get(kept_holy_city).unwrap().holy_city,
+        Some(live_city)
+    );
+}
+
 fn found(r: &c6_sim::rules::Ruleset, g: &mut Game, city: CityId) -> ReligionId {
     religion::apply(
         r,

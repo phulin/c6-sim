@@ -771,27 +771,26 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
 
 /// Prune sidecars after razing cities or removing units through another domain.
 pub fn reconcile(game: &mut Game) {
-    let cities: BTreeSet<_> = game.cities.ids().collect();
-    let units: BTreeSet<_> = game.units.ids().collect();
+    let cities = &game.cities;
+    let units = &game.units;
     for (_, r) in game.world.religions.iter_mut() {
-        if r.holy_city.is_some_and(|c| !cities.contains(&c)) {
+        if r.holy_city.is_some_and(|c| !cities.contains(c)) {
             r.holy_city = None;
         }
     }
     let r = &mut game.systems.religion;
-    r.dar_e_mehr_since.retain(|c, _| cities.contains(c));
-    r.surviving_dar_e_mehr.retain(|c| cities.contains(c));
-    r.secular_pressure.retain(|c, _| cities.contains(c));
-    r.population.retain(|c, _| cities.contains(c));
-    r.fractional_pressure.retain(|c, _| cities.contains(c));
-    r.city_pressure_remainder.retain(|c, _| cities.contains(c));
-    r.promotion_choices.retain(|u, _| units.contains(u));
-    r.extra_promotions.retain(|u, _| units.contains(u));
-    r.initialized_units.retain(|u| units.contains(u));
+    r.dar_e_mehr_since.retain(|&c, _| cities.contains(c));
+    r.surviving_dar_e_mehr.retain(|&c| cities.contains(c));
+    r.secular_pressure.retain(|&c, _| cities.contains(c));
+    r.population.retain(|&c, _| cities.contains(c));
+    r.fractional_pressure.retain(|&c, _| cities.contains(c));
+    r.city_pressure_remainder.retain(|&c, _| cities.contains(c));
+    r.promotion_choices.retain(|&u, _| units.contains(u));
+    r.extra_promotions.retain(|&u, _| units.contains(u));
+    r.initialized_units.retain(|&u| units.contains(u));
     r.indulgence_cities
-        .retain(|(u, c)| units.contains(u) && cities.contains(c));
-    let changes: Vec<_> = game
-        .cities
+        .retain(|&(u, c)| units.contains(u) && cities.contains(c));
+    let changes: Vec<_> = cities
         .iter()
         .filter_map(|(id, c)| {
             game.systems
@@ -803,10 +802,11 @@ pub fn reconcile(game: &mut Game) {
                 .map(|old| (id, old))
         })
         .collect();
+    let city_ids: Vec<_> = cities.ids().collect();
     for (id, old) in changes {
         on_population_changed(game, id, old);
     }
-    for id in cities {
+    for id in city_ids {
         initialize_population(game, id);
     }
 }
