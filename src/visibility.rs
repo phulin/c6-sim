@@ -513,24 +513,36 @@ fn collect_base_sight(
         .map(|id| (id, SightPlots::new(game.board.plots.len())))
         .collect();
     let ground_sight = sites.ground_sight();
-    for (unit_id, unit) in sites.units_of(game, needed_bases.iter().copied()) {
-        if excluded_units.contains(&unit_id) {
-            continue;
+    for (&owner, visible) in &mut base_sight {
+        let bonuses = std::cell::LazyCell::new(|| {
+            game.players
+                .get(owner)
+                .map(|player| crate::civilization::complete::CivilizationSight::new(rules, player))
+        });
+        for (unit_id, unit) in sites.units_of(game, std::iter::once(owner)) {
+            if excluded_units.contains(&unit_id) {
+                continue;
+            }
+            let Some((source, definition)) = SightSource::from_unit(rules, game, unit_id, unit)
+            else {
+                continue;
+            };
+            let range = definition
+                .and_then(|definition| {
+                    let bonuses = (*bonuses)?;
+                    Some(crate::query::effective_sight_with_civilization_bonus(
+                        rules,
+                        game,
+                        unit_id,
+                        unit,
+                        definition,
+                        Some(carrier_ranges),
+                        bonuses.bonus(unit, unit.embarked),
+                    ))
+                })
+                .unwrap_or(2);
+            visible.reveal_unit(ground_sight, game, unit_id, source, range, sight_interests);
         }
-        let visible = base_sight.get_mut(&unit.owner).expect("active sight owner");
-        let Some((source, definition)) = SightSource::from_unit(rules, game, unit_id, unit) else {
-            continue;
-        };
-        let range = crate::query::unit_sight_range_with_carriers(
-            rules,
-            game,
-            unit_id,
-            unit,
-            definition,
-            Some(carrier_ranges),
-        )
-        .unwrap_or(2);
-        visible.reveal_unit(ground_sight, game, unit_id, source, range, sight_interests);
     }
     for (owner, plot) in crate::culture::all_people_sight_sources(game) {
         if let Some(visible) = base_sight.get_mut(&owner) {
@@ -1938,6 +1950,10 @@ mod tests {
             assert_eq!(sight.source.plot, PlotId(9));
             game.units.get_mut(settler).unwrap().embarked = true;
             assert_eq!(unit_sight(&rules, &game, settler).unwrap().range, base + 2);
+            refresh_visibility(&rules, &mut game);
+            let visible = &game.players.get(owner).unwrap().visible;
+            assert!(visible.contains(&PlotId(origin.0 + base + 2)));
+            assert!(!visible.contains(&PlotId(origin.0 + base + 3)));
             assert_eq!(
                 unit_sight_at(&rules, &game, settler, origin, false)
                     .unwrap()

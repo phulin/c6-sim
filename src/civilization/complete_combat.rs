@@ -507,13 +507,36 @@ pub fn sight_bonus(r: &Ruleset, g: &Game, id: UnitId) -> u32 {
 }
 
 pub(crate) fn sight_bonus_for(r: &Ruleset, g: &Game, unit: &Unit, embarked: bool) -> u32 {
-    let Some(p) = g.players.get(unit.owner) else {
+    let Some(player) = g.players.get(unit.owner) else {
         return 0;
     };
-    u32::from(has(r, p, Trait::PortaCerco))
-        + 2 * u32::from(
-            embarked && unit.kind == "settler" && has(r, p, Trait::MediterraneanColonies),
-        )
+    CivilizationSight::new(r, player).bonus(unit, embarked)
+}
+
+/// Civilization and leader sight bonuses shared by all units of a player.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CivilizationSight {
+    all_units: bool,
+    embarked_settlers: bool,
+}
+
+impl CivilizationSight {
+    pub(crate) fn new(rules: &Ruleset, player: &Player) -> Self {
+        let mut sight = Self::default();
+        for ability in crate::civilization::abilities(rules, player) {
+            match ability {
+                Ability::Rule(Trait::PortaCerco) => sight.all_units = true,
+                Ability::Rule(Trait::MediterraneanColonies) => sight.embarked_settlers = true,
+                _ => {}
+            }
+        }
+        sight
+    }
+
+    pub(crate) fn bonus(self, unit: &Unit, embarked: bool) -> u32 {
+        u32::from(self.all_units)
+            + 2 * u32::from(self.embarked_settlers && embarked && unit.kind == "settler")
+    }
 }
 
 pub fn flanking_multiplier(r: &Ruleset, g: &Game, id: UnitId) -> i32 {

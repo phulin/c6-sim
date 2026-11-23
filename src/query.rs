@@ -1199,14 +1199,16 @@ pub(crate) fn unit_sight_range_with_carriers(
     carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
 ) -> Option<u32> {
     let definition = definition?;
-    game.players.get(unit.owner)?;
-    Some(effective_sight(
+    let player = game.players.get(unit.owner)?;
+    let civilization_sight = civilization::complete::CivilizationSight::new(rules, player);
+    Some(effective_sight_with_civilization_bonus(
         rules,
         game,
         id,
         unit,
         definition,
         carrier_ranges,
+        civilization_sight.bonus(unit, unit.embarked),
     ))
 }
 
@@ -1222,9 +1224,16 @@ pub(crate) fn unit_sight_range_with_embarkation(
         return unit_sight_range_with_carriers(rules, game, id, unit, definition, None);
     }
     let definition = definition?;
-    game.players.get(unit.owner)?;
+    let player = game.players.get(unit.owner)?;
+    let civilization_sight = civilization::complete::CivilizationSight::new(rules, player);
     // Only land units change embarkation, so carrier sight is irrelevant here.
-    Some(intrinsic_sight(rules, game, id, unit, definition, embarked))
+    Some(intrinsic_sight(
+        game,
+        id,
+        unit,
+        definition,
+        civilization_sight.bonus(unit, embarked),
+    ))
 }
 
 fn effective_sight(
@@ -1235,7 +1244,27 @@ fn effective_sight(
     definition: &UnitDef,
     carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
 ) -> u32 {
-    let own = intrinsic_sight(rules, game, id, unit, definition, unit.embarked);
+    effective_sight_with_civilization_bonus(
+        rules,
+        game,
+        id,
+        unit,
+        definition,
+        carrier_ranges,
+        civilization::complete::sight_bonus_for(rules, game, unit, unit.embarked),
+    )
+}
+
+pub(crate) fn effective_sight_with_civilization_bonus(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    definition: &UnitDef,
+    carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
+    civilization_bonus: u32,
+) -> u32 {
+    let own = intrinsic_sight(game, id, unit, definition, civilization_bonus);
     if definition.class != UnitClass::NavalCarrier {
         return own;
     }
@@ -1249,15 +1278,14 @@ fn effective_sight(
 }
 
 fn intrinsic_sight(
-    rules: &Ruleset,
     game: &Game,
     id: UnitId,
     unit: &Unit,
     definition: &UnitDef,
-    embarked: bool,
+    civilization_bonus: u32,
 ) -> u32 {
     definition.sight
-        + crate::civilization::complete::sight_bonus_for(rules, game, unit, embarked)
+        + civilization_bonus
         + crate::tactics::sight_bonus(game, id)
         + if definition.domain == Domain::Sea {
             crate::culture::empire_bonus(
@@ -1306,9 +1334,11 @@ fn onboard_sight<'a>(
                 && unit.owner == ship.owner
                 && definition.domain == Domain::Air)
                 .then(|| {
+                    let civilization_bonus =
+                        civilization::complete::sight_bonus_for(rules, game, unit, unit.embarked);
                     (
                         carrier,
-                        intrinsic_sight(rules, game, id, unit, definition, unit.embarked),
+                        intrinsic_sight(game, id, unit, definition, civilization_bonus),
                     )
                 })
         })
