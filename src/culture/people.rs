@@ -5,6 +5,9 @@ use crate::civilization::{self, ContentKind};
 use crate::ordinary_content::{PolicyEffect, active_policy_effects};
 use crate::query::{self, OccupancyLayer, construction::GreatPersonPlacement};
 
+mod last_prophet;
+pub(crate) use last_prophet::check_last_prophet;
+
 pub(super) const PERSON_BASE_MOVEMENT: MovementPoints = MovementPoints::from_quarters(16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EmpireBonusKind {
@@ -144,6 +147,9 @@ pub struct PeopleState {
     /// The opening stock draw has run, including for classes with no eligible individual.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stock_timeline_initialized: bool,
+    /// Missing on older saves. An initialized empty set has no guarantees left to check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_prophet_pending: Option<BTreeSet<PlayerId>>,
     /// Original major-player starts provide land recruitment when city placement is unavailable.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub starting_plots: BTreeMap<PlayerId, PlotId>,
@@ -222,6 +228,8 @@ pub struct Race {
     pub appearance_era: Era,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reservation: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_turn: Option<u32>,
 }
 fn unclaimed_person(game: &Game, d: &PersonDef) -> bool {
     !game.systems.culture.claimed.contains(&d.id) && !game.systems.culture.skipped.contains(&d.id)
@@ -383,6 +391,10 @@ pub(crate) fn initialize_stock_people_timeline(rules: &Ruleset, game: &mut Game)
 }
 
 fn stock_prophet_limit(rules: &Ruleset, game: &Game) -> usize {
+    crate::religion::religion_limit(game).min(prophet_belief_capacity(rules))
+}
+
+fn prophet_belief_capacity(rules: &Ruleset) -> usize {
     let (followers, other) = crate::religion::beliefs()
         .iter()
         .filter(|belief| rules.beliefs.contains_key(belief.key))
@@ -393,9 +405,7 @@ fn stock_prophet_limit(rules: &Ruleset, game: &Game) -> usize {
                 (followers, other + 1)
             }
         });
-    crate::religion::religion_limit(game)
-        .min(followers)
-        .min(other)
+    followers.min(other)
 }
 
 fn stock_prophet_timeline_count(game: &Game) -> usize {
@@ -460,6 +470,7 @@ fn store_race(game: &mut Game, d: &PersonDef) {
         cost: race_base_cost(game, d),
         appearance_era: game.world.era,
         reservation: None,
+        grant_turn: None,
     };
     game.systems
         .culture
@@ -3019,8 +3030,12 @@ impl RecruitmentPlan {
             .people_effects
             .stock_timeline_initialized;
         if stock {
-            game.systems.culture.claimed.insert(definition.id.clone());
-            replace_stock_candidate(rules, game, definition);
+            let placement = if class == Class::Prophet {
+                last_prophet::stock_prophet_placement(rules, game, actor, plot)
+            } else {
+                Some(plot)
+            };
+            award_stock_person(rules, game, actor, definition, placement, points_cost, true);
         } else {
             advance_legacy_race(game, class);
         }
@@ -3048,58 +3063,14 @@ impl RecruitmentPlan {
             }
         }
         let points_changed = Payment::Points.balance(player, class) != old_points;
-        let charges = match &definition.ability {
-            Ability::Works(works) => works.len() as u32,
-            Ability::FoundReligion => 0,
-            _ => definition_charges(definition),
-        } + crate::civilization::complete::gp_extra_charges(game, actor, class);
-        let location = if class == Class::Prophet {
-            let def = &rules.units["great_prophet"];
-            let unit = crate::lifecycle::insert_unit(
-                game,
-                Unit {
-                    owner: actor,
-                    kind: "great_prophet".into(),
-                    plot,
-                    hp: 100,
-                    movement: MovementPoints::from_whole(def.movement),
-                    charges: 1,
-                    ..Unit::default()
-                },
-            );
-            PersonLocation::Unit(unit)
-        } else {
-            PersonLocation::OnMap {
-                embarked: false,
-                plot,
-                movement: MovementPoints::ZERO,
-            }
-        };
         if !stock {
             game.systems.culture.claimed.insert(definition.id.clone());
+            record_person_grant(rules, game, actor, definition, Some(plot), points_cost);
         }
-        let index = game.systems.culture.people.len() as u32;
-        game.systems.culture.people.push(Person {
-            definition: definition.id.clone(),
-            owner: actor,
-            charges,
-            location,
-            activations: 0,
-            charge_grants: BTreeMap::new(),
-        });
         if points_changed {
             on_person_points_changed(rules, game, actor, class);
         }
-        refresh_people_charge_grants(rules, game, actor);
-        on_recruit(game, actor, definition, points_cost);
-        if class != Class::Prophet {
-            let allowances = person_movement_allowances(rules, game, actor);
-            reset_person_movement(&mut game.systems.culture, index, allowances[class as usize]);
-        }
-        if class == Class::Prophet
-            && remaining_prophets(game) == 1
-            && (!stock || stock_prophet_timeline_count(game) == stock_prophet_limit(rules, game))
-        {
+        if !stock && class == Class::Prophet && remaining_prophets(game) == 1 {
             let arabia = game
                 .players
                 .iter()
@@ -3111,6 +3082,85 @@ impl RecruitmentPlan {
         }
         reconcile_archaeologists(rules, game);
         vec!["culture action completed".into()]
+    }
+}
+
+fn award_stock_person(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    definition: &PersonDef,
+    plot: Option<PlotId>,
+    points_cost: i32,
+    shared: bool,
+) {
+    game.systems.culture.claimed.insert(definition.id.clone());
+    if shared {
+        replace_stock_candidate(rules, game, definition);
+    }
+    record_person_grant(rules, game, actor, definition, plot, points_cost);
+    check_last_prophet(rules, game);
+}
+
+fn record_person_grant(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    definition: &PersonDef,
+    plot: Option<PlotId>,
+    points_cost: i32,
+) {
+    let class = definition.class;
+    let charges = match &definition.ability {
+        Ability::Works(works) => works.len() as u32,
+        Ability::FoundReligion => 0,
+        _ => definition_charges(definition),
+    } + crate::civilization::complete::gp_extra_charges(game, actor, class);
+    let location = if class == Class::Prophet
+        && let Some(plot) = plot
+    {
+        let def = &rules.units["great_prophet"];
+        let embarked = game
+            .board
+            .get(plot)
+            .is_some_and(|tile| tile.city.is_none() && query::is_water(tile));
+        let unit = crate::lifecycle::insert_unit(
+            game,
+            Unit {
+                owner: actor,
+                kind: "great_prophet".into(),
+                plot,
+                embarked,
+                hp: 100,
+                movement: MovementPoints::from_whole(def.movement),
+                charges: 1,
+                ..Unit::default()
+            },
+        );
+        PersonLocation::Unit(unit)
+    } else if let Some(plot) = plot {
+        PersonLocation::OnMap {
+            embarked: false,
+            plot,
+            movement: MovementPoints::ZERO,
+        }
+    } else {
+        PersonLocation::Unplaced
+    };
+    let index = game.systems.culture.people.len() as u32;
+    game.systems.culture.people.push(Person {
+        definition: definition.id.clone(),
+        owner: actor,
+        charges,
+        location,
+        activations: 0,
+        charge_grants: BTreeMap::new(),
+    });
+    refresh_people_charge_grants(rules, game, actor);
+    on_recruit(game, actor, definition, points_cost);
+    if class != Class::Prophet {
+        let allowances = person_movement_allowances(rules, game, actor);
+        reset_person_movement(&mut game.systems.culture, index, allowances[class as usize]);
     }
 }
 
@@ -3164,8 +3214,12 @@ pub(super) fn recruitment_destination(
     actor: PlayerId,
     class: Class,
 ) -> Option<PlotId> {
-    if class == Class::Prophet && !rules.units.contains_key("great_prophet") {
-        return None;
+    let people = &game.systems.culture.people_effects;
+    if class == Class::Prophet {
+        rules.units.contains_key("great_prophet").then_some(())?;
+        if people.stock_timeline_initialized {
+            return last_prophet::stock_prophet_destination(game, actor);
+        }
     }
     let player = game.players.get(actor)?;
     let placement = GreatPersonPlacement::truth(rules, game);
@@ -3174,7 +3228,6 @@ pub(super) fn recruitment_destination(
         placement.destination(rules, city, class == Class::Admiral, None)
     });
     city_destination.or_else(|| {
-        let people = &game.systems.culture.people_effects;
         if !people.stock_timeline_initialized || class == Class::Admiral {
             return None;
         }
@@ -3418,7 +3471,7 @@ pub fn on_hostile_person_entry_on_surface(
                     PersonLocation::OnMap { embarked, .. } => {
                         (!person_is_admiral(p) && !embarked) == deck
                     }
-                    PersonLocation::Retired => false,
+                    PersonLocation::Retired | PersonLocation::Unplaced => false,
                 })
                 && person_active(game, p)
                 && p.position(game).is_some_and(|(current, _)| current == plot)
@@ -3640,6 +3693,8 @@ pub enum PersonLocation {
         embarked: bool,
     },
     Unit(UnitId),
+    /// A Prophet was awarded, but its chosen plot could not take the unit.
+    Unplaced,
     Retired,
 }
 impl Person {
@@ -3647,7 +3702,7 @@ impl Person {
         match self.location {
             PersonLocation::OnMap { embarked, .. } => embarked,
             PersonLocation::Unit(id) => game.units.get(id).is_some_and(|u| u.embarked),
-            PersonLocation::Retired => false,
+            PersonLocation::Retired | PersonLocation::Unplaced => false,
         }
     }
     pub fn on_map(&self) -> Option<(PlotId, crate::MovementPoints)> {
@@ -3660,7 +3715,7 @@ impl Person {
         match self.location {
             PersonLocation::OnMap { plot, movement, .. } => Some((plot, movement)),
             PersonLocation::Unit(id) => game.units.get(id).map(|u| (u.plot, u.movement)),
-            PersonLocation::Retired => None,
+            PersonLocation::Retired | PersonLocation::Unplaced => None,
         }
     }
 }
@@ -3675,7 +3730,7 @@ pub fn person_active(game: &Game, p: &Person) -> bool {
     match p.location {
         PersonLocation::OnMap { .. } => p.charges > 0,
         PersonLocation::Unit(id) => game.units.get(id).is_some_and(|u| u.charges > 0),
-        PersonLocation::Retired => false,
+        PersonLocation::Retired | PersonLocation::Unplaced => false,
     }
 }
 pub fn move_person_to(game: &mut Game, index: u32, plot: PlotId, movement: crate::MovementPoints) {
@@ -3706,7 +3761,9 @@ fn move_person_on_surface(
                 embarked,
             }
         }
-        PersonLocation::Retired => unreachable!("validated mobile person"),
+        PersonLocation::Retired | PersonLocation::Unplaced => {
+            unreachable!("validated mobile person")
+        }
     }
 }
 pub fn reconcile_people(rules: &Ruleset, game: &mut Game) {
@@ -3721,8 +3778,10 @@ pub fn reconcile_people(rules: &Ruleset, game: &mut Game) {
         .iter()
         .enumerate()
         .filter(|(_, p)| {
-            p.location != PersonLocation::Retired
-                && !game.players.get(p.owner).is_some_and(|owner| owner.alive)
+            !matches!(
+                p.location,
+                PersonLocation::Retired | PersonLocation::Unplaced
+            ) && !game.players.get(p.owner).is_some_and(|owner| owner.alive)
         })
         .map(|(i, _)| i)
         .collect();

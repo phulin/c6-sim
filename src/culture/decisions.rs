@@ -436,6 +436,10 @@ impl<'a> Decisions<'a> {
         {
             return None;
         }
+        if stock && class == Class::Prophet {
+            return people::recruitment_destination(self.rules, self.game, self.actor, class)
+                .map(|_| Availability::Known);
+        }
         let construction = self.construction();
         let placement = self
             .player

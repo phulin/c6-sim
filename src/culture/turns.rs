@@ -332,7 +332,15 @@ pub fn validate_state(game: &Game) -> Vec<String> {
             }
         }
     }
-    for (&index, &allowance) in &game.systems.culture.people_effects.person_movement_start {
+    let people = &game.systems.culture.people_effects;
+    if people
+        .last_prophet_pending
+        .as_ref()
+        .is_some_and(|pending| pending.iter().any(|&actor| !game.players.contains(actor)))
+    {
+        errors.push("unknown player in The Last Prophet queue".into());
+    }
+    for (&index, &allowance) in &people.person_movement_start {
         if !game
             .systems
             .culture
@@ -384,6 +392,7 @@ pub fn validate_state(game: &Game) -> Vec<String> {
                                         u.owner == person.owner && u.kind == "great_prophet"
                                     })
                             }
+                            PersonLocation::Unplaced => d.class == Class::Prophet && person.charges == 0,
                             PersonLocation::Retired => person.charges == 0,
                         }
                 });

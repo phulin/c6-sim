@@ -82,6 +82,7 @@ pub(crate) fn settle_round_start(rules: &Ruleset, game: &mut Game, initial: bool
     if initial {
         if rules.id == crate::content::STOCK_RULESET_ID {
             crate::culture::initialize_stock_people_timeline(rules, game);
+            crate::culture::check_last_prophet(rules, game);
         } else {
             crate::culture::initialize_people_races(game);
         }
@@ -97,6 +98,7 @@ pub(crate) fn settle_round_start(rules: &Ruleset, game: &mut Game, initial: bool
 /// No major-player policy is run.
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = vec![];
+    crate::culture::check_last_prophet(rules, game);
     events.extend(crate::religion::on_round(rules, game));
     events.extend(crate::air::on_round(rules, game));
     events.extend(crate::espionage::on_round(rules, game));
