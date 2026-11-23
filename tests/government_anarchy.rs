@@ -349,10 +349,10 @@ fn snapshots_and_invalid_history_are_strict_and_boosts_are_non_yield_grants() {
             end_turn: invalid.game.turn + 2,
         },
     );
-    assert!(
-        Simulator::from_snapshot_json(s.rules.clone(), &invalid.snapshot_json().unwrap())
-            .is_err_and(|err| err.contains("invalid stock anarchy end turn"))
-    );
+    assert!(matches!(
+        Simulator::from_snapshot_json(s.rules.clone(), &invalid.snapshot_json().unwrap()),
+        Err(engine::Error::Snapshot(reason)) if reason == "invalid stock anarchy end turn"
+    ));
     invalid
         .game
         .players
