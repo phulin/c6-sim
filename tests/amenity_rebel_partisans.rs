@@ -255,6 +255,11 @@ fn ownership_transfer_and_raze_clear_war_weariness_amenity_losses() {
     transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
     assert_eq!(diplomacy::war_weariness_city_amenities(&sim.game, city), 0);
 
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .owner_before_occupation = Some(OWNER);
     sim.game.systems.pending_captures.insert(
         city,
         PendingCapture {

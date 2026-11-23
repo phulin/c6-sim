@@ -65,16 +65,21 @@ fn fixture_for(
     for (id, plot) in settlers {
         // Found both starting sites for the same external actor, exercising real founding.
         let previous = sim.game.units.get(id).unwrap().owner;
-        if previous != actor {
+        let id = if previous == actor {
+            id
+        } else {
+            let mut settler = sim.game.units.remove(id).unwrap();
             sim.game
                 .players
                 .get_mut(previous)
                 .unwrap()
                 .units
                 .retain(|unit| *unit != id);
+            settler.owner = actor;
+            let id = sim.game.units.insert(settler);
             sim.game.players.get_mut(actor).unwrap().units.push(id);
-            sim.game.units.get_mut(id).unwrap().owner = actor;
-        }
+            id
+        };
         sim.execute(
             actor,
             Command::FoundCity {
