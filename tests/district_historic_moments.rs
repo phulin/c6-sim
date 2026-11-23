@@ -520,6 +520,11 @@ fn transfer_and_repairs_do_not_count_but_completing_the_acquired_district_does()
     build_tier(&rules, &mut game, full, "military_academy");
     engine::transfer_city(&rules, &mut game, full, B).unwrap();
     engine::transfer_city(&rules, &mut game, partial, B).unwrap();
+    unlock(
+        &mut game,
+        full,
+        &rules.buildings["military_academy"].requirements,
+    );
     game.districts
         .get_mut(full_district)
         .unwrap()
