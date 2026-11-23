@@ -501,31 +501,37 @@ fn apply_fertility(
                 }
             }
         }
-        5..=7 => {
-            let Some(hazard) = state.hazards.get_mut(&site.plot) else {
-                return;
-            };
-            let percent = 15 * i64::from(state.climate_phase - 4);
-            for channel in [
-                YieldChannel::Food,
-                YieldChannel::Production,
-                YieldChannel::Gold,
-                YieldChannel::Science,
-                YieldChannel::Culture,
-                YieldChannel::Faith,
-            ] {
-                let (total, weather) = yield_amounts(hazard, channel);
-                let count = i64::from(*total / 100);
-                if count > 0 {
-                    let loss = count * percent;
-                    let roll = i64::from(game.rng.gameplay.native_below(100));
-                    let removed = (100 * (loss / 100 + i64::from(roll < loss % 100))) as i32;
-                    *total -= removed;
-                    *weather = weather.saturating_sub(removed).max(0);
-                }
-            }
-        }
+        5..=7 => remove_climate_fertility(game, site.plot),
         _ => (),
+    }
+}
+
+pub(super) fn remove_climate_fertility(game: &mut Game, plot: PlotId) {
+    let state = &mut game.systems.environment;
+    if !(5..=7).contains(&state.climate_phase) {
+        return;
+    }
+    let Some(hazard) = state.hazards.get_mut(&plot) else {
+        return;
+    };
+    let percent = 15 * i64::from(state.climate_phase - 4);
+    for channel in [
+        YieldChannel::Food,
+        YieldChannel::Production,
+        YieldChannel::Gold,
+        YieldChannel::Science,
+        YieldChannel::Culture,
+        YieldChannel::Faith,
+    ] {
+        let (total, weather) = yield_amounts(hazard, channel);
+        let count = i64::from(*total / 100);
+        if count > 0 {
+            let loss = count * percent;
+            let roll = i64::from(game.rng.gameplay.native_below(100));
+            let removed = (100 * (loss / 100 + i64::from(roll < loss % 100))) as i32;
+            *total -= removed;
+            *weather = weather.saturating_sub(removed).max(0);
+        }
     }
 }
 

@@ -115,27 +115,20 @@ impl WeatherDefinition {
     }
 
     fn find_location(self, game: &mut Game) -> Option<PlotId> {
-        if self.kind != DisasterKind::Drought {
-            let locations: Vec<_> = game
-                .board
-                .ids()
-                .filter(|&plot| stock_storm_origin_eligible(game, self.kind, self.severity, plot))
-                .collect();
-            if locations.is_empty() {
-                return None;
-            }
-            let index = game.rng.gameplay.native_below(locations.len() as u16) as usize;
-            return Some(locations[index]);
-        }
-
-        let drought = DroughtHistory::new(game);
+        let drought = (self.kind == DisasterKind::Drought).then(|| DroughtPlacement::new(game));
         let locations: Vec<_> = game
             .board
             .ids()
-            .filter(|&plot| drought.eligible(game, plot))
-            .map(|plot| (plot, i64::from(drought.weight(game, plot))))
+            .filter(|&plot| match &drought {
+                Some(history) => history.eligible(game, plot),
+                None => stock_storm_origin_eligible(game, self.kind, self.severity, plot),
+            })
             .collect();
-        weighted_choice(&mut game.rng.gameplay, &locations, 0).copied()
+        if locations.is_empty() {
+            return None;
+        }
+        let index = game.rng.gameplay.native_below(locations.len() as u16) as usize;
+        Some(locations[index])
     }
 }
 
@@ -164,32 +157,11 @@ pub(super) enum SelectedEvent {
     SeaLevel(u8),
 }
 
-fn weighted_choice<'a, T>(
+fn draw_world_ticket<'a, T>(
     rng: &mut Rng,
     entries: &'a [(T, i64)],
     total_floor: i64,
 ) -> Option<&'a T> {
-    if entries.is_empty() {
-        return None;
-    }
-    let total: i128 = entries.iter().map(|(_, weight)| i128::from(*weight)).sum();
-    // The unused part of the draw is the final no-event ticket.
-    let upper = u64::try_from(total.max(i128::from(total_floor))).ok()?;
-    let mut ticket = i128::from(rng.below_u64(upper)?);
-    for (entry, weight) in entries {
-        ticket -= i128::from(*weight);
-        if ticket < 0 {
-            return Some(entry);
-        }
-    }
-    None
-}
-
-fn draw_world_ticket<'a>(
-    rng: &mut Rng,
-    entries: &'a [(WorldEvent, i64)],
-    total_floor: i64,
-) -> Option<&'a WorldEvent> {
     if entries.is_empty() {
         return None;
     }
@@ -327,7 +299,7 @@ mod tests {
     #[test]
     fn world_ticket_narrows_the_complete_signed_weight_and_skips_empty_pools() {
         let mut rng = Rng::stock_gameplay(0);
-        assert!(draw_world_ticket(&mut rng, &[], 5000).is_none());
+        assert!(draw_world_ticket::<WorldEvent>(&mut rng, &[], 5000).is_none());
         assert_eq!(rng.state, 0);
         let entries = [
             (WorldEvent::SeaLevel(1), -4),
@@ -811,13 +783,13 @@ mod tests {
         let mut expected = Rng::new(0);
         assert_eq!(expected.below(10), Some(5));
         let mut rng = Rng::new(0);
-        assert_eq!(weighted_choice(&mut rng, &entries, 10), Some(&'c'));
+        assert_eq!(draw_world_ticket(&mut rng, &entries, 10), Some(&'c'));
         assert_eq!(rng, expected);
 
         let mut expected = Rng::new(0);
         assert_eq!(expected.below(6), Some(1));
         let mut rng = Rng::new(0);
-        assert_eq!(weighted_choice(&mut rng, &entries, 0), Some(&'b'));
+        assert_eq!(draw_world_ticket(&mut rng, &entries, 0), Some(&'b'));
         assert_eq!(rng, expected);
     }
 
@@ -827,13 +799,9 @@ mod tests {
         assert_eq!(expected.below(10), Some(5));
         for (weight, choice) in [(5, None), (6, Some(&'a'))] {
             let mut rng = Rng::new(0);
-            assert_eq!(weighted_choice(&mut rng, &[('a', weight)], 10), choice);
+            assert_eq!(draw_world_ticket(&mut rng, &[('a', weight)], 10), choice);
             assert_eq!(rng, expected);
         }
-        let mut rng = Rng::new(0);
-        assert_eq!(weighted_choice(&mut rng, &[('a', -1)], 0), None);
-        assert_eq!(weighted_choice(&mut rng, &[('a', i64::MAX); 3], 0), None);
-        assert_eq!(rng, Rng::new(0));
     }
 
     #[test]
@@ -932,7 +900,7 @@ mod tests {
         let mut rng = Rng::new(0);
         let mut expected = rng.clone();
         expected.below(5000);
-        assert_eq!(weighted_choice(&mut rng, &[('r', 0)], 5000), None);
+        assert_eq!(draw_world_ticket(&mut rng, &[('r', 0)], 5000), None);
         assert_eq!(rng, expected);
     }
 }

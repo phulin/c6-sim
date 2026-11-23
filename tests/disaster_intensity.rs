@@ -2,12 +2,15 @@ use std::{process::Command, sync::Arc};
 
 use c6_sim::{
     Simulator,
-    environment::{self, DisasterKind, Event},
+    environment::{self, DisasterKind, Event, StormEndpoint, StormTrack},
+    geography::{self, NaturalWonder},
+    hex::Board,
     ids::PlotId,
-    model::{City, Game, Improvement, Terrain},
+    model::{City, Feature, Game, Governor, Improvement, Plot, Terrain},
     rng::Rng,
     rules::Ruleset,
-    setup::{DisasterIntensity, GameConfig, new_game},
+    setup::{DisasterIntensity, GameConfig, GameSpeed, new_game},
+    yields::Yields,
 };
 use serde_json::{Value, json};
 
@@ -196,59 +199,107 @@ fn climate_progress_and_direct_resolution_use_their_own_inputs() {
     );
 }
 
-#[test]
-fn scheduled_drought_applies_seven_tile_footprints_and_ordered_damage_rolls() {
-    let rules = Ruleset::stock();
-    let mut original = new_game(&rules, config()).unwrap();
-    original.turn += 1;
-    original.world.turn_limit = 21;
-    original.board.clear_rivers();
-    original.systems.geography.river_names.clear();
-    original.systems.geography.wonders.clear();
-    for tile in &mut original.board.plots {
-        tile.terrain = Terrain::Grassland;
-        tile.hills = false;
-        tile.river = false;
-        tile.feature = None;
+// The center followed by its six neighbors clockwise, starting southeast.
+const DROUGHT_FOOTPRINT: [PlotId; 7] = [
+    PlotId(53),
+    PlotId(65),
+    PlotId(64),
+    PlotId(52),
+    PlotId(40),
+    PlotId(41),
+    PlotId(54),
+];
+const OUTSIDE_DROUGHT: PlotId = PlotId(55);
+
+fn drought_fixture(rules: &Ruleset) -> Game {
+    let mut game = new_game(rules, config()).unwrap();
+    game.turn += 1;
+    game.world.turn_limit = 21;
+    game.board = Board::new(
+        12,
+        8,
+        false,
+        Plot {
+            terrain: Terrain::Desert,
+            ..Default::default()
+        },
+    );
+    game.systems.geography.river_names.clear();
+    game.systems.geography.wonders.clear();
+    game.systems.environment.hazards.clear();
+    game.systems.environment.volcano_sites = Some(Vec::new());
+    for plot in DROUGHT_FOOTPRINT.into_iter().chain([OUTSIDE_DROUGHT]) {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
     }
-    let eligible_count = environment::disaster_candidates(&original)
+    game
+}
+
+#[test]
+fn scheduled_droughts_process_all_seven_plots_and_roll_every_damage_row() {
+    let rules = Ruleset::stock();
+    let original = drought_fixture(&rules);
+    let [
+        center,
+        mine,
+        outback_station,
+        mekewap,
+        protected_farm,
+        _,
+        hacienda,
+    ] = DROUGHT_FOOTPRINT;
+    let candidates: Vec<_> = environment::disaster_candidates(&original)
         .into_iter()
-        .filter(|(kind, _)| *kind == DisasterKind::Drought)
-        .count() as u32;
-    for (severity, turns, remove) in [(1, 5, false), (3, 10, false), (3, 10, true)] {
-        let (seed, center, mut expected_rng) = (0..20_000)
-            .find_map(|seed| {
-                let mut game = original.clone();
-                game.rng.gameplay = Rng::new(seed);
-                environment::on_round(&rules, &mut game);
-                let (_, center, _) = disaster(&game).filter(|&(kind, _, actual)| {
-                    kind == DisasterKind::Drought && actual == severity
-                })?;
-                let mut rng = Rng::new(seed);
-                rng.below(200);
-                rng.below(16 * eligible_count);
-                assert_eq!(game.rng.gameplay, rng);
-                let would_remove = severity == 3 && rng.below(100).unwrap() < 30;
-                (would_remove == remove).then_some((seed, center, rng))
-            })
-            .unwrap();
-        if !remove {
-            expected_rng.below(100);
-        }
+        .filter_map(|(kind, plot)| (kind == DisasterKind::Drought).then_some(plot))
+        .collect();
+    assert_eq!(candidates, [center]);
+
+    for (severity, speed, turns, seed, rng_state) in [
+        (1, GameSpeed::Standard, 5, 8, 791356889),
+        (3, GameSpeed::Standard, 10, 117, 89321701),
+        (1, GameSpeed::Online, 2, 8, 791356889),
+    ] {
         let mut game = original.clone();
-        game.rng.gameplay = Rng::new(seed);
+        game.systems.environment.speed_percent = speed.percent();
+        game.rng.gameplay = Rng::stock_gameplay(seed);
         let actor = game.active_player;
-        let center_tile = game.board.get_mut(center).unwrap();
-        center_tile.owner = Some(actor);
-        center_tile.improvement = Some(Improvement {
-            kind: "farm".into(),
-            pillaged: false,
-        });
+        for (plot, kind, pillaged) in [
+            (center, "farm", false),
+            (mine, "mine", false),
+            (outback_station, "outback_station", true),
+            (mekewap, "mekewap", false),
+            (protected_farm, "farm", false),
+            (hacienda, "hacienda", false),
+        ] {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.owner = (plot != center).then_some(actor);
+            tile.improvement = Some(Improvement {
+                kind: kind.into(),
+                pillaged,
+            });
+        }
         game.cities.insert(City {
             owner: actor,
-            territory: [center].into(),
+            plot: OUTSIDE_DROUGHT,
+            territory: [mine, outback_station, mekewap, hacienda].into(),
             ..Default::default()
         });
+        let protected_city = game.cities.insert(City {
+            owner: actor,
+            plot: PlotId(56),
+            territory: [protected_farm].into(),
+            ..Default::default()
+        });
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .governors
+            .push(Governor {
+                kind: "liang".into(),
+                city: Some(protected_city),
+                promotions: ["reinforced_materials".into()].into(),
+                established_turn: 0,
+                established_departures: Default::default(),
+            });
         environment::on_round(&rules, &mut game);
         let affected = game
             .systems
@@ -268,19 +319,227 @@ fn scheduled_drought_applies_seven_tile_footprints_and_ordered_damage_rolls() {
             disaster(&game),
             Some((DisasterKind::Drought, center, severity))
         );
-        assert_eq!(affected.len(), 7);
+        assert_eq!(affected, &DROUGHT_FOOTPRINT);
         assert!(affected.iter().all(|plot| {
             game.systems.environment.hazards[plot].drought_until == game.turn + turns
         }));
-        let improvement = game.board.get(center).unwrap().improvement.as_ref();
-        if remove {
-            assert!(improvement.is_none());
-        } else {
-            assert!(improvement.unwrap().pillaged);
-        }
+        assert!(
+            !game
+                .systems
+                .environment
+                .hazards
+                .contains_key(&OUTSIDE_DROUGHT)
+        );
+        let pillaged = |plot| {
+            game.board
+                .get(plot)
+                .unwrap()
+                .improvement
+                .as_ref()
+                .map(|i| i.pillaged)
+        };
+        assert_eq!(pillaged(center), Some(false));
+        assert_eq!(pillaged(mine), Some(false));
+        assert_eq!(pillaged(mekewap), Some(true));
+        assert_eq!(pillaged(protected_farm), Some(false));
+        let damaged_or_destroyed = (severity == 1).then_some(true);
+        assert_eq!(pillaged(outback_station), damaged_or_destroyed);
+        assert_eq!(pillaged(hacienda), damaged_or_destroyed);
         assert!(game.systems.environment.weather.is_empty());
-        assert_eq!(game.rng.gameplay, expected_rng);
+        assert_eq!(game.rng.gameplay, Rng::stock_gameplay(rng_state));
         assert_eq!(game.rng.map, original.rng.map);
         assert_eq!(game.rng.policy, original.rng.policy);
+        game.turn += turns - 1;
+        assert_eq!(environment::plot_yield_adjustment(&game, center).food, -100);
+        game.turn += 1;
+        assert_eq!(environment::plot_yield_adjustment(&game, center).food, 0);
     }
+}
+
+#[test]
+fn scheduled_drought_origin_draw_is_uniform_even_after_a_prior_drought() {
+    let rules = Ruleset::stock();
+    let mut game = drought_fixture(&rules);
+    let prior = PlotId(57);
+    for plot in std::iter::once(prior).chain(game.board.neighbors(prior)) {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Plains;
+    }
+    game.systems.environment.events.push(Event::Disaster {
+        turn: 1,
+        kind: DisasterKind::Drought,
+        epicenter: prior,
+        severity: 1,
+        affected: std::iter::once(prior)
+            .chain(game.board.neighbors(prior))
+            .collect(),
+        river: None,
+    });
+    // The world ticket selects Withering Drought and the 2-entry roll selects index 1.
+    game.rng.gameplay = Rng::stock_gameplay(117);
+    environment::on_round(&rules, &mut game);
+    let Event::Disaster {
+        kind,
+        epicenter,
+        severity,
+        ..
+    } = game.systems.environment.events.last().unwrap()
+    else {
+        panic!("missing a second drought");
+    };
+    assert_eq!(
+        (*kind, *epicenter, *severity),
+        (DisasterKind::Drought, prior, 3)
+    );
+    assert_eq!(game.rng.gameplay, Rng::stock_gameplay(89321701));
+}
+
+#[test]
+fn scheduled_drought_removes_extra_yields_after_each_plots_damage_rows() {
+    let rules = Ruleset::stock();
+    let mut game = drought_fixture(&rules);
+    let [center, _, culture, ..] = DROUGHT_FOOTPRINT;
+    game.systems.environment.climate_phase = 5;
+    let center_hazard = game.systems.environment.hazards.entry(center).or_default();
+    center_hazard.fertility.food = 800;
+    center_hazard.fertility.production = 500;
+    center_hazard.desertifiable_fertility.food = 100;
+    game.systems
+        .environment
+        .hazards
+        .entry(culture)
+        .or_default()
+        .fertility
+        .culture = 200;
+    game.systems
+        .environment
+        .hazards
+        .entry(OUTSIDE_DROUGHT)
+        .or_default()
+        .fertility
+        .food = 100;
+    game.rng.gameplay = Rng::stock_gameplay(117);
+
+    environment::on_round(&rules, &mut game);
+
+    let hazards = &game.systems.environment.hazards;
+    assert_eq!(hazards[&center].fertility.food, 700);
+    assert_eq!(hazards[&center].fertility.production, 400);
+    assert_eq!(hazards[&center].desertifiable_fertility, Yields::ZERO);
+    assert_eq!(hazards[&culture].fertility.culture, 100);
+    assert_eq!(hazards[&OUTSIDE_DROUGHT].fertility.food, 100);
+    assert_eq!(game.rng.gameplay, Rng::stock_gameplay(1935779272));
+}
+
+#[test]
+fn stock_drought_coastal_admission_counts_ice_in_connected_water() {
+    let rules = Ruleset::stock();
+    let mut game = drought_fixture(&rules);
+    game.board = Board::new(18, 8, false, Plot::default());
+    let center = PlotId(4 * 18 + 4);
+    let eligible =
+        |game: &Game| environment::disaster_eligible(game, DisasterKind::Drought, center);
+
+    let first_water = PlotId(4 * 18 + 6);
+    game.board.get_mut(first_water).unwrap().terrain = Terrain::Coast;
+    for plot in (first_water.0 + 1..first_water.0 + 9).map(PlotId) {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Coast;
+        tile.feature = Some(Feature::Ice);
+    }
+    assert!(eligible(&game));
+    let last_water = game.board.get_mut(PlotId(first_water.0 + 9)).unwrap();
+    last_water.terrain = Terrain::Coast;
+    last_water.feature = Some(Feature::Ice);
+    assert!(!eligible(&game));
+    game.board.get_mut(first_water).unwrap().feature = Some(Feature::Ice);
+    assert!(eligible(&game));
+}
+
+#[test]
+fn scheduled_drought_rejects_a_ring_tile_only_when_the_storm_track_records_it() {
+    let rules = Ruleset::stock();
+    let mut game = drought_fixture(&rules);
+    let [center, hit, ..] = DROUGHT_FOOTPRINT;
+    let state = &mut game.systems.environment;
+    state.events.push(Event::Disaster {
+        turn: 1,
+        kind: DisasterKind::Blizzard,
+        epicenter: hit,
+        severity: 1,
+        affected: vec![hit],
+        river: None,
+    });
+    state.storm_tracks.push(StormTrack {
+        kind: DisasterKind::Blizzard,
+        severity: 1,
+        end_turn: 4,
+        endpoints: vec![StormEndpoint { turn: 1, plot: hit }],
+        preview_direction: 0,
+        name: None,
+        affected: Vec::new(),
+    });
+    assert!(environment::disaster_eligible(
+        &game,
+        DisasterKind::Drought,
+        center
+    ));
+    game.systems.environment.storm_tracks[0].affected.push(hit);
+    assert!(!environment::disaster_eligible(
+        &game,
+        DisasterKind::Drought,
+        center
+    ));
+}
+
+#[test]
+fn stock_drought_treats_natural_wonders_as_features() {
+    let rules = Ruleset::stock();
+    let mut game = drought_fixture(&rules);
+    game.units = Default::default();
+    game.systems.npc.villages.clear();
+    let [center, wonder, ..] = DROUGHT_FOOTPRINT;
+    assert!(environment::disaster_eligible(
+        &game,
+        DisasterKind::Drought,
+        center
+    ));
+    geography::place_wonder(&mut game, NaturalWonder::IkKil, [wonder].into()).unwrap();
+    assert!(game.board.get(wonder).unwrap().feature.is_none());
+    assert!(!environment::disaster_eligible(
+        &game,
+        DisasterKind::Drought,
+        center
+    ));
+}
+
+#[test]
+fn scheduled_drought_keeps_wrapped_aliases_in_the_six_neighbor_slots() {
+    let rules = Ruleset::stock();
+    let mut game = drought_fixture(&rules);
+    game.board = Board::new(
+        1,
+        96,
+        true,
+        Plot {
+            terrain: Terrain::Desert,
+            ..Default::default()
+        },
+    );
+    let [north, center, south] = [47, 48, 49].map(PlotId);
+    for plot in [north, center, south] {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+    }
+    game.rng.gameplay = Rng::stock_gameplay(117);
+
+    environment::on_round(&rules, &mut game);
+
+    let Event::Disaster { affected, .. } = game.systems.environment.events.last().unwrap() else {
+        panic!("missing scheduled drought");
+    };
+    assert_eq!(disaster(&game), Some((DisasterKind::Drought, center, 3)));
+    assert_eq!(
+        affected,
+        &[center, south, south, center, north, north, center]
+    );
+    assert_eq!(game.rng.gameplay, Rng::stock_gameplay(89321701));
 }
