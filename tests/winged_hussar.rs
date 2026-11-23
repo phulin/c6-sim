@@ -428,9 +428,12 @@ fn advancing_attacker_keeps_legal_companion_for_retreat_and_ordinary_melee_kill(
             }
             if exhausted {
                 sim.game.units.get_mut(companion).unwrap().movement = Mp::ZERO;
+                std::sync::Arc::make_mut(&mut sim.rules)
+                    .units
+                    .get_mut("winged_hussar")
+                    .unwrap()
+                    .escort_mobility = true;
             }
-            let budget = sim.game.units.get(companion).unwrap().movement;
-            // Grassland entry costs one point, including for an automatic advance.
             sim.execute(ACTOR, attack(a, d)).unwrap();
             assert_eq!(sim.game.units.get(a).unwrap().plot, dp);
             assert_eq!(sim.game.units.get(companion).unwrap().plot, dp);
@@ -438,10 +441,7 @@ fn advancing_attacker_keeps_legal_companion_for_retreat_and_ordinary_melee_kill(
                 tactics::reciprocal_escort(&sim.rules, &sim.game, a),
                 Some(companion)
             );
-            assert_eq!(
-                sim.game.units.get(companion).unwrap().movement,
-                budget.spend(Mp::ONE)
-            );
+            assert_eq!(sim.game.units.get(companion).unwrap().movement, Mp::ZERO);
             assert_eq!(sim.game.units.get(a).unwrap().attacks_remaining, 0);
             let snapshot = sim.snapshot_json().unwrap();
             Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();

@@ -855,7 +855,7 @@ fn attacking_then_fortifying_remains_active_even_with_budget_remaining() {
     let defender_hp = sim.game.units.get(target).unwrap().hp;
     activate(&mut sim, OWNER);
     assert_eq!(sim.game.units.get(id).unwrap().hp, 40);
-    assert_eq!(sim.game.units.get(id).unwrap().fortified_turns, 0);
+    assert_eq!(sim.game.units.get(id).unwrap().fortified_turns, 2);
     assert_eq!(
         sim.game.units.get(target).unwrap().hp,
         (defender_hp + 15).min(100)

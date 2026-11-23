@@ -2335,7 +2335,9 @@ fn combat(
     let u = game.units.get_mut(id).unwrap();
     u.hp -= retaliation;
     u.mark_attack();
-    u.attacks_remaining -= 1;
+    if !stock {
+        u.attacks_remaining -= 1;
+    }
     u.movement = if stock {
         attacker.movement.spend(melee_cost)
     } else if expert_extra {
@@ -2573,11 +2575,12 @@ fn combat(
                 events,
             );
         }
-        if stock && crate::tactics::attack_finishes_movement(game, id) {
-            let members: Vec<_> = crate::tactics::movement_participants(game, id).collect();
-            for member in members {
-                if let Some(unit) = game.units.get_mut(member) {
-                    unit.movement = crate::MovementPoints::ZERO;
+        if stock && let Some(unit) = game.units.get_mut(id) {
+            unit.attacks_remaining -= 1;
+            if crate::tactics::attack_finishes_movement(game, id) {
+                let members: Vec<_> = crate::tactics::movement_participants(game, id).collect();
+                for member in members {
+                    game.units.get_mut(member).unwrap().movement = crate::MovementPoints::ZERO;
                 }
             }
         }

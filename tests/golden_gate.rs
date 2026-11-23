@@ -155,6 +155,7 @@ fn add_unit(game: &mut Game, actor: PlayerId, kind: &str, plot: PlotId, embarked
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(8),
+        attacks_remaining: 1,
         embarked,
         ..Default::default()
     });

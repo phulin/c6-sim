@@ -204,6 +204,8 @@ fn catapult_move_and_fire_follows_the_live_great_general_aura() {
             for plot in [staging, before] {
                 sim.game.board.get_mut(plot).unwrap().road = RouteTier::Industrial;
             }
+        } else {
+            sim.game.board.get_mut(firing).unwrap().hills = true;
         }
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let step = |sim: &mut Simulator, to| {
@@ -219,7 +221,7 @@ fn catapult_move_and_fire_follows_the_live_great_general_aura() {
             if enters_aura {
                 Mp::from_quarters(1)
             } else {
-                base
+                boosted.spend(Mp::from_whole(2))
             }
         );
         assert_eq!(

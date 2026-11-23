@@ -252,6 +252,7 @@ fn early_canal_commands_pause_snapshot_complete_and_naval_traversal() {
         plot: ports[0],
         hp: 100,
         movement: MovementPoints::from_whole(8),
+        attacks_remaining: 1,
         ..Default::default()
     });
     sim.game.players.get_mut(actor).unwrap().units.push(ship);

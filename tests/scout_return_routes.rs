@@ -29,6 +29,7 @@ fn unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
         plot,
         hp: 100,
         movement: MovementPoints::from_whole(3),
+        attacks_remaining: 1,
         ..Unit::default()
     });
     game.players.get_mut(owner).unwrap().units.push(id);

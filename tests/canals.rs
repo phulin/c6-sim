@@ -151,6 +151,7 @@ fn ordinary_build_snapshot_naval_path_pillage_repair_and_capture() {
         plot: a,
         hp: 100,
         movement: MovementPoints::from_whole(8),
+        attacks_remaining: 1,
         ..Default::default()
     });
     game.players.get_mut(actor).unwrap().units.push(ship);
@@ -504,6 +505,7 @@ fn two_side_panama_feature_resource_gates_and_explicit_choice() {
         embarked: true,
         hp: 100,
         movement: MovementPoints::from_whole(5),
+        attacks_remaining: 1,
         ..Default::default()
     });
     game.players.get_mut(actor).unwrap().units.push(robot);
@@ -942,6 +944,7 @@ fn ships_on_canals_keep_naval_movement_costs_and_zones_of_control() {
         plot: a,
         hp: 100,
         movement: MovementPoints::from_whole(3),
+        attacks_remaining: 1,
         ..Default::default()
     });
     game.players.get_mut(actor).unwrap().units.push(ship);
