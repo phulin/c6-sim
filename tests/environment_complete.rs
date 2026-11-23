@@ -708,6 +708,12 @@ fn powered_regional_amenities_use_district_range_and_do_not_stack_by_type() {
     add_source(&mut game, other, 2, 3, "entertainment_complex", "stadium");
     assert_eq!(city_amenities(&rules, &game, city), 2);
     game.districts.get_mut(near).unwrap().pillaged = true;
+    assert_eq!(city_amenities(&rules, &game, city), 2);
+    game.districts
+        .get_mut(near)
+        .unwrap()
+        .buildings
+        .set_pillaged("stadium", true);
     assert_eq!(city_amenities(&rules, &game, city), 0);
 
     let mexico_city = game.players.insert(Player {
@@ -729,11 +735,18 @@ fn powered_regional_amenities_use_district_range_and_do_not_stack_by_type() {
         .envoys
         .insert(mexico_city, 3);
     assert_eq!(city_amenities(&rules, &game, city), 4);
-    game.districts.get_mut(near).unwrap().pillaged = false;
+    let near_facility = game.districts.get_mut(near).unwrap();
+    near_facility.pillaged = false;
+    near_facility.buildings.set_pillaged("stadium", false);
     assert_eq!(city_amenities(&rules, &game, city), 4);
 
-    game.districts.get_mut(far).unwrap().pillaged = true;
-    game.districts.get_mut(near).unwrap().pillaged = true;
+    for stadium in [near, far] {
+        game.districts
+            .get_mut(stadium)
+            .unwrap()
+            .buildings
+            .set_pillaged("stadium", true);
+    }
     assert_eq!(city_amenities(&rules, &game, city), 2);
     game.districts.get_mut(aquatics).unwrap().construction = ConstructionStatus::Placed;
     assert_eq!(city_amenities(&rules, &game, city), 0);
