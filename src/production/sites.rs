@@ -23,7 +23,7 @@ pub(crate) fn pillage_wonder(rules: &Ruleset, game: &mut Game, kind: WonderKind)
     crate::ordinary_content::detach_wonder_policy_slot_grants(rules, game, owner, &kind);
     let changes_power = crate::environment::wonder_changes_free_power(rules, &kind);
     game.world.pillaged_wonders.insert(kind);
-    crate::government::slots_changed(rules, game, owner, slots);
+    crate::government::slots_changed(rules, game, owner, slots, false);
     if changes_power {
         crate::environment::refresh_owner_free_power(rules, game, owner);
     }
