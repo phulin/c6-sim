@@ -690,6 +690,11 @@ fn ready_production_requires_a_representable_home_with_vacancies() {
 #[test]
 fn adjacent_purchase_uses_recruiting_city_and_raze_retires_faraway_deployment() {
     let (mut sim, city, actor) = fixture(0);
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != VictoryKind::Domination),
+    );
     let center = sim.game.cities.get(city).unwrap().plot;
     let blocker = sim.game.units.insert(Unit {
         owner: actor,
