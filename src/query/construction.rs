@@ -3240,9 +3240,9 @@ mod tests {
             let snapshot = serde_json::to_vec(&named).unwrap();
             let mut bound = named.clone();
             let names = bound.bind_building_types(rules);
+            bound.bind_district_types(rules);
             let compiled = DecisionRules::new(
                 rules,
-                bound.bind_district_types(rules),
                 UnitTypeNames::new(rules),
                 Domains::new(rules),
                 ResourceTypeNames::new(rules),
@@ -3399,7 +3399,6 @@ mod tests {
         let resource_names = sim.game.bind_resource_types(rules);
         let compiled = DecisionRules::new(
             rules,
-            crate::rules::compiled_districts::DistrictTypeNames::new(rules),
             UnitTypeNames::new(rules),
             Domains::new(rules),
             resource_names,

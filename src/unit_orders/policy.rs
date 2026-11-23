@@ -7,6 +7,22 @@ use crate::{
     visibility::unit_visible,
 };
 
+#[cfg(test)]
+pub(crate) fn unit(command: &Command) -> Option<UnitId> {
+    match command {
+        Command::SkipUnit { unit }
+        | Command::FortifyUnit { unit }
+        | Command::FortifyUntilHealed { unit }
+        | Command::RestAndRepair { unit }
+        | Command::SleepUnit { unit }
+        | Command::AlertUnit { unit }
+        | Command::WakeUnit { unit }
+        | Command::DisbandUnit { unit }
+        | Command::AutomateExploration { unit } => Some(*unit),
+        _ => None,
+    }
+}
+
 pub(crate) fn choices(unit: UnitId, owned: &Unit) -> impl Iterator<Item = Command> + use<> {
     let can_spend = !owned.movement.is_empty();
     [

@@ -37,14 +37,16 @@ mod tests {
     use super::*;
     use crate::{
         content::stock_ruleset,
+        hex::Board,
+        player_view::PlayerView,
         setup::{GameConfig, new_game},
-        visibility::{self, UnitView},
+        visibility::refresh_visibility,
     };
 
     const ACTOR: PlayerId = PlayerId(0);
     const RIVAL: PlayerId = PlayerId(1);
 
-    fn fixture() -> (Ruleset, visibility::Observation) {
+    fn fixture() -> (Ruleset, Game) {
         let rules = stock_ruleset();
         let mut game = new_game(
             &rules,
@@ -52,125 +54,76 @@ mod tests {
                 major_players: 2,
                 city_states: 0,
                 barbarians: false,
+                tribal_villages: false,
                 ..GameConfig::default()
             },
         )
         .unwrap();
+        game.board = Board::new(8, 3, true, Plot::default());
+        game.units = Default::default();
+        for (_, player) in game.players.iter_mut() {
+            player.units.clear();
+            player.visible.clear();
+            player.discovered.clear();
+            player.known_plots.clear();
+            player.known_cliff_edges.clear();
+        }
         game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
         game.players.get_mut(ACTOR).unwrap().met.insert(RIVAL);
-        let mut o = visibility::observe_with_rules(&rules, &game, ACTOR).unwrap();
-        o.width = 8;
-        o.height = 3;
-        o.wrap_x = true;
-        o.known_tiles = (0..24)
-            .map(|p| {
-                (
-                    PlotId(p),
-                    Plot {
-                        terrain: Terrain::Grassland,
-                        ..Plot::default()
-                    },
-                )
-            })
-            .collect();
-        o.visible = o.known_tiles.keys().copied().collect();
-        o.known_cliff_edges.clear();
-        o.domains = visibility::DomainViews {
-            tactics: Some(Observation::default()),
-            ..Default::default()
-        };
-        o.units = (100..132)
-            .map(|id| entry(PlayerId(2), id, "builder", 23))
-            .collect();
-        (rules, o)
+        (rules, game)
     }
 
-    fn entry(owner: PlayerId, id: u32, kind: &str, plot: u32) -> (UnitId, UnitView) {
-        (
-            UnitId(id),
-            UnitView::from_unit(
-                &Unit {
-                    owner,
-                    kind: kind.into(),
-                    plot: PlotId(plot),
-                    hp: 100,
-                    ..Unit::default()
-                },
-                ACTOR,
-            ),
+    fn place(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId, embarked: bool) -> UnitId {
+        crate::lifecycle::insert_unit(
+            game,
+            Unit {
+                owner,
+                kind: kind.into(),
+                plot,
+                hp: 100,
+                movement: crate::MovementPoints::ONE,
+                embarked,
+                ..Unit::default()
+            },
         )
     }
 
-    fn commands(rules: &Ruleset, o: &visibility::Observation) -> Vec<Command> {
-        action_options(rules, o)
+    fn capture_targets(rules: &Ruleset, game: &Game, unit: UnitId) -> Vec<UnitId> {
+        PlayerView::new(rules, game)
+            .unwrap()
+            .civilian_capture_options(unit)
             .into_iter()
-            .filter_map(|family| match family.choices {
-                ActionFamily::Tactics(commands) => Some(commands),
-                _ => None,
-            })
-            .flatten()
+            .map(|choice| choice.target)
             .collect()
     }
 
     #[test]
-    fn indexed_tactical_choices_preserve_imported_unit_positions_and_order() {
-        let (rules, mut o) = fixture();
-        let mut actor = entry(ACTOR, 9, "warrior", 0);
-        actor.1.owned.as_mut().unwrap().movement = crate::MovementPoints::ONE;
-        let mut builder = entry(ACTOR, 7, "builder", 0);
-        builder.1.plot = PlotId(18);
-        // Both projections of this Warrior are nearby, across different edges.
-        let mut across_wrap = entry(ACTOR, 6, "warrior", 7);
-        across_wrap.1.plot = PlotId(1);
-        let other = entry(ACTOR, 2, "warrior", 0);
-        let right = entry(RIVAL, 8, "settler", 8);
-        let left = entry(RIVAL, 1, "settler", 7);
-        o.units.extend([
-            actor,
-            builder.clone(),
-            across_wrap.clone(),
-            right,
-            other,
-            builder,
-            left.clone(),
-            across_wrap,
-            left,
-        ]);
-        o.domains.tactics.as_mut().unwrap().formation_limits =
-            [(UnitId(9), 2), (UnitId(6), 2), (UnitId(2), 2)].into();
-        let o: visibility::Observation =
-            serde_json::from_slice(&serde_json::to_vec(&o).unwrap()).unwrap();
-        let actual: Vec<_> = commands(&rules, &o)
-            .into_iter()
-            .filter_map(|command| match command {
-                Command::LinkEscort {
-                    military: UnitId(9),
-                    civilian,
-                } => Some(civilian),
-                Command::FormFormation {
-                    unit: UnitId(9),
-                    other,
-                } => Some(other),
-                Command::CaptureCivilian {
-                    unit: UnitId(9),
-                    target,
-                } => Some(target),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(actual, [7, 7, 6, 2, 6, 8, 1, 1].map(UnitId));
+    fn civilian_capture_uses_wrapped_positions_and_stable_unit_order() {
+        let (rules, mut game) = fixture();
+        let first = place(&mut game, RIVAL, "settler", PlotId(8), false);
+        let second = place(&mut game, RIVAL, "settler", PlotId(7), false);
+        let attacker = place(&mut game, ACTOR, "warrior", PlotId(0), false);
+        refresh_visibility(&rules, &mut game);
+
+        assert_eq!(capture_targets(&rules, &game, attacker), [first, second]);
+        let saved: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        assert_eq!(capture_targets(&rules, &saved, attacker), [first, second]);
     }
 
     #[test]
-    fn indexed_civilian_capture_checks_occupants_on_the_matching_bridge_band() {
-        let (rules, mut o) = fixture();
+    fn civilian_capture_checks_occupants_on_the_matching_bridge_surface() {
+        let (rules, game) = fixture();
         let plot = PlotId(9);
-        let kind = String::from("golden_gate_bridge");
-        let tile = o.known_tiles.get_mut(&plot).unwrap();
-        tile.terrain = Terrain::Coast;
-        tile.wonder = Some(kind.clone());
-        o.construction = Some(crate::query::construction::ConstructionFacts {
-            wonder_sites: [(
+        for (attacker, embarked, other_surface) in
+            [("warrior", false, "galley"), ("galley", true, "warrior")]
+        {
+            let mut game = game.clone();
+            let kind = String::from("golden_gate_bridge");
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.terrain = Terrain::Coast;
+            tile.wonder = Some(kind.clone());
+            game.world.wonders.insert(kind.clone(), CityId(0));
+            game.world.wonder_sites.insert(
                 plot,
                 WonderSite {
                     city: CityId(0),
@@ -179,27 +132,17 @@ mod tests {
                     status: crate::production::ConstructionStatus::Complete,
                     admitted_feature: None,
                 },
-            )]
-            .into(),
-            ..Default::default()
-        });
-        let capture = Command::CaptureCivilian {
-            unit: UnitId(9),
-            target: UnitId(1),
-        };
-        for (attacker, embarked, other_band) in
-            [("warrior", false, "galley"), ("galley", true, "warrior")]
-        {
-            let mut actor = entry(ACTOR, 9, attacker, plot.0);
-            actor.1.owned.as_mut().unwrap().movement = crate::MovementPoints::ONE;
-            let mut target = entry(RIVAL, 1, "builder", plot.0);
-            target.1.embarked = embarked;
-            o.units
-                .extend([actor, target, entry(RIVAL, 3, other_band, plot.0)]);
-            assert!(commands(&rules, &o).contains(&capture));
-            o.units.last_mut().unwrap().1.kind = attacker.into();
-            assert!(!commands(&rules, &o).contains(&capture));
-            o.units.truncate(32);
+            );
+
+            let unit = place(&mut game, ACTOR, attacker, plot, false);
+            let target = place(&mut game, RIVAL, "builder", plot, embarked);
+            let guard = place(&mut game, RIVAL, other_surface, plot, false);
+            refresh_visibility(&rules, &mut game);
+            assert_eq!(capture_targets(&rules, &game, unit), [target]);
+
+            game.units.get_mut(guard).unwrap().kind = attacker.into();
+            refresh_visibility(&rules, &mut game);
+            assert!(capture_targets(&rules, &game, unit).is_empty());
         }
     }
 }

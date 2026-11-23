@@ -692,8 +692,9 @@ mod publication_tests {
 
     #[test]
     fn movement_publication_admission_tracks_hidden_hostile_occupants() {
+        use crate::player_view::PlayerView;
         use crate::setup::new_game;
-        use crate::visibility::{observe_with_rules, refresh_visibility};
+        use crate::visibility::refresh_visibility;
 
         let rules = stock_ruleset();
         let mut game = new_game(
@@ -758,10 +759,17 @@ mod publication_tests {
         game.diplomacy.relation_mut(actor, rival).at_war = true;
         assert!(state.movement(&game, actor, mover, &[waypoint]).full);
         assert!(!state.movement(&game, actor, mover, &[spy_destination]).full);
-        let view = observe_with_rules(&rules, &game, actor).unwrap();
-        assert!(view.visible.contains(&waypoint));
-        assert!(view.units.iter().all(|(unit, _)| *unit != spy));
-        let saved_view = serde_json::to_vec(&view).unwrap();
+        let view = PlayerView::new(&rules, &game).unwrap();
+        assert!(view.is_visible(waypoint));
+        let contacts = |view: &PlayerView<'_>| {
+            let knowledge = view.entity_knowledge().unwrap();
+            assert!(knowledge.units.current(spy).is_none());
+            knowledge
+                .current_units_at(waypoint)
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+        let before_contacts = contacts(&view);
 
         game.units.get_mut(spy).unwrap().plot = spy_destination;
         let mut changes = PublicationChanges::default();
@@ -786,7 +794,9 @@ mod publication_tests {
                 .full
         );
         assert_eq!(game.systems.entity_knowledge, full.systems.entity_knowledge);
-        assert_eq!(serde_json::to_vec(&view).unwrap(), saved_view);
+        let view = PlayerView::new(&rules, &game).unwrap();
+        assert!(view.is_visible(waypoint));
+        assert_eq!(contacts(&view), before_contacts);
     }
 
     #[test]

@@ -1,14 +1,6 @@
 mod borrowed;
 
-#[cfg(test)]
-use super::DecisionFrame;
 use super::{Activation, Policy};
-#[cfg(test)]
-use crate::{
-    action_space::{ActionSpace, resolves},
-    engine::Obligation,
-    visibility::Observation,
-};
 use crate::{
     engine::{AttackTarget, Command, Error},
     fortifications::FortifiedSiteId,
@@ -160,38 +152,6 @@ impl NpcPolicy {
         }
     }
 
-    #[cfg(test)]
-    fn choose_available(
-        &mut self,
-        o: &Observation,
-        space: &ActionSpace,
-        obligations: &[Obligation],
-    ) -> Option<Command> {
-        let facts = PolicyFacts::Observed(o);
-        let representatives = space.representative_commands();
-        let is_required = |command: &Command| obligations.iter().any(|o| resolves(o, command));
-        let has_mandatory = representatives.iter().any(is_required);
-        let choices: Vec<_> = representatives
-            .iter()
-            .filter(|c| {
-                if has_mandatory {
-                    is_required(c)
-                } else if self.activation.count >= self.activation.budget {
-                    matches!(c, Command::EndTurn)
-                } else {
-                    self.optional(&facts, c)
-                }
-            })
-            .collect();
-        let routes = ScoutRoutes::for_choices(&facts, choices.iter().copied());
-        self.choose_best(&facts, choices, &routes)
-    }
-
-    #[cfg(test)]
-    fn optional(&self, facts: &PolicyFacts<'_>, command: &Command) -> bool {
-        self.optional_useful(facts, command) && self.activation.unused(command)
-    }
-
     fn optional_useful(&self, facts: &PolicyFacts<'_>, command: &Command) -> bool {
         let useful = match command {
             Command::SetProduction { city, .. } => facts.needs_production(*city),
@@ -246,20 +206,6 @@ impl Policy for NpcPolicy {
             choices.commands.iter(),
             &choices.routes,
         ))
-    }
-}
-
-#[cfg(test)]
-impl NpcPolicy {
-    // TODO: Replace the observation oracle with live choices and fixed seeded
-    // expectations when removing the frame and observation APIs.
-    pub(super) fn choose_from_snapshot(&mut self, frame: &DecisionFrame) -> Option<Command> {
-        self.activation.begin(frame.turn(), frame.player());
-        self.choose_available(
-            frame.observation(),
-            frame.action_space(),
-            frame.obligations(),
-        )
     }
 }
 

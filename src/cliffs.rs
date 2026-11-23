@@ -264,12 +264,38 @@ mod tests {
             .unwrap()
             .known_cliff_edges
             .insert(edge(from, to), true);
-        let mut o = crate::visibility::observe(&rules, &game, actor).unwrap();
+        let disclosed = |game: &mut Game, from_sea: bool, to_sea: bool| {
+            let player = game.players.get_mut(actor).unwrap();
+            for (plot, at_sea) in [(from, from_sea), (to, to_sea)] {
+                player.known_plots.insert(
+                    plot,
+                    Plot {
+                        terrain: if at_sea {
+                            Terrain::Coast
+                        } else {
+                            Terrain::Grassland
+                        },
+                        ..Default::default()
+                    },
+                );
+            }
+            let warrior = Unit {
+                owner: actor,
+                kind: "warrior".into(),
+                plot: from,
+                embarked: from_sea,
+                ..Default::default()
+            };
+            crate::player_view::PlayerView::new(&rules, game)
+                .unwrap()
+                .movement_facts()
+                .cliff(&rules, &warrior, to)
+        };
         for a in [false, true] {
             for b in [false, true] {
                 assert_eq!(surface_blocked(&game, actor, from, to, a, b), a != b);
                 assert_eq!(known_surface_blocked(&game, actor, from, to, a, b), a != b);
-                assert_eq!(observed_surface_blocked(&o, from, to, a, b), a != b);
+                assert_eq!(disclosed(&mut game, a, b), a != b);
             }
         }
         game.players
@@ -277,7 +303,6 @@ mod tests {
             .unwrap()
             .known_cliff_edges
             .clear();
-        o.known_cliff_edges.clear();
         for present in [true, false] {
             if present {
                 game.board.cliff_edges.insert(edge(from, to));
@@ -289,7 +314,7 @@ mod tests {
                 present
             );
             assert!(!known_surface_blocked(&game, actor, from, to, false, true));
-            assert!(!observed_surface_blocked(&o, from, to, false, true));
+            assert!(!disclosed(&mut game, false, true));
         }
     }
 

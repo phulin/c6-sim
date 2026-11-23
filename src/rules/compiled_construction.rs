@@ -313,7 +313,6 @@ mod tests {
         let research = Compiled::new(&rules, &game);
         let decision_rules = DecisionRules::new(
             &rules,
-            crate::rules::compiled_districts::DistrictTypeNames::new(&rules),
             UnitTypeNames::new(&rules),
             research.domains(),
             ResourceTypeNames::new(&rules),

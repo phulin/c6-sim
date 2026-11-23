@@ -1317,7 +1317,6 @@ impl CityConstruction<'_, '_, '_> {
 mod tests {
     use super::*;
     use crate::{
-        action_space::ActionSpace,
         engine::Simulator,
         setup::{GameConfig, new_game},
     };
@@ -1393,17 +1392,9 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_construction_matches_owned_exports_in_city_and_category_order() {
-        let (mut sim, cities, _) = fixture();
-        let rules = Arc::clone(&sim.rules);
-        let session = sim.decision_session();
-        let view = session.player_view().unwrap();
-        let observation = view.export().unwrap();
-        let families = observed_production_options(&rules, &observation);
-        let space = ActionSpace {
-            families,
-            ..ActionSpace::default()
-        };
+    fn construction_candidates_agree_with_individual_assessments() {
+        let (sim, cities, _) = fixture();
+        let view = sim.player_view().unwrap();
         for city in cities {
             for category in [
                 ConstructionCategory::Units,
@@ -1418,49 +1409,16 @@ mod tests {
                     ConstructionMethod::Purchase(Currency::Gold),
                     ConstructionMethod::Purchase(Currency::Faith),
                 ] {
-                    let expected = space
-                        .families
-                        .iter()
-                        .flat_map(|family| {
-                            let ActionFamily::Base(commands) = &family.choices else {
-                                unreachable!()
-                            };
-                            commands.iter().filter_map(|command| {
-                                let item = match command {
-                                    Command::SetProduction {
-                                        city: owner,
-                                        production,
-                                    } if *owner == city && method == ConstructionMethod::Select => {
-                                        production
-                                    }
-                                    Command::Purchase {
-                                        city: owner,
-                                        item,
-                                        currency,
-                                    } if *owner == city
-                                        && method == ConstructionMethod::Purchase(*currency) =>
-                                    {
-                                        item
-                                    }
-                                    _ => return None,
-                                };
-                                (self::category(item) == category)
-                                    .then_some((item.clone(), family.availability.clone()))
-                            })
-                        })
-                        .collect::<Vec<_>>();
                     let actual = view
                         .construction_candidates(city, category, method)
                         .unwrap();
-                    assert_eq!(
-                        expected,
-                        actual
-                            .iter()
-                            .map(|(item, choice)| (item.clone(), choice.availability.clone()))
-                            .collect::<Vec<_>>(),
-                        "{city:?} {category:?} {method:?}"
-                    );
+                    if category == ConstructionCategory::Units
+                        && method == ConstructionMethod::Select
+                    {
+                        assert!(!actual.is_empty());
+                    }
                     for (item, choice) in actual {
+                        assert_eq!(self::category(&item), category);
                         assert_eq!(view.assess_construction(city, &item, method), Ok(choice));
                     }
                 }
@@ -1507,19 +1465,14 @@ mod tests {
             let view = ConstructionView::new(rules, game, actor, None).unwrap();
             let actual = view
                 .assess(city, &item, ConstructionMethod::Select)
-                .unwrap()
-                .availability;
-            let o = crate::visibility::observe_with_rules(rules, game, actor).unwrap();
-            let command = Command::SetProduction {
-                city,
-                production: item.clone(),
-            };
-            let expected = observed_production_options(rules, &o).into_iter().find_map(|family| {
-                matches!(family.choices, ActionFamily::Base(commands) if commands.contains(&command))
-                    .then_some(family.availability)
-            }).unwrap();
-            assert_eq!(actual, expected);
-            actual
+                .unwrap();
+            assert!(
+                view.city(city)
+                    .unwrap()
+                    .candidates(ConstructionCategory::Districts, ConstructionMethod::Select)
+                    .contains(&(item.clone(), actual.clone()))
+            );
+            actual.availability
         };
         assert!(matches!(
             assessment(&sim.game),

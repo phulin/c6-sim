@@ -540,11 +540,10 @@ impl<'a> Navigation<'a> {
 mod tests {
     use super::*;
     use crate::{
-        action_space,
         engine::Command,
         model::{Improvement, Plot},
         setup::GameConfig,
-        visibility::{observe_with_rules, refresh_visibility},
+        visibility::refresh_visibility,
     };
 
     const ACTOR: PlayerId = PlayerId(0);
@@ -596,11 +595,11 @@ mod tests {
 
     fn compare_mask(rules: &Ruleset, game: &Game, id: UnitId) {
         let navigation = Navigation::new(rules, game, ACTOR, id).unwrap();
-        let observed = observe_with_rules(rules, game, ACTOR).unwrap();
-        let mask = action_space::from_observation(rules, &observed);
         let view = crate::player_view::PlayerView::new(rules, game).unwrap();
+        let mask = view.action_space().unwrap();
         let destinations = view.move_unit_destinations(id);
         let suggestions = view.move_to_suggestions(id);
+        assert_eq!(suggestions, navigation.move_to_suggestions());
         for to in game.board.ids() {
             let step = Command::MoveUnit { unit: id, to };
             assert_eq!(
@@ -621,7 +620,7 @@ mod tests {
             assert_eq!(
                 mask.contains(&route),
                 suggestions.contains(&to),
-                "short route to {to:?}"
+                "Move To suggestion {to:?}"
             );
         }
     }
@@ -649,12 +648,7 @@ mod tests {
             assert_eq!(actor.visible.contains(&to), visible);
 
             let view = crate::player_view::PlayerView::new(&rules, &game).unwrap();
-            let observed = view.export().unwrap();
-            assert_eq!(observed.known_players.contains_key(&OTHER), visible);
-            assert_eq!(
-                crate::action_space::from_observation(&rules, &observed).contains(&command),
-                !visible
-            );
+            assert!(view.known_player(OTHER).is_none());
             assert_eq!(view.action_space().unwrap().contains(&command), !visible);
             assert_eq!(view.allows(&command).unwrap(), !visible);
         }

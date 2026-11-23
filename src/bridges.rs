@@ -247,7 +247,7 @@ mod traversal_tests {
             *game.board.get_mut(end).unwrap() = Plot::default();
         }
         game.world.wonders.insert(site.kind.clone(), site.city);
-        game.world.wonder_sites.insert(center, site.clone());
+        game.world.wonder_sites.insert(center, site);
         let player = game.players.get_mut(actor).unwrap();
         for at in [center, ends[0], ends[1]] {
             player
@@ -255,29 +255,28 @@ mod traversal_tests {
                 .insert(at, game.board.get(at).unwrap().clone());
             player.visible.insert(at);
         }
-        let mut o = crate::visibility::observe(&rules, &game, actor).unwrap();
-        o.construction = Some(crate::query::construction::ConstructionFacts {
-            wonder_sites: [(center, site)].into(),
-            ..Default::default()
-        });
+        let deck_disclosed = |game: &Game| {
+            crate::player_view::PlayerView::new(&rules, game)
+                .unwrap()
+                .movement_facts()
+                .deck(&rules, center)
+        };
         for end in ends {
             assert!(land_edge(&rules, &game, center, end));
             assert!(known_land_edge(&rules, &game, actor, center, end));
-            assert!(observed_land_edge(&rules, &o, center, end));
         }
+        assert!(deck_disclosed(&game));
         // Admission does not require the authoritative completion registry.
-        // The remembered and disclosed providers retain their own contracts.
         game.world.wonders.clear();
         assert!(!land_edge(&rules, &game, center, ends[0]));
         assert!(known_land_edge(&rules, &game, actor, center, ends[0]));
-        assert!(observed_land_edge(&rules, &o, center, ends[0]));
+        assert!(deck_disclosed(&game));
         game.players.get_mut(actor).unwrap().visible.remove(&center);
-        o.construction.as_mut().unwrap().wonder_sites.clear();
         for axis in [0, 1, 2] {
             game.world.wonder_sites.get_mut(&center).unwrap().layout =
                 WonderLayout::Bridge { axis };
             assert!(!known_land_edge(&rules, &game, actor, center, ends[0]));
-            assert!(!observed_land_edge(&rules, &o, center, ends[0]));
+            assert!(!deck_disclosed(&game));
         }
     }
 }

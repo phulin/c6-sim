@@ -8,8 +8,6 @@ mod required;
 mod tests;
 pub use npc::NpcPolicy;
 
-#[cfg(test)]
-use crate::action_space::{ActionFamily, ActionSpace};
 use crate::engine::{Command, Error, Simulator};
 use crate::ids::PlayerId;
 use crate::model::{Phase, PlayerKind};
@@ -128,69 +126,6 @@ impl RandomPolicy {
 impl Policy for RandomPolicy {
     fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
         self.choose_stock_view(view)
-    }
-}
-
-#[cfg(test)]
-impl RandomPolicy {
-    // TODO: Replace the exported sampling oracle with frozen seeded expectations as
-    // the frame and observation APIs are removed.
-    fn choose_from_snapshot(&mut self, frame: &DecisionFrame) -> Option<Command> {
-        self.activation.begin(frame.turn(), frame.player());
-        self.choose_available(frame.action_space())
-    }
-
-    fn choose_available(&mut self, space: &ActionSpace) -> Option<Command> {
-        let mandatory = !space.obligations.is_empty();
-        if !mandatory && self.activation.count >= self.activation.budget {
-            return space
-                .contains(&Command::EndTurn)
-                .then_some(Command::EndTurn);
-        }
-        if !mandatory {
-            let founding = space
-                .families
-                .iter()
-                .filter(|f| matches!(f.choices, ActionFamily::FoundCity(_)));
-            if let Some(command) =
-                ActionSpace::sample_families(&mut self.rng, founding, &[], ActionFamily::sample)
-            {
-                self.activation.record(&command);
-                return Some(command);
-            }
-        }
-        self.choose_remaining(space)
-    }
-
-    fn choose_remaining(&mut self, space: &ActionSpace) -> Option<Command> {
-        let mandatory = !space.obligations.is_empty();
-        let sample = |family: &ActionFamily, rng: &mut Rng| {
-            if mandatory {
-                family.sample(rng)
-            } else {
-                family.sample_with_base_filter(rng, |c| self.activation.can_choose_optional(c))
-            }
-        };
-        for _ in 0..32 {
-            let Some(command) = ActionSpace::sample_families(
-                &mut self.rng,
-                space
-                    .families
-                    .iter()
-                    .filter(|family| !matches!(family.choices, ActionFamily::MoveTo(_))),
-                &space.obligations,
-                sample,
-            ) else {
-                break;
-            };
-            if mandatory || self.activation.unused(&command) {
-                self.activation.record(&command);
-                return Some(command);
-            }
-        }
-        ((mandatory || self.activation.unused(&Command::EndTurn))
-            && space.contains(&Command::EndTurn))
-        .then_some(Command::EndTurn)
     }
 }
 

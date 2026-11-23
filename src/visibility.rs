@@ -1883,8 +1883,10 @@ mod tests {
         ])
         .into();
 
-        let culture = crate::culture::observation_with_rules(&rules, &game, actor);
-        let rankings = super::world_rankings::observe(&rules, &game, actor, &culture).unwrap();
+        let rankings = crate::player_view::PlayerView::new(&rules, &game)
+            .unwrap()
+            .world_rankings()
+            .unwrap();
         assert_eq!(
             rankings.civilizations.keys().copied().collect::<Vec<_>>(),
             [actor],
