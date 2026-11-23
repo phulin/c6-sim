@@ -2,7 +2,7 @@
 mod configuration_fixture;
 use super::owner_activation::next_activation;
 use c6_sim::{
-    Command as EngineCommand, Simulator,
+    Command as EngineCommand, RouteTier, Simulator,
     content::stock_ruleset,
     hex::Board,
     ids::*,
@@ -152,10 +152,23 @@ fn live_trader_moves_builds_roads_and_returns_same_id() {
 fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
     let (rules, mut game, origin, destination, trader) = fixture(5);
     let (actor, other) = (PlayerId(0), PlayerId(1));
+    for (plot, tier) in [
+        (PlotId(2), RouteTier::Ancient),
+        (PlotId(3), RouteTier::Classical),
+        (PlotId(4), RouteTier::Railroad),
+    ] {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.road = tier;
+        tile.route_pillaged = true;
+    }
     for (_, player) in game.players.iter_mut() {
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
     }
+    let road = |sim: &Simulator, plot: u32| {
+        let tile = sim.game.board.get(PlotId(plot)).unwrap();
+        (tile.road, tile.route_pillaged)
+    };
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,
@@ -180,10 +193,9 @@ fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
     .unwrap();
     let route = sim.game.trade_routes.iter().next().unwrap().0;
     assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
-    assert_eq!(
-        sim.game.board.get(PlotId(1)).unwrap().road,
-        c6_sim::RouteTier::Ancient
-    );
+    assert_eq!(road(&sim, 0), (RouteTier::None, false));
+    assert_eq!(sim.game.board.get(PlotId(1)).unwrap().owner, None);
+    assert_eq!(road(&sim, 1), (RouteTier::Ancient, false));
     sim.game = serde_json::from_slice(&serde_json::to_vec(&sim.game).unwrap()).unwrap();
     sim.execute(actor, EngineCommand::EndTurn).unwrap();
     assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
@@ -193,12 +205,75 @@ fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
     let unit = sim.game.units.get(trader).unwrap();
     assert_eq!(unit.plot, PlotId(1));
     assert_eq!(unit.movement, c6_sim::MovementPoints::from_whole(0));
-    sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    sim.game.players.get_mut(actor).unwrap().era = Era::Classical;
+    next_activation(&mut sim, actor);
     assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(2));
-    assert_eq!(
-        sim.game.board.get(PlotId(2)).unwrap().road,
-        c6_sim::RouteTier::Ancient
-    );
+    assert_eq!(road(&sim, 1), (RouteTier::Ancient, false));
+    assert_eq!(road(&sim, 2), (RouteTier::Classical, false));
+
+    next_activation(&mut sim, actor);
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(3));
+    assert_eq!(road(&sim, 3), (RouteTier::Classical, true));
+    next_activation(&mut sim, actor);
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(4));
+    assert_eq!(road(&sim, 4), (RouteTier::Railroad, true));
+
+    for plot in (0..4).rev() {
+        assert_eq!(road(&sim, 0), (RouteTier::None, false));
+        next_activation(&mut sim, actor);
+        assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(plot));
+    }
+    assert_eq!(road(&sim, 1), (RouteTier::Classical, false));
+    assert_eq!(road(&sim, 0), (RouteTier::Classical, false));
+}
+
+#[test]
+fn trader_does_not_build_roads_on_coast_or_golden_gate_deck() {
+    let actor = PlayerId(0);
+    let plot = PlotId(1);
+    for bridge in [false, true] {
+        let (rules, mut game, origin, destination, trader) = fixture(3);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Coast;
+        if bridge {
+            tile.wonder = Some("golden_gate_bridge".into());
+            game.world
+                .wonders
+                .insert("golden_gate_bridge".into(), origin);
+            game.world.wonder_sites.insert(
+                plot,
+                WonderSite {
+                    city: origin,
+                    kind: "golden_gate_bridge".into(),
+                    layout: WonderLayout::Bridge { axis: 0 },
+                    status: c6_sim::production::ConstructionStatus::Complete,
+                    admitted_feature: None,
+                },
+            );
+        } else {
+            game.players
+                .get_mut(actor)
+                .unwrap()
+                .technologies
+                .insert("celestial_navigation".into());
+        }
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        sim.execute(
+            actor,
+            trade_order(Command::Establish {
+                trader,
+                destination,
+            }),
+        )
+        .unwrap();
+        let unit = sim.game.units.get(trader).unwrap();
+        assert_eq!(unit.plot, plot);
+        assert_eq!(unit.embarked, !bridge);
+        assert_eq!(sim.game.board.get(plot).unwrap().road, RouteTier::None);
+    }
 }
 
 #[test]

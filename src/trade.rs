@@ -543,14 +543,13 @@ fn advance_route(rules: &Ruleset, game: &mut Game, id: TradeRouteId) -> Option<S
         },
     );
     let road = crate::RouteTier::for_era(game.players.get(actor).unwrap().era);
-    for tile in [previous, plot] {
-        if let Some(tile) = game
-            .board
-            .get_mut(tile)
-            .filter(|t| !crate::query::is_water(t))
-        {
-            tile.upgrade_route(road);
-        }
+    if let Some(tile) = game
+        .board
+        .get_mut(plot)
+        .filter(|tile| road > tile.road && !crate::query::is_water(tile))
+    {
+        tile.road = road;
+        tile.route_pillaged = false;
     }
     if r.path_index == r.path.len() - 1 {
         r.returning = true;
