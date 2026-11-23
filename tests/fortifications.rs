@@ -689,7 +689,7 @@ fn construction_records_formation_and_owner_bonuses_in_each_strength_channel() {
 
 #[test]
 fn purchased_and_upgraded_unit_strength_outlives_the_unit_and_snapshot() {
-    let (mut sim, _, city, district, _) = fixture();
+    let (mut sim, _, city, _, district) = fixture();
     let owner = PlayerId(1);
     activate(&mut sim, owner);
     let player = sim.game.players.get_mut(owner).unwrap();
