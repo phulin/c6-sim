@@ -1,7 +1,9 @@
 use super::{ActionFamily, Availability, Family, Knowledge, NameConstraint, pick};
 use crate::{
     congress::VotePrice,
-    diplomacy::{AllianceKind, CasusBelli, GOLD_PER_TURN_DURATION, Terms, WorkTransfer},
+    diplomacy::{
+        AllianceKind, CasusBelli, GOLD_PER_TURN_DURATION, Terms, WHOLE_GOLD, WorkTransfer,
+    },
     engine::Obligation,
     ids::*,
     rng::Rng,
@@ -229,6 +231,9 @@ pub struct TermsBudget {
     pub net_income: i64,
     pub turn: u32,
     pub installments: Vec<InstallmentCommitment>,
+    /// Stock offers are capped by current net income, in whole Gold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gold_per_turn_limit: Option<i32>,
 }
 impl TermsBudget {
     fn available_for_installments(&self, gold_cost: i64, duration: u32) -> i64 {
@@ -243,16 +248,25 @@ impl TermsBudget {
             .saturating_add(self.net_income.saturating_mul(i64::from(duration)))
             .saturating_sub(contracted)
     }
+    fn installment_limit(&self, duration: u32, gold_cost: i64) -> i32 {
+        if let Some(limit) = self.gold_per_turn_limit {
+            return limit;
+        }
+        if duration == 0 {
+            return 0;
+        }
+        (self.available_for_installments(gold_cost, duration) / i64::from(duration))
+            .clamp(0, i64::from(i32::MAX)) as i32
+    }
+
     pub(crate) fn covers_installments(
         &self,
         gold_per_turn: i32,
         duration: u32,
         gold_cost: i64,
     ) -> bool {
-        gold_per_turn == 0
-            || (duration > 0
-                && i64::from(gold_per_turn) * i64::from(duration)
-                    <= self.available_for_installments(gold_cost, duration))
+        gold_per_turn <= self.installment_limit(duration, gold_cost)
+            && (self.gold_per_turn_limit.is_none() || gold_per_turn % WHOLE_GOLD == 0)
     }
     pub fn contains(&self, t: &Terms, duration: u32) -> bool {
         let gold_cost = t.immediate_gold_cost();
@@ -398,7 +412,7 @@ impl TermsOptions {
                 Knowledge::Unknown => true,
             }
     }
-    fn sample(&self, rng: &mut Rng, duration: u32) -> Terms {
+    fn sample(&self, rng: &mut Rng, duration: u32, stock: bool) -> Terms {
         let subset = |rng: &mut Rng, n: usize| {
             (0..n)
                 .filter(|_| rng.below(2) == Some(1))
@@ -423,19 +437,21 @@ impl TermsOptions {
         t.gold = gold.sample(rng);
         let mut gpt = self.gold_per_turn.clone();
         if let Knowledge::Known(b) = &self.budget {
-            let max = if duration == 0 {
-                0
-            } else {
-                (b.available_for_installments(t.immediate_gold_cost(), duration)
-                    / i64::from(duration))
-                .clamp(0, i64::from(i32::MAX)) as i32
-            };
+            let max = b.installment_limit(duration, t.immediate_gold_cost());
             gpt.maximum = Knowledge::Known(match gpt.maximum {
                 Knowledge::Known(n) => n.min(max),
                 Knowledge::Unknown => max,
             });
         }
-        t.gold_per_turn = gpt.sample(rng);
+        t.gold_per_turn = if stock {
+            gpt.maximum = Knowledge::Known(match gpt.maximum {
+                Knowledge::Known(maximum) => maximum / WHOLE_GOLD,
+                Knowledge::Unknown => i32::MAX / WHOLE_GOLD,
+            });
+            gpt.sample(rng) * WHOLE_GOLD
+        } else {
+            gpt.sample(rng)
+        };
         for (k, a) in &self.resources {
             let n = a.sample(rng);
             if n > 0 {
@@ -507,9 +523,10 @@ pub struct DealOptions {
     pub target: PlayerId,
     pub give: TermsOptions,
     pub receive: TermsOptions,
-    /// Duration range for the deal's non-Gold terms. Gold per Turn runs for
-    /// `GOLD_PER_TURN_DURATION` independently.
+    /// Duration range for negotiated terms with a variable duration.
     pub duration: Quantity,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stock_ongoing_terms: bool,
     /// Public wartime relationship requires mutual peace in any submitted deal.
     pub peace_required: bool,
 }
@@ -527,7 +544,9 @@ impl DealOptions {
         *target == self.target
             && (self.duration.contains(*duration)
                 || *duration == GOLD_PER_TURN_DURATION
-                    && give.has_gold_per_turn_without_other_timed_terms(receive))
+                    && give.has_fixed_trade_duration(receive, self.stock_ongoing_terms))
+            && (!self.stock_ongoing_terms
+                || give.gold_per_turn % WHOLE_GOLD == 0 && receive.gold_per_turn % WHOLE_GOLD == 0)
             && self.give.contains_at_duration(give, GOLD_PER_TURN_DURATION)
             && self
                 .receive
@@ -546,8 +565,12 @@ impl DealOptions {
     pub fn sample(&self, rng: &mut Rng) -> Option<crate::diplomacy::Command> {
         for _ in 0..16 {
             let mut duration = self.duration.sample(rng)?;
-            let mut give = self.give.sample(rng, GOLD_PER_TURN_DURATION);
-            let mut receive = self.receive.sample(rng, GOLD_PER_TURN_DURATION);
+            let mut give = self
+                .give
+                .sample(rng, GOLD_PER_TURN_DURATION, self.stock_ongoing_terms);
+            let mut receive =
+                self.receive
+                    .sample(rng, GOLD_PER_TURN_DURATION, self.stock_ongoing_terms);
             give.peace = self.peace_required;
             receive.peace = self.peace_required;
             if !self.peace_required {
@@ -589,7 +612,7 @@ impl DealOptions {
                     }
                 }
             }
-            if give.has_gold_per_turn_without_other_timed_terms(&receive) {
+            if give.has_fixed_trade_duration(&receive, self.stock_ongoing_terms) {
                 duration = GOLD_PER_TURN_DURATION;
             }
             let c = crate::diplomacy::Command::Propose {

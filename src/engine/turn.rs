@@ -752,14 +752,15 @@ impl<'r> OwnerIncome<'r> {
                 city.yields.gold,
             ))
         });
-        let maintenance = i64::from(query::owner_gold_maintenance(rules, game, actor))
-            + crate::air::arsenal_gold_maintenance(rules, game, actor);
         let percent = crate::setup::game_difficulty::modifiers(game, actor).production_gold;
-        let (deal_income, deal_maintenance) = crate::diplomacy::installment_gold(game, actor);
-        let gross = i64::from(self.city_gold)
-            .saturating_add(i64::from(self.policy.gold))
-            .saturating_add(deal_income);
-        let income = crate::setup::game_difficulty::recurring_income(gross, percent);
+        let domestic_income = i64::from(self.city_gold).saturating_add(i64::from(self.policy.gold));
+        let income = crate::diplomacy::recurring_treasury_gold(
+            rules,
+            game,
+            actor,
+            domestic_income,
+            crate::diplomacy::installment_gold(game, actor),
+        );
         let p = game.players.get_mut(actor).unwrap();
         let opening_gold = if p.kind.uses_gold_budget() {
             p.gold.max(0)
@@ -768,8 +769,6 @@ impl<'r> OwnerIncome<'r> {
         };
         p.gold = i64::from(opening_gold)
             .saturating_add(income)
-            .saturating_sub(maintenance)
-            .saturating_sub(deal_maintenance)
             .saturating_sub(siphon_losses)
             .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         if p.kind == PlayerKind::Major {
@@ -822,7 +821,7 @@ fn settle_owner_income<'r>(
     events.extend(bankruptcy);
     if game.players.get(actor).unwrap().kind != PlayerKind::Barbarian {
         events.extend(crate::diplomacy::expire_agreements(rules, game));
-        crate::diplomacy::finish_installments(game, actor, events);
+        crate::diplomacy::finish_installments(rules, game, actor, events);
         refresh |= crate::resources::reconcile_luxury_amenities(rules, game);
     }
     if !game.players.get(actor).unwrap().alive {

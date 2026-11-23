@@ -423,6 +423,7 @@ fn basic_deal_options(
     facts: &PeerFacts<'_>,
     speed_percent: u32,
     budget: Knowledge<TermsBudget>,
+    stock_ongoing_terms: bool,
 ) -> DealOptions {
     let duration = negotiated_deal_duration(speed_percent);
     let mut give = TermsOptions {
@@ -434,7 +435,12 @@ fn basic_deal_options(
     };
     // The exact budget varies with duration; the broad scalar cap must not
     // silently remove feasible income-backed contracts from the factored domain.
-    give.gold_per_turn.maximum = Knowledge::Unknown;
+    give.gold_per_turn.maximum = match &give.budget {
+        Knowledge::Known(budget) => budget
+            .gold_per_turn_limit
+            .map_or(Knowledge::Unknown, Knowledge::Known),
+        Knowledge::Unknown => Knowledge::Unknown,
+    };
     let mut receive = TermsOptions {
         gold: Amount {
             maximum: Knowledge::Unknown,
@@ -465,6 +471,7 @@ fn basic_deal_options(
         give,
         receive,
         duration,
+        stock_ongoing_terms,
         peace_required,
     }
 }
@@ -552,16 +559,9 @@ fn set_relationship_terms<'a>(
     }
 }
 
-fn open_border_terms(
-    treaties: &[Treaty],
-    actor: PlayerId,
-    target: PlayerId,
-    turn: u32,
-) -> [bool; 2] {
-    let terms = |from, to| {
-        treaties
-            .iter()
-            .any(|t| t.from == from && t.to == to && t.until > turn && t.terms.open_borders)
-    };
-    [terms(actor, target), terms(target, actor)]
+fn open_border_terms(game: &Game, actor: PlayerId, target: PlayerId) -> [bool; 2] {
+    [
+        has_explicit_open_borders(game, actor, target),
+        has_explicit_open_borders(game, target, actor),
+    ]
 }

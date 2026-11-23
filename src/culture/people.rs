@@ -1003,10 +1003,7 @@ pub(super) fn activation_site_context(
     let owner = game.cities.get(d.city)?.owner;
     let family = civilization::infrastructure::root(rules, ContentKind::District, &d.kind).ok()?;
     let relation = crate::territory::from_game(game, actor, Some(owner));
-    let explicit_borders =
-        game.systems.diplomacy.treaties.iter().any(|t| {
-            t.from == owner && t.to == actor && t.until > game.turn && t.terms.open_borders
-        });
+    let explicit_borders = crate::diplomacy::has_explicit_open_borders(game, owner, actor);
     Some(ActivationSiteContext {
         district,
         city: d.city,

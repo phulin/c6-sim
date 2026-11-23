@@ -119,16 +119,18 @@ pub(super) fn trade_policy_applies(game: &Game, a: PlayerId, b: PlayerId) -> boo
         })
 }
 pub fn luxury_amenity_delta(game: &Game, resource: &str, count: i32) -> i32 {
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     active(game, Resolution::LuxuryPolicy)
         .filter(|e| matches!(&e.target,Target::Resource(r) if r==resource))
         .map(|e| {
             if e.side == Side::A {
-                count.saturating_sub(1).max(0)
+                let delta = count.saturating_sub(1);
+                if stock { delta } else { delta.max(0) }
             } else {
-                -i32::from(count > 0)
+                -i32::from(stock || count > 0)
             }
         })
-        .sum()
+        .fold(0i32, i32::saturating_add)
 }
 
 pub fn trade_capacity_bonus(game: &Game, actor: PlayerId) -> usize {

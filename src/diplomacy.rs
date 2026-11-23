@@ -87,9 +87,9 @@ pub struct State {
     /// Retained on accession until the recipient decides whether to keep the city.
     pub free_city_pressure_units: BTreeMap<CityId, BTreeMap<PlayerId, i64>>,
     pub treaties: Vec<Treaty>,
-    /// Negotiated Gold per Turn registrations, indexed by accepted offer.
+    /// Ongoing terms indexed by accepted offer. Keeps the legacy serialized key.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub gold_installments: BTreeMap<u32, GoldInstallments>,
+    pub gold_installments: BTreeMap<u32, OngoingDealTerms>,
     pub denouncements: BTreeMap<u64, Denouncement>,
     pub wars: BTreeMap<u64, War>,
     /// Target of the most recent Joint War committed to by each pair of partners.
@@ -1505,22 +1505,41 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid treaty agreement identity".into());
         }
     }
-    for (&agreement, gold) in &game.systems.diplomacy.gold_installments {
+    for (&agreement, terms) in &game.systems.diplomacy.gold_installments {
         let valid = game
             .systems
             .diplomacy
             .offers
             .get(agreement as usize)
             .is_some_and(|offer| {
-                (offer.give.gold_per_turn > 0 || offer.receive.gold_per_turn > 0)
+                let gold = offer.give.gold_per_turn > 0 || offer.receive.gold_per_turn > 0;
+                let luxuries =
+                    !offer.give.luxuries.is_empty() || !offer.receive.luxuries.is_empty();
+                let open_borders = offer.give.open_borders || offer.receive.open_borders;
+                let until = terms.enacted.saturating_add(offer.duration);
+                let until = terms
+                    .non_trade_severed
+                    .map_or(until, |turn| turn.min(until));
+                (gold
+                    || luxuries && terms.luxuries_registered.is_some()
+                    || open_borders && terms.open_borders_registered.is_some())
+                    && (!terms.registered || gold)
+                    && (terms.luxuries_registered != Some(true) || luxuries)
+                    && (terms.open_borders_registered != Some(true) || open_borders)
+                    && terms
+                        .non_trade_severed
+                        .is_none_or(|turn| turn >= terms.enacted && turn <= game.turn)
+                    && (!gold || terms.registered || terms.until() <= game.turn)
                     && agreement_directions.contains(&(agreement, offer.proposer, offer.target))
-                    && game.systems.diplomacy.treaties.iter().any(|treaty| {
-                        treaty.agreement == agreement
-                            && treaty.until == gold.enacted.saturating_add(offer.duration)
-                    })
+                    && game
+                        .systems
+                        .diplomacy
+                        .treaties
+                        .iter()
+                        .any(|treaty| treaty.agreement == agreement && treaty.until == until)
             });
-        if !valid || gold.enacted > game.turn || !gold.registered && gold.until() > game.turn {
-            return Err("invalid Gold per Turn registration".into());
+        if !valid || terms.enacted > game.turn {
+            return Err("invalid ongoing deal registration".into());
         }
     }
     validate_negotiation_state(game)?;

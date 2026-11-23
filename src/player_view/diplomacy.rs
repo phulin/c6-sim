@@ -127,13 +127,18 @@ impl<'g> PlayerView<'g> {
 
     /// Gold per Turn schedule disclosed to the parties to an accepted deal.
     pub fn diplomatic_gold_installments(&self, agreement: u32) -> Option<GoldInstallments> {
-        self.diplomatic_treaties(agreement).next()?;
+        if !self
+            .diplomatic_treaties(agreement)
+            .any(|treaty| treaty.terms.gold_per_turn > 0)
+        {
+            return None;
+        }
         self.game
             .systems
             .diplomacy
             .gold_installments
             .get(&agreement)
-            .copied()
+            .map(|terms| terms.gold_schedule())
     }
 
     /// The active player's projected treasury, recurring income, and installments.

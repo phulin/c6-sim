@@ -470,8 +470,12 @@ impl<'a> BorrowedDiplomacy<'a> {
         };
         let actor = self.actor;
         let target = facts.target;
-        let mut options =
-            basic_deal_options(facts, crate::environment::speed_percent(self.game), budget);
+        let mut options = basic_deal_options(
+            facts,
+            crate::environment::speed_percent(self.game),
+            budget,
+            self.rules.id == crate::content::STOCK_RULESET_ID,
+        );
         if facts.kind == PlayerKind::CityState {
             return options;
         }
@@ -480,7 +484,7 @@ impl<'a> BorrowedDiplomacy<'a> {
         self.prisoner_terms(&mut options, baskets);
         let borders =
             if baskets.is_none_or(|(give, receive)| give.open_borders || receive.open_borders) {
-                open_border_terms(&self.state().treaties, actor, target, self.game.turn)
+                open_border_terms(self.game, actor, target)
             } else {
                 [false; 2]
             };

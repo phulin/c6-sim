@@ -283,13 +283,14 @@ pub(crate) fn interrupted_luxury_agreements(rules: &Ruleset, game: &Game) -> BTr
 /// No reads mutate stock, contracts, or RNG, including after direct fixture edits.
 pub fn luxury_availability(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
     let (mut owned, imports) = luxury_supply(rules, game, actor);
+    owned.retain(|_, amount| *amount > 0);
     for (key, amount) in imports {
         add(&mut owned, &key, amount);
     }
     owned
 }
 
-/// Separate owned copies remaining after commitments from imports.
+/// Signed owned copies after existing exports and a separate pool of imports.
 pub(crate) fn luxury_supply(
     rules: &Ruleset,
     game: &Game,
@@ -297,42 +298,41 @@ pub(crate) fn luxury_supply(
 ) -> (BTreeMap<Key, i32>, BTreeMap<Key, i32>) {
     let mut owned = domestic_luxuries(rules, game, actor);
     let mut imported = BTreeMap::new();
-    let cancelled = interrupted_luxury_agreements(rules, game);
-    for t in &game.systems.diplomacy.treaties {
-        if t.until <= game.turn || cancelled.contains(&t.agreement) {
-            continue;
-        }
-        if t.from == actor {
-            for (key, n) in &t.terms.luxuries {
-                *owned.entry(key.clone()).or_default() -= n;
+    let account = |treaty: &crate::diplomacy::Treaty| {
+        if treaty.from == actor {
+            for (key, &amount) in &treaty.terms.luxuries {
+                let supply = owned.entry(key.clone()).or_default();
+                *supply = supply.saturating_sub(amount);
             }
         }
-        if t.to == actor {
-            for (key, n) in &t.terms.luxuries {
-                add(&mut imported, key, *n);
+        if treaty.to == actor {
+            for (key, &amount) in &treaty.terms.luxuries {
+                add(&mut imported, key, amount);
             }
         }
+    };
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        crate::diplomacy::registered_luxury_deals(game).for_each(account);
+    } else {
+        let cancelled = interrupted_luxury_agreements(rules, game);
+        game.systems
+            .diplomacy
+            .treaties
+            .iter()
+            .filter(|treaty| treaty.until > game.turn && !cancelled.contains(&treaty.agreement))
+            .for_each(account);
     }
-    owned.retain(|_, n| *n > 0);
     (owned, imported)
 }
 
 /// Domestic copies available for a new commitment. Pending proposals reserve
 /// nothing; every complete basket is rechecked when the recipient accepts.
 pub fn luxury_export_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
-    let mut result = domestic_luxuries(rules, game, actor);
-    let cancelled = interrupted_luxury_agreements(rules, game);
-    for t in &game.systems.diplomacy.treaties {
-        if t.from == actor && t.until > game.turn && !cancelled.contains(&t.agreement) {
-            for (key, n) in &t.terms.luxuries {
-                *result.entry(key.clone()).or_default() -= n;
-            }
-        }
+    let (mut owned, _) = luxury_supply(rules, game, actor);
+    for quantity in owned.values_mut() {
+        *quantity = (*quantity).max(0);
     }
-    for n in result.values_mut() {
-        *n = (*n).max(0);
-    }
-    result
+    owned
 }
 
 fn add(copies: &mut BTreeMap<Key, i32>, key: &str, amount: i32) {

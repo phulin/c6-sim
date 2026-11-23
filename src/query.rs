@@ -3586,14 +3586,19 @@ pub(crate) fn allocate_stock_luxuries(
             *amount = amount.saturating_add(1);
         }
     }
-    for (key, copies) in &owned {
-        let count = resources.entry(key.clone()).or_default();
-        *count = count.saturating_add(*copies);
-    }
     for (key, copies) in crate::diplomacy::city_state_luxury_imports(rules, game, owner) {
         let count = resources.entry(key).or_default();
         *count = count.saturating_add(copies);
     }
+    // An import can qualify independently of the signed domestic supply. Only
+    // Luxury Policy uses the signed total to scale the available Amenities.
+    for (key, &copies) in &owned {
+        if copies > 0 || resources.contains_key(key) {
+            let count = resources.entry(key.clone()).or_default();
+            *count = count.saturating_add(copies);
+        }
+    }
+    owned.retain(|_, copies| *copies > 0);
     for key in crate::diplomacy::bonus_amenity_resource_keys(rules, game, owner) {
         resources.insert(key, 1);
     }
