@@ -110,14 +110,14 @@ fn set_cost(sim: &mut Simulator, kind: &str, value: i32) {
 
 #[test]
 fn negative_gold_floors_before_amenity_and_disband_thresholds() {
-    for (debt, expected) in [
+    for (debt_q8, expected) in [
         (1, 0),
-        (900, 0),
-        (901, 1),
-        (1000, 1),
-        (1900, 1),
-        (1901, 2),
-        (2000, 2),
+        (9 * 256, 0),
+        (9 * 256 + 1, 1),
+        (10 * 256, 1),
+        (19 * 256, 1),
+        (19 * 256 + 1, 2),
+        (20 * 256, 2),
     ] {
         let mut sim = fixture();
         let plot = center(&sim);
@@ -125,15 +125,19 @@ fn negative_gold_floors_before_amenity_and_disband_thresholds() {
         let second = add(&mut sim, OWNER, "scout", plot);
         let third = add(&mut sim, OWNER, "scout", plot);
         set_cost(&mut sim, "scout", 100);
-        let cost = income(&sim) + debt + 100;
-        set_cost(&mut sim, "warrior", cost);
-        sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(300);
-        let before = query::amenities(&sim.rules, &sim.game, city(&sim));
+        set_cost(&mut sim, "warrior", 10_000);
+        let city = city(&sim);
+        let amenities = query::amenities(&sim.rules, &sim.game, city);
+        sim.game.cities.get_mut(city).unwrap().amenities_bonus -= amenities;
+        let income = income(&sim);
+        assert_eq!(income % 25, 0);
+        let opening_q8 = (10_200 - income) * 256 / 100 - debt_q8;
+        sim.game.players.get_mut(OWNER).unwrap().gold = Treasury::from_stock_q8(opening_q8);
         end(&mut sim);
         assert_eq!(sim.game.players.get(OWNER).unwrap().gold.cents(), 0);
         assert_eq!(
-            query::amenities(&sim.rules, &sim.game, city(&sim)),
-            before - expected - 1
+            query::amenities(&sim.rules, &sim.game, city),
+            -expected - 1
         );
         assert_eq!(sim.game.units.contains(first), expected == 0);
         assert!(sim.game.units.contains(second));
@@ -1181,11 +1185,12 @@ fn city_state_budget_still_charges_buildings_and_disbands_at_unfunded_threshold(
             400
         );
         let income = query::city_yields(&sim.rules, &sim.game, city).gold;
+        let upkeep = income.div_euclid(100) * 100 + 1100;
         Arc::make_mut(&mut sim.rules)
             .buildings
             .get_mut("monument")
             .unwrap()
-            .maintenance = income + 600;
+            .maintenance = upkeep - 400;
         sim.game
             .players
             .get_mut(owner)
@@ -1196,7 +1201,7 @@ fn city_state_budget_still_charges_buildings_and_disbands_at_unfunded_threshold(
         next_activation(&mut sim, owner);
         assert_eq!(
             sim.game.players.get(owner).unwrap().gold.cents(),
-            (savings - 1000).max(0)
+            (savings + income - upkeep).max(0)
         );
         assert_eq!(sim.game.units.contains(unit), savings > 0);
         assert_eq!(
@@ -1270,7 +1275,7 @@ fn building_maintenance_uses_owner_and_building_damage() {
     initial.game.systems.environment.climate_phase = 2;
 
     for (district_pillaged, barrier_pillaged, maintenance) in
-        [(false, false, 450), (false, true, 200), (true, false, 200)]
+        [(false, false, 400), (false, true, 200), (true, false, 200)]
     {
         let mut sim = Simulator {
             rules: Arc::clone(&initial.rules),

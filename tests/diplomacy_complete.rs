@@ -2814,8 +2814,10 @@ fn stock_city_gold_combines_native_modifiers_before_forecast_and_tax() {
     game.turn = 1;
     let actor = PlayerId(0);
     let city = stock_deal_income(&rules, &mut game, actor, 350);
+    let amenities = c6_sim::query::amenities(&rules, &game, city);
+    game.cities.get_mut(city).unwrap().amenities_bonus -= amenities;
     let base_cents = c6_sim::query::city_yields(&rules, &game, city).gold;
-    assert!(base_cents > 0 && base_cents % 25 == 0);
+    assert!(base_cents > 0 && base_cents % 25 == 0, "{base_cents}");
     game.world.difficulty = Some(DifficultySettings {
         level: GameDifficulty::Prince,
         human_player: PlayerId(1),
@@ -2867,12 +2869,9 @@ fn stock_anarchy_suppresses_treasury_gross_and_keeps_city_siphon_deductions() {
     let whole_gold = c6_sim::query::city_yields(&rules, &game, city).gold / 100;
     assert!(whole_gold > 0);
 
-    let player = game.players.get_mut(actor).unwrap();
     let opening_raw = 20 * 256 + 1;
-    player.gold = Treasury::from_stock_q8(opening_raw);
-    player.government_phase = c6_sim::government::GovernmentPhase::Anarchy {
-        remaining_owner_settlements: 2,
-    };
+    government_fixture::enter(&rules, &mut game, actor);
+    game.players.get_mut(actor).unwrap().gold = Treasury::from_stock_q8(opening_raw);
     let mut espionage = serde_json::to_value(&game.systems.espionage).unwrap();
     espionage["siphon_debt"] = serde_json::json!({
         (city.0.to_string()): { "owner": actor, "gold": 30 },
