@@ -857,6 +857,7 @@ fn science_victory_survives_losing_the_final_city_to_loyalty_during_activation()
     let origin = sim.game.cities.get(city).unwrap().plot;
     let rival_city = found_city_near(&mut sim, rival, Some(origin));
     sim.game.cities.get_mut(rival_city).unwrap().population = 20;
+    c6_sim::city_economy::assign_citizens(&sim.rules, &mut sim.game, rival_city);
     for (observer, other) in [(actor, rival), (rival, actor)] {
         sim.game
             .players
@@ -993,7 +994,10 @@ fn lagrange_completions_speed_up_subsequent_owner_activations_after_snapshot() {
 
 #[test]
 fn transferred_launch_and_lagrange_sources_stop_without_erasing_distance() {
-    let (mut sim, actor, city, _) = fixture(None);
+    let (mut sim, actor, city, _) = fixture_with_config(GameConfig {
+        victory_conditions: VictoryConditions::from_enabled([VictoryKind::Science]),
+        ..Default::default()
+    });
     launch_to_mars(&mut sim, actor, city);
     sim.execute(
         actor,
