@@ -3,6 +3,7 @@ mod cultural;
 
 use super::*;
 use crate::space_race::{ExpeditionDestination, SpaceRacePhase};
+pub(crate) use activation::retest_science_after_arrival;
 pub use activation::{DiplomaticVictoryState, StockActivationVictoryState};
 pub(crate) use activation::{
     StockActivationResult, initialize_stock_activation_victory, stock_victory_at_activation,
@@ -137,7 +138,7 @@ fn retest_domination(game: &mut Game) {
         return;
     }
     let candidates = domination_candidates(game);
-    let another_victory_pending = activation::culture_pending(game)
+    let another_victory_pending = activation::roster_victory_pending(game)
         || game
             .world
             .religious_victory
@@ -213,7 +214,7 @@ impl ReligiousVictoryState {
         mut update: impl FnMut(&mut ReligiousTeamRequirement),
     ) {
         let living_teams = living_major_teams(game);
-        let another_victory_pending = activation::culture_pending(game)
+        let another_victory_pending = activation::roster_victory_pending(game)
             || game
                 .world
                 .domination
@@ -531,35 +532,19 @@ pub(crate) fn religious_majority_counts(
     counts
 }
 
-fn science_team_members(game: &Game, team: MajorTeam) -> impl Iterator<Item = (PlayerId, &Player)> {
-    major_players(game)
-        .filter(move |&(id, player)| player.alive && MajorTeam::of(id, player) == team)
-}
-
-pub(crate) fn stock_science_victory_on_arrival(
-    game: &Game,
-    actor: PlayerId,
-    destination: ExpeditionDestination,
-) -> Option<Victory> {
-    if !game
-        .world
+fn science_enabled(game: &Game) -> bool {
+    game.world
         .victory_conditions
         .is_enabled(VictoryKind::Science)
-    {
-        return None;
-    }
-    let player = game.players.get(actor)?;
-    if !player.alive || player.kind != PlayerKind::Major {
-        return None;
-    }
-    let team = MajorTeam::of(actor, player);
-    let representative = science_team_members(game, team).next()?.0;
-    let already_satisfied = science_team_members(game, team)
-        .any(|(id, member)| id != actor && member.space_race.has_arrived_at(destination));
-    (!already_satisfied).then_some(Victory {
-        player: representative,
-        kind: VictoryKind::Science,
-        turn: game.turn,
+}
+
+fn science_team_satisfied(game: &Game, team: MajorTeam) -> bool {
+    // The expedition phase requires all four projects from the same player.
+    let destination = crate::space_race::expedition_destination(game);
+    major_players(game).any(|(id, player)| {
+        player.alive
+            && MajorTeam::of(id, player) == team
+            && player.space_race.has_arrived_at(destination)
     })
 }
 
@@ -636,7 +621,7 @@ fn other_stock_victory_pending(game: &Game) -> bool {
 pub(crate) fn take_pending_stock_victory(game: &mut Game) -> Option<Victory> {
     take_pending_domination(game)
         .or_else(|| take_pending_religious_victory(game))
-        .or_else(|| activation::take_pending_culture(game))
+        .or_else(|| activation::take_pending_roster_victory(game))
 }
 
 pub(crate) fn victory_after_action(game: &mut Game) -> Option<Victory> {
@@ -793,21 +778,16 @@ fn evaluate_victories(
         } else {
             BTreeSet::new()
         };
-    let stock_science_winners: BTreeSet<_> = if diplomatic_candidate.is_none()
-        && game.ruleset_id == crate::content::STOCK_RULESET_ID
-        && enabled(VictoryKind::Science)
-    {
-        living_major_teams(game)
-            .into_iter()
-            .filter(|&(team, _)| {
-                science_team_members(game, team)
-                    .any(|(_, member)| member.space_race.has_arrived_at(expedition_destination))
-            })
-            .map(|(_, player)| player)
-            .collect()
-    } else {
-        BTreeSet::new()
-    };
+    let stock_science_winners: BTreeSet<_> =
+        if stock && diplomatic_candidate.is_none() && science_enabled(game) {
+            living_major_teams(game)
+                .into_iter()
+                .filter(|&(team, _)| science_team_satisfied(game, team))
+                .map(|(_, player)| player)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
     let mut result = Vec::new();
     for (id, p) in major_players(game).filter(|(_, p)| p.alive) {
         let mut won = Vec::new();
@@ -815,8 +795,8 @@ fn evaluate_victories(
             won.push(VictoryKind::Domination);
         }
         if stock_science_winners.contains(&id)
-            || (game.ruleset_id != crate::content::STOCK_RULESET_ID
-                && enabled(VictoryKind::Science)
+            || (!stock
+                && science_enabled(game)
                 && p.space_race.has_arrived_at(expedition_destination))
         {
             won.push(VictoryKind::Science);

@@ -2,7 +2,7 @@
 use crate::{
     content::STOCK_RULESET_ID,
     ids::{CityId, PlayerId},
-    model::{City, Game, Player, PlayerKind, Production, Victory},
+    model::{City, Game, Player, PlayerKind, Production},
     research_boosts::{self, Event as BoostEvent, Historical},
     rules::Ruleset,
 };
@@ -220,24 +220,24 @@ pub(crate) fn settle_expedition(
     game: &mut Game,
     actor: PlayerId,
     speed: Option<u32>,
-) -> Option<Victory> {
-    let speed = speed?;
-    let destination = expedition_destination(game);
-    let threshold = destination.whole_light_years();
-    let player = game.players.get_mut(actor)?;
+) {
+    let Some(speed) = speed else {
+        return;
+    };
+    let threshold = expedition_destination(game).whole_light_years();
+    let Some(player) = game.players.get_mut(actor) else {
+        return;
+    };
     let SpaceRacePhase::Expedition(expedition) = &mut player.space_race else {
-        return None;
+        return;
     };
     let before = expedition.light_years;
     expedition.light_years = before.saturating_add(speed);
     if rules.id != STOCK_RULESET_ID {
         expedition.light_years = expedition.light_years.min(threshold);
-        return None;
+    } else if before < threshold && expedition.light_years >= threshold {
+        crate::systems::retest_science_after_arrival(game, actor);
     }
-    if before < threshold && expedition.light_years >= threshold {
-        return crate::systems::stock_science_victory_on_arrival(game, actor, destination);
-    }
-    None
 }
 
 fn track_city_projects(game: &mut Game, actor: PlayerId, city: CityId, project: SpaceProject) {

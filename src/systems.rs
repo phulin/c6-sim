@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 pub use state::*;
 pub use upkeep::{on_player_turn, on_round};
 pub(crate) use upkeep::{settle_end_turn, settle_post_city_economy, settle_round_start};
-pub(crate) use victory::stock_science_victory_on_arrival;
+pub(crate) use victory::retest_science_after_arrival;
 pub(crate) use victory::{
     DIPLOMATIC_VICTORY_POINT_GOAL, StockActivationResult, diplomatic_victory_points,
     domination_capital_counts, initialize_domination, initialize_religious_victory,

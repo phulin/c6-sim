@@ -2,8 +2,8 @@ use super::{
     MajorTeam, cull_religious_teams, cultural, diplomatic_team_satisfied, domination_enabled,
     has_living_team_member, initialize_domination_team, initialize_religious_team,
     living_major_teams, major_players, other_stock_victory_pending, religious_victory_enabled,
-    retest_domination_after_player_removed, score_victor, stock_diplomatic_victory_enabled,
-    update_religious_member, update_religious_opponent,
+    retest_domination_after_player_removed, science_enabled, science_team_satisfied, score_victor,
+    stock_diplomatic_victory_enabled, update_religious_member, update_religious_opponent,
 };
 use crate::{
     content::STOCK_RULESET_ID,
@@ -31,8 +31,12 @@ struct DiplomaticTeamRequirement {
 pub struct StockActivationVictoryState {
     teams: Vec<MajorTeam>,
     requirements: Vec<StockVictoryRequirement>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_culture: Option<Victory>,
+    #[serde(
+        default,
+        alias = "pending_culture",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pending: Option<Victory>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -50,6 +54,7 @@ enum RosterRequirement {
     CultureMember(MajorTeam, PlayerId),
     ReligiousTeam(MajorTeam),
     ReligiousMember(MajorTeam, PlayerId),
+    Science { team: MajorTeam, satisfied: bool },
 }
 
 impl RosterRequirement {
@@ -59,7 +64,8 @@ impl RosterRequirement {
             | Self::CultureTeam(team)
             | Self::CultureMember(team, _)
             | Self::ReligiousTeam(team)
-            | Self::ReligiousMember(team, _) => team,
+            | Self::ReligiousMember(team, _)
+            | Self::Science { team, .. } => team,
         }
     }
 }
@@ -70,7 +76,9 @@ impl StockVictoryRequirement {
             self,
             Self::Score(_)
                 | Self::Diplomatic { .. }
-                | Self::Roster(RosterRequirement::Domination(_))
+                | Self::Roster(
+                    RosterRequirement::Domination(_) | RosterRequirement::Science { .. }
+                )
         )
     }
 
@@ -114,12 +122,66 @@ impl StockActivationVictoryState {
                 }
             }
         }
+        if science_enabled(game) {
+            self.requirements
+                .push(Self::science_requirement(game, team));
+        }
         if stock_diplomatic_victory_enabled(game) {
             self.requirements.push(StockVictoryRequirement::Diplomatic {
                 team,
                 satisfied: diplomatic_satisfied
                     .unwrap_or_else(|| diplomatic_team_satisfied(game, team)),
             });
+        }
+    }
+
+    fn science_requirement(game: &Game, team: MajorTeam) -> StockVictoryRequirement {
+        StockVictoryRequirement::Roster(RosterRequirement::Science {
+            team,
+            satisfied: science_team_satisfied(game, team),
+        })
+    }
+
+    fn add_missing_science_requirements(&mut self, game: &Game) {
+        for (index, &team) in self.teams.iter().enumerate() {
+            if self.requirements.iter().any(|requirement| {
+                matches!(requirement, StockVictoryRequirement::Roster(
+                    RosterRequirement::Science { team: registered, .. }
+                ) if *registered == team)
+            }) {
+                continue;
+            }
+            let later_teams = &self.teams[index + 1..];
+            let insert_at = self.requirements.iter().position(|requirement| {
+                matches!(requirement, StockVictoryRequirement::Diplomatic { team: registered, .. }
+                    if *registered == team)
+                    || later_teams.contains(&requirement.team())
+            }).unwrap_or(self.requirements.len());
+            self.requirements
+                .insert(insert_at, Self::science_requirement(game, team));
+        }
+    }
+
+    fn retest_science(&mut self, game: &Game, team: MajorTeam) {
+        if !science_enabled(game) {
+            return;
+        }
+        for requirement in &mut self.requirements {
+            let StockVictoryRequirement::Roster(RosterRequirement::Science {
+                team: candidate,
+                satisfied,
+            }) = requirement
+            else {
+                continue;
+            };
+            if *candidate == team {
+                let current = science_team_satisfied(game, team);
+                let previous = std::mem::replace(satisfied, current);
+                if !previous && current {
+                    self.pending = victory(game, team, VictoryKind::Science);
+                }
+                break;
+            }
         }
     }
 
@@ -246,14 +308,22 @@ fn victory(game: &Game, team: MajorTeam, kind: VictoryKind) -> Option<Victory> {
 
 pub(crate) fn initialize_stock_activation_victory(game: &mut Game) {
     if game.ruleset_id != STOCK_RULESET_ID
-        || game.world.stock_activation_victory.is_some()
         || game.phase == Phase::Finished
         || !(cultural::enabled(game)
             || stock_diplomatic_victory_enabled(game)
             || domination_enabled(game)
             || religious_victory_enabled(game)
+            || science_enabled(game)
             || game.world.victory_conditions.is_enabled(VictoryKind::Score))
     {
+        return;
+    }
+
+    if let Some(mut state) = game.world.stock_activation_victory.take() {
+        if science_enabled(game) {
+            state.add_missing_science_requirements(game);
+        }
+        game.world.stock_activation_victory = Some(state);
         return;
     }
 
@@ -306,19 +376,40 @@ pub(crate) fn stock_victory_at_activation(
     winner.map(StockActivationResult::Victory)
 }
 
-pub(super) fn culture_pending(game: &Game) -> bool {
+pub(super) fn roster_victory_pending(game: &Game) -> bool {
     game.world
         .stock_activation_victory
         .as_ref()
-        .is_some_and(|state| state.pending_culture.is_some())
+        .is_some_and(|state| state.pending.is_some())
 }
 
-pub(super) fn take_pending_culture(game: &mut Game) -> Option<Victory> {
-    game.world
-        .stock_activation_victory
-        .as_mut()?
-        .pending_culture
-        .take()
+pub(super) fn take_pending_roster_victory(game: &mut Game) -> Option<Victory> {
+    game.world.stock_activation_victory.as_mut()?.pending.take()
+}
+
+pub(crate) fn retest_science_after_arrival(game: &mut Game, owner: PlayerId) {
+    if !science_enabled(game)
+        || game.phase == Phase::Finished
+        || game.world.winner.is_some()
+        || other_stock_victory_pending(game)
+    {
+        return;
+    }
+    let Some(player) = game
+        .players
+        .get(owner)
+        .filter(|player| player.alive && player.kind == PlayerKind::Major)
+    else {
+        return;
+    };
+    let team = MajorTeam::of(owner, player);
+    let Some(mut state) = game.world.stock_activation_victory.take() else {
+        return;
+    };
+    if state.pending.is_none() {
+        state.retest_science(game, team);
+    }
+    game.world.stock_activation_victory = Some(state);
 }
 
 pub(super) fn refresh_registration(game: &mut Game, subject: PlayerId) {
@@ -336,7 +427,7 @@ pub(super) fn refresh_registration(game: &mut Game, subject: PlayerId) {
     let Some(mut state) = game.world.stock_activation_victory.take() else {
         return;
     };
-    if state.pending_culture.is_none() && !other_stock_victory_pending(game) {
+    if state.pending.is_none() && !other_stock_victory_pending(game) {
         if alive {
             state.revive(game, subject, team, major);
         } else {
@@ -396,9 +487,12 @@ impl StockActivationVictoryState {
                 RosterRequirement::ReligiousMember(candidate, member) if major && candidate != team => {
                     update_religious_opponent(game, candidate, member, subject, true);
                 }
+                RosterRequirement::Science { team: candidate, .. } if candidate == team => {
+                    self.retest_science(game, team);
+                }
                 _ => (),
             }
-            if self.pending_culture.is_some() || other_stock_victory_pending(game) {
+            if self.pending.is_some() || other_stock_victory_pending(game) {
                 break;
             }
         }
@@ -413,17 +507,11 @@ impl StockActivationVictoryState {
             self.teams.contains(&requirement.team())
                 && (competing || !requirement.requires_competing_teams())
         });
-        if !game
-            .world
-            .victory_conditions
-            .is_enabled(VictoryKind::Science)
-        {
-            self.teams.retain(|&team| {
-                self.requirements
-                    .iter()
-                    .any(|requirement| requirement.team() == team)
-            });
-        }
+        self.teams.retain(|&team| {
+            self.requirements
+                .iter()
+                .any(|requirement| requirement.team() == team)
+        });
         cull_religious_teams(game, competing);
         if let Some(state) = game.world.domination.as_mut() {
             state.satisfied.retain(|team| self.teams.contains(team));
@@ -467,9 +555,14 @@ impl StockActivationVictoryState {
                 {
                     update_religious_opponent(game, candidate, member, subject, false);
                 }
+                RosterRequirement::Science {
+                    team: candidate, ..
+                } if candidate == team => {
+                    self.retest_science(game, team);
+                }
                 _ => (),
             }
-            if self.pending_culture.is_some() || other_stock_victory_pending(game) {
+            if self.pending.is_some() || other_stock_victory_pending(game) {
                 break;
             }
         }
@@ -480,7 +573,7 @@ impl StockActivationVictoryState {
             && living_major_teams(game).len() > 1
             && self.culture_team_satisfied(game, team, None)
         {
-            self.pending_culture = victory(game, team, VictoryKind::Culture);
+            self.pending = victory(game, team, VictoryKind::Culture);
         }
     }
 }

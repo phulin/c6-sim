@@ -678,7 +678,16 @@ fn a_legacy_arrival_is_silent_and_keeps_its_team_requirement_satisfied() {
             lagrange_stations: 0,
         });
     }
-    let mut sim = restore_legacy_victory_snapshot(sim);
+    let sim = restore_legacy_victory_snapshot(sim);
+    let mut legacy: serde_json::Value =
+        serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let requirements = legacy["game"]["world"]["stock_activation_victory"]["requirements"]
+        .as_array_mut()
+        .unwrap();
+    let registered = requirements.len();
+    requirements.retain(|requirement| requirement.pointer("/Roster/Science").is_none());
+    assert_eq!(requirements.len() + 1, registered);
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &legacy.to_string()).unwrap();
 
     end_turn(&mut sim, representative);
     assert_eq!(sim.game.active_player, teammate);
@@ -856,7 +865,10 @@ fn science_victory_survives_losing_the_final_city_to_loyalty_during_activation()
     let rival = sim.game.active_player;
     let origin = sim.game.cities.get(city).unwrap().plot;
     let rival_city = found_city_near(&mut sim, rival, Some(origin));
-    sim.game.cities.get_mut(rival_city).unwrap().population = 20;
+    let city_state = sim.game.cities.get_mut(rival_city).unwrap();
+    let old_population = city_state.population;
+    city_state.population = 20;
+    religion::on_population_changed(&mut sim.game, rival_city, old_population);
     c6_sim::city_economy::assign_citizens(&sim.rules, &mut sim.game, rival_city);
     for (observer, other) in [(actor, rival), (rival, actor)] {
         sim.game

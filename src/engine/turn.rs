@@ -407,10 +407,11 @@ fn begin_activation(
     // Expire anarchy after its final economy settlement, before the next decision.
     crate::government::begin_activation(rules, game, actor);
     let actor_alive = game.players.get(actor).is_some_and(|player| player.alive);
-    let winner_latched_at_activation = game.world.winner.is_some();
-    if !winner_latched_at_activation
+    if stock {
+        latch_pending_stock_victory(game);
+    }
+    if game.world.winner.is_none()
         && (finish_if_no_surviving_majors(game, events)
-            || finish_after_pending_stock_victory(game)
             || finish_at_activation(rules, game, actor, false, events))
     {
         return true;
@@ -418,11 +419,20 @@ fn begin_activation(
     if actor_alive {
         settle_opening_readiness(rules, game, actor, &early_aircraft, events);
     }
-    if winner_latched_at_activation {
-        let _ = crate::systems::take_pending_stock_victory(game);
-        game.phase = Phase::Finished;
+    if stock {
+        latch_pending_stock_victory(game);
     }
-    actor_alive || winner_latched_at_activation
+    if game.world.winner.is_some() {
+        game.phase = Phase::Finished;
+        return true;
+    }
+    actor_alive
+}
+
+fn latch_pending_stock_victory(game: &mut Game) {
+    if game.world.winner.is_none() {
+        game.world.winner = crate::systems::take_pending_stock_victory(game);
+    }
 }
 
 fn settle_opening_readiness(
@@ -595,13 +605,10 @@ fn settle_owner_economy(
         .cities;
     }
     if stock {
-        if game.world.winner.is_none() {
-            game.world.winner = crate::systems::take_pending_stock_victory(game);
-        }
-        let science_victory = crate::space_race::settle_expedition(rules, game, actor, speed);
-        if game.world.winner.is_none() {
-            game.world.winner = science_victory;
-        }
+        // Passive religious spread can have already triggered a victory.
+        latch_pending_stock_victory(game);
+        crate::space_race::settle_expedition(rules, game, actor, speed);
+        latch_pending_stock_victory(game);
     }
     crate::culture::settle_great_people_points(rules, game, actor);
     let weariness_changed = crate::diplomacy::settle_war_weariness(game, actor);

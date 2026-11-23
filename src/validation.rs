@@ -224,7 +224,7 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
     }
     Ok(())
 }
-fn has_historical_stock_activation_winner(rules: &Ruleset, game: &Game) -> bool {
+fn has_historical_stock_winner(rules: &Ruleset, game: &Game) -> bool {
     game.phase == Phase::Finished
         && rules.id == crate::content::STOCK_RULESET_ID
         && game.world.winner.is_some()
@@ -249,7 +249,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
     require(
         active_player.alive
             || (game.phase == Phase::Finished && major_extinction)
-            || has_historical_stock_activation_winner(rules, game),
+            || has_historical_stock_winner(rules, game),
         "active player must be alive outside a settled terminal activation or major extinction",
     )?;
     let phase_valid = match game.phase {
@@ -695,7 +695,7 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
     if let Some(w) = &game.world.winner {
         require(
             game.players.get(w.player).is_some_and(|p| {
-                if has_historical_stock_activation_winner(rules, game) {
+                if has_historical_stock_winner(rules, game) {
                     p.kind == PlayerKind::Major
                 } else {
                     p.alive
