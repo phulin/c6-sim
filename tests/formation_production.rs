@@ -459,7 +459,7 @@ fn training_percentage_admission_and_extreme_combat_gain() {
 fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
     use c6_sim::{
         action_space::Availability, ordinary_content::PolicyEffect,
-        query::construction::PurchaseItem, setup::GameSpeed,
+        player_view::ConstructionMethod, setup::GameSpeed,
     };
 
     let (mut s, city, _) = fixture();
@@ -502,21 +502,16 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
             .unwrap()
             .buildings
             .set_pillaged("grand_masters_chapel", pillaged);
-        let frame = s.decision_frame().unwrap();
-        let facts = &frame.observation().construction.as_ref().unwrap().cities[&city];
+        let view = s.player_view().unwrap();
         for (formation, gold, faith) in [
             (UnitFormation::Single, 64, 52),
             (UnitFormation::CorpsOrFleet, 97, 106),
             (UnitFormation::ArmyOrArmada, 146, 160),
         ] {
-            let unit = UnitOrder::new("warrior", formation);
-            let prices = &facts.prices[&PurchaseItem::Unit(unit.clone())];
-            let item = Production::Unit(unit);
-            assert_eq!(prices.gold, Some(gold));
-            assert_eq!(prices.faith, (!pillaged).then_some(faith));
+            let item = Production::Unit(UnitOrder::new("warrior", formation));
             for (currency, price) in [
-                (Currency::Gold, prices.gold),
-                (Currency::Faith, prices.faith),
+                (Currency::Gold, Some(gold)),
+                (Currency::Faith, (!pillaged).then_some(faith)),
             ] {
                 assert_eq!(
                     query::purchase_cost(
@@ -529,15 +524,21 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
                     ),
                     price,
                 );
+                let quote =
+                    view.assess_construction(city, &item, ConstructionMethod::Purchase(currency));
+                assert_eq!(
+                    quote.as_ref().ok().and_then(|choice| choice.purchase_cost),
+                    price,
+                );
                 let command = Command::Purchase {
                     city,
                     item: item.clone(),
                     currency,
                 };
-                assert_eq!(
-                    frame.action_space().availability(&command),
-                    price.map(|_| &Availability::Known),
-                );
+                assert_eq!(view.allows(&command).unwrap(), price.is_some());
+                if let Ok(choice) = quote {
+                    assert_eq!(choice.availability, Availability::Known);
+                }
             }
         }
     }
@@ -709,16 +710,32 @@ fn ikanda_buildings_yields_and_formation_rate_stack_only_when_operational() {
 }
 #[test]
 fn discovery_orders_are_pure_roundtrip_and_all_submit() {
+    use c6_sim::player_view::{ConstructionCategory, ConstructionMethod};
+
     let (s, city, _) = fixture();
     let a = s.game.active_player;
     let before = s.snapshot_json().unwrap();
-    let observation = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, a).unwrap();
-    let wire = serde_json::to_string(&observation).unwrap();
-    let decoded: c6_sim::visibility::Observation = serde_json::from_str(&wire).unwrap();
-    assert!(!query::construction::observed_production_options(&s.rules, &decoded).is_empty());
-    let decision = s.decision();
+    let view = s.player_view().unwrap();
+    let orders = |method| {
+        view.construction_candidates(city, ConstructionCategory::Units, method)
+            .unwrap()
+    };
+    let mut commands = orders(ConstructionMethod::Select)
+        .into_iter()
+        .map(|(production, _)| Command::SetProduction { city, production })
+        .collect::<Vec<_>>();
+    for currency in [Currency::Gold, Currency::Faith] {
+        commands.extend(
+            orders(ConstructionMethod::Purchase(currency))
+                .into_iter()
+                .map(|(item, _)| Command::Purchase {
+                    city,
+                    item,
+                    currency,
+                }),
+        );
+    }
     assert_eq!(before, s.snapshot_json().unwrap());
-    let commands: Vec<_> = decision.legal_commands.into_iter().filter(|c| matches!(c, Command::SetProduction { city: id, production: Production::Unit(_) } | Command::Purchase { city: id, item: Production::Unit(_), .. } if *id == city)).collect();
     assert!(commands.iter().any(|c| matches!(
         c,
         Command::SetProduction {
@@ -1070,7 +1087,7 @@ fn malformed_formation_investments_are_rejected_by_snapshot_validation() {
 
 #[test]
 fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or_repair() {
-    use query::construction::{CityConstructionFacts, PurchaseItem, observe_facts};
+    use c6_sim::player_view::ConstructionMethod;
     let (mut s, city, district) = fixture();
     let a = s.game.active_player;
     s.game
@@ -1092,9 +1109,8 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
         "swordsman",
     )
     .to_owned();
-    let unit_order = UnitOrder::new(kind, UnitFormation::CorpsOrFleet);
-    let item = Production::Unit(unit_order.clone());
-    let price_key = PurchaseItem::Unit(unit_order.clone());
+    let item = Production::Unit(UnitOrder::new(kind, UnitFormation::CorpsOrFleet));
+    let purchase = ConstructionMethod::Purchase(Currency::Gold);
     s.execute(
         a,
         Command::SetProduction {
@@ -1108,8 +1124,11 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
         serde_json::to_value(&s.game.cities.get(city).unwrap().production_bank).unwrap();
     let stock = s.game.players.get(a).unwrap().resources.clone();
     assert!(
-        observe_facts(&s.rules, &s.game, a).cities[&city].prices[&price_key]
-            .gold
+        s.player_view()
+            .unwrap()
+            .assess_construction(city, &item, purchase)
+            .unwrap()
+            .purchase_cost
             .is_some()
     );
     for facility_block in [false, true] {
@@ -1129,23 +1148,12 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
             "formation civic not unlocked"
         };
         let before = s.snapshot_json().unwrap();
-        let facts = observe_facts(&s.rules, &s.game, a);
-        let cf = &facts.cities[&city];
-        assert_eq!(cf.unit_recruitment[&unit_order], Err(expected.into()));
-        let mut wire = serde_json::to_value(cf).unwrap();
-        let encoded_order = serde_json::to_value(&unit_order).unwrap();
-        let entry = wire["unit_recruitment"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|entry| entry[0] == encoded_order)
-            .unwrap();
-        assert_eq!(entry[1], serde_json::json!({ "Err": expected }));
-        entry[1]["Err"] = "Imported recruitment restriction".into();
-        let decoded: CityConstructionFacts = serde_json::from_value(wire).unwrap();
-        let imported = decoded.unit_recruitment[&unit_order].as_ref().unwrap_err();
-        assert_eq!(imported.as_str(), "Imported recruitment restriction");
-        assert!(!cf.prices.contains_key(&price_key));
+        assert_eq!(
+            s.player_view()
+                .unwrap()
+                .assess_construction(city, &item, purchase),
+            Err(expected.into()),
+        );
         assert_eq!(
             query::can_produce(&s.rules, &s.game, city, &item),
             Err(expected.into())
@@ -1176,9 +1184,14 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
                 .civics
                 .insert("nationalism".into());
         }
-        let cf = &observe_facts(&s.rules, &s.game, a).cities[&city];
-        assert_eq!(cf.unit_recruitment[&unit_order], Ok(()));
-        assert!(cf.prices[&price_key].gold.is_some());
+        assert!(
+            s.player_view()
+                .unwrap()
+                .assess_construction(city, &item, purchase)
+                .unwrap()
+                .purchase_cost
+                .is_some()
+        );
         assert!(query::can_produce(&s.rules, &s.game, city, &item).is_ok());
         assert_eq!(production::progress(&s.game, city), 123);
     }

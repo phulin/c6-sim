@@ -1,5 +1,5 @@
 use c6_sim::{
-    Command, MovementPoints, Simulator, action_space,
+    Command, MovementPoints, Simulator,
     city_economy::{self, Command as CityCommand},
     culture, engine, environment, geography,
     ids::{CityId, PlayerId, PlotId},
@@ -130,12 +130,7 @@ fn fixture() -> Fixture {
 
 fn assert_swap_rejected(sim: &mut Simulator, actor: PlayerId, command: Command) {
     let original = serde_json::to_vec(&sim.game).unwrap();
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
     assert!(sim.validate(actor, &command).is_err());
     let Command::System(SystemCommand::CityEconomy(city_command)) = &command else {
         panic!("expected a city economy command");
@@ -159,7 +154,7 @@ fn campus(city: CityId, plot: PlotId) -> Command {
 }
 
 #[test]
-fn decision_frame_swap_changes_territory_citizens_and_construction() {
+fn borrowed_swap_changes_territory_citizens_and_construction() {
     let Fixture {
         mut sim,
         actor,
@@ -199,22 +194,7 @@ fn decision_frame_swap_changes_territory_citizens_and_construction() {
     assert!(view.city_economy_options(receiver).contains(&transfer));
     assert!(!view.city_economy_options(donor).contains(&transfer));
     assert!(!view.allows(&swap(receiver, donor, plot)).unwrap());
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&transfer));
-    assert_eq!(
-        frame.observation().domains.tile_swaps.as_ref().unwrap()[&receiver][&plot],
-        donor
-    );
-    let mut partial = frame.observation().clone();
-    partial.domains.tile_swaps = None;
-    let actions = action_space::from_observation(&sim.rules, &partial);
-    assert!(!actions.contains(&transfer));
-    assert!(
-        actions
-            .unavailable_domains
-            .iter()
-            .any(|missing| missing.domain == action_space::ActionDomain::CityEconomy)
-    );
+    assert!(view.action_space().unwrap().contains(&transfer));
     let rng = serde_json::to_vec(&sim.game.rng).unwrap();
     let plot_before = serde_json::to_vec(sim.game.board.get(plot).unwrap()).unwrap();
     let donor_border = &sim.game.systems.city_economy.cities[&donor];
@@ -261,10 +241,10 @@ fn decision_frame_swap_changes_territory_citizens_and_construction() {
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert!(
         restored
-            .decision_frame()
+            .player_view()
             .unwrap()
-            .action_space()
-            .contains(&campus(receiver, plot))
+            .allows(&campus(receiver, plot))
+            .unwrap()
     );
     assert!(restored.validate(actor, &campus(donor, plot)).is_err());
     restored.execute(actor, campus(receiver, plot)).unwrap();
@@ -380,12 +360,7 @@ fn swap_requires_a_unique_source_city_and_accepts_unworkable_land() {
         .remove(&plot);
     sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
     sim.execute(actor, command).unwrap();
     let new_city = sim.game.cities.get(receiver).unwrap();
     assert!(new_city.territory.contains(&plot));
@@ -407,12 +382,7 @@ fn unavailable_swaps_reject_occupation_protection_and_spatial_reservations() {
     assert_swap_rejected(&mut sim, actor, transfer.clone());
     sim.game.cities.get_mut(donor).unwrap().occupied = false;
     sim.game.cities.get_mut(receiver).unwrap().occupied = true;
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&transfer)
-    );
+    assert!(sim.player_view().unwrap().allows(&transfer).unwrap());
     assert!(sim.validate(actor, &transfer).is_ok());
     sim.game.cities.get_mut(receiver).unwrap().occupied = false;
 

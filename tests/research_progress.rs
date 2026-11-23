@@ -7,7 +7,6 @@ use c6_sim::{
     environment::{Age, Dedication},
     ids::PlayerId,
     model::Era,
-    policy::DecisionFrame,
     query,
     research::{self, ResearchKind, ResearchKind::*},
     rules::{ResearchDef, Ruleset},
@@ -54,27 +53,21 @@ fn destination(kind: ResearchKind, key: &str) -> Command {
     }
 }
 
-fn tree(frame: &DecisionFrame, kind: ResearchKind) -> &research::planning::Graph {
-    frame
-        .observation()
-        .domains
-        .research_trees
-        .as_ref()
-        .unwrap()
-        .track(kind)
+fn research_trees(sim: &Simulator) -> research::planning::View {
+    let player = sim.game.players.get(sim.game.active_player).unwrap();
+    research::planning::observe(&sim.rules, &sim.game, player)
 }
 
-fn managed_frame_matches_live(sim: &mut Simulator) -> DecisionFrame {
-    let live = sim.decision_frame().unwrap();
-    let managed = sim.decision_session().decision_frame().unwrap();
-    for kind in ResearchKind::ALL {
-        assert_eq!(tree(&managed, kind), tree(&live, kind));
-    }
+fn managed_research_matches_live(sim: &mut Simulator) -> [Vec<Command>; 2] {
+    let live = sim.player_view().unwrap();
+    let choices = ResearchKind::ALL.map(|kind| live.research_options(kind));
+    let session = sim.decision_session();
+    let managed = session.player_view().unwrap();
     assert_eq!(
-        managed.action_space().representative_commands(),
-        live.action_space().representative_commands(),
+        choices,
+        ResearchKind::ALL.map(|kind| managed.research_options(kind)),
     );
-    managed
+    choices
 }
 
 #[test]
@@ -105,12 +98,7 @@ fn engine_and_standalone_choices_admit_and_complete_the_same_research() {
         research::credit_income(&sim.rules, &mut sim.game, actor, kind, price + 17).unwrap();
         let mut standalone = sim.game.clone();
 
-        assert!(
-            sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&command)
-        );
+        assert!(sim.player_view().unwrap().allows(&command).unwrap());
         let report = sim.execute(actor, command.clone()).unwrap();
         research::select(&sim.rules, &mut standalone, actor, kind, key.into()).unwrap();
         let player = sim.game.players.get(actor).unwrap();
@@ -130,12 +118,7 @@ fn engine_and_standalone_choices_admit_and_complete_the_same_research() {
             )
             .unwrap();
         }
-        assert!(
-            !sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&command)
-        );
+        assert!(!sim.player_view().unwrap().allows(&command).unwrap());
         assert_eq!(
             sim.validate(actor, &command),
             Err(Error::Invalid(unavailable.into()))
@@ -154,8 +137,10 @@ fn destination_preview_shares_prerequisites_and_quotes_banked_work() {
     research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 123).unwrap();
     research::grant_boost(&sim.rules, &mut sim.game, actor, "wheel", Technology).unwrap();
 
-    let frame = sim.decision_frame().unwrap();
-    let plan = tree(&frame, Technology).plan("machinery").unwrap();
+    let plan = research_trees(&sim)
+        .track(Technology)
+        .plan("machinery")
+        .unwrap();
     let keys = [
         "mining",
         "bronze_working",
@@ -179,7 +164,12 @@ fn destination_preview_shares_prerequisites_and_quotes_banked_work() {
         sim.rules.technologies["wheel"].cost - 3100
     );
     let choose_destination = destination(Technology, "machinery");
-    assert!(frame.action_space().contains(&choose_destination));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .allows(&choose_destination)
+            .unwrap()
+    );
     assert!(c6_sim::action_space::resolves(
         &Obligation::Research,
         &choose_destination
@@ -201,7 +191,7 @@ fn destination_preview_shares_prerequisites_and_quotes_banked_work() {
 }
 
 #[test]
-fn tree_observation_prunes_unreachable_custom_research_and_preserves_prerequisite_order() {
+fn research_tree_prunes_unreachable_custom_research_and_preserves_prerequisite_order() {
     let mut sim = simulator();
     let rules = Arc::make_mut(&mut sim.rules);
     rules.technologies.clear();
@@ -249,8 +239,10 @@ fn tree_observation_prunes_unreachable_custom_research_and_preserves_prerequisit
     player.research.investments.insert("z_root".into(), 33);
     player.research.overflow = 281;
 
-    let managed = managed_frame_matches_live(&mut sim);
-    let graph = tree(&managed, Technology);
+    let [technologies, _] = managed_research_matches_live(&mut sim);
+    assert!(technologies.contains(&destination(Technology, "goal")));
+    let trees = research_trees(&sim);
+    let graph = trees.track(Technology);
     assert!(
         graph
             .nodes
@@ -425,21 +417,16 @@ fn replacing_cancelling_and_switching_destinations_preserves_item_work() {
     research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 700).unwrap();
 
     let cancel = Command::CancelResearchDestination { kind: Technology };
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&cancel));
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&cancel).unwrap());
     let current = destination(Technology, "archery");
-    assert!(!frame.action_space().contains(&current));
+    assert!(!view.allows(&current).unwrap());
     assert_eq!(
         sim.validate(actor, &current),
         Err(Error::Invalid("research destination unavailable".into())),
     );
     sim.execute(actor, cancel.clone()).unwrap();
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&cancel)
-    );
+    assert!(!sim.player_view().unwrap().allows(&cancel).unwrap());
     assert_eq!(
         sim.validate(actor, &cancel),
         Err(Error::Invalid("no research destination to cancel".into())),
@@ -512,15 +499,15 @@ fn civic_destination_uses_the_existing_free_civic_credit() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
     let civic = destination(Civic, "early_empire");
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&civic));
+    assert!(sim.player_view().unwrap().allows(&civic).unwrap());
     assert!(c6_sim::action_space::resolves(&Obligation::Civic, &civic));
     assert!(!c6_sim::action_space::resolves(
         &Obligation::Research,
         &civic
     ));
     assert!(
-        tree(&frame, Civic)
+        research_trees(&sim)
+            .track(Civic)
             .plan("early_empire")
             .unwrap()
             .steps
@@ -598,34 +585,32 @@ fn future_tree_destination_requires_all_unfinished_prerequisites_to_be_disclosed
         .collect();
     assert!(!hidden_ancestors.is_empty());
 
-    let initial = managed_frame_matches_live(&mut sim);
-    assert!(!initial.action_space().contains(&command));
-    assert!(!tree(&initial, Technology).nodes.contains_key(key));
+    let [technologies, _] = managed_research_matches_live(&mut sim);
+    assert!(!technologies.contains(&command));
+    assert!(
+        !research_trees(&sim)
+            .track(Technology)
+            .nodes
+            .contains_key(key)
+    );
     assert!(sim.validate(actor, &command).is_err());
     research::grant_boost(&sim.rules, &mut sim.game, actor, key, Technology).unwrap();
     for parent in &parents {
         research::grant_boost(&sim.rules, &mut sim.game, actor, parent, Technology).unwrap();
     }
-    let partial = managed_frame_matches_live(&mut sim);
-    assert!(!partial.action_space().contains(&command));
-    let partial_tree = tree(&partial, Technology);
+    let [technologies, _] = managed_research_matches_live(&mut sim);
+    assert!(!technologies.contains(&command));
+    let trees = research_trees(&sim);
+    let partial_tree = trees.track(Technology);
     assert!(!partial_tree.nodes.contains_key(key));
     assert!(partial_tree.nodes.values().all(|node| {
         node.prerequisites
             .iter()
             .all(|parent| partial_tree.nodes.contains_key(parent))
     }));
-    assert_eq!(
-        partial
-            .observation()
-            .domains
-            .research_layout
-            .as_ref()
-            .unwrap()
-            .technologies[key]
-            .prerequisites,
-        parents,
-    );
+    let player = sim.game.players.get(actor).unwrap();
+    let disclosed_layout = research::layout::observe(&sim.rules, &sim.game, player);
+    assert_eq!(disclosed_layout.technologies[key].prerequisites, parents);
     let error = sim.validate(actor, &command).unwrap_err();
     assert_eq!(
         sim.decision_session()
@@ -637,9 +622,10 @@ fn future_tree_destination_requires_all_unfinished_prerequisites_to_be_disclosed
     for ancestor in &hidden_ancestors {
         research::grant_boost(&sim.rules, &mut sim.game, actor, ancestor, Technology).unwrap();
     }
-    let disclosed = managed_frame_matches_live(&mut sim);
-    assert!(disclosed.action_space().contains(&command));
-    let graph = tree(&disclosed, Technology);
+    let [technologies, _] = managed_research_matches_live(&mut sim);
+    assert!(technologies.contains(&command));
+    let trees = research_trees(&sim);
+    let graph = trees.track(Technology);
     let plan = graph.plan(key).unwrap();
     assert_eq!(plan.steps.last().unwrap().key, key);
     for required in parents.iter().chain(&hidden_ancestors) {

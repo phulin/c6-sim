@@ -209,9 +209,9 @@ fn only_mandatory_families_are_sampled_when_a_decision_is_pending() {
     }
 }
 #[test]
-fn identical_observations_produce_identical_spaces_despite_hidden_world_changes() {
-    let rules = c6_sim::content::stock_ruleset();
-    let mut game = c6_sim::setup::new_game(
+fn hidden_world_changes_do_not_change_the_players_choices() {
+    let rules = std::sync::Arc::new(c6_sim::content::stock_ruleset());
+    let game = c6_sim::setup::new_game(
         &rules,
         c6_sim::GameConfig {
             width: 20,
@@ -223,22 +223,21 @@ fn identical_observations_produce_identical_spaces_despite_hidden_world_changes(
         },
     )
     .unwrap();
-    let actor = game.active_player;
-    let observation = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
-    let first = from_observation(&rules, &observation);
-    let hidden = game
+    let mut sim = c6_sim::Simulator::new(rules, game).unwrap();
+    let view = sim.player_view().unwrap();
+    let first = view.action_space().unwrap();
+    let hidden = sim
+        .game
         .board
         .ids()
-        .find(|id| !observation.visible.contains(id))
+        .find(|&id| {
+            !view.is_visible(id)
+                && sim.game.board.get(id).unwrap().terrain != c6_sim::model::Terrain::Mountain
+        })
         .unwrap();
-    game.board.get_mut(hidden).unwrap().terrain = c6_sim::model::Terrain::Mountain;
-    game.rng.gameplay.next_u64();
-    let second_observation = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
-    assert_eq!(
-        serde_json::to_value(&observation).unwrap(),
-        serde_json::to_value(&second_observation).unwrap()
-    );
-    let second = from_observation(&rules, &second_observation);
+    sim.game.board.get_mut(hidden).unwrap().terrain = c6_sim::model::Terrain::Mountain;
+    sim.game.rng.gameplay.next_u64();
+    let second = sim.player_view().unwrap().action_space().unwrap();
     assert_eq!(
         serde_json::to_value(first).unwrap(),
         serde_json::to_value(second).unwrap()
@@ -280,9 +279,9 @@ fn missing_required_family_never_falls_back_to_an_optional_order() {
     ));
 }
 
-fn observation_fixture() -> (c6_sim::rules::Ruleset, c6_sim::visibility::Observation) {
-    let rules = c6_sim::content::stock_ruleset();
-    let mut game = c6_sim::setup::new_game(
+fn policy_fixture() -> c6_sim::Simulator {
+    let rules = std::sync::Arc::new(c6_sim::content::stock_ruleset());
+    let game = c6_sim::setup::new_game(
         &rules,
         c6_sim::GameConfig {
             major_players: 2,
@@ -292,44 +291,62 @@ fn observation_fixture() -> (c6_sim::rules::Ruleset, c6_sim::visibility::Observa
         },
     )
     .unwrap();
-    game.world.era = c6_sim::model::Era::Classical;
-    let observation =
-        c6_sim::visibility::observe_with_rules(&rules, &game, game.active_player).unwrap();
-    (rules, observation)
+    c6_sim::Simulator::new(rules, game).unwrap()
 }
+
 #[test]
 fn dedication_family_requires_actual_pending_choice_and_omits_consumed_choices() {
     use c6_sim::{
         engine::Obligation,
-        environment::{Command as E, PlayerEra},
+        environment::{self, Age, Command as E, PlayerEra},
+        model::Era,
         systems::SystemCommand as S,
     };
-    let (rules, mut o) = observation_fixture();
-    let environment = o.domains.environment.as_mut().unwrap();
-    assert!(!environment.available_dedications.is_empty());
-    environment.era = Some(PlayerEra {
-        remaining_dedications: 1,
-        ..PlayerEra::default()
-    });
-    let dedication = environment.available_dedications[0];
+
+    let mut sim = policy_fixture();
+    let actor = sim.game.active_player;
+    sim.execute(
+        actor,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        actor,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    sim.game.world.era = Era::Classical;
+    let dedication = environment::available_dedications(Era::Classical)[0];
     let command = Command::System(S::Environment(E::ChooseDedication { dedication }));
-    assert!(!from_observation(&rules, &o).contains(&command));
-    assert!(
-        !from_observation(&rules, &o)
-            .families
-            .iter()
-            .any(|f| f.resolves.contains(&Obligation::Dedication))
+    sim.game.systems.environment.eras.insert(
+        actor,
+        PlayerEra {
+            age: Age::Heroic,
+            remaining_dedications: 3,
+            ..PlayerEra::default()
+        },
     );
-    o.domains
+    let view = sim.player_view().unwrap();
+    assert!(!view.allows(&command).unwrap());
+    assert!(view.dedication_options().is_none());
+
+    sim.game
+        .systems
         .environment
-        .as_mut()
-        .unwrap()
-        .era
-        .as_mut()
+        .eras
+        .get_mut(&actor)
         .unwrap()
         .pending_dedication = true;
-    o.pending_obligations = vec![Obligation::Dedication];
-    let pending = from_observation(&rules, &o);
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.dedication_options().unwrap().resolves,
+        [Obligation::Dedication]
+    );
+    let pending = view.action_space().unwrap();
     assert!(pending.contains(&command));
     for seed in 0..20 {
         assert!(matches!(
@@ -337,90 +354,62 @@ fn dedication_family_requires_actual_pending_choice_and_omits_consumed_choices()
             Some(Command::System(S::Environment(E::ChooseDedication { .. })))
         ));
     }
-    o.domains
-        .environment
-        .as_mut()
-        .unwrap()
-        .era
-        .as_mut()
-        .unwrap()
-        .dedications
-        .insert(dedication);
-    assert!(!from_observation(&rules, &o).contains(&command));
+
+    sim.execute(actor, command.clone()).unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(!view.allows(&command).unwrap());
+    assert!(
+        !view
+            .dedication_options()
+            .unwrap()
+            .choices
+            .contains(&command)
+    );
 }
+
 #[test]
 fn promotion_families_require_xp_or_saved_credit_and_a_ready_owned_unit() {
-    use c6_sim::{systems::SystemCommand as S, tactics::Command as T};
-    let (rules, mut o) = observation_fixture();
-    let (unit, choices) = o
-        .domains
-        .tactics
-        .as_ref()
-        .unwrap()
-        .promotion_choices
-        .iter()
-        .find(|(_, choices)| !choices.is_empty())
+    use c6_sim::{
+        MovementPoints,
+        systems::SystemCommand as S,
+        tactics::{self, Command as T},
+    };
+    let mut sim = policy_fixture();
+    let view = sim.player_view().unwrap();
+    let (unit, promotion) = view
+        .owned_units()
+        .find_map(|(id, unit)| {
+            tactics::promotion_choices(&sim.rules, unit)
+                .first()
+                .map(|&key| (id, key))
+        })
         .unwrap();
-    let unit = *unit;
     let command = Command::System(S::Tactics(T::Promote {
         unit,
-        promotion: choices[0].clone(),
+        promotion: promotion.into(),
     }));
-    let owned = o
-        .units
-        .iter_mut()
-        .find(|(id, _)| *id == unit)
-        .unwrap()
-        .1
-        .owned
-        .as_mut()
-        .unwrap();
+    let owned = sim.game.units.get_mut(unit).unwrap();
     owned.experience = 0;
-    owned.movement = c6_sim::MovementPoints::from_whole(2);
-    o.domains
-        .tactics
-        .as_mut()
-        .unwrap()
-        .free_promotions
-        .remove(&unit);
-    assert!(!from_observation(&rules, &o).contains(&command));
-    o.units
-        .iter_mut()
-        .find(|(id, _)| *id == unit)
-        .unwrap()
-        .1
-        .owned
-        .as_mut()
-        .unwrap()
-        .experience = 15;
-    assert!(from_observation(&rules, &o).contains(&command));
-    let owned = o
-        .units
-        .iter_mut()
-        .find(|(id, _)| *id == unit)
-        .unwrap()
-        .1
-        .owned
-        .as_mut()
-        .unwrap();
-    owned.experience = 0;
-    o.domains
-        .tactics
-        .as_mut()
-        .unwrap()
-        .free_promotions
-        .insert(unit, 1);
-    assert!(from_observation(&rules, &o).contains(&command));
-    o.units
-        .iter_mut()
-        .find(|(id, _)| *id == unit)
-        .unwrap()
-        .1
-        .owned
-        .as_mut()
-        .unwrap()
-        .movement = c6_sim::MovementPoints::from_whole(0);
-    assert!(!from_observation(&rules, &o).contains(&command));
+    owned.movement = MovementPoints::from_whole(2);
+    sim.game.systems.tactics.free_promotions.remove(&unit);
+    let selectable = |sim: &c6_sim::Simulator| {
+        let view = sim.player_view().unwrap();
+        let allowed = view.allows(&command).unwrap();
+        assert_eq!(view.can_promote(unit, promotion), allowed);
+        assert_eq!(view.action_space().unwrap().contains(&command), allowed);
+        allowed
+    };
+    assert!(!selectable(&sim));
+
+    sim.game.units.get_mut(unit).unwrap().experience = 15;
+    assert!(selectable(&sim));
+
+    sim.game.units.get_mut(unit).unwrap().experience = 0;
+    sim.game.systems.tactics.free_promotions.insert(unit, 1);
+    assert!(selectable(&sim));
+
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(0);
+    assert!(!selectable(&sim));
 }
 
 #[test]
@@ -727,8 +716,7 @@ fn city_economy_choices_from_owned_facts_pass_authoritative_preflight() {
         },
     )
     .unwrap();
-    let o = c6_sim::visibility::observe_with_rules(&rules, &sim.game, actor).unwrap();
-    let space = from_observation(&rules, &o);
+    let space = sim.player_view().unwrap().action_space().unwrap();
     let choices = space
         .families
         .iter()
@@ -834,12 +822,7 @@ fn escort_orders_check_the_visible_stacking_layer_of_both_units() {
     assert!(!c6_sim::query::can_enter(
         &sim.rules, &sim.game, military, to
     ));
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&order)
-    );
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(actor, order.clone()).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
@@ -852,14 +835,23 @@ fn escort_orders_check_the_visible_stacking_layer_of_both_units() {
         .units
         .retain(|id| *id != blocker);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&order));
-    let mut remembered = frame.observation().clone();
-    remembered.visible.remove(&to);
-    remembered.known_tiles.get_mut(&to).unwrap().terrain = Terrain::Mountain;
-    assert!(!from_observation(&sim.rules, &remembered).contains(&order));
-    remembered.known_tiles.remove(&to);
-    assert!(from_observation(&sim.rules, &remembered).contains(&order));
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.visible.remove(&to);
+    let mut mountain = player.known_plots.remove(&to).unwrap();
+    mountain.terrain = Terrain::Mountain;
+    player.known_plots.insert(to, mountain);
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
+
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .remove(&to);
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
     sim.execute(actor, order).unwrap();
     assert_eq!(sim.game.units.get(civilian).unwrap().plot, to);

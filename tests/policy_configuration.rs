@@ -1,7 +1,7 @@
 //! Political configuration timing, pricing, and available commands.
 use c6_sim::{
     Command, Simulator,
-    action_space::{self, ActionFamily, PolicyLoadoutOptions, PolicyOption},
+    action_space::{ActionFamily, PolicyLoadoutOptions, PolicyOption},
     engine::{self, Obligation},
     government::{self, ConfigurationKind as Kind, ConfigurationPricing},
     ids::*,
@@ -387,19 +387,12 @@ fn paid_policy_unlock_quote_debit_and_decay_use_confirmed_loadouts_across_snapsh
     s.game.players.get_mut(A).unwrap().gold = discounted_fee;
     let snapshot = s.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
-    let obs = c6_sim::visibility::observe_with_rules(&restored.rules, &restored.game, A).unwrap();
-    let observed = obs
-        .domains
-        .ordinary_content
-        .as_ref()
-        .unwrap()
-        .policy_quote
-        .as_ref()
-        .unwrap();
-    assert_eq!(observed, &quote(&restored, Kind::Policies));
+    let view = restored.player_view().unwrap();
+    let observed = view.policy_loadout_options().unwrap().unwrap().quote;
+    assert_eq!(observed, quote(&restored, Kind::Policies));
     assert_eq!(observed.gold_cost, discounted_fee);
     assert!(observed.affordable);
-    assert!(action_space::from_observation(&restored.rules, &obs).contains(&cmd));
+    assert!(view.allows(&cmd).unwrap());
     restored.execute(A, cmd).unwrap();
     assert_eq!(restored.game.players.get(A).unwrap().gold, 0);
     assert_eq!(
@@ -475,16 +468,19 @@ fn ineligible_cards_are_retained_pending_external_repair_and_snapshot_roundtrip(
     assert!(serde_json::from_value::<Player>(player).is_err());
 }
 #[test]
-fn observed_quotes_complete_families_and_zero_catalog_do_not_deadlock() {
+fn configuration_quotes_complete_families_and_zero_catalog_do_not_deadlock() {
     let mut s = fixture(rules());
     grant(&mut s, "code_of_laws", true);
     let before = serde_json::to_vec(&s.game).unwrap();
-    let observation = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
-    let view = observation.domains.ordinary_content.as_ref().unwrap();
-    assert_eq!(view.maximum_cards, 2);
-    assert_eq!(view.policy_quote, Some(quote(&s, Kind::Policies)));
-    assert_eq!(view.government_quote, Some(quote(&s, Kind::Government)));
-    let space = action_space::from_observation(&s.rules, &observation);
+    let view = s.player_view().unwrap();
+    let policies = view.policy_loadout_options().unwrap().unwrap();
+    assert_eq!(policies.maximum_cards, 2);
+    assert_eq!(policies.quote, quote(&s, Kind::Policies));
+    assert_eq!(
+        view.government_option("gov_a"),
+        Some(quote(&s, Kind::Government)),
+    );
+    let space = view.action_space().unwrap();
     assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
     assert!(space.contains(&Command::SetPolicies {
         policies: vec!["m1".into(), "e1".into()]
@@ -611,7 +607,7 @@ fn ready_end(s: &mut Simulator, actor: PlayerId) {
 }
 
 #[test]
-fn observed_primitives_follow_authoritative_obligation_priorities() {
+fn advertised_configuration_follows_authoritative_obligation_priorities() {
     use c6_sim::{
         research::ResearchKind,
         systems::{CaptureDisposition, PendingCapture, SystemCommand},
@@ -649,9 +645,9 @@ fn observed_primitives_follow_authoritative_obligation_priorities() {
         assert_eq!(sim.execute(A, command.clone()).unwrap_err(), error);
     };
 
-    let frame = s.decision_frame().unwrap();
-    let primitives = frame.observation().action_choices.as_deref().unwrap();
-    assert_eq!(primitives, std::slice::from_ref(&capture));
+    let view = s.player_view().unwrap();
+    let commands = view.action_space().unwrap().representative_commands();
+    assert_eq!(commands, std::slice::from_ref(&capture));
     rejection(
         &mut s,
         &government,
@@ -659,14 +655,13 @@ fn observed_primitives_follow_authoritative_obligation_priorities() {
     );
     s.execute(A, capture).unwrap();
 
-    let frame = s.decision_frame().unwrap();
-    let primitives = frame.observation().action_choices.as_ref().unwrap();
-    assert!(primitives.contains(&government));
-    assert!(
-        primitives
-            .iter()
-            .all(|cmd| matches!(cmd, Command::SetGovernment { .. }))
-    );
+    let view = s.player_view().unwrap();
+    let commands = view.action_space().unwrap().representative_commands();
+    assert!(commands.contains(&government));
+    assert!(commands.iter().all(|command| matches!(
+        command,
+        Command::SetGovernment { .. } | Command::SetPolicies { .. }
+    )));
     rejection(
         &mut s,
         &research,
@@ -674,18 +669,15 @@ fn observed_primitives_follow_authoritative_obligation_priorities() {
     );
     set(&mut s, &["m1", "e1"]);
 
-    let frame = s.decision_frame().unwrap();
-    let primitives = frame.observation().action_choices.as_ref().unwrap();
-    assert!(primitives.contains(&research));
-    assert!(primitives.contains(&destination));
-    assert!(!primitives.contains(&Command::EndTurn));
+    let view = s.player_view().unwrap();
+    assert!(view.allows(&research).unwrap());
+    assert!(view.allows(&destination).unwrap());
+    assert!(!view.can_end_turn());
     rejection(&mut s, &Command::EndTurn, "mandatory decisions remain");
 
     ready_end(&mut s, A);
-    assert!(s.decision().legal_commands.contains(&Command::EndTurn));
+    assert!(s.player_view().unwrap().can_end_turn());
     assert!(s.validate(A, &Command::EndTurn).is_ok());
-    let basic = c6_sim::visibility::observe(&s.rules, &s.game, A).unwrap();
-    assert!(basic.action_choices.is_none());
 }
 
 #[test]
@@ -968,15 +960,9 @@ fn physical_wonder_slot_gain_and_transfer_suspend_overcapacity_until_repair() {
     assert_eq!(c6_sim::congress::policy_favor(&s.rules, &s.game, A), 0);
     assert!(!ordinary_content::no_settlers(&s.rules, &s.game, A));
     assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
-    let view = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
-    assert!(
-        !view
-            .domains
-            .ordinary_content
-            .as_ref()
-            .unwrap()
-            .effects_enabled
-    );
+    assert!(!ordinary_content::policy_effects_enabled(
+        &s.rules, &s.game, A
+    ));
     let snapshot = s.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     set(&mut restored, &["m1", "e1"]);
@@ -1116,26 +1102,13 @@ fn zero_eligible_catalog_repairs_retained_invalid_card_with_changed_empty_loadou
     p.free_configuration = true;
     let snapshot = s.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
-    let observation =
-        c6_sim::visibility::observe_with_rules(&restored.rules, &restored.game, A).unwrap();
-    let view = observation.domains.ordinary_content.as_ref().unwrap();
-    assert_eq!(view.maximum_cards, 0);
-    assert!(view.repair_required);
-    let space = action_space::from_observation(&restored.rules, &observation);
-    let options = space
-        .families
-        .iter()
-        .find_map(|f| {
-            if let ActionFamily::PolicyLoadout(options) = &f.choices {
-                Some(options)
-            } else {
-                None
-            }
-        })
-        .unwrap();
+    let view = restored.player_view().unwrap();
+    let options = view.policy_loadout_options().unwrap().unwrap();
+    assert_eq!(options.maximum_cards, 0);
+    assert!(options.quote.repair_required);
     assert_eq!(options.first_change(), Some(vec![]));
     let command = Command::SetPolicies { policies: vec![] };
-    assert!(space.contains(&command));
+    assert!(view.allows(&command).unwrap());
     let rng = serde_json::to_vec(&restored.game.rng).unwrap();
     restored.execute(A, command).unwrap();
     assert!(restored.game.players.get(A).unwrap().policies.is_empty());
@@ -1230,8 +1203,8 @@ fn policy_diagnostics_keep_owned_custom_reasons_and_anarchy_precedence() {
 
 fn assert_configuration_choices(s: &Simulator) -> Option<PolicyLoadoutOptions> {
     let view = s.player_view().unwrap();
-    let exported = action_space::from_observation(&s.rules, &view.export().unwrap());
-    let advertised = exported
+    let space = view.action_space().unwrap();
+    let advertised = space
         .representative_commands()
         .into_iter()
         .filter_map(|command| match command {
@@ -1255,7 +1228,7 @@ fn assert_configuration_choices(s: &Simulator) -> Option<PolicyLoadoutOptions> {
         let command = Command::SetGovernment {
             government: government.into(),
         };
-        let selectable = exported.contains(&command);
+        let selectable = space.contains(&command);
         assert_eq!(view.allows(&command).unwrap(), selectable, "{command:?}");
         assert_eq!(s.validate(A, &command).is_ok(), selectable, "{command:?}");
         assert_eq!(
@@ -1268,12 +1241,12 @@ fn assert_configuration_choices(s: &Simulator) -> Option<PolicyLoadoutOptions> {
     }
 
     let options = view.policy_loadout_options().unwrap();
-    let advertised = exported.families.iter().find_map(|family| {
+    let advertised = space.families.iter().find_map(|family| {
         let ActionFamily::PolicyLoadout(options) = &family.choices else {
             return None;
         };
         let policies = options.first_change()?;
-        exported
+        space
             .contains(&Command::SetPolicies { policies })
             .then_some(options)
     });
@@ -1292,7 +1265,7 @@ fn assert_configuration_choices(s: &Simulator) -> Option<PolicyLoadoutOptions> {
         let command = Command::SetPolicies {
             policies: policies.clone(),
         };
-        let selectable = exported.contains(&command);
+        let selectable = space.contains(&command);
         assert_eq!(view.allows(&command).unwrap(), selectable, "{command:?}");
         assert_eq!(s.validate(A, &command).is_ok(), selectable, "{command:?}");
         assert_eq!(
@@ -1307,7 +1280,7 @@ fn assert_configuration_choices(s: &Simulator) -> Option<PolicyLoadoutOptions> {
 }
 
 #[test]
-fn borrowed_configuration_choices_match_export_across_free_paid_and_anarchy() {
+fn scoped_configuration_choices_match_action_space_across_free_paid_and_anarchy() {
     let mut s = fixture(rules());
     assert!(grant(&mut s, "code_of_laws", true));
     let repair = assert_configuration_choices(&s).unwrap();

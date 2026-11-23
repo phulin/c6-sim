@@ -290,13 +290,17 @@ fn district_purchase_uses_the_advertised_placed_site_and_locked_cost() {
         item: item.clone(),
         currency: Currency::Gold,
     };
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&command));
-    assert!(
-        frame.observation().construction.as_ref().unwrap().cities[&city]
-            .prices
-            .keys()
-            .all(|key| !matches!(key, query::construction::PurchaseItem::District(_)))
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&command).unwrap());
+    assert_eq!(
+        view.assess_construction(
+            city,
+            &item,
+            c6_sim::player_view::ConstructionMethod::Purchase(Currency::Gold),
+        )
+        .unwrap()
+        .purchase_cost,
+        Some(charge),
     );
     sim.execute(actor, command).unwrap();
 
@@ -377,20 +381,10 @@ fn new_district_faith_purchase_uses_the_operational_suguba_discount() {
         currency: Currency::Faith,
     };
     sim.game.districts.get_mut(suguba).unwrap().pillaged = true;
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
     assert!(sim.validate(actor, &command).is_err());
     sim.game.districts.get_mut(suguba).unwrap().pillaged = false;
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
     assert!(sim.game.board.get(plot).unwrap().district.is_none());
     sim.execute(actor, command).unwrap();
     assert_eq!(sim.game.players.get(actor).unwrap().faith, 0);

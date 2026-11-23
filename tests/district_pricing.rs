@@ -4,6 +4,7 @@ use c6_sim::{
     engine::{Command, Currency, Simulator, grant_research},
     ids::*,
     model::*,
+    player_view::ConstructionMethod,
     production::{self, ConstructionStatus, QueueEdit},
     query,
     rules::Ruleset,
@@ -456,12 +457,7 @@ fn start_era_sets_the_district_price_and_queued_sites_lock_the_fixed_basis() {
         city,
         edit: QueueEdit::Append { item: item.clone() },
     };
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&append)
-    );
+    assert!(sim.player_view().unwrap().allows(&append).unwrap());
     sim.execute(actor, append).unwrap();
     let site = sim.game.board.get(plot).unwrap().district.unwrap();
     let district = sim.game.districts.get(site).unwrap();
@@ -585,10 +581,9 @@ fn late_start_purchases_are_free_for_the_established_governors_currency() {
                 query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, !faith),
                 None
             );
-            let frame = sim.decision_frame().unwrap();
-            let space = frame.action_space();
-            assert!(space.contains(&command));
-            assert!(!space.contains(&wrong));
+            let view = sim.player_view().unwrap();
+            assert!(view.allows(&command).unwrap());
+            assert!(!view.allows(&wrong).unwrap());
             assert!(sim.execute(actor, wrong).is_err());
             let occupied = Command::Purchase {
                 city,
@@ -619,7 +614,7 @@ fn late_start_purchases_are_free_for_the_established_governors_currency() {
 }
 
 #[test]
-fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_observation() {
+fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borrowed_quotes() {
     for speed in [0, 50, 67, 100, 150, 300] {
         for faith in [false, true] {
             for placed in [false, true] {
@@ -641,14 +636,15 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_obse
                 p.gold = charge;
                 p.faith = charge;
                 let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+                let currency = if faith {
+                    Currency::Faith
+                } else {
+                    Currency::Gold
+                };
                 let command = Command::Purchase {
                     city: cities[0],
                     item: target.clone(),
-                    currency: if faith {
-                        Currency::Faith
-                    } else {
-                        Currency::Gold
-                    },
+                    currency,
                 };
                 assert_eq!(
                     query::purchase_cost(&sim.rules, &sim.game, actor, cities[0], &target, faith),
@@ -659,82 +655,18 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_obse
                     None,
                     "governor purchase must retain its explicit currency"
                 );
-                let frame = sim.decision_frame().unwrap();
-                assert!(frame.action_space().contains(&command));
-                // Legacy imported observation terms omit speed and resolve to
-                // Standard even when the live game uses another preset.
-                fn omit_term_speed(value: &mut serde_json::Value) {
-                    match value {
-                        serde_json::Value::Object(fields) => {
-                            if fields.contains_key("governor_percent") {
-                                fields.remove("speed_percent");
-                            }
-                            for child in fields.values_mut() {
-                                omit_term_speed(child);
-                            }
-                        }
-                        serde_json::Value::Array(items) => {
-                            for child in items {
-                                omit_term_speed(child);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                let mut legacy = serde_json::to_value(frame.observation()).unwrap();
-                omit_term_speed(&mut legacy);
-                let legacy = serde_json::from_value(legacy).unwrap();
+                let view = sim.player_view().unwrap();
+                assert!(view.allows(&command).unwrap());
                 assert_eq!(
-                    c6_sim::action_space::from_observation(&sim.rules, &legacy).contains(&command),
-                    percent >= 100,
-                );
-                let mut observed = frame.observation().clone();
-                let valid_space = c6_sim::action_space::from_observation(&sim.rules, &observed);
-                assert!(
-                    !valid_space
-                        .unavailable_domains
-                        .iter()
-                        .any(|entry| entry.reason.contains("district pricing"))
-                );
-                observed
-                    .construction
-                    .as_mut()
+                    view.assess_construction(
+                        cities[0],
+                        &target,
+                        ConstructionMethod::Purchase(currency)
+                    )
                     .unwrap()
-                    .district_pricing
-                    .as_mut()
-                    .unwrap()
-                    .actor = PlayerId(u32::MAX);
-                let invalid_space = c6_sim::action_space::from_observation(&sim.rules, &observed);
-                assert!(
-                    invalid_space
-                        .unavailable_domains
-                        .iter()
-                        .any(
-                            |entry| entry.domain == c6_sim::action_space::ActionDomain::Primitive
-                                && entry.reason.contains("district pricing")
-                        )
+                    .purchase_cost,
+                    Some(charge),
                 );
-                if !placed {
-                    assert!(!invalid_space.contains(&command));
-                }
-                observed.construction.as_mut().unwrap().district_pricing = None;
-                let missing_space = c6_sim::action_space::from_observation(&sim.rules, &observed);
-                assert!(
-                    missing_space
-                        .unavailable_domains
-                        .iter()
-                        .any(
-                            |entry| entry.domain == c6_sim::action_space::ActionDomain::Primitive
-                                && entry.reason.contains("district pricing")
-                        )
-                );
-                // Missing fresh context cannot produce an affirmative spatial purchase choice.
-                if !placed {
-                    assert!(
-                        !c6_sim::action_space::from_observation(&sim.rules, &observed)
-                            .contains(&command)
-                    );
-                }
                 let before = serde_json::to_string(&sim.game).unwrap();
                 let poor = sim.game.players.get_mut(actor).unwrap();
                 if faith {
@@ -743,12 +675,7 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_obse
                     poor.gold -= 1;
                 }
                 let rejected = serde_json::to_string(&sim.game).unwrap();
-                let poor_observation =
-                    c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-                assert!(
-                    !c6_sim::action_space::from_observation(&sim.rules, &poor_observation)
-                        .contains(&command)
-                );
+                assert!(!sim.player_view().unwrap().allows(&command).unwrap());
                 assert!(sim.execute(actor, command.clone()).is_err());
                 assert_eq!(serde_json::to_string(&sim.game).unwrap(), rejected);
                 sim.game = serde_json::from_str(&before).unwrap();
@@ -1019,7 +946,7 @@ fn a_fresh_nonfirst_purchase_receives_discount_and_completion_remains_deferred()
                 Currency::Gold
             },
         };
-        assert!(sim.decision_frame().unwrap().action_space().contains(&cmd));
+        assert!(sim.player_view().unwrap().allows(&cmd)).unwrap();
         assert_eq!(
             query::purchase_cost(&sim.rules, &sim.game, actor, cities[1], &target, faith),
             Some(charge)
@@ -1259,34 +1186,19 @@ fn diplomatic_quarter_reservation_blocks_other_cities_and_production_awards_one_
     let before = envoys(&sim);
     sim.execute(actor, select_scout(other)).unwrap();
     for command in &alternatives {
-        assert!(
-            sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(command)
-        );
+        assert!(sim.player_view().unwrap().allows(command).unwrap());
     }
     sim.execute(actor, select_quarter.clone()).unwrap();
     sim.execute(actor, select_scout(host)).unwrap();
     assert_eq!(envoys(&sim), before);
     for command in alternatives {
-        assert!(
-            !sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&command)
-        );
+        assert!(!sim.player_view().unwrap().allows(&command).unwrap());
         assert_eq!(
             sim.execute(actor, command).unwrap_err(),
             c6_sim::engine::Error::Invalid("Diplomatic Quarter already present in empire".into())
         );
     }
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&select_quarter)
-    );
+    assert!(sim.player_view().unwrap().allows(&select_quarter).unwrap());
     sim.execute(actor, select_quarter).unwrap();
     let Production::District { plot, .. } = &quarter else {
         unreachable!()
@@ -1376,12 +1288,7 @@ fn purchased_diplomatic_quarter_awards_envoy_only_beside_its_city_center() {
             item: quarter,
             currency: Currency::Gold,
         };
-        assert!(
-            sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&purchase)
-        );
+        assert!(sim.player_view().unwrap().allows(&purchase).unwrap());
         sim.execute(actor, purchase).unwrap();
         assert_eq!(
             sim.game.players.get(actor).unwrap().unassigned_envoys,
