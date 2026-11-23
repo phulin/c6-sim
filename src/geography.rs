@@ -1047,6 +1047,33 @@ fn sight_between_hexes<'a>(
             _ => Sight::Blocked,
         };
     }
+    if steps == 3 {
+        let [first, second] = three_step_midpoints(a, b);
+        let midpoint_sight = |midpoint, t| {
+            let Some(plot) = geometry.id_at(midpoint) else {
+                return Sight::Blocked;
+            };
+            let Some((tile, mountain)) = facts(plot) else {
+                return Sight::Unconfirmed;
+            };
+            if f64::from(sight_obstruction(tile, mountain, options.ignore_woods))
+                < f64::from(eye) * (1.0 - t) + f64::from(endpoint) * t
+            {
+                Sight::Clear
+            } else {
+                Sight::Blocked
+            }
+        };
+        let first = midpoint_sight(first, 1.0 / 3.0);
+        if first == Sight::Blocked {
+            return Sight::Blocked;
+        }
+        return match (first, midpoint_sight(second, 2.0 / 3.0)) {
+            (_, Sight::Blocked) => Sight::Blocked,
+            (Sight::Unconfirmed, _) | (_, Sight::Unconfirmed) => Sight::Unconfirmed,
+            _ => Sight::Clear,
+        };
+    }
     let mut uncertain = false;
     for epsilon in [-SIGHT_EPSILON, SIGHT_EPSILON] {
         let mut ray_unknown = false;
@@ -1074,6 +1101,25 @@ fn sight_between_hexes<'a>(
     } else {
         Sight::Blocked
     }
+}
+
+fn three_step_midpoints(a: Hex, b: Hex) -> [Hex; 2] {
+    // A distance-three ray has an integral cube coordinate at each third.
+    // The other coordinates are integral or round in opposite directions,
+    // so both perturbations choose the same hex at each third.
+    let round_third = |delta: i32| (delta + delta.signum()) / 3;
+    let q = round_third(b.q - a.q);
+    let r = round_third(b.r - a.r);
+    [
+        Hex {
+            q: a.q + q,
+            r: a.r + r,
+        },
+        Hex {
+            q: b.q - q,
+            r: b.r - r,
+        },
+    ]
 }
 
 fn round_sight_hex(q: f64, r: f64) -> Hex {
@@ -2219,6 +2265,83 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn three_step_midpoints_match_both_rounded_rays() {
+        for a in [
+            Hex { q: 0, r: 0 },
+            Hex { q: 2, r: 7 },
+            Hex { q: -17, r: 31 },
+            Hex { q: 4, r: -18 },
+            Hex {
+                q: i32::MIN + 3,
+                r: i32::MAX - 3,
+            },
+        ] {
+            for dq in -3i32..=3 {
+                for dr in -3i32..=3 {
+                    if dq.abs().max(dr.abs()).max((dq + dr).abs()) != 3 {
+                        continue;
+                    }
+                    let b = Hex {
+                        q: a.q + dq,
+                        r: a.r + dr,
+                    };
+                    for epsilon in [-SIGHT_EPSILON, SIGHT_EPSILON] {
+                        let reference = [1.0 / 3.0, 2.0 / 3.0].map(|t| {
+                            round_sight_hex(
+                                f64::from(a.q) + f64::from(dq) * t + epsilon,
+                                f64::from(a.r) + f64::from(dr) * t + epsilon,
+                            )
+                        });
+                        assert_eq!(three_step_midpoints(a, b), reference, "{a:?} to {b:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn three_step_sight_keeps_wrapped_obstructions_and_unconfirmed_facts() {
+        let mut board = Board::new(8, 6, true, Plot::default());
+        let geometry = board.geometry();
+        let a = Hex { q: -1, r: 3 };
+        let b = Hex { q: -3, r: 2 };
+        let from = geometry.id_at(a).unwrap();
+        let to = geometry.id_at(b).unwrap();
+        let [first, second] =
+            three_step_midpoints(a, b).map(|midpoint| geometry.id_at(midpoint).unwrap());
+        let sight = |board: &Board, hidden, options| {
+            sight_between_hexes(geometry, (from, a), (to, b), options, |plot| {
+                (hidden != Some(plot)).then(|| (board.get(plot).unwrap(), false))
+            })
+        };
+        let ground = SightOptions::default();
+        assert_eq!(sight(&board, None, ground), Sight::Clear);
+        assert_eq!(sight(&board, Some(first), ground), Sight::Unconfirmed);
+
+        board.get_mut(second).unwrap().feature = Some(Feature::Woods);
+        assert_eq!(sight(&board, Some(first), ground), Sight::Blocked);
+        assert_eq!(
+            sight(
+                &board,
+                Some(first),
+                SightOptions {
+                    ignore_woods: true,
+                    ..ground
+                },
+            ),
+            Sight::Unconfirmed
+        );
+
+        let elevated = SightOptions {
+            elevated_source: true,
+            ..ground
+        };
+        assert_eq!(sight(&board, None, elevated), Sight::Blocked);
+        board.get_mut(to).unwrap().hills = true;
+        assert_eq!(sight(&board, None, elevated), Sight::Clear);
     }
 
     #[test]
