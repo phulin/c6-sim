@@ -162,6 +162,109 @@ pub fn axes(
             .collect(),
     )
 }
+pub(crate) struct PlacementAxes {
+    /// Pairs that qualify in every completion of the disclosed terrain.
+    pub(crate) certain: Vec<u8>,
+    /// Pairs that qualify in at least one completion of the disclosed terrain.
+    pub(crate) possible: Vec<u8>,
+}
+
+pub(crate) enum GoldenGateNeighbor {
+    Shallow,
+    Bank,
+    Other,
+}
+
+pub(crate) fn golden_gate_axes(
+    geometry: HexGeometry,
+    plot: PlotId,
+    neighbor: impl Fn(PlotId) -> Option<GoldenGateNeighbor>,
+) -> PlacementAxes {
+    let mut axes = PlacementAxes {
+        certain: Vec::new(),
+        possible: Vec::new(),
+    };
+    let Some(center) = geometry.hex(plot) else {
+        return axes;
+    };
+    let neighbors: [Option<PlotId>; 6] =
+        std::array::from_fn(|direction| geometry.id_at(center.neighbor(direction)));
+    let mut present = 0;
+    let mut shallow = 0;
+    let mut banks = 0;
+    let mut unknown = [0; 6];
+    for (direction, id) in neighbors.iter().copied().enumerate() {
+        let Some(id) = id else { continue };
+        let bit = 1 << direction;
+        present |= bit;
+        // A wrapped alias of the center must satisfy the Coast placement rule.
+        if id == plot {
+            shallow |= bit;
+            continue;
+        }
+        match neighbor(id) {
+            Some(GoldenGateNeighbor::Shallow) => shallow |= bit,
+            Some(GoldenGateNeighbor::Bank) => banks |= bit,
+            Some(GoldenGateNeighbor::Other) => {}
+            None => {
+                // Directions referring to the same wrapped plot share an assignment.
+                let first = neighbors
+                    .iter()
+                    .position(|other| *other == Some(id))
+                    .unwrap();
+                unknown[first] |= bit;
+            }
+        }
+    }
+
+    let mut assignments = [0; 64];
+    let mut count = 1;
+    let mut unknown_banks = 0;
+    for mask in unknown.into_iter().filter(|&mask| mask != 0) {
+        for i in 0..count {
+            assignments[count + i] = assignments[i] | mask;
+        }
+        count *= 2;
+        unknown_banks |= mask;
+    }
+    let mut certain = opposite_pairs(banks);
+    let mut possible = 0;
+    for extra_shallow in assignments.into_iter().take(count) {
+        if golden_gate_transitions(present, shallow | extra_shallow) {
+            // A non-shallow unknown plot may be passable land or impassable.
+            possible |= opposite_pairs(banks | (unknown_banks & !extra_shallow));
+        } else {
+            certain = 0;
+        }
+    }
+    axes.certain
+        .extend((0..3).filter(|axis| certain & (1 << axis) != 0));
+    axes.possible
+        .extend((0..3).filter(|axis| possible & (1 << axis) != 0));
+    axes
+}
+
+fn opposite_pairs(land_banks: u8) -> u8 {
+    land_banks & (land_banks >> 3)
+}
+
+fn golden_gate_transitions(present: u8, shallow: u8) -> bool {
+    const DIRECTION_ORDER: [usize; 6] = [5, 0, 1, 2, 3, 4];
+    let mut previous_shallow = false;
+    let mut transitions = 0;
+    for (index, direction) in DIRECTION_ORDER.into_iter().enumerate() {
+        let bit = 1 << direction;
+        if present & bit != 0 {
+            let is_shallow = shallow & bit != 0;
+            if index != 0 && is_shallow != previous_shallow {
+                transitions += 1;
+            }
+            previous_shallow = is_shallow;
+        }
+    }
+    matches!(transitions, 3 | 4)
+}
+
 fn site_endpoints(
     rules: &Ruleset,
     geometry: HexGeometry,

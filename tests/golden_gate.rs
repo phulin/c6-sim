@@ -651,16 +651,12 @@ fn raze_and_submergence_remove_physical_span_and_keep_endpoint_roads() {
 }
 
 #[test]
-fn ambiguous_axes_are_external_choices_and_retained_layout_is_immutable() {
+fn stock_placement_offers_one_axis_and_retained_layout_is_immutable() {
     let (rules, mut game, actor, city, plot, _) = bridge_arena();
     for d in [1, 4] {
         let p = at(&game, plot, d);
         game.board.get_mut(p).unwrap().terrain = Terrain::Grassland;
     }
-    assert_eq!(
-        bridges::axes(game.board.geometry(), plot, |p| game.board.get(p).cloned()),
-        Some(vec![0, 1])
-    );
     visibility::refresh_visibility(&rules, &mut game);
     let sim = Simulator::new(Arc::new(rules.clone()), game.clone()).unwrap();
     let view = sim.player_view().unwrap();
@@ -671,13 +667,16 @@ fn ambiguous_axes_are_external_choices_and_retained_layout_is_immutable() {
             ConstructionMethod::Select,
         )
         .unwrap();
-    for axis in [0, 1] {
-        assert!(
-            candidates
-                .iter()
-                .any(|(item, _)| item == &bridge_order(plot, axis))
-        );
-    }
+    assert!(
+        candidates
+            .iter()
+            .any(|(item, _)| item == &bridge_order(plot, 0))
+    );
+    assert!(
+        !candidates
+            .iter()
+            .any(|(item, _)| item == &bridge_order(plot, 1))
+    );
     production::select(&rules, &mut game, city, bridge_order(plot, 1)).unwrap();
     assert!(production::select(&rules, &mut game, city, bridge_order(plot, 0)).is_err());
     game.world.wonder_sites.get_mut(&plot).unwrap().layout = WonderLayout::Bridge { axis: 3 };

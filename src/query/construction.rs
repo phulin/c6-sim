@@ -964,6 +964,32 @@ impl<'a> PlacementMap<'a> {
             }
         }
     }
+    fn bridge_axes(&self, kind: &str, plot: PlotId) -> crate::bridges::PlacementAxes {
+        if kind == "golden_gate_bridge" {
+            use crate::bridges::GoldenGateNeighbor;
+            return crate::bridges::golden_gate_axes(self.geometry, plot, |id| {
+                let tile = self.tile(id)?;
+                Some(if tile.terrain == TileTerrain::Coast {
+                    GoldenGateNeighbor::Shallow
+                } else if super::is_passable_land(tile) && crate::geography::passable(self.game, id)
+                {
+                    GoldenGateNeighbor::Bank
+                } else {
+                    GoldenGateNeighbor::Other
+                })
+            });
+        }
+        match crate::bridges::axes(self.geometry, plot, |id| self.tile(id).cloned()) {
+            Some(axes) => crate::bridges::PlacementAxes {
+                certain: axes.clone(),
+                possible: axes,
+            },
+            None => crate::bridges::PlacementAxes {
+                certain: Vec::new(),
+                possible: vec![0, 1, 2],
+            },
+        }
+    }
     fn coastal_flooded(&self, id: PlotId) -> Option<bool> {
         self.tile(id)?;
         Some(flood_at(self.game, id))
@@ -2125,10 +2151,16 @@ fn wonder_placement(
                     Check::No
                 }
             }
-            Bridge => match crate::bridges::axes(map.geometry, plot, |id| map.tile(id).cloned()) {
-                Some(axes) => Check::from(!axes.is_empty()),
-                None => Check::Unknown,
-            },
+            Bridge => {
+                let axes = map.bridge_axes(kind, plot);
+                if !axes.certain.is_empty() {
+                    Check::Yes
+                } else if axes.possible.is_empty() {
+                    Check::No
+                } else {
+                    Check::Unknown
+                }
+            }
         };
         if check == Check::Unknown && lake_boundary {
             *lake_boundary_unconfirmed = true;
@@ -2573,12 +2605,12 @@ fn eligibility(
                 }
                 // A retained physical commitment is not reoriented on resume.
                 if !facts.wonder_sites.contains_key(plot) {
-                    match crate::bridges::axes(map.geometry, *plot, |id| map.tile(id).cloned()) {
-                        Some(axes) if axes.contains(axis) => {}
-                        Some(_) => return Err("invalid bridge span".into()),
-                        None => {
-                            unknown.get_or_insert("bridge span terrain unavailable".into());
-                        }
+                    let axes = map.bridge_axes(kind, *plot);
+                    if !axes.possible.contains(axis) {
+                        return Err("invalid bridge span".into());
+                    }
+                    if !axes.certain.contains(axis) {
+                        unknown.get_or_insert("bridge span terrain unavailable".into());
                     }
                 }
             } else if !matches!(layout, WonderLayout::SinglePlot) {

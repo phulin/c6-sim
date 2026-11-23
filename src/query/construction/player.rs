@@ -1300,10 +1300,16 @@ impl CityConstruction<'_, '_, '_> {
                                     layout: site.layout.clone(),
                                 });
                             } else {
-                                let axes = crate::bridges::axes(self.map.geometry, plot, |id| {
-                                    self.map.tile(id).cloned()
-                                })
-                                .unwrap_or_else(|| vec![0, 1, 2]);
+                                let placement = self.map.bridge_axes(kind, plot);
+                                let mut axes = placement.possible;
+                                if kind == "golden_gate_bridge" {
+                                    // Stock placement chooses a plot. Keep one layout for the
+                                    // serialized command, preferring a disclosed valid pair.
+                                    if !placement.certain.is_empty() {
+                                        axes = placement.certain;
+                                    }
+                                    axes.truncate(1);
+                                }
                                 for axis in axes {
                                     visit(Production::Wonder {
                                         kind: kind.clone(),

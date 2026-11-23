@@ -118,7 +118,7 @@ fn golden_gate_completion_grants_local_roads_and_clears_opposite_cliffs() {
     let distant = at(&game, bridge, 1, 2);
     game.board.get_mut(distant).unwrap().terrain = Terrain::Grassland;
     let coast = at(&game, bridge, 2, 1);
-    let ocean = at(&game, bridge, 5, 1);
+    let ocean = at(&game, bridge, 5, 2);
     game.board.get_mut(ocean).unwrap().terrain = Terrain::Ocean;
     assert!(game.board.set_cliff(third_bank, bridge, true));
     assert!(game.board.set_cliff(third_bank, coast, true));
