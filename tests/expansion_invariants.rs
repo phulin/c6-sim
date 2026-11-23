@@ -105,14 +105,6 @@ fn check_command_trajectory(seed: u64, civs: [&str; 2]) {
     assert!(sim.game.cities.len() >= 2);
     assert!(sim.game.turn >= 7 || sim.game.world.winner.is_some());
     assert!(matches!(sim.player_view(), Err(Error::GameOver)));
-    assert!(
-        sim.player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .representative_commands()
-            .is_empty()
-    );
 }
 
 #[test]
