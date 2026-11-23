@@ -5,7 +5,7 @@ use c6_sim::{
     engine::{AttackMode, AttackTarget, Obligation, complete_city_production, transfer_city},
     environment,
     geography::{self, Discovery, NaturalWonder},
-    ids::{CityId, DistrictId, PlayerId},
+    ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{
         District, Phase, PlayerKind, Production, Religion, Terrain, Unit, Victory,
         VictoryConditions, VictoryKind,
@@ -205,6 +205,10 @@ fn end_turn(sim: &mut Simulator, actor: PlayerId) {
 }
 
 fn found_additional_city(sim: &mut Simulator, actor: PlayerId) -> CityId {
+    found_city_near(sim, actor, None)
+}
+
+fn found_city_near(sim: &mut Simulator, actor: PlayerId, near: Option<PlotId>) -> CityId {
     let game = &mut sim.game;
     let plot = game
         .board
@@ -214,6 +218,7 @@ fn found_additional_city(sim: &mut Simulator, actor: PlayerId) -> CityId {
             query::is_passable_land(tile)
                 && tile.owner.is_none()
                 && c6_sim::geography::natural_wonder_at(game, plot).is_none()
+                && near.is_none_or(|origin| game.board.distance(origin, plot).unwrap() <= 8)
                 && !game.units.iter().any(|(_, unit)| unit.plot == plot)
                 && game
                     .cities
@@ -793,7 +798,8 @@ fn passive_religious_victory_precedes_expedition_arrival_in_the_same_activation(
     });
     end_turn(&mut sim, actor);
     let rival = sim.game.active_player;
-    let rival_city = found_additional_city(&mut sim, rival);
+    let origin = sim.game.cities.get(city).unwrap().plot;
+    let rival_city = found_city_near(&mut sim, rival, Some(origin));
     let religion = sim.game.world.religions.insert(Religion {
         founder: actor,
         name: "Test faith".into(),
@@ -816,6 +822,10 @@ fn passive_religious_victory_precedes_expedition_arrival_in_the_same_activation(
 
     end_turn(&mut sim, rival);
 
+    assert_eq!(
+        religion::majority(sim.game.cities.get(rival_city).unwrap()),
+        Some(religion)
+    );
     assert_eq!(sim.game.phase, Phase::Finished);
     assert_eq!(
         sim.game.world.winner.as_ref().map(victory_details),
@@ -844,8 +854,17 @@ fn science_victory_survives_losing_the_final_city_to_loyalty_during_activation()
 
     end_turn(&mut sim, actor);
     let rival = sim.game.active_player;
-    let rival_city = found_additional_city(&mut sim, rival);
+    let origin = sim.game.cities.get(city).unwrap().plot;
+    let rival_city = found_city_near(&mut sim, rival, Some(origin));
     sim.game.cities.get_mut(rival_city).unwrap().population = 20;
+    for (observer, other) in [(actor, rival), (rival, actor)] {
+        sim.game
+            .players
+            .get_mut(observer)
+            .unwrap()
+            .met
+            .insert(other);
+    }
     sim.game.cities.get_mut(city).unwrap().set_loyalty(1);
     assert!(c6_sim::diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).total_units() < 0);
 
