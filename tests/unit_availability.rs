@@ -1163,6 +1163,8 @@ fn civil_engineering_reconciles_battering_ram_and_siege_tower_production() {
 fn owner_activation_carries_observation_balloon_production_to_drone() {
     let (mut s, actor, city, _) = fixture();
     unlock(&mut s, actor, "observation_balloon");
+    // Isolate the Drone production bonus from the luxuries seeded by unlock.
+    s.game.players.get_mut(actor).unwrap().resources.clear();
     let balloon = Production::Unit("observation_balloon".into());
     let drone = Production::Unit("drone".into());
     production::select(&s.rules, &mut s.game, city, balloon.clone()).unwrap();
