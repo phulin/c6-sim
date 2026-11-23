@@ -1099,3 +1099,193 @@ fn parks_offer_water_natural_wonders_but_reject_ordinary_water() {
     sim.execute(actor, command).unwrap();
     assert_eq!(sim.game.systems.culture.parks[0].plots, plots);
 }
+
+fn park_appeal_fixture() -> (Simulator, Command, PlotId) {
+    use c6_sim::{
+        MovementPoints,
+        hex::{Board, Hex},
+    };
+
+    let (mut rules, mut game, city) = fixture_in(GameConfig {
+        natural_wonder_pool: Some(Vec::new()),
+        tribal_villages: false,
+        ..GameConfig::default()
+    });
+    let actor = game.active_player;
+    game.board = Board::new(game.board.width, game.board.height, false, Plot::default());
+    let plot = |q, r| game.board.id_at(Hex { q, r }).unwrap();
+    let center = plot(3, 3);
+    let border = plot(4, 3);
+    let plots = [plot(4, 4), plot(5, 4), plot(5, 3), plot(4, 5)];
+    let source = plot(4, 6);
+    let state = game.cities.get_mut(city).unwrap();
+    state.plot = center;
+    state.territory = [center, border].into_iter().chain(plots).collect();
+    for &district in &state.districts {
+        game.districts.get_mut(district).unwrap().plot = center;
+    }
+    for plot in state.territory.iter().copied() {
+        game.board.get_mut(plot).unwrap().owner = Some(actor);
+    }
+    game.board.get_mut(center).unwrap().city = Some(city);
+    for (_, unit) in game.units.iter_mut() {
+        if unit.owner == actor {
+            unit.plot = center;
+        }
+    }
+    for plot in &plots[..2] {
+        game.board.get_mut(*plot).unwrap().terrain = Terrain::Mountain;
+    }
+    game.board.get_mut(plots[3]).unwrap().appeal = -1;
+    game.board.get_mut(source).unwrap().feature = Some(Feature::Woods);
+    let unit = game.units.insert(Unit {
+        owner: actor,
+        kind: "naturalist".into(),
+        plot: plots[2],
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        charges: 1,
+        ..Unit::default()
+    });
+    let player = game.players.get_mut(actor).unwrap();
+    player.units.push(unit);
+    player.civics.insert("conservation".into());
+    player.discovered.clear();
+    player.known_plots.clear();
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    (
+        Simulator {
+            rules: Arc::new(rules),
+            game,
+        },
+        Command::FoundPark { unit, city, plots },
+        source,
+    )
+}
+
+fn refreshed_park_pair(sim: Simulator, change: impl FnOnce(&mut Game)) -> [Simulator; 2] {
+    let mut changed = sim.game.clone();
+    change(&mut changed);
+    [sim.game, changed].map(|mut game| {
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut game);
+        Simulator {
+            rules: Arc::clone(&sim.rules),
+            game,
+        }
+    })
+}
+
+#[test]
+fn national_park_choices_do_not_disclose_appeal_from_fogged_tiles() {
+    let (sim, command, source) = park_appeal_fixture();
+    let [wooded, cleared] = refreshed_park_pair(sim, |game| {
+        game.board.get_mut(source).unwrap().feature = None;
+    });
+    for sim in [&wooded, &cleared] {
+        let view = sim.player_view().unwrap();
+        assert!(!view.is_visible(source));
+        assert!(view.known_plot(source).is_none());
+    }
+    assert_conditional_park(&wooded, &cleared, &command);
+}
+
+#[test]
+fn national_park_choices_do_not_disclose_foreign_forestry_management() {
+    let (mut sim, command, source) = park_appeal_fixture();
+    let Command::FoundPark { plots, .. } = command else {
+        unreachable!();
+    };
+    let actor = sim.game.active_player;
+    let rival = PlayerId(1);
+    let center = sim
+        .game
+        .board
+        .id_at(c6_sim::hex::Hex { q: 5, r: 7 })
+        .unwrap();
+    let border = sim
+        .game
+        .board
+        .id_at(c6_sim::hex::Hex { q: 5, r: 6 })
+        .unwrap();
+    let city = sim.game.cities.insert(City {
+        owner: rival,
+        founder: rival,
+        plot: center,
+        territory: [center, border, source].into(),
+        ..Default::default()
+    });
+    sim.game.board.get_mut(center).unwrap().city = Some(city);
+    for plot in [center, border, source] {
+        sim.game.board.get_mut(plot).unwrap().owner = Some(rival);
+    }
+    let rival_state = sim.game.players.get_mut(rival).unwrap();
+    rival_state.cities.push(city);
+    rival_state.governors.push(Governor {
+        kind: "reyna".into(),
+        promotions: ["forestry_management".into()].into(),
+        city: Some(city),
+        established_turn: sim.game.turn,
+        ..Default::default()
+    });
+    let lower = plots[3];
+    sim.game.board.get_mut(lower).unwrap().appeal = -2;
+    let lookout = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "warrior".into(),
+        plot: lower,
+        hp: 100,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(lookout);
+    let [promoted, unpromoted] = refreshed_park_pair(sim, |game| {
+        game.players.get_mut(rival).unwrap().governors[0]
+            .promotions
+            .clear();
+    });
+    for sim in [&promoted, &unpromoted] {
+        let view = sim.player_view().unwrap();
+        assert!(view.is_visible(source));
+        for plot in plots
+            .into_iter()
+            .flat_map(|plot| sim.game.board.neighbors(plot))
+        {
+            assert!(view.is_visible(plot), "neighbor {plot:?}");
+        }
+    }
+    assert_conditional_park(&promoted, &unpromoted, &command);
+}
+
+fn assert_conditional_park(allowed: &Simulator, blocked: &Simulator, command: &Command) {
+    use c6_sim::{action_space::Availability, systems::SystemCommand};
+
+    let Command::FoundPark { unit, plots, .. } = *command else {
+        unreachable!();
+    };
+    let order = c6_sim::Command::System(SystemCommand::Culture(command.clone()));
+    let a = allowed.player_view().unwrap();
+    let b = blocked.player_view().unwrap();
+    assert!(allowed.validate(a.player(), &order).is_ok());
+    assert!(blocked.validate(b.player(), &order).is_err());
+    assert_eq!(
+        a.known_plots().collect::<Vec<_>>(),
+        b.known_plots().collect::<Vec<_>>()
+    );
+    assert_eq!(a.entity_knowledge(), b.entity_knowledge());
+    assert_eq!(
+        a.culture_options(DecisionScope::Unit(unit)),
+        b.culture_options(DecisionScope::Unit(unit)),
+    );
+    for view in [a, b] {
+        assert!(plots.iter().all(|&plot| view.is_visible(plot)));
+        let Some(availability @ Availability::Conditional { .. }) =
+            view.culture_availability(command)
+        else {
+            panic!("undisclosed Appeal should make park placement conditional");
+        };
+        assert!(view.allows(&order).unwrap());
+        assert_eq!(
+            view.action_space().unwrap().availability(&order),
+            Some(&availability)
+        );
+    }
+}

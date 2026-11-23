@@ -1284,19 +1284,26 @@ pub(crate) fn forestry_management_source_city(
     game.cities
         .get(city)
         .filter(|city| city.owner == owner && city.territory.contains(&plot))?;
-    let has_feature = is_natural_wonder
+    forestry_management_source_feature(
+        source,
+        is_natural_wonder,
+        game.systems.environment.hazards.get(&plot),
+    )
+    .then_some(city)
+}
+
+pub(crate) fn forestry_management_source_feature(
+    source: &Plot,
+    is_natural_wonder: bool,
+    hazard: Option<&crate::environment::HazardMetadata>,
+) -> bool {
+    is_natural_wonder
         || source.feature.is_some()
-        || game
-            .systems
-            .environment
-            .hazards
-            .get(&plot)
-            .is_some_and(|hazard| {
-                !hazard.submerged
-                    && (hazard.volcano && source.terrain == Terrain::Mountain
-                        || hazard.volcanic_soil && crate::query::is_passable_land(source))
-            });
-    has_feature.then_some(city)
+        || hazard.is_some_and(|hazard| {
+            !hazard.submerged
+                && (hazard.volcano && source.terrain == Terrain::Mountain
+                    || hazard.volcanic_soil && crate::query::is_passable_land(source))
+        })
 }
 
 /// Appeal provided to `plot` by unimproved features in `city` with Forestry Management.

@@ -209,8 +209,9 @@ impl<'a> Decisions<'a> {
                 .is_some_and(|tile| !crate::query::is_water(tile))
     }
 
-    fn park_plots(&self, city: &City, plots: [PlotId; 4]) -> bool {
-        plots.iter().all(|plot| {
+    fn park_availability(&self, city: &City, plots: [PlotId; 4]) -> Option<Availability> {
+        let mut undisclosed_appeal = false;
+        let eligible = plots.iter().all(|plot| {
             city.territory.contains(plot)
                 && self.player.visible.contains(plot)
                 && !self.game.world.wonder_sites.contains_key(plot)
@@ -222,24 +223,59 @@ impl<'a> Decisions<'a> {
                         && tile.district.is_none()
                         && national_parks::eligible_park_terrain(
                             tile,
-                            self.player.discovered.contains(plot)
-                                && self
-                                    .game
-                                    .systems
-                                    .geography
-                                    .knowledge
-                                    .get(&self.actor)
-                                    .zip(crate::geography::natural_wonder_at(self.game, *plot))
-                                    .is_some_and(|(knowledge, (wonder, _))| {
-                                        knowledge.wonders.contains(&wonder)
-                                    }),
-                            || crate::geography::appeal_value(self.game, *plot),
+                            self.known_natural_wonder_at(*plot),
+                            || {
+                                if self.park_appeal_disclosed(*plot) {
+                                    crate::geography::appeal_value(self.game, *plot)
+                                } else {
+                                    undisclosed_appeal = true;
+                                    // Keep the candidate if its disclosed requirements pass.
+                                    i16::MAX
+                                }
+                            },
                         )
                 })
                 && !self.game.systems.culture.parks.iter().any(|park| {
                     owned(self.game, self.actor, park.city) && park.plots.contains(plot)
                 })
-        })
+        });
+        eligible.then(|| eligibility_availability(undisclosed_appeal))
+    }
+
+    fn known_natural_wonder_at(&self, plot: PlotId) -> bool {
+        self.player.discovered.contains(&plot)
+            && self
+                .game
+                .systems
+                .geography
+                .knowledge
+                .get(&self.actor)
+                .zip(crate::geography::natural_wonder_at(self.game, plot))
+                .is_some_and(|(knowledge, (wonder, _))| knowledge.wonders.contains(&wonder))
+    }
+
+    fn park_appeal_disclosed(&self, plot: PlotId) -> bool {
+        self.game
+            .board
+            .neighbors_into(plot, &mut [PlotId(0); 6])
+            .iter()
+            .all(|neighbor| {
+                let Some(source) = self
+                    .known_tile(*neighbor)
+                    .filter(|_| self.player.visible.contains(neighbor))
+                else {
+                    return false;
+                };
+                // Foreign Forestry Management is private. Only the source
+                // feature and visible volcanic details can be checked here.
+                source.owner.is_none_or(|owner| owner == self.actor)
+                    || source.improvement.is_some()
+                    || !crate::diplomacy::forestry_management_source_feature(
+                        source,
+                        self.known_natural_wonder_at(*neighbor),
+                        self.game.systems.environment.hazards.get(neighbor),
+                    )
+            })
     }
 
     fn can_build_industry(&self, id: UnitId, plot: PlotId) -> bool {
@@ -450,7 +486,7 @@ impl<'a> Decisions<'a> {
             })
             .min();
         if let Some(placement) = placement {
-            return Some(deployment_availability(placement));
+            return Some(eligibility_availability(placement));
         }
         if stock && class != Class::Admiral && people.starting_plots.contains_key(&self.actor) {
             return people::recruitment_destination(self.rules, self.game, self.actor, class)
@@ -497,7 +533,7 @@ impl<'a> Decisions<'a> {
         }
         self.construction()
             .great_person_deployment(city, definition.class == Class::Admiral, Some(plot))
-            .map(deployment_availability)
+            .map(eligibility_availability)
     }
 
     fn activation_facts(&self) -> options::ActivationFacts<'a> {
@@ -532,7 +568,7 @@ impl<'a> Decisions<'a> {
             target,
         )
         .then(|| {
-            deployment_availability(matches!(&definition.ability, Ability::Effects(effects)
+            eligibility_availability(matches!(&definition.ability, Ability::Effects(effects)
                 if effects.iter().any(|effect| matches!(effect, PersonEffect::Relic))))
         })
     }
@@ -663,7 +699,7 @@ impl<'a> Decisions<'a> {
             Command::CreateCorporation { person, plot } => {
                 return self
                     .can_create_corporation(*person, *plot)
-                    .then(|| deployment_availability(true));
+                    .then(|| eligibility_availability(true));
             }
             Command::MoveWork { work, .. } => {
                 self.work(*work).is_some()
@@ -697,13 +733,16 @@ impl<'a> Decisions<'a> {
                     .get(*city)
                     .filter(|city| city.owner == self.actor)?;
                 let geometry = self.game.board.geometry();
-                self.park_unit(unit)
-                    && plots.contains(&unit.plot)
-                    && plots.iter().any(|&left| {
+                if !self.park_unit(unit)
+                    || !plots.contains(&unit.plot)
+                    || !plots.iter().any(|&left| {
                         national_parks::park_diamond(geometry, left)
                             .is_some_and(|diamond| same_park_plots(diamond, *plots))
                     })
-                    && self.park_plots(city, *plots)
+                {
+                    return None;
+                }
+                return self.park_availability(city, *plots);
             }
             Command::BuildIndustry { unit, plot } => self.can_build_industry(*unit, *plot),
         };
@@ -837,7 +876,7 @@ impl<'a> Decisions<'a> {
     }
 }
 
-fn deployment_availability(conditional: bool) -> Availability {
+fn eligibility_availability(conditional: bool) -> Availability {
     if conditional {
         Availability::Conditional {
             reason: options::CONDITIONAL_REASON.into(),
