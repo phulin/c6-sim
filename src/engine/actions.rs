@@ -2167,14 +2167,11 @@ fn combat(
     let support_target = defender
         .as_ref()
         .is_some_and(|u| rules.units[u.kind.as_str()].class == crate::rules::UnitClass::Support);
-    let embarked_defender = defender.as_ref().is_some_and(|u| {
-        query::OccupancyLayer::for_unit(rules, &u.kind, u.embarked)
-            == Some(query::OccupancyLayer::EmbarkedCombat)
+    let cannot_retaliate_embarked = defender.as_ref().is_some_and(|unit| {
+        unit.embarked && !rules.units[unit.kind.as_str()].can_fight_while_embarked
     });
     let nonpositive_defender_base = defender.as_ref().is_some_and(|unit| {
-        crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner)
-            .unwrap_or(rules.units[unit.kind.as_str()].melee)
-            <= 0
+        query::unit_base_melee_defense(game, unit, &rules.units[unit.kind.as_str()]) <= 0
     });
     let city_melee = !ranged && matches!(target, AttackTarget::City(_));
     // City Center melee consumes all three rolls even if there are no Outer Defenses.
@@ -2187,7 +2184,7 @@ fn combat(
     } else {
         CombatDamageRoll::from_strengths(attack, defense, roll())
     };
-    let retaliation = if ranged || support_target || embarked_defender {
+    let retaliation = if ranged || support_target || cannot_retaliate_embarked {
         0
     } else {
         let roll = city_retaliation_roll.unwrap_or_else(&mut roll);

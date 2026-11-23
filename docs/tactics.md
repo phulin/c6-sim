@@ -14,6 +14,10 @@ Tactical combat distinguishes melee, ranged and bombard attacks. Units with mult
 
 A direct land melee attack destroys an exposed, unarmed Support unit and spends one damage roll. The defeat triggers applicable kill effects and awards zero combat experience. The attacker keeps its attack allowance and takes zero retaliation damage. If the tile has no other visible enemies on the same map layer and the attacker can enter it, advancing pays the ordinary movement cost.
 
+Embarked military units defend with base Combat Strength from their owner's research era. The base is 10 in the Ancient Era, 15 in the Classical and Medieval Eras, 30 in the Renaissance Era, 35 in the Industrial Era, 50 in the Modern Era and 55 from the Atomic Era onward. Wounds and applicable combat modifiers still affect defense. Ordinary embarked defenders deal no retaliation damage and skip the retaliation roll. Units that can fight while embarked, such as the Giant Death Robot, keep their ordinary base Combat Strength and retaliate in melee. The Māori Mana ability grants +2 Movement while embarked.
+
+Ordinary naval melee damage uses the defender's base Combat Strength before wounds and modifiers. A positive base uses the usual damage roll. A base of zero or lower takes 65 damage without an outgoing roll.
+
 ## Siege and capture
 
 City Centers and eligible defensive districts have separate pools for Garrison health and Outer Defenses. Remaining Outer Defenses absorb part of Garrison damage according to their pre-attack integrity. Outer Defenses damage is capped at the Garrison maximum before applying the attack’s wall damage percentage and rounding down. Defended sites protect stationed units and may have their own ranged shot. Siege checks neighboring hexes for hostile units, Zone of Control and impassable terrain. A nonsieged site can recover inner health during owner settlement. Repair Outer Defenses is a city project that restores damaged outer pools after the required pause in incoming attacks. [Gathering Storm City Combat](https://www.civilopedia.net/en-US/gathering-storm/concepts/combat_9/)

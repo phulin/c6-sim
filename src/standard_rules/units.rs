@@ -164,6 +164,7 @@ pub(super) fn install(rules: &mut Ruleset) {
                     survives_last_charge: false,
                 },
                 can_paradrop: id == "spec_ops",
+                can_fight_while_embarked: id == "giant_death_robot",
                 attack_modes: {
                     let mut modes =
                         crate::rules::ordinary_attack_modes(class, melee, ranged, bombard);

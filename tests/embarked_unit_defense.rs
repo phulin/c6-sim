@@ -1,13 +1,15 @@
-//! Command-level checks for the simulator's public-description-based embarkation rules.
+//! Command-level checks for embarkation and combat.
 #[path = "support/fortified_sites.rs"]
 mod support;
 
 use c6_sim::{
-    Simulator, air,
+    MovementPoints, Simulator, air,
     diplomacy::{Alliance, AllianceKind},
     engine::{AttackMode, AttackTarget, Command},
     ids::{PlayerId, PlotId, UnitId},
     model::{Diplomacy, Era, Production, Terrain, UnitActivity},
+    query,
+    rules::FormationClass,
     systems::SystemCommand,
     tactics::{self, combat_damage},
 };
@@ -36,6 +38,11 @@ fn advertised(sim: &Simulator, command: &Command) -> bool {
 #[test]
 fn naval_melee_uses_the_owners_research_era_and_embarked_defenders_do_not_retaliate() {
     let (mut sim, _, _, _, _) = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    let mut transport = rules.units["warrior"].clone();
+    transport.melee = 0;
+    transport.attack_modes.clear();
+    rules.units.insert("zero_melee_transport".into(), transport);
     let origin = PlotId(4);
     let target = sim.game.board.neighbors(origin)[0];
     coast(&mut sim, origin);
@@ -59,7 +66,7 @@ fn naval_melee_uses_the_owners_research_era_and_embarked_defenders_do_not_retali
         (Era::Information, 55),
         (Era::Future, 55),
     ] {
-        for kind in ["warrior", "infantry"] {
+        for kind in ["warrior", "infantry", "zero_melee_transport"] {
             let mut trial = Simulator {
                 rules: sim.rules.clone(),
                 game: sim.game.clone(),
@@ -79,7 +86,70 @@ fn naval_melee_uses_the_owners_research_era_and_embarked_defenders_do_not_retali
 }
 
 #[test]
-fn ranged_defense_keeps_mana_formation_wounds_and_tortoise() {
+fn naval_melee_uses_fixed_damage_when_the_embarked_defender_has_no_physical_base() {
+    let (mut sim, _, _, _, _) = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    let mut transport = rules.units["warrior"].clone();
+    transport.melee = 0;
+    transport.attack_modes.clear();
+    transport.formation_class = Some(FormationClass::Civilian);
+    rules.units.insert("zero_melee_transport".into(), transport);
+    let origin = PlotId(4);
+    let target = sim.game.board.neighbors(origin)[0];
+    coast(&mut sim, origin);
+    let galley = unit(&mut sim, ACTOR.0, "galley", origin);
+    let defender = embarked(&mut sim, DEFENDER, "zero_melee_transport", target);
+    activate(&mut sim, ACTOR);
+    let rng = sim.game.rng.clone();
+    let order = attack(galley, AttackTarget::Unit(defender), AttackMode::Melee);
+    assert!(advertised(&sim, &order));
+
+    sim.execute(ACTOR, order).unwrap();
+
+    assert_eq!(sim.game.units.get(defender).unwrap().hp, 35);
+    assert_eq!(sim.game.units.get(galley).unwrap().hp, 100);
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn embarked_giant_death_robot_keeps_its_base_and_retaliates_with_the_second_roll() {
+    let (mut sim, _, _, _, _) = fixture();
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("galley")
+        .unwrap()
+        .melee = 120;
+    let origin = PlotId(4);
+    let target = sim.game.board.neighbors(origin)[0];
+    coast(&mut sim, origin);
+    let galley = unit(&mut sim, ACTOR.0, "galley", origin);
+    let defender = embarked(&mut sim, DEFENDER, "giant_death_robot", target);
+    sim.game.players.get_mut(DEFENDER).unwrap().era = Era::Future;
+    sim.game.units.get_mut(defender).unwrap().hp = 90;
+    sim.game.rng.gameplay.state = 4640;
+    activate(&mut sim, ACTOR);
+    let mut rng = sim.game.rng.clone();
+    let outgoing_roll = 24 + rng.gameplay.below(12).unwrap();
+    let retaliation_roll = 24 + rng.gameplay.below(12).unwrap();
+    assert_ne!(outgoing_roll, retaliation_roll);
+    let order = attack(galley, AttackTarget::Unit(defender), AttackMode::Melee);
+
+    sim.execute(ACTOR, order).unwrap();
+
+    let defense = 130 - 1;
+    assert_eq!(
+        sim.game.units.get(defender).unwrap().hp,
+        90 - combat_damage(120 - defense, outgoing_roll)
+    );
+    assert_eq!(
+        sim.game.units.get(galley).unwrap().hp,
+        100 - combat_damage(defense - 120, retaliation_roll)
+    );
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn mana_adds_embarked_movement_and_ranged_defense_keeps_formation_wounds_and_tortoise() {
     let (mut sim, _, _, _, _) = fixture();
     let origin = PlotId(4);
     let target = sim.game.board.neighbors(origin)[0];
@@ -100,6 +170,12 @@ fn ranged_defense_keeps_mana_formation_wounds_and_tortoise() {
         .or_default()
         .formation = 3;
     activate(&mut sim, ACTOR);
+    assert_eq!(
+        query::unit_stats(&sim.rules, &sim.game, defender)
+            .unwrap()
+            .movement,
+        MovementPoints::from_whole(4)
+    );
     let mut rng = sim.game.rng.clone();
     let roll = 24 + rng.gameplay.below(12).unwrap();
 
@@ -108,7 +184,7 @@ fn ranged_defense_keeps_mana_formation_wounds_and_tortoise() {
         attack(archer, AttackTarget::Unit(defender), AttackMode::Ranged),
     )
     .unwrap();
-    let defense = 15 + 5 + 17 - 2 + 10;
+    let defense = 15 + 17 - 2 + 10;
     assert_eq!(
         sim.game.units.get(defender).unwrap().hp,
         80 - combat_damage(25 - defense, roll)

@@ -1312,8 +1312,32 @@ pub(crate) fn unescorted_unit_stats(rules: &Ruleset, game: &Game, id: UnitId) ->
     unescorted_stats(rules, game, id, false)
 }
 
-/// Embarked land combat units substitute their owner's research-era strength
-/// for base melee. Both uses of melee share the same stat modifiers.
+/// Defensive melee strength before wounds and other combat modifiers.
+pub(crate) fn unit_base_melee_defense(game: &Game, unit: &Unit, definition: &UnitDef) -> i32 {
+    if unit.embarked
+        && !definition.can_fight_while_embarked
+        && !matches!(
+            definition.formation_class(),
+            FormationClass::Civilian | FormationClass::Support
+        )
+        && let Some(owner) = game.players.get(unit.owner)
+    {
+        return match owner.era {
+            Era::Ancient => 10,
+            Era::Classical | Era::Medieval => 15,
+            Era::Renaissance => 30,
+            Era::Industrial => 35,
+            Era::Modern => 50,
+            Era::Atomic | Era::Information | Era::Future => 55,
+        };
+    }
+    // Religious definitions store theological strength in the melee field.
+    if definition.class == UnitClass::Religious {
+        return 0;
+    }
+    crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner).unwrap_or(definition.melee)
+}
+
 pub(crate) fn unit_defensive_strength(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
     unescorted_stats(rules, game, id, true).map(|stats| stats.melee)
 }
@@ -1345,20 +1369,9 @@ fn unescorted_stats(
 ) -> Option<UnitStats> {
     let unit = game.units.get(id)?;
     let d = rules.units.get(unit.kind.as_str())?;
-    let player = game.players.get(unit.owner)?;
-    let melee = if defending
-        && d.melee > 0
-        && OccupancyLayer::new(d.domain, d.class, unit.embarked) == OccupancyLayer::EmbarkedCombat
-    {
-        let base = match player.era {
-            Era::Ancient => 10,
-            Era::Classical | Era::Medieval => 15,
-            Era::Renaissance => 30,
-            Era::Industrial => 35,
-            Era::Modern => 50,
-            Era::Atomic | Era::Information | Era::Future => 55,
-        };
-        base + crate::civilization::complete::embarked_defense_bonus(rules, player)
+    game.players.get(unit.owner)?;
+    let melee = if defending {
+        unit_base_melee_defense(game, unit, d)
     } else {
         crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner).unwrap_or(d.melee)
     };

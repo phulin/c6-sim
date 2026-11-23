@@ -2,6 +2,7 @@
 use crate::{
     ids::*,
     model::*,
+    query::unit_base_melee_defense,
     rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
     tactics::{AttackMethod, CombatContext},
 };
@@ -58,23 +59,8 @@ pub fn class_modifier(rules: &Ruleset, game: &Game, unit: UnitId, enemy: UnitId)
     }
 }
 
-fn base_melee(game: &Game, unit: &Unit, definition: &UnitDef) -> i32 {
-    // Religious definitions store theological strength in the melee field.
-    if definition.class == UnitClass::Religious {
-        return 0;
-    }
-    crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner).unwrap_or(definition.melee)
-}
-
 pub(super) fn has_physical_combat_strength(game: &Game, unit: &Unit, definition: &UnitDef) -> bool {
-    // Every owner era gives embarked military formations positive melee strength.
-    let embarked_melee = unit.embarked
-        && !matches!(
-            definition.formation_class(),
-            FormationClass::Civilian | FormationClass::Support
-        );
-    embarked_melee
-        || base_melee(game, unit, definition) > 0
+    unit_base_melee_defense(game, unit, definition) > 0
         || definition.ranged > 0
         || definition.bombard > 0
 }
@@ -123,7 +109,7 @@ pub(super) fn adjacency_modifier(
         || enemy_definition.domain == Domain::Air
         || (!flanking
             && defender_formation == FormationClass::Support
-            && base_melee(game, unit, defender) == 0
+            && unit_base_melee_defense(game, unit, defender) == 0
             && crate::air::aa_strength(rules, unit) == 0)
         || game
             .players
