@@ -118,7 +118,7 @@ fn cavalry(game: &Game, kind: &str) -> Vec<(UnitId, PlotId)> {
 }
 
 #[test]
-fn ordinary_dispatch_uses_the_world_lottery_and_site_eligibility() {
+fn meteor_showers_require_authored_dispatch_and_an_eligible_site() {
     let mut sim = fixture();
     for tile in &mut sim.game.board.plots {
         tile.terrain = Terrain::Mountain;
@@ -127,23 +127,18 @@ fn ordinary_dispatch_uses_the_world_lottery_and_site_eligibility() {
     sim.game.turn += 1;
     sim.game.world.turn_limit = 21;
     sim.game.systems.environment.disaster_intensity = DisasterIntensity::Hyperreal;
-    let seed = (0..1_000)
-        .find(|&seed| {
-            let mut game = sim.game.clone();
-            game.rng.gameplay = Rng::new(seed);
-            environment::on_round(&sim.rules, &mut game);
-            environment::has_meteor_site(&game, SITE)
-        })
-        .unwrap();
-    sim.game.rng.gameplay = Rng::new(seed);
+    assert!(environment::disaster_eligible(&sim.game, KIND, SITE));
+    for seed in 0..32 {
+        let mut game = sim.game.clone();
+        game.rng.gameplay = Rng::stock_gameplay(seed);
+        environment::on_round(&sim.rules, &mut game);
+        assert!(!environment::has_meteor_site(&game, SITE));
+    }
+
     let mut enabled = sim.game.clone();
-    sim.game.board.get_mut(SITE).unwrap().owner = Some(ACTOR);
-    environment::on_round(&sim.rules, &mut sim.game);
-    assert!(!environment::has_meteor_site(&sim.game, SITE));
-    environment::on_round(&sim.rules, &mut enabled);
+    environment::resolve_disaster(&sim.rules, &mut enabled, KIND, SITE, 3);
     assert!(environment::has_meteor_site(&enabled, SITE));
-    assert_eq!(enabled.rng.map, sim.game.rng.map);
-    assert_eq!(enabled.rng.policy, sim.game.rng.policy);
+    assert_eq!(enabled.rng, sim.game.rng);
     assert!(enabled.systems.environment.weather.is_empty());
     assert!(
         matches!(enabled.systems.environment.events.as_slice(), [Event::Disaster {

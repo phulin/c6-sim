@@ -57,10 +57,11 @@ fn ignite(rules: &Ruleset, game: &mut Game, plot: PlotId) {
 fn round(rules: &Ruleset, game: &mut Game) {
     game.turn += 1;
     // Keep the normal round hook and suppress unrelated random new disasters.
-    game.world.turn_limit = 100_001;
+    game.world.turn_limit = 6_001;
     game.rng.gameplay = Rng::new(0);
     let mut expected = game.rng.clone();
-    expected.gameplay.below(1_000_000);
+    let before = expected.gameplay.below(60_000);
+    assert!(before.is_some_and(|ticket| ticket > 1000));
     environment::on_round(rules, game);
     assert_eq!(game.rng, expected);
 }

@@ -107,7 +107,7 @@ pub(super) fn register_authored_sites(game: &mut Game) {
         .iter()
         .filter_map(|(&plot, hazard)| {
             (hazard.volcano && !registered.contains(&plot) && ordinary_volcano(game, plot))
-                .then(|| VolcanoSite::new(plot))
+                .then_some(VolcanoSite::new(plot))
         })
         .collect();
     game.systems
@@ -346,13 +346,13 @@ pub(super) fn update_volcano_activity(game: &mut Game, expected_turns: u32) {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct EruptionDefinition {
-    pub(super) wonder: Option<NaturalWonder>,
-    pub(super) severity: u32,
+struct EruptionDefinition {
+    wonder: Option<NaturalWonder>,
+    severity: u32,
     occurrence_tenths: [u32; 5],
 }
 
-pub(super) const ERUPTIONS: [EruptionDefinition; 6] = [
+const ERUPTIONS: [EruptionDefinition; 6] = [
     EruptionDefinition {
         wonder: Some(NaturalWonder::MountKilimanjaro),
         severity: 1,

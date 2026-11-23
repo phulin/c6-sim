@@ -559,6 +559,10 @@ mod tests {
             .ids()
             .find(|&plot| volcanoes::ordinary_volcano(&game, plot))
             .unwrap();
+        game.systems.geography.wonders.clear();
+        for (&plot, hazard) in &mut game.systems.environment.hazards {
+            hazard.volcano = plot == volcano;
+        }
         let mut site = VolcanoSite::new(volcano);
         site.name_ordinal = Some(5);
         site.discoverer = Some(actor);
