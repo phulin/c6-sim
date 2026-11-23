@@ -771,20 +771,28 @@ fn borrowed_offer_query_is_scoped_to_one_participant_owned_id() {
     assert_eq!(view.player(), actor);
     assert!(view.diplomatic_peer_options(sender).is_empty());
     assert!(view.diplomatic_offer_options(u32::MAX).is_empty());
-    let options = view.diplomatic_offer_options(0);
+    let scopes: Vec<_> = view.diplomatic_scopes().collect();
+    assert_eq!(scopes, [d::DecisionScope::Offer(0)]);
+    let options = view.diplomatic_scope_options(scopes[0]);
     assert_eq!(options.len(), 2);
     for (command, availability) in expected {
-        assert_eq!(view.diplomatic_availability(&command), Some(availability));
-        assert!(
-            view.allows(&EngineCommand::System(SystemCommand::Diplomacy(command)))
-                .unwrap()
+        assert_eq!(
+            view.diplomatic_availability(&command),
+            Some(availability.clone())
         );
+        let command = EngineCommand::System(SystemCommand::Diplomacy(command));
+        assert!(options.iter().any(|family| {
+            family.availability == availability && family.choices.contains(&command)
+        }));
+        assert!(view.allows(&command).unwrap());
     }
     drop(session);
     assert_eq!(sim.snapshot_json().unwrap(), snapshot);
     sim.game.active_player = PlayerId(2);
     let session = sim.decision_session();
     let stranger = session.player_view().unwrap();
+    assert!(!stranger.diplomatic_scopes().any(|scope| scope == scopes[0]));
+    assert!(stranger.diplomatic_scope_options(scopes[0]).is_empty());
     assert!(stranger.diplomatic_offer_options(0).is_empty());
     assert!(!stranger.allows(&engine_response(0, false)).unwrap());
 }

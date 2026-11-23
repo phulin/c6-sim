@@ -48,8 +48,8 @@ impl<'a> Contact<'a> {
 }
 
 /// One owned source of optional Religion orders.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Scope {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Scope {
     Pantheon,
     Founding(UnitId),
     Unit(UnitId),

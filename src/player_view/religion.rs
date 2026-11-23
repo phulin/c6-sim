@@ -32,12 +32,16 @@ impl PlayerView<'_> {
         self.religion_choices()?.founding_options(prophet)
     }
 
-    pub(crate) fn religion_scopes(&self) -> Vec<DecisionScope> {
+    /// The Pantheon decision and owned cities and units that may have Religion
+    /// decisions. Use [`Self::religion_scope_options`] to generate choices for
+    /// one scope, which may return an empty list.
+    pub fn religion_scopes(&self) -> Vec<DecisionScope> {
         self.religion_choices()
             .map_or_else(Vec::new, |choices| choices.scopes())
     }
 
-    pub(crate) fn religion_scope_options(&self, scope: DecisionScope) -> Vec<Family> {
+    /// Selectable Religion choices for one scope from [`Self::religion_scopes`].
+    pub fn religion_scope_options(&self, scope: DecisionScope) -> Vec<Family> {
         match scope {
             DecisionScope::Pantheon => self.pantheon_options(),
             DecisionScope::Founding(prophet) => self

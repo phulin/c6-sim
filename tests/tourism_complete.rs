@@ -1654,9 +1654,18 @@ fn rock_band_purchase_uses_owned_city_deployment_and_name_constraint() {
         );
         assert_eq!(view.allows(&command).unwrap(), named.contains(&command));
     }
-    let family = view.rock_band_purchase_options(city).unwrap();
+    let scopes = view.rock_band_scopes();
+    assert_eq!(scopes, [rock_bands::DecisionScope::Purchase(city)]);
     assert!(
-        matches!(family.choices, ActionFamily::RockBandPurchase(choice) if choice.city == city)
+        view.rock_band_scope_options(rock_bands::DecisionScope::Purchase(foreign))
+            .is_empty()
+    );
+    let families = view.rock_band_scope_options(scopes[0]);
+    let [family] = families.as_slice() else {
+        panic!("expected one purchase family");
+    };
+    assert!(
+        matches!(&family.choices, ActionFamily::RockBandPurchase(choice) if choice.city == city)
     );
     assert!(view.rock_band_purchase_options(foreign).is_none());
 }

@@ -3351,7 +3351,20 @@ fn borrowed_religion_founding_keeps_the_compound_selection() {
         game,
     };
     let view = sim.player_view().unwrap();
-    let family = view.religion_founding_options(prophet).unwrap();
+    let scopes: Vec<_> = view
+        .religion_scopes()
+        .into_iter()
+        .filter(|scope| matches!(scope, DecisionScope::Founding(_)))
+        .collect();
+    assert_eq!(scopes, [DecisionScope::Founding(prophet)]);
+    assert!(
+        view.religion_scope_options(DecisionScope::Founding(foreign_prophet))
+            .is_empty()
+    );
+    let families = view.religion_scope_options(scopes[0]);
+    let [family] = families.as_slice() else {
+        panic!("expected one founding family");
+    };
     let ActionFamily::FoundReligion(options) = &family.choices else {
         panic!("expected compound founding choices");
     };

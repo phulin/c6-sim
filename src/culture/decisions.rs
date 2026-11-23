@@ -5,6 +5,7 @@ use crate::{
 };
 use std::cell::OnceCell;
 
+/// A Great Person class or owned entity that may have a Culture decision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecisionScope {
     Recruitment(Class),

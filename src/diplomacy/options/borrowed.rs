@@ -2,13 +2,19 @@
 
 use super::*;
 
-#[derive(Clone, Copy)]
-pub(crate) enum DecisionScope {
+/// One source of optional diplomatic decisions for the acting player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecisionScope {
+    /// A pending offer the actor can withdraw or answer.
     Offer(u32),
+    /// A pending promise addressed to the actor.
     Promise(u32),
     Governor(GovernorKind),
+    /// Relationship and city-state choices for a known player.
     Relationship(PlayerId),
+    /// Negotiation choices for a known player.
     Deal(PlayerId),
+    /// A known player to whom the acting city-state can issue a quest.
     QuestRecipient(PlayerId),
 }
 

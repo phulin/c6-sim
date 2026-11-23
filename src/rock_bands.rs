@@ -2,7 +2,8 @@
 //! Performance probabilities use the rounded public table, not native RNG reconstruction.
 mod decisions;
 use crate::{culture, ids::*, model::*, rules::*};
-pub(crate) use decisions::{DecisionScope, Decisions, concert_availability};
+pub use decisions::DecisionScope;
+pub(crate) use decisions::{Decisions, concert_availability};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

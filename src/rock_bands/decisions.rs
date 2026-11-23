@@ -10,8 +10,9 @@ use crate::{
 pub(crate) const VENUE_UNCONFIRMED: &str =
     "Foreign venue buildings, parks and Music Censorship may be undisclosed";
 
-#[derive(Clone, Copy)]
-pub(crate) enum DecisionScope {
+/// One owned city or Rock Band that may have a Rock Band decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecisionScope {
     Purchase(CityId),
     Band(UnitId),
 }

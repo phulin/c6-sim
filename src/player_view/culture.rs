@@ -7,12 +7,16 @@ use crate::{
 };
 
 impl PlayerView<'_> {
-    pub(crate) fn culture_scopes(&self) -> Vec<DecisionScope> {
+    /// Great Person classes and owned entities that may have Culture decisions.
+    /// Use [`Self::culture_options`] to generate choices for one scope, which
+    /// may return an empty list.
+    pub fn culture_scopes(&self) -> Vec<DecisionScope> {
         self.culture_decisions()
             .map_or_else(Vec::new, |decisions| decisions.scopes())
     }
 
     /// Culture decisions for one recruitment class or owned entity.
+    /// Discover scopes with [`Self::culture_scopes`].
     pub fn culture_options(&self, scope: DecisionScope) -> Vec<DecisionChoice> {
         self.culture_decisions()
             .map_or_else(Vec::new, |decisions| decisions.options(scope))
@@ -44,12 +48,17 @@ impl PlayerView<'_> {
             .flat_map(|decisions| decisions.ids())
     }
 
-    pub(crate) fn rock_band_scopes(&self) -> Vec<rock_bands::DecisionScope> {
+    /// Owned cities and Rock Bands that may have Rock Band decisions.
+    /// Use [`Self::rock_band_scope_options`] to generate choices for one scope,
+    /// which may return an empty list.
+    pub fn rock_band_scopes(&self) -> Vec<rock_bands::DecisionScope> {
         self.rock_band_decisions()
             .map_or_else(Vec::new, |decisions| decisions.scopes())
     }
 
-    pub(crate) fn rock_band_scope_options(&self, scope: rock_bands::DecisionScope) -> Vec<Family> {
+    /// Purchase, naming, promotion and performance choices for one scope from
+    /// [`Self::rock_band_scopes`].
+    pub fn rock_band_scope_options(&self, scope: rock_bands::DecisionScope) -> Vec<Family> {
         match scope {
             rock_bands::DecisionScope::Purchase(city) => {
                 self.rock_band_purchase_options(city).into_iter().collect()

@@ -49,13 +49,18 @@ impl PlayerView<'_> {
             .map_or_else(Vec::new, |view| view.quest_options(recipient))
     }
 
-    pub(crate) fn diplomatic_scopes(&self) -> impl Iterator<Item = DecisionScope> + '_ {
+    /// Participant-owned offers, incoming promises, governors and known peers
+    /// that may have optional diplomatic decisions.
+    /// Use [`Self::diplomatic_scope_options`] to generate choices for one scope,
+    /// which may return an empty list.
+    pub fn diplomatic_scopes(&self) -> impl Iterator<Item = DecisionScope> + '_ {
         self.diplomacy()
             .into_iter()
             .flat_map(BorrowedDiplomacy::optional_scopes)
     }
 
-    pub(crate) fn diplomatic_scope_options(&self, scope: DecisionScope) -> Vec<Family> {
+    /// Selectable diplomatic choices for one scope from [`Self::diplomatic_scopes`].
+    pub fn diplomatic_scope_options(&self, scope: DecisionScope) -> Vec<Family> {
         self.diplomacy()
             .map_or_else(Vec::new, |view| view.scope_options(scope))
     }

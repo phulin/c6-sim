@@ -11,7 +11,8 @@ use crate::{
 use std::collections::BTreeSet;
 mod borrowed;
 mod governor;
-pub(crate) use borrowed::{BorrowedDiplomacy, DecisionScope};
+pub(crate) use borrowed::BorrowedDiplomacy;
+pub use borrowed::DecisionScope;
 use governor::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DiplomaticPeer {

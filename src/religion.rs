@@ -16,7 +16,8 @@ pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs}
 pub(crate) use beliefs::{
     add_follower_trade_yields, great_person_points, housing_sources, represented_religions,
 };
-pub(crate) use choices::{Choices, Scope as DecisionScope};
+pub(crate) use choices::Choices;
+pub use choices::Scope as DecisionScope;
 pub use effects::*;
 pub(crate) use founding::{FoundReligionPlan, PantheonPlan};
 pub(crate) use promotions::{

@@ -307,7 +307,19 @@ fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state()
             },
             _ => order.clone(),
         };
-        let choices = player.culture_options(culture::DecisionScope::Work(0));
+        let works: Vec<_> = player
+            .culture_scopes()
+            .into_iter()
+            .filter(|scope| matches!(scope, culture::DecisionScope::Work(_)))
+            .collect();
+        assert_eq!(
+            works,
+            [
+                culture::DecisionScope::Work(0),
+                culture::DecisionScope::Work(1),
+            ]
+        );
+        let choices = player.culture_options(works[0]);
         assert_eq!(
             choices
                 .iter()
