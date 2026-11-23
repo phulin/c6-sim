@@ -1,7 +1,8 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
-    Simulator,
+    Command as EngineCommand, Simulator,
+    action_space::ActionFamily,
     environment::*,
     geography::{has_freshwater, natural_wonder_at, volcano_profile},
     hex::Board,
@@ -10,6 +11,7 @@ use c6_sim::{
     query::{is_passable_land, is_water},
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, MapProfile, StartEra, new_game},
+    systems::SystemCommand,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -286,7 +288,6 @@ fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
         }
     );
     assert_eq!(fuel["coal"], 2);
-    legal_commands(&rules, &g, p);
     city_yield_adjustment(&rules, &g, c);
     assert_eq!(before, serde_json::to_string(&g).unwrap());
     on_player_turn(&rules, &mut g, p);
@@ -360,26 +361,47 @@ fn disasters_damage_and_fertilize_and_rng_roundtrips() {
 }
 #[test]
 fn era_transitions_require_external_dedication_and_awards_once() {
-    let (rules, mut g, p, c) = fixture();
-    award_era_score(&mut g, p, 30, "test achievement");
-    g.turn = 61;
-    on_round(&rules, &mut g);
-    assert_eq!(g.world.era, Era::Classical);
-    assert_eq!(g.systems.environment.eras[&p].age, Age::Golden);
-    assert_eq!(legal_commands(&rules, &g, p).len(), 4);
-    apply(
-        &rules,
-        &mut g,
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let p = sim.game.active_player;
+    let found = sim
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .unwrap();
+    sim.execute(
         p,
-        Command::ChooseDedication {
-            dedication: Dedication::Monumentality,
+        EngineCommand::FoundCity {
+            settler: found.settler,
+            name: found.suggested_name,
         },
-    );
-    assert!(legal_commands(&rules, &g, p).is_empty());
-    assert_eq!(unit_movement_bonus(&g, p, "builder"), 2);
-    let cost = purchase_cost(&g, p, &rules.units["builder"], false).unwrap();
-    assert_eq!(cost, rules.units["builder"].gold_cost * 70 / 100);
-    assert_eq!(city_yield_adjustment(&rules, &g, c).faith, 0);
+    )
+    .unwrap();
+    let c = sim.game.players.get(p).unwrap().cities[0];
+    award_era_score(&mut sim.game, p, 30, "test achievement");
+    sim.game.turn = 61;
+    on_round(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.world.era, Era::Classical);
+    assert_eq!(sim.game.systems.environment.eras[&p].age, Age::Golden);
+    let view = sim.player_view().unwrap();
+    let family = view.dedication_options().unwrap();
+    let ActionFamily::Environment(choices) = &family.choices else {
+        panic!("expected dedication choices");
+    };
+    assert_eq!(choices.len(), 4);
+    let choose = EngineCommand::System(SystemCommand::Environment(Command::ChooseDedication {
+        dedication: Dedication::Monumentality,
+    }));
+    assert!(family.choices.contains(&choose));
+    sim.execute(p, choose).unwrap();
+    assert!(sim.player_view().unwrap().dedication_options().is_none());
+    assert_eq!(unit_movement_bonus(&sim.game, p, "builder"), 2);
+    let builder = &sim.rules.units["builder"];
+    let cost = purchase_cost(&sim.game, p, builder, false).unwrap();
+    assert_eq!(cost, builder.gold_cost * 70 / 100);
+    assert_eq!(city_yield_adjustment(&sim.rules, &sim.game, c).faith, 0);
 }
 
 #[test]

@@ -346,40 +346,6 @@ fn validate_tile_swap(
     Ok(())
 }
 
-/// Legal donor city for each available tile around an owned receiving city.
-pub(crate) fn swap_permissions(
-    game: &Game,
-    actor: PlayerId,
-) -> BTreeMap<CityId, BTreeMap<PlotId, CityId>> {
-    let Some(player) = game.players.get(actor) else {
-        return BTreeMap::new();
-    };
-    if player.cities.len() < 2 {
-        return BTreeMap::new();
-    }
-    let mut donors = BTreeMap::new();
-    let mut permissions = BTreeMap::new();
-    for &city in &player.cities {
-        let Ok(receiver) = owned_city(game, actor, city) else {
-            continue;
-        };
-        for plot in local_plots(game.board.geometry(), receiver.plot, TILE_SWAP_RADIUS) {
-            if let Some(donor) = swap_donor_if_permitted(game, city, receiver, plot, || {
-                // Each contested local tile needs at most one membership search.
-                *donors
-                    .entry(plot)
-                    .or_insert_with(|| tile_swap_donor(game, actor, plot))
-            }) {
-                permissions
-                    .entry(city)
-                    .or_insert_with(BTreeMap::new)
-                    .insert(plot, donor);
-            }
-        }
-    }
-    permissions
-}
-
 fn swap_donor_if_permitted(
     game: &Game,
     city: CityId,
@@ -653,63 +619,6 @@ pub(crate) fn collect_claim_reward(
         crate::npc::collect_claimed_village(rules, game, owner, plot)
             .map(|reward| format!("Tribal village reward: {reward:?}"))
     })
-}
-pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
-    let mut out = vec![];
-    let mut swaps = swap_permissions(game, actor);
-    for (city, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
-        for plot in game.board.ids() {
-            let command = Command::BuyTile { city, plot };
-            if validate(rules, game, actor, &command).is_ok() {
-                out.push(command);
-            }
-        }
-        if let Some(plots) = swaps.remove(&city) {
-            out.extend(
-                plots
-                    .into_iter()
-                    .map(|(plot, from_city)| Command::SwapTile {
-                        from_city,
-                        city,
-                        plot,
-                    }),
-            );
-        }
-        for plot in crate::query::workable_plots_with_rules(rules, game, city)
-            .into_iter()
-            .filter(|p| *p != c.plot)
-        {
-            let command = Command::LockTile {
-                city,
-                plot,
-                locked: !city_state(game, city).is_some_and(|s| s.locked_tiles.contains(&plot)),
-            };
-            if validate(rules, game, actor, &command).is_ok() {
-                out.push(command);
-            }
-        }
-        for &district in &c.districts {
-            let clear = Command::ClearSpecialistAssignment { city, district };
-            if validate(rules, game, actor, &clear).is_ok() {
-                out.push(clear);
-            }
-            let slots = specialist_slots(rules, game, district);
-            if slots == 0 {
-                continue;
-            }
-            for count in 0..=slots.min(c.population) {
-                let command = Command::AssignSpecialists {
-                    city,
-                    district,
-                    count,
-                };
-                if validate(rules, game, actor, &command).is_ok() {
-                    out.push(command);
-                }
-            }
-        }
-    }
-    out
 }
 /// Capacity declared by the operating district and its installed buildings.
 pub fn specialist_slots(rules: &Ruleset, game: &Game, district: DistrictId) -> u32 {

@@ -1,12 +1,14 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
-    Simulator,
+    Command as EngineCommand, Simulator,
+    action_space::ActionFamily,
     environment::*,
     ids::*,
     model::*,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
     yields::Yields,
 };
 use std::sync::Arc;
@@ -2129,7 +2131,10 @@ fn public_climate_threshold_table_and_irreversible_sea_levels() {
 }
 #[test]
 fn full_dedication_catalog_has_four_choices_and_era_gates() {
-    let (r, mut g, p, _, _) = fixture();
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let p = sim.game.active_player;
     let mut all = std::collections::BTreeSet::new();
     for era in [
         Era::Classical,
@@ -2141,28 +2146,34 @@ fn full_dedication_catalog_has_four_choices_and_era_gates() {
         Era::Information,
         Era::Future,
     ] {
-        g.world.era = era;
-        let e = g.systems.environment.eras.get_mut(&p).unwrap();
+        sim.game.world.era = era;
+        let e = sim.game.systems.environment.eras.get_mut(&p).unwrap();
         e.pending_dedication = true;
         e.dedications.clear();
         e.remaining_dedications = 1;
-        let choices = legal_commands(&r, &g, p);
+        let family = sim.player_view().unwrap().dedication_options().unwrap();
+        let ActionFamily::Environment(choices) = family.choices else {
+            panic!("expected dedication choices");
+        };
         assert_eq!(choices.len(), 4);
-        all.extend(available_dedications(era));
+        let advertised: Vec<_> = choices
+            .into_iter()
+            .map(|choice| match choice {
+                Command::ChooseDedication { dedication } => dedication,
+                Command::ClaimUnitReward { .. } => panic!("expected a dedication"),
+            })
+            .collect();
+        assert_eq!(advertised, available_dedications(era));
+        all.extend(advertised);
     }
     assert_eq!(all.len(), 12);
-    g.world.era = Era::Information;
-    assert!(
-        validate(
-            &r,
-            &g,
-            p,
-            &Command::ChooseDedication {
-                dedication: Dedication::Monumentality
-            }
-        )
-        .is_err()
-    );
+    sim.game.world.era = Era::Information;
+    let unavailable =
+        EngineCommand::System(SystemCommand::Environment(Command::ChooseDedication {
+            dedication: Dedication::Monumentality,
+        }));
+    assert!(!sim.player_view().unwrap().allows(&unavailable).unwrap());
+    assert!(sim.validate(p, &unavailable).is_err());
 }
 #[test]
 fn semantic_moments_award_once_and_normal_late_dedications_score() {
@@ -2235,30 +2246,52 @@ fn late_golden_effects_and_player_view_redact_hidden_map() {
 
 #[test]
 fn automaton_reward_remains_pending_until_an_external_legal_placement() {
-    let (r, mut g, p, _, _) = fixture();
-    g.world.era = Era::Information;
-    let e = g.systems.environment.eras.get_mut(&p).unwrap();
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let p = sim.game.active_player;
+    let found = sim
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .unwrap();
+    sim.execute(
+        p,
+        EngineCommand::FoundCity {
+            settler: found.settler,
+            name: found.suggested_name,
+        },
+    )
+    .unwrap();
+    sim.game.world.era = Era::Information;
+    let e = sim.game.systems.environment.eras.get_mut(&p).unwrap();
     e.age = Age::Golden;
     e.pending_dedication = true;
     e.remaining_dedications = 1;
-    let choose = Command::ChooseDedication {
+    let choose = EngineCommand::System(SystemCommand::Environment(Command::ChooseDedication {
         dedication: Dedication::AutomatonWarfare,
-    };
-    validate(&r, &g, p, &choose).unwrap();
-    apply(&r, &mut g, p, choose);
+    }));
+    sim.validate(p, &choose).unwrap();
+    sim.execute(p, choose).unwrap();
     assert_eq!(
-        g.systems.environment.pending_unit_rewards[&p],
+        sim.game.systems.environment.pending_unit_rewards[&p],
         vec!["giant_death_robot"]
     );
-    let command = legal_commands(&r, &g, p)
-        .into_iter()
-        .find(|c| matches!(c, Command::ClaimUnitReward { .. }))
-        .unwrap();
-    validate(&r, &g, p, &command).unwrap();
-    let units = g.units.len();
-    apply(&r, &mut g, p, command.clone());
-    assert_eq!(g.units.len(), units + 1);
-    assert!(validate(&r, &g, p, &command).is_err());
+    let view = sim.player_view().unwrap();
+    let family = view.unit_reward_options().unwrap();
+    let ActionFamily::Environment(choices) = family.choices else {
+        panic!("expected reward placements");
+    };
+    let claim = choices.into_iter().next().unwrap();
+    assert!(matches!(&claim, Command::ClaimUnitReward { kind, .. } if kind == "giant_death_robot"));
+    let command = EngineCommand::System(SystemCommand::Environment(claim));
+    sim.validate(p, &command).unwrap();
+    let units = sim.game.units.len();
+    sim.execute(p, command.clone()).unwrap();
+    assert_eq!(sim.game.units.len(), units + 1);
+    assert!(sim.player_view().unwrap().unit_reward_options().is_none());
+    assert!(sim.validate(p, &command).is_err());
 }
 
 #[test]
@@ -2464,12 +2497,13 @@ fn denied_environment_commands_preserve_pending_choices_and_rewards() {
     );
     assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
 
-    let claim = legal_commands(&rules, &sim.game, actor)
-        .into_iter()
-        .find(|command| matches!(command, Command::ClaimUnitReward { .. }))
-        .unwrap();
+    let family = sim.player_view().unwrap().unit_reward_options().unwrap();
+    let ActionFamily::Environment(choices) = family.choices else {
+        panic!("expected reward placements");
+    };
+    let claim = choices.into_iter().next().unwrap();
     let Command::ClaimUnitReward { plot, .. } = claim else {
-        unreachable!()
+        panic!("expected a unit reward");
     };
     let report = sim
         .execute(

@@ -915,25 +915,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Err(error) => vec![format!("rejected environment command: {error}")],
     }
 }
-pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
-    let mut commands: Vec<_> = ages::dedication_choices(game.world.era)
-        .iter()
-        .copied()
-        .map(|dedication| Command::ChooseDedication { dedication })
-        .filter(|c| validate(rules, game, actor, c).is_ok())
-        .collect();
-    if let Some(rewards) = game.systems.environment.pending_unit_rewards.get(&actor) {
-        for kind in rewards {
-            for plot in unit_reward_plots(rules, game, actor, kind) {
-                commands.push(Command::ClaimUnitReward {
-                    kind: kind.clone(),
-                    plot,
-                });
-            }
-        }
-    }
-    commands
-}
 pub fn award_era_score(game: &mut Game, actor: PlayerId, points: i32, reason: &str) {
     let taj = points >= 2
         && game

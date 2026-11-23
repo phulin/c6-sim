@@ -249,21 +249,16 @@ fn automatic_jobs_follow_focus_and_locks_and_resume_when_override_is_cleared() {
 
     sim.game.districts.get_mut(campus).unwrap().pillaged = true;
     economy::assign_citizens(&sim.rules, &mut sim.game, city);
-    let clear = Economy::ClearSpecialistAssignment {
-        city,
-        district: campus,
-    };
-    let command = Command::System(SystemCommand::CityEconomy(clear.clone()));
+    let command = Command::System(SystemCommand::CityEconomy(
+        Economy::ClearSpecialistAssignment {
+            city,
+            district: campus,
+        },
+    ));
     let view = sim.player_view().unwrap();
     assert!(view.city_economy_options(city).contains(&command));
-    assert!(economy::legal_commands(&sim.rules, &sim.game, actor).contains(&clear));
-    assert!(
-        sim.player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .contains(&command)
-    );
+    assert!(view.allows(&command).unwrap());
+    assert!(view.action_space().unwrap().contains(&command));
     sim.execute(actor, command.clone()).unwrap();
     assert!(sim.validate(actor, &command).is_err());
     assert!(
