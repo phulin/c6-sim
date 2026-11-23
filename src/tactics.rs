@@ -483,6 +483,7 @@ impl DefensiveStrikePlan {
         let roll = roll_damage_base(&mut game.rng.gameplay);
         let damage = CombatDamageRoll::from_strengths(strength, defense, roll).against_unit();
         let lost = hp <= damage;
+        crate::culture::record_stock_combat(game, plot, [actor, owner], lost);
         let location = match site {
             FortifiedSiteId::City(_) => crate::diplomacy::BattleLocation::CityCenter {
                 target_plot: plot,

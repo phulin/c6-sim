@@ -132,6 +132,8 @@ pub enum GameEvent {
         actor: PlayerId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         actor_era: Option<Era>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archaeology_recorded: bool,
         plot: PlotId,
         unit: UnitId,
     },

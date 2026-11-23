@@ -1348,6 +1348,12 @@ impl TheologicalCombatPlan {
         game.units.get_mut(attacker).unwrap().movement = remaining;
         let defender_defeated = game.units.get(defender).unwrap().hp <= 0;
         if stock {
+            crate::culture::record_stock_combat(
+                game,
+                b.plot,
+                [a.owner, b.owner],
+                attacker_defeated || defender_defeated,
+            );
             let defeat = if attacker_defeated {
                 Some((&a, &b))
             } else if defender_defeated {

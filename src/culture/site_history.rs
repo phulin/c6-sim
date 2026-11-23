@@ -1,6 +1,6 @@
 //! Deterministic Archaeology from ordinary match history and a low-history fallback.
 use super::*;
-use crate::engine::GameEvent;
+use crate::{content::STOCK_RULESET_ID, engine::GameEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SiteHistory {
@@ -87,6 +87,24 @@ impl From<SiteHistory> for Site {
     }
 }
 
+impl SiteHistory {
+    fn stock_site(mut self) -> Site {
+        self.actor_era = self.actor_era.map(|era| match self.source {
+            // The Tribal Village moment supplies the collector's ID in the era slot.
+            SiteHistorySource::TribalVillage { collector } => match collector.0 {
+                0 => Era::Ancient,
+                1 => Era::Classical,
+                2 => Era::Medieval,
+                3 => Era::Renaissance,
+                _ => Era::Industrial,
+            },
+            _ => era.min(Era::Industrial),
+        });
+        self.target_era = self.target_era.map(|era| era.min(Era::Industrial));
+        self.into()
+    }
+}
+
 fn record(
     game: &mut Game,
     plot: PlotId,
@@ -95,10 +113,7 @@ fn record(
     target_era: Option<Era>,
 ) {
     let state = &mut game.systems.culture;
-    if state.generated_site_kinds.contains(&source.kind())
-        || state.sites.contains_key(&plot)
-        || state.exhausted_sites.contains(&plot)
-    {
+    if state.generated_site_kinds.contains(&source.kind()) {
         return;
     }
     let candidate = SiteHistory {
@@ -107,6 +122,13 @@ fn record(
         actor_era,
         target_era,
     };
+    if game.ruleset_id == STOCK_RULESET_ID {
+        state.stock_site_history.push((plot, candidate));
+        return;
+    }
+    if state.sites.contains_key(&plot) || state.exhausted_sites.contains(&plot) {
+        return;
+    }
     let recorded = state.site_history.entry(plot).or_insert(candidate);
     // Preserve the first event unless a later single-participant action supplies a specific origin.
     if matches!(
@@ -119,6 +141,9 @@ fn record(
 }
 
 pub(crate) fn record_tribal_village(game: &mut Game, plot: PlotId, collector: PlayerId) {
+    if game.ruleset_id == STOCK_RULESET_ID && game.world.era != Era::Ancient {
+        return;
+    }
     let Some(era) = game.players.get(collector).map(|player| player.era) else {
         return;
     };
@@ -131,7 +156,52 @@ pub(crate) fn record_tribal_village(game: &mut Game, plot: PlotId, collector: Pl
     );
 }
 
-fn record_battle(
+pub(crate) fn record_outpost(game: &mut Game, plot: PlotId, clearer: PlayerId, era: Era) {
+    if game.ruleset_id == STOCK_RULESET_ID && game.world.era > Era::Medieval {
+        return;
+    }
+    record(
+        game,
+        plot,
+        SiteHistorySource::BarbarianOutpost { clearer },
+        Some(era),
+        None,
+    );
+}
+
+/// Stock history uses primary combat roles and the target plot, even when the
+/// attacker loses or both principals survive.
+pub(crate) fn record_stock_combat(
+    game: &mut Game,
+    plot: PlotId,
+    participants: [PlayerId; 2],
+    lethal_damage: bool,
+) {
+    if game.ruleset_id != STOCK_RULESET_ID || participants[0] == participants[1] {
+        return;
+    }
+    let [actor, target] = participants.map(|participant| game.players.get(participant));
+    let (Some(actor), Some(target), Some(tile)) = (actor, target, game.board.get(plot)) else {
+        return;
+    };
+    if actor.kind != PlayerKind::Major {
+        return;
+    }
+    let kind = if crate::query::is_water(tile) && lethal_damage {
+        SiteKind::Shipwreck
+    } else {
+        SiteKind::Antiquity
+    };
+    record(
+        game,
+        plot,
+        SiteHistorySource::Battle { kind, participants },
+        Some(actor.era),
+        Some(target.era),
+    );
+}
+
+fn record_authored_defeat(
     rules: &Ruleset,
     game: &mut Game,
     plot: PlotId,
@@ -172,7 +242,6 @@ fn record_battle(
 
 pub(crate) fn on_archaeology_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) {
     match event {
-        // The ordinary military defeat resolver emits this after removing the casualty.
         GameEvent::UnitKilled {
             actor,
             victim_owner,
@@ -180,8 +249,8 @@ pub(crate) fn on_archaeology_event(rules: &Ruleset, game: &mut Game, event: &Gam
             participant_eras,
             plot,
             ..
-        } => {
-            record_battle(
+        } if game.ruleset_id != STOCK_RULESET_ID => {
+            record_authored_defeat(
                 rules,
                 game,
                 *plot,
@@ -194,16 +263,11 @@ pub(crate) fn on_archaeology_event(rules: &Ruleset, game: &mut Game, event: &Gam
         GameEvent::OutpostCleared {
             actor,
             actor_era: Some(era),
+            archaeology_recorded: false,
             plot,
             ..
         } => {
-            record(
-                game,
-                *plot,
-                SiteHistorySource::BarbarianOutpost { clearer: *actor },
-                Some(*era),
-                None,
-            );
+            record_outpost(game, *plot, *actor, *era);
         }
         GameEvent::ResearchCompleted {
             actor,
@@ -249,14 +313,20 @@ fn materialize(game: &mut Game, kind: SiteKind) {
         return;
     }
     let seed = game.map_seed.unwrap_or(game.seed);
-    let mut historic: Vec<_> = game
-        .systems
-        .culture
+    let state = &game.systems.culture;
+    let mut first_by_plot = BTreeMap::new();
+    // Older snapshots preserved one candidate per coordinate. Their surviving
+    // records precede any newly archived events after loading the match.
+    for (plot, history) in state
         .site_history
         .iter()
-        .filter(|&(plot, history)| history.source.kind() == kind && available(game, *plot, kind))
         .map(|(&plot, &history)| (plot, history))
-        .collect();
+        .chain(state.stock_site_history.iter().copied())
+        .filter(|&(plot, history)| history.source.kind() == kind && available(game, plot, kind))
+    {
+        first_by_plot.entry(plot).or_insert(history);
+    }
+    let mut historic: Vec<_> = first_by_plot.into_iter().collect();
     // Rank historic plots by a stable, seed-dependent order to spread them across the map.
     historic.sort_unstable_by_key(|&(plot, _)| crate::rng::mix_u64(seed ^ u64::from(plot.0)));
     const FALLBACK_SPACING: u32 = 37;
@@ -276,12 +346,20 @@ fn materialize(game: &mut Game, kind: SiteKind) {
         .map(|(id, _)| id)
         .collect();
     let era = game.world.start_era.era();
+    let stock = game.ruleset_id == STOCK_RULESET_ID;
     let state = &mut game.systems.culture;
     state.sites.extend(
         historic
             .into_iter()
             .take(historic_count)
-            .map(|(plot, history)| (plot, history.into())),
+            .map(|(plot, history)| {
+                let site = if stock {
+                    history.stock_site()
+                } else {
+                    history.into()
+                };
+                (plot, site)
+            }),
     );
     // Synthetic sites use the starting era and rotate through major-player origins.
     let mut remaining = budget - historic_count;
@@ -304,6 +382,9 @@ fn materialize(game: &mut Game, kind: SiteKind) {
     state
         .site_history
         .retain(|_, history| history.source.kind() != kind);
+    state
+        .stock_site_history
+        .retain(|(_, history)| history.source.kind() != kind);
 }
 
 fn available(game: &Game, plot: PlotId, kind: SiteKind) -> bool {
@@ -328,31 +409,40 @@ fn available(game: &Game, plot: PlotId, kind: SiteKind) -> bool {
 
 pub(super) fn valid_history(game: &Game) -> bool {
     let state = &game.systems.culture;
-    state.site_history.iter().all(|(&plot, history)| {
-        game.board.get(plot).is_some()
-            && !state.generated_site_kinds.contains(&history.source.kind())
-            && match history.source {
-                SiteHistorySource::Battle {
-                    participants: [a, b],
-                    ..
-                } => {
-                    a != b
-                        && game.players.contains(a)
-                        && game.players.contains(b)
-                        && history.actor_era.is_some() == history.target_era.is_some()
+    state
+        .site_history
+        .iter()
+        .chain(
+            state
+                .stock_site_history
+                .iter()
+                .map(|(plot, history)| (plot, history)),
+        )
+        .all(|(&plot, history)| {
+            game.board.get(plot).is_some()
+                && !state.generated_site_kinds.contains(&history.source.kind())
+                && match history.source {
+                    SiteHistorySource::Battle {
+                        participants: [a, b],
+                        ..
+                    } => {
+                        a != b
+                            && game.players.contains(a)
+                            && game.players.contains(b)
+                            && history.actor_era.is_some() == history.target_era.is_some()
+                    }
+                    SiteHistorySource::BarbarianOutpost { clearer } => {
+                        history.actor_era.is_some()
+                            && history.target_era.is_none()
+                            && game.players.contains(clearer)
+                    }
+                    SiteHistorySource::TribalVillage { collector } => {
+                        history.target_era.is_none()
+                            && game
+                                .players
+                                .get(collector)
+                                .is_some_and(|player| player.kind == PlayerKind::Major)
+                    }
                 }
-                SiteHistorySource::BarbarianOutpost { clearer } => {
-                    history.actor_era.is_some()
-                        && history.target_era.is_none()
-                        && game.players.contains(clearer)
-                }
-                SiteHistorySource::TribalVillage { collector } => {
-                    history.target_era.is_none()
-                        && game
-                            .players
-                            .get(collector)
-                            .is_some_and(|player| player.kind == PlayerKind::Major)
-                }
-            }
-    })
+        })
 }

@@ -511,6 +511,10 @@ pub(crate) fn clear_camp(game: &mut Game, plot: PlotId, actor: PlayerId, unit: U
         return false;
     }
     let actor_era = game.players.get(actor).unwrap().era;
+    let archaeology_recorded = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+    if archaeology_recorded {
+        crate::culture::record_outpost(game, plot, actor, actor_era);
+    }
     let gold = crate::setup::game_difficulty::camp_gold(game, actor);
     game.players
         .get_mut(actor)
@@ -529,6 +533,7 @@ pub(crate) fn clear_camp(game: &mut Game, plot: PlotId, actor: PlayerId, unit: U
         crate::engine::GameEvent::OutpostCleared {
             actor,
             actor_era: Some(actor_era),
+            archaeology_recorded,
             plot,
             unit,
         },

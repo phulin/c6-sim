@@ -17,7 +17,9 @@ pub use corporations::*;
 mod roster;
 mod site_history;
 pub use site_history::{SiteHistory, SiteHistorySource};
-pub(crate) use site_history::{on_archaeology_event, record_tribal_village};
+pub(crate) use site_history::{
+    on_archaeology_event, record_outpost, record_stock_combat, record_tribal_village,
+};
 mod tourism;
 pub use people::*;
 mod points;
@@ -160,9 +162,12 @@ pub struct State {
     /// Era-local catalog ordinal by Great Work ID, including destroyed instances.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub artifact_catalog_variants: BTreeMap<u32, u8>,
-    /// One candidate per plot, retained until its kind first becomes available.
+    /// One candidate per plot from authored rules or older snapshots.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub site_history: BTreeMap<PlotId, SiteHistory>,
+    /// Stock source records in match order, retained until their site kind is generated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stock_site_history: Vec<(PlotId, SiteHistory)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub generated_site_kinds: BTreeSet<SiteKind>,
     /// Depleted by extraction or neutral destruction; never respawned.

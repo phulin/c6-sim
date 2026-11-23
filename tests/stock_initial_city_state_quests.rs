@@ -309,6 +309,7 @@ fn clearing_range_uses_the_clearing_unit_position() {
             &GameEvent::OutpostCleared {
                 actor: MAJOR,
                 actor_era: None,
+                archaeology_recorded: false,
                 plot: camp,
                 unit,
             },

@@ -928,6 +928,12 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                 },
             );
         }
+        crate::culture::record_stock_combat(
+            game,
+            plot,
+            [actor, defender_owner],
+            defender_lost || !game.units.contains(unit),
+        );
         use crate::diplomacy::BattleParticipant;
         let defender = match target {
             Target::Unit(id) => BattleParticipant::Unit {

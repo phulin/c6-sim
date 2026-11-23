@@ -2321,6 +2321,12 @@ fn combat(
             let u = game.units.get_mut(t).unwrap();
             u.hp -= damage;
             let lost = u.hp <= 0;
+            crate::culture::record_stock_combat(
+                game,
+                plot,
+                [attacker.owner, owner],
+                lost || attacker.hp <= retaliation,
+            );
             crate::npc::on_unit_combat(game, id, t);
             crate::tactics::award_experience(game, t, defender_xp);
             if lost {
@@ -2376,6 +2382,12 @@ fn combat(
                     full_inner: tower || full_damage,
                     melee: can_defeat_district,
                 },
+            );
+            crate::culture::record_stock_combat(
+                game,
+                plot,
+                [attacker.owner, owner],
+                reduced_to_zero || attacker.hp <= retaliation,
             );
             let context = crate::tactics::Experience::CityAttack {
                 reduced_to_zero: !ranged && reduced_to_zero,
