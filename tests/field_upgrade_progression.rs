@@ -714,6 +714,7 @@ fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
                 expires: sim.game.turn + 30,
                 paid: 10,
                 returned: false,
+                stock_turns_remaining: None,
             });
         let ids = sim.game.players.get(actor).unwrap().units.clone();
         let rng = sim.game.rng.clone();
@@ -1242,6 +1243,7 @@ fn minimum_gold_precedes_levy_discount_and_final_rounding() {
                     expires: sim.game.turn + 30,
                     paid: 10,
                     returned: false,
+                    stock_turns_remaining: None,
                 });
         }
         if expected != 0 {

@@ -193,10 +193,20 @@ fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
     g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
     g.players.get_mut(actor).unwrap().gold = 100000;
     let old_cost = d::levy_cost(&r, &g, cs);
+    let plot = g
+        .board
+        .ids()
+        .find(|&plot| {
+            let tile = g.board.get(plot).unwrap();
+            tile.owner.is_none()
+                && c6_sim::query::is_passable_land(tile)
+                && g.units.iter().all(|(_, unit)| unit.plot != plot)
+        })
+        .unwrap();
     let u = g.units.insert(Unit {
         owner: cs,
         kind: "warrior".into(),
-        plot: PlotId(5),
+        plot,
         hp: 77,
         experience: 21,
         movement: c6_sim::MovementPoints::ONE,
@@ -216,24 +226,25 @@ fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
     assert_eq!(g.units.get(u).unwrap().hp, 77);
     assert_eq!(
         g.units.get(u).unwrap().movement,
-        c6_sim::MovementPoints::ONE
+        c6_sim::MovementPoints::ZERO
     );
-    assert_eq!(g.units.get(u).unwrap().attacks_remaining, 2);
+    assert_eq!(g.units.get(u).unwrap().attacks_remaining, 1);
     assert_eq!(g.players.get(actor).unwrap().gold, 100000 - cost);
     let expires = g.systems.diplomacy.levies.last().unwrap().expires;
-    assert_eq!(expires, g.turn + 30);
-    g.turn = expires - 1;
-    d::advance_levies(&r, &mut g);
-    assert_eq!(g.units.get(u).unwrap().owner, actor);
+    assert_eq!(expires, g.turn + 29);
     g.turn = expires;
-    d::advance_levies(&r, &mut g);
+    for _ in 0..29 {
+        assert!(d::on_player_turn(&r, &mut g, cs).is_empty());
+    }
+    assert!(d::advance_levies(&r, &mut g).is_empty());
+    assert_eq!(g.units.get(u).unwrap().owner, actor);
+    d::on_player_turn(&r, &mut g, cs);
     assert_eq!(g.units.get(u).unwrap().owner, cs);
     let returned = g.units.get(u).unwrap();
     assert_eq!(returned.experience, 21);
-    assert_eq!(returned.movement, c6_sim::MovementPoints::ONE);
-    assert_eq!(returned.attacks_remaining, 2);
-    assert!(returned.fortified);
-    assert_eq!(returned.fortified_turns, 2);
+    assert_eq!(returned.movement, c6_sim::MovementPoints::ZERO);
+    assert_eq!(returned.attacks_remaining, 1);
+    assert_eq!(returned.plot, plot);
     assert_eq!(rng, serde_json::to_string(&g.rng).unwrap());
     let mut sim = Simulator {
         rules: r.into(),
@@ -262,20 +273,35 @@ fn levy_options_only_offer_an_executable_quote() {
     let cs = PlayerId(2);
     let levy = Command::LevyArmy { city_state: cs };
     let order = EngineCommand::System(SystemCommand::Diplomacy(levy.clone()));
-    let gold = 50;
-    rules.units.get_mut("warrior").unwrap().cost = 2 * gold + 1;
+    let gold = 2_000;
+    rules.units.get_mut("warrior").unwrap().cost = 4_100;
     let player = game.players.get_mut(actor).unwrap();
     player.civilization = "sumeria".into();
     player.leader = "gilgamesh".into();
     player.envoys.insert(cs, 3);
-    player.gold = gold;
+    player.gold = gold + 1;
     let plot = game
         .board
         .ids()
         .find(|id| {
-            [actor, rival]
-                .iter()
-                .all(|&p| !game.players.get(p).unwrap().visible.contains(id))
+            let tile = game.board.get(*id).unwrap();
+            tile.owner.is_none()
+                && c6_sim::query::is_passable_land(tile)
+                && game.units.iter().all(|(_, unit)| unit.plot != *id)
+                && [actor, rival]
+                    .iter()
+                    .all(|&p| !game.players.get(p).unwrap().visible.contains(id))
+        })
+        .unwrap();
+    let builder_plot = game
+        .board
+        .ids()
+        .find(|&candidate| {
+            candidate != plot
+                && game
+                    .board
+                    .get(candidate)
+                    .is_some_and(c6_sim::query::is_passable_land)
         })
         .unwrap();
     let state = game.players.get_mut(cs).unwrap();
@@ -285,7 +311,7 @@ fn levy_options_only_offer_an_executable_quote() {
     let builder = game.units.insert(Unit {
         owner: cs,
         kind: "builder".into(),
-        plot,
+        plot: builder_plot,
         hp: 100,
         charges: 3,
         ..Unit::default()
@@ -347,24 +373,24 @@ fn levy_options_only_offer_an_executable_quote() {
     ));
     assert_offer(&mut sim, Some(gold));
 
-    sim.game.players.get_mut(actor).unwrap().gold = gold - 1;
+    sim.game.players.get_mut(actor).unwrap().gold = gold;
     assert_offer(&mut sim, None);
     assert_rejected(&mut sim, unavailable);
-    sim.game.players.get_mut(actor).unwrap().gold = gold;
+    sim.game.players.get_mut(actor).unwrap().gold = gold + 1;
     sim.game.diplomacy.relation_mut(actor, cs).at_war = true;
     assert_offer(&mut sim, None);
     assert_rejected(&mut sim, "levy requires peaceful suzerainty");
     sim.game.diplomacy.relation_mut(actor, cs).at_war = false;
 
     sim.execute(actor, order.clone()).unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold, 1);
     assert_eq!(sim.game.units.get(warrior).unwrap().owner, actor);
     assert_eq!(sim.game.units.get(warrior).unwrap().hp, 77);
     assert_eq!(sim.game.units.get(builder).unwrap().owner, cs);
     let record = sim.game.systems.diplomacy.levies.last().unwrap();
     assert_eq!(record.units, [warrior]);
     assert_eq!(record.paid, gold);
-    assert_eq!(record.expires, sim.game.turn + 30);
+    assert_eq!(record.stock_turns_remaining, Some(30));
     assert_offer(&mut sim, None);
     assert_rejected(&mut sim, "army already levied");
 }
@@ -995,6 +1021,20 @@ fn first_contact_is_one_envoy_once_and_levy_loss_returns_immediately() {
     g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
     g.players.get_mut(actor).unwrap().gold = 100000;
     let ids: Vec<_> = g.players.get(cs).unwrap().units.clone();
+    let legal_plots: Vec<_> = g
+        .board
+        .ids()
+        .filter(|&plot| {
+            let tile = g.board.get(plot).unwrap();
+            tile.owner.is_none()
+                && c6_sim::query::is_passable_land(tile)
+                && g.units.iter().all(|(_, unit)| unit.plot != plot)
+        })
+        .take(ids.len())
+        .collect();
+    for (&id, plot) in ids.iter().zip(legal_plots) {
+        g.units.get_mut(id).unwrap().plot = plot;
+    }
     d::levy_army(&r, &mut g, actor, cs);
     g.players.get_mut(PlayerId(1)).unwrap().envoys.insert(cs, 3);
     g.players.get_mut(PlayerId(1)).unwrap().unassigned_envoys = 1;

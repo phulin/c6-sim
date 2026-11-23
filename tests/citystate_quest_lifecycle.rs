@@ -1083,6 +1083,17 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
     assert!(!resolution(&s, A, false));
     assert_eq!(envoys(&s, A), 1);
 
+    let open_plot = s
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            let tile = s.game.board.get(plot).unwrap();
+            tile.owner.is_none()
+                && query::is_passable_land(tile)
+                && s.game.units.iter().all(|(_, unit)| unit.plot != plot)
+        })
+        .unwrap();
     let (levied_scout, city_state_unit) = s
         .game
         .units
@@ -1090,6 +1101,7 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
         .find(|(_, unit)| unit.owner == CS)
         .unwrap();
     city_state_unit.kind = "scout".into();
+    city_state_unit.plot = open_plot;
     assert!(!offers_quest(&s, B, &scout_quest));
     // An imported Scout quest exercises the levy callback independently of issuance.
     s.game
@@ -1104,7 +1116,7 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
     let player = s.game.players.get_mut(B).unwrap();
     player.civilization = "hungary".into();
     player.leader = "matthias_corvinus".into();
-    s.game.players.get_mut(B).unwrap().gold = d::levy_price(&s.rules, &s.game, B, CS);
+    s.game.players.get_mut(B).unwrap().gold = d::levy_price(&s.rules, &s.game, B, CS) + 1;
     s.game.active_player = B;
     s.execute(
         B,

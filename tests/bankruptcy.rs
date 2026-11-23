@@ -714,6 +714,7 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
             expires: sim.game.turn + 30,
             paid: 0,
             returned: false,
+            stock_turns_remaining: None,
         });
     sim.execute(
         OWNER,

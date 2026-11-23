@@ -1432,12 +1432,14 @@ impl OwnerUnitClose {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct StoredUnit {
     #[serde(flatten)]
     unit: Unit,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     plot_entry: Option<PlotEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original_owner: Option<PlayerId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1454,7 +1456,7 @@ impl Serialize for UnitStore {
 
         impl Serialize for Slots<'_> {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                serializer.collect_seq(self.0.slots().map(|slot| slot.map(|slot| &slot.unit)))
+                serializer.collect_seq(self.0.slots())
             }
         }
 
@@ -1610,7 +1612,14 @@ impl UnitStore {
         }
         let plot_entry = Some(self.next_plot_entry(unit.plot));
         let owner = unit.owner;
-        let id = self.store.insert(StoredUnit { unit, plot_entry }.into());
+        let id = self.store.insert(
+            StoredUnit {
+                unit,
+                plot_entry,
+                original_owner: None,
+            }
+            .into(),
+        );
         self.owner_rosters.entry(owner).or_default().insert(id);
         id
     }
@@ -1762,6 +1771,10 @@ impl UnitStore {
             }
         }
         seen.len() == self.len() + self.unplaced.len()
+            && self
+                .store
+                .iter()
+                .all(|(_, slot)| slot.original_owner.is_none_or(&has_owner))
     }
 
     fn release_owner_slot(&mut self, owner: PlayerId, id: UnitId, held: Option<OwnerUnitSlot>) {
@@ -1799,7 +1812,9 @@ impl UnitStore {
                 self.release_owner_slot(owner, id, held);
                 self.owner_rosters.entry(recipient).or_default().insert(id);
             }
-            self.get_mut(id).unwrap().owner = recipient;
+            let slot = self.store.get_mut(id).unwrap();
+            slot.original_owner.get_or_insert(owner);
+            slot.unit.owner = recipient;
         }
         self.get_mut(id)
     }
@@ -1903,6 +1918,17 @@ impl UnitStore {
 
     pub fn get(&self, id: UnitId) -> Option<&Unit> {
         self.store.get(id).map(|slot| &slot.unit)
+    }
+
+    pub(crate) fn original_owner(&self, id: UnitId) -> Option<PlayerId> {
+        let slot = self.store.get(id)?;
+        Some(slot.original_owner.unwrap_or(slot.unit.owner))
+    }
+
+    pub(crate) fn restore_original_owner(&mut self, id: UnitId, owner: PlayerId) {
+        if let Some(slot) = self.store.get_mut(id) {
+            slot.original_owner.get_or_insert(owner);
+        }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (UnitId, &Unit)> {

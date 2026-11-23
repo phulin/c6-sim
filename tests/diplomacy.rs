@@ -1243,11 +1243,12 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
     d::grant_envoys(&rules, &mut game, b, cs, 5);
     d::grant_envoys(&rules, &mut game, a, cs, 3);
     game.players.get_mut(a).unwrap().unassigned_envoys = 4;
+    place_levy_on_open_plots(&mut game, cs);
     let warrior = game.players.get(cs).unwrap().units[0];
     let levy = Command::LevyArmy { city_state: cs };
     let levy_price = d::levy_price(&rules, &game, b, cs);
     assert!(levy_price > 0);
-    game.players.get_mut(b).unwrap().gold = 2 * levy_price;
+    game.players.get_mut(b).unwrap().gold = 2 * levy_price + 1;
     act(&rules, &mut game, b, levy.clone());
     act(
         &rules,
@@ -1300,9 +1301,9 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
     d::grant_envoys(&sim.rules, &mut sim.game, b, cs, 1);
     assert!(c6_sim::systems::is_at_war(&sim.game, a, cs));
     act(&sim.rules, &mut sim.game, b, levy);
-    assert_eq!(sim.game.players.get(b).unwrap().gold, 0);
+    assert_eq!(sim.game.players.get(b).unwrap().gold, 1);
     let mut expired = sim.game.clone();
-    expired.turn = expired.systems.diplomacy.levies.last().unwrap().expires;
+    expire_test_levy(&sim.rules, &mut expired, cs);
     d::apply_checked(&sim.rules, &mut expired, a, envoy).unwrap();
     assert_eq!(
         pacification_moments(&expired),
@@ -1328,6 +1329,34 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
         ]
     );
     assert_eq!(era_score_without_discoveries(&sim.game), first_score + 8);
+}
+
+fn expire_test_levy(rules: &Ruleset, game: &mut Game, city_state: PlayerId) {
+    game.systems
+        .diplomacy
+        .levies
+        .last_mut()
+        .unwrap()
+        .stock_turns_remaining = Some(1);
+    assert_eq!(d::on_player_turn(rules, game, city_state).len(), 1);
+}
+
+fn place_levy_on_open_plots(game: &mut Game, city_state: PlayerId) {
+    let units = game.players.get(city_state).unwrap().units.clone();
+    let plots: Vec<_> = game
+        .board
+        .ids()
+        .filter(|&plot| {
+            let tile = game.board.get(plot).unwrap();
+            tile.owner.is_none()
+                && c6_sim::query::is_passable_land(tile)
+                && game.units.iter().all(|(_, unit)| unit.plot != plot)
+        })
+        .take(units.len())
+        .collect();
+    for (id, plot) in units.into_iter().zip(plots) {
+        game.units.get_mut(id).unwrap().plot = plot;
+    }
 }
 
 #[test]
@@ -1356,6 +1385,7 @@ fn army_levy_scores_each_purchase_with_a_six_tile_wartime_threshold() {
     game.world.wonders.insert("taj_mahal".into(), taj);
     d::grant_envoys(&rules, &mut game, a, cs, 3);
     game.players.get_mut(a).unwrap().gold = 50_000;
+    place_levy_on_open_plots(&mut game, cs);
     let score = game.players.get(a).unwrap().era_score;
     act(
         &rules,
@@ -1371,12 +1401,12 @@ fn army_levy_scores_each_purchase_with_a_six_tile_wartime_threshold() {
     assert!(d::apply_checked(&rules, &mut game, a, levy.clone()).is_err());
     assert_eq!(game.players.get(a).unwrap().era_score, score + 1);
     game.turn = 30;
-    d::advance_levies(&rules, &mut game);
+    expire_test_levy(&rules, &mut game, cs);
     city(&mut game, b, near, 1);
     act(&rules, &mut game, a, levy.clone());
     assert_eq!(game.players.get(a).unwrap().era_score, score + 4);
     game.turn = 60;
-    d::advance_levies(&rules, &mut game);
+    expire_test_levy(&rules, &mut game, cs);
     d::peace_after_liberation(&mut game, a, b);
     act(&rules, &mut game, a, levy);
     assert_eq!(game.players.get(a).unwrap().era_score, score + 5);

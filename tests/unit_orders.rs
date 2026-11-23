@@ -1684,6 +1684,7 @@ fn loaded_levied_carrier_rejects_atomically() {
             expires: sim.game.turn + 30,
             paid: 0,
             returned: false,
+            stock_turns_remaining: None,
         });
     let before = sim.snapshot_json().unwrap();
     assert!(

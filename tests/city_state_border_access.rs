@@ -139,13 +139,13 @@ fn send_envoy(sim: &mut Simulator) -> Vec<String> {
 }
 
 #[test]
-fn tying_the_lead_expels_the_former_suzerains_army_and_returns_the_levy_first() {
+fn tying_the_lead_expels_the_former_suzerains_army_before_returning_the_levy() {
     let (mut sim, _) = fixture();
     let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
     let missionary = unit(&mut sim.game, FORMER, "missionary", BORDER);
     let levied = unit(&mut sim.game, CITY_STATE, "warrior", LEVY_PLOT);
     let price = diplomacy::levy_price(&sim.rules, &sim.game, FORMER, CITY_STATE);
-    sim.game.players.get_mut(FORMER).unwrap().gold = price;
+    sim.game.players.get_mut(FORMER).unwrap().gold = price + 1;
     diplomacy::apply_checked(
         &sim.rules,
         &mut sim.game,
@@ -178,13 +178,51 @@ fn tying_the_lead_expels_the_former_suzerains_army_and_returns_the_levy_first() 
     assert_eq!(sim.game.units.get(warrior).unwrap().plot, nearest);
     assert_eq!(sim.game.units.get(missionary).unwrap().plot, BORDER);
     let levied = sim.game.units.get(levied).unwrap();
-    assert_eq!((levied.owner, levied.plot), (CITY_STATE, LEVY_PLOT));
+    assert_eq!(levied.owner, CITY_STATE);
+    assert_ne!(levied.plot, LEVY_PLOT);
     assert_eq!(sim.game.rng, rng);
     assert!(
         events
             .iter()
             .any(|event| event == "A unit was expelled after losing suzerainty")
     );
+}
+
+#[test]
+fn lost_suzerainty_expels_levied_units_before_aligning_the_new_suzerains_war() {
+    let (mut sim, _) = fixture();
+    let levied = unit(&mut sim.game, CITY_STATE, "warrior", LEVY_PLOT);
+    sim.game.diplomacy.relation_mut(FORMER, RIVAL).at_war = true;
+    let price = diplomacy::levy_price(&sim.rules, &sim.game, FORMER, CITY_STATE);
+    sim.game.players.get_mut(FORMER).unwrap().gold = price + 1;
+    diplomacy::apply_checked(
+        &sim.rules,
+        &mut sim.game,
+        FORMER,
+        DiplomaticCommand::LevyArmy {
+            city_state: CITY_STATE,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(levied).unwrap().plot, LEVY_PLOT);
+    assert!(is_at_war(&sim.game, CITY_STATE, RIVAL));
+    assert!(!is_at_war(&sim.game, CITY_STATE, FORMER));
+    let expected = sim
+        .game
+        .board
+        .neighbors(LEVY_PLOT)
+        .into_iter()
+        .filter(|&plot| sim.game.board.get(plot).unwrap().owner.is_none())
+        .min()
+        .unwrap();
+
+    diplomacy::grant_envoys(&sim.rules, &mut sim.game, RIVAL, CITY_STATE, 2);
+
+    assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(RIVAL));
+    assert!(!is_at_war(&sim.game, CITY_STATE, RIVAL));
+    assert!(is_at_war(&sim.game, CITY_STATE, FORMER));
+    let unit = sim.game.units.get(levied).unwrap();
+    assert_eq!((unit.owner, unit.plot), (CITY_STATE, expected));
 }
 
 #[test]
@@ -211,16 +249,24 @@ fn early_passage_and_portugal_keep_access_after_suzerainty_ends() {
 }
 
 #[test]
-fn war_with_the_new_suzerain_preserves_access_after_city_state_alignment() {
+fn war_with_the_new_suzerain_does_not_prevent_earlier_border_expulsion() {
     let (mut sim, _) = fixture();
     let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
     sim.game.diplomacy.relation_mut(FORMER, RIVAL).at_war = true;
+    let expected = sim
+        .game
+        .board
+        .neighbors(BORDER)
+        .into_iter()
+        .filter(|&plot| sim.game.board.get(plot).unwrap().owner.is_none())
+        .min()
+        .unwrap();
 
     diplomacy::grant_envoys(&sim.rules, &mut sim.game, RIVAL, CITY_STATE, 2);
 
     assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(RIVAL));
     assert!(c6_sim::systems::is_at_war(&sim.game, FORMER, CITY_STATE));
-    assert_eq!(sim.game.units.get(warrior).unwrap().plot, BORDER);
+    assert_eq!(sim.game.units.get(warrior).unwrap().plot, expected);
 }
 
 #[test]

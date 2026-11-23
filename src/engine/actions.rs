@@ -1763,6 +1763,10 @@ pub(super) fn consume_charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
 }
 fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, target: &str) -> UnitId {
     let old = game.units.get(old_id).unwrap().clone();
+    let original_owner = game
+        .units
+        .original_owner(old_id)
+        .filter(|&owner| owner != old.owner);
     let definition = &rules.units[target];
     let rank = crate::tactics::formation(game, old_id);
     let level = crate::tactics::promotion_level(game, old_id);
@@ -1794,6 +1798,11 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         None,
         UnitAcquisitionSource::Grant,
     );
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && let Some(owner) = original_owner
+    {
+        game.units.restore_original_owner(id, owner);
+    }
     let unit = game.units.get_mut(id).unwrap();
     if rules.id == crate::content::STOCK_RULESET_ID {
         unit.standing_order = old.upgrade_waiting_order();

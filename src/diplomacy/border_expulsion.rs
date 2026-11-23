@@ -303,11 +303,21 @@ fn nearest_founding_landing<T>(
     owner: PlayerId,
     legal: impl Fn(PlotId) -> Option<T>,
 ) -> Option<(PlotId, T)> {
+    nearest_revealed_landing(game, origin, owner, origin, legal)
+}
+
+fn nearest_revealed_landing<T>(
+    game: &Game,
+    origin: PlotId,
+    owner: PlayerId,
+    area_origin: PlotId,
+    legal: impl Fn(PlotId) -> Option<T>,
+) -> Option<(PlotId, T)> {
     const RADIUS: i32 = 10;
     let revealed = &game.players.get(owner)?.discovered;
-    let area = founding_area(game, origin);
     let geometry = game.board.geometry();
     let hex = geometry.hex(origin)?;
+    let area = founding_area(game, area_origin);
     let mut best = None;
     for dq in -RADIUS..=RADIUS {
         for dr in (-RADIUS).max(-dq - RADIUS)..=RADIUS.min(-dq + RADIUS) {
@@ -333,6 +343,91 @@ fn nearest_founding_landing<T>(
         }
     }
     best.map(|(_, plot, landing)| (plot, landing))
+}
+
+pub(super) fn recheck_levied_unit_placement(rules: &Ruleset, game: &mut Game, id: UnitId) -> bool {
+    let unit = game.units.get(id).unwrap();
+    let owner = unit.owner;
+    let origin = unit.plot;
+    let domain = rules.units.get_kind(&unit.kind).unwrap().domain;
+    if let Some(embarked) = levy_landing(rules, game, id, origin) {
+        game.units.get_mut(id).unwrap().embarked = embarked;
+        return true;
+    }
+    let Some(tile) = game.board.get(origin) else {
+        return false;
+    };
+    let area_origin = if domain == Domain::Sea && !query::is_water(tile) {
+        game.board
+            .ids()
+            .filter(|&plot| game.board.get(plot).is_some_and(query::is_water))
+            .min_by_key(|&plot| game.board.distance(origin, plot))
+            .unwrap_or(origin)
+    } else {
+        origin
+    };
+    let landing = nearest_revealed_landing(game, origin, owner, area_origin, |plot| {
+        levy_landing(rules, game, id, plot)
+    });
+    if let Some((plot, embarked)) = landing {
+        relocate_unit(rules, game, id, plot, embarked);
+        true
+    } else {
+        false
+    }
+}
+
+fn levy_landing(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Option<bool> {
+    let unit = game.units.get(id)?;
+    let definition = rules.units.get_kind(&unit.kind)?;
+    let tile = game.board.get(to)?;
+    let capabilities = query::movement_capabilities(rules, game, id)?;
+    let passage = crate::canals::naval_passage(rules, game, to);
+    let defended_city = tile
+        .city
+        .and_then(|city| game.cities.get(city))
+        .is_some_and(|city| {
+            city.owner != unit.owner && tactics::historical_district_base_strength(game, city) > 0
+        });
+    let defended_district = query::movement::defensible_district_on_tile(rules, game, tile)
+        .and_then(|district| game.cities.get(district.city))
+        .is_some_and(|city| {
+            city.owner != unit.owner && tactics::historical_district_base_strength(game, city) > 0
+        });
+    if !query::terrain_entry_allowed_with_passage(&capabilities, tile, passage)
+        || !crate::geography::passable(game, to)
+        || !territorial_entry_allowed(rules, game, id, tile.owner)
+        || defended_city
+        || defended_district
+    {
+        return None;
+    }
+    let layer = founding_layer(&unit.kind);
+    let blocked_by_unit = game.units.iter().any(|(other, occupant)| {
+        other != id
+            && occupant.hp > 0
+            && occupied_plot(game, other, occupant) == to
+            && founding_layer(&occupant.kind) == layer
+            && (occupant.owner != unit.owner
+                || rules.units.get_kind(&occupant.kind).is_some_and(|other| {
+                    other.domain == definition.domain
+                        && other.formation_class() == definition.formation_class()
+                }))
+    });
+    let blocked_by_person = layer == FoundingLayer::Main
+        && game.systems.culture.people.iter().any(|person| {
+            person.owner != unit.owner
+                && person.charges > 0
+                && person.on_map().is_some_and(|(plot, _)| plot == to)
+        });
+    if blocked_by_unit || blocked_by_person {
+        return None;
+    }
+    Some(crate::bridges::embarked_on(
+        definition.domain,
+        query::is_water(tile),
+        || crate::bridges::stock_deck(rules, game, to) && !unit.embarked,
+    ))
 }
 
 fn founding_area(game: &Game, origin: PlotId) -> BTreeSet<PlotId> {
@@ -512,18 +607,8 @@ fn legal_landing(
         || !game.units.iter().any(|(other, occupant)| {
             // Parked aircraft follow the carrier's authoritative position before
             // the air checkpoint updates the cached unit position.
-            let occupied_plot = match game.systems.air.aircraft.get(&other) {
-                Some(Aircraft {
-                    base: Base::Carrier(carrier),
-                    patrol: None,
-                }) => game
-                    .units
-                    .get(*carrier)
-                    .map_or(occupant.plot, |home| home.plot),
-                _ => occupant.plot,
-            };
             other != id
-                && occupied_plot == to
+                && occupied_plot(game, other, occupant) == to
                 && (!founding || layer == founding_layer(&occupant.kind))
                 && (!deck
                     || landing_on_deck
@@ -536,6 +621,16 @@ fn legal_landing(
                 )
         }))
     .then_some(embarked)
+}
+
+fn occupied_plot(game: &Game, id: UnitId, unit: &Unit) -> PlotId {
+    match game.systems.air.aircraft.get(&id) {
+        Some(Aircraft {
+            base: Base::Carrier(carrier),
+            patrol: None,
+        }) => game.units.get(*carrier).map_or(unit.plot, |home| home.plot),
+        _ => unit.plot,
+    }
 }
 
 fn foreign_site_blocks_placement(game: &Game, visitor: PlayerId, plot: PlotId) -> bool {

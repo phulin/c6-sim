@@ -240,46 +240,99 @@ pub struct ArmyLevy {
     pub expires: u32,
     pub paid: i32,
     pub returned: bool,
+    /// City-State activations still owed by a stock levy. Older records use `expires`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_turns_remaining: Option<u32>,
 }
 pub(crate) struct LevyPlan {
     levy: ArmyLevy,
+    duration: u32,
 }
 
 fn levy_units<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city_state: PlayerId,
-) -> impl Iterator<Item = (UnitId, i32)> + 'a {
-    game.units
-        .iter()
-        .filter(move |(_, u)| u.owner == city_state)
-        .filter_map(move |(id, u)| {
-            let d = rules.units.get(u.kind.as_str())?;
-            (!matches!(
-                d.class,
-                crate::rules::UnitClass::Civilian | crate::rules::UnitClass::Religious
-            ))
-            .then_some((id, d.cost))
+) -> impl Iterator<Item = (UnitId, &'a crate::rules::UnitDef)> + 'a {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    stock
+        .then(|| game.units.ids_for_owner_in_slot_order(city_state))
+        .into_iter()
+        .flatten()
+        .chain((!stock).then(|| game.units.ids()).into_iter().flatten())
+        .filter_map(move |id| {
+            let kind = if let Some(unit) = game.units.get(id) {
+                if unit.owner != city_state
+                    || stock && (unit.hp <= 0 || game.units.original_owner(id) != Some(city_state))
+                {
+                    return None;
+                }
+                &unit.kind
+            } else {
+                &game
+                    .units
+                    .unplaced(id)
+                    .filter(|u| u.owner == city_state)?
+                    .kind
+            };
+            let definition = rules.units.get_kind(kind)?;
+            let eligible = if stock {
+                definition.melee > 0
+                    || definition.ranged > 0
+                    || definition.bombard > 0
+                    || definition.formation_class() == crate::rules::FormationClass::Support
+            } else {
+                !matches!(
+                    definition.class,
+                    crate::rules::UnitClass::Civilian | crate::rules::UnitClass::Religious
+                )
+            };
+            eligible.then_some((id, definition))
         })
 }
-/// Undiscounted base levy price at Standard speed, in hundredths of Gold.
+/// Sum of the eligible units' raw Standard-speed costs, in hundredths.
 pub fn levy_cost(rules: &Ruleset, game: &Game, city_state: PlayerId) -> i32 {
     levy_units(rules, game, city_state)
-        .map(|(_, cost)| cost)
+        .map(|(_, definition)| definition.cost)
         .fold(0, i32::saturating_add)
 }
 /// Levy price at the saved Game Speed with the actor's discounts, in hundredths of Gold.
 pub fn levy_price(rules: &Ruleset, game: &Game, actor: PlayerId, city_state: PlayerId) -> i32 {
-    levy_price_from_base(game, actor, levy_cost(rules, game, city_state))
+    levy_price_from_units(rules, game, actor, levy_units(rules, game, city_state))
 }
-fn levy_price_from_base(game: &Game, actor: PlayerId, cost: i32) -> i32 {
-    let speed = crate::environment::speed_percent(game);
-    let mut paid = i64::from(cost) * i64::from(speed) / 100;
-    if game
+
+fn levy_price_from_units<'a>(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    units: impl Iterator<Item = (UnitId, &'a crate::rules::UnitDef)>,
+) -> i32 {
+    let sumeria = game
         .players
         .get(actor)
-        .is_some_and(|p| p.civilization == "sumeria")
-    {
+        .is_some_and(|p| p.civilization == "sumeria");
+    let foreign_ministry = has_foreign_ministry(game, actor);
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        let speed = i128::from(crate::environment::speed_percent(game));
+        // Each definition's whole Production cost enters the Gold conversion separately.
+        // Gold from Production is ×4, and the levy surcharge retains 25%.
+        let mut price_q8 = units
+            .map(|(_, definition)| i128::from(definition.cost) * speed / 10_000)
+            .sum::<i128>()
+            * 256;
+        if sumeria {
+            price_q8 /= 2;
+        }
+        if foreign_ministry {
+            price_q8 /= 2;
+        }
+        return (price_q8 / 256).clamp(0, i128::from(i32::MAX / 100)) as i32 * 100;
+    }
+
+    let cost = units.map(|(_, def)| def.cost).fold(0, i32::saturating_add);
+    let speed = crate::environment::speed_percent(game);
+    let mut paid = i64::from(cost) * i64::from(speed) / 100;
+    if sumeria {
         paid /= 2;
     }
     if game
@@ -289,20 +342,21 @@ fn levy_price_from_base(game: &Game, actor: PlayerId, cost: i32) -> i32 {
     {
         paid /= 4;
     }
-    if game.players.get(actor).is_some_and(|p| {
-        p.cities.iter().any(|&id| {
-            game.cities.get(id).is_some_and(|c| {
-                c.districts.iter().any(|&d| {
-                    game.districts
-                        .get(d)
-                        .is_some_and(|d| d.building_operational("foreign_ministry"))
-                })
-            })
-        })
-    }) {
+    if foreign_ministry {
         paid /= 2;
     }
     paid.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+fn has_foreign_ministry(game: &Game, actor: PlayerId) -> bool {
+    game.players
+        .get(actor)
+        .into_iter()
+        .flat_map(|player| &player.cities)
+        .filter_map(|&id| game.cities.get(id))
+        .flat_map(|city| &city.districts)
+        .filter_map(|&id| game.districts.get(id))
+        .any(|district| district.building_operational("foreign_ministry"))
 }
 pub(super) fn prepare_levy(
     rules: &Ruleset,
@@ -329,27 +383,46 @@ pub(super) fn prepare_levy(
     {
         return Err("army already levied");
     }
-    let mut units = Vec::new();
-    let mut cost = 0i32;
-    for (unit, production_cost) in levy_units(rules, game, city_state) {
-        units.push(unit);
-        cost = cost.saturating_add(production_cost);
-    }
-    let paid = levy_price_from_base(game, actor, cost);
-    if paid <= 0 || game.players.get(actor).is_none_or(|p| p.gold < paid) {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let army: Vec<_> = levy_units(rules, game, city_state).collect();
+    let paid = levy_price_from_units(rules, game, actor, army.iter().copied());
+    let can_pay = game.players.get(actor).is_some_and(|player| {
+        if stock {
+            player.gold > paid
+        } else {
+            paid > 0 && player.gold >= paid
+        }
+    });
+    if army.is_empty() || !can_pay {
         return Err("no eligible army or insufficient levy gold");
+    }
+    let mut units = Vec::with_capacity(army.len());
+    for (unit, _) in army {
+        if game.units.get(unit).is_some() {
+            crate::lifecycle::check_unit_transfer(
+                game,
+                unit,
+                actor,
+                &crate::lifecycle::UnitTransfer::Levy,
+            )
+            .map_err(|_| "levy includes a unit with unsupported ownership transfer")?;
+        }
+        units.push(unit);
     }
     let speed = u64::from(crate::environment::speed_percent(game));
     let duration = (30 * speed / 100).max(1) as u32;
+    let rounds = duration - u32::from(stock && game.active_player < city_state);
     Ok(LevyPlan {
         levy: ArmyLevy {
             city_state,
             controller: actor,
             units,
-            expires: game.turn.saturating_add(duration),
+            expires: game.turn.saturating_add(rounds),
             paid,
             returned: false,
+            stock_turns_remaining: stock.then_some(duration),
         },
+        duration,
     })
 }
 pub(super) fn levy_offer_gold(
@@ -374,10 +447,10 @@ pub fn validate_levy(
 }
 impl LevyPlan {
     pub(super) fn execute(self, rules: &Ruleset, game: &mut Game) -> u32 {
-        let Self { levy } = self;
+        let Self { mut levy, duration } = self;
         let actor = levy.controller;
         let city_state = levy.city_state;
-        let duration = levy.expires - game.turn;
+        let stock = levy.stock_turns_remaining.is_some();
         let near_enemy = game.cities.iter().any(|(_, city)| {
             city.owner == city_state
                 && game.cities.iter().any(|(_, enemy)| {
@@ -390,20 +463,45 @@ impl LevyPlan {
                             .is_some_and(|distance| distance <= 6)
                 })
         });
-        for &id in &levy.units {
-            crate::lifecycle::transfer_unit(
-                rules,
-                game,
-                id,
-                actor,
-                crate::lifecycle::UnitTransfer::Levy,
-            )
-            .expect("validated levy players and units exist");
+        if stock {
+            game.players.get_mut(actor).unwrap().gold -= levy.paid;
+        }
+        let units = std::mem::take(&mut levy.units);
+        let mut acquired = Vec::new();
+        for id in units {
+            if stock {
+                if !transfer_stock_levied_unit(rules, game, id, actor) {
+                    continue;
+                }
+            } else {
+                crate::lifecycle::transfer_unit(
+                    rules,
+                    game,
+                    id,
+                    actor,
+                    crate::lifecycle::UnitTransfer::Levy,
+                )
+                .expect("validated levy players and units exist");
+            }
+            levy.units.push(id);
             if let Some(kind) = game.units.get(id).map(|u| u.kind.clone()) {
-                on_unit_acquired(rules, game, actor, &kind);
+                if stock {
+                    acquired.push(kind);
+                } else {
+                    on_unit_acquired(rules, game, actor, &kind);
+                }
             }
         }
-        game.players.get_mut(actor).unwrap().gold -= levy.paid;
+        let authored_levy = if stock {
+            game.systems.diplomacy.levies.push(levy);
+            for kind in acquired {
+                on_unit_acquired(rules, game, actor, &kind);
+            }
+            None
+        } else {
+            game.players.get_mut(actor).unwrap().gold -= levy.paid;
+            Some(levy)
+        };
         if game
             .players
             .get(actor)
@@ -411,7 +509,9 @@ impl LevyPlan {
         {
             grant_envoys(rules, game, actor, city_state, 2);
         }
-        game.systems.diplomacy.levies.push(levy);
+        if let Some(levy) = authored_levy {
+            game.systems.diplomacy.levies.push(levy);
+        }
         historic_moment(
             game,
             actor,
@@ -422,6 +522,39 @@ impl LevyPlan {
         );
         duration
     }
+}
+
+fn transfer_stock_levied_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    recipient: PlayerId,
+) -> bool {
+    if game.units.unplaced(id).is_some() {
+        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+        return false;
+    }
+    crate::lifecycle::transfer_unit(
+        rules,
+        game,
+        id,
+        recipient,
+        crate::lifecycle::UnitTransfer::Levy,
+    )
+    .expect("validated levy players and units exist");
+    game.systems.air.aircraft.remove(&id);
+    if !super::border_expulsion::recheck_levied_unit_placement(rules, game, id) {
+        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+        return false;
+    }
+    let unit = game.units.get_mut(id).unwrap();
+    unit.mark_activity();
+    unit.activity = UnitActivity::Active;
+    unit.movement = crate::MovementPoints::ZERO;
+    unit.attacks_remaining = 1;
+    unit.upgrade_finished_moves = false;
+    unit.recovery_eligible = Some(false);
+    true
 }
 pub fn levy_army(
     rules: &Ruleset,
@@ -441,6 +574,34 @@ pub fn levy_army(
     }]
 }
 pub fn advance_levies(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    settle_levies(rules, game, None)
+}
+
+pub(super) fn advance_stock_levy_activation(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+) -> Vec<String> {
+    if rules.id != crate::content::STOCK_RULESET_ID || !is_living_city_state(game, actor) {
+        return Vec::new();
+    }
+    for levy in &mut game.systems.diplomacy.levies {
+        if !levy.returned
+            && levy.city_state == actor
+            && let Some(remaining) = &mut levy.stock_turns_remaining
+        {
+            *remaining = remaining.saturating_sub(1);
+        }
+    }
+    settle_levies(rules, game, Some(actor))
+}
+
+fn settle_levies(
+    rules: &Ruleset,
+    game: &mut Game,
+    city_state_turn: Option<PlayerId>,
+) -> Vec<String> {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let returning: Vec<_> = game
         .systems
         .diplomacy
@@ -448,41 +609,75 @@ pub fn advance_levies(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .iter()
         .enumerate()
         .filter(|(_, l)| {
+            let expired = if stock {
+                city_state_turn == Some(l.city_state)
+                    && l.stock_turns_remaining
+                        .map_or(game.turn >= l.expires, |n| n == 0)
+            } else {
+                game.turn >= l.expires
+            };
             !l.returned
-                && (game.turn >= l.expires
+                && (expired
+                    || stock && !is_living_city_state(game, l.city_state)
                     || suzerain(game, l.city_state) != Some(l.controller)
-                    || crate::systems::is_at_war(game, l.controller, l.city_state))
+                    || !stock && crate::systems::is_at_war(game, l.controller, l.city_state))
         })
-        .map(|(i, l)| (i, l.city_state, l.controller, l.units.clone()))
+        .map(|(i, _)| i)
         .collect();
     let mut events = vec![];
-    for (i, cs, controller, units) in returning {
+    for i in returning {
+        let levy = &game.systems.diplomacy.levies[i];
+        let cs = levy.city_state;
+        let controller = levy.controller;
+        let legacy = levy.stock_turns_remaining.is_none();
+        let units: Vec<_> = if stock {
+            game.units
+                .ids_for_owner_in_slot_order(controller)
+                .filter(|id| levy.units.contains(id))
+                .collect()
+        } else {
+            levy.units.clone()
+        };
+        game.systems.diplomacy.levies[i].returned = true;
         for id in units {
-            if game.units.get(id).is_some_and(|u| u.owner == controller) {
-                crate::lifecycle::transfer_unit(
-                    rules,
-                    game,
-                    id,
-                    cs,
-                    crate::lifecycle::UnitTransfer::Levy,
-                )
-                .expect("recorded levy players and units exist");
+            if game
+                .units
+                .get(id)
+                .is_some_and(|u| u.owner == controller && (!stock || u.hp > 0))
+            {
+                if stock {
+                    if legacy {
+                        game.units.restore_original_owner(id, cs);
+                    }
+                    if is_living_city_state(game, cs) {
+                        transfer_stock_levied_unit(rules, game, id, cs);
+                    } else {
+                        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+                    }
+                } else {
+                    crate::lifecycle::transfer_unit(
+                        rules,
+                        game,
+                        id,
+                        cs,
+                        crate::lifecycle::UnitTransfer::Levy,
+                    )
+                    .expect("recorded levy players and units exist");
+                }
             }
         }
-        game.systems.diplomacy.levies[i].returned = true;
         events.push(format!("City-state {} levy returned", cs.0));
     }
     events
 }
 
-pub(super) fn finish_envoy_levies(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
+pub(super) fn interrupted_envoy_levy(
+    game: &Game,
     city_state: PlayerId,
     enemy_controller: Option<PlayerId>,
-) {
-    let interrupted = enemy_controller.and_then(|former| {
+    stock: bool,
+) -> Option<(usize, PlayerId)> {
+    enemy_controller.and_then(|former| {
         game.systems
             .diplomacy
             .levies
@@ -491,27 +686,14 @@ pub(super) fn finish_envoy_levies(
                 levy.city_state == city_state
                     && levy.controller == former
                     && !levy.returned
-                    && game.turn < levy.expires
+                    && (stock || game.turn < levy.expires)
                     && levy
                         .units
                         .iter()
                         .any(|&id| game.units.get(id).is_some_and(|unit| unit.owner == former))
             })
             .map(|index| (index, former))
-    });
-    advance_levies(rules, game);
-    if let Some((index, former_suzerain)) = interrupted
-        && game.systems.diplomacy.levies[index].returned
-    {
-        historic_moment(
-            game,
-            actor,
-            HistoricMoment::LeviedArmyStandsDown {
-                city_state,
-                former_suzerain,
-            },
-        );
-    }
+    })
 }
 pub fn citystate_great_people_bonus(game: &Game, city: CityId, class: &str) -> i32 {
     let Some(c) = game.cities.get(city) else {
@@ -2761,6 +2943,7 @@ pub fn validate_citystate_state(_rules: &Ruleset, game: &Game) -> Result<(), Str
                 .is_none_or(|p| p.kind != PlayerKind::Major)
             || levy.paid < 0
             || levy.city_state == levy.controller
+            || !levy.returned && levy.stock_turns_remaining == Some(0)
         {
             return Err("invalid levy player or payment".into());
         }

@@ -1358,8 +1358,12 @@ pub(crate) fn enact_nuclear_wars(
         }
     }
     if declared {
-        align_city_state_wars(game);
-        advance_levies(rules, game);
+        if stock_deals(game) {
+            super::settle_stock_suzerainty_change(rules, game, &BTreeSet::new(), &mut Vec::new());
+        } else {
+            align_city_state_wars(game);
+            advance_levies(rules, game);
+        }
     }
 }
 
@@ -1684,6 +1688,12 @@ fn settle_stock_deals(
 }
 
 pub(super) fn align_city_state_wars(game: &mut Game) -> BTreeSet<(PlayerId, PlayerId)> {
+    let mut ended = clear_stale_city_state_wars(game);
+    inherit_city_state_wars(game, &mut ended);
+    ended
+}
+
+pub(super) fn clear_stale_city_state_wars(game: &mut Game) -> BTreeSet<(PlayerId, PlayerId)> {
     let stale: Vec<_> = game
         .systems
         .diplomacy
@@ -1709,6 +1719,10 @@ pub(super) fn align_city_state_wars(game: &mut Game) -> BTreeSet<(PlayerId, Play
     for key in stale {
         end_aligned_war(game, key, &mut ended);
     }
+    ended
+}
+
+pub(super) fn inherit_city_state_wars(game: &mut Game, ended: &mut BTreeSet<(PlayerId, PlayerId)>) {
     let states: Vec<_> = game
         .players
         .iter()
@@ -1744,12 +1758,11 @@ pub(super) fn align_city_state_wars(game: &mut Game) -> BTreeSet<(PlayerId, Play
                     );
                     game.systems.diplomacy.aligned_wars.insert(key, suz);
                 } else if !war && old {
-                    end_aligned_war(game, key, &mut ended);
+                    end_aligned_war(game, key, ended);
                 }
             }
         }
     }
-    ended
 }
 
 fn end_aligned_war(game: &mut Game, key: u64, ended: &mut BTreeSet<(PlayerId, PlayerId)>) {

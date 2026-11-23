@@ -2311,6 +2311,7 @@ mod tests {
                 expires: sim.game.turn + 30,
                 paid: 0,
                 returned: false,
+                stock_turns_remaining: None,
             });
         sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
         assert_upgrade_option(&sim, unit, false);

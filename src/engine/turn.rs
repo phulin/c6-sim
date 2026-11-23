@@ -385,6 +385,7 @@ fn begin_activation(
     }
     crate::government::begin_activation(rules, game, actor);
     game.active_player = actor;
+    events.extend(crate::diplomacy::on_player_turn(rules, game, actor));
     crate::diplomacy::first_impressions::on_activation(game, actor);
     crate::diplomacy::opinion::on_activation(game, actor);
     if !stock {

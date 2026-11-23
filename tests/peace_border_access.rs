@@ -367,6 +367,8 @@ fn aligned_city_state_peace_checks_returned_levy_ownership_and_leaves_direct_war
         ),
     );
     game.turn = 30;
+    game.systems.diplomacy.levies[0].stock_turns_remaining = Some(1);
+    diplomacy::on_player_turn(&rules, &mut game, CITY_STATE);
     let events = diplomacy::apply_checked(&rules, &mut game, B, response(true)).unwrap();
     assert_eq!(events.iter().filter(|event| *event == EXPELLED).count(), 2);
     assert!(!is_at_war(&game, A, CITY_STATE));

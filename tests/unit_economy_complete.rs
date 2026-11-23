@@ -328,6 +328,7 @@ fn stock_field_upgrade_applies_raven_king_before_policy_cost_reduction() {
                     expires: sim.game.turn + 30,
                     paid: 10,
                     returned: false,
+                    stock_turns_remaining: None,
                 });
         }
         if let (Some(policy), Some(civic)) = (policy, civic) {

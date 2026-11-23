@@ -315,6 +315,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
     }
     if was_alive {
         if stock {
+            crate::diplomacy::advance_levies(rules, game);
             clear_stock_wars(game, owner);
         }
         crate::systems::retest_victory_after_player_change(game, owner);
