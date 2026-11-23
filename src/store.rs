@@ -43,6 +43,9 @@ impl<I: Id, T> Store<I, T> {
     pub fn new() -> Self {
         Self::default()
     }
+    pub(crate) fn slots(&self) -> impl ExactSizeIterator<Item = Option<&T>> {
+        self.slots.iter().map(Option::as_ref)
+    }
     pub fn insert(&mut self, value: T) -> I {
         let id = I::from_index(self.slots.len());
         self.slots.push(Some(value));

@@ -1064,27 +1064,85 @@ pub struct Unit {
     pub embarked: bool,
 }
 /// Stable unit instances with a shared, ruleset-bound key catalog in managed play.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default)]
 pub struct UnitStore {
-    #[serde(flatten)]
     store: Store<UnitId, Shared<StoredUnit>>,
     last_plot_entry: u64,
-    #[serde(skip)]
     names: Option<Arc<UnitTypeNames>>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 struct StoredUnit {
     #[serde(flatten)]
     unit: Unit,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     plot_entry: Option<PlotEntry>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct PlotEntry {
     plot: PlotId,
     order: u64,
+}
+
+impl Serialize for UnitStore {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+
+        struct Slots<'a>(&'a Store<UnitId, Shared<StoredUnit>>);
+
+        impl Serialize for Slots<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_seq(self.0.slots().map(|slot| slot.map(|slot| &slot.unit)))
+            }
+        }
+
+        struct PlotEntries<'a>(&'a Store<UnitId, Shared<StoredUnit>>);
+
+        impl Serialize for PlotEntries<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_map(
+                    self.0
+                        .iter()
+                        .filter_map(|(id, slot)| slot.plot_entry.map(|entry| (id, entry))),
+                )
+            }
+        }
+
+        let mut saved = serializer.serialize_struct("UnitStore", 3)?;
+        saved.serialize_field("slots", &Slots(&self.store))?;
+        saved.serialize_field("last_plot_entry", &self.last_plot_entry)?;
+        saved.serialize_field("plot_entries", &PlotEntries(&self.store))?;
+        saved.end()
+    }
+}
+
+fn deserialize_plot_entries<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<UnitId, PlotEntry>, D::Error> {
+    use serde::de::{Error, MapAccess, Visitor};
+
+    struct PlotEntries;
+
+    impl<'de> Visitor<'de> for PlotEntries {
+        type Value = BTreeMap<UnitId, PlotEntry>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a map from unit IDs to plot entries")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut entries = BTreeMap::new();
+            while let Some((id, entry)) = map.next_entry()? {
+                if entries.insert(id, entry).is_some() {
+                    return Err(A::Error::custom("duplicate plot entry for unit"));
+                }
+            }
+            Ok(entries)
+        }
+    }
+
+    deserializer.deserialize_map(PlotEntries)
 }
 
 impl<'de> Deserialize<'de> for UnitStore {
@@ -1095,17 +1153,31 @@ impl<'de> Deserialize<'de> for UnitStore {
             store: Store<UnitId, Shared<StoredUnit>>,
             #[serde(default)]
             last_plot_entry: u64,
+            #[serde(default, deserialize_with = "deserialize_plot_entries")]
+            plot_entries: BTreeMap<UnitId, PlotEntry>,
         }
 
         let Saved {
-            store,
+            mut store,
             last_plot_entry,
+            plot_entries,
         } = Saved::deserialize(deserializer)?;
         // Leave room for future placements even in a snapshot with an authored counter.
         if last_plot_entry > i64::MAX as u64 {
             return Err(serde::de::Error::custom(
                 "unit plot entry counter out of range",
             ));
+        }
+        for (id, entry) in plot_entries {
+            let slot = store
+                .get_mut(id)
+                .ok_or_else(|| serde::de::Error::custom("plot entry for missing unit"))?;
+            if slot.plot_entry.is_some_and(|inline| inline != entry) {
+                return Err(serde::de::Error::custom(
+                    "conflicting plot entries for unit",
+                ));
+            }
+            slot.plot_entry = Some(entry);
         }
         let mut used_orders = BTreeSet::new();
         for (_, slot) in store.iter() {
@@ -1968,7 +2040,7 @@ mod building_inventory_tests {
 
 #[cfg(test)]
 mod plot_entry_tests {
-    use super::{PlotId, Unit, UnitStore};
+    use super::{PlotId, Unit, UnitId, UnitStore};
 
     fn resident(plot: PlotId) -> Unit {
         Unit {
@@ -1997,6 +2069,19 @@ mod plot_entry_tests {
         units.remove(newest).unwrap();
         let last_plot_entry = units.last_plot_entry;
         let snapshot = serde_json::to_string(&units).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+        assert_eq!(
+            wire["slots"],
+            serde_json::json!([units.get(first), units.get(second), null])
+        );
+        assert_eq!(
+            wire["plot_entries"],
+            serde_json::json!({
+                "0": {"plot": 1, "order": 4},
+                "1": {"plot": 1, "order": 2},
+            })
+        );
+        assert_eq!(wire["last_plot_entry"], 5);
         let mut resumed: UnitStore = serde_json::from_str(&snapshot).unwrap();
         assert_eq!(resumed.last_plot_entry, last_plot_entry);
         assert_eq!(
@@ -2021,8 +2106,8 @@ mod plot_entry_tests {
         let other = PlotId(2);
         let legacy = serde_json::json!({"slots": [resident(home), resident(home)]});
         let mut units: UnitStore = serde_json::from_value(legacy).unwrap();
-        let first = super::UnitId(0);
-        let second = super::UnitId(1);
+        let first = UnitId(0);
+        let second = UnitId(1);
         let third = units.insert(resident(other));
         let fourth = units.insert(resident(home));
         units.get_mut(third).unwrap().plot = home;
@@ -2040,6 +2125,38 @@ mod plot_entry_tests {
         );
         let value = serde_json::to_value(&units).unwrap();
         assert_eq!(value["slots"][0]["plot"], home.0);
+        let resumed: UnitStore = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            resumed.ids_at_plot_in_entry_order(home),
+            vec![second, third, fourth, first]
+        );
+    }
+
+    #[test]
+    fn plot_entries_migrate_inline_stamps() {
+        let home = PlotId(1);
+        let mut returning = serde_json::to_value(resident(home)).unwrap();
+        returning["plot_entry"] = serde_json::json!({"plot": 1, "order": 4});
+        let mut waiting = serde_json::to_value(resident(home)).unwrap();
+        waiting["plot_entry"] = serde_json::json!({"plot": 1, "order": 2});
+        let inline = serde_json::json!({
+            "slots": [returning, null, waiting],
+            "last_plot_entry": 5,
+        });
+        let mut resumed: UnitStore = serde_json::from_value(inline).unwrap();
+        assert_eq!(
+            resumed.ids_at_plot_in_entry_order(home),
+            vec![UnitId(2), UnitId(0)]
+        );
+        let migrated = serde_json::to_value(&resumed).unwrap();
+        assert_eq!(
+            migrated["slots"],
+            serde_json::json!([resident(home), null, resident(home)])
+        );
+        assert_eq!(migrated["plot_entries"]["0"]["order"], 4);
+        assert_eq!(migrated["plot_entries"]["2"]["order"], 2);
+        assert_eq!(resumed.insert(resident(home)), UnitId(3));
+        assert_eq!(resumed.last_plot_entry, 6);
     }
 
     #[test]
@@ -2047,15 +2164,36 @@ mod plot_entry_tests {
         let mut units = UnitStore::new();
         units.insert(resident(PlotId(1)));
         units.insert(resident(PlotId(2)));
+        let removed = units.insert(resident(PlotId(2)));
+        units.remove(removed).unwrap();
         let valid = serde_json::to_value(units).unwrap();
-        for order in [0, 2, 3] {
+        for order in [0, 2, 4] {
             let mut invalid = valid.clone();
-            invalid["slots"][0]["plot_entry"]["order"] = order.into();
+            invalid["plot_entries"]["0"]["order"] = order.into();
             assert!(serde_json::from_value::<UnitStore>(invalid).is_err());
         }
-        let mut invalid = valid;
+        for missing in ["2", "3"] {
+            let mut invalid = valid.clone();
+            invalid["plot_entries"][missing] = serde_json::json!({"plot": 2, "order": 3});
+            assert!(serde_json::from_value::<UnitStore>(invalid).is_err());
+        }
+        let mut invalid = valid.clone();
+        invalid["slots"][0]["plot_entry"] = serde_json::json!({"plot": 2, "order": 1});
+        assert!(serde_json::from_value::<UnitStore>(invalid).is_err());
+        let mut invalid = valid.clone();
         invalid["last_plot_entry"] = u64::MAX.into();
         assert!(serde_json::from_value::<UnitStore>(invalid).is_err());
+
+        let duplicate_key = format!(
+            r#"{{"slots":{},"last_plot_entry":3,"plot_entries":{{"0":{{"plot":1,"order":1}},"0":{{"plot":1,"order":3}}}}}}"#,
+            valid["slots"],
+        );
+        assert!(
+            serde_json::from_str::<UnitStore>(&duplicate_key)
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate plot entry for unit")
+        );
     }
 }
 
