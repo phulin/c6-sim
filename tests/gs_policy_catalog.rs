@@ -307,6 +307,7 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     assert!(
         ordinary_content::active_policy_keys(&s.rules, &s.game, A).any(|key| key == "god_king")
     );
+    assert!(!ordinary_content::active_policy_keys(&s.rules, &s.game, A).any(|key| key == policy));
     let view = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
     assert!(view.current.contains(policy));
     assert!(view.repair_required);
