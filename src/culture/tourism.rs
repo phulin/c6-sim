@@ -419,7 +419,7 @@ fn tourism_sources_in(
             out.secular += n;
         }
     }
-    for (key, &city) in &game.world.wonders {
+    for (key, &city) in game.world.operational_wonders() {
         if included(city) && owned(game, actor, city) {
             let mut percent = 100;
             percent += crate::environment::governed_wonder_tourism_percent(game, city) - 100;

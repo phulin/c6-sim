@@ -9,7 +9,7 @@ use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use assignments::{CityJobs, add_citizen_yields};
+pub(crate) use assignments::{CityJobs, add_citizen_yields, assigned_specialists};
 pub use assignments::{assign_citizens, citizen_tiles, specialist_yields};
 pub use reconciliation::reconcile;
 pub(crate) use reconciliation::{CitizenChanges, reconcile_changes};

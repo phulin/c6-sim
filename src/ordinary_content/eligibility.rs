@@ -496,8 +496,7 @@ pub(crate) fn move_city_policy_slot_grants(
     const STOCK_ORDER: [&str; 4] = ["alhambra", "forbidden_city", "potala_palace", "big_ben"];
     let mut wonders: Vec<_> = game
         .world
-        .wonders
-        .iter()
+        .operational_wonders()
         .filter(|&(_, &source)| source == city)
         .map(|(kind, _)| kind.as_str())
         .collect();

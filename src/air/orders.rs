@@ -159,9 +159,9 @@ impl<'a> Orders<'a> {
                 plot,
             } => self.launch_origin(launcher).is_some_and(|(from, range)| {
                 self.device_available(device)
-                    && self.player.visible.contains(&plot)
-                    && plot != from
-                    && self.in_range(from, plot, range)
+                    && (self.player.discovered.contains(&plot)
+                        || self.player.visible.contains(&plot))
+                    && wmd::in_launch_range(self.facts.distance(from, plot), device, range)
             }),
             Command::CleanFallout { unit } => self.can_clean_fallout(unit),
         }
@@ -415,14 +415,24 @@ impl<'a> Orders<'a> {
         let Some((from, range)) = self.launch_origin(launcher) else {
             return;
         };
+        let (start, end) = self.facts.range_rows(from, range);
+        let revealed: BTreeSet<_> = self
+            .player
+            .discovered
+            .range(start..=end)
+            .chain(self.player.visible.range(start..=end))
+            .copied()
+            .collect();
         for device in [Device::Nuclear, Device::Thermonuclear] {
             if self.device_available(device) {
-                commands.extend(self.facts.visible_within(from, range).filter_map(|plot| {
-                    (plot != from).then_some(Command::Launch {
-                        launcher,
-                        device,
-                        plot,
-                    })
+                commands.extend(revealed.iter().copied().filter_map(|plot| {
+                    wmd::in_launch_range(self.facts.distance(from, plot), device, range).then_some(
+                        Command::Launch {
+                            launcher,
+                            device,
+                            plot,
+                        },
+                    )
                 }));
             }
         }

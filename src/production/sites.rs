@@ -14,6 +14,21 @@ pub fn wonder_site_reserved(game: &Game, plot: PlotId) -> bool {
     game.world.wonder_sites.contains_key(&plot)
 }
 
+pub(crate) fn pillage_wonder(rules: &Ruleset, game: &mut Game, kind: WonderKind) {
+    let Some(city) = game.world.operational_wonder(&kind) else {
+        return;
+    };
+    let owner = game.cities.get(city).unwrap().owner;
+    let slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
+    crate::ordinary_content::detach_wonder_policy_slot_grants(rules, game, owner, &kind);
+    let changes_power = crate::environment::wonder_changes_free_power(rules, &kind);
+    game.world.pillaged_wonders.insert(kind);
+    crate::government::slots_changed(rules, game, owner, slots);
+    if changes_power {
+        crate::environment::refresh_owner_free_power(rules, game, owner);
+    }
+}
+
 /// Retention belongs to the installed definition, including custom content.
 /// Floodplains and other non-clearable features remain independently of vegetation.
 pub fn wonder_preserves_feature(rules: &Ruleset, kind: &str, feature: Option<Feature>) -> bool {
@@ -103,6 +118,7 @@ pub(crate) fn complete_wonder_site(
 pub fn wonder_site_removed(rules: &Ruleset, game: &mut Game, plot: PlotId) {
     if let Some(site) = game.world.wonder_sites.get(&plot)
         && site.status == ConstructionStatus::Complete
+        && game.world.operational_wonder(&site.kind).is_some()
         && let Some(city) = game.cities.get(site.city)
     {
         let owner = city.owner;
@@ -141,6 +157,7 @@ fn remove_wonder_site(game: &mut Game, plot: PlotId) {
     }
     if site.status == ConstructionStatus::Complete {
         game.world.wonders.remove(&site.kind);
+        game.world.pillaged_wonders.remove(&site.kind);
         if let Some(tile) = game.board.get_mut(plot) {
             tile.wonder = None;
         }
@@ -151,6 +168,14 @@ fn remove_wonder_site(game: &mut Game, plot: PlotId) {
 }
 
 pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    if !game
+        .world
+        .pillaged_wonders
+        .iter()
+        .all(|kind| game.world.wonders.contains_key(kind))
+    {
+        return Err("pillaged Wonder is missing its completed claim".into());
+    }
     // Ordinary legacy setup fixtures can describe a completed SinglePlot wonder
     // with the existing board/world indexes. Transport capabilities also require
     // their typed physical connection; terrain and completion alone are insufficient.

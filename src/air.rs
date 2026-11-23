@@ -1139,7 +1139,14 @@ pub(crate) fn apply_fallout_damage(rules: &Ruleset, game: &mut Game, actor: Play
 }
 
 pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) {
-    if !game.units.get(id).is_some_and(|u| fallout_at(game, u.plot)) {
+    let plot = game.units.get(id).and_then(|unit| {
+        if unit.kind == "spy" {
+            crate::espionage::deployed_plot(game, id)
+        } else {
+            Some(unit.plot)
+        }
+    });
+    if !plot.is_some_and(|plot| fallout_at(game, plot)) {
         return;
     }
     let u = game.units.get_mut(id).unwrap();

@@ -149,7 +149,7 @@ fn unit_production_total(
             }
         }
     }
-    for (wonder, id) in &game.world.wonders {
+    for (wonder, id) in game.world.operational_wonders() {
         if let Some(source_city) = game.cities.get(*id).filter(|city| city.owner == c.owner) {
             activated.push(ActivatedSource {
                 source: Source::Wonder(wonder.as_str().to_owned()),

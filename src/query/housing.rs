@@ -169,7 +169,7 @@ impl<'a> HousingEvaluator<'a, '_> {
             {
                 amount
             }
-            Palace if crate::capital::has_palace(self.game, self.city_id) => 1,
+            Palace if crate::capital::has_operational_palace(self.game, self.city_id) => 1,
             Improvement(amount) => {
                 self.improvements += i64::from(amount);
                 self.record(source, i64::from(amount));

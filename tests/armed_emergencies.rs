@@ -379,7 +379,7 @@ fn nuclear_blast_prioritizes_city_owners_and_offers_one_emergency() {
     let game = &sim.game;
     assert!(!game.units.contains(blast_unit));
     for id in [first_city, second_city] {
-        assert_eq!(game.cities.get(id).unwrap().hp, 1);
+        assert_eq!(game.cities.get(id).unwrap().hp, 0);
     }
     let congress = &game.systems.congress;
     assert!(congress.competitions.is_empty());
@@ -420,7 +420,7 @@ fn nuclear_blast_without_a_foreign_city_opens_no_emergency() {
             assert!(query::at_war(game, PlayerId(0), PlayerId(1)));
         }
         if let Some(id) = friendly_city {
-            assert_eq!(game.cities.get(id).unwrap().hp, 1);
+            assert_eq!(game.cities.get(id).unwrap().hp, 0);
         }
     }
 }

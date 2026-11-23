@@ -65,6 +65,28 @@ pub(crate) struct CityJobs {
     unemployed: u32,
 }
 
+pub(crate) fn assigned_specialists(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> impl Iterator<Item = (DistrictId, u32)> {
+    assess(
+        rules,
+        game,
+        city,
+        workable_plots_with_rules(rules, game, city),
+        None,
+        true,
+    )
+    .opening_jobs
+    .into_iter()
+    .flat_map(|jobs| jobs.jobs)
+    .filter_map(|(job, count)| match job {
+        Job::District { id, .. } => Some((id, count)),
+        Job::Tile(_) => None,
+    })
+}
+
 impl CityJobs {
     pub(crate) fn revalue(
         &self,

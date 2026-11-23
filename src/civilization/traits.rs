@@ -717,7 +717,7 @@ pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEva
             }
         }
     }
-    if has(r, p, Trait::Kupe) && crate::capital::has_palace(g, evaluation.city_id) {
+    if has(r, p, Trait::Kupe) && crate::capital::has_operational_palace(g, evaluation.city_id) {
         evaluation.add(
             HousingSource::CivilizationTrait(Trait::Kupe),
             HousingEffect::Flat(3),
@@ -740,7 +740,7 @@ pub(crate) fn amenity_sources(r: &Ruleset, g: &Game, id: CityId) -> (i32, i32) {
         return (0, 0);
     };
     let regular = super::complete::amenities(r, g, id)
-        + i32::from(has(r, p, Trait::Kupe) && crate::capital::has_palace(g, id));
+        + i32::from(has(r, p, Trait::Kupe) && crate::capital::has_operational_palace(g, id));
     let luxury = if has(r, p, Trait::Mayab) {
         g.board
             .neighbors(c.plot)

@@ -261,6 +261,8 @@ pub struct Player {
     pub free_city_slots: Vec<u32>,
     pub units: Vec<UnitId>,
     pub capital: Option<CityId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub palace_pillaged: bool,
     pub capital_identity: Option<crate::capital::CapitalIdentity>,
     #[serde(default, with = "crate::cliffs::knowledge_serde")]
     pub known_cliff_edges: KnownCliffEdges,
@@ -1421,6 +1423,8 @@ pub struct World {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub king_builder_grants: BTreeMap<PlayerId, crate::setup::BuilderGrant>,
     pub wonders: BTreeMap<WonderKind, CityId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub pillaged_wonders: BTreeSet<WonderKind>,
     #[serde(default)]
     pub wonder_sites: BTreeMap<PlotId, WonderSite>,
     pub religions: Store<ReligionId, Religion>,
@@ -1435,6 +1439,19 @@ pub struct World {
 }
 
 impl World {
+    pub fn operational_wonder(&self, kind: &str) -> Option<CityId> {
+        self.wonders
+            .get(kind)
+            .copied()
+            .filter(|_| !self.pillaged_wonders.contains(kind))
+    }
+
+    pub fn operational_wonders(&self) -> impl Iterator<Item = (&WonderKind, &CityId)> {
+        self.wonders
+            .iter()
+            .filter(|(kind, _)| !self.pillaged_wonders.contains(*kind))
+    }
+
     pub fn finite_turn_limit(&self) -> Option<NonZeroU32> {
         NonZeroU32::new(self.turn_limit)
     }
@@ -1696,6 +1713,20 @@ impl Game {
                 })
                 .collect();
         }
+        if self
+            .world
+            .pillaged_wonders
+            .iter()
+            .any(|kind| !kind.is_bound_to(names))
+        {
+            self.world.pillaged_wonders = std::mem::take(&mut self.world.pillaged_wonders)
+                .into_iter()
+                .map(|mut kind| {
+                    kind.bind(names);
+                    kind
+                })
+                .collect();
+        }
         for (_, city) in self.cities.iter_mut() {
             for item in city.production_orders_mut() {
                 item.bind_wonder_kind(Some(names));
@@ -1716,6 +1747,13 @@ impl Game {
             .map(|(mut kind, city)| {
                 kind.unbind();
                 (kind, city)
+            })
+            .collect();
+        self.world.pillaged_wonders = std::mem::take(&mut self.world.pillaged_wonders)
+            .into_iter()
+            .map(|mut kind| {
+                kind.unbind();
+                kind
             })
             .collect();
         for (_, city) in self.cities.iter_mut() {

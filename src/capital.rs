@@ -26,10 +26,25 @@ pub fn is_current(game: &Game, city: CityId) -> bool {
 }
 
 pub fn has_palace(game: &Game, city: CityId) -> bool {
+    palace_owner(game, city).is_some()
+}
+
+pub fn has_operational_palace(game: &Game, city: CityId) -> bool {
+    palace_owner(game, city).is_some_and(|p| !p.palace_pillaged)
+}
+
+fn palace_owner(game: &Game, city: CityId) -> Option<&Player> {
     game.cities
         .get(city)
         .and_then(|c| game.players.get(c.owner))
-        .is_some_and(|p| p.kind == PlayerKind::Major && p.capital == Some(city))
+        .filter(|p| p.kind == PlayerKind::Major && p.capital == Some(city))
+}
+
+pub(crate) fn pillage_palace(game: &mut Game, city: CityId) {
+    if has_palace(game, city) {
+        let owner = game.cities.get(city).unwrap().owner;
+        game.players.get_mut(owner).unwrap().palace_pillaged = true;
+    }
 }
 
 pub fn is_protected(game: &Game, city: CityId) -> bool {
@@ -72,9 +87,8 @@ pub(crate) fn city_founded(game: &mut Game, actor: PlayerId, city: CityId) {
 }
 
 pub(crate) fn city_gained(game: &mut Game, actor: PlayerId, city: CityId) {
-    let p = game.players.get_mut(actor).unwrap();
-    if p.capital.is_none() {
-        p.capital = Some(city);
+    if game.players.get(actor).unwrap().capital.is_none() {
+        set_seat(game, actor, Some(city));
     }
 }
 
@@ -112,6 +126,7 @@ fn set_seat(game: &mut Game, actor: PlayerId, next: Option<CityId>) {
     if p.kind != PlayerKind::Major || previous == next {
         return;
     }
+    p.palace_pillaged = false;
     let Some(previous) = previous else { return };
     let culture = &mut game.systems.culture;
     for (i, work) in culture.works.iter_mut().enumerate() {

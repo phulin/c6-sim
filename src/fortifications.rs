@@ -419,6 +419,16 @@ pub fn recover_inner(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId) {
             let Some(city) = game.cities.get(city) else {
                 return;
             };
+            if crate::air::fallout_at(game, city.plot)
+                || game
+                    .board
+                    .get(city.plot)
+                    .and_then(|p| p.district)
+                    .and_then(|id| game.districts.get(id))
+                    .is_some_and(|district| district.pillaged)
+            {
+                return;
+            }
             (city.owner, city.plot, city.hp, CITY_INNER_MAX)
         }
         FortifiedSiteId::District(district) => {

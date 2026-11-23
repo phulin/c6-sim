@@ -2674,6 +2674,24 @@ fn eligibility(
             if !continuing_district_repair && map.contaminated.contains(&district.plot) {
                 return Err("repair district is contaminated by fallout".into());
             }
+            if district.kind == "city_center"
+                && matches!(target, crate::tactics::RepairTarget::District(_))
+                && map.game.units.iter().any(|(id, unit)| {
+                    unit.hp > 0
+                        && unit.plot == district.plot
+                        && crate::systems::is_at_war(map.game, c.owner, unit.owner)
+                        && !crate::espionage::is_covert_unit(map.game, id)
+                        && !crate::trade::is_trader(&unit.kind)
+                        && (matches!(map.tiles, Tiles::Truth(_))
+                            || crate::visibility::unit_visible(rules, map.game, c.owner, id))
+                        && rules.units.get(unit.kind.as_str()).is_some_and(|def| {
+                            def.domain != crate::rules::Domain::Air
+                                && def.class != crate::rules::UnitClass::Religious
+                        })
+                })
+            {
+                return Err("City Center repair is blocked by an occupying enemy".into());
+            }
             match target {
                 crate::tactics::RepairTarget::District(_) if district.pillaged => {}
                 crate::tactics::RepairTarget::District(_) => {

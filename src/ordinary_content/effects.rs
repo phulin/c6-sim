@@ -26,8 +26,7 @@ pub(crate) fn owned_wonder_definitions<'a>(
     actor: PlayerId,
 ) -> impl Iterator<Item = (&'a str, CityId, &'a WonderDef)> + 'a {
     game.world
-        .wonders
-        .iter()
+        .operational_wonders()
         .filter(move |(_, city)| game.cities.get(**city).is_some_and(|c| c.owner == actor))
         .filter_map(|(key, city)| {
             rules
@@ -846,26 +845,28 @@ pub(crate) fn loyalty_wonder_areas<'a>(
     game: &'a Game,
     only_source: Option<CityId>,
 ) -> impl Iterator<Item = LoyaltyWonderArea> + 'a {
-    game.world.wonders.iter().filter_map(move |(key, &source)| {
-        if only_source.is_some_and(|city| city != source) {
-            return None;
-        }
-        let radius = rules
-            .wonders
-            .get(key.as_str())?
-            .effects
-            .iter()
-            .filter_map(|effect| match *effect {
-                WonderEffect::LoyaltyAlways { radius } => Some(radius),
-                _ => None,
+    game.world
+        .operational_wonders()
+        .filter_map(move |(key, &source)| {
+            if only_source.is_some_and(|city| city != source) {
+                return None;
+            }
+            let radius = rules
+                .wonders
+                .get(key.as_str())?
+                .effects
+                .iter()
+                .filter_map(|effect| match *effect {
+                    WonderEffect::LoyaltyAlways { radius } => Some(radius),
+                    _ => None,
+                })
+                .max()?;
+            Some(LoyaltyWonderArea {
+                source,
+                plot: wonder_plot(game, source, key)?,
+                radius,
             })
-            .max()?;
-        Some(LoyaltyWonderArea {
-            source,
-            plot: wonder_plot(game, source, key)?,
-            radius,
         })
-    })
 }
 pub fn suzerain_favor_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     wonder_effects(rules, game, actor)

@@ -996,9 +996,8 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
         if marsh_appeal_sources > 0
             && game
                 .world
-                .wonders
-                .get(BIOSPHERE_KEY)
-                .and_then(|c| game.cities.get(*c))
+                .operational_wonder(BIOSPHERE_KEY)
+                .and_then(|city| game.cities.get(city))
                 .is_some_and(|c| Some(c.owner) == p.owner)
         {
             score += marsh_appeal_sources * BIOSPHERE_APPEAL_PER_NEIGHBOR;

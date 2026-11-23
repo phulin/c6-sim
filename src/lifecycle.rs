@@ -559,6 +559,9 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     let removes_free_power_wonder =
         crate::environment::city_has_free_power_wonder(rules, game, city);
     game.world.wonders.retain(|_, id| *id != city);
+    game.world
+        .pillaged_wonders
+        .retain(|kind| game.world.wonders.contains_key(kind));
     if removes_free_power_wonder {
         crate::environment::refresh_owner_free_power(rules, game, owner);
     }

@@ -1075,8 +1075,7 @@ impl TradeRouteContext {
         // Screen sources by city before looking up definitions, keeping key order.
         let city_wonders = |source| {
             game.world
-                .wonders
-                .iter()
+                .operational_wonders()
                 .filter(move |&(_, &city)| city == source)
                 .filter_map(|(key, _)| rules.wonders.get(key.as_str()))
         };
@@ -2036,7 +2035,7 @@ pub(crate) fn stock_wonder_plot_appeal(
     rules
         .iter()
         .filter_map(|(key, rule)| {
-            let &city_id = game.world.wonders.get(*key)?;
+            let city_id = game.world.operational_wonder(key)?;
             let city = game.cities.get(city_id)?;
             facts.location.same_owner(city.owner).then(|| {
                 facts.rule_amount(
@@ -2223,14 +2222,16 @@ fn wonder_sources<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
 ) -> impl Iterator<Item = WonderSource<'a>> + 'a {
-    game.world.wonders.iter().filter_map(move |(key, &city)| {
-        Some(WonderSource {
-            key,
-            city,
-            owner: game.cities.get(city)?.owner,
-            definition: rules.wonders.get(key.as_str())?,
+    game.world
+        .operational_wonders()
+        .filter_map(move |(key, &city)| {
+            Some(WonderSource {
+                key,
+                city,
+                owner: game.cities.get(city)?.owner,
+                definition: rules.wonders.get(key.as_str())?,
+            })
         })
-    })
 }
 
 /// Resolve the city and plot channels represented by [`Adjustments`] from live recipient facts.

@@ -727,12 +727,12 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_err());
     assert!(!g.units.contains(dead));
     assert!(g.units.contains(safe));
-    assert_eq!(g.cities.get(enemy_city).unwrap().population, 4);
+    assert_eq!(g.cities.get(enemy_city).unwrap().population, 8);
     assert_eq!(
         g.cities.get(enemy_city).unwrap().religion_followers[&religion],
-        4
+        8
     );
-    assert_eq!(g.cities.get(enemy_city).unwrap().hp, 1);
+    assert_eq!(g.cities.get(enemy_city).unwrap().hp, 0);
     assert!(air::fallout_at(&g, PlotId(4)));
     let mine = g.board.get(PlotId(4)).unwrap();
     assert!(mine.route_is_pillaged());
@@ -761,6 +761,7 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     // An intercepted bomber spends its device but never records a detonation.
     let (r, mut g) = fixture();
     city(&mut g, 0, 0);
+    city(&mut g, 1, 3);
     let bomber = unit(&mut g, 0, "bomber", 0);
     g.units.get_mut(bomber).unwrap().hp = 1;
     unit(&mut g, 1, "mobile_sam", 4);
@@ -802,6 +803,409 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     assert_eq!(state.weariness[&PlayerId(1)], 32);
 }
 #[test]
+fn nuclear_population_loss_uses_workers_and_specialists_outside_the_city_center() {
+    let (rules, mut game) = fixture();
+    stock_silo(&mut game);
+    let city = city(&mut game, 1, 5);
+    let campus_plot = PlotId(2);
+    let contaminated = PlotId(3);
+    let farm = PlotId(4);
+    for plot in [campus_plot, contaminated, farm] {
+        game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
+        game.cities.get_mut(city).unwrap().territory.insert(plot);
+    }
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .worked_plots
+        .extend([contaminated, farm]);
+    let mut campus = District {
+        city,
+        plot: campus_plot,
+        kind: "campus".into(),
+        ..Default::default()
+    };
+    for building in ["library", "university"] {
+        campus.buildings.install(building.into());
+    }
+    let campus = game.districts.insert(campus);
+    game.board.get_mut(campus_plot).unwrap().district = Some(campus);
+    game.cities.get_mut(city).unwrap().districts.push(campus);
+    game.systems
+        .city_economy
+        .cities
+        .entry(city)
+        .or_default()
+        .specialists
+        .insert(campus, 2);
+    game.systems
+        .air
+        .fallout
+        .insert(contaminated, game.turn + 20);
+    let religion = game.world.religions.insert(Religion::default());
+    let c = game.cities.get_mut(city).unwrap();
+    c.religious_pressure.insert(religion, 100_000);
+    c.religion_followers.insert(religion, 8);
+    let mut low = game.clone();
+    low.cities.get_mut(city).unwrap().population = 3;
+    low.cities
+        .get_mut(city)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 3);
+
+    act(&rules, &mut game, silo_launch(Device::Nuclear));
+    let c = game.cities.get(city).unwrap();
+    assert_eq!(c.population, 5);
+    assert_eq!(c.religion_followers[&religion], 5);
+    assert_eq!(c.hp, 200);
+    assert_eq!(game.systems.air.fallout[&contaminated], game.turn + 20);
+    assert!(game.districts.get(campus).unwrap().pillaged);
+    assert!(
+        game.districts
+            .get(campus)
+            .unwrap()
+            .buildings
+            .is_pillaged("library")
+    );
+
+    act(&rules, &mut low, silo_launch(Device::Nuclear));
+    assert_eq!(low.cities.get(city).unwrap().population, 3);
+    c6_sim::city_economy::validate_state(&rules, &low).unwrap();
+}
+
+#[test]
+fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
+    let (rules, mut game) = fixture();
+    stock_silo(&mut game);
+    let city = city(&mut game, 1, 5);
+    let plot = PlotId(4);
+    let mut campus = District {
+        city,
+        plot,
+        kind: "campus".into(),
+        ..Default::default()
+    };
+    campus.buildings.install("library".into());
+    let campus = game.districts.insert(campus);
+    game.board.get_mut(plot).unwrap().district = Some(campus);
+    game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
+    let c = game.cities.get_mut(city).unwrap();
+    c.districts.push(campus);
+    c.territory.insert(plot);
+    let project = Production::Project("campus_research_grants".into());
+    let unit = Production::Unit("warrior".into());
+    let monument = Production::Building("monument".into());
+    let lab = Production::Building("research_lab".into());
+    let library = Production::Building("library".into());
+    c.production = Some(project.clone());
+    c.production_bank.queue = vec![
+        library.clone(),
+        unit.clone(),
+        project.clone(),
+        monument.clone(),
+        lab.clone(),
+    ];
+    for item in [
+        unit.clone(),
+        monument.clone(),
+        library.clone(),
+        project.clone(),
+    ] {
+        c.production_bank
+            .investments
+            .push(c6_sim::production::ProductionInvestment {
+                item,
+                invested: 500,
+                completion_overflow: None,
+                upfront_resources: Default::default(),
+                pending_unit_carbon_payer: None,
+                started_turn: game.turn,
+            });
+    }
+    let mut center_hit = game.clone();
+    let (water, mountain) = (PlotId(2), PlotId(3));
+    for (plot, terrain, improvement) in [
+        (water, Terrain::Coast, "fishing_boats"),
+        (mountain, Terrain::Mountain, "ski_resort"),
+    ] {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = terrain;
+        tile.resource = Some("uranium".into());
+        tile.road = c6_sim::RouteTier::Railroad;
+        tile.improvement = Some(Improvement {
+            kind: improvement.into(),
+            pillaged: false,
+        });
+    }
+    game.world.co2 = 827;
+    game.systems.environment.speed_percent = 300;
+    act(&rules, &mut game, silo_launch(Device::Nuclear));
+    let c = game.cities.get(city).unwrap();
+    assert_eq!(c.production, None);
+    assert_eq!(
+        c.production_bank.queue,
+        vec![unit.clone(), monument.clone(), lab]
+    );
+    assert!(c.production_bank.investment(&library).is_none());
+    assert!(c.production_bank.investment(&project).is_none());
+    assert_eq!(c.production_bank.invested(&unit), 500);
+    for (plot, pillaged) in [(water, true), (mountain, false)] {
+        let tile = game.board.get(plot).unwrap();
+        assert_eq!(tile.resource.as_deref(), Some("uranium"));
+        assert!(tile.route_is_pillaged());
+        assert_eq!(tile.improvement.as_ref().unwrap().pillaged, pillaged);
+        assert_eq!(game.systems.air.fallout[&plot], game.turn + 10);
+    }
+    assert_eq!(game.world.co2, 827);
+
+    act(&rules, &mut center_hit, silo_launch(Device::Thermonuclear));
+    assert_eq!(center_hit.cities.get(city).unwrap().production, None);
+    assert!(
+        center_hit
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .queue
+            .is_empty()
+    );
+    assert_eq!(
+        center_hit
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .invested(&unit),
+        500
+    );
+    assert_eq!(
+        center_hit
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .invested(&monument),
+        500
+    );
+    assert_eq!(
+        center_hit.systems.air.fallout[&PlotId(5)],
+        center_hit.turn + 20
+    );
+}
+
+#[test]
+fn nuclear_damage_hits_all_unit_layers_and_only_counts_lethal_damage_as_weariness() {
+    use c6_sim::espionage::{MissionState, Spy};
+    let (mut rules, mut game) = fixture_with_players(3);
+    let actor = PlayerId(0);
+    let ally = PlayerId(2);
+    let home = city(&mut game, 0, 8);
+    let allied_home = city(&mut game, 2, 9);
+    let target = city(&mut game, 1, 3);
+    game.players.get_mut(actor).unwrap().capital = Some(home);
+    game.players.get_mut(ally).unwrap().capital = Some(allied_home);
+    game.diplomacy.relation_mut(actor, ally).alliance = true;
+    stock_silo(&mut game);
+    rules.units.get_mut("slinger").unwrap().ranged = 200;
+    unit(&mut game, 0, "slinger", 11);
+    let robot = unit(&mut game, 1, "giant_death_robot", 3);
+    let support = unit(&mut game, 0, "battering_ram", 3);
+    let religious = unit(&mut game, 1, "missionary", 4);
+    let trader = unit(&mut game, 1, "trader", 2);
+    let mut agents = Vec::new();
+    for (owner, raw_plot, status) in [
+        (
+            actor,
+            8,
+            MissionState::Ready {
+                city: target,
+                owner: PlayerId(1),
+            },
+        ),
+        (
+            ally,
+            3,
+            MissionState::Ready {
+                city: target,
+                owner: PlayerId(1),
+            },
+        ),
+        (
+            PlayerId(1),
+            7,
+            MissionState::Ready {
+                city: target,
+                owner: PlayerId(1),
+            },
+        ),
+        (actor, 3, MissionState::Home),
+    ] {
+        let id = unit(&mut game, owner.0, "spy", raw_plot);
+        game.systems.espionage.spies.insert(
+            id,
+            Spy {
+                owner,
+                level: 0,
+                promotions: Default::default(),
+                promotion_pending: false,
+                sources_until: 0,
+                promotion_offers: Default::default(),
+                status,
+                intel: Vec::new(),
+            },
+        );
+        agents.push(id);
+    }
+    let mut control = game.clone();
+    control.units.remove(robot);
+    act(&rules, &mut control, silo_launch(Device::Nuclear));
+    act(&rules, &mut game, silo_launch(Device::Nuclear));
+    assert_eq!(game.units.get(robot).unwrap().hp, 50);
+    for id in [support, religious, trader, agents[2]] {
+        assert!(!game.units.contains(id));
+    }
+    assert_eq!(
+        game.systems.diplomacy.weariness,
+        control.systems.diplomacy.weariness
+    );
+    assert_eq!(
+        game.systems.espionage.spies[&agents[3]].status,
+        MissionState::Home
+    );
+    air::on_player_turn(&rules, &mut game, actor);
+    air::on_player_turn(&rules, &mut game, ally);
+    assert_eq!(game.units.get(agents[3]).unwrap().hp, 100);
+    for (id, city, owner) in [(agents[0], home, actor), (agents[1], allied_home, ally)] {
+        assert_eq!(game.units.get(id).unwrap().hp, 100);
+        assert_eq!(
+            game.systems.espionage.spies[&id].status,
+            MissionState::Traveling {
+                city,
+                owner,
+                due: game.turn + 1,
+                journey: None
+            }
+        );
+        game.turn += 1;
+        c6_sim::espionage::on_player_turn(&rules, &mut game, owner);
+        assert_eq!(
+            game.systems.espionage.spies[&id].status,
+            MissionState::Ready { city, owner }
+        );
+        game.turn -= 1;
+    }
+}
+
+#[test]
+fn nuclear_pillage_disables_palace_yields_and_preserves_its_great_work_slot() {
+    use c6_sim::{capital, culture, query, tactics};
+    let (rules, mut game) = fixture();
+    stock_silo(&mut game);
+    let owner = PlayerId(1);
+    let city = city(&mut game, owner.0, 3);
+    game.cities.get_mut(city).unwrap().loyalty = 100;
+    let player = game.players.get_mut(owner).unwrap();
+    player.capital = Some(city);
+    player.civilization = "rome".into();
+    player.leader = "trajan".into();
+    assert!(capital::has_operational_palace(&game, city));
+    act(&rules, &mut game, silo_launch(Device::Nuclear));
+    assert!(capital::has_palace(&game, city));
+    assert!(!capital::has_operational_palace(&game, city));
+    assert!(
+        culture::slots(&game, city)
+            .iter()
+            .any(|slot| slot.building == "palace")
+    );
+
+    let mut intact = game.clone();
+    intact.players.get_mut(owner).unwrap().palace_pillaged = false;
+    assert_eq!(
+        query::housing(&rules, &intact, city) - query::housing(&rules, &game, city),
+        1
+    );
+    assert_eq!(
+        query::amenities(&rules, &intact, city) - query::amenities(&rules, &game, city),
+        2
+    );
+    assert!(
+        query::city_yields(&rules, &intact, city).gold
+            > query::city_yields(&rules, &game, city).gold
+    );
+
+    assert_eq!(
+        tactics::city_defense_strength(&rules, &intact, city)
+            - tactics::city_defense_strength(&rules, &game, city),
+        3
+    );
+    let center = game.board.get(PlotId(3)).unwrap().district.unwrap();
+    tactics::complete_repair(&mut game, tactics::RepairTarget::District(center));
+    assert!(!capital::has_operational_palace(&game, city));
+    let saved = serde_json::to_string(&game).unwrap();
+    let loaded: Game = serde_json::from_str(&saved).unwrap();
+    assert!(!capital::has_operational_palace(&loaded, city));
+}
+
+#[test]
+fn nuclear_wonder_pillage_suspends_modifiers_and_tourism_and_preserves_the_claim() {
+    use c6_sim::{culture, query};
+    let (rules, mut game) = fixture();
+    stock_silo(&mut game);
+    let actor = PlayerId(1);
+    let city = city(&mut game, actor.0, 5);
+    game.cities.get_mut(city).unwrap().loyalty = 100;
+    let plot = PlotId(4);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(actor);
+    tile.wonder = Some("great_library".into());
+    game.cities.get_mut(city).unwrap().territory.insert(plot);
+    game.world.wonders.insert("great_library".into(), city);
+    let slot = culture::Slot {
+        city,
+        building: "great_library".into(),
+        index: 0,
+    };
+    game.systems.culture.works.push(culture::Work {
+        name: "Fixture manuscript".into(),
+        creator: "Fixture writer".into(),
+        kind: culture::WorkKind::Writing,
+        era: Era::Classical,
+        origin: actor,
+        location: slot.clone().into(),
+    });
+    let yields = |game: &Game| query::city_yields(&rules, game, city);
+    let science = yields(&game).science;
+    let tourism = culture::tourism(&rules, &game, actor);
+    let writing_culture = culture::city_yields(&rules, &game, city).culture;
+    assert!(writing_culture > 0);
+
+    act(&rules, &mut game, silo_launch(Device::Nuclear));
+    assert!(yields(&game).science < science);
+    let remaining_tourism = culture::tourism(&rules, &game, actor);
+    assert!(remaining_tourism > 0 && remaining_tourism < tourism);
+    assert!(culture::slots(&game, city).contains(&slot));
+    assert_eq!(
+        culture::city_yields(&rules, &game, city).culture,
+        writing_culture
+    );
+    assert_eq!(game.world.wonders.get("great_library"), Some(&city));
+    assert!(c6_sim::ordinary_content::wonder_previously_built(
+        &game,
+        "great_library"
+    ));
+    assert_eq!(
+        game.board.get(plot).unwrap().wonder.as_deref(),
+        Some("great_library")
+    );
+    let state = serde_json::to_string(&game).unwrap();
+    let loaded: Game = serde_json::from_str(&state).unwrap();
+    assert!(loaded.world.pillaged_wonders.contains("great_library"));
+    assert_eq!(yields(&loaded).science, yields(&game).science);
+    assert_eq!(culture::tourism(&rules, &loaded, actor), remaining_tourism);
+}
+
+#[test]
 fn thermonuclear_radius_and_fog_are_explicit() {
     let (r, mut g) = fixture();
     for k in [
@@ -819,21 +1223,43 @@ fn thermonuclear_radius_and_fog_are_explicit() {
         device: Device::Thermonuclear,
         plot: PlotId(3),
     };
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .visible
-        .remove(&PlotId(3));
+    let player = g.players.get_mut(PlayerId(0)).unwrap();
+    player.visible.remove(&PlotId(3));
+    player.discovered.remove(&PlotId(3));
     assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_err());
     g.players
         .get_mut(PlayerId(0))
         .unwrap()
-        .visible
+        .discovered
         .insert(PlotId(3));
+    let close = Command::Launch {
+        launcher: Launcher::NuclearSubmarine(sub),
+        device: Device::Thermonuclear,
+        plot: PlotId(2),
+    };
+    assert!(air::validate(&r, &g, PlayerId(0), &close).is_err());
     act(&r, &mut g, cmd);
     assert!(!g.units.contains(edge));
     assert!(g.units.contains(out));
     assert_eq!(g.systems.air.fallout[&PlotId(5)], g.turn + 20);
+}
+
+#[test]
+fn thermonuclear_inner_ring_can_damage_allied_units_without_declaring_war() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let ally = PlayerId(1);
+    let relation = game.diplomacy.relation_mut(actor, ally);
+    relation.at_war = false;
+    relation.alliance = true;
+    stock_silo(&mut game);
+    let casualty = unit(&mut game, ally.0, "warrior", 4);
+    assert!(air::validate(&rules, &game, actor, &silo_launch(Device::Nuclear)).is_err());
+    act(&rules, &mut game, silo_launch(Device::Thermonuclear));
+    assert!(!game.units.contains(casualty));
+    assert!(game.diplomacy.relation(actor, ally).unwrap().alliance);
+    assert!(!c6_sim::systems::is_at_war(&game, actor, ally));
+    assert_eq!(diplomacy::grievances(&game, ally, actor), 0);
 }
 
 #[test]
@@ -928,7 +1354,7 @@ fn nuclear_launch_settles_direct_wars_and_uses_the_original_blast_footprint() {
 
     let game = &sim.game;
     let state = &game.systems.diplomacy;
-    for victim in [defender, trader_owner, city_state] {
+    for victim in [defender, city_state] {
         assert!(c6_sim::systems::is_at_war(game, actor, victim));
         let war = &state.wars[&Diplomacy::key(actor, victim)];
         assert_eq!(
@@ -961,8 +1387,9 @@ fn nuclear_launch_settles_direct_wars_and_uses_the_original_blast_footprint() {
     assert!(!state.missions.contains_key(&mission));
     assert!(!game.trade_routes.contains(route));
     assert!(!game.units.contains(trader));
-    assert_eq!(state.weariness_battle_plots[&trader_owner], PlotId(5));
-    assert_eq!(game.cities.get(target).unwrap().population, 4);
+    assert!(!c6_sim::systems::is_at_war(game, actor, trader_owner));
+    assert!(!state.weariness_battle_plots.contains_key(&trader_owner));
+    assert_eq!(game.cities.get(target).unwrap().population, 8);
     assert!(
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).is_ok()
     );
@@ -1202,6 +1629,7 @@ fn nuclear_war_weariness_charges_an_intercepted_launch_without_blast_casualties(
     game.diplomacy.relation_mut(launcher, defender).at_war = false;
     game.world.era = Era::Atomic;
     stock_silo(&mut game);
+    city(&mut game, defender.0, 3);
     let sam = unit(&mut game, defender.0, "mobile_sam", 4);
     let expected = game.rng.clone();
     let mut sim = nuclear_sim(rules, game);
@@ -1387,7 +1815,7 @@ fn nuclear_war_weariness_requires_an_affected_major_war_and_actual_unit_losses()
 
     let city = city(&mut game, defender.0, 3);
     act(&rules, &mut game, silo_launch(Device::Nuclear));
-    assert_eq!(game.cities.get(city).unwrap().population, 4);
+    assert_eq!(game.cities.get(city).unwrap().population, 8);
     let state = &game.systems.diplomacy;
     assert_eq!(state.weariness[&launcher], 480);
     assert!(!state.weariness.contains_key(&defender));
@@ -3669,6 +4097,9 @@ fn authored_air_based_nuclear_submarine_keeps_its_launcher_scope() {
     assert_eq!(game.systems.air.aircraft[&submarine].base, Base::City(home));
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
 
+    let player = game.players.get_mut(actor).unwrap();
+    player.discovered.insert(PlotId(2));
+    player.visible.remove(&PlotId(2));
     let sim = Simulator {
         rules: rules.into(),
         game,
@@ -3677,9 +4108,15 @@ fn authored_air_based_nuclear_submarine_keeps_its_launcher_scope() {
     let launch = Core::System(SystemCommand::Air(Command::Launch {
         launcher: Launcher::NuclearSubmarine(submarine),
         device: Device::Nuclear,
-        plot: PlotId(1),
+        plot: PlotId(2),
     }));
     assert!(view.allows(&launch).unwrap());
+    let too_close = Core::System(SystemCommand::Air(Command::Launch {
+        launcher: Launcher::NuclearSubmarine(submarine),
+        device: Device::Nuclear,
+        plot: PlotId(1),
+    }));
+    assert!(!view.allows(&too_close).unwrap());
     assert!(view.action_space().unwrap().contains(&launch));
     assert!(
         view.air_options(submarine)

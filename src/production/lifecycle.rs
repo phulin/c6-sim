@@ -709,10 +709,40 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
 /// Before capture, release the outgoing owner's front and clear the waiting orders.
 /// Investments and physical sites remain available to the incoming owner.
 pub(crate) fn owner_changed(rules: &Ruleset, game: &mut Game, city: CityId) {
+    clear_orders(rules, game, city);
+}
+
+pub(crate) fn clear_orders(rules: &Ruleset, game: &mut Game, city: CityId) {
     retire_active(rules, game, city);
     if let Some(c) = game.cities.get_mut(city) {
         c.production_bank.queue.clear();
     }
+}
+
+pub(crate) fn cancel_damaged_orders(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    matches: impl Fn(&Production) -> bool,
+) {
+    let Some(c) = game.cities.get_mut(city) else {
+        return;
+    };
+    c.production_bank.queue.retain(|item| !matches(item));
+    if c.production.as_ref().is_some_and(&matches) {
+        retire_active(rules, game, city);
+    }
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .investments
+        .retain(|entry| {
+            matches!(
+                entry.item,
+                Production::Repair(crate::tactics::RepairTarget::District(_))
+            ) || !matches(&entry.item)
+        });
 }
 
 /// Shared direct-site removal semantics for mutation and ownership preflight.

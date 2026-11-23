@@ -518,7 +518,7 @@ pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: Unit
     }
     let mut total = 0u32;
     let ledger = &mut game.systems.ordinary_content.builder_charged_units;
-    for (key, city) in &game.world.wonders {
+    for (key, city) in game.world.operational_wonders() {
         if game
             .cities
             .get(*city)
@@ -542,7 +542,7 @@ fn grant_existing_builder_charges(rules: &Ruleset, game: &mut Game, actor: Playe
     if game.cities.get(city).is_none_or(|host| host.owner != actor) {
         return;
     }
-    for (key, &source) in &game.world.wonders {
+    for (key, &source) in game.world.operational_wonders() {
         if source != city {
             continue;
         }

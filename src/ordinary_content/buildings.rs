@@ -709,8 +709,7 @@ pub fn building_tourism(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
             }
             CoastalWonderTourism(n) => {
                 game.world
-                    .wonders
-                    .iter()
+                    .operational_wonders()
                     .filter(|(_, id)| **id == city)
                     .filter_map(|(key, _)| wonder_plot(game, city, key))
                     .filter(|plot| {

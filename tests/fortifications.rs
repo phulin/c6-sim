@@ -1612,7 +1612,7 @@ fn air_targets_district_without_bypassing_protected_military() {
     assert!(!air::ranged_target_allowed(&s.rules, &s.game, defender));
 }
 #[test]
-fn successful_nuclear_footprint_stamps_district_outside_city_footprint() {
+fn nuclear_detonation_exhausts_district_defenses_without_stamping_an_attack() {
     use c6_sim::air::{Command as A, Device, Launcher};
     let (mut s, home, c, d, _) = fixture();
     walls(&mut s.game, c, 1);
@@ -1647,11 +1647,70 @@ fn successful_nuclear_footprint_stamps_district_outside_city_footprint() {
     )
     .unwrap();
     assert_eq!(view(&s, S::District(d)).remaining, 0);
-    assert_eq!(view(&s, S::District(d)).inner_hp, 1);
+    assert_eq!(view(&s, S::District(d)).inner_hp, 0);
+    assert_eq!(view(&s, S::District(d)).last_damage_turn, None);
     assert_eq!(view(&s, S::City(c)).remaining, 100);
     assert_eq!(view(&s, S::City(c)).last_damage_turn, None);
-    assert!(f::recovery_gate(&s.rules, &s.game, c).is_err());
+    assert!(f::recovery_gate(&s.rules, &s.game, c).is_ok());
 }
+#[test]
+fn a_pillaged_city_center_repairs_before_garrison_healing_resumes() {
+    use c6_sim::air::{self, Command as A, Device, Launcher};
+    use c6_sim::model::Production;
+    use c6_sim::{production, query, tactics};
+    let (mut s, home, city, _, _) = fixture();
+    let origin = s.game.cities.get(home).unwrap().plot;
+    let plot = s.game.cities.get(city).unwrap().plot;
+    let center = s.game.board.get(plot).unwrap().district.unwrap();
+    let model = s.game.board.get_mut(origin).unwrap();
+    model.improvement = Some(c6_sim::model::Improvement {
+        kind: "missile_silo".into(),
+        pillaged: false,
+    });
+    stock_nuclear_device(&mut s.game);
+    s.execute(
+        PlayerId(0),
+        Command::System(SystemCommand::Air(A::Launch {
+            launcher: Launcher::MissileSilo(origin),
+            device: Device::Nuclear,
+            plot,
+        })),
+    )
+    .unwrap();
+    assert!(s.game.districts.get(center).unwrap().pillaged);
+    assert_eq!(view(&s, S::City(city)).inner_hp, 0);
+    let repair = Production::Repair(tactics::RepairTarget::District(center));
+    s.game.active_player = PlayerId(1);
+    let select = Command::SetProduction {
+        city,
+        production: repair.clone(),
+    };
+    assert!(air::fallout_at(&s.game, plot));
+    assert!(s.validate(PlayerId(1), &select).is_err());
+    f::recover_inner(&s.rules, &mut s.game, S::City(city));
+    assert_eq!(view(&s, S::City(city)).inner_hp, 0);
+
+    s.game.systems.air.fallout.clear();
+    let enemy = unit(&mut s, 0, "warrior", plot);
+    assert!(s.validate(PlayerId(1), &select).is_err());
+    s.game.units.get_mut(enemy).unwrap().plot = origin;
+    f::recover_inner(&s.rules, &mut s.game, S::City(city));
+    assert_eq!(view(&s, S::City(city)).inner_hp, 0);
+    s.execute(PlayerId(1), select).unwrap();
+    let cost = query::production_cost_in_city(&s.rules, &s.game, city, &repair).unwrap();
+    production::add(&s.rules, &mut s.game, city, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &s.rules,
+        &mut s.game,
+        city,
+        &mut Vec::new()
+    ));
+    assert!(!s.game.districts.get(center).unwrap().pillaged);
+    assert_eq!(view(&s, S::City(city)).inner_hp, 0);
+    f::recover_inner(&s.rules, &mut s.game, S::City(city));
+    assert_eq!(view(&s, S::City(city)).inner_hp, 20);
+}
+
 #[test]
 fn wall_family_requires_a_complete_building_replacement_chain() {
     use c6_sim::{

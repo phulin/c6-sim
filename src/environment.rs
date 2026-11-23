@@ -720,9 +720,8 @@ fn great_bath_faith(game: &Game, plot: PlotId) -> i32 {
     if game.board.get(plot).is_some_and(floodplain)
         && game
             .world
-            .wonders
-            .get("great_bath")
-            .and_then(|&city| game.cities.get(city))
+            .operational_wonder("great_bath")
+            .and_then(|city| game.cities.get(city))
             .is_some_and(|c| c.territory.contains(&plot))
     {
         let count = if let Some(river) = game.board.first_floodplain_river(plot) {
@@ -949,9 +948,8 @@ pub fn award_era_score(game: &mut Game, actor: PlayerId, points: i32, reason: &s
     let taj = points >= 2
         && game
             .world
-            .wonders
-            .get("taj_mahal")
-            .and_then(|city| game.cities.get(*city))
+            .operational_wonder("taj_mahal")
+            .and_then(|city| game.cities.get(city))
             .is_some_and(|c| c.owner == actor);
     let points = points + i32::from(taj);
     if let Some(p) = game.players.get_mut(actor) {

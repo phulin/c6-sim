@@ -216,7 +216,8 @@ fn non_luxury_amenities_with_modifiers(
     powered: &PoweredBuildingAmenities<'_>,
     modifiers: CityAmenityModifiers,
 ) -> AmenityBalance {
-    let mut total = city.amenities_bonus + 2 * i32::from(crate::capital::has_palace(game, city_id));
+    let mut total =
+        city.amenities_bonus + 2 * i32::from(crate::capital::has_operational_palace(game, city_id));
     for id in &city.districts {
         if let Some(d) = game.districts.get(*id)
             && crate::production::district_operational(d)
@@ -240,7 +241,7 @@ fn non_luxury_amenities_with_modifiers(
                 .map_or(0, |d| d.amenities);
         }
     }
-    for (kind, id) in &game.world.wonders {
+    for (kind, id) in game.world.operational_wonders() {
         if game.cities.get(*id).is_some_and(|c| c.plot == city.plot) {
             total += rules.wonders.get(kind.as_str()).map_or(0, |d| d.amenities);
         }
@@ -950,7 +951,7 @@ fn city_yield_inputs<'a>(
         .amenities
         .unwrap_or_else(|| &*standalone_amenities);
     let mut initial = worked_plot_yields_with(rules, game, id, c.plot, query_context.improvements);
-    if crate::capital::has_palace(game, id) {
+    if crate::capital::has_operational_palace(game, id) {
         initial += Yields {
             production: 200,
             gold: 500,
@@ -2263,7 +2264,7 @@ pub(crate) fn modifiers<'a>(
             }
         }
     }
-    for (kind, id) in &game.world.wonders {
+    for (kind, id) in game.world.operational_wonders() {
         if let Some(source) = game.cities.get(*id).filter(|c| c.owner == owner)
             && let Some(w) = rules.wonders.get(kind.as_str())
         {

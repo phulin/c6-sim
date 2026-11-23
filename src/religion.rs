@@ -768,7 +768,7 @@ fn wonder_founding_site(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId
         .get(plot)
         .and_then(|p| p.wonder.as_ref())
         .is_some_and(|key| {
-            game.world.wonders.get(key) == Some(&city)
+            game.world.operational_wonder(key) == Some(city)
                 && rules.wonders.get(key.as_str()).is_some_and(|w| {
                     w.effects
                         .contains(&crate::ordinary_content::WonderEffect::ProphetFoundingSite)
@@ -1166,7 +1166,7 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
         let base = if holy_city == Some(source) || jerusalem {
             400
         } else if has_site
-            || game.world.wonders.iter().any(|(key, &city)| {
+            || game.world.operational_wonders().any(|(key, &city)| {
                 city == source
                     && rules.wonders.get(key.as_str()).is_some_and(|w| {
                         w.effects

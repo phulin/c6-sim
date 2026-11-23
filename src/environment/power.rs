@@ -481,8 +481,7 @@ pub(crate) fn wonder_changes_free_power(rules: &Ruleset, key: &str) -> bool {
 
 pub(crate) fn city_has_free_power_wonder(rules: &Ruleset, game: &Game, city: CityId) -> bool {
     game.world
-        .wonders
-        .iter()
+        .operational_wonders()
         .any(|(key, &owner)| owner == city && wonder_changes_free_power(rules, key))
 }
 

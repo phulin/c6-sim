@@ -598,6 +598,36 @@ pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
     game.systems.espionage.siphon_estimates.remove(&spy);
 }
 
+/// Covert agents occupy their mission site while stationed in a city.
+pub(crate) fn deployed_plot(game: &Game, id: UnitId) -> Option<PlotId> {
+    let city = match game.systems.espionage.spies.get(&id)?.status {
+        MissionState::Active { city, district, .. } => {
+            if let Some(district) = district.and_then(|id| game.districts.get(id)) {
+                return Some(district.plot);
+            }
+            city
+        }
+        MissionState::Ready { city, .. }
+        | MissionState::Establishing { city, .. }
+        | MissionState::EscapeChoice { city, .. } => city,
+        _ => return None,
+    };
+    game.cities.get(city).map(|city| city.plot)
+}
+
+pub(crate) fn evacuate_to_capital(game: &mut Game, id: UnitId) {
+    let owner = game.systems.espionage.spies[&id].owner;
+    return_home(game, id);
+    if let Some(city) = game.players.get(owner).and_then(|player| player.capital) {
+        game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Traveling {
+            city,
+            owner,
+            due: game.turn.saturating_add(1),
+            journey: None,
+        };
+    }
+}
+
 /// Prepared against the current game and consumed immediately by the engine.
 /// Only mission commitments need payloads; other decisions retain their command.
 pub(crate) enum Plan {
