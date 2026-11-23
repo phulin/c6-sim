@@ -525,6 +525,8 @@ fn culture_allies_are_protected_and_jadwiga_is_separate_from_polish_identity() {
 fn citystate_conversion_semantic_event_grants_quest_and_religious_unity_once() {
     let (mut sim, own, foreign, engineer) = fixture();
     sim.game.players.get_mut(FOREIGN).unwrap().kind = PlayerKind::CityState;
+    // The opening carbon sample still names the fixture's former major player.
+    sim.game.systems.environment.carbon = Default::default();
     sim.game
         .players
         .get_mut(POLAND)
