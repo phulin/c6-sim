@@ -2184,11 +2184,9 @@ fn divine_inspiration_counts_local_completed_wonders_after_capture() {
     };
     assert_eq!(local(&rules, &game, city), authored);
     game.players.get_mut(PlayerId(1)).unwrap().civilization = "rome".into();
-    game.cities
-        .get_mut(city)
-        .unwrap()
-        .religion_followers
-        .insert(religion, 1);
+    let state = game.cities.get_mut(city).unwrap();
+    state.religious_pressure.insert(religion, 100);
+    religion::recompute_followers(state);
     assert_eq!(local(&rules, &game, city), Yields::ZERO);
     game.players.get_mut(PlayerId(1)).unwrap().civilization = "india".into();
     let duplicate = game.world.religions.insert(Religion {
@@ -2196,11 +2194,9 @@ fn divine_inspiration_counts_local_completed_wonders_after_capture() {
         beliefs: ["divine_inspiration".into()].into(),
         ..Default::default()
     });
-    game.cities
-        .get_mut(city)
-        .unwrap()
-        .religion_followers
-        .insert(duplicate, 1);
+    let state = game.cities.get_mut(city).unwrap();
+    state.religious_pressure.insert(duplicate, 100);
+    religion::recompute_followers(state);
     assert_eq!(local(&rules, &game, city), authored);
 }
 
