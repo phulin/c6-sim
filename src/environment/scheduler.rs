@@ -38,66 +38,66 @@ fn weather_definitions() -> impl Iterator<Item = WeatherDefinition> {
     })
 }
 
-fn flood_definitions() -> impl Iterator<Item = WeatherDefinition> {
-    [
-        [10, 15, 20, 30, 15],
-        [6, 10, 15, 20, 20],
-        [0, 6, 10, 15, 30],
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, occurrence_tenths)| WeatherDefinition {
-        kind: DisasterKind::Flood,
-        severity: index as u32 + 1,
-        occurrence_tenths,
-        warming_per_degree: 20,
-    })
-}
+// The definitions are Moderate Flood, Major Flood and 1000 Year Flood in world draw order.
+const FLOOD_OCCURRENCES_TENTHS: [[i64; 5]; 3] = [
+    [10, 15, 20, 30, 15],
+    [6, 10, 15, 20, 20],
+    [0, 6, 10, 15, 30],
+];
 
-struct FloodSites {
-    river: Option<RiverId>,
-    epicenters: Vec<PlotId>,
-}
-
-// Each authored river, inferred component and legacy corridor gets one entry per severity.
-fn flood_rivers(game: &Game) -> Vec<FloodSites> {
-    let network = RiverNetwork::for_board(&game.board);
-    let explicit = game.board.rivers().filter_map(|(river, _)| {
-        let epicenters = river_flood_candidates(game, river);
-        (!epicenters.is_empty()).then_some(FloodSites {
-            river: Some(river),
-            epicenters,
-        })
-    });
-    let mut inferred = BTreeMap::<RiverEdge, Vec<PlotId>>::new();
-    let mut legacy = Vec::new();
-    let mut visited = BTreeSet::new();
-    for plot in game
+fn flood_entries(game: &Game, temperature: f32) -> Vec<(WorldEvent, i64)> {
+    let names = &game.systems.geography.river_names;
+    let rivers: Vec<_> = game
         .board
-        .ids()
-        .filter(|&id| disaster_eligible(game, DisasterKind::Flood, id))
-    {
-        if let Some((river, _)) = network.river_at(plot) {
-            inferred.entry(river).or_default().push(plot);
-        } else if !visited.contains(&plot) {
-            let corridor = legacy_river_corridor(&game.board, plot);
-            visited.extend(corridor.iter().copied());
-            if !corridor.is_empty() {
-                legacy.push(corridor.into_iter().collect());
-            }
+        .rivers()
+        .filter(|(river, _)| names.contains_key(river))
+        .filter_map(|(river, floodplains)| Some((river, *floodplains.first()?)))
+        .collect();
+    if rivers.is_empty() {
+        return Vec::new();
+    }
+
+    let previous_floods: BTreeSet<_> = game
+        .systems
+        .environment
+        .events
+        .iter()
+        .filter_map(|event| match *event {
+            Event::Disaster {
+                kind: DisasterKind::Flood,
+                river: Some(river),
+                severity,
+                ..
+            } => Some((river, severity)),
+            _ => None,
+        })
+        .collect();
+    let intensity = usize::from(u8::from(game.systems.environment.disaster_intensity));
+    let mut entries = Vec::new();
+    for (index, occurrences) in FLOOD_OCCURRENCES_TENTHS.iter().enumerate() {
+        let base = occurrences[intensity];
+        if base == 0 {
+            continue;
+        }
+        let severity = index as u32 + 1;
+        for &(river, epicenter) in &rivers {
+            let adjusted = if previous_floods.contains(&(river, severity)) {
+                base
+            } else {
+                base * 130 / 100
+            };
+            let warming = (adjusted as f32 * 20.0 * temperature) as i64 / 100;
+            entries.push((
+                WorldEvent::Flood {
+                    river,
+                    epicenter,
+                    severity,
+                },
+                adjusted + warming,
+            ));
         }
     }
-    explicit
-        .chain(
-            inferred
-                .into_values()
-                .chain(legacy)
-                .map(|epicenters| FloodSites {
-                    river: None,
-                    epicenters,
-                }),
-        )
-        .collect()
+    entries
 }
 
 impl WeatherDefinition {
@@ -142,9 +142,19 @@ impl WeatherDefinition {
 #[derive(Clone, Copy)]
 enum WorldEvent {
     Weather(WeatherDefinition),
-    Flood { river: usize, severity: u32 },
-    Eruption { plot: PlotId, severity: u32 },
-    Reactor { severity: u32, plot: PlotId },
+    Flood {
+        river: RiverId,
+        epicenter: PlotId,
+        severity: u32,
+    },
+    Eruption {
+        plot: PlotId,
+        severity: u32,
+    },
+    Reactor {
+        severity: u32,
+        plot: PlotId,
+    },
     SeaLevel(u8),
 }
 
@@ -196,25 +206,12 @@ fn draw_world_ticket<'a>(
     None
 }
 
-fn ordinary_entries(game: &Game, rivers: &[FloodSites]) -> Vec<(WorldEvent, i64)> {
+fn ordinary_entries(game: &Game) -> Vec<(WorldEvent, i64)> {
     let temperature = temperature_change(game);
     let weather_entry = |event: WeatherDefinition| {
         Some((WorldEvent::Weather(event), event.weight(game, temperature)?))
     };
-    let mut entries = Vec::new();
-    for event in flood_definitions() {
-        if let Some(weight) = event.weight(game, temperature) {
-            entries.extend((0..rivers.len()).map(|river| {
-                (
-                    WorldEvent::Flood {
-                        river,
-                        severity: event.severity,
-                    },
-                    weight,
-                )
-            }));
-        }
-    }
+    let mut entries = flood_entries(game, temperature);
     entries.extend(
         volcanoes::eruption_tickets(game)
             .into_iter()
@@ -256,14 +253,12 @@ pub(super) fn draw_world_event(game: &mut Game, sea_level: Option<u8>) -> Option
     }
     let expected_turns = expected_game_turns(game, speed, opening);
     volcanoes::update_volcano_activity(game, expected_turns);
-    let (entries, rivers, total_floor) = if let Some(phase) = sea_level {
+    let (entries, total_floor) = if let Some(phase) = sea_level {
         // No ordinary candidates or no-event tickets compete with a due rise.
-        (vec![(WorldEvent::SeaLevel(phase), 1)], Vec::new(), 0)
+        (vec![(WorldEvent::SeaLevel(phase), 1)], 0)
     } else {
-        let rivers = flood_rivers(game);
-        let entries = ordinary_entries(game, &rivers);
         let total_floor = i64::from(expected_turns) * 10;
-        (entries, rivers, total_floor)
+        (ordinary_entries(game), total_floor)
     };
     let occurrence = match *draw_world_ticket(&mut game.rng.gameplay, &entries, total_floor)? {
         WorldEvent::Weather(event) => {
@@ -277,16 +272,16 @@ pub(super) fn draw_world_event(game: &mut Game, sea_level: Option<u8>) -> Option
             };
             DisasterOccurrence::new(event.kind, plot, event.severity)
         }
-        WorldEvent::Flood { river, severity } => {
-            let locations = &rivers[river];
-            let index = game.rng.gameplay.below(locations.epicenters.len() as u32)? as usize;
-            DisasterOccurrence {
-                kind: DisasterKind::Flood,
-                epicenter: locations.epicenters[index],
-                severity,
-                river: locations.river,
-            }
-        }
+        WorldEvent::Flood {
+            river,
+            epicenter,
+            severity,
+        } => DisasterOccurrence {
+            kind: DisasterKind::Flood,
+            epicenter,
+            severity,
+            river: Some(river),
+        },
         WorldEvent::Eruption { plot, severity } => {
             DisasterOccurrence::new(DisasterKind::Volcano, plot, severity)
         }
@@ -430,13 +425,12 @@ mod tests {
         district.buildings.install(reactors::NUCLEAR_PLANT.into());
         let reactor = game.districts.insert(district);
         game.systems.environment.reactor_age.insert(reactor, 31);
-        let rivers = [FloodSites {
-            river: None,
-            epicenters: vec![PlotId(0)],
-        }];
+        let river = RiverId(11);
+        add_river(&mut game, river, PlotId(0), [PlotId(0)]);
+        name_rivers(&rules, &mut game, vec![river]);
         use DisasterKind::*;
         assert_eq!(
-            ordinary_entries(&game, &rivers)
+            ordinary_entries(&game)
                 .into_iter()
                 .map(|(event, _)| match event {
                     WorldEvent::Weather(event) => (event.kind, event.severity),
@@ -473,55 +467,299 @@ mod tests {
         );
     }
 
-    #[test]
-    fn scheduled_flood_keeps_the_selected_identity_at_a_shared_epicenter() {
-        let rules = Ruleset::stock();
-        let mut game = new_game(&rules, GameConfig::default()).unwrap();
-        game.board = Board::new(84, 54, true, Plot::default());
+    fn add_river(
+        game: &mut Game,
+        river: RiverId,
+        bank: PlotId,
+        floodplains: impl IntoIterator<Item = PlotId>,
+    ) {
+        let other_bank = game.board.neighbors(bank)[0];
+        assert!(game.board.set_river_id(bank, other_bank, river));
+        assert!(game.board.set_river_floodplains(river, floodplains));
+    }
+
+    fn name_rivers(rules: &Ruleset, game: &mut Game, rivers: Vec<RiverId>) {
+        let actor = game.active_player;
+        geography::river_names::discover(rules, game, actor, rivers);
+    }
+
+    fn flood_test_game(rules: &Ruleset, width: u32, height: u32) -> Game {
+        let mut game = new_game(rules, GameConfig::default()).unwrap();
+        game.board = Board::new(width, height, false, Plot::default());
+        game.systems.geography.wonders.clear();
+        game.systems.geography.river_names.clear();
         game.systems.environment.hazards.clear();
+        game.systems.environment.events.clear();
+        game.systems.environment.volcano_sites = Some(Vec::new());
         game.turn = disaster_opening_turn(&game) + 1;
         game.world.turn_limit = game.turn;
-        let shared = PlotId(250);
-        let banks = game.board.neighbors(shared);
+        game
+    }
+
+    fn flood_tickets(game: &Game) -> Vec<(RiverId, PlotId, u32, i64)> {
+        ordinary_entries(game)
+            .into_iter()
+            .filter_map(|(event, weight)| match event {
+                WorldEvent::Flood {
+                    river,
+                    epicenter,
+                    severity,
+                } => Some((river, epicenter, severity, weight)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn scheduled_flood_uses_one_draw_and_the_selected_rivers_first_stored_floodplain() {
+        let rules = Ruleset::stock();
+        let mut game = flood_test_game(&rules, 8, 6);
+        let shared = PlotId(25);
+        let first_bank = PlotId(20);
+        let second_bank = PlotId(18);
         let first = RiverId(11);
         let second = RiverId(2);
+        let banks = game.board.neighbors(shared);
         assert!(game.board.set_river_id(shared, banks[0], first));
         assert!(game.board.set_river_id(shared, banks[1], second));
-        for river in [first, second] {
-            assert!(game.board.set_river_floodplains(river, [shared]));
+        assert!(
+            game.board
+                .set_river_floodplains(first, [first_bank, shared])
+        );
+        assert!(
+            game.board
+                .set_river_floodplains(second, [shared, second_bank])
+        );
+        for plot in [shared, first_bank, second_bank] {
+            game.board.get_mut(plot).unwrap().feature = Some(Feature::Floodplains);
         }
-        game.board.get_mut(shared).unwrap().feature = Some(Feature::Floodplains);
+        name_rivers(&rules, &mut game, vec![second, first]);
+        assert_eq!(game.board.first_floodplain_river(shared), Some(first));
         assert_eq!(
-            flood_rivers(&game)
-                .into_iter()
-                .map(|sites| (sites.river, sites.epicenters))
-                .collect::<Vec<_>>(),
-            [(Some(first), vec![shared]), (Some(second), vec![shared])]
+            flood_tickets(&game),
+            [
+                (first, first_bank, 1, 26),
+                (second, shared, 1, 26),
+                (first, first_bank, 2, 19),
+                (second, shared, 2, 19),
+                (first, first_bank, 3, 13),
+                (second, shared, 3, 13),
+            ],
         );
 
-        let (seed, expected) = (0..2000)
-            .find_map(|seed| {
-                game.rng.gameplay = Rng::stock_gameplay(seed);
-                matches!(
-                    draw_world_event(&mut game, None),
-                    Some(SelectedEvent::Disaster(DisasterOccurrence {
-                        kind: DisasterKind::Flood, epicenter: plot, river: Some(river), ..
-                    }))
-                        if plot == shared && river == second
-                )
-                .then(|| (seed, game.rng.gameplay.clone()))
-            })
-            .expect("the second river must have its own lottery entry");
-        game.rng.gameplay = Rng::stock_gameplay(seed);
+        game.rng.gameplay = Rng::stock_gameplay(1);
+        let mut expected = game.rng.gameplay.clone();
+        // The flood entries total 116 and the small board's weather adds 4.
+        assert_eq!(expected.native_below(120), 30);
         on_round(&rules, &mut game);
-        assert!(matches!(
+        assert_eq!(
             game.systems.environment.events.last(),
-            Some(Event::Disaster { kind: DisasterKind::Flood, epicenter, river: Some(river), .. })
-                if *epicenter == shared && *river == second
-        ));
+            Some(&Event::Disaster {
+                turn: game.turn,
+                kind: DisasterKind::Flood,
+                epicenter: shared,
+                severity: 1,
+                affected: vec![second_bank, shared],
+                river: Some(second),
+            }),
+        );
         assert_eq!(river_flood_count(&game, first), 0);
         assert_eq!(river_flood_count(&game, second), 1);
         assert_eq!(game.rng.gameplay, expected);
+    }
+
+    #[test]
+    fn flood_tickets_require_a_name_and_stored_floodplains() {
+        let rules = Ruleset::stock();
+        let mut game = flood_test_game(&rules, 8, 6);
+        let unnamed = RiverId(7);
+        let empty = RiverId(3);
+        let named = RiverId(8);
+        let unnamed_bank = PlotId(12);
+        let named_bank = PlotId(32);
+        add_river(&mut game, unnamed, unnamed_bank, [unnamed_bank]);
+        add_river(&mut game, empty, PlotId(22), []);
+        add_river(&mut game, named, named_bank, [named_bank]);
+        game.board.get_mut(unnamed_bank).unwrap().feature = Some(Feature::Floodplains);
+        name_rivers(&rules, &mut game, vec![empty, named]);
+
+        game.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
+        assert_eq!(
+            flood_tickets(&game),
+            [(named, named_bank, 1, 13), (named, named_bank, 2, 7)],
+        );
+        assert!(!disaster_eligible(&game, DisasterKind::Flood, named_bank));
+        assert!(disaster_eligible(&game, DisasterKind::Flood, unnamed_bank));
+        assert!(resolve_river_flood(
+            &rules,
+            &mut game,
+            unnamed,
+            unnamed_bank,
+            1
+        ));
+        assert_eq!(river_flood_count(&game, unnamed), 1);
+    }
+
+    #[test]
+    fn flood_weights_use_each_severity_history_and_signed_temperature_without_area_scaling() {
+        let rules = Ruleset::stock();
+        for (width, height) in [(8, 6), (84, 54)] {
+            let mut game = flood_test_game(&rules, width, height);
+            let first = RiverId(11);
+            let second = RiverId(2);
+            let first_bank = PlotId(12);
+            let second_bank = PlotId(20);
+            add_river(&mut game, first, first_bank, [first_bank]);
+            add_river(&mut game, second, second_bank, [second_bank]);
+            name_rivers(&rules, &mut game, vec![first, second]);
+
+            for (intensity, weights) in [
+                (DisasterIntensity::Minimal, &[13, 13, 7, 7][..]),
+                (DisasterIntensity::Light, &[19, 19, 13, 13, 7, 7][..]),
+                (DisasterIntensity::Moderate, &[26, 26, 19, 19, 13, 13][..]),
+                (DisasterIntensity::Heavy, &[39, 39, 26, 26, 19, 19][..]),
+                (DisasterIntensity::Hyperreal, &[19, 19, 26, 26, 39, 39][..]),
+            ] {
+                game.systems.environment.disaster_intensity = intensity;
+                assert_eq!(
+                    flood_tickets(&game)
+                        .into_iter()
+                        .map(|(_, _, _, weight)| weight)
+                        .collect::<Vec<_>>(),
+                    weights,
+                );
+            }
+
+            game.systems.environment.disaster_intensity = DisasterIntensity::Moderate;
+            for (river, epicenter, severity) in [(first, first_bank, 2), (second, second_bank, 1)] {
+                game.systems.environment.events.push(Event::Disaster {
+                    turn: 1,
+                    kind: DisasterKind::Flood,
+                    epicenter,
+                    severity,
+                    affected: Vec::new(),
+                    river: Some(river),
+                });
+            }
+            game.turn = 300;
+            game.systems.environment.co2_per_point = 1_000_000;
+            for (co2, weights) in [
+                (0, [26, 20, 15, 19, 13, 13]),
+                (2_500_000, [32, 25, 18, 23, 16, 16]),
+                (-6_500_000, [10, 7, 6, 7, 5, 5]),
+                (-12_000_000, [-5, -4, -3, -3, -2, -2]),
+            ] {
+                game.world.co2 = co2;
+                assert_eq!(
+                    flood_tickets(&game)
+                        .into_iter()
+                        .map(|(_, _, _, weight)| weight)
+                        .collect::<Vec<_>>(),
+                    weights,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scheduled_flood_records_an_ineligible_origin_and_great_bath_faith_without_damage() {
+        let rules = Ruleset::stock();
+        let mut game = flood_test_game(&rules, 8, 6);
+        let river = RiverId(7);
+        let stale_origin = PlotId(20);
+        let bath = PlotId(12);
+        add_river(&mut game, river, stale_origin, [stale_origin, bath]);
+        name_rivers(&rules, &mut game, vec![river]);
+        let city = game.cities.insert(City {
+            territory: [bath].into(),
+            ..Default::default()
+        });
+        game.world.wonders.insert("great_bath".into(), city);
+        let tile = game.board.get_mut(bath).unwrap();
+        tile.wonder = Some("great_bath".into());
+        tile.feature = Some(Feature::Floodplains);
+        tile.road = crate::RouteTier::Ancient;
+
+        assert!(!resolve_river_flood(
+            &rules,
+            &mut game,
+            river,
+            stale_origin,
+            1
+        ));
+        assert!(game.systems.environment.events.is_empty());
+        assert_eq!(river_flood_count(&game, river), 0);
+        game.rng.gameplay = Rng::stock_gameplay(1);
+        on_round(&rules, &mut game);
+        assert_eq!(
+            game.systems.environment.events.last(),
+            Some(&Event::Disaster {
+                turn: game.turn,
+                kind: DisasterKind::Flood,
+                epicenter: stale_origin,
+                severity: 1,
+                affected: Vec::new(),
+                river: Some(river),
+            }),
+        );
+        assert_eq!(river_flood_count(&game, river), 1);
+        assert_eq!(great_bath_faith(&game, bath), 100);
+        assert!(game.systems.environment.hazards.is_empty());
+        assert!(!game.board.get(bath).unwrap().route_pillaged);
+
+        let mut save = serde_json::to_value(&game).unwrap();
+        save["systems"]["environment"]
+            .as_object_mut()
+            .unwrap()
+            .remove("explicit_river_flood_history");
+        let mut loaded: Game = serde_json::from_value(save).unwrap();
+        initialize_river_flood_history(&mut loaded);
+        assert_eq!(great_bath_faith(&loaded, bath), 100);
+        assert_eq!(
+            flood_tickets(&loaded),
+            [
+                (river, stale_origin, 1, 20),
+                (river, stale_origin, 2, 19),
+                (river, stale_origin, 3, 13)
+            ],
+        );
+        loaded.board.get_mut(stale_origin).unwrap().feature = Some(Feature::Floodplains);
+        assert_eq!(river_flood_protection_for(&loaded, river), (false, true));
+        loaded.rng.gameplay = Rng::stock_gameplay(1);
+        on_round(&rules, &mut loaded);
+        assert_eq!(river_flood_count(&loaded, river), 2);
+        assert_eq!(great_bath_faith(&loaded, bath), 200);
+        assert!(!loaded.board.get(bath).unwrap().route_pillaged);
+    }
+
+    #[test]
+    fn older_unnamed_rivers_load_for_direct_floods_without_joining_the_lottery() {
+        let rules = Ruleset::stock();
+        let mut game = flood_test_game(&rules, 8, 6);
+        let origin = PlotId(20);
+        let tile = game.board.get_mut(origin).unwrap();
+        tile.river = true;
+        tile.feature = Some(Feature::Floodplains);
+        let save = serde_json::to_value(&game).unwrap();
+        assert!(save["systems"]["geography"].get("river_names").is_none());
+        let mut loaded: Game = serde_json::from_value(save).unwrap();
+
+        assert!(flood_tickets(&loaded).is_empty());
+        assert!(loaded.board.rivers().next().is_none());
+        assert!(disaster_eligible(&loaded, DisasterKind::Flood, origin));
+        resolve_disaster(&rules, &mut loaded, DisasterKind::Flood, origin, 2);
+        assert!(matches!(
+            loaded.systems.environment.events.last(),
+            Some(Event::Disaster {
+                kind: DisasterKind::Flood,
+                epicenter,
+                severity: 2,
+                affected,
+                river: None,
+                ..
+            }) if *epicenter == origin && affected.contains(&origin)
+        ));
+        assert!(flood_tickets(&loaded).is_empty());
     }
 
     #[test]

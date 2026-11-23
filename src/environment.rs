@@ -1763,7 +1763,21 @@ fn apply_scheduled_disaster(rules: &Ruleset, game: &mut Game, occurrence: Disast
         river,
     } = occurrence;
     if kind == DisasterKind::Flood {
-        resolve_selected_river_flood(rules, game, plot, severity, river);
+        if !resolve_selected_river_flood(rules, game, plot, severity, river)
+            && let Some(river) = river
+        {
+            // A scheduled flood still enters the river's history if its stored
+            // origin no longer supports physical flood effects.
+            record_river_flood(game, Some(river), Vec::new());
+            game.systems.environment.events.push(Event::Disaster {
+                turn: game.turn,
+                kind,
+                epicenter: plot,
+                severity,
+                affected: Vec::new(),
+                river: Some(river),
+            });
+        }
     } else if kind == DisasterKind::Drought {
         resolve_drought(game, plot, severity, true);
     } else {
