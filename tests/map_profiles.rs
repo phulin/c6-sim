@@ -19,6 +19,38 @@ use std::{
     sync::Arc,
 };
 
+fn assert_opening_gameplay_matches(a: &Game, b: &Game) {
+    // Initial unit sight can consume gameplay draws for generated features.
+    let names = |game: &Game| {
+        game.systems.geography.river_names.len()
+            + game
+                .systems
+                .environment
+                .volcano_sites
+                .iter()
+                .flatten()
+                .filter(|site| site.name_ordinal.is_some())
+                .count()
+    };
+    let a_names = names(a);
+    let b_names = names(b);
+    let a_rng = &a.rng.gameplay;
+    let b_rng = &b.rng.gameplay;
+    let (earlier, later) = if a_names <= b_names {
+        (a_rng, b_rng)
+    } else {
+        (b_rng, a_rng)
+    };
+    let mut advanced = earlier.clone();
+    for _ in 0..a_names.abs_diff(b_names) {
+        advanced.next_u64();
+    }
+    assert_eq!(
+        &advanced, later,
+        "opening name draws {a_names} and {b_names}"
+    );
+}
+
 fn connected_components(board: &Board, eligible: impl Fn(&Plot) -> bool) -> Vec<Vec<PlotId>> {
     let mut unvisited: Vec<_> = board.plots.iter().map(eligible).collect();
     let mut components = Vec::new();
@@ -317,7 +349,7 @@ fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
         )
         .unwrap();
         let different_seed = new_game(&rules, GameConfig { seed: 7, ..config }).unwrap();
-        assert_eq!(first.rng.gameplay, base.rng.gameplay);
+        assert_opening_gameplay_matches(&first, &base);
         assert_eq!(first.rng.policy, base.rng.policy);
         assert_ne!(first.rng.map, base.rng.map);
         assert_eq!(first.research_layout, base.research_layout);
@@ -1073,7 +1105,9 @@ fn terra_preserves_kupes_ocean_start_with_a_reachable_mainland() {
     };
     let game = new_game_with_roster(&rules, config.clone(), &roster).unwrap();
     let land_game = new_game_with_roster(&land_rules, config, &roster).unwrap();
-    assert_eq!(game.rng, land_game.rng);
+    assert_opening_gameplay_matches(&game, &land_game);
+    assert_eq!(game.rng.map, land_game.rng.map);
+    assert_eq!(game.rng.policy, land_game.rng.policy);
     let components = connected_landmasses(&game.board);
     let mainland = &components[0];
     let mut kupe_settler = None;
@@ -1608,10 +1642,17 @@ fn assert_map_random_seed_reproduces_geography(rules: &Ruleset, map_profile: Map
             "the Game Random Seed changed {field}"
         );
     }
-    assert_eq!(
-        baseline_state["systems"]["geography"],
-        shared_map_state["systems"]["geography"]
-    );
+    let mut baseline_geography = baseline_state["systems"]["geography"].clone();
+    baseline_geography
+        .as_object_mut()
+        .unwrap()
+        .remove("river_names");
+    let mut shared_geography = shared_map_state["systems"]["geography"].clone();
+    shared_geography
+        .as_object_mut()
+        .unwrap()
+        .remove("river_names");
+    assert_eq!(baseline_geography, shared_geography);
     for (plot, hazard) in &baseline.systems.environment.hazards {
         let matched = &shared_map.systems.environment.hazards[plot];
         assert_eq!(hazard.lowland, matched.lowland, "lowland {plot:?}");
@@ -1633,7 +1674,7 @@ fn assert_map_random_seed_reproduces_geography(rules: &Ruleset, map_profile: Map
         shared_map_state["board"] != different_map_state["board"],
         "the Map Random Seed did not change the board"
     );
-    assert_eq!(shared_map.rng.gameplay, different_map.rng.gameplay);
+    assert_opening_gameplay_matches(&shared_map, &different_map);
     assert_eq!(shared_map.rng.policy, different_map.rng.policy);
     assert_eq!(
         shared_map_state["research_layout"],
@@ -1735,7 +1776,7 @@ fn terrain_options_compose_across_profiles_and_round_trip() {
         };
         let game = new_game(&rules, config).unwrap();
         assert_balanced_starts(&rules, &game, 7);
-        assert_eq!(game.rng.gameplay, baseline.rng.gameplay);
+        assert_opening_gameplay_matches(&game, &baseline);
         assert_eq!(game.rng.policy, baseline.rng.policy);
         assert!(
             game.board
@@ -1768,7 +1809,7 @@ fn terrain_options_compose_across_profiles_and_round_trip() {
             serde_json::to_vec(&first).unwrap(),
             serde_json::to_vec(&second).unwrap()
         );
-        assert_eq!(first.rng.gameplay, baseline.rng.gameplay);
+        assert_opening_gameplay_matches(&first, &baseline);
         assert_eq!(first.rng.policy, baseline.rng.policy);
     }
 }
@@ -1956,7 +1997,7 @@ fn resource_density_scales_all_three_classes_across_map_profiles() {
             {
                 assert_balanced_starts(&rules, game, 7);
                 assert_eq!(game.board.river_edges, standard.board.river_edges);
-                assert_eq!(game.rng.gameplay, standard.rng.gameplay);
+                assert_opening_gameplay_matches(game, &standard);
                 assert_eq!(game.rng.policy, standard.rng.policy);
                 for (id, plot) in game.board.ids().zip(&game.board.plots) {
                     if plot.feature == Some(Feature::Floodplains) {

@@ -31,6 +31,17 @@ fn seeded_setup_is_reproducible_with_map_and_research_streams() {
     for ticket in [17, 9, 7, 12] {
         assert_eq!(research_rng.below(20), Some(ticket));
     }
+    let named_volcanoes = a
+        .systems
+        .environment
+        .volcano_sites
+        .iter()
+        .flatten()
+        .filter(|site| site.name_ordinal.is_some())
+        .count();
+    for _ in 0..named_volcanoes {
+        research_rng.next_u64();
+    }
     for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
         research_rng.below(size).unwrap();
     }
