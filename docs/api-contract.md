@@ -38,7 +38,7 @@ Use `sim.validate(actor, &command)` to check admission without applying a comman
 
 ### Structured choices and fog of war
 
-Use `view.action_space()?` to derive structured choices at the current decision. Domain queries such as `view.attack_options(unit)` and `view.construction_candidates(city, category)` inspect narrower sets of choices. Visible tiles carry current disclosed facts, and fogged tiles can carry remembered facts. Concealment and unrevealed resources have additional rules.
+Use `view.action_space()?` to derive structured choices at the current decision. Domain queries such as `view.attack_options(unit)` and `view.construction_candidates(city, category, method)` inspect narrower sets of choices. Visible tiles carry current disclosed facts, and fogged tiles can carry remembered facts. Concealment and unrevealed resources have additional rules.
 
 | Availability | Meaning |
 | --- | --- |
