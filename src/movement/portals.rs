@@ -410,8 +410,10 @@ pub(crate) fn refresh_knowledge(rules: &Ruleset, game: &mut Game, actor: PlayerI
             }
             for &to in live {
                 if inspected(to)
-                    && tile(to).is_some_and(is_passable_land)
-                    && (possible.contains(&to) || old.contains(&to))
+                    && land_entrance(game, to)
+                    && (possible.contains(&to)
+                        || old.contains(&to)
+                        || portals.entrance(to).is_none())
                 {
                     absent.remove(&to);
                     if !exits.contains(&to) {
@@ -682,6 +684,12 @@ mod tests {
         assert!(!from_exclusive.contains(&origin));
         observe(&rules, &mut game, actor, &[]);
         assert_eq!(known(&game), live);
+        let newcomer = game.players.ids().find(|&id| id != actor).unwrap();
+        observe(&rules, &mut game, newcomer, &[]);
+        let newly_disclosed = known_exits(&rules, &game, newcomer, origin, |plot| {
+            game.players.get(newcomer).unwrap().known_plots.get(&plot)
+        });
+        assert_eq!(newly_disclosed, live);
 
         let restored: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
         assert_eq!(ordered(&restored), ordered(&game));
