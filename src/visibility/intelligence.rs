@@ -357,7 +357,13 @@ pub(crate) struct Sites {
     cities: BTreeMap<PlotId, Vec<CityId>>,
     districts: BTreeMap<PlotId, Vec<DistrictId>>,
     ground_sight: Option<crate::geography::GroundSight>,
-    published_cliffs: Option<BTreeSet<(PlotId, PlotId)>>,
+    published_cliffs: Option<PublishedCliffTopology>,
+}
+
+struct PublishedCliffTopology {
+    geometry: (u32, u32, bool),
+    plot_count: usize,
+    edges: BTreeSet<(PlotId, PlotId)>,
 }
 
 struct UnitPlacement {
@@ -390,7 +396,6 @@ impl Sites {
             published_cliffs,
             ..Self::new(game)
         };
-        self.cliff_topology_changed(&game.board);
     }
 
     fn add_unit(&mut self, id: UnitId, unit: &Unit) {
@@ -425,12 +430,22 @@ impl Sites {
         self.ground_sight.as_ref()
     }
 
-    /// Check cliff topology once for all observers in a scoped publication.
+    /// Prior sight establishes edge facts only for the same published topology.
     pub(super) fn cliff_topology_changed(&mut self, board: &crate::hex::Board) -> bool {
-        if self.published_cliffs.as_ref() == Some(&board.cliff_edges) {
+        let geometry = (board.width, board.height, board.wrap_x);
+        let plot_count = board.plots.len();
+        if self.published_cliffs.as_ref().is_some_and(|published| {
+            published.geometry == geometry
+                && published.plot_count == plot_count
+                && published.edges == board.cliff_edges
+        }) {
             return false;
         }
-        self.published_cliffs = Some(board.cliff_edges.clone());
+        self.published_cliffs = Some(PublishedCliffTopology {
+            geometry,
+            plot_count,
+            edges: board.cliff_edges.clone(),
+        });
         true
     }
 

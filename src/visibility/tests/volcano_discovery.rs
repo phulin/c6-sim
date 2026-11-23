@@ -145,16 +145,7 @@ fn shared_recipient_sight_credits_the_major_unit_owner() {
     expected.below(1).unwrap();
     game.units.get_mut(mover).unwrap().plot = destination;
     let changes = BTreeSet::from([actor]);
-    let mut sites = intelligence::Sites::new(&game);
-    refresh(
-        &rules,
-        &mut game,
-        None,
-        Some(&changes),
-        None,
-        &[mover],
-        &mut sites,
-    );
+    refresh_visibility_for_owners(&rules, &mut game, None, &changes, &[mover]);
     let site = game.systems.environment.volcano_sites.as_ref().unwrap()[0];
     assert_eq!(site.discoverer, Some(actor));
     assert_eq!(site.name_ordinal, Some(10));

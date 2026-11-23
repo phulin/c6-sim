@@ -346,7 +346,16 @@ pub(crate) fn refresh_visibility_with_passage(
     moved_units: &[UnitId],
 ) {
     let mut sites = intelligence::Sites::new(game);
-    refresh(rules, game, passage, None, None, moved_units, &mut sites);
+    refresh(
+        rules,
+        game,
+        passage,
+        None,
+        None,
+        moved_units,
+        &mut sites,
+        true,
+    );
 }
 
 pub(crate) fn refresh_visibility_with_sites(
@@ -357,7 +366,17 @@ pub(crate) fn refresh_visibility_with_sites(
     sites: &mut intelligence::Sites,
 ) {
     sites.rebuild_for_publication(game);
-    refresh(rules, game, passage, None, None, moved_units, sites);
+    let refresh_all_cliffs = sites.cliff_topology_changed(&game.board);
+    refresh(
+        rules,
+        game,
+        passage,
+        None,
+        None,
+        moved_units,
+        sites,
+        refresh_all_cliffs,
+    );
 }
 
 /// Reuse published sight for observers whose sources are unaffected.
@@ -378,6 +397,7 @@ pub(crate) fn refresh_visibility_for_owners(
         None,
         moved_units,
         &mut sites,
+        true,
     );
 }
 
@@ -395,6 +415,7 @@ pub(crate) fn refresh_visibility_for_changes(
     if !sites.update_units(game, moved_units, changed_entities) {
         return false;
     }
+    let refresh_all_cliffs = sites.cliff_topology_changed(&game.board);
     refresh(
         rules,
         game,
@@ -403,6 +424,7 @@ pub(crate) fn refresh_visibility_for_changes(
         Some(changed_entities),
         moved_units,
         sites,
+        refresh_all_cliffs,
     );
     true
 }
@@ -542,6 +564,7 @@ fn refresh(
     changed_entities: Option<&BTreeSet<PlotId>>,
     moved_units: &[UnitId],
     sites: &mut intelligence::Sites,
+    refresh_all_cliffs: bool,
 ) {
     let mut encountered_major = false;
     let plot_count = game.board.plots.len();
@@ -702,8 +725,6 @@ fn refresh(
         })
         .collect();
     let mut passage_players = BTreeSet::new();
-    let refresh_all_cliffs =
-        changed_entities.is_none() || sites.cliff_topology_changed(&game.board);
     let mut cliff_sight = None;
     let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
     for sight in observers {
@@ -813,15 +834,24 @@ fn refresh(
                 .map_or(&*player.visible, |sight| &sight.plots);
             let observed = glimpsed.as_ref().unwrap_or(visible);
             if refresh_all_cliffs || sight.recalculate || passage_for_player.is_some() {
-                let cliff_sight = cliff_sight.get_or_insert_with(|| CliffSight::new(&game.board));
-                cliff_sight.record(&game.board, visible, &mut player.known_cliff_edges);
-                if passage_for_player.is_some() {
-                    for sight in &waypoint_sight {
-                        cliff_sight.record(
+                let mut record_cliffs = |plots| {
+                    if refresh_all_cliffs {
+                        cliff_sight
+                            .get_or_insert_with(|| CliffSight::new(&game.board))
+                            .record(&game.board, plots, &mut player.known_cliff_edges);
+                    } else {
+                        record_new_cliff_edges(
                             &game.board,
-                            &sight.plots,
+                            plots,
+                            &player.visible,
                             &mut player.known_cliff_edges,
                         );
+                    }
+                };
+                record_cliffs(visible);
+                if passage_for_player.is_some() {
+                    for waypoint in &waypoint_sight {
+                        record_cliffs(&waypoint.plots);
                     }
                 }
             }
@@ -937,6 +967,35 @@ fn known_plot_matches(known: &Plot, actual: &Plot, hidden: bool) -> bool {
             resource: None,
             ..actual.clone()
         } == *known
+}
+
+/// An unchanged shoreline only needs edges with a newly visible endpoint.
+fn record_new_cliff_edges(
+    board: &crate::hex::Board,
+    visible: &BTreeSet<PlotId>,
+    previous: &BTreeSet<PlotId>,
+    known: &mut KnownCliffEdges,
+) {
+    let geometry = board.geometry();
+    let mut changed = Vec::new();
+    let mut neighbors = [PlotId(0); 6];
+    for &a in visible.difference(previous) {
+        for &b in geometry.neighbors_into(a, &mut neighbors) {
+            // Two newly visible endpoints would otherwise visit the same edge twice.
+            if (a < b || previous.contains(&b)) && visible.contains(&b) {
+                let edge = crate::cliffs::edge(a, b);
+                if edge.0.index() < board.plots.len() {
+                    let cliff = board.cliff_edges.contains(&edge);
+                    if known.get(&edge) != Some(&cliff) {
+                        changed.push((edge, cliff));
+                    }
+                }
+            }
+        }
+    }
+    if !changed.is_empty() {
+        known.extend(changed);
+    }
 }
 
 /// Physical cliff sources and temporary sight marks for one refresh.
@@ -2453,6 +2512,30 @@ mod tests {
     }
 
     #[test]
+    fn cliff_sight_records_new_edges_only_when_both_ends_are_visible() {
+        let (west, ridge, east) = (PlotId(0), PlotId(1), PlotId(2));
+        let mut board = crate::hex::Board::new(4, 2, false, Plot::default());
+        board.get_mut(ridge).unwrap().hills = true;
+        board.get_mut(east).unwrap().terrain = Terrain::Coast;
+        assert!(board.set_cliff(ridge, east, true));
+
+        let previous = BTreeSet::from([west, ridge]);
+        let mut known = Shared::default();
+        CliffSight::new(&board).record(&board, &previous, &mut known);
+        let snapshot = known.clone();
+        record_new_cliff_edges(&board, &BTreeSet::from([east]), &previous, &mut known);
+        assert_eq!(snapshot, known);
+
+        let visible = BTreeSet::from([ridge, east]);
+        record_new_cliff_edges(&board, &visible, &previous, &mut known);
+        assert_eq!(
+            *known,
+            BTreeMap::from([((west, ridge), false), ((ridge, east), true)])
+        );
+        assert_eq!(*snapshot, BTreeMap::from([((west, ridge), false)]));
+    }
+
+    #[test]
     fn cliff_sight_merges_missing_and_stale_facts_around_hidden_edges() {
         let (origin, east, below, across_seam) = (PlotId(0), PlotId(1), PlotId(3), PlotId(5));
         let mut board = crate::hex::Board::new(3, 2, true, Plot::default());
@@ -2538,6 +2621,26 @@ mod tests {
             serde_json::to_vec(&loaded).unwrap(),
             serde_json::to_vec(&game).unwrap()
         );
+    }
+
+    #[test]
+    fn managed_full_cliff_publication_refreshes_edges_after_geometry_changes() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let actor = PlayerId(0);
+        let (west, east) = (PlotId(0), PlotId(17));
+        add_sight_unit(&mut game, actor, west, "warrior");
+        add_sight_unit(&mut game, actor, east, "warrior");
+        let mut sites = intelligence::Sites::default();
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
+        let player = game.players.get(actor).unwrap();
+        assert!(player.visible.contains(&west) && player.visible.contains(&east));
+        assert_eq!(player.known_cliff_edges.get(&(west, east)), None);
+
+        game.board.wrap_x = true;
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
+        let player = game.players.get(actor).unwrap();
+        assert_eq!(player.known_cliff_edges.get(&(west, east)), Some(&false));
     }
 
     #[test]
