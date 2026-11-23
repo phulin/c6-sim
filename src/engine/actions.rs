@@ -2745,7 +2745,7 @@ pub(super) fn complete_production(
                 crate::canals::complete_sides(rules, game, city, plan);
             }
             if let crate::model::WonderLayout::Bridge { axis } = &layout {
-                crate::bridges::complete(game, plot, *axis);
+                crate::bridges::complete(game, plot, *axis, kind.as_str());
             }
             crate::ordinary_content::register_wonder_policy_slot_grants(rules, game, actor, &kind);
             game.world.wonders.insert(kind.clone(), city);

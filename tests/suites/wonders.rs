@@ -1,6 +1,8 @@
 #[path = "../support/policy_configuration.rs"]
 mod configuration_fixture;
 
+#[path = "../golden_gate_routes.rs"]
+mod golden_gate_routes;
 #[path = "../support/owner_activation.rs"]
 mod owner_activation;
 #[path = "../wonder_modifiers.rs"]

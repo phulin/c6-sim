@@ -184,7 +184,11 @@ pub(crate) fn normalize_legacy_robot_embarkation(rules: &Ruleset, game: &mut Gam
     }
 }
 
-pub(crate) fn complete(game: &mut Game, plot: PlotId, axis: u8) {
+pub(crate) fn complete(game: &mut Game, plot: PlotId, axis: u8, kind: &str) {
+    if kind == "golden_gate_bridge" {
+        complete_golden_gate(game, plot);
+        return;
+    }
     for end in endpoints(game.board.geometry(), plot, axis).expect("admitted bridge axis") {
         let p = game.board.get_mut(end).unwrap();
         if crate::query::is_passable_land(p) {
@@ -192,6 +196,39 @@ pub(crate) fn complete(game: &mut Game, plot: PlotId, axis: u8) {
         }
     }
 }
+
+fn complete_golden_gate(game: &mut Game, plot: PlotId) {
+    use crate::{RouteTier, geography, query};
+
+    // The completed bridge is Land for this grant, although its terrain is Coast.
+    for at in std::iter::once(plot).chain(game.board.neighbors(plot)) {
+        let tile = game.board.get(at).unwrap();
+        if tile.road < RouteTier::Modern
+            && (query::is_passable_land(tile) || at == plot && tile.terrain == Terrain::Coast)
+            && geography::passable(game, at)
+        {
+            let tile = game.board.get_mut(at).unwrap();
+            tile.road = RouteTier::Modern;
+            tile.route_pillaged = false;
+        }
+    }
+
+    // Clear the inward-facing cliffs of each opposite pair of raw land banks.
+    for axis in 0..3 {
+        if let Some(banks) = endpoints(game.board.geometry(), plot, axis)
+            && banks.iter().all(|&bank| {
+                game.board
+                    .get(bank)
+                    .is_some_and(|tile| !query::is_water(tile))
+            })
+        {
+            for bank in banks {
+                game.board.set_cliff(bank, plot, false);
+            }
+        }
+    }
+}
+
 pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (&plot, site) in &game.world.wonder_sites {
         match site.layout {
