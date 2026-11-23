@@ -145,13 +145,13 @@ fn cost_group_eligible(group_size: usize, config: &TrackConfig) -> bool {
     group_size <= config.max_existing_group_size
 }
 
-/// Draw technology costs and edges, then civic costs and edges. Cost assignments
+/// Draw civic costs and edges, then technology costs and edges. Cost assignments
 /// visit members in definition order. Each occupied group shares a fresh weighted
 /// candidate pool from the nearest occupied cheaper group.
 pub fn generate(rules: &Ruleset, rng: &mut Rng) -> Result<Layout, String> {
     validate_config(rules)?;
     let mut layout = Layout::default();
-    for kind in ResearchKind::ALL {
+    for kind in [ResearchKind::Civic, ResearchKind::Technology] {
         let Some(config) = rules.future_layout.track(kind) else {
             continue;
         };

@@ -23,6 +23,7 @@ fn game(rules: &Ruleset, seed: u64) -> c6_sim::model::Game {
             height: 16,
             major_players: 2,
             city_states: 0,
+            city_state_pool: Some(Vec::new()),
             barbarians: false,
             tribal_villages: false,
             ..GameConfig::default()
@@ -33,6 +34,37 @@ fn game(rules: &Ruleset, seed: u64) -> c6_sim::model::Game {
 fn sim(seed: u64) -> Simulator {
     let rules = Arc::new(Ruleset::stock());
     Simulator::new(rules.clone(), game(&rules, seed)).unwrap()
+}
+
+#[test]
+fn stock_future_layout_draws_civics_before_technologies() {
+    let stock = Ruleset::stock();
+    let mut civics_only = stock.clone();
+    civics_only.future_layout.technologies = None;
+    let mut rng = Rng::stock_gameplay(899_892_879);
+    let civics = layout::generate(&civics_only, &mut rng).unwrap().civics;
+    assert_eq!(rng.state, 1_256_531_611);
+
+    let mut rng = Rng::stock_gameplay(899_892_879);
+    let layout = layout::generate(&stock, &mut rng).unwrap();
+    assert_eq!(rng.state, 2_369_312_128);
+    assert_eq!(layout.civics, civics);
+    let exodus = &layout.civics["exodus_imperative"];
+    assert_eq!(exodus.cost, 330_000);
+    assert_eq!(exodus.prerequisites.len(), 4);
+    for key in &exodus.prerequisites {
+        assert!(layout.civics[key].cost < exodus.cost);
+    }
+    let seasteads = &layout.technologies["seasteads"];
+    assert_eq!(seasteads.cost, 230_000);
+    assert_eq!(
+        seasteads.prerequisites,
+        ["cybernetics", "predictive_systems"]
+    );
+    assert_eq!(
+        layout.technologies["future_tech"].prerequisites,
+        ["offworld_mission"]
+    );
 }
 
 #[test]
