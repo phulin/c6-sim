@@ -2930,19 +2930,26 @@ fn stock_ongoing_deal_survives_elimination_and_expires_at_a_third_partys_checkpo
             accept: true,
         },
     );
-    // Remove the fixture income source so normal last-unit defeat can run.
+    // Remove the fixture income source so disbanding the last Settler defeats the payer.
     remove_stock_deal_income(&mut game, income_city);
     let player = game.players.get_mut(payer).unwrap();
     player.resources.remove("silk");
-    let units = player.units.clone();
+    let settler = player
+        .units
+        .iter()
+        .copied()
+        .find(|&id| {
+            game.units
+                .get(id)
+                .is_some_and(|unit| unit.kind == "settler")
+        })
+        .unwrap();
     game.active_player = payer;
     d::enact_war_obligation(&mut game, payer, recipient).unwrap();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     configuration_fixture::repair(&mut sim, payer);
-    for unit in units {
-        sim.execute(payer, c6_sim::Command::DisbandUnit { unit })
-            .unwrap();
-    }
+    sim.execute(payer, c6_sim::Command::DisbandUnit { unit: settler })
+        .unwrap();
     assert!(!sim.game.players.get(payer).unwrap().alive);
     assert!(!c6_sim::systems::is_at_war(&sim.game, payer, recipient));
     assert_eq!(sim.game.players.get(recipient).unwrap().gold, 100_200);
