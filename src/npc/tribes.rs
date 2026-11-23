@@ -288,6 +288,16 @@ pub(super) fn initial_unit_site(
     unit: &UnitDef,
 ) -> Option<PlotId> {
     let radius = if role == Role::Guardian { 0 } else { 3 };
+    unit_site(rules, game, owner, unit, initial_sites(game, home, radius))
+}
+
+pub(super) fn unit_site(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    unit: &UnitDef,
+    candidates: impl Iterator<Item = PlotId>,
+) -> Option<PlotId> {
     let barbarian = game.players.get(owner)?;
     let capabilities = crate::query::MovementCapabilities {
         domain: unit.domain,
@@ -295,7 +305,7 @@ pub(super) fn initial_unit_site(
         can_enter_ocean: barbarian.technologies.contains("cartography"),
         archaeologist_borders: false,
     };
-    let mut placements = initial_sites(game, home, radius).filter(|&id| {
+    let mut placements = candidates.filter(|&id| {
         game.board.get(id).is_some_and(|tile| {
             let passable_domain = match unit.domain {
                 Domain::Land => is_passable_land(tile),

@@ -226,6 +226,9 @@ fn stock_outpost_placement_uses_gameplay_rng_in_the_barbarian_activation() {
     for (plot, camp) in &game.world.camps {
         let tribe = npc::camp_tribe_name(game, *plot).expect("stock outpost has a tribe name");
         assert_eq!(tribe.kind, camp.kind);
+        let reinforcements = camp.stock_reinforcements.as_ref().unwrap();
+        assert_eq!(reinforcements.turns_since_attempt, 1);
+        assert_eq!(reinforcements.military_count, 0);
         assert!(game.board.get(*plot).unwrap().improvement.is_none());
         assert!(!game.systems.npc.villages.contains(plot));
         assert!(game.players.iter().all(|(_, player)| {
@@ -968,7 +971,8 @@ fn stock_land_scout_placement_sight_can_report_before_the_barbarian_decision() {
         let mut sim = blank();
         let owner = barbarian(&mut sim.game);
         let home = PlotId(100);
-        let berth = sim.game.board.neighbors(home)[0];
+        let home_hex = sim.game.board.hex(home).unwrap();
+        let berth = sim.game.board.id_at(home_hex.neighbor(5)).unwrap();
         let (farm, center) = sim
             .game
             .board
@@ -993,17 +997,35 @@ fn stock_land_scout_placement_sight_can_report_before_the_barbarian_decision() {
             pillaged: false,
         });
         if kind == CampKind::Naval {
-            sim.game.board.get_mut(berth).unwrap().terrain = Terrain::Coast;
+            let water: Vec<_> = sim
+                .game
+                .board
+                .ids()
+                .filter(|&plot| {
+                    plot != home
+                        && sim.game.board.distance(home, plot) <= Some(2)
+                        && sim.game.board.distance(berth, plot) <= Some(2)
+                        && sim.game.board.hex(plot).unwrap().r >= home_hex.r
+                })
+                .collect();
+            for plot in water {
+                sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+            }
         }
-        npc::place_camp(&mut sim.game, home).unwrap();
-        assert_eq!(sim.game.world.camps[&home].kind, kind);
-        sim.game.systems.npc.camp_tribe_names.insert(
-            0,
-            npc::CampTribeName {
-                kind,
-                variant: npc::CampTribeNameVariant::One,
-            },
-        );
+        // Leave exactly one eligible site for the opening Barbarian activation.
+        for (index, tile) in sim.game.board.plots.iter_mut().enumerate() {
+            if index != home.0 as usize {
+                tile.resource = Some(
+                    if tile.terrain == Terrain::Coast {
+                        "fish"
+                    } else {
+                        "wheat"
+                    }
+                    .into(),
+                );
+            }
+        }
+        sim.game.systems.npc.spawn_new_camps = true;
         let before_barbarians = PlayerId(1);
         let player = sim.game.players.get_mut(before_barbarians).unwrap();
         player.research.selected = Some("pottery".into());
@@ -1012,6 +1034,7 @@ fn stock_land_scout_placement_sight_can_report_before_the_barbarian_decision() {
         sim.execute(before_barbarians, Command::EndTurn).unwrap();
 
         assert_eq!(sim.game.active_player, owner);
+        assert_eq!(npc::camp_tribe_name(&sim.game, home).unwrap().kind, kind);
         assert!(sim.game.players.get(owner).unwrap().visible.contains(&farm));
         assert_eq!(
             sim.game
@@ -1056,6 +1079,374 @@ fn raid_outpost(
     npc::place_camp(&mut sim.game, RAID_HOME).unwrap();
     assert_eq!(sim.game.world.camps[&RAID_HOME].kind, kind);
     (sim, RaidTarget { city, plot })
+}
+
+fn stock_outpost(
+    kind: CampKind,
+    level: GameDifficulty,
+    variant: npc::CampTribeNameVariant,
+) -> (Simulator, PlayerId, RaidTarget) {
+    let (mut sim, target) = raid_outpost(kind, level, 6);
+    let owner = sim
+        .game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::Barbarian).then_some(id))
+        .unwrap();
+    sim.game
+        .systems
+        .npc
+        .camp_tribe_names
+        .insert(0, npc::CampTribeName { kind, variant });
+    sim.game
+        .world
+        .camps
+        .get_mut(&RAID_HOME)
+        .unwrap()
+        .stock_reinforcements = Some(npc::OutpostReinforcements::default());
+    (sim, owner, target)
+}
+
+fn stock_outpost_activation(sim: &mut Simulator) {
+    sim.game.turn += 1;
+    npc::on_round(&sim.rules, &mut sim.game);
+}
+
+fn queue_stock_raid_report(sim: &mut Simulator) {
+    sim.game.world.camps.get_mut(&RAID_HOME).unwrap().scouting =
+        serde_json::from_value(serde_json::json!({
+            "boldness": 10,
+            "reported_cities": [{ "owner": 0, "slot": 0 }]
+        }))
+        .unwrap();
+}
+
+#[test]
+fn stock_outpost_reinforcements_scale_with_game_speed_and_use_the_tribe_chance() {
+    use npc::CampTribeNameVariant::{One, Two};
+    for (kind, variant, seed, speed, interval, expected) in [
+        (CampKind::Land, One, 1, 67, 10, "warrior"),
+        (CampKind::Horse, One, 0, 150, 37, "barbarian_horse_archer"),
+        (CampKind::Naval, Two, 1, 50, 5, "quadrireme"),
+    ] {
+        let (mut sim, _, _) = stock_outpost(kind, GameDifficulty::Prince, variant);
+        sim.game.systems.environment.speed_percent = speed;
+        sim.game.rng.gameplay = Rng::stock_gameplay(seed);
+        let mut expected_rng = sim.game.rng.clone();
+        assert_eq!(
+            expected_rng.gameplay.below(100),
+            Some(if seed == 0 { 0 } else { 25 })
+        );
+        for elapsed in 1..interval {
+            stock_outpost_activation(&mut sim);
+            let state = sim.game.world.camps[&RAID_HOME]
+                .stock_reinforcements
+                .as_ref()
+                .unwrap();
+            assert_eq!(state.turns_since_attempt, elapsed);
+            assert!(sim.game.systems.npc.units.is_empty());
+            assert_eq!(sim.game.rng.gameplay, Rng::stock_gameplay(seed));
+        }
+        stock_outpost_activation(&mut sim);
+        let state = sim.game.world.camps[&RAID_HOME]
+            .stock_reinforcements
+            .as_ref()
+            .unwrap();
+        assert_eq!(state.turns_since_attempt, 0);
+        assert_eq!(state.military_count, 1);
+        assert_eq!(sim.game.rng, expected_rng);
+        let [(id, mission)] = sim.game.systems.npc.units.iter().collect::<Vec<_>>()[..] else {
+            panic!("expected one roaming unit and no Defender or Scout replacements")
+        };
+        assert_eq!(mission.role, Role::Raider { target: None });
+        let recruit = sim.game.units.get(*id).unwrap();
+        assert_eq!(recruit.kind, expected);
+        assert_eq!(
+            recruit.movement,
+            c6_sim::MovementPoints::from_whole(sim.rules.units[expected].movement)
+        );
+        let expected_plot = if kind == CampKind::Naval {
+            sim.game
+                .board
+                .id_at(sim.game.board.hex(RAID_HOME).unwrap().neighbor(5))
+                .unwrap()
+        } else {
+            RAID_HOME
+        };
+        assert_eq!(recruit.plot, expected_plot);
+    }
+}
+
+#[test]
+fn stock_outpost_failed_attempt_resets_elapsed_and_the_military_cap_skips_the_draw() {
+    let (mut sim, owner, _) = stock_outpost(
+        CampKind::Land,
+        GameDifficulty::Prince,
+        npc::CampTribeNameVariant::One,
+    );
+    let blocker = unit(&mut sim.game, owner, "warrior", RAID_HOME);
+    for plot in sim.game.board.neighbors(RAID_HOME) {
+        unit(&mut sim.game, owner, "warrior", plot);
+    }
+    let state = sim
+        .game
+        .world
+        .camps
+        .get_mut(&RAID_HOME)
+        .unwrap()
+        .stock_reinforcements
+        .as_mut()
+        .unwrap();
+    state.turns_since_attempt = 14;
+    state.military_count = 4;
+    sim.game.rng.gameplay = Rng::stock_gameplay(0);
+    let mut expected = sim.game.rng.clone();
+    assert_eq!(expected.gameplay.below(100), Some(0));
+    stock_outpost_activation(&mut sim);
+    assert_eq!(sim.game.rng, expected);
+    let state = sim.game.world.camps[&RAID_HOME]
+        .stock_reinforcements
+        .as_ref()
+        .unwrap();
+    assert_eq!((state.turns_since_attempt, state.military_count), (0, 4));
+    assert!(sim.game.systems.npc.units.is_empty());
+
+    sim.game.units.get_mut(blocker).unwrap().plot = PlotId(110);
+    let saved = sim.snapshot_json().unwrap();
+    let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    for _ in 0..14 {
+        stock_outpost_activation(&mut resumed);
+    }
+    assert_eq!(resumed.game.rng, expected);
+    assert!(resumed.game.systems.npc.units.is_empty());
+    assert_eq!(expected.gameplay.below(100), Some(82));
+    stock_outpost_activation(&mut resumed);
+    assert_eq!(resumed.game.rng, expected);
+    assert_eq!(resumed.game.systems.npc.units.len(), 1);
+    for _ in 0..15 {
+        stock_outpost_activation(&mut resumed);
+    }
+    let state = resumed.game.world.camps[&RAID_HOME]
+        .stock_reinforcements
+        .as_ref()
+        .unwrap();
+    assert_eq!((state.turns_since_attempt, state.military_count), (0, 5));
+    assert_eq!(resumed.game.rng, expected);
+}
+
+#[test]
+fn stock_raid_retries_blocked_requests_and_retains_them_at_the_peaceful_rate_after_timeout() {
+    use npc::OutpostRecruit::{Melee, Ranged};
+    let (mut sim, owner, target) = stock_outpost(
+        CampKind::Land,
+        GameDifficulty::Prince,
+        npc::CampTribeNameVariant::One,
+    );
+    let blocker = unit(&mut sim.game, owner, "warrior", RAID_HOME);
+    for plot in sim.game.board.neighbors(RAID_HOME) {
+        unit(&mut sim.game, owner, "warrior", plot);
+    }
+    queue_stock_raid_report(&mut sim);
+    sim.game
+        .world
+        .camps
+        .get_mut(&RAID_HOME)
+        .unwrap()
+        .stock_reinforcements
+        .as_mut()
+        .unwrap()
+        .turns_since_attempt = 1;
+
+    let rng = sim.game.rng.clone();
+    stock_outpost_activation(&mut sim);
+    let start = sim.game.turn;
+    let camp = &sim.game.world.camps[&RAID_HOME];
+    assert_eq!(
+        camp.phase,
+        CampPhase::Raiding {
+            target,
+            remaining: 3
+        }
+    );
+    let state = camp.stock_reinforcements.as_ref().unwrap();
+    assert_eq!(state.raid_started_turn, Some(start));
+    assert_eq!(state.turns_since_attempt, 2);
+    assert_eq!(state.requested_recruits, [Melee, Melee, Ranged]);
+
+    for _ in 0..10 {
+        stock_outpost_activation(&mut sim);
+        assert_eq!(sim.game.rng, rng);
+        assert!(sim.game.systems.npc.units.is_empty());
+        let state = sim.game.world.camps[&RAID_HOME]
+            .stock_reinforcements
+            .as_ref()
+            .unwrap();
+        assert_eq!(state.requested_recruits, [Melee, Melee, Ranged]);
+    }
+    let camp = &sim.game.world.camps[&RAID_HOME];
+    assert_eq!(camp.phase, CampPhase::Scouting);
+    let state = camp.stock_reinforcements.as_ref().unwrap();
+    assert_eq!(state.raid_started_turn, None);
+    assert_eq!(state.turns_since_attempt, 1);
+
+    sim.game.units.get_mut(blocker).unwrap().plot = PlotId(110);
+    let saved = sim.snapshot_json().unwrap();
+    let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    for _ in 0..13 {
+        stock_outpost_activation(&mut sim);
+        stock_outpost_activation(&mut resumed);
+        assert!(resumed.game.systems.npc.units.is_empty());
+    }
+    stock_outpost_activation(&mut sim);
+    stock_outpost_activation(&mut resumed);
+    let state = resumed.game.world.camps[&RAID_HOME]
+        .stock_reinforcements
+        .as_ref()
+        .unwrap();
+    assert_eq!(state.requested_recruits, [Melee, Ranged]);
+    assert_eq!(state.turns_since_attempt, 0);
+    assert_eq!(state.military_count, 0);
+    assert_eq!(resumed.game.rng, rng);
+    assert_eq!(resumed.game.systems.npc.units.len(), 1);
+    assert_eq!(
+        resumed.game.systems.npc.units.values().next().unwrap().role,
+        Role::Raider { target: None }
+    );
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        resumed.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn stock_recruitment_claims_the_full_group_when_a_due_spawn_succeeds_on_expiry() {
+    let (mut sim, owner, target) = stock_outpost(
+        CampKind::Land,
+        GameDifficulty::Deity,
+        npc::CampTribeNameVariant::One,
+    );
+    sim.game.systems.environment.speed_percent = 50;
+    let blocker = unit(&mut sim.game, owner, "warrior", RAID_HOME);
+    let neighbors = sim.game.board.neighbors(RAID_HOME);
+    for (index, plot) in neighbors.into_iter().enumerate() {
+        let kind = if (2..4).contains(&index) {
+            "slinger"
+        } else {
+            "warrior"
+        };
+        let id = unit(&mut sim.game, owner, kind, plot);
+        if index < 4 {
+            sim.game.systems.npc.units.insert(
+                id,
+                npc::CampUnit {
+                    home: RAID_HOME,
+                    role: Role::Raider { target: None },
+                },
+            );
+        }
+    }
+    let state = sim
+        .game
+        .world
+        .camps
+        .get_mut(&RAID_HOME)
+        .unwrap()
+        .stock_reinforcements
+        .as_mut()
+        .unwrap();
+    state.turns_since_attempt = 6;
+    state.military_count = 5;
+    queue_stock_raid_report(&mut sim);
+
+    let rng = sim.game.rng.clone();
+    stock_outpost_activation(&mut sim);
+    let start = sim.game.turn;
+    assert!(raid_kinds(&sim, target).is_empty());
+    for _ in 0..4 {
+        stock_outpost_activation(&mut sim);
+        assert!(raid_kinds(&sim, target).is_empty());
+        let camp = &sim.game.world.camps[&RAID_HOME];
+        assert_eq!(
+            camp.phase,
+            CampPhase::Raiding {
+                target,
+                remaining: 1
+            }
+        );
+        let state = camp.stock_reinforcements.as_ref().unwrap();
+        assert_eq!(state.turns_since_attempt, 0);
+        assert_eq!(state.requested_recruits, [npc::OutpostRecruit::Melee]);
+    }
+    sim.game.units.get_mut(blocker).unwrap().plot = PlotId(110);
+    stock_outpost_activation(&mut sim);
+    assert_eq!(sim.game.turn, start + 5);
+    assert_eq!(
+        raid_kinds(&sim, target),
+        ["warrior", "warrior", "slinger", "slinger", "warrior"]
+    );
+    let camp = &sim.game.world.camps[&RAID_HOME];
+    assert_eq!(camp.phase, CampPhase::Scouting);
+    let state = camp.stock_reinforcements.as_ref().unwrap();
+    assert_eq!(state.raid_started_turn, None);
+    assert_eq!(state.turns_since_attempt, 0);
+    assert_eq!(state.military_count, 5);
+    assert!(state.requested_recruits.is_empty());
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn stock_recruitment_prefers_healthier_units_and_skips_processed_units() {
+    let (mut sim, owner, target) = stock_outpost(
+        CampKind::Land,
+        GameDifficulty::Prince,
+        npc::CampTribeNameVariant::One,
+    );
+    let cases = [
+        ("warrior", Role::Guardian, 100, false, true),
+        ("warrior", Role::Raider { target: None }, 60, false, false),
+        ("warrior", Role::Raider { target: None }, 100, true, false),
+        ("warrior", Role::Raider { target: None }, 90, false, true),
+        ("warrior", Role::Raider { target: None }, 90, false, false),
+        ("ranger", Role::Scout { report: None }, 47, false, true),
+    ];
+    let mut expected = Vec::new();
+    for (index, (kind, role, hp, processed, recruited)) in cases.into_iter().enumerate() {
+        let id = unit(&mut sim.game, owner, kind, PlotId(110 + index as u32));
+        let unit = sim.game.units.get_mut(id).unwrap();
+        unit.hp = hp;
+        unit.movement = c6_sim::MovementPoints::ZERO;
+        if processed {
+            unit.activity = c6_sim::model::UnitActivity::Active;
+        }
+        sim.game.systems.npc.units.insert(
+            id,
+            npc::CampUnit {
+                home: RAID_HOME,
+                role,
+            },
+        );
+        if recruited {
+            expected.push(id);
+        }
+    }
+    queue_stock_raid_report(&mut sim);
+    stock_outpost_activation(&mut sim);
+    let actual: Vec<_> = sim
+        .game
+        .systems
+        .npc
+        .units
+        .iter()
+        .filter_map(|(&id, mission)| {
+            (mission.role
+                == Role::Raider {
+                    target: Some(target),
+                })
+            .then_some(id)
+        })
+        .collect();
+    assert_eq!(actual, expected);
+    assert_eq!(sim.game.world.camps[&RAID_HOME].phase, CampPhase::Scouting);
 }
 
 fn report_raid(sim: &mut Simulator, target: RaidTarget) {

@@ -664,7 +664,7 @@ impl Reactions {
         let striker_killer = crate::engine::defeat::Killer::unit(game, striker);
         game.units.get_mut(striker).unwrap().hp = remaining;
         if let Some((target, _)) = direct_target {
-            crate::npc::on_unit_combat(game, striker, target);
+            crate::npc::on_unit_combat(rules, game, striker, target);
         }
         if let Some(reaction) = fighter {
             let id = reaction.unit;
@@ -1001,7 +1001,7 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
         }
     }
     if let Some((attacker, defender)) = main_combatants {
-        crate::npc::on_unit_combat(game, attacker, defender);
+        crate::npc::on_unit_combat(rules, game, attacker, defender);
     }
     for (id, killer, killed, owner, kind) in [
         (defender, &ak, killed_d, a.owner, &a.kind),

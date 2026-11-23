@@ -1,12 +1,12 @@
 use super::{
     CampKind, CampPhase, CampTribeNameVariant, CampUnit, RaidTarget, Role, barbarian,
-    camp_tribe_name, camps::start_reported_raid, captive_safety,
+    camp_tribe_name, camps, captive_safety,
 };
 use crate::{
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Game, Player, PlayerKind, Unit},
     query::movement::observed::Facts,
-    rules::{Domain, Ruleset},
+    rules::{Domain, FormationClass, Ruleset},
     setup::GameDifficulty,
 };
 use serde::{Deserialize, Serialize};
@@ -209,8 +209,8 @@ pub(super) fn valid_state(game: &Game) -> bool {
         })
 }
 
-/// Update outpost boldness after damage and before combat defeat removes assignments.
-pub(crate) fn on_unit_combat(game: &mut Game, attacker: UnitId, defender: UnitId) {
+/// Update outpost boldness and reinforcements before combat defeat removes assignments.
+pub(crate) fn on_unit_combat(rules: &Ruleset, game: &mut Game, attacker: UnitId, defender: UnitId) {
     let Some((attacking, defending)) = game.units.get(attacker).zip(game.units.get(defender))
     else {
         return;
@@ -248,15 +248,39 @@ pub(crate) fn on_unit_combat(game: &mut Game, attacker: UnitId, defender: UnitId
     } else {
         attacker_is_barbarian
     };
-    let change = if !own_loss {
-        15
-    } else if game
+    let defeated = if casualty == defender {
+        defending
+    } else {
+        attacking
+    };
+    let key = defeated.kind.as_str();
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let explore = game
         .systems
         .npc
         .units
         .get(&casualty)
-        .is_some_and(|mission| matches!(mission.role, Role::Scout { .. }))
-    {
+        .is_some_and(|mission| {
+            matches!(mission.role, Role::Scout { .. })
+                || game.world.camps.get(&mission.home)
+                    .and_then(|camp| camp.stock_reinforcements.as_ref())
+                    .is_some_and(|state| state.recruited_scouts.contains(&casualty))
+        })
+        // These recruits retain Explore AI even when they have no Scout mission.
+        || (stock && matches!(key, "ranger" | "skirmisher"));
+    if own_loss && !explore && stock {
+        let support = rules
+            .units
+            .get(key)
+            .is_some_and(|def| def.formation_class() == FormationClass::Support);
+        if !support {
+            let reinforcements = camps::stock_reinforcements(game, home);
+            reinforcements.military_count = reinforcements.military_count.wrapping_sub(1);
+        }
+    }
+    let change = if !own_loss {
+        15
+    } else if explore {
         -5
     } else {
         -10
@@ -324,7 +348,15 @@ fn run_return(
     threshold: i32,
 ) {
     if let Some(target) = advance_return(rules, game, owner, home, returning) {
-        if !try_start_raid(rules, game, home, target, threshold) {
+        game.systems
+            .npc
+            .units
+            .get_mut(&returning.unit)
+            .unwrap()
+            .role = Role::Scout { report: None };
+        if try_start_raid(rules, game, home, target, threshold) {
+            camps::advance_stock_recruitment(rules, game, home);
+        } else {
             game.world
                 .camps
                 .get_mut(&home)
@@ -333,12 +365,6 @@ fn run_return(
                 .reported_cities
                 .push(target);
         }
-        game.systems
-            .npc
-            .units
-            .get_mut(&returning.unit)
-            .unwrap()
-            .role = Role::Scout { report: None };
     }
 }
 
@@ -355,7 +381,7 @@ fn try_start_raid(
         return false;
     }
     if let Some(target) = report.resolve(game) {
-        start_reported_raid(rules, game, home, target);
+        camps::start_reported_raid(rules, game, home, target);
     }
     true
 }
@@ -505,7 +531,7 @@ mod tests {
         hex::Board,
         model::{City, District, Improvement, Player, Plot, Terrain, Unit},
         npc::{Camp, CampTribeName},
-        setup::{GameConfig, new_game},
+        setup::{DifficultySettings, GameConfig, new_game},
         systems::SystemCommand,
         tactics,
     };
@@ -677,12 +703,12 @@ mod tests {
 
     #[test]
     fn the_attacking_tribe_processes_combat_between_two_barbarians() {
-        let (_, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
         let attacker = add_unit(&mut game, owner, "warrior", PlotId(72));
         let defender = scout(&mut game, owner, "scout", PlotId(73));
         game.units.get_mut(defender).unwrap().hp = 0;
 
-        on_unit_combat(&mut game, attacker, defender);
+        on_unit_combat(&rules, &mut game, attacker, defender);
         assert_eq!(game.world.camps[&CAMP].scouting.boldness, 0);
 
         let other_home = PlotId(69);
@@ -694,7 +720,7 @@ mod tests {
                 role: Role::Guardian,
             },
         );
-        on_unit_combat(&mut game, attacker, defender);
+        on_unit_combat(&rules, &mut game, attacker, defender);
         assert_eq!(game.world.camps[&other_home].scouting.boldness, 0);
 
         game.systems.npc.camp_history.push(other_home);
@@ -705,9 +731,80 @@ mod tests {
                 variant: CampTribeNameVariant::Two,
             },
         );
-        on_unit_combat(&mut game, attacker, defender);
+        on_unit_combat(&rules, &mut game, attacker, defender);
         assert_eq!(game.world.camps[&CAMP].scouting.boldness, 0);
         assert_eq!(game.world.camps[&other_home].scouting.boldness, -5);
+    }
+
+    #[test]
+    fn outpost_losses_decrement_the_signed_military_count_except_scouts_and_support() {
+        let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        let attacker = add_unit(&mut game, PlayerId(0), "warrior", PlotId(72));
+        for (kind, role, count, boldness) in [
+            ("spearman", Role::Guardian, -1, -10),
+            ("scout", Role::Scout { report: None }, -1, -15),
+            ("battering_ram", Role::Raider { target: None }, -1, -25),
+            ("ranger", Role::Raider { target: None }, -1, -30),
+            ("warrior", Role::Raider { target: None }, -2, -40),
+        ] {
+            let casualty = add_unit(&mut game, owner, kind, PlotId(73));
+            game.units.get_mut(casualty).unwrap().hp = 0;
+            game.systems
+                .npc
+                .units
+                .insert(casualty, CampUnit { home: CAMP, role });
+            on_unit_combat(&rules, &mut game, attacker, casualty);
+            let camp = &game.world.camps[&CAMP];
+            assert_eq!(camp.scouting.boldness, boldness, "{kind}");
+            assert_eq!(
+                camp.stock_reinforcements.as_ref().unwrap().military_count,
+                count,
+                "{kind}",
+            );
+        }
+    }
+
+    #[test]
+    fn drafted_naval_scout_retains_its_combat_loss_classification() {
+        let (rules, mut game, owner) = fixture(CampKind::Naval, CampTribeNameVariant::One);
+        let enemy = PlayerId(0);
+        game.world.difficulty = Some(DifficultySettings {
+            level: GameDifficulty::Settler,
+            human_player: enemy,
+        });
+        let target = city(&mut game, enemy, PlotId(90), PlotId(91));
+        let berth = PlotId(73);
+        game.board.get_mut(berth).unwrap().terrain = Terrain::Coast;
+        let scout = scout(&mut game, owner, "galley", berth);
+        camps::start_reported_raid(&rules, &mut game, CAMP, target);
+        camps::advance_stock_recruitment(&rules, &mut game, CAMP);
+        assert_eq!(
+            game.systems.npc.units[&scout].role,
+            Role::Raider {
+                target: Some(target)
+            }
+        );
+
+        let attacker = add_unit(&mut game, enemy, "archer", PlotId(72));
+        game.units.get_mut(scout).unwrap().hp = 0;
+        on_unit_combat(&rules, &mut game, attacker, scout);
+        let camp = &game.world.camps[&CAMP];
+        assert_eq!(camp.scouting.boldness, -5);
+        assert_eq!(
+            camp.stock_reinforcements.as_ref().unwrap().military_count,
+            0
+        );
+
+        game.units.remove(scout).unwrap();
+        super::super::reconcile(&mut game);
+        assert!(
+            game.world.camps[&CAMP]
+                .stock_reinforcements
+                .as_ref()
+                .unwrap()
+                .recruited_scouts
+                .is_empty()
+        );
     }
 
     #[test]

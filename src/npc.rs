@@ -13,7 +13,7 @@ use crate::{
     model::{Game, PlayerKind},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) use camps::{
     begin_scout_activation, clear_camp, on_unit_enter_at, seed_outposts, seed_villages,
@@ -50,8 +50,31 @@ pub struct Camp {
     pub next_spawn_turn: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raid_roster: Option<RaidRosterState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_reinforcements: Option<OutpostReinforcements>,
     #[serde(default, skip_serializing_if = "scout_reports::Scouting::is_empty")]
     pub scouting: scout_reports::Scouting,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutpostReinforcements {
+    pub turns_since_attempt: u32,
+    /// Peaceful military births and qualifying combat losses, including negative totals.
+    pub military_count: i32,
+    /// Requests remain queued after recruitment ends.
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    pub requested_recruits: VecDeque<OutpostRecruit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raid_started_turn: Option<u32>,
+    /// Explicit Scout AI retained when the unit is assigned to a raid.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub recruited_scouts: BTreeSet<UnitId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OutpostRecruit {
+    Melee,
+    Ranged,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +204,16 @@ pub(crate) fn reconcile(game: &mut crate::model::Game) {
                     .is_some_and(|p| p.kind == crate::model::PlayerKind::Barbarian)
             })
     });
+    let missions = &game.systems.npc.units;
+    for (&home, camp) in &mut game.world.camps {
+        if let Some(state) = &mut camp.stock_reinforcements {
+            state.recruited_scouts.retain(|unit| {
+                missions
+                    .get(unit)
+                    .is_some_and(|mission| mission.home == home)
+            });
+        }
+    }
     scout_reports::reconcile(game);
 }
 
@@ -201,6 +234,21 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
         !land(plot)
             || crate::geography::natural_wonder_at(game, plot).is_some()
             || game.board.get(plot).unwrap().owner.is_some()
+            || camp.stock_reinforcements.as_ref().is_some_and(|state| {
+                tribes::camp_tribe_name(game, plot).is_none()
+                    || camp.raid_roster.is_some()
+                    || matches!(camp.phase, CampPhase::Recovering { .. })
+                    || state.raid_started_turn.is_some_and(|turn| {
+                        turn > game.turn || !matches!(camp.phase, CampPhase::Raiding { .. })
+                    })
+                    || state.recruited_scouts.iter().any(|unit| {
+                        game.systems
+                            .npc
+                            .units
+                            .get(unit)
+                            .is_none_or(|mission| mission.home != plot)
+                    })
+            })
             || match camp.phase {
                 CampPhase::Raiding { target, remaining } => {
                     !(1..=6).contains(&remaining)

@@ -2,13 +2,15 @@ use super::*;
 use crate::{
     environment::HazardMetadata,
     hex::Hex,
-    model::{Plot, Terrain},
+    model::{Plot, Terrain, UnitActivity},
     rules::{AttackMode, Domain, Ruleset, UnitAcquisition, UnitClass, UnitDef},
     setup::GameDifficulty,
 };
 
 const PEACEFUL_INTERVAL: u32 = 15;
 const RECOVERY_TURNS: u32 = 10;
+const STOCK_RAID_RECRUITMENT_LIMIT: u32 = 10;
+const STOCK_MILITARY_LIMIT: i32 = 5;
 const AUTHORED_HORSE_RADIUS: i32 = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,13 +35,18 @@ struct RaidRoster {
 
 impl RaidRoster {
     fn for_target(game: &Game, target: RaidTarget) -> Self {
+        let mut roster = Self::unscaled(game, target);
+        roster.interval = scaled_interval(game, roster.interval).max(1);
+        roster
+    }
+
+    fn unscaled(game: &Game, target: RaidTarget) -> Self {
         use GameDifficulty::*;
         let (primary, secondary, interval) = match Self::target_difficulty(game, target) {
             Settler | Chieftain => (1, 0, 2),
             Warlord | Prince | King | Emperor => (2, 1, 2),
             Immortal | Deity => (3, 2, 1),
         };
-        let interval = (interval * crate::environment::speed_percent(game) / 100).max(1);
         Self {
             primary,
             secondary,
@@ -118,7 +125,100 @@ pub(super) fn start_reported_raid(
     home: PlotId,
     target: RaidTarget,
 ) {
-    RaidRoster::for_target(game, target).start(rules, game, home, target);
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        stock_reinforcements(game, home);
+        let RaidRoster {
+            primary, secondary, ..
+        } = RaidRoster::unscaled(game, target);
+        game.world.camps.get_mut(&home).unwrap().phase = CampPhase::Raiding {
+            target,
+            remaining: primary + secondary,
+        };
+    } else {
+        RaidRoster::for_target(game, target).start(rules, game, home, target);
+    }
+}
+
+fn scaled_interval(game: &Game, turns: u32) -> u32 {
+    turns * crate::environment::speed_percent(game) / 100
+}
+
+fn stock_peaceful_interval(kind: CampKind) -> u32 {
+    match kind {
+        CampKind::Naval => 10,
+        CampKind::Land => 15,
+        CampKind::Horse => 25,
+    }
+}
+
+fn requested_recruits(melee: u8, ranged: u8) -> VecDeque<OutpostRecruit> {
+    [
+        (OutpostRecruit::Melee, melee),
+        (OutpostRecruit::Ranged, ranged),
+    ]
+    .into_iter()
+    .flat_map(|(role, count)| std::iter::repeat_n(role, usize::from(count)))
+    .collect()
+}
+
+pub(super) fn stock_reinforcements(game: &mut Game, home: PlotId) -> &mut OutpostReinforcements {
+    let camp = &game.world.camps[&home];
+    if camp.stock_reinforcements.is_none() {
+        // Earlier snapshots saved an absolute due turn. Recover the elapsed
+        // progress through the previous activation from that schedule.
+        let mut reinforcements = OutpostReinforcements {
+            military_count: game
+                .systems
+                .npc
+                .units
+                .values()
+                .filter(|mission| {
+                    mission.home == home && mission.role == (Role::Raider { target: None })
+                })
+                .count() as i32,
+            ..OutpostReinforcements::default()
+        };
+        let last_attempt = match camp.phase {
+            CampPhase::Scouting => camp.next_spawn_turn.checked_sub(PEACEFUL_INTERVAL),
+            CampPhase::Recovering { until } => until.checked_sub(RECOVERY_TURNS),
+            CampPhase::Raiding { remaining, .. } => {
+                let interval = if let Some(roster) = camp.raid_roster {
+                    let melee = remaining.saturating_sub(roster.secondary_remaining);
+                    reinforcements.requested_recruits =
+                        requested_recruits(melee, roster.secondary_remaining);
+                    roster.spawn_interval
+                } else {
+                    for remaining in (1..=remaining).rev() {
+                        let (slot, _) = legacy_raid_spawn(game, camp.kind, remaining);
+                        reinforcements.requested_recruits.push_back(match slot {
+                            RaidSlot::Primary => OutpostRecruit::Melee,
+                            RaidSlot::Secondary => OutpostRecruit::Ranged,
+                        });
+                    }
+                    legacy_raid_spawn(game, camp.kind, remaining).1
+                };
+                reinforcements.raid_started_turn = Some(game.turn);
+                camp.next_spawn_turn.checked_sub(interval)
+            }
+        };
+        if let Some(last_attempt) = last_attempt {
+            reinforcements.turns_since_attempt =
+                game.turn.saturating_sub(1).saturating_sub(last_attempt);
+        }
+        let camp = game.world.camps.get_mut(&home).unwrap();
+        camp.raid_roster = None;
+        if matches!(camp.phase, CampPhase::Recovering { .. }) {
+            camp.phase = CampPhase::Scouting;
+        }
+        camp.stock_reinforcements = Some(reinforcements);
+    }
+    game.world
+        .camps
+        .get_mut(&home)
+        .unwrap()
+        .stock_reinforcements
+        .as_mut()
+        .unwrap()
 }
 
 fn raid_slot(kind: CampKind, key: &str, def: &UnitDef) -> Option<RaidSlot> {
@@ -160,6 +260,100 @@ fn legacy_raid_spawn(game: &Game, kind: CampKind, remaining: u8) -> (RaidSlot, u
             Primary
         });
     (slot, interval)
+}
+
+fn stock_recruit_types(kind: CampKind, recruit: OutpostRecruit) -> &'static [&'static str] {
+    use {CampKind::*, OutpostRecruit::*};
+    match (kind, recruit) {
+        (Land, Melee) => &[
+            "warrior",
+            "swordsman",
+            "musketman",
+            "infantry",
+            "mechanized_infantry",
+            "man_at_arms",
+            "line_infantry",
+        ],
+        (Land, Ranged) => &[
+            "slinger",
+            "archer",
+            "crossbowman",
+            "field_cannon",
+            "ranger",
+            "machine_gun",
+        ],
+        (Horse, Melee) => &[
+            BARBARIAN_HORSEMAN,
+            "horseman",
+            "cavalry",
+            "helicopter",
+            "courser",
+        ],
+        (Horse, Ranged) => &[BARBARIAN_HORSE_ARCHER, "ranger", "skirmisher"],
+        (Naval, Melee) => &["galley", "caravel", "ironclad", "destroyer"],
+        (Naval, Ranged) => &[
+            "quadrireme",
+            "frigate",
+            "privateer",
+            "battleship",
+            "submarine",
+            "nuclear_submarine",
+            "missile_cruiser",
+        ],
+    }
+}
+
+fn stock_recruit_tag(kind: CampKind, key: &str) -> Option<OutpostRecruit> {
+    [OutpostRecruit::Melee, OutpostRecruit::Ranged]
+        .into_iter()
+        .find(|&tag| stock_recruit_types(kind, tag).contains(&key))
+}
+
+fn spawn_stock_reinforcement(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    home: PlotId,
+    kind: CampKind,
+    recruit: OutpostRecruit,
+) -> Option<UnitId> {
+    let barbarian = game.players.get(owner)?;
+    // The stock type list is in definition order. max_by_key keeps the last tie.
+    let (key, def) = stock_recruit_types(kind, recruit)
+        .iter()
+        .rev()
+        .filter_map(|&key| rules.units.get(key).map(|def| (key, def)))
+        .filter(|(key, def)| {
+            (def.acquisition == UnitAcquisition::Trainable
+                || matches!(*key, BARBARIAN_HORSEMAN | BARBARIAN_HORSE_ARCHER))
+                && def
+                    .requirements
+                    .technology
+                    .as_ref()
+                    .is_none_or(|tech| barbarian.technologies.contains(tech))
+                && def
+                    .requirements
+                    .civic
+                    .as_ref()
+                    .is_none_or(|civic| barbarian.civics.contains(civic))
+        })
+        .max_by_key(|(_, def)| def.melee)?;
+    let geometry = game.board.geometry();
+    let center = geometry.hex(home)?;
+    let neighbors = [5, 3, 1, 2, 0, 4]
+        .into_iter()
+        .filter_map(|direction| geometry.id_at(center.neighbor(direction)));
+    let candidates = std::iter::once(home).chain(neighbors);
+    let plot = tribes::unit_site(rules, game, owner, def, candidates)?;
+    let id = crate::engine::create_unit(rules, game, owner, key, plot);
+    game.systems.npc.units.insert(
+        id,
+        CampUnit {
+            home,
+            role: Role::Raider { target: None },
+        },
+    );
+    Some(id)
 }
 
 pub(super) fn open_land(game: &Game, plot: PlotId) -> bool {
@@ -257,7 +451,12 @@ fn insert_camp(game: &mut Game, plot: PlotId, stock: bool) -> Result<(), String>
         plot,
         Camp {
             kind,
-            next_spawn_turn: game.turn.saturating_add(PEACEFUL_INTERVAL),
+            next_spawn_turn: if stock {
+                0
+            } else {
+                game.turn.saturating_add(PEACEFUL_INTERVAL)
+            },
+            stock_reinforcements: stock.then(OutpostReinforcements::default),
             ..Camp::default()
         },
     );
@@ -552,7 +751,7 @@ fn remove_camp_with_clearer(game: &mut Game, plot: PlotId, clearer: Option<Playe
     true
 }
 
-fn advance_camp(
+fn advance_authored_outpost(
     rules: &Ruleset,
     game: &mut Game,
     owner: PlayerId,
@@ -649,7 +848,151 @@ fn advance_camp(
     game.world.camps.insert(plot, camp);
 }
 
-/// Approximate standard-mode schedules, independent of NPC action selection.
+fn advance_stock_outpost(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    home: PlotId,
+    tribe: CampTribeName,
+    events: &mut Vec<String>,
+) {
+    stock_reinforcements(game, home);
+    let camp = &game.world.camps[&home];
+    let rate = match camp.phase {
+        CampPhase::Raiding { target, .. }
+            if camp
+                .stock_reinforcements
+                .as_ref()
+                .unwrap()
+                .raid_started_turn
+                .is_some() =>
+        {
+            RaidRoster::unscaled(game, target).interval
+        }
+        _ => stock_peaceful_interval(camp.kind),
+    };
+    let interval = scaled_interval(game, rate);
+    let reinforcements = stock_reinforcements(game, home);
+    reinforcements.turns_since_attempt = reinforcements.turns_since_attempt.saturating_add(1);
+    if reinforcements.turns_since_attempt < interval {
+        return;
+    }
+    reinforcements.turns_since_attempt = 0;
+
+    if let Some(recruit) = reinforcements.requested_recruits.pop_front() {
+        if spawn_stock_reinforcement(rules, game, owner, home, tribe.kind, recruit).is_some() {
+            events.push("A barbarian outpost raised a raider".into());
+        }
+    } else if reinforcements.military_count < STOCK_MILITARY_LIMIT {
+        let ranged_chance =
+            if tribe.kind == CampKind::Naval && tribe.variant == CampTribeNameVariant::Two {
+                100
+            } else {
+                25
+            };
+        let recruit = if game.rng.gameplay.native_below(100) < ranged_chance {
+            OutpostRecruit::Ranged
+        } else {
+            OutpostRecruit::Melee
+        };
+        if spawn_stock_reinforcement(rules, game, owner, home, tribe.kind, recruit).is_some() {
+            stock_reinforcements(game, home).military_count += 1;
+            events.push("A barbarian outpost raised a roaming unit".into());
+        }
+    }
+}
+
+pub(super) fn advance_stock_recruitment(rules: &Ruleset, game: &mut Game, home: PlotId) {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return;
+    }
+    let CampPhase::Raiding { target, .. } = game.world.camps[&home].phase else {
+        return;
+    };
+    let Some(owner) = barbarian(game) else {
+        return;
+    };
+    let RaidRoster {
+        primary, secondary, ..
+    } = RaidRoster::unscaled(game, target);
+    let timeout = scaled_interval(game, STOCK_RAID_RECRUITMENT_LIMIT);
+    let turn = game.turn;
+    let started = *stock_reinforcements(game, home)
+        .raid_started_turn
+        .get_or_insert(turn);
+    let quota = [primary, secondary];
+    let mut selected = [Vec::new(), Vec::new()];
+    let camp = &game.world.camps[&home];
+    if game
+        .cities
+        .get(target.city)
+        .is_some_and(|city| city.owner != owner)
+    {
+        for id in game.units.ids_for_owner_in_slot_order(owner) {
+            let Some(mission) = game.systems.npc.units.get(&id) else {
+                continue;
+            };
+            let unit = game.units.get(id).unwrap();
+            if unit.hp <= 0
+                || unit.activity != UnitActivity::Idle
+                || mission.home != home
+                || matches!(mission.role, Role::Raider { target: Some(_) })
+                || camp.scouting.has_selected_returning_scout(id)
+            {
+                continue;
+            }
+            let category = match stock_recruit_tag(camp.kind, unit.kind.as_str()) {
+                Some(OutpostRecruit::Melee) => 0,
+                Some(OutpostRecruit::Ranged) => 1,
+                None => continue,
+            };
+            let group = &mut selected[category];
+            if group.len() < usize::from(quota[category]) {
+                group.push((id, unit.hp));
+            } else if let Some(member) = group.iter_mut().find(|(_, hp)| *hp < unit.hp) {
+                *member = (id, unit.hp);
+            }
+        }
+        let [melee, ranged] = [0, 1].map(|slot| quota[slot] - selected[slot].len() as u8);
+        if melee + ranged != 0 {
+            stock_reinforcements(game, home).requested_recruits = requested_recruits(melee, ranged);
+            if turn.saturating_sub(started) < timeout {
+                game.world.camps.get_mut(&home).unwrap().phase = CampPhase::Raiding {
+                    target,
+                    remaining: melee + ranged,
+                };
+                return;
+            }
+        } else {
+            let scouts = &mut game
+                .world
+                .camps
+                .get_mut(&home)
+                .unwrap()
+                .stock_reinforcements
+                .as_mut()
+                .unwrap()
+                .recruited_scouts;
+            for (id, _) in selected.into_iter().flatten() {
+                let mission = game.systems.npc.units.get_mut(&id).unwrap();
+                if matches!(mission.role, Role::Scout { .. }) {
+                    scouts.insert(id);
+                }
+                mission.role = Role::Raider {
+                    target: Some(target),
+                };
+            }
+        }
+    }
+    let camp = game.world.camps.get_mut(&home).unwrap();
+    camp.phase = CampPhase::Scouting;
+    camp.stock_reinforcements
+        .as_mut()
+        .unwrap()
+        .raid_started_turn = None;
+}
+
+/// Advance outpost gameplay independently of NPC action selection.
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let events = begin_scout_activation(rules, game);
     if scout_reports::scout_birth_sight_pending(game) {
@@ -666,21 +1009,38 @@ pub(crate) fn begin_scout_activation(rules: &Ruleset, game: &mut Game) -> Vec<St
     let Some(owner) = barbarian(game) else {
         return vec![];
     };
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if stock {
+        tribes::synchronize_research(rules, game, owner);
+        if game.systems.npc.spawn_new_camps {
+            place_outposts(rules, game, owner, false);
+        }
+    }
     let mut events = vec![];
-    let camps: Vec<_> = game.world.camps.keys().copied().collect();
+    let mut camps: Vec<_> = game.world.camps.keys().copied().collect();
+    if stock {
+        let npc = &game.systems.npc;
+        camps.sort_by_cached_key(|&plot| {
+            npc.camp_history_index(plot)
+                .filter(|index| npc.camp_tribe_names.contains_key(index))
+        });
+    }
     for plot in camps {
-        advance_camp(rules, game, owner, plot, &mut events);
-        scout_reports::activate_upkeep(rules, game, plot);
+        if let Some(tribe) = tribes::camp_tribe_name(game, plot).filter(|_| stock) {
+            advance_stock_outpost(rules, game, owner, plot, tribe, &mut events);
+            scout_reports::activate_upkeep(rules, game, plot);
+            advance_stock_recruitment(rules, game, plot);
+        } else {
+            advance_authored_outpost(rules, game, owner, plot, &mut events);
+            scout_reports::activate_upkeep(rules, game, plot);
+        }
     }
     // Authored outposts retain their scenario scouting behavior.
     let units: Vec<_> = game.systems.npc.units.keys().copied().collect();
     for id in units {
         on_unit_enter(rules, game, id);
     }
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        tribes::synchronize_research(rules, game, owner);
-    }
-    if game.systems.npc.spawn_new_camps {
+    if !stock && game.systems.npc.spawn_new_camps {
         place_outposts(rules, game, owner, false);
     }
     if game
@@ -733,7 +1093,6 @@ fn place_outposts(rules: &Ruleset, game: &mut Game, owner: PlayerId, map_setup: 
                 for role in [Role::Guardian, Role::Scout { report: None }] {
                     spawn(rules, game, plot, owner, kind, role, SpawnUnit::Initial);
                 }
-                scout_reports::activate_upkeep(rules, game, plot);
             } else {
                 maintain_camp(rules, game, owner, plot, kind);
             }

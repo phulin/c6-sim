@@ -988,7 +988,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                         &mut combat_events,
                     );
                 } else {
-                    crate::npc::on_unit_combat(game, unit, id);
+                    crate::npc::on_unit_combat(rules, game, unit, id);
                 }
                 if game.units.get(id).unwrap().hp <= 0 {
                     crate::engine::defeat::resolve(rules, game, id, &killer, &mut combat_events);

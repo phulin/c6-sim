@@ -2353,7 +2353,7 @@ fn combat(
                 [attacker.owner, owner],
                 lost || attacker.hp <= retaliation,
             );
-            crate::npc::on_unit_combat(game, id, t);
+            crate::npc::on_unit_combat(rules, game, id, t);
             crate::tactics::award_experience(game, t, defender_xp);
             if lost {
                 defender_killed = super::defeat::resolve(rules, game, t, &attacking_killer, events);
