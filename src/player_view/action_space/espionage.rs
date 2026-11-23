@@ -91,12 +91,14 @@ mod tests {
         let releases = held.map(|spy| Command::Release { spy });
         assert_eq!(escape.resolves, [Obligation::SpyEscape(spy)]);
         assert!(matches!(&escape.choices, ActionFamily::Espionage(commands)
-            if *commands == [escape_order(EscapeRoute::Foot), escape_order(EscapeRoute::Vehicle)]));
+            if *commands == [escape_order(EscapeRoute::Foot)]));
         assert!(
             matches!(&release.choices, ActionFamily::Espionage(commands) if *commands == releases)
         );
         let wrap = |command| EngineCommand::System(SystemCommand::Espionage(command));
         assert!(space.contains(&wrap(escape_order(EscapeRoute::Foot))));
-        assert!(!space.contains(&wrap(escape_order(EscapeRoute::Boat))));
+        for route in [EscapeRoute::Vehicle, EscapeRoute::Boat, EscapeRoute::Air] {
+            assert!(!space.contains(&wrap(escape_order(route))));
+        }
     }
 }
