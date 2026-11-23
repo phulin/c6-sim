@@ -163,6 +163,11 @@ fn minority_follower_beliefs_apply_once_even_without_a_city_majority() {
 #[test]
 fn minority_purchase_unlocks_agree_with_player_choices_and_checked_execution() {
     let (rules, mut game, city, _) = fixture();
+    game.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != VictoryKind::Religion),
+    );
     let majority = faith(&mut game, OTHER, "Local majority", &["choral_music"]);
     let monks = faith(&mut game, OTHER, "Monk faith", &["warrior_monks"]);
     let jesuit = faith(&mut game, INDIA, "Education faith", &["jesuit_education"]);

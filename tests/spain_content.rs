@@ -659,10 +659,11 @@ fn treasure_fleet_formation_commands_enable_fleet_and_armada_at_mercantilism() {
     for civic in [None, Some("mercantilism")] {
         let (r, mut g, _) = scenario();
         let plot = PlotId(40);
-        g.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
-        let a = unit(&mut g, A, "galley", plot);
-        let b = unit(&mut g, A, "galley", plot);
-        let c = unit(&mut g, A, "galley", plot);
+        let neighbors = g.board.neighbors(plot);
+        let [a, b, c] = [plot, neighbors[0], neighbors[1]].map(|plot| {
+            g.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+            unit(&mut g, A, "galley", plot)
+        });
         if let Some(civic) = civic {
             g.players.get_mut(A).unwrap().civics.insert(civic.into());
         }
