@@ -2645,10 +2645,10 @@ mod tests {
         let actor = sim.game.active_player;
         let rival = PlayerId(1);
         let warrior = add_unit(&mut sim.game, actor, PlotId(27), "warrior", 100);
-        sim.game.units.get_mut(warrior).unwrap().attacks_remaining = 1;
         let first = add_unit(&mut sim.game, rival, PlotId(28), "settler", 100);
         let second = add_unit(&mut sim.game, rival, PlotId(26), "builder", 100);
         let guard = add_unit(&mut sim.game, rival, PlotId(25), "warrior", 100);
+        sim.game.units.get_mut(guard).unwrap().attacks_remaining = 1;
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let capture = |target| {
             tactical(TacticalCommand::CaptureCivilian {
