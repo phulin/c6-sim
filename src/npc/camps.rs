@@ -2,14 +2,14 @@ use super::*;
 use crate::{
     environment::HazardMetadata,
     hex::Hex,
-    model::Terrain,
+    model::{Plot, Terrain},
     rules::{AttackMode, Domain, Ruleset, UnitAcquisition, UnitClass, UnitDef},
     setup::GameDifficulty,
 };
 
 const PEACEFUL_INTERVAL: u32 = 15;
 const RECOVERY_TURNS: u32 = 10;
-const HORSE_RADIUS: i32 = 6;
+const AUTHORED_HORSE_RADIUS: i32 = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RaidSlot {
@@ -19,6 +19,7 @@ enum RaidSlot {
 
 #[derive(Clone, Copy)]
 enum SpawnUnit {
+    Initial,
     Peaceful,
     LegacyRaid(RaidSlot),
     Raid(RaidSlot),
@@ -178,42 +179,54 @@ pub(super) fn open_outpost_site(game: &Game, plot: PlotId) -> bool {
             .is_some_and(HazardMetadata::coastal_flooded)
 }
 
-fn classify(game: &Game, plot: PlotId) -> CampKind {
+fn classify_authored(game: &Game, plot: PlotId) -> CampKind {
     if game.board.neighbors(plot).iter().any(|p| {
         game.board
             .get(*p)
             .is_some_and(|t| t.terrain == Terrain::Coast && crate::query::is_navigable_water(t))
     }) {
         CampKind::Naval
-    } else if nearby_horses(game, plot) {
+    } else if nearby_horses(
+        game,
+        plot,
+        AUTHORED_HORSE_RADIUS,
+        crate::query::is_passable_land,
+    ) {
         CampKind::Horse
     } else {
         CampKind::Land
     }
 }
 
-fn nearby_horses(game: &Game, plot: PlotId) -> bool {
+pub(super) fn nearby_horses(
+    game: &Game,
+    plot: PlotId,
+    radius: i32,
+    allowed: impl Fn(&Plot) -> bool,
+) -> bool {
     let Some(center) = game.board.hex(plot) else {
         return false;
     };
     let geometry = game.board.geometry();
-    (-HORSE_RADIUS..=HORSE_RADIUS).any(|dq| {
-        ((-HORSE_RADIUS).max(-dq - HORSE_RADIUS)..=HORSE_RADIUS.min(-dq + HORSE_RADIUS)).any(|dr| {
+    (-radius..=radius).any(|dq| {
+        ((-radius).max(-dq - radius)..=radius.min(-dq + radius)).any(|dr| {
             geometry
                 .id_at(Hex {
                     q: center.q + dq,
                     r: center.r + dr,
                 })
                 .and_then(|p| game.board.get(p))
-                .is_some_and(|p| {
-                    p.resource.as_deref() == Some("horses") && crate::query::is_passable_land(p)
-                })
+                .is_some_and(|p| p.resource.as_deref() == Some("horses") && allowed(p))
         })
     })
 }
 
-/// Insert the outpost. Initial defenders and scouts use the shared round spawner.
+/// Insert an authored outpost. Its initial units use the round spawner.
 pub fn place_camp(game: &mut Game, plot: PlotId) -> Result<(), String> {
+    insert_camp(game, plot, false)
+}
+
+fn insert_camp(game: &mut Game, plot: PlotId, stock: bool) -> Result<(), String> {
     if barbarian(game).is_none()
         || !open_outpost_site(game, plot)
         || game.units.iter().any(|(_, u)| u.plot == plot)
@@ -221,10 +234,20 @@ pub fn place_camp(game: &mut Game, plot: PlotId) -> Result<(), String> {
         return Err("invalid barbarian outpost location".into());
     }
     remember_existing_camps(game);
+    let kind = if stock {
+        let index = u32::try_from(game.systems.npc.camp_history.len())
+            .map_err(|_| "Barbarian outpost history is full")?;
+        let kind = tribes::classify_stock(game, plot);
+        let name = tribes::draw_name(game, kind);
+        game.systems.npc.camp_tribe_names.insert(index, name);
+        kind
+    } else {
+        classify_authored(game, plot)
+    };
     game.world.camps.insert(
         plot,
         Camp {
-            kind: classify(game, plot),
+            kind,
             next_spawn_turn: game.turn.saturating_add(PEACEFUL_INTERVAL),
             ..Camp::default()
         },
@@ -347,30 +370,40 @@ fn spawn(
     role: Role,
     spawn_unit: SpawnUnit,
 ) -> Option<UnitId> {
-    let key = unit_for(rules, game, kind, role, spawn_unit)?;
-    let domain = rules.units[&key].domain;
-    let plot = std::iter::once(home)
-        .chain(game.board.neighbors(home))
-        .find(|p| {
-            (if role == Role::Guardian {
-                *p == home
-            } else {
-                *p != home
-            }) && game.board.get(*p).is_some_and(|t| {
-                t.owner.is_none()
-                    && t.city.is_none()
-                    && crate::geography::natural_wonder_at(game, *p).is_none()
-                    && match domain {
-                        Domain::Land => crate::query::is_passable_land(t),
-                        Domain::Sea => {
-                            t.terrain == Terrain::Coast && crate::query::is_navigable_water(t)
+    let (key, plot) = if matches!(spawn_unit, SpawnUnit::Initial) {
+        let (key, def) = tribes::initial_unit(rules, game, owner, kind, role)?;
+        let plot = tribes::initial_unit_site(game, home, owner, role, def)?;
+        (key.to_owned(), plot)
+    } else {
+        let key = unit_for(rules, game, kind, role, spawn_unit)?;
+        let domain = rules.units[&key].domain;
+        let plot = std::iter::once(home)
+            .chain(game.board.neighbors(home))
+            .find(|p| {
+                (if role == Role::Guardian {
+                    *p == home
+                } else {
+                    *p != home
+                }) && game.board.get(*p).is_some_and(|t| {
+                    t.owner.is_none()
+                        && t.city.is_none()
+                        && crate::geography::natural_wonder_at(game, *p).is_none()
+                        && match domain {
+                            Domain::Land => crate::query::is_passable_land(t),
+                            Domain::Sea => {
+                                t.terrain == Terrain::Coast && crate::query::is_navigable_water(t)
+                            }
+                            Domain::Air => false,
                         }
-                        Domain::Air => false,
-                    }
-            }) && !game.units.iter().any(|(_, u)| u.plot == *p)
-        })?;
+                }) && !game.units.iter().any(|(_, u)| u.plot == *p)
+            })?;
+        (key, plot)
+    };
     let id = crate::engine::create_unit(rules, game, owner, &key, plot);
-    if role == Role::Guardian && rules.units[&key].can_fortify {
+    if matches!(spawn_unit, SpawnUnit::Initial) {
+        // The initial unit has already been processed for this activation.
+        game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
+    } else if role == Role::Guardian && rules.units[&key].can_fortify {
         game.units.get_mut(id).unwrap().fortified = true;
     }
     game.systems.npc.units.insert(id, CampUnit { home, role });
@@ -612,6 +645,9 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     for id in units {
         on_unit_enter(rules, game, id);
     }
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        tribes::synchronize_research(rules, game, owner);
+    }
     if game.systems.npc.spawn_new_camps {
         place_outposts(rules, game, owner, false);
     }
@@ -638,6 +674,7 @@ fn place_outposts(rules: &Ruleset, game: &mut Game, owner: PlayerId, map_setup: 
     if attempts == 0 {
         return;
     }
+    let stock = !map_setup && rules.id == crate::content::STOCK_RULESET_ID;
     let mut candidates = camp_placement::Candidates::find(game);
     for attempt in 0..attempts {
         let rng = if map_setup {
@@ -649,9 +686,16 @@ fn place_outposts(rules: &Ruleset, game: &mut Game, owner: PlayerId, map_setup: 
             break;
         };
         if (attempt == 0 || !camp_placement::too_close_to_camp(game, plot))
-            && place_camp(game, plot).is_ok()
+            && insert_camp(game, plot, stock).is_ok()
         {
-            maintain_camp(rules, game, owner, plot, game.world.camps[&plot].kind);
+            let kind = game.world.camps[&plot].kind;
+            if stock {
+                for role in [Role::Guardian, Role::Scout { report: None }] {
+                    spawn(rules, game, plot, owner, kind, role, SpawnUnit::Initial);
+                }
+            } else {
+                maintain_camp(rules, game, owner, plot, kind);
+            }
         }
     }
 }

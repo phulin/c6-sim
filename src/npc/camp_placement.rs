@@ -632,11 +632,28 @@ mod tests {
         assert_eq!(attempt_count(&game), 3);
         let mut expected = game.rng.gameplay.clone();
         let chosen = plots[expected.below(2).unwrap() as usize];
-        for _ in 0..3 {
+        expected.below(1).unwrap();
+        let variant = expected.below(10).unwrap() + 1;
+        for _ in 0..2 {
             expected.below(1).unwrap();
         }
         crate::npc::on_round(&rules, &mut game);
         assert_eq!(game.systems.npc.camp_history, [chosen]);
+        let name = crate::npc::camp_tribe_name(&game, chosen).unwrap();
+        assert_eq!(name.kind, crate::npc::CampKind::Land);
+        assert_eq!(u32::from(name.variant.ordinal()), variant);
+        let mut units = game.units.iter().map(|(_, unit)| unit);
+        let defender = units.next().unwrap();
+        let scout = units.next().unwrap();
+        assert_eq!(defender.kind, "spearman");
+        assert_eq!(defender.plot, chosen);
+        assert!(!defender.fortified);
+        assert_eq!(scout.kind, "scout");
+        for unit in [defender, scout] {
+            assert_eq!(unit.movement, crate::MovementPoints::ZERO);
+            assert_eq!(unit.attacks_remaining, 1);
+        }
+        assert!(units.next().is_none());
         assert_eq!(game.rng.gameplay, expected);
     }
 }

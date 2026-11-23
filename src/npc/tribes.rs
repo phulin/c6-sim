@@ -1,0 +1,573 @@
+use super::{CampKind, Game, PlayerId, PlayerKind, PlotId, Role, camps::nearby_horses};
+use crate::{
+    hex::Hex,
+    model::Plot,
+    query::{is_navigable_water, is_passable_land, is_water},
+    research::ResearchKind,
+    rules::{Domain, Ruleset, UnitAcquisition, UnitClass, UnitDef},
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, fmt};
+
+const SMALL_AREA_LIMIT: usize = 15;
+const LAKE_LIMIT: usize = 9;
+const COASTAL_NEIGHBORS: usize = 4;
+const HORSE_RADIUS: i32 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CampTribeName {
+    pub kind: CampKind,
+    pub variant: CampTribeNameVariant,
+}
+
+impl fmt::Display for CampTribeName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = match self.kind {
+            CampKind::Land => "Melee",
+            CampKind::Horse => "Cavalry",
+            CampKind::Naval => "Naval",
+        };
+        write!(f, "{kind} Tribe {}", self.variant.ordinal())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum CampTribeNameVariant {
+    One = 1,
+    Two,
+    Three,
+    Four,
+    Five,
+    Six,
+    Seven,
+    Eight,
+    Nine,
+    Ten,
+}
+
+impl CampTribeNameVariant {
+    const ORDER: [Self; 10] = {
+        use CampTribeNameVariant::*;
+        [One, Two, Three, Four, Five, Six, Seven, Eight, Nine, Ten]
+    };
+
+    pub const fn ordinal(self) -> u8 {
+        self as u8
+    }
+}
+
+/// The name assigned when this active Barbarian Outpost was placed automatically.
+pub fn camp_tribe_name(game: &Game, plot: PlotId) -> Option<CampTribeName> {
+    game.world.camps.get(&plot)?;
+    let npc = &game.systems.npc;
+    npc.camp_tribe_names
+        .get(&npc.camp_history_index(plot)?)
+        .copied()
+}
+
+pub(super) fn classify_stock(game: &Game, plot: PlotId) -> CampKind {
+    let passable_land =
+        |id, tile: &Plot| is_passable_land(tile) && crate::geography::passable(game, id);
+    if component_below(game, plot, SMALL_AREA_LIMIT, passable_land) || has_naval_coast(game, plot) {
+        CampKind::Naval
+    } else if nearby_horses(game, plot, HORSE_RADIUS, |tile| tile.owner.is_none()) {
+        CampKind::Horse
+    } else {
+        CampKind::Land
+    }
+}
+
+fn has_naval_coast(game: &Game, plot: PlotId) -> bool {
+    let mut water = game.board.neighbors(plot).into_iter().filter(|&id| {
+        game.board.get(id).is_some_and(is_navigable_water) && crate::geography::passable(game, id)
+    });
+    water.clone().count() >= COASTAL_NEIGHBORS
+        && water.any(|id| !component_below(game, id, LAKE_LIMIT + 1, |_, tile| is_water(tile)))
+}
+
+fn component_below(
+    game: &Game,
+    origin: PlotId,
+    limit: usize,
+    matches: impl Fn(PlotId, &Plot) -> bool,
+) -> bool {
+    if !game
+        .board
+        .get(origin)
+        .is_some_and(|tile| matches(origin, tile))
+    {
+        return false;
+    }
+    let mut seen = BTreeSet::from([origin]);
+    let mut pending = vec![origin];
+    let mut neighbors = [PlotId(0); 6];
+    while let Some(plot) = pending.pop() {
+        for &id in game.board.neighbors_into(plot, &mut neighbors) {
+            if game.board.get(id).is_some_and(|tile| matches(id, tile)) && seen.insert(id) {
+                if seen.len() >= limit {
+                    return false;
+                }
+                pending.push(id);
+            }
+        }
+    }
+    true
+}
+
+pub(super) fn draw_name(game: &mut Game, kind: CampKind) -> CampTribeName {
+    let history: Vec<_> = game
+        .systems
+        .npc
+        .camp_tribe_names
+        .values()
+        .filter_map(|name| (name.kind == kind).then_some(name.variant))
+        .collect();
+    let mut pool: Vec<_> = CampTribeNameVariant::ORDER
+        .into_iter()
+        .filter(|variant| !history.contains(variant))
+        .collect();
+    if pool.is_empty() {
+        let active: BTreeSet<_> = game
+            .world
+            .camps
+            .keys()
+            .filter_map(|&plot| camp_tribe_name(game, plot))
+            .filter_map(|name| (name.kind == kind).then_some(name.variant))
+            .collect();
+        pool.extend(
+            history
+                .into_iter()
+                .filter(|variant| !active.contains(variant)),
+        );
+    }
+    let pool = if pool.is_empty() {
+        &CampTribeNameVariant::ORDER[..]
+    } else {
+        &pool
+    };
+    let draw = game.rng.gameplay.below_u64(pool.len() as u64).unwrap() as usize;
+    CampTribeName {
+        kind,
+        variant: pool[draw],
+    }
+}
+
+pub(super) fn valid_history(game: &Game) -> bool {
+    let npc = &game.systems.npc;
+    npc.camp_tribe_names.keys().all(|&index| {
+        npc.camp_history
+            .get(index as usize)
+            .is_some_and(|&plot| game.board.get(plot).is_some())
+    }) && game
+        .world
+        .camps
+        .iter()
+        .all(|(&plot, camp)| camp_tribe_name(game, plot).is_none_or(|name| name.kind == camp.kind))
+}
+
+pub(super) fn synchronize_research(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    const FREE_TECHNOLOGIES: [&str; 3] = ["sailing", "bronze_working", "shipbuilding"];
+    let majors: Vec<_> = game
+        .players
+        .iter()
+        .filter_map(|(_, player)| {
+            (player.alive && player.kind == PlayerKind::Major).then_some(player)
+        })
+        .collect();
+    let threshold = majors.len().div_ceil(2).max(1);
+    let barbarian = game.players.get(owner).expect("living Barbarian player");
+    let mut discovered = Vec::new();
+    for kind in ResearchKind::ALL {
+        let keys = kind.definitions(rules).keys().filter(|key| {
+            !kind.completed(barbarian, key)
+                && ((kind == ResearchKind::Technology && FREE_TECHNOLOGIES.contains(&key.as_str()))
+                    || majors
+                        .iter()
+                        .filter(|player| kind.completed(player, key))
+                        .take(threshold)
+                        .count()
+                        == threshold)
+        });
+        discovered.extend(keys.map(|key| (kind, key)));
+    }
+    let barbarian = game.players.get_mut(owner).unwrap();
+    for (kind, key) in discovered {
+        kind.insert_completion(barbarian, key);
+    }
+}
+
+pub(super) fn initial_unit<'a>(
+    rules: &'a Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    kind: CampKind,
+    role: Role,
+) -> Option<(&'a str, &'a UnitDef)> {
+    use UnitClass::*;
+    let (class, keys): (_, &[_]) = match role {
+        Role::Guardian => (
+            AntiCavalry,
+            &[
+                "spearman",
+                "pikeman",
+                "pike_and_shot",
+                "anti_tank_crew",
+                "modern_at",
+            ],
+        ),
+        Role::Scout { .. } if kind == CampKind::Naval => {
+            (NavalMelee, &["galley", "caravel", "ironclad", "destroyer"])
+        }
+        Role::Scout { .. } => (Recon, &["scout", "skirmisher", "ranger", "spec_ops"]),
+        Role::Raider { .. } => return None,
+    };
+    let barbarian = game.players.get(owner)?;
+    // max_by_key keeps the last tie, so visit definitions in reverse order.
+    keys.iter()
+        .rev()
+        .filter_map(|&key| rules.units.get(key).map(|def| (key, def)))
+        .filter(|(key, def)| {
+            def.class == class
+                && def.acquisition == UnitAcquisition::Trainable
+                && !rules.unique_content.contains_key(*key)
+                && def
+                    .requirements
+                    .technology
+                    .as_ref()
+                    .is_none_or(|tech| barbarian.technologies.contains(tech.as_str()))
+                && def
+                    .requirements
+                    .civic
+                    .as_ref()
+                    .is_none_or(|civic| barbarian.civics.contains(civic.as_str()))
+        })
+        .max_by_key(|(_, def)| def.melee)
+}
+
+/// Center, then the native six segments of each ring in order.
+fn initial_sites(game: &Game, home: PlotId, radius: i32) -> impl Iterator<Item = PlotId> + use<> {
+    const CORNERS: [(i32, i32); 6] = [(0, 1), (-1, 0), (1, -1), (0, -1), (1, 0), (-1, 1)];
+    const STEPS: [(i32, i32); 6] = [(-1, 0), (1, -1), (0, 1), (1, 0), (-1, 1), (0, -1)];
+    let geometry = game.board.geometry();
+    let center = geometry.hex(home).expect("outpost on board");
+    std::iter::once(home).chain((1..=radius).flat_map(move |ring| {
+        CORNERS
+            .into_iter()
+            .zip(STEPS)
+            .flat_map(move |((corner_q, corner_r), (step_q, step_r))| {
+                (0..ring).filter_map(move |step| {
+                    geometry.id_at(Hex {
+                        q: center.q + ring * corner_q + step * step_q,
+                        r: center.r + ring * corner_r + step * step_r,
+                    })
+                })
+            })
+    }))
+}
+
+pub(super) fn initial_unit_site(
+    game: &Game,
+    home: PlotId,
+    owner: PlayerId,
+    role: Role,
+    unit: &UnitDef,
+) -> Option<PlotId> {
+    let radius = if role == Role::Guardian { 0 } else { 3 };
+    let capabilities = crate::query::MovementCapabilities {
+        domain: unit.domain,
+        can_embark: false,
+        can_enter_ocean: game
+            .players
+            .get(owner)?
+            .technologies
+            .contains("cartography"),
+        archaeologist_borders: false,
+    };
+    initial_sites(game, home, radius).find(|&id| {
+        game.board.get(id).is_some_and(|tile| {
+            let domain_matches = match unit.domain {
+                Domain::Land => !is_water(tile),
+                Domain::Sea => is_water(tile),
+                Domain::Air => false,
+            };
+            domain_matches
+                && tile.owner.is_none_or(|player| player == owner)
+                && tile.city.is_none()
+                && tile.district.is_none()
+                && crate::query::terrain_entry_allowed(&capabilities, tile)
+                && crate::geography::passable(game, id)
+                && !game.units.iter().any(|(_, unit)| unit.plot == id)
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CampTribeNameVariant::*, *};
+    use crate::{
+        hex::Board,
+        model::{Feature, Player, Terrain},
+        rng::Rng,
+        setup::{GameConfig, new_game},
+    };
+
+    fn fixture(width: u32, height: u32, wrap_x: bool) -> (Ruleset, Game, PlayerId) {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                city_states: 0,
+                barbarians: false,
+                tribal_villages: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        game.board = Board::new(width, height, wrap_x, Plot::default());
+        game.systems.geography = Default::default();
+        game.units = Default::default();
+        let owner = game.players.insert(Player {
+            kind: PlayerKind::Barbarian,
+            alive: true,
+            ..Player::default()
+        });
+        (rules, game, owner)
+    }
+
+    #[test]
+    fn small_passable_area_precedes_unowned_horses_within_three_tiles() {
+        let (_, mut game, _) = fixture(32, 1, false);
+        let home = PlotId(0);
+        game.board.plots[3].resource = Some("horses".into());
+        game.board.plots[14].terrain = Terrain::Mountain;
+        assert_eq!(classify_stock(&game, home), CampKind::Naval);
+
+        game.board.plots[14].terrain = Terrain::Grassland;
+        game.board.plots[15].terrain = Terrain::Mountain;
+        assert_eq!(classify_stock(&game, home), CampKind::Horse);
+        game.board.plots[3].owner = Some(PlayerId(0));
+        assert_eq!(classify_stock(&game, home), CampKind::Land);
+        game.board.plots[4].resource = Some("horses".into());
+        assert_eq!(classify_stock(&game, home), CampKind::Land);
+
+        game.board.plots[29].resource = Some("horses".into());
+        assert_eq!(classify_stock(&game, home), CampKind::Land);
+        game.board.wrap_x = true;
+        assert_eq!(classify_stock(&game, home), CampKind::Horse);
+    }
+
+    #[test]
+    fn coast_requires_four_open_neighbors_and_a_water_landmass_over_nine() {
+        let (_, mut game, _) = fixture(11, 11, false);
+        let home = PlotId(60);
+        let neighbors = game.board.neighbors(home);
+        let mut water: BTreeSet<_> = neighbors[..4].iter().copied().collect();
+        while water.len() < 9 {
+            let new = water
+                .iter()
+                .flat_map(|&id| game.board.neighbors(id))
+                .find(|id| *id != home && !neighbors.contains(id) && !water.contains(id))
+                .unwrap();
+            water.insert(new);
+        }
+        for &id in &water {
+            game.board.get_mut(id).unwrap().terrain = Terrain::Coast;
+        }
+        game.board.get_mut(neighbors[1]).unwrap().terrain = Terrain::Ocean;
+        assert_eq!(classify_stock(&game, home), CampKind::Land);
+
+        let tenth = water
+            .iter()
+            .flat_map(|&id| game.board.neighbors(id))
+            .find(|id| *id != home && !neighbors.contains(id) && !water.contains(id))
+            .unwrap();
+        let tile = game.board.get_mut(tenth).unwrap();
+        tile.terrain = Terrain::Ocean;
+        tile.feature = Some(Feature::Ice);
+        assert_eq!(classify_stock(&game, home), CampKind::Naval);
+
+        game.board.get_mut(neighbors[0]).unwrap().feature = Some(Feature::Ice);
+        assert_eq!(classify_stock(&game, home), CampKind::Land);
+    }
+
+    fn record_name(game: &mut Game, plot: PlotId, kind: CampKind, variant: CampTribeNameVariant) {
+        let npc = &mut game.systems.npc;
+        let index = npc.camp_history.len() as u32;
+        npc.camp_history.push(plot);
+        npc.camp_tribe_names
+            .insert(index, CampTribeName { kind, variant });
+    }
+
+    fn assert_draw(game: &mut Game, seed: u64, kind: CampKind, pool: &[CampTribeNameVariant]) {
+        game.rng.gameplay = Rng::stock_gameplay(seed);
+        let mut expected = game.rng.gameplay.clone();
+        let index = expected.below(pool.len() as u32).unwrap() as usize;
+        assert_eq!(
+            draw_name(game, kind),
+            CampTribeName {
+                kind,
+                variant: pool[index],
+            }
+        );
+        assert_eq!(game.rng.gameplay, expected);
+    }
+
+    #[test]
+    fn tribe_reuse_keeps_history_order_duplicates_and_active_exclusion() {
+        let (_, mut game, _) = fixture(32, 1, false);
+        let kind = CampKind::Land;
+        record_name(&mut game, PlotId(0), kind, Nine);
+        record_name(&mut game, PlotId(1), CampKind::Horse, One);
+        assert_draw(
+            &mut game,
+            2,
+            kind,
+            &[One, Two, Three, Four, Five, Six, Seven, Eight, Ten],
+        );
+        for (i, variant) in ORDER_EXCEPT_NINE_AND_TEN.into_iter().enumerate() {
+            let plot = PlotId(i as u32 + 2);
+            record_name(&mut game, plot, kind, variant);
+            if variant != Four {
+                game.world.camps.insert(plot, super::super::Camp::default());
+            }
+        }
+        assert_draw(&mut game, 2, kind, &[Ten]);
+        record_name(&mut game, PlotId(10), kind, Ten);
+        game.world
+            .camps
+            .insert(PlotId(10), super::super::Camp::default());
+        record_name(&mut game, PlotId(11), kind, Nine);
+        for seed in 1..=8 {
+            assert_draw(&mut game, seed, kind, &[Nine, Four, Nine]);
+        }
+
+        game.world
+            .camps
+            .insert(PlotId(11), super::super::Camp::default());
+        assert_draw(&mut game, 2, kind, &[Four]);
+        game.world
+            .camps
+            .insert(PlotId(5), super::super::Camp::default());
+        assert_draw(&mut game, 2, kind, &CampTribeNameVariant::ORDER);
+    }
+
+    const ORDER_EXCEPT_NINE_AND_TEN: [CampTribeNameVariant; 8] =
+        [One, Two, Three, Four, Five, Six, Seven, Eight];
+
+    #[test]
+    fn cleared_names_survive_save_and_authored_placement_has_no_name_draw() {
+        let (_, mut game, _) = fixture(32, 1, false);
+        let home = PlotId(3);
+        let kind = CampKind::Land;
+        record_name(&mut game, home, kind, Nine);
+        game.world.camps.insert(home, super::super::Camp::default());
+        let name = camp_tribe_name(&game, home).unwrap();
+        assert_eq!(name.to_string(), "Melee Tribe 9");
+        assert!(super::super::remove_camp(&mut game, home));
+        assert_eq!(camp_tribe_name(&game, home), None);
+        let encoded = serde_json::to_string(&game.systems.npc).unwrap();
+        game.systems.npc = serde_json::from_str(&encoded).unwrap();
+        let rng_before = game.rng.clone();
+        super::super::place_camp(&mut game, home).unwrap();
+        assert_eq!(camp_tribe_name(&game, home), None);
+        assert_eq!(game.rng, rng_before);
+        assert_eq!(game.systems.npc.camp_history, [home, home]);
+        assert_eq!(game.systems.npc.camp_tribe_names.get(&0), Some(&name));
+        assert!(valid_history(&game));
+
+        let mut legacy = serde_json::to_value(&game.systems.npc).unwrap();
+        legacy.as_object_mut().unwrap().remove("camp_tribe_names");
+        game.systems.npc = serde_json::from_value(legacy).unwrap();
+        assert_eq!(camp_tribe_name(&game, home), None);
+        assert!(valid_history(&game));
+    }
+
+    #[test]
+    fn every_stock_activation_syncs_research_and_initial_units_use_known_prerequisites() {
+        let (rules, mut game, barbarian) = fixture(32, 1, false);
+        let majors: Vec<_> = game
+            .players
+            .iter()
+            .filter_map(|(id, player)| (player.kind == PlayerKind::Major).then_some(id))
+            .collect();
+        assert!(majors.len() > 2);
+        for &major in &majors[..majors.len().div_ceil(2)] {
+            let mayor = game.players.get_mut(major).unwrap();
+            mayor.technologies.insert("steam_power".into());
+            mayor.civics.insert("code_of_laws".into());
+        }
+        game.players
+            .get_mut(majors[0])
+            .unwrap()
+            .technologies
+            .insert("combined_arms".into());
+        assert!(!game.systems.npc.spawn_new_camps);
+        let expected_rng = game.rng.clone();
+        super::super::on_round(&rules, &mut game);
+        let player = game.players.get(barbarian).unwrap();
+        for technology in ["sailing", "bronze_working", "shipbuilding", "steam_power"] {
+            assert!(player.technologies.contains(technology));
+        }
+        assert!(player.civics.contains("code_of_laws"));
+        assert!(!player.technologies.contains("combined_arms"));
+        assert_eq!(game.rng, expected_rng);
+        assert_eq!(
+            initial_unit(
+                &rules,
+                &game,
+                barbarian,
+                CampKind::Naval,
+                Role::Scout { report: None }
+            )
+            .map(|(key, _)| key),
+            Some("ironclad"),
+        );
+    }
+
+    #[test]
+    fn initial_scout_searches_three_rings_in_stock_order() {
+        use crate::ids::DistrictId;
+        let (rules, mut game, barbarian) = fixture(11, 11, false);
+        let home = PlotId(60);
+        let def = &rules.units["scout"];
+        let role = Role::Scout { report: None };
+        let center = game.board.hex(home).unwrap();
+        let by_offset = |game: &Game, q, r| {
+            game.board
+                .id_at(Hex {
+                    q: center.q + q,
+                    r: center.r + r,
+                })
+                .unwrap()
+        };
+        let first = by_offset(&game, 0, 1);
+        let next = by_offset(&game, -1, 0);
+        let third_ring_corner = by_offset(&game, 0, 3);
+        let third_ring_edge = by_offset(&game, -1, 3);
+        game.board.get_mut(home).unwrap().terrain = Terrain::Mountain;
+        assert_eq!(
+            initial_unit_site(&game, home, barbarian, role, def),
+            Some(first)
+        );
+        game.board.get_mut(first).unwrap().district = Some(DistrictId(0));
+        assert_eq!(
+            initial_unit_site(&game, home, barbarian, role, def),
+            Some(next)
+        );
+
+        let inner: Vec<_> = initial_sites(&game, home, 2).collect();
+        for id in inner {
+            game.board.get_mut(id).unwrap().terrain = Terrain::Mountain;
+        }
+        game.board.get_mut(third_ring_corner).unwrap().terrain = Terrain::Mountain;
+        assert_eq!(
+            initial_unit_site(&game, home, barbarian, role, def),
+            Some(third_ring_edge)
+        );
+        assert_eq!(
+            initial_unit_site(&game, home, barbarian, Role::Guardian, def),
+            None
+        );
+    }
+}

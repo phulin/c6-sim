@@ -4,6 +4,7 @@ mod camps;
 pub(crate) mod captive_safety;
 mod rewards;
 mod scout_routes;
+mod tribes;
 mod view;
 
 use crate::{
@@ -20,6 +21,7 @@ pub use rewards::{
     Reward, RewardCategory, collect_village, grant_reward, place_village, village_available,
 };
 pub(crate) use scout_routes::ScoutRoutes;
+pub use tribes::{CampTribeName, CampTribeNameVariant, camp_tribe_name};
 pub(crate) use view::PolicyFacts;
 pub use view::UnitMission;
 
@@ -95,17 +97,27 @@ pub struct State {
     pub villages: BTreeSet<PlotId>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub village_reward_receipts: BTreeMap<PlayerId, BTreeMap<RewardCategory, u32>>,
-    /// Standard setup enables unseen outpost placement at later round boundaries.
+    /// Enables automatic outpost placement during Barbarian activations.
     pub spawn_new_camps: bool,
     /// All successful placements, including repeat visits to one plot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub camp_history: Vec<PlotId>,
+    /// Stock tribe names by placement index in camp_history, including cleared outposts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub camp_tribe_names: BTreeMap<u32, CampTribeName>,
     /// Captured civilians and the captor's tribe index in camp_history, if assigned.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub captives: BTreeMap<UnitId, Option<u32>>,
     /// Barbarian influence at the start of the current activation.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub captive_influence: BTreeMap<PlotId, i16>,
+}
+
+impl State {
+    fn camp_history_index(&self, plot: PlotId) -> Option<u32> {
+        let index = self.camp_history.iter().rposition(|&entry| entry == plot)?;
+        u32::try_from(index).ok()
+    }
 }
 
 pub(crate) fn record_captive(game: &mut Game, captor: UnitId, captive: UnitId) {
@@ -123,13 +135,7 @@ pub(crate) fn record_captive(game: &mut Game, captor: UnitId, captive: UnitId) {
         .map(|mission| mission.home);
     let tribe = outpost.and_then(|outpost| {
         camps::remember_existing_camps(game);
-        let index = game
-            .systems
-            .npc
-            .camp_history
-            .iter()
-            .rposition(|&plot| plot == outpost)?;
-        u32::try_from(index).ok()
+        game.systems.npc.camp_history_index(outpost)
     });
     game.systems.npc.captives.insert(captive, tribe);
     game.units.get_mut(captor).unwrap().movement = crate::MovementPoints::ZERO;
@@ -189,6 +195,9 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
             }
     }) {
         return Err("invalid barbarian outpost".into());
+    }
+    if !tribes::valid_history(game) {
+        return Err("invalid Barbarian tribe name history".into());
     }
     if game.systems.npc.captives.iter().any(|(&unit, &tribe)| {
         tribe.is_some_and(|index| game.systems.npc.camp_history.get(index as usize).is_none())
