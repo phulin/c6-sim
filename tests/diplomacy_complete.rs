@@ -2363,12 +2363,7 @@ fn epic_deal_gold_expires_after_30_turns_and_preserves_longer_open_borders() {
         .enacted -= 1;
     assert!(Simulator::new(sim.rules.clone(), invalid).is_err());
 
-    sim.game
-        .cities
-        .get_mut(income_city)
-        .unwrap()
-        .modifiers
-        .clear();
+    remove_stock_deal_income(&mut sim.game, income_city);
     while sim.game.turn < 33 {
         super::owner_activation::next_activation(&mut sim, sender);
     }
@@ -2432,7 +2427,7 @@ fn check_unrelated_player_expiration(open_borders: bool) {
             accept: true,
         },
     );
-    game.cities.get_mut(income_city).unwrap().modifiers.clear();
+    remove_stock_deal_income(&mut game, income_city);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     while sim.game.turn < 31 {
         super::owner_activation::next_activation(&mut sim, first);
@@ -2694,7 +2689,7 @@ fn stock_installment_receipts_are_suspended_during_the_recipients_anarchy() {
     );
     assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, before_a - 1000);
     assert_eq!(g.players.get(PlayerId(1)).unwrap().gold, before_b + 1000);
-    g.cities.get_mut(income_city).unwrap().modifiers.clear();
+    remove_stock_deal_income(&mut g, income_city);
     let mut sim = Simulator::new(Arc::new(r), g).unwrap();
     super::owner_activation::next_activation(&mut sim, PlayerId(0));
     assert_eq!(
@@ -2744,6 +2739,16 @@ fn stock_deal_income(rules: &Ruleset, game: &mut Game, owner: PlayerId, gold: i3
         }),
     });
     id
+}
+
+fn remove_stock_deal_income(game: &mut Game, source: CityId) {
+    let city = game.cities.remove(source).unwrap();
+    game.districts.remove(city.districts[0]);
+    let tile = game.board.get_mut(city.plot).unwrap();
+    tile.city = None;
+    tile.district = None;
+    tile.owner = None;
+    game.players.get_mut(city.owner).unwrap().cities.retain(|&id| id != source);
 }
 
 #[test]
@@ -2922,14 +2927,8 @@ fn stock_ongoing_deal_survives_elimination_and_expires_at_a_third_partys_checkpo
         },
     );
     // Remove the fixture income source so normal last-unit defeat can run.
-    let city = game.cities.remove(income_city).unwrap();
-    game.districts.remove(city.districts[0]);
-    let tile = game.board.get_mut(city.plot).unwrap();
-    tile.city = None;
-    tile.district = None;
-    tile.owner = None;
+    remove_stock_deal_income(&mut game, income_city);
     let player = game.players.get_mut(payer).unwrap();
-    player.cities.clear();
     player.resources.remove("silk");
     let units = player.units.clone();
     game.active_player = payer;
