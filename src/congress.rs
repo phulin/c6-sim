@@ -1496,14 +1496,25 @@ mod tests {
         assert_eq!(game.players.get(defeated).unwrap().diplomatic_favor, 90);
         assert_eq!(game.players.get(outsider).unwrap().diplomatic_favor, 70);
 
+        on_competition_project(&mut game, member, "train_athletes");
+        let leaderboard = scored_competition_views(&game).next().unwrap();
+        assert_eq!(leaderboard.scores[&member], 50_000);
+        assert_eq!(
+            leaderboard.standings.unwrap()[&member],
+            CompetitionStanding::Gold
+        );
+
         crate::lifecycle::eliminate_player(&rules, &mut game, member);
         game.players.get_mut(member).unwrap().alive = true;
-        assert!(game.systems.congress.scored[0].members.is_empty());
-        assert!(!game.systems.congress.scored[0].scores.contains_key(&member));
+        let leaderboard = scored_competition_views(&game).next().unwrap();
+        assert!(leaderboard.members.is_empty());
+        assert!(!leaderboard.standings.unwrap().contains_key(&member));
+        assert_eq!(leaderboard.scores[&member], 50_000);
         validate_state(&rules, &game).unwrap();
         game.turn += 30;
         scored_round(&rules, &mut game);
         assert!(game.systems.congress.scored[0].resolved);
+        assert_eq!(game.systems.congress.scored[0].scores[&member], 50_000);
         assert_eq!(
             game.players.get(member).unwrap().diplomatic_victory_points,
             0
