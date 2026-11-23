@@ -2,7 +2,7 @@
 mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator,
-    engine::{Obligation, complete_city_production, transfer_city},
+    engine::{AttackMode, AttackTarget, Obligation, complete_city_production, transfer_city},
     environment,
     geography::{self, Discovery, NaturalWonder},
     ids::{CityId, DistrictId, PlayerId},
@@ -17,6 +17,7 @@ use c6_sim::{
     space_race::{
         self, EXPEDITION_DESTINATION, Expedition, SPACEPORT, SpaceProject, SpaceRacePhase,
     },
+    systems::{CaptureDisposition, SystemCommand},
     visibility,
 };
 use std::sync::Arc;
@@ -29,13 +30,20 @@ fn fixture(natural_wonder_pool: Option<Vec<String>>) -> (Simulator, PlayerId, Ci
 }
 
 fn fixture_with_config(config: GameConfig) -> (Simulator, PlayerId, CityId, DistrictId) {
+    fixture_with_players(config, 2)
+}
+
+fn fixture_with_players(
+    config: GameConfig,
+    major_players: u32,
+) -> (Simulator, PlayerId, CityId, DistrictId) {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
         &rules,
         GameConfig {
             width: 20,
             height: 14,
-            major_players: 2,
+            major_players,
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
@@ -575,6 +583,16 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
     }
 }
 
+fn restore_legacy_victory_snapshot(sim: Simulator) -> Simulator {
+    let mut legacy: serde_json::Value =
+        serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    legacy["game"]["world"]
+        .as_object_mut()
+        .unwrap()
+        .remove("stock_activation_victory");
+    Simulator::from_snapshot_json(sim.rules, &legacy.to_string()).unwrap()
+}
+
 #[test]
 fn the_first_arriving_teammate_wins_for_the_team_after_opening_readiness() {
     let (mut sim, representative, _, _) = fixture_with_config(GameConfig {
@@ -595,11 +613,16 @@ fn the_first_arriving_teammate_wins_for_the_team_after_opening_readiness() {
         light_years: EXPEDITION_DESTINATION - 1,
         lagrange_stations: 0,
     });
-    let unit = player.units[0];
+    let unit = *player
+        .units
+        .iter()
+        .find(|&&id| sim.game.units.get(id).unwrap().kind == "warrior")
+        .unwrap();
     let state = sim.game.units.get_mut(unit).unwrap();
     state.movement = MovementPoints::ZERO;
     state.attacks_remaining = 0;
     let turn = sim.game.turn;
+    let mut sim = restore_legacy_victory_snapshot(sim);
 
     assert!(c6_sim::systems::victories(&sim.rules, &sim.game).is_empty());
     end_turn(&mut sim, representative);
@@ -648,8 +671,7 @@ fn a_legacy_arrival_is_silent_and_keeps_its_team_requirement_satisfied() {
             lagrange_stations: 0,
         });
     }
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+    let mut sim = restore_legacy_victory_snapshot(sim);
 
     end_turn(&mut sim, representative);
     assert_eq!(sim.game.active_player, teammate);
@@ -670,6 +692,95 @@ fn a_legacy_arrival_is_silent_and_keeps_its_team_requirement_satisfied() {
     let eligible = c6_sim::systems::victories(&sim.rules, &sim.game);
     assert_eq!(eligible.len(), 1);
     assert_eq!(eligible[0].player, representative);
+}
+
+#[test]
+fn liberation_of_an_arrived_expedition_only_retests_an_existing_team_requirement() {
+    for has_living_teammate in [false, true] {
+        let (mut sim, founder, city, _) = fixture_with_players(
+            GameConfig {
+                victory_conditions: VictoryConditions::from_enabled([VictoryKind::Science]),
+                ..Default::default()
+            },
+            3,
+        );
+        let mut rivals = sim.game.players.ids().filter(|&id| id != founder);
+        let liberator = rivals.next().unwrap();
+        let teammate = rivals.next().unwrap();
+        if has_living_teammate {
+            for member in [founder, teammate] {
+                sim.game.players.get_mut(member).unwrap().team = Some(7);
+            }
+        }
+        sim.game.players.get_mut(founder).unwrap().space_race =
+            SpaceRacePhase::Expedition(Expedition {
+                light_years: EXPEDITION_DESTINATION,
+                lagrange_stations: 0,
+            });
+        let mut sim = restore_legacy_victory_snapshot(sim);
+        end_turn(&mut sim, founder);
+        assert_eq!(sim.game.active_player, liberator);
+
+        let center = sim.game.cities.get_mut(city).unwrap();
+        center.hp = 1;
+        let from = sim
+            .game
+            .board
+            .neighbors(center.plot)
+            .into_iter()
+            .find(|&plot| {
+                query::is_passable_land(sim.game.board.get(plot).unwrap())
+                    && !sim.game.units.iter().any(|(_, unit)| unit.plot == plot)
+            })
+            .unwrap();
+        let attacker = sim.game.units.insert(Unit {
+            owner: liberator,
+            kind: "warrior".into(),
+            plot: from,
+            hp: 100,
+            movement: MovementPoints::from_whole(2),
+            attacks_remaining: 1,
+            ..Default::default()
+        });
+        sim.game
+            .players
+            .get_mut(liberator)
+            .unwrap()
+            .units
+            .push(attacker);
+        sim.game.diplomacy.relation_mut(liberator, founder).at_war = true;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        sim.execute(
+            liberator,
+            Command::Attack {
+                attacker,
+                target: AttackTarget::City(city),
+                mode: AttackMode::Melee,
+            },
+        )
+        .unwrap();
+        assert!(!sim.game.players.get(founder).unwrap().alive);
+        assert!(sim.game.world.winner.is_none());
+
+        sim.execute(
+            liberator,
+            Command::System(SystemCommand::ResolveCapturedCity {
+                city,
+                disposition: CaptureDisposition::Liberate,
+            }),
+        )
+        .unwrap();
+        assert!(sim.game.players.get(founder).unwrap().alive);
+        assert_eq!(sim.game.cities.get(city).unwrap().owner, founder);
+        assert_eq!(
+            sim.game.world.winner,
+            has_living_teammate.then_some(Victory {
+                player: founder,
+                kind: VictoryKind::Science,
+                turn: sim.game.turn,
+            })
+        );
+    }
 }
 
 #[test]
