@@ -82,7 +82,9 @@ pub enum Command {
     },
     HarvestResource {
         builder: UnitId,
-        city: CityId,
+        /// Stock rules can choose the recipient from the Builder's plot.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        city: Option<CityId>,
     },
     RemoveImprovement {
         builder: UnitId,

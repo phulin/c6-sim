@@ -1309,7 +1309,7 @@ mod tests {
         );
         assert!(worker_options.contains(&Command::HarvestResource {
             builder: worker,
-            city
+            city: Some(city)
         }));
         let city_options = view.city_economy_options(city);
         assert!(

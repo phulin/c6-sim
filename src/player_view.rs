@@ -1538,8 +1538,9 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_worker_options_keep_improvement_and_beneficiary_order() {
+    fn authored_worker_options_keep_improvement_and_beneficiary_order() {
         let mut sim = unit_order_fixture();
+        Arc::make_mut(&mut sim.rules).id = "authored-workers".into();
         let actor = sim.game.active_player;
         let center = PlotId(0);
         let neighbors = sim.game.board.neighbors(center);
@@ -1576,11 +1577,11 @@ mod tests {
         assert!(options.ends_with(&[
             Command::HarvestResource {
                 builder: worker,
-                city: first_city
+                city: Some(first_city)
             },
             Command::HarvestResource {
                 builder: worker,
-                city: second_city
+                city: Some(second_city)
             },
         ]));
         for city in [foreign, CityId(u32::MAX)] {
@@ -1589,7 +1590,7 @@ mod tests {
                     .unwrap()
                     .allows(&Command::HarvestResource {
                         builder: worker,
-                        city
+                        city: Some(city)
                     },)
                     .unwrap()
             );
@@ -1597,7 +1598,7 @@ mod tests {
 
         let harvest = Command::HarvestResource {
             builder: worker,
-            city: first_city,
+            city: Some(first_city),
         };
         assert!(sim.validate(actor, &harvest).is_ok());
         sim.game.units.get_mut(worker).unwrap().charges = 0;
@@ -1782,7 +1783,7 @@ mod tests {
         };
         let harvest = Command::HarvestResource {
             builder: worker,
-            city,
+            city: Some(city),
         };
         assert!(!sim.player_view().unwrap().allows(&remote).unwrap());
 

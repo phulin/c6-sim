@@ -217,7 +217,7 @@ fn military_maintenance_never_grants_ordinary_construction_or_resource_harvest()
             actor,
             Command::HarvestResource {
                 builder: unit,
-                city,
+                city: Some(city),
             },
         );
         if kind == "nau" {

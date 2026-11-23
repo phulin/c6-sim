@@ -1500,8 +1500,14 @@ fn prepared_harvest_completes_only_an_active_competition_project() {
         game: expired,
     };
     for sim in [&mut active, &mut expired] {
-        sim.execute(actor, engine::Command::HarvestResource { builder, city })
-            .unwrap();
+        sim.execute(
+            actor,
+            engine::Command::HarvestResource {
+                builder,
+                city: Some(city),
+            },
+        )
+        .unwrap();
         assert!(sim.game.board.get(plot).unwrap().resource.is_none());
         assert_eq!(sim.game.units.get(builder).unwrap().charges, 2);
     }

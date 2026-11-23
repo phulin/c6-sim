@@ -111,7 +111,10 @@ fn maize_improvement_water_mill_and_explicit_gold_harvest_use_installed_rules() 
         query::worked_plot_yields(&sim.rules, &sim.game, city, plot).food,
         improved.food + 100
     );
-    let harvest = Command::HarvestResource { builder, city };
+    let harvest = Command::HarvestResource {
+        builder,
+        city: Some(city),
+    };
     assert!(sim.validate(actor, &harvest).is_err());
     sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::from_whole(2);
     sim.execute(actor, Command::RemoveImprovement { builder })
@@ -267,7 +270,10 @@ fn honey_camp_is_advertised_and_builds_without_harvest_support() {
             .unwrap()
             .action_space()
             .unwrap()
-            .contains(&Command::HarvestResource { builder, city })
+            .contains(&Command::HarvestResource {
+                builder,
+                city: Some(city),
+            })
     );
     sim.execute(actor, improve).unwrap();
     let tile = sim.game.board.get(plot).unwrap();

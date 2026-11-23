@@ -550,17 +550,11 @@ pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: Unit
     let Some(recipient) = game.units.get(unit) else {
         return 0;
     };
-    if !rules
-        .units
-        .get(recipient.kind.as_str())
-        .is_some_and(|definition| definition.can_improve)
-    {
-        return 0;
-    }
     let mut total = 0u32;
     let ledger = &mut game.systems.ordinary_content.builder_charged_units;
     for (key, city) in game.world.operational_wonders() {
-        if game
+        if wonder_charge_recipient(rules, key, recipient)
+            && game
             .cities
             .get(*city)
             .is_some_and(|c| c.owner == recipient.owner)
@@ -579,7 +573,22 @@ pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: Unit
     total
 }
 
-fn grant_existing_builder_charges(rules: &Ruleset, game: &mut Game, actor: PlayerId, city: CityId) {
+fn wonder_charge_recipient(rules: &Ruleset, wonder: &str, unit: &crate::model::Unit) -> bool {
+    if rules.id == crate::content::STOCK_RULESET_ID && wonder == "pyramids" {
+        return unit.kind == "builder";
+    }
+    rules
+        .units
+        .get(unit.kind.as_str())
+        .is_some_and(|definition| definition.can_improve)
+}
+
+pub(crate) fn grant_existing_builder_charges(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+) {
     if game.cities.get(city).is_none_or(|host| host.owner != actor) {
         return;
     }
@@ -604,11 +613,7 @@ fn grant_existing_builder_charges(rules: &Ruleset, game: &mut Game, actor: Playe
             .entry(key.as_str().to_owned())
             .or_default();
         for (id, unit) in game.units.iter_mut().filter(|(_, unit)| {
-            unit.owner == actor
-                && rules
-                    .units
-                    .get(unit.kind.as_str())
-                    .is_some_and(|d| d.can_improve)
+            unit.owner == actor && wonder_charge_recipient(rules, key, unit)
         }) {
             if charged.insert(id) {
                 unit.charges = unit.charges.saturating_add(amount);

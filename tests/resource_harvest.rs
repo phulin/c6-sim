@@ -1,11 +1,11 @@
-//! Independently authored approximate harvest behavior and external-policy contract.
+//! Resource harvest yields and the external-policy contract.
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     engine::{Command, Obligation},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Feature, Governor, Improvement, Production, Terrain, Unit},
+    model::{City, Feature, Governor, Improvement, Production, Terrain, Unit},
     production, query,
     rules::{HarvestYield, ResourceClass, ResourceHarvest, Ruleset},
     setup::{GameConfig, new_game},
@@ -88,7 +88,10 @@ fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
 }
 
 fn command(builder: UnitId, city: CityId) -> Command {
-    Command::HarvestResource { builder, city }
+    Command::HarvestResource {
+        builder,
+        city: Some(city),
+    }
 }
 
 fn amount(sim: &Simulator, actor: PlayerId, resource: &str) -> i32 {
@@ -429,12 +432,7 @@ fn rejected_commands_are_atomic_for_prerequisites_ownership_charges_and_restrict
                 sim.game.board.get_mut(plot).unwrap().owner = None;
             }
             6 => {
-                sim.game
-                    .cities
-                    .get_mut(city)
-                    .unwrap()
-                    .territory
-                    .remove(&plot);
+                sim.game.players.get_mut(actor).unwrap().cities.clear();
             }
             7 => {
                 sim.game.board.get_mut(plot).unwrap().district = Some(c6_sim::ids::DistrictId(99));
@@ -468,6 +466,201 @@ fn rejected_commands_are_atomic_for_prerequisites_ownership_charges_and_restrict
     }
     let mut sim = base;
     assert_rejected(&mut sim, actor, command(builder, CityId(999)));
+}
+
+#[test]
+fn stock_harvest_uses_the_owning_city_before_nearest_city_and_uses_owner_order_for_ties() {
+    let (mut sim, actor, city, builder, original) = fixture("deer");
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let plot = sim
+        .game
+        .board
+        .neighbors(original)
+        .into_iter()
+        .find(|&plot| sim.game.board.distance(plot, center) == Some(2))
+        .unwrap();
+    *sim.game.board.get_mut(plot).unwrap() = sim.game.board.get(original).unwrap().clone();
+    sim.game.board.get_mut(original).unwrap().resource = None;
+    sim.game.units.get_mut(builder).unwrap().plot = plot;
+    let owning_city = sim.game.cities.get_mut(city).unwrap();
+    owning_city.territory.insert(plot);
+    owning_city.worked_plots.remove(&plot);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let adjacent = sim
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|&neighbor| neighbor != center)
+        .unwrap();
+    let other = sim.game.cities.insert(City {
+        owner: actor,
+        plot: adjacent,
+        population: 1,
+        ..Default::default()
+    });
+    // Player city order can differ from arena ID order when native city slots are reused.
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.cities.insert(0, other);
+    player.governors.push(Governor {
+        kind: "magnus".into(),
+        city: Some(other),
+        established_turn: sim.game.turn,
+        ..Default::default()
+    });
+
+    let test_destination = |sim: &mut Simulator, expected: CityId, rejected: CityId| {
+        let expected = command(builder, expected);
+        let rejected = command(builder, rejected);
+        let view = sim.player_view().unwrap();
+        let options = view.worker_options(builder);
+        assert!(options.contains(&expected));
+        assert!(!options.contains(&rejected));
+        let action_space = view.action_space().unwrap();
+        assert!(action_space.contains(&expected));
+        assert!(!action_space.contains(&rejected));
+        assert_rejected(sim, actor, rejected);
+        sim.validate(actor, &expected).unwrap();
+    };
+    test_destination(&mut sim, city, other);
+
+    // Authored rules still require the explicitly requested city's territory.
+    let mut authored = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    Arc::make_mut(&mut authored.rules).id = "authored-harvest".into();
+    authored
+        .game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .remove(&plot);
+    assert_rejected(&mut authored, actor, command(builder, other));
+
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .remove(&plot);
+    let tied = sim
+        .game
+        .board
+        .neighbors(adjacent)
+        .into_iter()
+        .find(|&candidate| {
+            candidate != center && sim.game.board.distance(plot, candidate) == Some(2)
+        })
+        .unwrap();
+    sim.game.cities.get_mut(other).unwrap().plot = tied;
+    test_destination(&mut sim, other, city);
+    let grant = amount(&sim, actor, "deer");
+    sim.execute(actor, command(builder, other)).unwrap();
+    // Nearest-city fallback does not supply Magnus for resource harvest.
+    assert_eq!(
+        sim.game.cities.get(other).unwrap().production_bank.overflow,
+        grant
+    );
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().production_bank.overflow,
+        0
+    );
+}
+
+#[test]
+fn stock_harvest_automatically_resolves_omitted_city_and_reads_legacy_commands() {
+    let (mut explicit, actor, city, builder, _) = fixture("deer");
+    let cmd = command(builder, city);
+    let explicit_json = serde_json::json!({
+        "HarvestResource": { "builder": builder.0, "city": city.0 }
+    });
+    assert_eq!(serde_json::to_value(&cmd).unwrap(), explicit_json);
+    let cmd: Command = serde_json::from_value(explicit_json).unwrap();
+    let automatic_json = serde_json::json!({ "HarvestResource": { "builder": builder.0 } });
+    let automatic: Command = serde_json::from_value(automatic_json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&automatic).unwrap(), automatic_json);
+    assert!(explicit.player_view().unwrap().allows(&automatic).unwrap());
+
+    let mut authored = Simulator {
+        rules: explicit.rules.clone(),
+        game: explicit.game.clone(),
+    };
+    Arc::make_mut(&mut authored.rules).id = "authored-harvest".into();
+    assert_rejected(&mut authored, actor, automatic.clone());
+
+    let snapshot = explicit.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(explicit.rules.clone(), &snapshot).unwrap();
+    explicit.execute(actor, cmd).unwrap();
+    replay.execute(actor, automatic).unwrap();
+    assert_eq!(
+        explicit.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn stock_resource_harvest_without_a_city_removes_the_resource_without_gold() {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let builder = sim
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .unwrap()
+        .settler;
+    let unit = sim.game.units.get_mut(builder).unwrap();
+    unit.kind = "builder".into();
+    unit.charges = 1;
+    let plot = unit.plot;
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.owner = Some(actor);
+    tile.resource = Some("copper".into());
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("mining".into());
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let gold = sim.game.players.get(actor).unwrap().gold;
+    let cmd = Command::HarvestResource {
+        builder,
+        city: None,
+    };
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .worker_options(builder)
+            .contains(&cmd)
+    );
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&cmd)
+    );
+    sim.execute(actor, cmd).unwrap();
+    assert!(sim.game.board.get(plot).unwrap().resource.is_none());
+    assert!(!sim.game.units.contains(builder));
+    assert_eq!(sim.game.players.get(actor).unwrap().gold, gold);
 }
 
 #[test]
@@ -969,15 +1162,25 @@ fn removing_an_airstrip_evacuates_to_the_capital_or_cleans_up_without_a_free_slo
 #[path = "support/government.rs"]
 mod government_fixture;
 #[test]
-fn anarchy_harvest_discards_gold_but_consumes_resource_and_charge_without_rng_change() {
-    let (mut s, actor, city, builder, plot) = fixture("copper");
-    government_fixture::enter(&s.rules, &mut s.game, actor);
-    let gold = s.game.players.get(actor).unwrap().gold;
-    let rng = s.game.rng.clone();
-    let charges = s.game.units.get(builder).unwrap().charges;
-    s.execute(actor, command(builder, city)).unwrap();
-    assert_eq!(s.game.players.get(actor).unwrap().gold, gold);
-    assert!(s.game.board.get(plot).unwrap().resource.is_none());
-    assert_eq!(s.game.units.get(builder).unwrap().charges, charges - 1);
-    assert_eq!(s.game.rng, rng);
+fn stock_gold_harvest_bypasses_anarchy_income_suppression() {
+    for stock in [true, false] {
+        let (mut sim, actor, city, builder, plot) = fixture("copper");
+        if !stock {
+            Arc::make_mut(&mut sim.rules).id = "authored-harvest".into();
+        }
+        government_fixture::enter(&sim.rules, &mut sim.game, actor);
+        let gold = sim.game.players.get(actor).unwrap().gold;
+        let rng = sim.game.rng.clone();
+        let charges = sim.game.units.get(builder).unwrap().charges;
+        let expected = if stock {
+            amount(&sim, actor, "copper")
+        } else {
+            0
+        };
+        sim.execute(actor, command(builder, city)).unwrap();
+        assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + expected);
+        assert!(sim.game.board.get(plot).unwrap().resource.is_none());
+        assert_eq!(sim.game.units.get(builder).unwrap().charges, charges - 1);
+        assert_eq!(sim.game.rng, rng);
+    }
 }

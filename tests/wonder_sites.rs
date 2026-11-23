@@ -618,7 +618,7 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let finish = Command::HarvestResource {
         builder,
-        city: winning_city,
+        city: Some(winning_city),
     };
     sim.execute(winner, finish).unwrap();
     sim.execute(winner, order(winning_city, scout.clone()))

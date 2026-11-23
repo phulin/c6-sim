@@ -2883,6 +2883,12 @@ pub(super) fn complete_production(
             }
             game.world.wonders.insert(kind.clone(), city);
             if stock {
+                if kind == "pyramids" {
+                    // The Builder that finished the Wonder can still have a charge to spend.
+                    crate::ordinary_content::grant_existing_builder_charges(
+                        rules, game, actor, city,
+                    );
+                }
                 events.push(format!("Completed wonder {kind}"));
                 crate::production::settle_wonder_race(rules, game, city, &completed_item, events);
                 crate::ordinary_content::register_wonder_policy_slot_grants(

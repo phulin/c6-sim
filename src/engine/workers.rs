@@ -387,6 +387,14 @@ fn assess_core<'a>(
         }
         Work::Repair => unreachable!("repair has its own prerequisites"),
         Work::Clear => {
+            if super::harvest::uses_stock_credits(rules) {
+                if tile.improvement.is_some() {
+                    return Err("feature removal needs an unimproved plot");
+                }
+                if u.kind == "great_prophet" {
+                    return Err("Great People cannot remove features");
+                }
+            }
             let feature = tile.feature.ok_or("feature cannot be removed")?;
             if !capabilities(rules, u).clear_features.contains(&feature) {
                 return Err("unit cannot clear this feature");
@@ -805,69 +813,81 @@ impl Plan {
                 feature,
                 removal,
             } => {
-                let credit = game
-                    .cities
-                    .iter()
-                    .find(|(_, c)| c.owner == actor && c.territory.contains(&plot))
-                    .filter(|_| removal.food > 0 || removal.production > 0)
-                    .map(|(id, _)| {
-                        // Quote both yields before clearing, charge consumption or callbacks.
-                        let food =
-                            super::harvest::scaled_credit(rules, game, actor, id, removal.food);
-                        let raw_production = super::harvest::scaled_credit(
+                let owner = game.board.get(plot).unwrap().owner;
+                let stock = super::harvest::uses_stock_credits(rules);
+                let city = if stock {
+                    super::harvest::recipient(game, actor, plot, owner)
+                } else {
+                    game.cities.iter().find_map(|(id, city)| {
+                        (city.owner == actor && city.territory.contains(&plot)).then_some(id)
+                    })
+                };
+                let food = super::harvest::scaled_credit(rules, game, actor, city, removal.food);
+                let production =
+                    super::harvest::scaled_credit(rules, game, actor, city, removal.production);
+                let gold = if stock || city.is_some() {
+                    crate::congress::feature_clear_gold(game, feature, food, production)
+                } else {
+                    0
+                };
+                let authored_production = if stock {
+                    None
+                } else {
+                    city.filter(|_| production > 0).map(|city| {
+                        super::harvest::Credit::quote(
                             rules,
                             game,
-                            actor,
-                            id,
-                            removal.production,
-                        );
-                        let production = (raw_production > 0).then(|| {
-                            super::harvest::Credit::quote(
-                                rules,
-                                game,
-                                id,
-                                crate::rules::HarvestYield::Production,
-                                raw_production,
-                            )
-                        });
-                        let gold = crate::congress::feature_clear_gold(
-                            game,
-                            feature,
-                            food,
-                            raw_production,
-                        );
-                        (id, food, production, gold)
-                    });
+                            city,
+                            crate::rules::HarvestYield::Production,
+                            production,
+                        )
+                    })
+                };
                 crate::vegetation::set_feature(game, plot, None);
-                let owner = game.board.get(plot).unwrap().owner;
                 // The Builder operation reports a second removal after the plot setter.
                 crate::environment::record_removed_feature(game, owner);
-                super::actions::consume_charge(rules, game, unit);
-                if let Some((id, food, production, gold)) = credit {
-                    let p = game.players.get_mut(actor).unwrap();
-                    p.add_generated_gold_saturating(gold);
-                    if food > 0 {
-                        super::harvest::credit_yield(
+                if !stock {
+                    super::actions::consume_charge(rules, game, unit);
+                    super::harvest::credit_gold(rules, game, actor, gold);
+                }
+                if let Some(city) = city {
+                    let production = if stock && production > 0 {
+                        Some(super::harvest::Credit::quote(
                             rules,
                             game,
-                            actor,
-                            id,
-                            super::harvest::Credit::quote(
-                                rules,
-                                game,
-                                id,
-                                crate::rules::HarvestYield::Food,
-                                food,
-                            ),
-                            events,
-                        );
+                            city,
+                            crate::rules::HarvestYield::Production,
+                            production,
+                        ))
+                    } else {
+                        authored_production
+                    };
+                    let food = (food > 0).then(|| {
+                        super::harvest::Credit::quote(
+                            rules,
+                            game,
+                            city,
+                            crate::rules::HarvestYield::Food,
+                            food,
+                        )
+                    });
+                    let credits = if stock {
+                        [production, food]
+                    } else {
+                        [food, production]
+                    };
+                    for credit in credits.into_iter().flatten() {
+                        super::harvest::credit_yield(rules, game, actor, city, credit, events);
                     }
-                    if let Some(production) = production {
-                        super::harvest::credit_yield(rules, game, actor, id, production, events);
+                    if !crate::city_economy::uses_stored_workforce(rules)
+                        && (removal.food > 0 || removal.production > 0)
+                    {
+                        crate::city_economy::assign_citizens(rules, game, city);
                     }
-                    if !crate::city_economy::uses_stored_workforce(rules) {
-                        crate::city_economy::assign_citizens(rules, game, id);
-                    }
+                }
+                if stock {
+                    super::harvest::credit_gold(rules, game, actor, gold);
+                    super::actions::consume_charge(rules, game, unit);
                 }
                 crate::city_economy::builder_plot_changed(rules, game, plot);
                 events.push("Removed feature".into());

@@ -3,15 +3,14 @@ use super::*;
 use crate::{
     civilization,
     model::{City, Player, Plot, Unit},
-    rules::{HarvestYield, ResourceAcquisition, ResourceClass, ResourceHarvest},
+    rules::{FormationClass, HarvestYield, ResourceAcquisition, ResourceClass, ResourceHarvest},
 };
 
 pub(super) struct Plan<'r> {
     builder: UnitId,
-    city: CityId,
     plot: PlotId,
     resource: &'r str,
-    credit: Credit,
+    credit: Option<(CityId, Credit)>,
 }
 
 pub(super) struct Credit {
@@ -54,7 +53,6 @@ pub(super) struct Site<'a> {
 fn assess<'r>(
     rules: &'r Ruleset,
     site: Site<'_>,
-    city_eligible: impl FnOnce() -> bool,
 ) -> Result<(&'r str, &'r ResourceHarvest), &'static str> {
     let Site {
         actor,
@@ -64,19 +62,19 @@ fn assess<'r>(
         restricted,
     } = site;
     assess_work(actor, unit, tile, restricted, false)?;
-    if !rules
-        .units
-        .get(unit.kind.as_str())
-        .is_some_and(|d| d.can_harvest_resources)
-        || unit.charges == 0
+    if !rules.units.get(unit.kind.as_str()).is_some_and(|d| {
+        d.can_harvest_resources
+            && (!uses_stock_credits(rules)
+                || d.formation_class() == FormationClass::Civilian && unit.kind != "great_prophet")
+    }) || unit.charges == 0
     {
         return Err("harvesting needs an owned capable worker with a charge and movement");
     }
     if !civilization::complete::can_harvest_resource(rules, player) {
         return Err("civilization cannot harvest resources");
     }
-    if tile.improvement.is_some() || !city_eligible() {
-        return Err("harvesting needs an unimproved plot in the beneficiary city's territory");
+    if tile.improvement.is_some() {
+        return Err("harvesting needs an unimproved plot");
     }
     let (key, resource) = tile
         .resource
@@ -95,6 +93,46 @@ fn assess<'r>(
         return Err("resource harvest technology missing");
     }
     Ok((key.as_str(), harvest))
+}
+
+pub(super) fn uses_stock_credits(rules: &Ruleset) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+}
+
+fn owning_city(
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+    plot_owner: Option<PlayerId>,
+) -> Option<CityId> {
+    if plot_owner != Some(actor) {
+        return None;
+    }
+    game.players.get(actor)?.cities.iter().copied().find(|&id| {
+        game.cities
+            .get(id)
+            .is_some_and(|city| beneficiary(actor, plot, city))
+    })
+}
+
+pub(super) fn recipient(
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+    plot_owner: Option<PlayerId>,
+) -> Option<CityId> {
+    owning_city(game, actor, plot, plot_owner).or_else(|| {
+        game.players
+            .get(actor)?
+            .cities
+            .iter()
+            .filter_map(|&id| {
+                let city = game.cities.get(id).filter(|city| city.owner == actor)?;
+                Some((id, game.board.distance(plot, city.plot)?))
+            })
+            .min_by_key(|&(_, distance)| distance)
+            .map(|(id, _)| id)
+    })
 }
 
 fn beneficiary(actor: PlayerId, plot: PlotId, city: &City) -> bool {
@@ -215,7 +253,7 @@ pub(super) fn prepare<'r>(
     game: &Game,
     actor: PlayerId,
     builder: UnitId,
-    city: CityId,
+    city: Option<CityId>,
 ) -> Result<Plan<'r>, String> {
     let player = game.players.get(actor).ok_or("unknown player")?;
     let unit = game
@@ -242,25 +280,31 @@ pub(super) fn prepare<'r>(
     {
         return Err("no known harvestable resource".into());
     }
-    let city_data = game.cities.get(city).ok_or("unknown beneficiary city")?;
-    let (resource, harvest) = assess(
-        rules,
-        Site {
-            actor,
-            player,
-            unit,
-            tile,
-            restricted: restricted(game, builder, unit.plot),
-        },
-        || beneficiary(actor, unit.plot, city_data),
-    )?;
-    let amount = scaled_credit(rules, game, actor, city, harvest.base_yield);
+    let site = Site::observed(
+        actor,
+        player,
+        unit,
+        tile,
+        restricted(game, builder, unit.plot),
+    );
+    let (resource, harvest) = assess(rules, site)?;
+    let credit = site.credit_city(rules, game, city)?.map(|city| {
+        let magnus_city = if uses_stock_credits(rules) {
+            owning_city(game, actor, unit.plot, tile.owner)
+        } else {
+            Some(city)
+        };
+        let amount = scaled_credit(rules, game, actor, magnus_city, harvest.base_yield);
+        (
+            city,
+            Credit::quote(rules, game, city, harvest.yield_kind, amount),
+        )
+    });
     Ok(Plan {
         builder,
-        city,
         plot: unit.plot,
         resource,
-        credit: Credit::quote(rules, game, city, harvest.yield_kind, amount),
+        credit,
     })
 }
 
@@ -286,12 +330,9 @@ impl<'a> Site<'a> {
     pub(super) fn allows(self, rules: &Ruleset, game: &Game, command: &Command) -> bool {
         match command {
             Command::RemoveImprovement { .. } => self.can_remove(rules),
-            Command::HarvestResource { city, .. } => assess(rules, self, || {
-                game.cities
-                    .get(*city)
-                    .is_some_and(|city| beneficiary(self.actor, self.unit.plot, city))
-            })
-            .is_ok(),
+            Command::HarvestResource { city, .. } => {
+                assess(rules, self).is_ok() && self.credit_city(rules, game, *city).is_ok()
+            }
             _ => false,
         }
     }
@@ -306,15 +347,43 @@ impl<'a> Site<'a> {
         if self.can_remove(rules) {
             out.push(Command::RemoveImprovement { builder });
         }
-        if assess(rules, self, || true).is_err() {
+        if assess(rules, self).is_err() {
             return;
         }
-        // Check city territories only for a harvestable site. Arena order is the
-        // order, and only the actor's cities can benefit.
-        out.extend(game.cities.iter().filter_map(|(city, data)| {
-            beneficiary(self.actor, self.unit.plot, data)
-                .then_some(Command::HarvestResource { builder, city })
-        }));
+        if uses_stock_credits(rules) {
+            let city = recipient(game, self.actor, self.unit.plot, self.tile.owner);
+            out.push(Command::HarvestResource { builder, city });
+        } else {
+            out.extend(game.cities.iter().filter_map(|(city, data)| {
+                beneficiary(self.actor, self.unit.plot, data).then_some(Command::HarvestResource {
+                    builder,
+                    city: Some(city),
+                })
+            }));
+        }
+    }
+
+    fn credit_city(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        requested: Option<CityId>,
+    ) -> Result<Option<CityId>, &'static str> {
+        if uses_stock_credits(rules) {
+            let selected = recipient(game, self.actor, self.unit.plot, self.tile.owner);
+            if requested.is_some() && requested != selected {
+                return Err("city is not the harvest recipient");
+            }
+            return Ok(selected);
+        }
+        requested
+            .filter(|&id| {
+                game.cities
+                    .get(id)
+                    .is_some_and(|city| beneficiary(self.actor, self.unit.plot, city))
+            })
+            .map(Some)
+            .ok_or("harvesting needs the beneficiary city's territory")
     }
 
     fn can_remove(self, rules: &Ruleset) -> bool {
@@ -333,14 +402,24 @@ impl Plan<'_> {
         game.board.get_mut(self.plot).unwrap().resource = None;
         crate::resources::note_luxury_plot_change(game, self.plot);
         crate::resources::reconcile_luxury_amenities(rules, game);
-        super::actions::consume_charge(rules, game, self.builder);
-        let kind = self.credit.kind;
-        let amount = credit_yield(rules, game, actor, self.city, self.credit, events);
-        crate::city_economy::assign_citizens(rules, game, self.city);
-        events.push(format!(
-            "Harvested {} for {amount} hundredths of {kind:?}",
-            self.resource
-        ));
+        let stock = uses_stock_credits(rules);
+        if !stock {
+            super::actions::consume_charge(rules, game, self.builder);
+        }
+        if let Some((city, credit)) = self.credit {
+            let kind = credit.kind;
+            let amount = credit_yield(rules, game, actor, city, credit, events);
+            crate::city_economy::assign_citizens(rules, game, city);
+            events.push(format!(
+                "Harvested {} for {amount} hundredths of {kind:?}",
+                self.resource
+            ));
+        } else {
+            events.push(format!("Harvested {}", self.resource));
+        }
+        if stock {
+            super::actions::consume_charge(rules, game, self.builder);
+        }
     }
 }
 
@@ -349,14 +428,16 @@ pub(super) fn scaled_credit(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    city: CityId,
+    magnus_city: Option<CityId>,
     base: i32,
 ) -> i32 {
     let progress =
         crate::city_economy::research_progress_percent(rules, game.players.get(actor).unwrap());
     let developed = i128::from(base) * (100 + 9 * i128::from(progress)) / 10_000;
     let scaled = developed * i128::from(crate::environment::speed_percent(game)) / 100;
-    let credited = scaled * (100 + i128::from(crate::diplomacy::harvest_percent(game, city))) / 100;
+    let magnus_percent =
+        magnus_city.map_or(0, |city| crate::diplomacy::harvest_percent(game, city));
+    let credited = scaled * (100 + i128::from(magnus_percent)) / 100;
     (credited.min(i128::from(i32::MAX / 100)) * 100) as i32
 }
 
@@ -391,10 +472,16 @@ pub(super) fn credit_yield(
             super::complete_city_production(rules, game, city, events);
             return credited;
         }
-        HarvestYield::Gold => {
-            let player = game.players.get_mut(actor).unwrap();
-            player.add_generated_gold_saturating(amount);
-        }
+        HarvestYield::Gold => credit_gold(rules, game, actor, amount),
     }
     amount
+}
+
+pub(super) fn credit_gold(rules: &Ruleset, game: &mut Game, actor: PlayerId, amount: i32) {
+    let player = game.players.get_mut(actor).unwrap();
+    if uses_stock_credits(rules) {
+        player.gold = player.gold.saturating_add(amount);
+    } else {
+        player.add_generated_gold_saturating(amount);
+    }
 }

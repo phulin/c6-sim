@@ -1,4 +1,4 @@
-//! Public-documentation-based approximate charged worker operations.
+//! Feature clearing and charged worker operations.
 use c6_sim::city_economy::FoodBank;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -159,7 +159,7 @@ fn each_gate_controls_observed_and_authoritative_choices_atomically() {
     }
 }
 #[test]
-fn marsh_grows_rainforest_dual_credits_and_resources_improvements_rng_survive() {
+fn marsh_grows_rainforest_dual_credits_and_resource_rng_survive() {
     for (feature, food, production) in [
         (Feature::Marsh, 2000, 0),
         (Feature::Rainforest, 1000, 1000),
@@ -168,10 +168,6 @@ fn marsh_grows_rainforest_dual_credits_and_resources_improvements_rng_survive() 
         let (mut sim, actor, city, builder, plot) = fixture(feature);
         research(&mut sim, actor, feature);
         sim.game.board.get_mut(plot).unwrap().resource = Some("deer".into());
-        sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-            kind: "camp".into(),
-            pillaged: false,
-        });
         let threshold = c6_sim::city_economy::growth_threshold(1);
         sim.game.cities.get_mut(city).unwrap().food =
             FoodBank::from_raw_q8(FoodBank::from_hundredths(threshold).raw_q8() - 1);
@@ -191,10 +187,143 @@ fn marsh_grows_rainforest_dual_credits_and_resources_improvements_rng_survive() 
             sim.game.board.get(plot).unwrap().resource.as_deref(),
             Some("deer")
         );
-        assert!(sim.game.board.get(plot).unwrap().improvement.is_some());
         assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
     }
 }
+#[test]
+fn stock_feature_removal_requires_unimproved_plot() {
+    for pillaged in [false, true] {
+        let (mut sim, actor, _, builder, plot) = fixture(Feature::Woods);
+        research(&mut sim, actor, Feature::Woods);
+        sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+            kind: "lumber_mill".into(),
+            pillaged,
+        });
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let before = sim.snapshot_json().unwrap();
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .worker_options(builder)
+                .contains(&cmd(builder))
+        );
+        assert!(sim.validate(actor, &cmd(builder)).is_err());
+        assert!(sim.execute(actor, cmd(builder)).is_err());
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+
+        Arc::make_mut(&mut sim.rules).id = "authored-feature-removal".into();
+        sim.execute(actor, cmd(builder)).unwrap();
+        let tile = sim.game.board.get(plot).unwrap();
+        assert!(tile.feature.is_none());
+        assert_eq!(tile.improvement.as_ref().unwrap().pillaged, pillaged);
+    }
+}
+
+#[test]
+fn stock_rainforest_credits_nearest_city_production_before_food_growth() {
+    let (mut sim, actor, city, builder, plot) = fixture(Feature::Rainforest);
+    research(&mut sim, actor, Feature::Rainforest);
+    // Exercise the nearest-city fallback when an owned plot has no current city assignment.
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .remove(&plot);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .governors
+        .push(c6_sim::model::Governor {
+            kind: "magnus".into(),
+            city: Some(city),
+            established_turn: sim.game.turn,
+            ..Default::default()
+        });
+    let item = c6_sim::model::Production::Unit("scout".into());
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: item.clone(),
+        },
+    )
+    .unwrap();
+    let cost = c6_sim::query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    c6_sim::production::add(&sim.rules, &mut sim.game, city, cost - 100).unwrap();
+    sim.game.cities.get_mut(city).unwrap().food = FoodBank::from_hundredths(1400);
+    let grant = scaled(&sim, actor, 1000) * 150 / 10_000 * 100;
+    let report = sim.execute(actor, cmd(builder)).unwrap();
+    let production = report
+        .events
+        .iter()
+        .position(|event| event.contains("scout"))
+        .unwrap();
+    let growth = report
+        .events
+        .iter()
+        .position(|event| event.contains("grew to 2"))
+        .unwrap();
+    assert!(production < growth);
+    let city = sim.game.cities.get(city).unwrap();
+    assert_eq!(city.production_bank.overflow, grant - 100);
+    assert_eq!(
+        city.food.raw_q8(),
+        FoodBank::from_hundredths(grant - 100).raw_q8()
+    );
+}
+
+#[test]
+fn stock_deforestation_treaty_pays_without_a_recipient_city() {
+    use c6_sim::congress::{ClearableFeature, Enactment, Resolution, Side, Target};
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    let builder = sim
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .unwrap()
+        .settler;
+    let unit = sim.game.units.get_mut(builder).unwrap();
+    unit.kind = "builder".into();
+    unit.charges = 1;
+    let plot = unit.plot;
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.owner = Some(actor);
+    tile.feature = Some(Feature::Woods);
+    tile.original_vegetation =
+        c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods);
+    research(&mut sim, actor, Feature::Woods);
+    sim.game.systems.congress.active.push(Enactment {
+        resolution: Resolution::DeforestationTreaty,
+        side: Side::A,
+        target: Target::Feature(ClearableFeature::Woods),
+        expires: sim.game.turn + 1,
+    });
+    let gold = sim.game.players.get(actor).unwrap().gold;
+    let grant = scaled(&sim, actor, 2000);
+    sim.execute(actor, cmd(builder)).unwrap();
+    assert!(sim.game.board.get(plot).unwrap().feature.is_none());
+    assert!(!sim.game.units.contains(builder));
+    assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + grant);
+}
+
 #[test]
 fn woods_finishes_order_with_only_raw_overflow_and_final_charge_cleanup() {
     let (mut sim, actor, city, builder, _) = fixture(Feature::Woods);
@@ -403,7 +532,7 @@ fn feature_requiring_wonder_keeps_placement_requirement_and_removal_gate() {
 }
 
 #[test]
-fn last_charge_builder_is_spent_before_completed_pyramids_grants_charges() {
+fn completing_pyramids_with_a_chop_adds_a_builder_charge_before_spending_one() {
     use c6_sim::model::Production;
     let (mut sim, actor, city, builder, plot) = fixture(Feature::Woods);
     research(&mut sim, actor, Feature::Woods);
@@ -438,7 +567,9 @@ fn last_charge_builder_is_spent_before_completed_pyramids_grants_charges() {
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let item = Production::Wonder {
         kind: "pyramids".into(),
-        plot: target, layout: Default::default() };
+        plot: target,
+        layout: Default::default(),
+    };
     sim.execute(
         actor,
         Command::SetProduction {
@@ -450,14 +581,32 @@ fn last_charge_builder_is_spent_before_completed_pyramids_grants_charges() {
     let cost = c6_sim::query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
     c6_sim::production::add(&sim.rules, &mut sim.game, city, cost - 100).unwrap();
     sim.game.units.get_mut(builder).unwrap().charges = 1;
+    let engineer = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "military_engineer".into(),
+        plot: target,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        charges: 2,
+        ..Default::default()
+    });
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .units
+        .push(engineer);
     sim.execute(actor, cmd(builder)).unwrap();
-    assert!(!sim.game.units.contains(builder));
+    let worker = sim.game.units.get(builder).unwrap();
+    assert_eq!(worker.charges, 1);
+    assert!(worker.movement.is_empty());
+    assert_eq!(sim.game.units.get(engineer).unwrap().charges, 2);
     assert_eq!(sim.game.world.wonders.get("pyramids"), Some(&city));
     assert!(
         sim.game
             .units
             .iter()
-            .any(|(_, u)| u.owner == actor && u.kind == "builder")
+            .any(|(id, u)| id != builder && u.owner == actor && u.kind == "builder")
     );
 }
 

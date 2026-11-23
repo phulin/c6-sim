@@ -19,7 +19,20 @@ use std::sync::Arc;
 mod owner_activation;
 
 fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
-    let rules = Arc::new(Ruleset::stock());
+    fixture_with_rules(resource, Ruleset::stock())
+}
+
+fn authored_fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+    let mut rules = Ruleset::stock();
+    rules.id = "authored-engineer".into();
+    fixture_with_rules(resource, rules)
+}
+
+fn fixture_with_rules(
+    resource: &str,
+    rules: Ruleset,
+) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+    let rules = Arc::new(rules);
     let game = new_game(
         &rules,
         GameConfig {
@@ -93,7 +106,10 @@ fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
 }
 
 fn command(builder: UnitId, city: CityId) -> Command {
-    Command::HarvestResource { builder, city }
+    Command::HarvestResource {
+        builder,
+        city: Some(city),
+    }
 }
 
 fn amount(sim: &Simulator, actor: PlayerId, resource: &str) -> i32 {
@@ -117,9 +133,39 @@ fn assert_rejected(sim: &mut Simulator, actor: PlayerId, command: Command) {
 }
 
 #[test]
-fn engineer_credits_all_three_yield_types_and_consumes_work_activation() {
+fn stock_military_engineer_can_clear_features_but_cannot_harvest_resources() {
+    let (mut sim, actor, city, engineer, plot) = fixture("rice");
+    let harvest = command(engineer, city);
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.feature = Some(Feature::Marsh);
+    tile.original_vegetation =
+        c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Marsh);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("irrigation".into());
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let clear = Command::RemoveFeature { builder: engineer };
+    let view = sim.player_view().unwrap();
+    let options = view.worker_options(engineer);
+    assert!(!options.contains(&harvest));
+    assert!(options.contains(&clear));
+    assert_rejected(&mut sim, actor, harvest);
+    sim.execute(actor, clear).unwrap();
+    assert_eq!(sim.game.units.get(engineer).unwrap().charges, 1);
+    assert!(sim.game.board.get(plot).unwrap().feature.is_none());
+    assert_eq!(
+        sim.game.board.get(plot).unwrap().resource.as_deref(),
+        Some("rice")
+    );
+}
+
+#[test]
+fn authored_engineer_credits_all_three_yield_types_and_consumes_work_activation() {
     for resource in ["rice", "stone", "copper"] {
-        let (mut sim, actor, city, engineer, plot) = fixture(resource);
+        let (mut sim, actor, city, engineer, plot) = authored_fixture(resource);
         let grant = amount(&sim, actor, resource);
         let threshold = city_economy::growth_threshold(1);
         sim.game.cities.get_mut(city).unwrap().food =
@@ -159,8 +205,8 @@ fn engineer_credits_all_three_yield_types_and_consumes_work_activation() {
 }
 
 #[test]
-fn engineer_last_charge_completes_production_and_removes_unit_from_lifecycle() {
-    let (mut sim, actor, city, engineer, _) = fixture("stone");
+fn authored_engineer_last_charge_completes_production_and_removes_unit_from_lifecycle() {
+    let (mut sim, actor, city, engineer, _) = authored_fixture("stone");
     sim.game.units.get_mut(engineer).unwrap().charges = 1;
     sim.game.systems.tactics.units.entry(engineer).or_default();
     sim.execute(
@@ -199,8 +245,8 @@ fn engineer_last_charge_completes_production_and_removes_unit_from_lifecycle() {
 }
 
 #[test]
-fn engineer_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
-    let (base, actor, city, engineer, plot) = fixture("rice");
+fn authored_engineer_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
+    let (base, actor, city, engineer, plot) = authored_fixture("rice");
     for case in 0..12 {
         let mut sim = Simulator {
             rules: base.rules.clone(),
@@ -272,8 +318,8 @@ fn engineer_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
 }
 
 #[test]
-fn installed_capability_is_authority_without_builder_improvement_or_inheritance() {
-    let (base, actor, city, engineer, plot) = fixture("rice");
+fn authored_capability_without_builder_improvement_or_inheritance() {
+    let (base, actor, city, engineer, plot) = authored_fixture("rice");
     assert!(base.rules.units["military_engineer"].can_harvest_resources);
     assert!(!base.rules.units["military_engineer"].can_improve);
     for improvement in ["farm", "mine"] {
@@ -352,7 +398,7 @@ fn capability_defaults_false_and_snapshot_requires_matching_installed_rules() {
     let legacy_unit = serde_json::from_value::<UnitDef>(legacy).unwrap();
     assert!(!legacy_unit.can_harvest_resources);
     assert!(legacy_unit.required_local_building.is_none());
-    let (mut sim, actor, city, engineer, _) = fixture("copper");
+    let (mut sim, actor, city, engineer, _) = authored_fixture("copper");
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     sim.execute(actor, command(engineer, city)).unwrap();
