@@ -714,7 +714,8 @@ fn bastions_and_serialized_legacy_effects_strengthen_both_fortified_sites() {
     ));
     let actor = PlayerId(1);
     walls(&mut s.game, city, 1);
-    unit(&mut s, actor.0, "archer", PlotId(39));
+    let archer = unit(&mut s, actor.0, "archer", PlotId(39));
+    tactics::on_unit_created(&s.rules, &mut s.game, archer);
     let target = unit(&mut s, 0, "warrior", PlotId(54));
     activate(&mut s, actor);
 
@@ -774,7 +775,8 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
     let actor = PlayerId(1);
     let plot = PlotId(54);
     walls(&mut sim.game, city, 1);
-    unit(&mut sim, actor.0, "archer", PlotId(39));
+    let archer = unit(&mut sim, actor.0, "archer", PlotId(39));
+    tactics::on_unit_created(&sim.rules, &mut sim.game, archer);
     let target = unit(&mut sim, 0, "warrior", plot);
     activate(&mut sim, actor);
     sim.game.rng.gameplay.state = 0;

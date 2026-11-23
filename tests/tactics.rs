@@ -978,7 +978,8 @@ fn city_center_injury_reduces_ranged_damage_and_rounds_displayed_strengths() {
     let tile = game.board.get_mut(origin).unwrap();
     tile.city = Some(city);
     tile.owner = Some(actor);
-    unit(&mut game, actor.0, "archer", origin.0);
+    let archer = unit(&mut game, actor.0, "archer", origin.0);
+    tactics::on_unit_created(&rules, &mut game, archer);
     let target = unit(&mut game, 1, "warrior", target_plot.0);
     // The first draw at seed 0 yields base damage of 31.
     game.rng.gameplay = Rng::new(0);
