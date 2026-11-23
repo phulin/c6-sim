@@ -317,7 +317,7 @@ fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
         .cities
         .entry(city)
         .or_default()
-        .border_culture = border_threshold - 1;
+        .border_culture = city_economy::BorderCulture::from_hundredths(border_threshold - 1);
 
     let report = sim.execute(owner, Command::EndTurn).unwrap();
     assert_eq!((report.round, report.next_player), (2, Some(owner)));

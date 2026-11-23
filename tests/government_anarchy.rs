@@ -176,7 +176,8 @@ fn full_last_settlement_economy_progress_and_next_activation_boundary() {
         .city_economy
         .cities
         .get(&city)
-        .map_or(0, |c| c.border_culture);
+        .map(|c| c.border_culture)
+        .unwrap_or_default();
     let progress = production::progress(&s.game, city);
     for left in (0..3).rev() {
         let y = query::city_yields(&s.rules, &s.game, city);

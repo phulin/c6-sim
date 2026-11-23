@@ -18,10 +18,50 @@ pub(crate) use reconciliation::{CitizenChanges, reconcile_changes};
 pub struct State {
     pub cities: BTreeMap<CityId, CityState>,
 }
+
+/// Local border progress in units of 1/256 Culture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct BorderCulture {
+    raw_q8: i64,
+}
+
+impl BorderCulture {
+    const UNITS_PER_CULTURE: i64 = 256;
+
+    pub const fn from_raw_q8(raw_q8: i64) -> Self {
+        Self { raw_q8 }
+    }
+
+    /// Convert hundredths of Culture to Q8, truncating toward zero.
+    pub fn from_hundredths(hundredths: i32) -> Self {
+        Self::from_raw_q8(i64::from(hundredths) * Self::UNITS_PER_CULTURE / 100)
+    }
+
+    pub const fn raw_q8(self) -> i64 {
+        self.raw_q8
+    }
+}
+
+impl<'de> Deserialize<'de> for BorderCulture {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum SavedBank {
+            Exact { raw_q8: i64 },
+            LegacyHundredths(i32),
+        }
+        Ok(match SavedBank::deserialize(deserializer)? {
+            SavedBank::Exact { raw_q8 } => Self::from_raw_q8(raw_q8),
+            SavedBank::LegacyHundredths(hundredths) => Self::from_hundredths(hundredths),
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CityState {
-    /// Hundredths of culture, independent of empire civic progress.
-    pub border_culture: i32,
+    /// Local Culture bank, independent of empire civic progress.
+    pub border_culture: BorderCulture,
+    /// Completed natural Culture expansions.
     pub culture_tiles: u32,
     pub purchased_tiles: u32,
     pub locked_tiles: BTreeSet<PlotId>,
@@ -914,20 +954,25 @@ fn credit_food(game: &mut Game, city: CityId, amount: i32) -> Vec<String> {
     }
     events
 }
-/// Approximate Standard-speed Culture required for the next cultural claim.
+/// Standard-speed Culture required for the next cultural claim, in hundredths.
 pub fn border_culture_threshold(culture_tiles: u32) -> i32 {
-    standard_border_culture_threshold(culture_tiles).min(i64::from(i32::MAX)) as i32
+    border_culture_threshold_in_hundredths(culture_tiles, 100)
 }
 
-fn standard_border_culture_threshold(culture_tiles: u32) -> i64 {
-    ((10.0 + (6.0 * f64::from(culture_tiles)).powf(1.3)) * 100.0).floor() as i64
+fn border_culture_whole_threshold(culture_tiles: u32, speed_percent: u32) -> i128 {
+    // The stock exponent is stored as a float and promoted for the power calculation.
+    let standard = 10 + (6.0 * f64::from(culture_tiles)).powf(f64::from(1.3_f32)) as i64;
+    i128::from(standard) * i128::from(speed_percent) / 100
+}
+
+fn border_culture_threshold_in_hundredths(culture_tiles: u32, speed_percent: u32) -> i32 {
+    (border_culture_whole_threshold(culture_tiles, speed_percent) * 100).min(i128::from(i32::MAX))
+        as i32
 }
 
 /// Culture required for the next cultural claim, in hundredths, at the saved Game Speed.
 pub fn border_culture_threshold_for_game(game: &Game, culture_tiles: u32) -> i32 {
-    let standard = i128::from(standard_border_culture_threshold(culture_tiles));
-    (standard * i128::from(crate::environment::speed_percent(game)) / 100).min(i128::from(i32::MAX))
-        as i32
+    border_culture_threshold_in_hundredths(culture_tiles, crate::environment::speed_percent(game))
 }
 
 /// Preview the next culture-border tile without advancing the gameplay RNG.
@@ -1050,7 +1095,7 @@ pub fn grant_border_tiles(rules: &Ruleset, game: &mut Game, city: CityId, count:
     }
     assign_citizens(rules, game, city);
 }
-/// Accrue Culture and claim each newly earned border tile.
+/// Accrue Culture and attempt one natural border expansion.
 pub fn advance_borders(
     rules: &Ruleset,
     game: &mut Game,
@@ -1080,32 +1125,33 @@ pub(crate) fn settle_borders(
     {
         return vec![];
     }
-    let percent = 100
-        + crate::religion::border_growth_percent(game, owner)
-        + crate::diplomacy::border_growth_percent(game, city);
-    let increment = (i64::from(culture_yield.max(0)) * i64::from(percent.max(0)) / 100)
-        .min(i32::MAX as i64) as i32;
+    let modifier = i64::from(crate::religion::border_growth_percent(game, owner))
+        + i64::from(crate::diplomacy::border_growth_percent(game, city));
+    let raw_yield = BorderCulture::from_hundredths(culture_yield).raw_q8();
+    let increment = if modifier == 0 {
+        raw_yield
+    } else {
+        (i128::from(raw_yield) * i128::from(100 + modifier) / 100) as i64
+    };
+    let speed_percent = crate::environment::speed_percent(game);
     let s = game.systems.city_economy.cities.entry(city).or_default();
-    s.border_culture = s.border_culture.saturating_add(increment);
-    let mut events = vec![];
-    loop {
-        let s = city_state(game, city).unwrap();
-        let needed = border_culture_threshold_for_game(game, s.culture_tiles);
-        if s.border_culture < needed {
-            break;
-        }
-        let choices = border_tile_choices(rules, game, city);
-        let next = select_border_tile(&choices, &mut game.rng.gameplay);
-        let Some(plot) = next else {
-            break;
-        };
-        let reward = claim(rules, game, city, plot);
-        let s = game.systems.city_economy.cities.get_mut(&city).unwrap();
-        s.border_culture -= needed;
-        s.culture_tiles = s.culture_tiles.saturating_add(1);
-        events.push(format!("City {} expanded to plot {}", city.0, plot.0));
-        events.extend(reward);
+    s.border_culture.raw_q8 = s.border_culture.raw_q8.saturating_add(increment);
+    let needed = border_culture_whole_threshold(s.culture_tiles, speed_percent)
+        * i128::from(BorderCulture::UNITS_PER_CULTURE);
+    if i128::from(s.border_culture.raw_q8) < needed {
+        return vec![];
     }
+    s.border_culture.raw_q8 -= needed as i64;
+
+    let choices = border_tile_choices(rules, game, city);
+    let Some(plot) = select_border_tile(&choices, &mut game.rng.gameplay) else {
+        return vec![];
+    };
+    let reward = claim(rules, game, city, plot);
+    let s = game.systems.city_economy.cities.get_mut(&city).unwrap();
+    s.culture_tiles = s.culture_tiles.saturating_add(1);
+    let mut events = vec![format!("City {} expanded to plot {}", city.0, plot.0)];
+    events.extend(reward);
     events
 }
 pub fn research_progress_percent(rules: &Ruleset, player: &Player) -> i32 {
@@ -1147,9 +1193,6 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             .cities
             .get(*id)
             .ok_or("city economy references missing city")?;
-        if s.border_culture < 0 {
-            return Err("negative city border culture".into());
-        }
         let workable = crate::query::workable_plots_with_rules(rules, game, *id);
         if s.locked_tiles
             .iter()

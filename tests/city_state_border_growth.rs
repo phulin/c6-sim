@@ -3,7 +3,7 @@ mod configuration_fixture;
 
 use c6_sim::{
     Command, Simulator,
-    city_economy::{self as economy, Command as EconomyCommand},
+    city_economy::{self as economy, BorderCulture, Command as EconomyCommand},
     content::stock_ruleset,
     diplomacy::{self as diplomacy, Command as DiplomaticCommand, Quest},
     engine,
@@ -237,11 +237,12 @@ fn city_state_decisions_exclude_tile_purchase_and_culture_leaves_borders() {
         .cities
         .entry(city)
         .or_default();
-    state.border_culture = 900;
+    let bank = BorderCulture::from_hundredths(900);
+    state.border_culture = bank;
     state.culture_tiles = 4;
     assert!(economy::advance_borders(&sim.rules, &mut sim.game, city, 100_000).is_empty());
     let state = &sim.game.systems.city_economy.cities[&city];
-    assert_eq!((state.border_culture, state.culture_tiles), (900, 4));
+    assert_eq!((state.border_culture, state.culture_tiles), (bank, 4));
     assert_eq!(size(&sim, city), opening_size);
 }
 
@@ -263,7 +264,8 @@ fn claims_stop_when_surrounded_and_leave_the_culture_and_purchase_counters_intac
         .cities
         .entry(city)
         .or_default();
-    state.border_culture = 50;
+    let bank = BorderCulture::from_hundredths(50);
+    state.border_culture = bank;
     state.culture_tiles = 2;
     state.purchased_tiles = 3;
     diplomacy::grant_envoys(&sim.rules, &mut sim.game, A, CS, 1);
@@ -279,6 +281,6 @@ fn claims_stop_when_surrounded_and_leave_the_culture_and_purchase_counters_intac
             state.culture_tiles,
             state.purchased_tiles
         ),
-        (50, 2, 3)
+        (bank, 2, 3)
     );
 }

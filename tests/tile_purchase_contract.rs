@@ -4,7 +4,7 @@ mod configuration_fixture;
 use c6_sim::{
     Command, Simulator,
     action_space::Availability,
-    city_economy::{self as economy, Command as Purchase},
+    city_economy::{self as economy, BorderCulture, Command as Purchase},
     ids::*,
     modifier::{Operation, TilePurchaseCostModifier, TilePurchaseCostRecipient, Value},
     ordinary_content::{self as ordinary, PolicyEffect},
@@ -242,7 +242,8 @@ fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng()
             .or_default();
         state.purchased_tiles = 3;
         state.culture_tiles = 2;
-        state.border_culture = 321;
+        let bank = BorderCulture::from_raw_q8(821);
+        state.border_culture = bank;
         let center = sim.game.cities.get(city).unwrap().plot;
         let distance = sim.game.board.distance(center, plot).unwrap() as i32;
         let cost = 25 * distance * percent / 500 * 500;
@@ -264,7 +265,7 @@ fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng()
 
         sim.game.players.get_mut(actor).unwrap().gold = cost;
         let view = sim.player_view().unwrap();
-        assert_eq!(view.city_economy_state(city).unwrap().border_culture, 321);
+        assert_eq!(view.city_economy_state(city).unwrap().border_culture, bank);
         assert_eq!(
             view.action_space()
                 .unwrap()
@@ -287,7 +288,7 @@ fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng()
         let state = &sim.game.systems.city_economy.cities[&city];
         assert_eq!(state.purchased_tiles, 4);
         assert_eq!(state.culture_tiles, 2);
-        assert_eq!(state.border_culture, 321);
+        assert_eq!(state.border_culture, bank);
         assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
     }
 }

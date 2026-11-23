@@ -1,5 +1,5 @@
 use c6_sim::{
-    city_economy::{self as economy, Command, HappinessLevel},
+    city_economy::{self as economy, BorderCulture, Command, HappinessLevel},
     diplomacy::loyalty_breakdown,
     engine::{Command as EngineCommand, Simulator},
     hex::Board,
@@ -280,7 +280,7 @@ fn completed_monument_supplies_only_border_culture_in_its_first_activation() {
         .cities
         .entry(city)
         .or_default();
-    state.border_culture = threshold - culture - 1;
+    state.border_culture = BorderCulture::from_hundredths(threshold - culture - 1);
     assert_eq!(state.culture_tiles, 0);
 
     owner_activation::next_activation(&mut sim, actor);
@@ -553,7 +553,7 @@ fn cultural_expansion_escalates_and_serializes_without_changing_civic_progress()
     }
     let s = &game.systems.city_economy.cities[&city];
     assert_eq!(s.culture_tiles, 1);
-    assert_eq!(s.border_culture, 0);
+    assert_eq!(s.border_culture, BorderCulture::default());
     assert!(economy::border_culture_threshold(1) > economy::border_culture_threshold(0));
     assert_eq!(game.players.get(actor).unwrap().civic_research, civic);
     assert!(c.territory.contains(&expected));
@@ -562,6 +562,30 @@ fn cultural_expansion_escalates_and_serializes_without_changing_civic_progress()
     let restored: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
     assert_eq!(restored.systems.city_economy.cities[&city].culture_tiles, 1);
     economy::validate_state(&rules, &restored).unwrap();
+}
+
+#[test]
+fn cultural_expansion_cost_truncates_to_whole_culture_at_each_step() {
+    let (_, mut game, _, _) = fixture();
+    for (count, standard, quick, epic) in [
+        (0, 10, 6, 15),
+        (1, 20, 13, 30),
+        (2, 35, 23, 52),
+        (3, 52, 34, 78),
+        (4, 72, 48, 108),
+        (5, 93, 62, 139),
+        (10, 214, 143, 321),
+    ] {
+        assert_eq!(economy::border_culture_threshold(count), standard * 100);
+        for (speed, expected) in [(100, standard), (67, quick), (150, epic)] {
+            game.systems.environment.speed_percent = speed;
+            assert_eq!(
+                economy::border_culture_threshold_for_game(&game, count),
+                expected * 100,
+                "speed {speed}, count {count}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -583,11 +607,11 @@ fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
         .unwrap();
     };
     for (speed, first, next) in [
-        (GameSpeed::Online, 500, 1013),
-        (GameSpeed::Quick, 670, 1358),
-        (GameSpeed::Standard, 1000, 2027),
-        (GameSpeed::Epic, 1500, 3040),
-        (GameSpeed::Marathon, 3000, 6081),
+        (GameSpeed::Online, 500, 1000),
+        (GameSpeed::Quick, 600, 1300),
+        (GameSpeed::Standard, 1000, 2000),
+        (GameSpeed::Epic, 1500, 3000),
+        (GameSpeed::Marathon, 3000, 6000),
     ] {
         let (rules, mut game, actor, city) = fixture_at_speed(speed);
         game.cities.get_mut(city).unwrap().housing_bonus = -20;
@@ -611,6 +635,8 @@ fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
         );
         let culture = query::city_yields(&sim.rules, &sim.game, city).culture;
         assert!(culture > 0);
+        let next_raw = BorderCulture::from_hundredths(next).raw_q8();
+        let credit = BorderCulture::from_hundredths(culture).raw_q8();
         let state = sim
             .game
             .systems
@@ -619,25 +645,30 @@ fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
             .entry(city)
             .or_default();
         state.culture_tiles = 1;
-        state.border_culture = next - culture - 1;
+        state.border_culture = BorderCulture::from_raw_q8(next_raw - credit - 1);
         let territory = sim.game.cities.get(city).unwrap().territory.clone();
         owner_activation::next_activation(&mut sim, actor);
         let state = &sim.game.systems.city_economy.cities[&city];
-        assert_eq!(state.border_culture, next - 1);
+        assert_eq!(state.border_culture.raw_q8(), next_raw - 1);
         assert_eq!(state.culture_tiles, 1);
         assert_eq!(sim.game.cities.get(city).unwrap().territory, territory);
 
         let snapshot = sim.snapshot_json().unwrap();
         let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
         assert_eq!(
-            sim.game.systems.city_economy.cities[&city].border_culture,
-            next - 1
+            sim.game.systems.city_economy.cities[&city]
+                .border_culture
+                .raw_q8(),
+            next_raw - 1
         );
         let culture = query::city_yields(&sim.rules, &sim.game, city).culture;
         let expected = economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
         owner_activation::next_activation(&mut sim, actor);
         let state = &sim.game.systems.city_economy.cities[&city];
-        assert_eq!(state.border_culture, culture - 1);
+        assert_eq!(
+            state.border_culture.raw_q8(),
+            BorderCulture::from_hundredths(culture).raw_q8() - 1
+        );
         assert_eq!(state.culture_tiles, 2);
         let new_territory = &sim.game.cities.get(city).unwrap().territory;
         assert_eq!(
@@ -649,6 +680,85 @@ fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
         );
         assert_eq!(sim.game.board.get(expected).unwrap().owner, Some(actor));
     }
+}
+
+#[test]
+fn cultural_expansion_spends_once_per_activation_and_uses_overflow_without_income() {
+    let (rules, mut game, _, city) = fixture();
+    let opening_size = game.cities.get(city).unwrap().territory.len();
+    for (income, count, overflow) in [(7000, 1, 6000), (0, 2, 4000), (0, 3, 500)] {
+        let events = economy::advance_borders(&rules, &mut game, city, income);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.contains("expanded to plot"))
+                .count(),
+            1
+        );
+        let state = &game.systems.city_economy.cities[&city];
+        assert_eq!(state.culture_tiles, count);
+        assert_eq!(
+            state.border_culture,
+            BorderCulture::from_hundredths(overflow)
+        );
+        assert_eq!(
+            game.cities.get(city).unwrap().territory.len(),
+            opening_size + count as usize
+        );
+    }
+}
+
+#[test]
+fn blocked_cultural_expansion_spends_without_a_tile_counter_or_rng_change() {
+    let (rules, mut game, actor, city) = fixture();
+    for id in game.board.ids().collect::<Vec<_>>() {
+        let tile = game.board.get_mut(id).unwrap();
+        if tile.owner.is_none() {
+            tile.owner = Some(actor);
+        }
+    }
+    let territory = game.cities.get(city).unwrap().territory.clone();
+    let rng = game.rng.gameplay.clone();
+    assert_eq!(economy::next_border_tile(&rules, &game, city), None);
+    assert!(economy::advance_borders(&rules, &mut game, city, 2500).is_empty());
+    let state = &game.systems.city_economy.cities[&city];
+    assert_eq!(state.border_culture, BorderCulture::from_hundredths(1500));
+    assert_eq!(state.culture_tiles, 0);
+    assert_eq!(game.cities.get(city).unwrap().territory, territory);
+    assert_eq!(game.rng.gameplay, rng);
+}
+
+#[test]
+fn legacy_snapshot_restores_border_culture_as_q8() {
+    let (rules, mut game, _, city) = fixture();
+    economy::advance_borders(&rules, &mut game, city, 101);
+    let sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let exact = "\"border_culture\":{\"raw_q8\":258}";
+    assert!(snapshot.contains(exact));
+    let legacy = snapshot.replace(exact, "\"border_culture\":101");
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &legacy).unwrap();
+    assert_eq!(
+        restored.game.systems.city_economy.cities[&city]
+            .border_culture
+            .raw_q8(),
+        258
+    );
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+}
+
+#[test]
+fn negative_border_credit_and_its_modifier_truncate_toward_zero() {
+    let (rules, mut game, actor, city) = fixture();
+    game.players.get_mut(actor).unwrap().pantheon = Some("religious_settlements".into());
+    let events = economy::advance_borders(&rules, &mut game, city, -225);
+    assert!(events.is_empty());
+    let sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let state = &restored.game.systems.city_economy.cities[&city];
+    assert_eq!(state.border_culture.raw_q8(), -662);
+    assert_eq!(state.culture_tiles, 0);
 }
 
 #[test]
@@ -1597,8 +1707,12 @@ fn specialty_capacity_and_cost_follow_population_and_research() {
 fn semantic_pantheon_and_wonder_bonuses_change_their_actual_growth_counters() {
     let (rules, mut game, actor, city) = fixture();
     game.players.get_mut(actor).unwrap().pantheon = Some("religious_settlements".into());
-    economy::advance_borders(&rules, &mut game, city, 100);
-    assert_eq!(game.systems.city_economy.cities[&city].border_culture, 115);
+    let state = game.systems.city_economy.cities.entry(city).or_default();
+    state.border_culture = BorderCulture::from_hundredths(800);
+    economy::advance_borders(&rules, &mut game, city, 225);
+    let state = &game.systems.city_economy.cities[&city];
+    assert_eq!(state.border_culture.raw_q8(), 150);
+    assert_eq!(state.culture_tiles, 1);
     game.players.get_mut(actor).unwrap().pantheon = None;
     game.cities.get_mut(city).unwrap().housing_bonus = 20;
     let base = economy::growth_percent(&rules, &game, city);

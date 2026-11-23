@@ -24,6 +24,7 @@ impl PlayerView<'_> {
 mod tests {
     use super::*;
     use crate::{
+        city_economy::BorderCulture,
         hex::Board,
         ids::{DistrictId, PlayerId, PlotId},
         lifecycle::insert_city,
@@ -71,7 +72,7 @@ mod tests {
         stored.insert(
             owned,
             CityState {
-                border_culture: 345,
+                border_culture: BorderCulture::from_raw_q8(883),
                 culture_tiles: 2,
                 purchased_tiles: 1,
                 locked_tiles: [PlotId(0)].into(),
@@ -90,7 +91,7 @@ mod tests {
             borrowed,
             &game.systems.city_economy.cities[&owned]
         ));
-        assert_eq!(borrowed.border_culture, 345);
+        assert_eq!(borrowed.border_culture.raw_q8(), 883);
         assert_eq!(borrowed.culture_tiles, 2);
         assert_eq!(borrowed.purchased_tiles, 1);
         assert_eq!(
