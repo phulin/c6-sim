@@ -261,6 +261,8 @@ fn stock_barbarian_shared_research_clears_direct_selection_and_advances_queue() 
     major.civics.insert("craftsmanship".into());
     major.research.selected = Some("pottery".into());
     major.civic_research.selected = Some("foreign_trade".into());
+    major.policies.insert("discipline".into());
+    major.policies.insert("god_king".into());
     let major = game.players.get_mut(second).unwrap();
     major.research.selected = Some("pottery".into());
     major.civic_research.selected = Some("code_of_laws".into());
