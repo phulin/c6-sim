@@ -616,8 +616,28 @@ impl CityConstruction<'_, '_, '_> {
                 _ => {}
             }
         }
+        let purchase_budget = match (category, method) {
+            (
+                ConstructionCategory::Units | ConstructionCategory::Buildings,
+                ConstructionMethod::Purchase(currency),
+            ) => Some(match currency {
+                Currency::Gold => (false, self.view.actor.gold),
+                Currency::Faith => (true, self.view.actor.faith),
+            }),
+            _ => None,
+        };
         let mut candidates = Vec::new();
         self.visit_category_items(&content, category, |item| {
+            // These items need a funded city quote even when their other
+            // acquisition conditions are uncertain.
+            if let Some((faith, budget)) = purchase_budget
+                && self
+                    .quotes
+                    .cost(&item, faith)
+                    .is_none_or(|cost| cost > budget)
+            {
+                return;
+            }
             if let Ok(assessment) = self.assess(&content, &item, method) {
                 candidates.push((item, assessment));
             }
@@ -1422,6 +1442,57 @@ mod tests {
                     for (item, choice) in actual {
                         assert_eq!(self::category(&item), category);
                         assert_eq!(view.assess_construction(city, &item, method), Ok(choice));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn purchase_candidates_match_unfiltered_assessments_at_currency_boundaries() {
+        let (mut sim, [city, _], _) = fixture();
+        let actor = sim.game.active_player;
+        let rules = Arc::make_mut(&mut sim.rules);
+        let builder = rules.units.get_mut("builder").unwrap();
+        builder.gold_cost = 50;
+        builder.faith_cost = 10;
+        rules.buildings.get_mut("monument").unwrap().gold_cost = 1;
+        sim.game.systems.environment.speed_percent = 50;
+
+        let builder = Production::Unit("builder".into());
+        let monument = Production::Building("monument".into());
+        for (gold, faith) in [(0, 0), (24, 4), (25, 4), (24, 5), (25, 5)] {
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player.gold = gold;
+            player.faith = faith;
+            let view = ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap();
+            let local = view.city(city).unwrap();
+            for currency in [Currency::Gold, Currency::Faith] {
+                let method = ConstructionMethod::Purchase(currency);
+                for kind in [ConstructionCategory::Units, ConstructionCategory::Buildings] {
+                    let mut expected = Vec::new();
+                    local.visit_candidates(|item, assess| {
+                        if category(item) == kind
+                            && let Some(choice) = assess(method)
+                        {
+                            expected.push((item.clone(), choice));
+                        }
+                    });
+                    let actual = local.candidates(kind, method);
+                    assert_eq!(actual, expected, "{gold} Gold, {faith} Faith, {currency:?}");
+                    let offers = |item| actual.iter().any(|(order, _)| order == item);
+                    if kind == ConstructionCategory::Units {
+                        assert_eq!(
+                            offers(&builder),
+                            match currency {
+                                Currency::Gold => gold >= 25,
+                                Currency::Faith => faith >= 5,
+                            }
+                        );
+                    } else if currency == Currency::Gold {
+                        assert!(actual.iter().any(|(item, choice)| {
+                            item == &monument && choice.purchase_cost == Some(0)
+                        }));
                     }
                 }
             }
