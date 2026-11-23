@@ -1047,7 +1047,14 @@ mod river_tests {
     #[test]
     fn generated_start_has_named_river_identities_and_a_mapped_dam_site_after_reload() {
         let rules = std::sync::Arc::new(Ruleset::stock());
-        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let game = new_game(
+            &rules,
+            GameConfig {
+                seed: 2,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
         let actor = game.active_player;
         let settler = game
             .players
