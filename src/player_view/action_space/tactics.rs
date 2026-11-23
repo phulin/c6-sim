@@ -22,7 +22,8 @@ pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
         } else {
             Default::default()
         };
-        known.extend(options.escort);
+        let mut unit_known = options.known.into_iter();
+        known.extend(unit_known.by_ref().take(options.escort_count));
         if view.may_offer_promotion_options(id, unit) {
             known.extend(
                 view.promotion_options(id)
@@ -32,7 +33,7 @@ pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
                     }),
             );
         }
-        known.extend(options.known);
+        known.extend(unit_known);
         paradrops.extend(options.paradrop);
         conditional.extend(options.before_capture);
         if has_captures && view.may_offer_civilian_captures(id, unit) {

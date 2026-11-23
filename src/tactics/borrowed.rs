@@ -18,8 +18,8 @@ pub(crate) struct Orders<'a> {
 
 #[derive(Default)]
 pub(crate) struct UnitOptions {
-    pub(crate) escort: Vec<Command>,
     pub(crate) known: Vec<Command>,
+    pub(crate) escort_count: usize,
     pub(crate) paradrop: Vec<Command>,
     pub(crate) before_capture: Vec<Command>,
     pub(crate) after_capture: Vec<Command>,
@@ -27,9 +27,8 @@ pub(crate) struct UnitOptions {
 
 impl UnitOptions {
     pub(crate) fn commands(self) -> impl Iterator<Item = Command> {
-        self.escort
+        self.known
             .into_iter()
-            .chain(self.known)
             .chain(self.paradrop)
             .chain(self.before_capture)
             .chain(self.after_capture)
@@ -37,17 +36,16 @@ impl UnitOptions {
 
     pub(crate) fn families(self) -> Vec<Family> {
         let Self {
-            mut escort,
             known,
             mut paradrop,
             before_capture,
             after_capture,
+            ..
         } = self;
-        escort.extend(known);
         paradrop.extend(before_capture);
         paradrop.extend(after_capture);
         [
-            (escort, None),
+            (known, None),
             (paradrop, Some(TacticalAvailability::Conditional)),
         ]
         .into_iter()
@@ -164,7 +162,8 @@ impl<'a> Orders<'a> {
         if !self.rules.units.contains_key(unit.kind.as_str()) {
             return options;
         }
-        self.escort_options(id, unit, &mut options.escort);
+        self.escort_options(id, unit, &mut options.known);
+        options.escort_count = options.known.len();
         if unit.movement.is_empty() {
             return options;
         }
