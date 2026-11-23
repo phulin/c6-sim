@@ -4,7 +4,7 @@ use c6_sim::{
     content::stock_ruleset,
     ids::*,
     model::*,
-    religion::{self, Command},
+    religion::{self, Command, DecisionScope},
     setup::{GameConfig, new_game},
 };
 fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
