@@ -5,6 +5,7 @@ use crate::{
     rules::{
         DistrictAdjacencyRule, DistrictAdjacencySource::*, DistrictDef, Requirements, Ruleset,
     },
+    yields::Yields,
 };
 use std::num::NonZeroU8;
 #[rustfmt::skip]
@@ -31,6 +32,74 @@ const DISTRICTS: &[(&str, &str, i32, i32, &str, &str)] = &[
 ];
 fn key(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.into())
+}
+
+/// Stock yields paid to the origin for each completed destination district.
+pub(crate) fn trade_route_yields(district: &str, international: bool) -> Yields {
+    let food = Yields {
+        food: 100,
+        ..Yields::ZERO
+    };
+    let production = Yields {
+        production: 100,
+        ..Yields::ZERO
+    };
+    let food_and_production = food + production;
+    let gold = Yields {
+        gold: 300,
+        ..Yields::ZERO
+    };
+    let (domestic, foreign) = match district {
+        "city_center" => (food_and_production, gold),
+        "holy_site" | "lavra" => (
+            food,
+            Yields {
+                faith: 100,
+                ..Yields::ZERO
+            },
+        ),
+        "campus" | "seowon" | "observatory" => (
+            food,
+            Yields {
+                science: 100,
+                ..Yields::ZERO
+            },
+        ),
+        "encampment" | "ikanda" | "thanh" | "industrial_zone" | "hansa" | "oppidum" => {
+            (production, production)
+        }
+        "harbor" | "royal_navy_dockyard" | "cothon" | "commercial_hub" | "suguba" => {
+            (production, gold)
+        }
+        "entertainment_complex"
+        | "street_carnival"
+        | "hippodrome"
+        | "water_park"
+        | "copacabana" => (food, food),
+        "theater_square" | "acropolis" => (
+            food,
+            Yields {
+                culture: 100,
+                ..Yields::ZERO
+            },
+        ),
+        "government_plaza" => (
+            food_and_production,
+            Yields {
+                gold: 200,
+                ..Yields::ZERO
+            },
+        ),
+        "diplomatic_quarter" => (
+            food_and_production,
+            Yields {
+                culture: 100,
+                ..Yields::ZERO
+            },
+        ),
+        _ => return Yields::ZERO,
+    };
+    if international { foreign } else { domestic }
 }
 
 pub(crate) fn adjacency_rules(district: &str) -> Vec<DistrictAdjacencyRule> {

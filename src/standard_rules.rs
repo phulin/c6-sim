@@ -12,6 +12,7 @@ mod units;
 use crate::rules::Ruleset;
 
 pub(crate) use districts::adjacency_rules as district_adjacency_rules;
+pub(crate) use districts::trade_route_yields as district_trade_route_yields;
 pub use improvements::yield_bonus as improvement_yield_bonus;
 pub(crate) use research::stock_tree_rows;
 

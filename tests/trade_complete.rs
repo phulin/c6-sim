@@ -707,30 +707,158 @@ fn discovered_path_is_required_and_queries_do_not_draw_rng() {
     assert_eq!(serde_json::to_value(&g.rng).unwrap(), rng);
 }
 #[test]
-fn current_destination_districts_change_domestic_and_foreign_yields() {
-    let (r, mut g, _, b, u) = fixture(5);
-    let id = start(&r, &mut g, u, b);
-    let d = g.districts.insert(District {
-        city: b,
+fn completed_destination_districts_change_live_domestic_yields() {
+    use c6_sim::production::ConstructionStatus::{Complete, Placed};
+
+    let (rules, mut game, origin, destination, trader) = fixture(5);
+    let actor = PlayerId(0);
+    let district_plot = PlotId(3);
+    let district = game.districts.insert(District {
+        city: destination,
         kind: "campus".into(),
+        plot: district_plot,
+        construction: Placed,
+        ..Default::default()
+    });
+    let city = game.cities.get_mut(destination).unwrap();
+    city.districts.push(district);
+    city.territory.insert(district_plot);
+    let tile = game.board.get_mut(district_plot).unwrap();
+    tile.district = Some(district);
+    tile.owner = Some(actor);
+
+    let preview = trade::preview(&rules, &game, actor, trader, destination).unwrap();
+    assert_eq!(
+        preview.yields,
+        Yields {
+            food: 100,
+            production: 100,
+            ..Yields::ZERO
+        }
+    );
+    let city_yields = |game: &Game| c6_sim::query::city_yields(&rules, game, origin);
+    let before_route = city_yields(&game);
+    let route = start(&rules, &mut game, trader, destination);
+    let mut sim = Simulator {
+        rules: Arc::new(rules.clone()),
+        game,
+    };
+    let owned_yields = |sim: &Simulator| {
+        sim.player_view()
+            .unwrap()
+            .trade_routes()
+            .find(|view| view.id == route)
+            .unwrap()
+            .owned
+            .unwrap()
+            .yields
+    };
+    assert_eq!(owned_yields(&sim), preview.yields);
+    assert_eq!(city_yields(&sim.game) - before_route, preview.yields);
+
+    sim.game.districts.get_mut(district).unwrap().construction = Complete;
+    let completed = Yields {
+        food: 200,
+        ..preview.yields
+    };
+    assert_eq!(owned_yields(&sim), completed);
+    assert_eq!(city_yields(&sim.game) - before_route, completed);
+    sim.game.districts.get_mut(district).unwrap().pillaged = true;
+    assert_eq!(owned_yields(&sim), completed);
+    assert_eq!(city_yields(&sim.game) - before_route, completed);
+}
+
+#[test]
+fn stock_destination_district_yields_use_actual_installed_district_and_owner() {
+    let (mut rules, mut game, _, _, trader) = fixture(6);
+    let (actor, teammate) = (PlayerId(0), PlayerId(1));
+    for player in [actor, teammate] {
+        game.players.get_mut(player).unwrap().team = Some(1);
+    }
+    let destination_plot = PlotId(4);
+    let destination = city(&mut game, teammate, destination_plot);
+    let tile = game.board.get(destination_plot).unwrap().clone();
+    let center = tile.district.unwrap();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(destination_plot, tile);
+    let foreign_city_center = Yields {
+        gold: 300,
+        ..Yields::ZERO
+    };
+    assert_eq!(
+        trade::preview(&rules, &game, actor, trader, destination)
+            .unwrap()
+            .yields,
+        foreign_city_center
+    );
+    let route = start(&rules, &mut game, trader, destination);
+    let route_yields = |rules: &Ruleset, game: &Game| {
+        trade::route_yields(rules, game, game.trade_routes.get(route).unwrap())
+    };
+    assert_eq!(route_yields(&rules, &game), foreign_city_center);
+
+    let district = game.districts.insert(District {
+        city: destination,
+        kind: "seowon".into(),
+        plot: PlotId(3),
+        pillaged: true,
+        ..Default::default()
+    });
+    game.cities
+        .get_mut(destination)
+        .unwrap()
+        .districts
+        .push(district);
+    rules.unique_content.get_mut("seowon").unwrap().replaces = Some("theater_square".into());
+    assert_eq!(
+        route_yields(&rules, &game),
+        Yields {
+            science: 100,
+            ..foreign_city_center
+        }
+    );
+    rules.districts.remove("seowon");
+    assert_eq!(route_yields(&rules, &game), foreign_city_center);
+
+    let city = game.cities.get_mut(destination).unwrap();
+    city.districts.retain(|&id| id != center);
+    assert_eq!(route_yields(&rules, &game), Yields::ZERO);
+}
+
+#[test]
+fn authored_destination_district_yields_keep_operating_family_contributions() {
+    let (mut rules, mut game, _, destination, trader) = fixture(5);
+    rules.id = "authored_trade_districts".into();
+    game.ruleset_id = rules.id.clone();
+    let route = start(&rules, &mut game, trader, destination);
+    let district = game.districts.insert(District {
+        city: destination,
+        kind: "seowon".into(),
         plot: PlotId(3),
         ..Default::default()
     });
-    g.cities.get_mut(b).unwrap().districts.push(d);
+    let city = game.cities.get_mut(destination).unwrap();
+    city.districts = vec![district];
+    city.owner = PlayerId(1);
+    rules.unique_content.get_mut("seowon").unwrap().replaces = Some("theater_square".into());
+    let route_yields =
+        |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap());
+    let base = Yields {
+        gold: 300,
+        ..Yields::ZERO
+    };
     assert_eq!(
-        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).food,
-        200
+        route_yields(&game),
+        Yields {
+            culture: 100,
+            ..base
+        }
     );
-    g.cities.get_mut(b).unwrap().owner = PlayerId(1);
-    let y = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
-    assert_eq!(y.gold, 300);
-    assert_eq!(y.science, 100);
-    assert_eq!(y.culture, 0);
-    g.districts.get_mut(d).unwrap().pillaged = true;
-    assert_eq!(
-        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).science,
-        0
-    );
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    assert_eq!(route_yields(&game), base);
 }
 #[test]
 fn cancellation_returns_unit_without_creating_a_post() {
@@ -3477,6 +3605,22 @@ fn stock_tunnel_efficiency_counts_the_origin_and_needs_district_gold() {
     game.cities.get_mut(origin).unwrap().districts.push(canal);
     game.board.get_mut(canal_plot).unwrap().district = Some(canal);
     assert_eq!(trade::route_yields(&rules, &game, &adjacent).gold, 549);
+
+    let district = game.districts.insert(District {
+        city: destination,
+        plot: PlotId(7),
+        kind: "commercial_hub".into(),
+        pillaged: true,
+        ..Default::default()
+    });
+    let city = game.cities.get_mut(destination).unwrap();
+    city.districts.push(district);
+    city.territory.insert(PlotId(7));
+    let tile = game.board.get_mut(PlotId(7)).unwrap();
+    tile.district = Some(district);
+    tile.owner = Some(city.owner);
+    assert_eq!(trade::route_yields(&rules, &game, &adjacent).gold, 1099);
+
     game.cities.get_mut(destination).unwrap().owner = actor;
     assert_eq!(trade::route_yields(&rules, &game, &route).gold, 0);
 }

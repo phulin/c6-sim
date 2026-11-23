@@ -6,7 +6,23 @@ use crate::yields::Yields;
 fn family(rules: &Ruleset, actual: &str, base: &str) -> bool {
     is_kind(rules, ContentKind::District, actual, base)
 }
-fn districts(rules: &Ruleset, game: &Game, city: CityId, foreign: bool) -> Yields {
+fn district_yields(rules: &Ruleset, game: &Game, city: &City, foreign: bool) -> Yields {
+    let districts = city
+        .districts
+        .iter()
+        .filter_map(|&id| game.districts.get(id));
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        // Completed districts still contribute when pillaged.
+        return districts
+            .filter(|district| {
+                crate::production::district_completed(district)
+                    && rules.districts.contains_key(district.kind.as_str())
+            })
+            .fold(Yields::ZERO, |total, district| {
+                total + crate::standard_rules::district_trade_route_yields(&district.kind, foreign)
+            });
+    }
+
     let mut out = if foreign {
         Yields {
             gold: 300,
@@ -19,15 +35,7 @@ fn districts(rules: &Ruleset, game: &Game, city: CityId, foreign: bool) -> Yield
             ..Yields::ZERO
         }
     };
-    let Some(c) = game.cities.get(city) else {
-        return Yields::ZERO;
-    };
-    for d in c
-        .districts
-        .iter()
-        .filter_map(|id| game.districts.get(*id))
-        .filter(|d| crate::production::district_operational(d))
-    {
+    for d in districts.filter(|d| crate::production::district_operational(d)) {
         let is = |key| family(rules, &d.kind, key);
         if foreign {
             if is("campus") {
@@ -139,7 +147,7 @@ fn calculate_origin_yields(
         return (Yields::ZERO, true);
     };
     let foreign = a.owner != b.owner;
-    let mut out = districts(rules, game, route.destination, foreign);
+    let mut out = district_yields(rules, game, b, foreign);
     let district_gold = out.gold;
     if foreign && let Some(state) = game.systems.diplomacy.city_states.get(&b.owner) {
         use crate::diplomacy::CityStateCategory::*;
