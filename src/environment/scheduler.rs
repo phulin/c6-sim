@@ -488,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn scheduled_flood_uses_one_draw_and_the_selected_rivers_first_stored_floodplain() {
+    fn scheduled_flood_uses_one_lottery_draw_and_the_rivers_first_stored_floodplain() {
         let rules = Ruleset::stock();
         let mut game = flood_test_game(&rules, 8, 6);
         let shared = PlotId(25);
@@ -528,6 +528,10 @@ mod tests {
         let mut expected = game.rng.gameplay.clone();
         // The flood entries total 116 and the small board's weather adds 4.
         assert_eq!(expected.native_below(120), 30);
+        // Moderate Flood rolls two structural rows across both selected plots.
+        for _ in 0..4 {
+            expected.native_below(100);
+        }
         on_round(&rules, &mut game);
         assert_eq!(
             game.systems.environment.events.last(),
