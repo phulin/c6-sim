@@ -187,33 +187,37 @@ fn technology_and_civic_queries_boosts_and_completion_share_the_scaled_price() {
 #[test]
 fn resolved_future_nodes_keep_base_prices_in_the_research_view() {
     let rules = Ruleset::stock();
-    let mut game = new_game(
-        &rules,
-        GameConfig {
-            game_speed: GameSpeed::Epic,
-            ..GameConfig::default()
-        },
-    )
-    .unwrap();
-    game.world.era = Era::Future;
-    let actor = game.active_player;
-    let (key, node) = game
-        .research_layout
-        .technologies
-        .iter()
-        .find(|(key, node)| node.cost > rules.technologies[*key].cost)
-        .unwrap();
-    let key = key.clone();
-    let base = node.cost;
     let kind = ResearchKind::Technology;
-    assert!(research::grant_boost(&rules, &mut game, actor, &key, kind).unwrap());
-    let player = game.players.get(actor).unwrap();
-    let view = research::layout::observe(&rules, &game, player);
-    let observed = &view.technologies[&key];
-    assert_eq!(observed.base_cost, base);
-    assert_eq!(observed.cost, base * 150 / 100);
-    assert_eq!(
-        observed.remaining_cost,
-        observed.cost - observed.cost * 40 / 100
-    );
+    for (speed, price, remaining) in [
+        (GameSpeed::Quick, 154_100, 92_800),
+        (GameSpeed::Epic, 345_000, 207_600),
+    ] {
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                game_speed: speed,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        game.world.era = Era::Future;
+        let actor = game.active_player;
+        let key = game
+            .research_layout
+            .technologies
+            .iter()
+            .find(|(key, node)| node.cost > rules.technologies[*key].cost)
+            .map(|(key, _)| key.clone())
+            .expect("the default seed moves a technology into the 2,300 Science cost group");
+        assert_eq!(rules.technologies[&key].cost, 220_000);
+        assert!(research::grant_boost(&rules, &mut game, actor, &key, kind).unwrap());
+        let player = game.players.get(actor).unwrap();
+        let view = research::layout::observe(&rules, &game, player);
+        let observed = &view.technologies[&key];
+        assert_eq!(observed.base_cost, 230_000, "{speed:?}");
+        assert_eq!(observed.cost, price, "{speed:?}");
+        // The stock 40% Eureka truncates its fraction to 102/256 and grants
+        // whole Science: 613 on Quick and 1,374 on Epic.
+        assert_eq!(observed.remaining_cost, remaining, "{speed:?}");
+    }
 }

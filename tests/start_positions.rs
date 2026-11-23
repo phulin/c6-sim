@@ -59,6 +59,9 @@ fn seeded_start_modes_improve_major_rings_while_preserving_placement_and_geograp
             let config = GameConfig {
                 seed,
                 map_profile,
+                // Outpost placement uses the map RNG after the enriched rings
+                // have affected eligible tiles and starting visibility.
+                barbarians: false,
                 ..GameConfig::default()
             };
             let generate = |start_position| {
@@ -86,7 +89,6 @@ fn seeded_start_modes_improve_major_rings_while_preserving_placement_and_geograp
                 assert_eq!(game.board.cliff_edges, standard.board.cliff_edges);
                 assert_eq!(game.board.river_edges, standard.board.river_edges);
                 assert_eq!(game.rng, standard.rng);
-                assert_eq!(game.world.camps, standard.world.camps);
                 assert_eq!(game.systems.npc.villages, standard.systems.npc.villages);
                 for (city, entry) in standard.cities.iter() {
                     assert_eq!(game.cities.get(city).unwrap().plot, entry.plot);
@@ -150,6 +152,55 @@ fn seeded_start_modes_improve_major_rings_while_preserving_placement_and_geograp
             standard_to_balanced && balanced_to_legendary,
             "{map_profile:?}"
         );
+    }
+}
+
+#[test]
+fn seeded_start_modes_place_outposts_on_eligible_unseen_tiles() {
+    let rules = Ruleset::stock();
+    for map_profile in [
+        MapProfile::Continents,
+        MapProfile::Pangaea,
+        MapProfile::IslandPlates,
+    ] {
+        for start_position in [
+            StartPosition::Standard,
+            StartPosition::Balanced,
+            StartPosition::Legendary,
+        ] {
+            let config = GameConfig {
+                map_profile,
+                start_position,
+                ..GameConfig::default()
+            };
+            let game = new_game(&rules, config.clone()).unwrap();
+            let replay = new_game(&rules, config).unwrap();
+            let context = format!("{map_profile:?}, {start_position:?}");
+            assert!(!game.world.camps.is_empty(), "{context}");
+            assert_eq!(game.world.camps, replay.world.camps, "{context}");
+            assert_eq!(game.rng.map, replay.rng.map, "{context}");
+            assert_eq!(
+                game.systems.npc.camp_history.len(),
+                game.world.camps.len(),
+                "{context}"
+            );
+            for (index, &plot) in game.systems.npc.camp_history.iter().enumerate() {
+                let tile = game.board.get(plot).unwrap();
+                assert!(
+                    is_passable_land(tile) && tile.resource.is_none(),
+                    "{context}"
+                );
+                assert!(
+                    game.players.iter().all(|(_, player)| {
+                        player.kind == PlayerKind::Barbarian || !player.visible.contains(&plot)
+                    }),
+                    "{context}"
+                );
+                for &other in &game.systems.npc.camp_history[..index] {
+                    assert!(game.board.distance(plot, other).unwrap() > 7, "{context}");
+                }
+            }
+        }
     }
 }
 
@@ -410,11 +461,10 @@ fn later_start_era_keeps_land_deployment_and_kupe_ocean_start() {
     };
     let standard = generate(StartPosition::Standard);
     let kupe = standard.players.get(c6_sim::ids::PlayerId(0)).unwrap();
-    assert!(
-        kupe.units
-            .iter()
-            .all(|&id| standard.units.get(id).unwrap().embarked)
-    );
+    assert!(kupe.units.iter().all(|&id| {
+        let unit = standard.units.get(id).unwrap();
+        unit.embarked && standard.board.get(unit.plot).unwrap().terrain == Terrain::Ocean
+    }));
     for (_, player) in standard
         .players
         .iter()
@@ -439,6 +489,7 @@ fn later_start_era_keeps_land_deployment_and_kupe_ocean_start() {
     let deployment = |game: &Game| {
         game.units
             .iter()
+            .filter(|(_, unit)| game.players.get(unit.owner).unwrap().kind != PlayerKind::Barbarian)
             .map(|(id, unit)| (id, unit.owner, unit.plot, unit.embarked))
             .collect::<Vec<_>>()
     };
