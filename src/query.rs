@@ -574,6 +574,7 @@ pub(crate) struct CityYieldFacts {
     pub(crate) opening_jobs: Option<CityJobs>,
     pub(crate) build_production: BuildProduction,
     pub(crate) stock_gold_q8: i32,
+    pub(crate) stock_faith_q8: i32,
 }
 
 pub(crate) fn city_yield_facts(rules: &Ruleset, game: &Game, id: CityId) -> Option<CityYieldFacts> {
@@ -841,11 +842,12 @@ fn city_yields_inner<'a>(
         &mut yields,
         capture_jobs,
     );
-    let (yields, build_production, stock_gold_q8) = inputs.finish(rules, game, id, yields);
+    let (yields, build_production, stock_yields) = inputs.finish(rules, game, id, yields);
     CityYieldFacts {
         yields,
         build_production,
-        stock_gold_q8,
+        stock_gold_q8: stock_yields.gold_q8,
+        stock_faith_q8: stock_yields.faith_q8,
         happiness: inputs.happiness,
         wonder_modifiers: inputs.wonder_modifiers,
         opening_jobs,
@@ -882,6 +884,12 @@ pub(crate) fn stock_loyalty_yield_percent(city: &City) -> i32 {
     }
 }
 
+#[derive(Default)]
+struct StockCityYields {
+    gold_q8: i32,
+    faith_q8: i32,
+}
+
 pub(crate) struct CityYieldInputs<'a> {
     pub(crate) improvements: Option<&'a CompiledImprovements<'a>>,
     pub(crate) initial: Yields,
@@ -892,6 +900,8 @@ pub(crate) struct CityYieldInputs<'a> {
     stock_loyalty_yield_percent: i32,
     difficulty_production_percent: i32,
     project_gold_q8: i64,
+    project_faith_q8: i64,
+    difficulty_faith_percent: i32,
     happiness: HappinessLevel,
     happiness_yields: i32,
     wonder_modifiers: Adjustments,
@@ -968,36 +978,55 @@ impl<'a> CityYieldInputs<'a> {
         game: &Game,
         id: CityId,
         mut y: Yields,
-    ) -> (Yields, BuildProduction, i32) {
+    ) -> (Yields, BuildProduction, StockCityYields) {
         for &addition in &self.additions.0 {
             y += addition;
         }
         let stock = rules.id == crate::content::STOCK_RULESET_ID;
         let unscaled_production = y.production;
         let unscaled_gold = y.gold;
+        let unscaled_faith = y.faith;
         y = apply_yield_percent(y, self.percent);
         if stock {
-            // The diplomacy layer only contributes flat Gold. Keep that flat
-            // amount distinct from the Gold already scaled in native units.
+            // Keep diplomacy flat additions separate from the yields
+            // entering the combined stock percentage.
             y.gold = 0;
+            y.faith = 0;
         }
         let base_production = y.production;
         let (y, envoy_production) =
             crate::diplomacy::modify_city_yields_for_build(rules, game, id, y, stock);
         let after_diplomacy = y.production;
-        let stock_gold_q8 = if stock {
-            let base_cents = i64::from(unscaled_gold) + i64::from(y.gold);
-            let base =
-                crate::model::stock_q8_from_cents(base_cents).saturating_add(self.project_gold_q8);
-            let percent = i64::from(self.percent.gold)
-                + i64::from(self.difficulty_production_percent)
-                + i64::from(self.city_yield_percent)
-                - 100
+        let stock_yields = if stock {
+            let common_percent = i64::from(self.city_yield_percent) - 100
                 + i64::from(self.happiness_yields)
                 + i64::from(self.stock_loyalty_yield_percent);
-            stock_city_yield_with_percent(base, percent * 256)
+            let calculate =
+                |base: i32, diplomacy: i32, project_q8, percent: i32, difficulty: i32| {
+                    let cents = i64::from(base) + i64::from(diplomacy);
+                    let base_q8 =
+                        crate::model::stock_q8_from_cents(cents).saturating_add(project_q8);
+                    let percent = i64::from(percent) + i64::from(difficulty) + common_percent;
+                    stock_city_yield_with_percent(base_q8, percent * 256)
+                };
+            StockCityYields {
+                gold_q8: calculate(
+                    unscaled_gold,
+                    y.gold,
+                    self.project_gold_q8,
+                    self.percent.gold,
+                    self.difficulty_production_percent,
+                ),
+                faith_q8: calculate(
+                    unscaled_faith,
+                    y.faith,
+                    self.project_faith_q8,
+                    self.percent.faith,
+                    self.difficulty_faith_percent,
+                ),
+            }
         } else {
-            0
+            StockCityYields::default()
         };
         let mut y = self.apply_city_percent(y);
         y.production = apply_percent(y.production, self.happiness_yields);
@@ -1046,9 +1075,10 @@ impl<'a> CityYieldInputs<'a> {
             BuildProduction::authored(y.production)
         };
         if stock {
-            y.gold = crate::model::stock_q8_to_cents(stock_gold_q8);
+            y.gold = crate::model::stock_q8_to_cents(stock_yields.gold_q8);
+            y.faith = crate::model::stock_q8_to_cents(stock_yields.faith_q8);
         }
-        (y, production, stock_gold_q8)
+        (y, production, stock_yields)
     }
 
     fn finish(
@@ -1057,22 +1087,41 @@ impl<'a> CityYieldInputs<'a> {
         game: &Game,
         id: CityId,
         y: Yields,
-    ) -> (Yields, BuildProduction, i32) {
-        let (mut y, mut build_production, mut stock_gold_q8) =
+    ) -> (Yields, BuildProduction, StockCityYields) {
+        let (mut y, mut build_production, mut stock_yields) =
             self.before_projects(rules, game, id, y);
         if let Some(project) = self.project {
             if let Some(process) = project.process {
                 let production = production_yield(rules, game, id, y.production);
                 match process {
                     ProjectProcess::Food => y.food += production / 2,
-                    ProjectProcess::Faith => y.faith += production / 2,
+                    ProjectProcess::Faith => {
+                        if rules.id == crate::content::STOCK_RULESET_ID {
+                            let amount = production_work_rate(
+                                rules,
+                                game,
+                                id,
+                                production_percent(rules, game, id),
+                            )
+                            .apply(build_production.category)
+                            .raw_q8()
+                                / 2;
+                            stock_yields.faith_q8 = i64::from(stock_yields.faith_q8)
+                                .saturating_add(amount)
+                                .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                                as i32;
+                            y.faith = crate::model::stock_q8_to_cents(stock_yields.faith_q8);
+                        } else {
+                            y.faith += production / 2;
+                        }
+                    }
                     ProjectProcess::Gold => {
                         if rules.id == crate::content::STOCK_RULESET_ID {
                             let credit = crate::model::stock_q8_from_cents(i64::from(production));
-                            stock_gold_q8 = (i64::from(stock_gold_q8) + credit)
+                            stock_yields.gold_q8 = (i64::from(stock_yields.gold_q8) + credit)
                                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
                                 as i32;
-                            y.gold = crate::model::stock_q8_to_cents(stock_gold_q8);
+                            y.gold = crate::model::stock_q8_to_cents(stock_yields.gold_q8);
                         } else {
                             y.gold += production;
                         }
@@ -1096,7 +1145,7 @@ impl<'a> CityYieldInputs<'a> {
                 .get(self.owner)
                 .map_or(y, |p| p.generated_yields(y)),
             build_production,
-            stock_gold_q8,
+            stock_yields,
         )
     }
 }
@@ -1174,18 +1223,25 @@ fn city_yield_inputs<'a>(
         };
     }
     let mut additions = CityYieldAdditions::default();
-    let project_gold_q8 = if rules.id == crate::content::STOCK_RULESET_ID {
+    let (project_gold_q8, project_faith_q8) = if rules.id == crate::content::STOCK_RULESET_ID {
         let projects = crate::production::district_projects::stored_yields(&c.production_bank);
         additions += Yields {
             gold: 0,
+            faith: 0,
             ..projects
         };
-        crate::production::district_projects::stored_conversion_q8(
-            &c.production_bank,
-            crate::rules::DistrictProjectYield::Gold,
+        let stored = |yield_kind| {
+            crate::production::district_projects::stored_conversion_q8(
+                &c.production_bank,
+                yield_kind,
+            )
+        };
+        (
+            stored(crate::rules::DistrictProjectYield::Gold),
+            stored(crate::rules::DistrictProjectYield::Faith),
         )
     } else {
-        0
+        (0, 0)
     };
     additions += crate::city_economy::population_yields(c.population);
     for id in &c.districts {
@@ -1336,6 +1392,7 @@ fn city_yield_inputs<'a>(
     } else {
         happiness_yields
     };
+    let difficulty = crate::setup::game_difficulty::modifiers(game, c.owner);
     CityYieldInputs {
         improvements: query_context.improvements,
         initial,
@@ -1347,9 +1404,10 @@ fn city_yield_inputs<'a>(
                 .map_or(0, city_yield_percent_with_traits),
         loyalty_percent: 100 + crate::diplomacy::loyalty_yield_percent(game, id),
         stock_loyalty_yield_percent: stock_loyalty_yield_percent(c),
-        difficulty_production_percent: crate::setup::game_difficulty::modifiers(game, c.owner)
-            .production_gold,
+        difficulty_production_percent: difficulty.production_gold,
+        difficulty_faith_percent: difficulty.science_culture_faith,
         project_gold_q8,
+        project_faith_q8,
         happiness,
         happiness_yields,
         wonder_modifiers,

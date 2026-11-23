@@ -8,6 +8,8 @@ pub struct FaithBalance(i64);
 impl FaithBalance {
     const MIN: i64 = i32::MIN as i64 * 64;
     const MAX: i64 = i32::MAX as i64 * 64;
+    const STOCK_MIN: i64 = i32::MIN as i64 * 25;
+    const STOCK_MAX: i64 = i32::MAX as i64 * 25;
 
     pub const fn from_hundredths(amount: i32) -> Self {
         Self(amount as i64 * 64)
@@ -39,18 +41,20 @@ impl FaithBalance {
 
     pub(crate) fn credit(&mut self, ruleset_id: &str, amount: i32) {
         if ruleset_id == crate::content::STOCK_RULESET_ID {
-            self.add_stock_q8(i64::from(amount) * 256 / 100);
+            self.add_stock_q8(crate::model::stock_q8_from_cents(i64::from(amount)));
         } else {
             self.add_hundredths(amount);
         }
     }
 
     pub(crate) fn add_stock_q8(&mut self, amount: i64) {
-        if amount != 0 {
-            let amount = amount.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
-            self.0 =
-                (self.0 + amount * 25).clamp(i64::from(i32::MIN) * 25, i64::from(i32::MAX) * 25);
-        }
+        let amount = amount.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+        self.0 += amount * 25;
+        self.normalize_stock();
+    }
+
+    pub(crate) fn normalize_stock(&mut self) {
+        self.0 = self.0.clamp(Self::STOCK_MIN, Self::STOCK_MAX);
     }
 
     pub(crate) fn spend(&mut self, cost: i32) {

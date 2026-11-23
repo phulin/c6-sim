@@ -447,7 +447,10 @@ pub(crate) fn city_yields_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
         }
         out.faith += copies.values().map(|n| n * n * 100).sum::<i32>();
     }
-    if traits.has(Trait::Satyagraha) && p.capital == Some(id) {
+    if r.id != crate::content::STOCK_RULESET_ID
+        && traits.has(Trait::Satyagraha)
+        && p.capital == Some(id)
+    {
         out.faith += 500
             * g.players
                 .iter()
@@ -599,6 +602,34 @@ pub(crate) fn city_percent_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
         out.faith += 10;
     }
     out
+}
+
+pub(crate) fn stock_satyagraha_faith(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
+    let Some(player) = game
+        .players
+        .get(actor)
+        .filter(|player| has(rules, player, Trait::Satyagraha))
+    else {
+        return 0;
+    };
+    let majors = || {
+        game.players
+            .iter()
+            .filter(|(_, player)| player.alive && player.kind == PlayerKind::Major)
+    };
+    let peaceful_founders = majors()
+        .filter(|(id, candidate)| {
+            (*id == actor || player.met.contains(id))
+                && candidate.religion.is_some_and(|religion| {
+                    game.world
+                        .religions
+                        .get(religion)
+                        .is_some_and(|religion| religion.founder == *id)
+                })
+                && !majors().any(|(enemy, _)| crate::systems::is_at_war(game, *id, enemy))
+        })
+        .count();
+    500 * peaceful_founders as i64
 }
 
 /// Apply conversions after all other city yields have been assembled; this does not recursively query.

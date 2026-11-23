@@ -1993,29 +1993,39 @@ pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game) {
 }
 
 pub(crate) fn settle_recurring_income(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let alliance_faith = crate::diplomacy::alliance_religious_faith(game, actor);
+    let alliance = crate::diplomacy::alliance_religious_faith(game, actor);
     let founder = founder_recurring_yields(rules, game, actor);
     let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
-    let p = game.players.get_mut(actor).unwrap();
-    let gold_percent = if rules.id == crate::content::STOCK_RULESET_ID {
-        0
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let satyagraha = if stock {
+        crate::civilization::complete::stock_satyagraha_faith(rules, game, actor)
     } else {
-        difficulty.production_gold
+        0
     };
+    let p = game.players.get_mut(actor).unwrap();
+    let gold_percent = if stock { 0 } else { difficulty.production_gold };
     credit_founder_gold(p, founder.gold, gold_percent);
-    credit_recurring_faith(
-        p,
-        alliance_faith,
-        founder.faith,
-        difficulty.science_culture_faith,
-    );
+    if stock {
+        credit_stock_recurring_faith(
+            p,
+            0,
+            i64::from(alliance) + i64::from(founder.faith) + satyagraha,
+        );
+    } else {
+        credit_authored_recurring_faith(
+            p,
+            alliance,
+            founder.faith,
+            difficulty.science_culture_faith,
+        );
+    }
 }
 
 pub(crate) fn credit_founder_gold(player: &mut Player, founder: i32, percent: i32) {
     player.add_generated_gold_saturating(crate::query::apply_percent(founder, percent));
 }
 
-pub(crate) fn credit_recurring_faith(
+pub(crate) fn credit_authored_recurring_faith(
     player: &mut Player,
     alliance: i32,
     founder: i32,
@@ -2028,6 +2038,17 @@ pub(crate) fn credit_recurring_faith(
         .faith
         .add_hundredths(player.generated_income(crate::query::apply_percent(founder, percent)));
     player.faith.floor_at_zero();
+}
+
+pub(crate) fn credit_stock_recurring_faith(
+    player: &mut Player,
+    city_q8: i64,
+    national_hundredths: i64,
+) {
+    if !player.in_anarchy() {
+        let national = crate::model::stock_q8_from_cents(national_hundredths);
+        player.faith.add_stock_q8(city_q8.saturating_add(national));
+    }
 }
 /// Pure founder income; Science/Culture are sampled with ordinary settlement inputs.
 pub fn founder_recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -> Yields {

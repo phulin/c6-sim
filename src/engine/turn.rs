@@ -696,6 +696,7 @@ struct OwnerIncome<'r> {
     city_gold: i32,
     stock_city_gold_q8: i32,
     city_faith: i32,
+    stock_city_faith_q8: i64,
     city_science: i64,
     city_culture: i64,
     policy: Yields,
@@ -715,6 +716,7 @@ impl<'r> OwnerIncome<'r> {
             city_gold: 0,
             stock_city_gold_q8: 0,
             city_faith: 0,
+            stock_city_faith_q8: 0,
             city_science: 0,
             city_culture: 0,
             policy: crate::ordinary_content::policy_recurring_yields(rules, game, actor),
@@ -735,6 +737,7 @@ impl<'r> OwnerIncome<'r> {
                 .stock_city_gold_q8
                 .saturating_add(facts.stock_gold_q8);
             income.city_faith = income.city_faith.saturating_add(yields.faith);
+            income.stock_city_faith_q8 += i64::from(facts.stock_faith_q8);
             income.city_science += i64::from(yields.science);
             income.city_culture += i64::from(yields.culture);
             income.cities.opening.push(CitySettlement {
@@ -823,8 +826,22 @@ impl<'r> OwnerIncome<'r> {
         }
     }
 
-    fn settle_faith(&self, game: &mut Game, actor: PlayerId) {
+    fn settle_faith(&self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         let alliance_faith = crate::diplomacy::alliance_religious_faith(game, actor);
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            let satyagraha =
+                crate::civilization::complete::stock_satyagraha_faith(rules, game, actor);
+            let converted = crate::culture::unused_great_people_faith(rules, game, actor);
+            let p = game.players.get_mut(actor).unwrap();
+            let religious = if p.kind == PlayerKind::Major {
+                i64::from(alliance_faith) + i64::from(self.founder.faith) + satyagraha
+            } else {
+                0
+            };
+            let national = i64::from(self.policy.faith) + i64::from(converted) + religious;
+            crate::religion::credit_stock_recurring_faith(p, self.stock_city_faith_q8, national);
+            return;
+        }
         let percent = crate::setup::game_difficulty::modifiers(game, actor).science_culture_faith;
         let p = game.players.get_mut(actor).unwrap();
         let balance = crate::setup::game_difficulty::add_recurring_income(
@@ -835,8 +852,14 @@ impl<'r> OwnerIncome<'r> {
         );
         p.faith.set_projected_hundredths(balance);
         if p.kind == PlayerKind::Major {
-            crate::religion::credit_recurring_faith(p, alliance_faith, self.founder.faith, percent);
+            crate::religion::credit_authored_recurring_faith(
+                p,
+                alliance_faith,
+                self.founder.faith,
+                percent,
+            );
         }
+        crate::culture::settle_great_people_conversion(rules, game, actor);
     }
 }
 
@@ -886,8 +909,7 @@ fn settle_owner_income<'r>(
     if income.settle_research(rules, game, actor, ResearchKind::Civic, events, research) {
         income = OwnerIncome::read(rules, game, actor, improvements);
     }
-    income.settle_faith(game, actor);
-    crate::culture::settle_great_people_conversion(rules, game, actor);
+    income.settle_faith(rules, game, actor);
     income.cities
 }
 

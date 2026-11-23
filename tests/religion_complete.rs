@@ -2838,8 +2838,8 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
         .operations = vec![Operation::Add(Value::Faith(i32::MAX))];
     religion::on_player_turn(&rules, &mut game, founder);
     assert_eq!(
-        game.players.get(founder).unwrap().faith.hundredths(),
-        i32::MAX
+        game.players.get(founder).unwrap().faith.raw_q8(),
+        i64::from(i32::MAX)
     );
 
     rules
@@ -2849,7 +2849,7 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
         .founder_yield_modifiers[0]
         .operations = vec![Operation::Add(Value::Faith(i32::MIN))];
     religion::on_player_turn(&rules, &mut game, founder);
-    assert_eq!(game.players.get(founder).unwrap().faith.hundredths(), 0);
+    assert_eq!(game.players.get(founder).unwrap().faith.raw_q8(), -1);
 }
 
 #[test]

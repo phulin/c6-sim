@@ -14,6 +14,8 @@ In Gathering Storm, Manage Citizens can swap a tile between cities of the same c
 
 When a player becomes active, Science funds technology, then the treasury receives Gold and pays upkeep. Culture funds civics, then the player receives Faith. A completed technology or civic can change the yields credited later in the same activation.
 
+Gathering Storm collects Faith in increments of 1/256 Faith. Difficulty adjusts city Faith before it joins national income from sources such as Founder Beliefs and Religious Alliances. Pantheon and Great Person patronage payments spend whole Faith and leave fractional balances available for later turns.
+
 Each city then resolves Production, growth, border expansion, Loyalty and citizen assignments. Completing a Building or District can reassign citizens before growth and border expansion. A Granary completed that activation contributes Food and Housing before growth. Loyalty applies starvation from the same Food balance used for growth. A new Monument contributes Culture toward border expansion immediately. Its recurring Culture for civics begins next activation, as do a new Shrine’s Faith and Gold upkeep.
 
 The border bank tracks increments of 1/256 Culture and applies local border growth bonuses to each credit. The first natural expansion costs 10 Culture on Standard speed. The cost increases with completed natural expansions, then scales with Game Speed and rounds down to whole Culture. Each activation can spend the current cost once, even with no new Culture. The city keeps excess Culture and spends the cost even when no eligible tile is available. Only a successful natural expansion raises the cost of the next one.

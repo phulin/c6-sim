@@ -103,6 +103,24 @@ fn stock_pantheon_keeps_native_fraction_after_the_whole_faith_debit() {
 }
 
 #[test]
+fn stock_snapshot_load_clamps_only_legacy_faith_outside_native_limits() {
+    let mut sim = simulator(GameSpeed::Standard);
+    let ids = sim.game.players.ids().take(2).collect::<Vec<_>>();
+    sim.game.players.get_mut(ids[0]).unwrap().faith = i32::MAX.into();
+    sim.game.players.get_mut(ids[1]).unwrap().faith = i32::MIN.into();
+    let snapshot = sim.snapshot_json().unwrap();
+    let sim = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+    assert_eq!(
+        sim.game.players.get(ids[0]).unwrap().faith.raw_q8(),
+        i64::from(i32::MAX)
+    );
+    assert_eq!(
+        sim.game.players.get(ids[1]).unwrap().faith.raw_q8(),
+        i64::from(i32::MIN)
+    );
+}
+
+#[test]
 fn pantheon_deployment_is_checked_before_the_scaled_debit() {
     let mut sim = simulator(GameSpeed::Epic);
     let actor = sim.game.active_player;

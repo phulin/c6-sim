@@ -11,22 +11,22 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
 }
 
 pub(crate) fn settle_great_people_conversion(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let Some(earned) = game
-        .systems
+    let faith = unused_great_people_faith(rules, game, actor);
+    if let Some(player) = game.players.get_mut(actor) {
+        player.add_generated_faith(&rules.id, faith);
+    }
+}
+
+pub(crate) fn unused_great_people_faith(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    game.systems
         .culture
         .people_effects
         .points_earned_since_activation
         .get(&actor)
-    else {
-        return;
-    };
-    let faith = earned
-        .iter()
+        .into_iter()
+        .flatten()
         .filter(|&(&class, _)| points_convert_to_faith(rules, game, actor, class))
-        .fold(0i32, |faith, (_, &amount)| faith.saturating_add(amount));
-    if let Some(player) = game.players.get_mut(actor) {
-        player.faith.add_hundredths(player.generated_income(faith));
-    }
+        .fold(0i32, |faith, (_, &amount)| faith.saturating_add(amount))
 }
 
 pub(crate) fn settle_great_people_points(rules: &Ruleset, game: &mut Game, actor: PlayerId) {

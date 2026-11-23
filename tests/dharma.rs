@@ -107,6 +107,38 @@ fn faith(game: &mut Game, founder: PlayerId, name: &str, beliefs: &[&str]) -> Re
 }
 
 #[test]
+fn satyagraha_credits_met_peaceful_founders_to_the_national_faith_balance() {
+    let (rules, mut game, city, _) = fixture();
+    game.players.get_mut(INDIA).unwrap().met.remove(&OTHER);
+    let city_faith = c6_sim::query::city_yields(&rules, &game, city).faith;
+    game.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::Barbarian,
+        ..Default::default()
+    });
+    for (founder, name) in [(INDIA, "Indian religion"), (OTHER, "Other religion")] {
+        let religion = faith(&mut game, founder, name, &[]);
+        game.players.get_mut(founder).unwrap().religion = Some(religion);
+    }
+    assert_eq!(
+        c6_sim::query::city_yields(&rules, &game, city).faith,
+        city_faith
+    );
+
+    let credit = |game: &mut Game| {
+        let balance = |game: &Game| game.players.get(INDIA).unwrap().faith.raw_q8();
+        let opening = balance(game);
+        religion::on_player_turn(&rules, game, INDIA);
+        balance(game) - opening
+    };
+    assert_eq!(credit(&mut game), 5 * 256);
+    game.players.get_mut(INDIA).unwrap().met.insert(OTHER);
+    assert_eq!(credit(&mut game), 10 * 256);
+    game.diplomacy.relation_mut(INDIA, OTHER).at_war = true;
+    assert_eq!(credit(&mut game), 0);
+}
+
+#[test]
 fn minority_follower_beliefs_apply_once_even_without_a_city_majority() {
     let (mut rules, mut game, city, _) = fixture();
     let relic = faith(

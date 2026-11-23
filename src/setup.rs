@@ -768,6 +768,11 @@ pub fn new_game_with_roster(
         } else {
             10
         };
+        let starting_faith = if kind == PlayerKind::Major || stock {
+            config.start_era.starting_faith(rules, config.game_speed)
+        } else {
+            0
+        };
         let owner = game.players.insert(Player {
             name,
             civilization,
@@ -779,6 +784,7 @@ pub fn new_game_with_roster(
             } else {
                 crate::model::Treasury::from_cents(starting_gold * 100)
             },
+            faith: (starting_faith * 100).into(),
             government: "chiefdom".into(),
             governor_titles_spent: (stock && kind == PlayerKind::Major).then_some(0),
             government_history: crate::government::initial_history("chiefdom"),

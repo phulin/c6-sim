@@ -77,11 +77,18 @@ impl StartEra {
     }
 
     pub(super) fn starting_gold(self, rules: &Ruleset, speed: GameSpeed) -> i32 {
-        let gold = self.profile().gold;
+        Self::starting_currency(rules, speed, self.profile().gold)
+    }
+
+    pub(super) fn starting_faith(self, rules: &Ruleset, speed: GameSpeed) -> i32 {
+        Self::starting_currency(rules, speed, self.profile().faith)
+    }
+
+    fn starting_currency(rules: &Ruleset, speed: GameSpeed, amount: i32) -> i32 {
         if rules.id == crate::content::STOCK_RULESET_ID {
-            gold * speed.percent() as i32 / 100
+            amount * speed.percent() as i32 / 100
         } else {
-            gold
+            amount
         }
     }
 
@@ -378,7 +385,6 @@ pub(super) fn initialize_major(
     let profile = start.profile();
     let player = game.players.get_mut(actor).unwrap();
     player.era = player.era.max(start.era());
-    player.faith = (profile.faith * 100).into();
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     if !stock {
         player.unassigned_envoys = profile.envoys;

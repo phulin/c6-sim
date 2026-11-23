@@ -222,6 +222,31 @@ fn stock_starting_gold_scales_with_game_speed_before_opening_maintenance() {
 }
 
 #[test]
+fn stock_starting_faith_floors_speed_scaled_grants_for_majors_and_city_states() {
+    let rules = Ruleset::stock();
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            major_players: 1,
+            city_states: 1,
+            barbarians: true,
+            tribal_villages: false,
+            start_era: StartEra::Classical,
+            game_speed: GameSpeed::Quick,
+            ..GameConfig::default()
+        },
+        &[CivilizationSelection {
+            civilization: "rome".into(),
+            leader: "trajan".into(),
+        }],
+    )
+    .unwrap();
+    for (id, player) in game.players.iter() {
+        assert_eq!(player.faith.raw_q8(), if id.0 <= 1 { 6 * 256 } else { 0 });
+    }
+}
+
+#[test]
 fn opening_combat_history_is_independent_of_the_units_on_the_map() {
     let rules = Ruleset::stock();
     let game = new_game_with_roster(

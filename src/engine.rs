@@ -550,6 +550,7 @@ impl Simulator {
         if rules.id == crate::content::STOCK_RULESET_ID {
             for (_, player) in game.players.iter_mut() {
                 player.gold.use_stock_precision();
+                player.faith.normalize_stock();
             }
         }
         if matches!(
