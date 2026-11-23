@@ -1016,6 +1016,11 @@ fn aid_target_ballot_is_one_sided_and_cannot_start_an_emergency_without_invitee_
         sim.game.players.get(target).unwrap().diplomatic_favor,
         favor
     );
+    let mut invalid = sim.game.clone();
+    invalid.systems.congress.competitions[0]
+        .ballots
+        .remove(&invitee);
+    assert!(Simulator::new(sim.rules, invalid).is_err());
 }
 
 #[test]
