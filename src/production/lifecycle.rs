@@ -1055,15 +1055,31 @@ mod tests {
         player.government = "synthetic_technocracy".into();
         player.technologies.insert("steel".into());
         player.technologies.insert("future_tech".into());
+        let plot = PlotId(0);
         let city = game.cities.insert(City {
             owner: actor,
-            plot: PlotId(0),
+            plot,
             outer_defense: crate::fortifications::OuterDefense {
                 damage: 35,
                 ..Default::default()
             },
             ..Default::default()
         });
+        let center = game.districts.insert(District {
+            city,
+            kind: "city_center".into(),
+            plot,
+            ..Default::default()
+        });
+        let c = game.cities.get_mut(city).unwrap();
+        c.districts.push(center);
+        c.territory.insert(plot);
+        game.players.get_mut(actor).unwrap().cities.push(city);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.city = Some(city);
+        tile.district = Some(center);
+
         let item = Production::Project("repair_outer_defenses".into());
         select(&rules, &mut game, city, item.clone()).unwrap();
         game.cities.get_mut(city).unwrap().production_bank.overflow = 100;
