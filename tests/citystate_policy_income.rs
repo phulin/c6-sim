@@ -1,4 +1,5 @@
 //! Independent public-reference approximation, without native-parity claims.
+use c6_sim::city_economy::FoodBank;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use crate::owner_activation::next_activation;
@@ -186,8 +187,9 @@ fn stock_cards_credit_fixed_national_income_and_pre_growth_city_yields_once() {
         ..Yields::ZERO
     };
     let population = s.game.cities.get(c).unwrap().population;
-    s.game.cities.get_mut(c).unwrap().food =
-        c6_sim::city_economy::growth_threshold_for_game(&s.game, population);
+    s.game.cities.get_mut(c).unwrap().food = FoodBank::from_hundredths(
+        c6_sim::city_economy::growth_threshold_for_game(&s.game, population),
+    );
     let local = query::city_yields(&s.rules, &s.game, c);
     let mut without = fork(&s);
     select(&mut without, &[]);

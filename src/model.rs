@@ -328,7 +328,7 @@ pub struct City {
     pub name: String,
     pub plot: PlotId,
     pub population: u32,
-    pub food: i32,
+    pub food: crate::city_economy::FoodBank,
     pub focus: CitizenFocus,
     pub production: Option<Production>,
     pub production_bank: crate::production::ProductionBank,

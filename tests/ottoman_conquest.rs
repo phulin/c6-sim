@@ -1,4 +1,5 @@
 //! Independent public-rules profile; no native parity claim.
+use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     civilization::{Ability, CivilizationSelection, complete, traits::Trait},
     diplomacy::{self, Terms},
@@ -160,6 +161,7 @@ fn remove_trait(r: &mut Ruleset) {
 #[test]
 fn military_capture_preserves_population_normalization_occupation_and_snapshot_rng() {
     let (mut s, city) = fixture();
+    s.game.cities.get_mut(city).unwrap().food = FoodBank::from_raw_q8(3839);
     let mut loaded =
         Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
     capture(&mut s, O, city);
@@ -167,6 +169,7 @@ fn military_capture_preserves_population_normalization_occupation_and_snapshot_r
     assert_eq!(s.snapshot_json().unwrap(), loaded.snapshot_json().unwrap());
     let c = s.game.cities.get(city).unwrap();
     assert_eq!(c.population, 6);
+    assert_eq!(c.food.raw_q8(), 0);
     assert!(!c.occupied);
     assert_eq!(c.amenities_bonus, 0);
     assert_eq!(c.religion_followers.values().sum::<u32>(), 6);
@@ -320,7 +323,8 @@ fn peaceful_transfers_apply_recurring_loyalty_and_amenity_then_remove_them() {
     );
     s.game.cities.get_mut(city).unwrap().set_loyalty(30);
     s.game.cities.get_mut(city).unwrap().housing_bonus = 20;
-    s.game.cities.get_mut(city).unwrap().food = c6_sim::city_economy::growth_threshold(6);
+    s.game.cities.get_mut(city).unwrap().food =
+        FoodBank::from_hundredths(c6_sim::city_economy::growth_threshold(6));
     for plot in s.game.cities.get(city).unwrap().territory.clone() {
         if s.game.board.get(plot).unwrap().district.is_none() {
             s.game.board.get_mut(plot).unwrap().improvement = Some(c6_sim::model::Improvement {
@@ -356,7 +360,8 @@ fn peaceful_transfers_apply_recurring_loyalty_and_amenity_then_remove_them() {
     );
     // Stable loyalty allows a positive food surplus for actual turn growth.
     s.game.cities.get_mut(city).unwrap().set_loyalty(100);
-    s.game.cities.get_mut(city).unwrap().food = c6_sim::city_economy::growth_threshold(6);
+    s.game.cities.get_mut(city).unwrap().food =
+        FoodBank::from_hundredths(c6_sim::city_economy::growth_threshold(6));
     assert!(query::city_yields(&s.rules, &s.game, city).food > 1200);
     end(&mut s);
     end(&mut s);

@@ -418,7 +418,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 && c.outer_defense
                     .last_attack_round
                     .is_none_or(|t| t <= game.turn)
-                && c.food >= 0,
+                && c.food.raw_q8() >= 0,
             "invalid city population or health",
         )?;
         // Older integer snapshots could contain negative Loyalty after a combat loss.

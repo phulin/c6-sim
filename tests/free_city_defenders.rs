@@ -1,3 +1,4 @@
+use c6_sim::city_economy::FoodBank;
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -90,7 +91,7 @@ fn neighboring_loyalty_cities() -> (Simulator, CityId, CityId) {
     let later = support::city(game, OUTGOING.0, PlotId(9));
     let state = game.cities.get_mut(rebelling).unwrap();
     state.population = 20;
-    state.food = 5_000;
+    state.food = FoodBank::from_hundredths(5_000);
     state.set_loyalty(1);
     let state = game.cities.get_mut(later).unwrap();
     state.population = 1;

@@ -378,6 +378,7 @@ impl CityTransfer {
 
         let state = game.cities.get_mut(city).unwrap();
         state.owner = recipient;
+        state.food = Default::default();
         state.power = Default::default();
         state
             .completed_projects

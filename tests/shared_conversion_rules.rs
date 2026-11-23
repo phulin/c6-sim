@@ -1,5 +1,6 @@
 //! Shared public-rule conversion profile; no native parity claim.
 use c6_sim::action_space::resolves;
+use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     MovementPoints,
     diplomacy::{self, CityState, CityStateCategory, CityStateIdentity, Quest},
@@ -72,7 +73,7 @@ fn scenario_with_plots(plots: [PlotId; 3]) -> (Ruleset, Game, [CityId; 3]) {
             plot,
             hp: 200,
             population: 6,
-            food: 50,
+            food: FoodBank::from_hundredths(50),
             loyalty: 100,
             territory: [plot].into(),
             ..Default::default()
@@ -1010,7 +1011,7 @@ fn passive_spread_visits_new_majorities_in_source_seat_order() {
         });
         game.players.get_mut(founder).unwrap().religion = Some(faith);
         game.cities.get_mut(relay).unwrap().population = 1;
-        game.cities.get_mut(relay).unwrap().food = 0;
+        game.cities.get_mut(relay).unwrap().food = FoodBank::default();
         religion::add_pressure(&mut game, source, faith, 6000);
         religion::add_pressure(&mut game, relay, faith, 48);
 

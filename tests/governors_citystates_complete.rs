@@ -1,3 +1,4 @@
+use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{self as d, CityStateIdentity, Command, GovernorKind, Promotion},
@@ -504,7 +505,7 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
     };
     let site = game.cities.get_mut(city).unwrap();
     site.population = 2;
-    site.food = 300;
+    site.food = FoodBank::from_hundredths(300);
     site.loyalty = 76;
     for actor in [owner, PlayerId(1)] {
         let player = game.players.get_mut(actor).unwrap();
@@ -532,12 +533,18 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
     )
     .unwrap();
     sim.execute(owner, engine::Command::EndTurn).unwrap();
-    assert_eq!(sim.game.cities.get(city).unwrap().food, 300);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().food,
+        FoodBank::from_hundredths(300)
+    );
     assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 76);
     for actor in [PlayerId(1), PlayerId(2)] {
         sim.execute(actor, engine::Command::EndTurn).unwrap();
     }
-    assert_eq!(sim.game.cities.get(city).unwrap().food, 100);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().food,
+        FoodBank::from_hundredths(100)
+    );
     assert_eq!(sim.game.cities.get(city).unwrap().population, 2);
     assert_eq!(
         sim.game.cities.get(city).unwrap().loyalty,
@@ -550,7 +557,10 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
         sim.execute(actor, engine::Command::EndTurn).unwrap();
     }
     assert_eq!(sim.game.cities.get(city).unwrap().population, 1);
-    assert_eq!(sim.game.cities.get(city).unwrap().food, 0);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().food,
+        FoodBank::from_hundredths(1300)
+    );
     assert_eq!(
         c6_sim::query::city_yields(&sim.rules, &sim.game, city).food,
         200

@@ -1,5 +1,6 @@
 use crate::owner_activation::next_activation;
 use c6_sim::action_space::resolves;
+use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     city_economy::{self as economy, BorderCulture, Command as Economy},
     engine::{Command, Simulator},
@@ -52,7 +53,7 @@ fn fixture() -> (Simulator, PlayerId, CityId) {
     let city = sim.game.players.get(actor).unwrap().cities[0];
     let c = sim.game.cities.get_mut(city).unwrap();
     c.population = 12;
-    c.food = 10000;
+    c.food = FoodBank::from_hundredths(10000);
     c.housing_bonus = 30;
     c.amenities_bonus = 0;
     let amenities = c6_sim::query::amenities(&sim.rules, &sim.game, city);
@@ -191,6 +192,7 @@ fn automatic_jobs_follow_focus_and_locks_and_resume_when_override_is_cleared() {
 
     let c = sim.game.cities.get_mut(city).unwrap();
     c.population = 5;
+    c.food = FoodBank::from_hundredths(2500);
     c.amenities_bonus = 0;
     let amenities = c6_sim::query::amenities(&sim.rules, &sim.game, city);
     sim.game.cities.get_mut(city).unwrap().amenities_bonus = -amenities;
@@ -243,8 +245,8 @@ fn automatic_jobs_follow_focus_and_locks_and_resume_when_override_is_cleared() {
     let food = sim.game.cities.get(city).unwrap().food;
     economy::advance_growth(&sim.rules, &mut sim.game, city, explicit.food);
     assert_eq!(
-        sim.game.cities.get(city).unwrap().food - food,
-        explicit.food - 5 * 200
+        sim.game.cities.get(city).unwrap().food.raw_q8() - food.raw_q8(),
+        FoodBank::from_hundredths(explicit.food).raw_q8() - 5 * 2 * 256
     );
 
     sim.game.districts.get_mut(campus).unwrap().pillaged = true;
@@ -879,7 +881,7 @@ fn all_yields_reach_actual_turn_sinks_once_and_assignments_add_no_great_person_p
     assert_eq!(a.great_people_points, b.great_people_points);
     let a = sim.game.cities.get(city).unwrap();
     let b = paired.game.cities.get(city).unwrap();
-    assert_eq!(a.food - b.food, 100);
+    assert_eq!(a.food.raw_q8() - b.food.raw_q8(), 256);
     assert_eq!(
         a.production_bank.invested(&production) - b.production_bank.invested(&production),
         200
@@ -1530,7 +1532,7 @@ fn granary_food_uses_opening_balanced_jobs_until_reassignment() {
             y(200, 0, 0, 0, 0, 0),
         ],
     );
-    sim.game.cities.get_mut(city).unwrap().food = 0;
+    sim.game.cities.get_mut(city).unwrap().food = FoodBank::default();
     sim.game
         .players
         .get_mut(actor)
@@ -1561,7 +1563,7 @@ fn granary_food_uses_opening_balanced_jobs_until_reassignment() {
 
     let c = sim.game.cities.get(city).unwrap();
     assert_eq!(c.population, 2);
-    assert_eq!(c.food, 100);
+    assert_eq!(c.food, FoodBank::from_hundredths(100));
     assert_eq!(c.worked_plots, [gold, silver].into());
     assert_eq!(
         c6_sim::query::city_yields(&sim.rules, &sim.game, city).food,

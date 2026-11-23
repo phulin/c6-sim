@@ -1,4 +1,5 @@
 //! Derived values respond to current authoritative state without consuming RNG.
+use c6_sim::city_economy::FoodBank;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -960,7 +961,7 @@ fn later_city_production_and_growth_use_live_luxury_allocation() {
     let first_food = city_economy::growth_threshold_for_game(&game, 2);
     let first_city = game.cities.get_mut(first).unwrap();
     first_city.population = 2;
-    first_city.food = first_food;
+    first_city.food = FoodBank::from_hundredths(first_food);
     first_city.modifiers.push(Modifier {
         target: Target::City,
         condition: Condition::Always,
@@ -1015,7 +1016,10 @@ fn later_city_production_and_growth_use_live_luxury_allocation() {
         second_city.production_bank.invested(&production),
         live_production
     );
-    assert_eq!(second_city.food, (opening.food - 200) * 85 / 100);
+    assert_eq!(
+        second_city.food.raw_q8(),
+        FoodBank::from_hundredths(opening.food - 200).raw_q8() * 218 / 256
+    );
     let player = sim.game.players.get(owner).unwrap();
     assert_eq!(player.research.invested("pottery"), opening_science);
     assert!(query::player_recurring_science(&sim.rules, &sim.game, owner) > opening_science);

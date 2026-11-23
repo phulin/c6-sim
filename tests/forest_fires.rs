@@ -1,5 +1,6 @@
 use c6_sim::{
     Command, MovementPoints, Simulator,
+    city_economy::FoodBank,
     environment::{self, DisasterKind, Event},
     hex::Board,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -211,7 +212,7 @@ fn overlapping_spread_hits_an_unworked_plot_and_district_once() {
         territory: [center, hit].into(),
         population: 3,
         hp: 200,
-        food: 150,
+        food: FoodBank::from_hundredths(150),
         ..City::default()
     });
     let district = game.districts.insert(District {
@@ -236,7 +237,7 @@ fn overlapping_spread_hits_an_unworked_plot_and_district_once() {
     let city_state = game.cities.get(city).unwrap();
     assert_eq!(
         (city_state.population, city_state.hp, city_state.food),
-        (2, 200, 150)
+        (2, 200, FoodBank::from_hundredths(150))
     );
     assert!(game.districts.get(district).unwrap().pillaged);
     let spread = game

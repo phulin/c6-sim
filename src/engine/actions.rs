@@ -2800,7 +2800,7 @@ pub(super) fn complete_production(
                 d.completion_yields.culture,
             );
             let c = game.cities.get_mut(city).unwrap();
-            c.food += d.completion_yields.food;
+            c.food.add_reward(d.completion_yields.food);
             if let Some(loyalty) = d.loyalty {
                 crate::diplomacy::change_loyalty(rules, game, city, i32::from(loyalty.completion));
             }

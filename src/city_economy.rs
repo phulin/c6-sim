@@ -57,6 +57,57 @@ impl<'de> Deserialize<'de> for BorderCulture {
     }
 }
 
+/// Stored city Food in units of 1/256 Food.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct FoodBank {
+    raw_q8: i32,
+}
+
+impl FoodBank {
+    const UNITS_PER_FOOD: i32 = 256;
+
+    pub const fn from_raw_q8(raw_q8: i32) -> Self {
+        Self { raw_q8 }
+    }
+
+    /// Convert hundredths of Food to Q8, truncating toward zero and clamping extreme inputs.
+    pub fn from_hundredths(hundredths: i32) -> Self {
+        Self::from_raw_q8(
+            (i64::from(hundredths) * i64::from(Self::UNITS_PER_FOOD) / 100)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+        )
+    }
+
+    pub const fn raw_q8(self) -> i32 {
+        self.raw_q8
+    }
+
+    pub(crate) fn add_reward(&mut self, amount: i32) {
+        self.raw_q8 = self
+            .raw_q8
+            .saturating_add(Self::from_hundredths(amount).raw_q8());
+    }
+
+    pub(crate) fn halved(self) -> Self {
+        Self::from_raw_q8(self.raw_q8.max(0) / 2)
+    }
+}
+
+impl<'de> Deserialize<'de> for FoodBank {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum SavedBank {
+            Exact { raw_q8: i32 },
+            LegacyHundredths(i32),
+        }
+        Ok(match SavedBank::deserialize(deserializer)? {
+            SavedBank::Exact { raw_q8 } => Self::from_raw_q8(raw_q8),
+            SavedBank::LegacyHundredths(hundredths) => Self::from_hundredths(hundredths),
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CityState {
     /// Local Culture bank, independent of empire civic progress.
@@ -701,14 +752,14 @@ impl HappinessLevel {
         }
     }
 
-    fn growth_percent(self) -> i32 {
+    fn growth_bonus_percent(self) -> i32 {
         match self {
-            Self::Ecstatic => 120,
-            Self::Happy => 110,
-            Self::Content => 100,
-            Self::Displeased => 85,
-            Self::Unhappy => 70,
-            Self::Unrest | Self::Revolt => 0,
+            Self::Ecstatic => 20,
+            Self::Happy => 10,
+            Self::Content => 0,
+            Self::Displeased => -15,
+            Self::Unhappy => -30,
+            Self::Unrest | Self::Revolt => -100,
         }
     }
 }
@@ -717,25 +768,27 @@ pub(crate) fn amenity_demand(population: u32) -> i32 {
     i32::try_from(population.div_ceil(2)).unwrap_or(i32::MAX)
 }
 
-/// Publicly documented standard-speed threshold 15+8*(pop-1)+(pop-1)^1.5 food.
+/// Standard-speed Food required for the next citizen, in hundredths.
 pub fn growth_threshold(population: u32) -> i32 {
     growth_threshold_at_speed(population, 100)
 }
 
 fn growth_threshold_at_speed(population: u32, speed: u32) -> i32 {
-    let n = u128::from(population.saturating_sub(1));
-    let speed = u128::from(speed);
-    let linear = (15 + 8 * n) * speed;
-    let max_food = (i32::MAX / 100) as u128;
-    if linear / 100 >= max_food {
-        return (max_food * 100) as i32;
-    }
-    let nonlinear = (n * (n * speed).pow(2)).isqrt();
-    let whole_food = ((linear + nonlinear) / 100).min(max_food);
-    (whole_food * 100) as i32
+    let whole_food = growth_threshold_q8(population, speed) / FoodBank::UNITS_PER_FOOD;
+    whole_food * 100
 }
+
+fn growth_threshold_q8(population: u32, speed: u32) -> i32 {
+    let n = population.saturating_sub(1);
+    let unit = i128::from(FoodBank::UNITS_PER_FOOD);
+    let linear = (15 + 8 * i128::from(n)) * unit;
+    let nonlinear = ((n as f32).powf(1.5) * FoodBank::UNITS_PER_FOOD as f32) as i128;
+    let whole_food = (linear + nonlinear) * i128::from(speed) / (100 * unit);
+    // Keep the threshold representable for authored populations far above stock play.
+    (whole_food.min(i128::from(i32::MAX) / unit) * unit) as i32
+}
+
 /// Food required for the next citizen, in hundredths, at the saved Game Speed.
-/// Apply Game Speed before rounding the threshold down to whole Food.
 pub fn growth_threshold_for_game(game: &Game, population: u32) -> i32 {
     growth_threshold_at_speed(population, crate::environment::speed_percent(game))
 }
@@ -746,44 +799,97 @@ pub fn improvement_housing_hundredths(rules: &Ruleset, game: &Game, city: CityId
 pub fn housing_hundredths(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     crate::query::housing::hundredths(rules, game, city)
 }
+/// Nominal whole-percent estimate of how much positive Food surplus contributes to growth.
 pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
+    let Some(city_data) = game.cities.get(city) else {
         return 0;
     };
-    let gap = i64::from(housing_hundredths(rules, game, city)) - i64::from(c.population) * 100;
-    let housing = if gap <= -500 {
-        0
-    } else if gap < 100 {
-        25
-    } else if gap < 200 {
-        50
-    } else {
-        100
-    };
-    let amenity = crate::query::happiness(rules, game, city).growth_percent();
-    if amenity == 0 {
-        return 0;
-    }
-    let bonus = crate::ordinary_content::growth_percent(rules, game, city)
-        + crate::religion::population_growth_percent(game, city)
-        + crate::diplomacy::growth_percent(game, city)
-        + crate::diplomacy::citystate_growth_percent(game, city)
-        + crate::congress::growth_percent(game, c.owner)
-        + crate::culture::corporation_city_bonus(game, city, crate::culture::IndustryBonus::Growth);
-    // Citizen Growth adds the Amenities and Other growth bonuses before applying Housing.
-    let modified = (i64::from(amenity) + i64::from(bonus)).max(0);
-    let loyalty = 100 + crate::diplomacy::loyalty_growth_percent(game, city);
-    (modified * i64::from(housing) * i64::from(loyalty) / 10_000).min(i64::from(i32::MAX)) as i32
+    let factors = GrowthFactors::new(rules, game, city, city_data);
+    let base = (100 + i128::from(factors.amenities) + i128::from(factors.other_percent)).max(0);
+    let unit = i128::from(FoodBank::UNITS_PER_FOOD);
+    (base * i128::from(factors.housing) * i128::from(factors.loyalty) / (unit * unit))
+        .min(i128::from(i32::MAX)) as i32
 }
 
-/// Food earned this turn minus consumption, in hundredths.
+struct GrowthFactors {
+    housing: i32,
+    amenities: i32,
+    other_percent: i64,
+    other_q8: i32,
+    loyalty: i32,
+}
+
+impl GrowthFactors {
+    fn new(rules: &Ruleset, game: &Game, city: CityId, city_data: &City) -> Self {
+        let spare_housing =
+            i64::from(crate::query::housing(rules, game, city)) - i64::from(city_data.population);
+        let housing = match spare_housing {
+            ..=-5 => 0,
+            -4..=0 => 64,
+            1 => 128,
+            _ => 256,
+        };
+        let amenities = crate::query::happiness(rules, game, city).growth_bonus_percent();
+        use crate::setup::StartEra;
+        let starting_era = match game.world.start_era {
+            StartEra::Ancient => 0,
+            StartEra::Classical | StartEra::Medieval => 10,
+            StartEra::Renaissance | StartEra::Industrial => 20,
+            StartEra::Modern | StartEra::Atomic => 30,
+            StartEra::Information => 40,
+        };
+        let other = crate::ordinary_content::growth_bonuses(rules, game, city)
+            .chain([
+                starting_era,
+                crate::religion::population_growth_percent(game, city),
+                crate::diplomacy::growth_percent(game, city),
+                crate::diplomacy::citystate_growth_percent(game, city),
+            ])
+            .chain(crate::congress::growth_bonuses(game, city_data.owner))
+            .chain(crate::culture::corporation_city_bonuses(
+                game,
+                city,
+                crate::culture::IndustryBonus::Growth,
+            ));
+        let (other_percent, other_q8) = other.fold((0i64, 0i32), |(percent, raw), bonus| {
+            let bonus_q8 = (bonus as f32 * 0.01 * FoodBank::UNITS_PER_FOOD as f32).floor() as i32;
+            (
+                percent.saturating_add(i64::from(bonus)),
+                raw.wrapping_add(bonus_q8),
+            )
+        });
+        let loyalty = (100 + crate::diplomacy::loyalty_growth_percent(game, city))
+            * FoodBank::UNITS_PER_FOOD
+            / 100;
+        Self {
+            housing,
+            amenities,
+            other_percent,
+            other_q8,
+            loyalty,
+        }
+    }
+
+    fn apply(&self, surplus_q8: i32) -> i32 {
+        let unit = FoodBank::UNITS_PER_FOOD;
+        let amenity_q8 = self.amenities * unit / 100;
+        let base = (unit + amenity_q8).wrapping_add(self.other_q8).max(0);
+        let multiply = |a, b| ((i64::from(a) * i64::from(b)) >> 8) as i32;
+        let after_housing = multiply(base, self.housing);
+        let after_loyalty = multiply(after_housing, self.loyalty);
+        multiply(after_loyalty, surplus_q8)
+    }
+}
+
+/// Food earned this turn minus consumption, in units of 1/256 Food.
 #[derive(Clone, Copy)]
 pub(crate) struct FoodBalance(i32);
 
 impl FoodBalance {
     pub(crate) fn new(population: u32, food_yield: i32) -> Self {
-        let surplus = i64::from(food_yield) - i64::from(population) * 200;
-        Self(surplus.max(i64::from(i32::MIN)) as i32)
+        let gross = FoodBank::from_hundredths(food_yield).raw_q8();
+        let consumed = i64::from(population) * 2 * i64::from(FoodBank::UNITS_PER_FOOD);
+        Self((i64::from(gross) - consumed).max(i64::from(i32::MIN)) as i32)
     }
 
     pub(crate) fn is_starving(&self) -> bool {
@@ -817,8 +923,10 @@ pub(crate) fn settle_growth(
     FoodBalance(surplus): FoodBalance,
 ) -> Vec<String> {
     let amount = if surplus > 0 {
-        (i64::from(surplus) * i64::from(growth_percent(rules, game, city)) / 100)
-            .min(i32::MAX as i64) as i32
+        let Some(city_data) = game.cities.get(city) else {
+            return vec![];
+        };
+        GrowthFactors::new(rules, game, city, city_data).apply(surplus)
     } else {
         surplus
     };
@@ -831,36 +939,43 @@ pub(crate) fn credit_harvest_food(
     city: CityId,
     amount: i32,
 ) -> Vec<String> {
-    let population = game.cities.get(city).unwrap().population;
-    let events = credit_food(game, city, amount);
+    let events = credit_food(game, city, FoodBank::from_hundredths(amount).raw_q8());
     assign_citizens(rules, game, city);
-    let new_population = game.cities.get(city).unwrap().population;
-    if new_population > population {
-        // Harvest overflow stops one whole Food short of another citizen.
-        let cap = (growth_threshold_for_game(game, new_population) - 100).max(0);
-        let c = game.cities.get_mut(city).unwrap();
-        c.food = c.food.min(cap);
-    }
     events
 }
 
-fn credit_food(game: &mut Game, city: CityId, amount: i32) -> Vec<String> {
-    let threshold = growth_threshold_for_game(game, game.cities.get(city).unwrap().population);
-    let c = game.cities.get_mut(city).unwrap();
-    c.food = c.food.saturating_add(amount);
+fn credit_food(game: &mut Game, city: CityId, amount_q8: i32) -> Vec<String> {
+    let speed = crate::environment::speed_percent(game);
+    let Some(c) = game.cities.get_mut(city) else {
+        return vec![];
+    };
+    let bank = c.food.raw_q8().wrapping_add(amount_q8);
+    let threshold = growth_threshold_q8(c.population, speed);
     let mut events = vec![];
-    // One citizen per credit; retain overflow for subsequent growth.
-    if amount > 0 && c.food >= threshold && c.population < i32::MAX as u32 {
-        c.food -= threshold;
-        c.population = c.population.saturating_add(1);
+    c.food = FoodBank::from_raw_q8(if bank >= threshold && c.population < i32::MAX as u32 {
+        c.population += 1;
         events.push(format!("{} grew to {}", c.name, c.population));
-    } else if c.food < 0 {
+        let remainder = bank - threshold;
+        let next = growth_threshold_q8(c.population, speed);
+        if remainder > next {
+            next.saturating_sub(FoodBank::UNITS_PER_FOOD).max(0)
+        } else {
+            remainder
+        }
+    } else if bank < 0 {
         if c.population > 1 {
             c.population -= 1;
             events.push(format!("{} starved", c.name));
+            // The smaller population's threshold is reduced by this entire credit.
+            growth_threshold_q8(c.population, speed)
+                .wrapping_add(amount_q8)
+                .max(0)
+        } else {
+            0
         }
-        c.food = 0;
-    }
+    } else {
+        bank
+    });
     events
 }
 /// Standard-speed Culture required for the next cultural claim, in hundredths.

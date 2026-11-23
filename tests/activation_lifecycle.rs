@@ -1,3 +1,4 @@
+use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     city_economy,
     civilization::CivilizationSelection,
@@ -272,7 +273,7 @@ fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
     let owner = PlayerId(0);
     let founder = settler(&sim, owner);
     let city = found_city(&mut sim, owner, founder);
-    assert_eq!(sim.game.cities.get(city).unwrap().food, 0);
+    assert_eq!(sim.game.cities.get(city).unwrap().food, FoodBank::default());
     select_research(&mut sim, owner);
     c6_sim::engine::grant_research(&sim.rules, &mut sim.game, owner, "pottery", false).unwrap();
     sim.execute(
@@ -306,10 +307,9 @@ fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
     let growth_after = city_economy::growth_percent(&sim.rules, &completed, city);
     assert!(food_after > food_before.max(200));
     assert!(growth_after > growth_before);
-    let food_credit = (food_after - 200) * growth_after / 100;
+    let food_credit = FoodBank::from_hundredths(food_after - 200).raw_q8() * 192 / 256;
     assert!(food_credit > 0);
-    sim.game.cities.get_mut(city).unwrap().food =
-        city_economy::growth_threshold_for_game(&sim.game, 1) - food_credit;
+    sim.game.cities.get_mut(city).unwrap().food = FoodBank::from_raw_q8(15 * 256 - food_credit);
     let border_threshold = city_economy::border_culture_threshold_for_game(&sim.game, 0);
     sim.game
         .systems
@@ -338,7 +338,7 @@ fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
         .unwrap();
     assert!(completion < growth && growth < borders);
     let c = sim.game.cities.get(city).unwrap();
-    assert_eq!((c.population, c.food), (2, 0));
+    assert_eq!((c.population, c.food), (2, FoodBank::default()));
     assert!(c.loyalty > 75);
     assert_eq!(sim.game.systems.city_economy.cities[&city].culture_tiles, 1);
     assert_eq!(c.worked_plots.len(), 2);

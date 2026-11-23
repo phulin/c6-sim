@@ -323,61 +323,54 @@ fn industry_bonus(key: &str) -> Option<(IndustryBonus, i32)> {
     }
 }
 pub fn corporation_city_bonus(game: &Game, city: CityId, key: IndustryBonus) -> i32 {
-    if !game.systems.culture.corporations.enabled {
-        return 0;
-    }
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    let mut bonus = 0;
-    for p in &c.territory {
-        let Some(t) = game.board.get(*p) else {
-            continue;
-        };
-        let Some(i) = t.improvement.as_ref().filter(|i| !i.pillaged) else {
-            continue;
-        };
-        let Some(resource) = t.resource.as_deref() else {
-            continue;
-        };
-        let Some((kind, n)) = industry_bonus(resource) else {
-            continue;
-        };
-        if kind == key {
-            bonus += n * match i.kind.as_str() {
-                "industry" => 1,
-                "corporation" => 2,
-                _ => 0,
-            };
-        }
-    }
-    for (id, w) in game
-        .systems
-        .culture
-        .works
-        .iter()
+    corporation_city_bonuses(game, city, key).sum()
+}
+
+pub(crate) fn corporation_city_bonuses(
+    game: &Game,
+    city: CityId,
+    key: IndustryBonus,
+) -> impl Iterator<Item = i32> + '_ {
+    let enabled = game.systems.culture.corporations.enabled && game.cities.contains(city);
+    let improvements = game
+        .cities
+        .get(city)
+        .filter(|_| enabled)
+        .into_iter()
+        .flat_map(|c| &c.territory)
+        .filter_map(move |&plot| {
+            let tile = game.board.get(plot)?;
+            let improvement = tile.improvement.as_ref().filter(|i| !i.pillaged)?;
+            let (kind, amount) = industry_bonus(tile.resource.as_deref()?)?;
+            match improvement.kind.as_str() {
+                "industry" if kind == key => Some(amount),
+                "corporation" if kind == key => Some(amount * 2),
+                _ => None,
+            }
+        });
+    let products = enabled
+        .then_some(game.systems.culture.works.as_slice())
+        .into_iter()
+        .flatten()
         .enumerate()
-        .filter(|(id, w)| {
-            w.location.city() == Some(city) && !game.systems.culture.destroyed_works.contains(&(*id as u32))
-        })
-    {
-        if w.kind == WorkKind::Product
-            && let Some(r) = game
+        .filter_map(move |(id, work)| {
+            let id = id as u32;
+            if work.kind != WorkKind::Product
+                || work.location.city() != Some(city)
+                || game.systems.culture.destroyed_works.contains(&id)
+            {
+                return None;
+            }
+            let resource = game
                 .systems
                 .culture
                 .corporations
                 .product_resources
-                .get(&(id as u32))
-        {
-            let Some((kind, n)) = industry_bonus(r) else {
-                continue;
-            };
-            if kind == key {
-                bonus += n;
-            }
-        }
-    }
-    bonus
+                .get(&id)?;
+            let (kind, amount) = industry_bonus(resource)?;
+            (kind == key).then_some(amount)
+        });
+    improvements.chain(products)
 }
 pub(crate) fn corporation_housing_sources(
     evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>,

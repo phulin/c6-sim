@@ -1,4 +1,5 @@
 //! Public-prose colonial policy profile, independently authored; no native parity claim.
+use c6_sim::city_economy::FoodBank;
 #[path = "support/policy_configuration.rs"]
 mod policy_configuration;
 
@@ -116,7 +117,7 @@ fn fixture() -> (Simulator, [CityId; 3]) {
         let city = sim.game.board.get(plot).unwrap().city.unwrap();
         let c = sim.game.cities.get_mut(city).unwrap();
         c.loyalty = 77;
-        c.food = 0;
+        c.food = FoodBank::default();
         c.modifiers.push(Modifier {
             target: Target::City,
             condition: Condition::Always,
@@ -376,9 +377,9 @@ fn growth_rules_stack_on_surplus_and_match_legacy_effects() {
         assert_eq!(city_economy::growth_percent(rules, &sim.game, overseas), 97);
         let mut game = sim.game.clone();
         city_economy::advance_growth(rules, &mut game, overseas, 600);
-        assert_eq!(game.cities.get(overseas).unwrap().food, 388);
+        assert_eq!(game.cities.get(overseas).unwrap().food.raw_q8(), 996);
         city_economy::advance_growth(rules, &mut game, overseas, 100);
-        assert_eq!(game.cities.get(overseas).unwrap().food, 288);
+        assert_eq!(game.cities.get(overseas).unwrap().food.raw_q8(), 740);
     }
 }
 

@@ -3,12 +3,12 @@ use super::*;
 use crate::{
     diplomacy::CityStateCategory,
     modifier::{
-        CityPolicyEffect, ItemProductionTarget, LiveSuzerainties, NationalYieldPercent,
+        CityPolicyEffect, ItemProductionTarget, LiveSuzerainties, NationalYieldPercent, Recipient,
         RecipientKind, RecipientLocation, SpyOperationRecipient, TourismPolicyScope,
         UnitAcquisitionSource, WonderChannel, city_modifiers, city_policy_effects,
         live_suzerain_count, national_policy_yield_percent, national_policy_yields, plot_modifiers,
         plot_policy_modifiers, policy_tourism_percents, regional_building_amenities,
-        spy_policy_adjustment, wonder_plot_amenities,
+        spy_policy_adjustment, wonder_modifiers_in_channel, wonder_plot_amenities,
     },
 };
 pub fn wonder_effects<'a>(
@@ -719,25 +719,32 @@ pub fn extra_district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind
 }
 
 pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
+    growth_bonuses(rules, game, city).fold(0, i32::saturating_add)
+}
+
+pub(crate) fn growth_bonuses<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+) -> impl Iterator<Item = i32> + 'a {
+    let legacy_wonders = game.cities.get(city).into_iter().flat_map(|c| {
+        wonder_effects(rules, game, c.owner).filter_map(|(_, _, e)| match *e {
+            WonderEffect::Growth(amount) => Some(amount),
+            _ => None,
+        })
+    });
+    let wonder_rules = wonder_modifiers_in_channel(
+        rules,
+        game,
+        Recipient::City(city),
+        WonderChannel::GrowthPercent,
+    )
+    .map(|modifier| modifier.adjustments.percent.growth);
     city_policy_effects(rules, game, city, |a| a.percent.growth != 0)
         .filter_map(CityPolicyEffect::modifier)
         .map(|modifier| modifier.adjustments.percent.growth)
-        .sum::<i32>()
-        + wonder_effects(rules, game, c.owner)
-            .filter_map(|(_, _, e)| {
-                if let WonderEffect::Growth(n) = *e {
-                    Some(n)
-                } else {
-                    None
-                }
-            })
-            .sum::<i32>()
-        + city_modifiers(rules, game, city, WonderChannel::GrowthPercent)
-            .percent
-            .growth
+        .chain(legacy_wonders)
+        .chain(wonder_rules)
 }
 pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {

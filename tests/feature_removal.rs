@@ -1,4 +1,5 @@
 //! Public-documentation-based approximate charged worker operations.
+use c6_sim::city_economy::FoodBank;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -172,7 +173,8 @@ fn marsh_grows_rainforest_dual_credits_and_resources_improvements_rng_survive() 
             pillaged: false,
         });
         let threshold = c6_sim::city_economy::growth_threshold(1);
-        sim.game.cities.get_mut(city).unwrap().food = threshold - 1;
+        sim.game.cities.get_mut(city).unwrap().food =
+            FoodBank::from_raw_q8(FoodBank::from_hundredths(threshold).raw_q8() - 1);
         let expected_food = scaled(&sim, actor, food);
         let expected_production = scaled(&sim, actor, production);
         let rng = serde_json::to_string(&sim.game.rng).unwrap();
@@ -180,12 +182,9 @@ fn marsh_grows_rainforest_dual_credits_and_resources_improvements_rng_survive() 
         let c = sim.game.cities.get(city).unwrap();
         assert_eq!(c.population, if food > 0 { 2 } else { 1 });
         assert_eq!(
-            c.food,
-            if food > 0 {
-                expected_food - 1
-            } else {
-                threshold - 1
-            }
+            c.food.raw_q8(),
+            FoodBank::from_hundredths(if food > 0 { expected_food } else { threshold }).raw_q8()
+                - 1
         );
         assert_eq!(c.production_bank.overflow, expected_production);
         assert_eq!(
@@ -269,7 +268,10 @@ fn research_speed_magnus_and_congress_use_both_scaled_yields() {
         let food = sim.game.cities.get(city).unwrap().food;
         sim.execute(actor, cmd(builder)).unwrap();
         let expected = 1000 * 10 * speed as i32 / 100 * 150 / 100;
-        assert_eq!(sim.game.cities.get(city).unwrap().food, food + expected);
+        assert_eq!(
+            sim.game.cities.get(city).unwrap().food.raw_q8(),
+            food.raw_q8() + FoodBank::from_hundredths(expected).raw_q8()
+        );
         assert_eq!(
             sim.game.cities.get(city).unwrap().production_bank.overflow,
             expected

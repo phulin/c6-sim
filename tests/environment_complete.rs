@@ -1,3 +1,4 @@
+use c6_sim::city_economy::FoodBank;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -29,7 +30,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId, DistrictId) {
         plot,
         population: 6,
         hp: 200,
-        food: 1000,
+        food: FoodBank::from_hundredths(1000),
         territory: [plot].into(),
         ..Default::default()
     });
@@ -1900,7 +1901,10 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
             assert!(!g.districts.get(d).unwrap().pillaged);
         } else if kind == DisasterKind::ForestFire {
             let city = g.cities.get(c).unwrap();
-            assert_eq!((city.hp, city.population, city.food), (200, 5, 1000));
+            assert_eq!(
+                (city.hp, city.population, city.food),
+                (200, 5, FoodBank::from_hundredths(1000))
+            );
         } else {
             assert!(g.cities.get(c).unwrap().hp < 200);
         }

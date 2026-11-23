@@ -38,7 +38,7 @@ fn add_city(game: &mut Game, owner: PlayerId) -> CityId {
         plot: CENTER,
         territory: [CENTER, OUTLYING].into(),
         population: 3,
-        food: 200,
+        food: crate::city_economy::FoodBank::from_hundredths(200),
         hp: 200,
         ..City::default()
     });
@@ -259,7 +259,10 @@ fn outlying_population_and_civilian_losses_happen_without_a_city_center_hit() {
 
     assert_eq!(game.rng.gameplay.state, 3_459_358_203);
     let city = game.cities.get(city).unwrap();
-    assert_eq!((city.population, city.food, city.hp), (2, 200, 200));
+    assert_eq!(
+        (city.population, city.food.raw_q8(), city.hp),
+        (2, 512, 200)
+    );
     assert!(!game.players.get(owner).unwrap().units.contains(&victim));
     assert!(!game.units.contains(victim));
     assert!(game.units.contains(immune));

@@ -1402,7 +1402,7 @@ fn apply_disaster_footprint(
                     .max(1);
             }
             if storm.is_none() {
-                city.food = city.food.max(0) / 2;
+                city.food = city.food.halved();
             }
             if city.hp < before.0 || city.population < before.1 || city.food < before.2 {
                 victims.insert(city.owner);

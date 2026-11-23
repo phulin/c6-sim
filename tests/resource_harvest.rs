@@ -1,5 +1,6 @@
 //! Independently authored approximate harvest behavior and external-policy contract.
 use c6_sim::action_space::resolves;
+use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     engine::{Command, Obligation},
@@ -165,8 +166,7 @@ fn food_credits_bank_grows_once_keeps_overflow_and_preserves_feature_and_rng() {
     let (mut sim, actor, city, builder, plot) = fixture("rice");
     sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Marsh);
     let expected = amount(&sim, actor, "rice");
-    let threshold = city_economy::growth_threshold(1);
-    sim.game.cities.get_mut(city).unwrap().food = threshold - 1;
+    sim.game.cities.get_mut(city).unwrap().food = FoodBank::from_raw_q8(15 * 256 - 1);
     // Food grants bypass upkeep consumption and housing/amenity growth percentages.
     sim.game.cities.get_mut(city).unwrap().amenities_bonus = -10;
     assert_eq!(city_economy::growth_percent(&sim.rules, &sim.game, city), 0);
@@ -174,7 +174,10 @@ fn food_credits_bank_grows_once_keeps_overflow_and_preserves_feature_and_rng() {
     sim.execute(actor, command(builder, city)).unwrap();
     let c = sim.game.cities.get(city).unwrap();
     assert_eq!(c.population, 2);
-    assert_eq!(c.food, expected - 1);
+    assert_eq!(
+        c.food.raw_q8(),
+        FoodBank::from_hundredths(expected).raw_q8() - 1
+    );
     assert_eq!(
         sim.game.board.get(plot).unwrap().feature,
         Some(Feature::Marsh)
@@ -186,7 +189,7 @@ fn food_credits_bank_grows_once_keeps_overflow_and_preserves_feature_and_rng() {
 }
 
 #[test]
-fn rice_harvest_at_two_growth_thresholds_stops_one_food_short() {
+fn rice_harvest_caps_only_above_the_next_growth_threshold() {
     let (mut sim, actor, city, builder, _) = fixture("rice");
     sim.game
         .players
@@ -199,15 +202,21 @@ fn rice_harvest_at_two_growth_thresholds_stops_one_food_short() {
             established_turn: sim.game.turn,
             ..Default::default()
         });
+    sim.game.cities.get_mut(city).unwrap().governor = Some("magnus".into());
     let harvest = amount(&sim, actor, "rice") * 150 / 10_000 * 100;
     let stored = 1500 + 2400 - harvest;
     assert!((0..1500).contains(&stored));
-    sim.game.cities.get_mut(city).unwrap().food = stored;
+    let base = sim.game;
+    for (extra_q8, expected_food) in [(0, 24), (1, 23)] {
+        let mut sim = Simulator::new(sim.rules.clone(), base.clone()).unwrap();
+        sim.game.cities.get_mut(city).unwrap().food =
+            FoodBank::from_raw_q8(FoodBank::from_hundredths(stored).raw_q8() + extra_q8);
 
-    sim.execute(actor, command(builder, city)).unwrap();
+        sim.execute(actor, command(builder, city)).unwrap();
 
-    let c = sim.game.cities.get(city).unwrap();
-    assert_eq!((c.population, c.food), (2, 2300));
+        let c = sim.game.cities.get(city).unwrap();
+        assert_eq!((c.population, c.food.raw_q8()), (2, expected_food * 256));
+    }
 }
 
 #[test]
@@ -227,7 +236,7 @@ fn custom_definition_drives_yield_and_harvest_caps_large_food_overflow() {
     let c = sim.game.cities.get(city).unwrap();
     assert_eq!(c.population, 2);
     assert_eq!(city_economy::growth_threshold_for_game(&sim.game, 2), 2400);
-    assert_eq!(c.food, 2300);
+    assert_eq!(c.food.raw_q8(), 23 * 256);
 }
 
 #[test]
@@ -291,7 +300,10 @@ fn sea_resources_use_celestial_navigation_and_yield_types() {
         if resource == "crabs" {
             assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + grant);
         } else {
-            assert_eq!(sim.game.cities.get(city).unwrap().food, food + grant);
+            assert_eq!(
+                sim.game.cities.get(city).unwrap().food.raw_q8(),
+                food.raw_q8() + FoodBank::from_hundredths(grant).raw_q8()
+            );
         }
     }
 }

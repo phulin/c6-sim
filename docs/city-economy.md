@@ -10,7 +10,9 @@ Each city then resolves Production, growth, border expansion, Loyalty and citize
 
 The border bank tracks increments of 1/256 Culture and applies local border growth bonuses to each credit. The first natural expansion costs 10 Culture on Standard speed. The cost increases with completed natural expansions, then scales with Game Speed and rounds down to whole Culture. Each activation can spend the current cost once, even with no new Culture. The city keeps excess Culture and spends the cost even when no eligible tile is available. Only a successful natural expansion raises the cost of the next one.
 
-Citizens consume 2 Food each and supply base Science and Culture. The remaining Food contributes to growth after Housing and Amenities adjustments. Growth consumes a population-based threshold scaled by Game Speed, carries excess Food and adds at most one citizen per ordinary settlement. Coastal and freshwater access, improvements, buildings and active abilities contribute Housing. Intact improvements on tiles belonging to the city provide their base Housing within three hexes of the City Center, including unworked tiles. Half-point Housing from compatible improvements counts toward growth even when the displayed whole value rounds down.
+Citizens consume 2 Food each and supply base Science and Culture. The city tracks stored Food in increments of 1/256 Food. Positive surplus is scaled by Amenities and other growth bonuses, then by Housing and Loyalty. Each multiplication rounds down to the nearest 1/256 Food. Housing uses the city's whole Housing after aggregating fractional sources. Coastal and freshwater access, improvements, buildings and active abilities contribute Housing. Intact improvements on tiles belonging to the city provide their base Housing within three hexes of the City Center, including unworked tiles.
+
+The cost of the next citizen rises with population, scales with Game Speed, and rounds down to whole Food. A city can add one citizen per Food credit if the resulting bank meets the current cost. A zero or negative credit can still trigger growth. If the remainder exceeds the new cost, it is reduced to one Food below that cost. If the bank falls below zero, a city with at least two citizens loses one and starts with the smaller population's threshold minus that turn's deficit, to a minimum of zero. A city with one citizen clears the bank. Food from harvesting resources or clearing features enters the bank immediately and can add a citizen. Founding and city transfers start a fresh Food bank.
 
 Policies can set a city focus, lock worked tiles, or set an exact specialist count for a district with operating slots. A count of zero keeps that district's slots empty. Losing workers or slots reduces the exact count, which can be changed with another policy command after growth or repairs. Clearing a specialist assignment returns the district to automatic allocation, even when it is pillaged. Each remaining citizen works an eligible tile or an operating specialist slot in a district without an explicit count. The simulator ranks jobs by the current focus, breaking ties by tile ID or district ID and giving tiles priority at the same score. Balanced focus maximizes the job score among assignments that meet Food consumption, taking current city Food sources and explicit assignments into account. If every assignment leaves a deficit, Balanced focus picks the highest Food yield and uses the job score to break ties. Worked tiles must belong to the city and be within three hexes. Each unemployed citizen provides 1 Gold and still consumes 2 Food. [Civilopedia Specialists](https://www.civilopedia.net/en-US/standard-rules/concepts/cities_9/) · [Civilization VI manual, p. 102](https://steamcdn-a.akamaihd.net/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=102)
 
@@ -18,17 +20,17 @@ Policies can set a city focus, lock worked tiles, or set an exact specialist cou
 
 Cities require one Amenity per two citizens, rounded up. The Palace, luxuries, infrastructure, policies and other installed effects contribute. War Weariness and some conditions reduce the balance. A connected luxury usually supplies one Amenity to each of up to four cities. Perfume, Cinnamon and Cloves each cover up to six. Buenos Aires grants one Amenity to one city for each owned bonus resource type. Larger grants go first, with equal grants following resource definition order. Each grant starts with the cities that have the lowest balance from non-luxury sources and earlier grants. Tied cities keep their current order. Luxury Policy can activate extra copies, extending the grant and starting another pass through the same city list when needed. Duplicate copies are available for negotiation. [Gathering Storm Amenity Sources](https://www.civilopedia.net/en-US/gathering-storm/concepts/cities_17/)
 
-| Happiness | Net Amenities | Non-Food yields | Growth | Loyalty per owner activation |
+| Happiness | Net Amenities | Non-Food yields | Growth adjustment | Loyalty per owner activation |
 | --- | ---: | ---: | ---: | ---: |
 | Ecstatic | +5 or more | +20% | +20% | +6 |
 | Happy | +3 to +4 | +10% | +10% | +3 |
 | Content | 0 to +2 | 0% | 0% | 0 |
 | Displeased | −2 to −1 | −10% | −15% | −3 |
 | Unhappy | −4 to −3 | −20% | −30% | −6 |
-| Unrest | −6 to −5 | −30% | Stops | −6 |
-| Revolt | −7 or fewer | −40% | Stops | −6 |
+| Unrest | −6 to −5 | −30% | −100% | −6 |
+| Revolt | −7 or fewer | −40% | −100% | −6 |
 
-The growth modifier applies to Food surplus after consumption. In Gathering Storm, spawning partisans requires a successful Recruit Partisans spy mission. [December 2020 update](https://support.civilization.com/hc/en-us/articles/37661096258323-Patch-Notes-December-17-2020)
+In Gathering Storm, spawning partisans requires a successful Recruit Partisans spy mission. [December 2020 update](https://support.civilization.com/hc/en-us/articles/37661096258323-Patch-Notes-December-17-2020)
 
 Major civilizations and city-states settle an ordinary budget from treasury, current income, installments and maintenance. When the balance cannot fund the budget, the simulator applies an Amenity penalty and can disband military units. The common unit lifecycle handles cargo, escorts, levies and other dependent references. Loss order and settlement timing follow the simulator's [bankruptcy rules](../src/bankruptcy.rs).
 

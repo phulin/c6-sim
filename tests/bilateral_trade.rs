@@ -545,8 +545,9 @@ fn origin_turn_settles_combined_cree_and_egypt_food() {
         super::owner_activation::next_activation(candidate, PlayerId(0));
     }
     assert_eq!(
-        sim.game.cities.get(a).unwrap().food - control.game.cities.get(a).unwrap().food,
-        400
+        sim.game.cities.get(a).unwrap().food.raw_q8()
+            - control.game.cities.get(a).unwrap().food.raw_q8(),
+        4 * 256
     );
 }
 #[test]

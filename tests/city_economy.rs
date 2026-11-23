@@ -1,5 +1,5 @@
 use c6_sim::{
-    city_economy::{self as economy, BorderCulture, Command, HappinessLevel},
+    city_economy::{self as economy, BorderCulture, Command, FoodBank, HappinessLevel},
     diplomacy::loyalty_breakdown,
     engine::{Command as EngineCommand, Simulator},
     hex::Board,
@@ -993,25 +993,25 @@ fn happiness_bands_adjust_non_food_yields_and_positive_surplus_once() {
     let content_yields = query::city_yields(&rules, &game, city);
     let surplus = content_yields.food - 200;
     assert!(surplus > 0);
-    for (balance, level, yields_percent, growth_percent) in [
-        (-8, Revolt, 60, 0),
-        (-7, Revolt, 60, 0),
-        (-6, Unrest, 70, 0),
-        (-5, Unrest, 70, 0),
-        (-4, Unhappy, 80, 70),
-        (-3, Unhappy, 80, 70),
-        (-2, Displeased, 90, 85),
-        (-1, Displeased, 90, 85),
-        (0, Content, 100, 100),
-        (2, Content, 100, 100),
-        (3, Happy, 110, 110),
-        (4, Happy, 110, 110),
-        (5, Ecstatic, 120, 120),
-        (6, Ecstatic, 120, 120),
+    for (balance, level, yields_percent, growth_percent, growth_factor_q8) in [
+        (-8, Revolt, 60, 0, 0),
+        (-7, Revolt, 60, 0, 0),
+        (-6, Unrest, 70, 0, 0),
+        (-5, Unrest, 70, 0, 0),
+        (-4, Unhappy, 80, 70, 180),
+        (-3, Unhappy, 80, 70, 180),
+        (-2, Displeased, 90, 85, 218),
+        (-1, Displeased, 90, 85, 218),
+        (0, Content, 100, 100, 256),
+        (2, Content, 100, 100, 256),
+        (3, Happy, 110, 110, 281),
+        (4, Happy, 110, 110, 281),
+        (5, Ecstatic, 120, 120, 307),
+        (6, Ecstatic, 120, 120, 307),
     ] {
         let c = game.cities.get_mut(city).unwrap();
         c.amenities_bonus = balance - initial_balance;
-        c.food = 0;
+        c.food = FoodBank::default();
         assert_eq!(query::happiness(&rules, &game, city), level);
         let yields = query::city_yields(&rules, &game, city);
         assert_eq!(
@@ -1025,8 +1025,8 @@ fn happiness_bands_adjust_non_food_yields_and_positive_surplus_once() {
         assert_eq!(economy::growth_percent(&rules, &game, city), growth_percent);
         assert!(economy::advance_growth(&rules, &mut game, city, yields.food).is_empty());
         assert_eq!(
-            game.cities.get(city).unwrap().food,
-            surplus * growth_percent / 100
+            game.cities.get(city).unwrap().food.raw_q8(),
+            FoodBank::from_hundredths(surplus).raw_q8() * growth_factor_q8 / 256
         );
     }
 }
@@ -1050,7 +1050,7 @@ fn owner_turn_adds_amenity_and_other_growth_bonuses_before_housing() {
     c.governor = Some("magnus".into());
     c.amenities_bonus += 5 - balance;
     c.housing_bonus += 20;
-    c.food = 300;
+    c.food = FoodBank::from_hundredths(300);
     c.modifiers.push(Modifier {
         target: Target::City,
         condition: Condition::Always,
@@ -1072,7 +1072,7 @@ fn owner_turn_adds_amenity_and_other_growth_bonuses_before_housing() {
     constrained.cities.get_mut(city).unwrap().housing_bonus -= housing / 100 - 2;
     assert_eq!(economy::growth_percent(&rules, &constrained, city), 70);
     economy::advance_growth(&rules, &mut constrained, city, 1065);
-    assert_eq!(constrained.cities.get(city).unwrap().food, 905);
+    assert_eq!(constrained.cities.get(city).unwrap().food.raw_q8(), 2316);
 
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     for command in [
@@ -1093,8 +1093,8 @@ fn owner_turn_adds_amenity_and_other_growth_bonuses_before_housing() {
     owner_activation::next_activation(&mut sim, actor);
     let c = sim.game.cities.get(city).unwrap();
     assert_eq!(c.population, 2);
-    // 8.65 surplus at 140% adds 12.11 Food, leaving 0.11 after growth.
-    assert_eq!(c.food, 11);
+    // The independently quantized +20% modifiers give a raw multiplier of 358.
+    assert_eq!(c.food.raw_q8(), 24);
 }
 
 #[test]
@@ -1156,12 +1156,12 @@ fn food_threshold_and_half_housing_growth_boundaries() {
     c.modifiers.clear();
     c.housing_bonus = 0;
     c.population = 1;
-    c.food = 1499;
+    c.food = FoodBank::from_raw_q8(15 * 256 - 2);
     c.amenities_bonus = 1;
     assert_eq!(economy::growth_percent(&rules, &game, city), 50);
     economy::advance_growth(&rules, &mut game, city, 202);
     assert_eq!(game.cities.get(city).unwrap().population, 2);
-    assert_eq!(game.cities.get(city).unwrap().food, 0);
+    assert_eq!(game.cities.get(city).unwrap().food, FoodBank::default());
     assert_eq!(economy::growth_percent(&rules, &game, city), 25);
     game.cities.get_mut(city).unwrap().population = 7;
     assert_eq!(economy::growth_percent(&rules, &game, city), 0);
@@ -1764,11 +1764,14 @@ fn population_food_threshold_scales_saved_speed_and_preserves_standard() {
         (1000, 15000, 33800),
     ] {
         game.systems.environment.speed_percent = speed;
+        if speed == 300 {
+            assert_eq!(economy::growth_threshold_for_game(&game, 104), 565_200);
+        }
         assert_eq!(economy::growth_threshold_for_game(&game, 1), first);
         assert_eq!(economy::growth_threshold_for_game(&game, 3), third);
         assert_eq!(
             economy::growth_threshold_for_game(&game, u32::MAX),
-            i32::MAX / 100 * 100
+            i32::MAX / 256 * 100
         );
         if speed == 0 || speed == 100 {
             for population in 0..100 {
@@ -1797,24 +1800,27 @@ fn population_growth_clears_speed_threshold_and_retains_overflow() {
         let c = game.cities.get_mut(city).unwrap();
         c.population = 1;
         c.housing_bonus = 100;
-        c.food = threshold - 2;
+        let threshold_q8 = FoodBank::from_hundredths(threshold).raw_q8();
+        c.food = FoodBank::from_raw_q8(threshold_q8 - 4);
         assert_eq!(economy::growth_percent(&rules, &game, city), 100);
-        // Citizen consumption stays 200: one surplus hundredth stops below threshold.
         assert!(economy::advance_growth(&rules, &mut game, city, 201).is_empty());
         assert_eq!(game.cities.get(city).unwrap().population, 1);
-        assert_eq!(game.cities.get(city).unwrap().food, threshold - 1);
+        assert_eq!(
+            game.cities.get(city).unwrap().food.raw_q8(),
+            threshold_q8 - 2
+        );
         economy::advance_growth(&rules, &mut game, city, 208);
         assert_eq!(game.cities.get(city).unwrap().population, 2);
-        assert_eq!(game.cities.get(city).unwrap().food, 7);
+        assert_eq!(game.cities.get(city).unwrap().food.raw_q8(), 18);
 
-        // A very large credit still adds only one citizen and banks the remainder.
         let next_threshold = economy::growth_threshold_for_game(&game, 2);
         let surplus = next_threshold * 3;
         economy::advance_growth(&rules, &mut game, city, 400 + surplus);
         assert_eq!(game.cities.get(city).unwrap().population, 3);
+        let capped = economy::growth_threshold_for_game(&game, 3) - 100;
         assert_eq!(
             game.cities.get(city).unwrap().food,
-            7 + surplus - next_threshold
+            FoodBank::from_hundredths(capped)
         );
     }
 }
@@ -1824,7 +1830,7 @@ fn starvation_and_growth_modifiers_do_not_scale_with_speed() {
     let (rules, mut original, _, city) = fixture();
     let c = original.cities.get_mut(city).unwrap();
     c.population = 3;
-    c.food = 1;
+    c.food = FoodBank::from_raw_q8(2);
     let expected_percent = economy::growth_percent(&rules, &original, city);
     for speed in [0, 50, 67, 100, 150, 300] {
         let mut game = original.clone();
@@ -1835,6 +1841,81 @@ fn starvation_and_growth_modifiers_do_not_scale_with_speed() {
         );
         economy::advance_growth(&rules, &mut game, city, 598);
         assert_eq!(game.cities.get(city).unwrap().population, 2);
-        assert_eq!(game.cities.get(city).unwrap().food, 0);
+        let threshold = economy::growth_threshold_for_game(&game, 2);
+        assert_eq!(
+            game.cities.get(city).unwrap().food.raw_q8(),
+            FoodBank::from_hundredths(threshold).raw_q8() - 6
+        );
     }
+}
+
+#[test]
+fn growth_uses_each_signed_credit_at_the_current_threshold() {
+    let (rules, original, _, city) = fixture();
+    for (population, bank_q8, gross_yield, new_population, new_bank_q8) in [
+        (1, 0, 4100, 2, 24 * 256),
+        (1, 1, 4100, 2, 23 * 256),
+        (1, 3839, 500, 2, 767),
+        (2, 767, 700, 2, 1535),
+        (2, 24 * 256, 400, 3, 0),
+        (2, 24 * 256 + 192, 325, 3, 0),
+        (2, 128, 325, 1, 14 * 256 + 64),
+        (2, 192, 325, 2, 0),
+        (2, 0, -2100, 1, 0),
+        (1, 0, 125, 1, 0),
+    ] {
+        let mut game = original.clone();
+        let c = game.cities.get_mut(city).unwrap();
+        c.population = population;
+        c.food = FoodBank::from_raw_q8(bank_q8);
+        c.housing_bonus = 10;
+        economy::advance_growth(&rules, &mut game, city, gross_yield);
+        let c = game.cities.get(city).unwrap();
+        assert_eq!(
+            (c.population, c.food.raw_q8()),
+            (new_population, new_bank_q8),
+            "{population} citizens, bank {bank_q8}, gross Food {gross_yield}"
+        );
+    }
+}
+
+#[test]
+fn growth_quantizes_amenities_housing_and_loyalty_before_crediting_surplus() {
+    let (rules, mut game, _, city) = fixture();
+    let housing = economy::housing_hundredths(&rules, &game, city);
+    let amenities = query::amenities(&rules, &game, city);
+    let c = game.cities.get_mut(city).unwrap();
+    c.housing_bonus += 2 - housing.div_euclid(100);
+    c.amenities_bonus += 3 - amenities;
+    c.loyalty = 51;
+    economy::advance_growth(&rules, &mut game, city, 600);
+    assert_eq!(game.cities.get(city).unwrap().food.raw_q8(), 420);
+}
+
+#[test]
+fn growth_quantizes_other_sources_separately_and_can_grow_during_unrest() {
+    let (rules, mut game, actor, city) = fixture();
+    let amenities = query::amenities(&rules, &game, city);
+    let c = game.cities.get_mut(city).unwrap();
+    c.amenities_bonus += -5 - amenities;
+    c.housing_bonus = 10;
+    game.world.start_era = c6_sim::setup::StartEra::Classical;
+    game.players.get_mut(actor).unwrap().pantheon = Some("fertility_rites".into());
+    economy::advance_growth(&rules, &mut game, city, 300);
+    // The two +10% sources contribute 25 raw each, after Unrest removes the base rate.
+    assert_eq!(game.cities.get(city).unwrap().food.raw_q8(), 50);
+}
+
+#[test]
+fn exact_food_bank_round_trips_and_legacy_hundredths_migrate() {
+    let (_, mut game, _, city) = fixture();
+    game.cities.get_mut(city).unwrap().food = FoodBank::from_raw_q8(3839);
+    let saved = serde_json::to_value(&game).unwrap();
+    let restored: Game = serde_json::from_value(saved).unwrap();
+    assert_eq!(restored.cities.get(city).unwrap().food.raw_q8(), 3839);
+
+    let mut legacy = serde_json::to_value(restored.cities.get(city).unwrap()).unwrap();
+    legacy["food"] = serde_json::json!(1499);
+    let restored: City = serde_json::from_value(legacy).unwrap();
+    assert_eq!(restored.food.raw_q8(), 3837);
 }

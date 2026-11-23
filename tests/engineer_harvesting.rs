@@ -1,4 +1,5 @@
 //! Military Engineer work and recruitment through the external-policy contract.
+use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     civilization::{ContentKind, UniqueContent},
@@ -121,7 +122,8 @@ fn engineer_credits_all_three_yield_types_and_consumes_work_activation() {
         let (mut sim, actor, city, engineer, plot) = fixture(resource);
         let grant = amount(&sim, actor, resource);
         let threshold = city_economy::growth_threshold(1);
-        sim.game.cities.get_mut(city).unwrap().food = threshold - 1;
+        sim.game.cities.get_mut(city).unwrap().food =
+            FoodBank::from_raw_q8(FoodBank::from_hundredths(threshold).raw_q8() - 1);
         sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Marsh);
         let gold = sim.game.players.get(actor).unwrap().gold;
         let rng = serde_json::to_string(&sim.game.rng).unwrap();
@@ -134,7 +136,10 @@ fn engineer_credits_all_three_yield_types_and_consumes_work_activation() {
         match resource {
             "rice" => {
                 assert_eq!(c.population, 2);
-                assert_eq!(c.food, grant - 1);
+                assert_eq!(
+                    c.food.raw_q8(),
+                    FoodBank::from_hundredths(grant).raw_q8() - 1
+                );
             }
             "stone" => assert_eq!(c.production_bank.overflow, grant),
             "copper" => assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + grant),

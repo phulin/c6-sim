@@ -1,3 +1,4 @@
+use c6_sim::city_economy::FoodBank;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -227,10 +228,22 @@ fn unworked_third_ring_housing_drives_growth_across_the_map_seam() {
         economy::improvement_housing_hundredths(&rules, &game, city),
         50
     );
-    assert_eq!(economy::growth_percent(&rules, &game, city), 25);
-
+    assert_eq!(economy::growth_percent(&rules, &game, city), 0);
     economy::advance_growth(&rules, &mut game, city, 1800);
-    assert_eq!(game.cities.get(city).unwrap().food, 100);
+    assert_eq!(game.cities.get(city).unwrap().food, FoodBank::default());
+
+    game.board.get_mut(near_farm).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    assert_eq!(query::housing(&rules, &game, city), 3);
+    assert_eq!(breakdown(&rules, &game, city).hundredths, 300);
+    assert_eq!(economy::growth_percent(&rules, &game, city), 25);
+    economy::advance_growth(&rules, &mut game, city, 1800);
+    assert_eq!(
+        game.cities.get(city).unwrap().food,
+        FoodBank::from_hundredths(100)
+    );
 
     game.board
         .get_mut(third_ring)
@@ -240,10 +253,13 @@ fn unworked_third_ring_housing_drives_growth_across_the_map_seam() {
         .unwrap()
         .pillaged = true;
     assert_eq!(query::housing(&rules, &game, city), 2);
-    assert_eq!(breakdown(&rules, &game, city).hundredths, 200);
+    assert_eq!(breakdown(&rules, &game, city).hundredths, 250);
     assert_eq!(economy::growth_percent(&rules, &game, city), 0);
     economy::advance_growth(&rules, &mut game, city, 1800);
-    assert_eq!(game.cities.get(city).unwrap().food, 100);
+    assert_eq!(
+        game.cities.get(city).unwrap().food,
+        FoodBank::from_hundredths(100)
+    );
 }
 
 #[test]

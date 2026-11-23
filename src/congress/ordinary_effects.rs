@@ -14,7 +14,13 @@ fn player_delta(game: &Game, resolution: Resolution, actor: PlayerId, a: i32, b:
         .sum()
 }
 pub fn growth_percent(game: &Game, actor: PlayerId) -> i32 {
-    player_delta(game, Resolution::MigrationTreaty, actor, 20, -20)
+    growth_bonuses(game, actor).sum()
+}
+
+pub(crate) fn growth_bonuses(game: &Game, actor: PlayerId) -> impl Iterator<Item = i32> + '_ {
+    laws(game, Resolution::MigrationTreaty)
+        .filter(move |e| e.target == Target::Player(actor))
+        .map(|e| if e.side == Side::A { 20 } else { -20 })
 }
 pub fn loyalty_delta(game: &Game, actor: PlayerId) -> i32 {
     player_delta(game, Resolution::MigrationTreaty, actor, -5, 5)
