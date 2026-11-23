@@ -1406,34 +1406,30 @@ impl<'a> StepQuery<'a, '_> {
         let origin = self.unit.plot;
         let mut first = [PlotId(0); 6];
         let neighbors = self.geometry.neighbors_into(origin, &mut first);
-        neighbors
-            .iter()
-            .copied()
-            .chain(neighbors.iter().flat_map(|&plot| {
-                let mut adjacent = [PlotId(0); 6];
-                let len = self.geometry.neighbors_into(plot, &mut adjacent).len();
-                adjacent.into_iter().take(len)
-            }))
-            .filter(|&plot| {
-                crate::unit_orders::validate_move_to_endpoint(origin, self.geometry, plot, |plot| {
-                    self.facts.tile(plot).is_some()
+        let mut suggestions = Vec::with_capacity(neighbors.len() * 7);
+        suggestions.extend(neighbors.iter().copied());
+        suggestions.extend(neighbors.iter().flat_map(|&plot| {
+            let mut adjacent = [PlotId(0); 6];
+            let len = self.geometry.neighbors_into(plot, &mut adjacent).len();
+            adjacent.into_iter().take(len)
+        }));
+        // Generated coordinates are valid. Each distinct endpoint needs one disclosed tile check.
+        suggestions.sort_unstable();
+        suggestions.dedup();
+        suggestions.retain(|&plot| {
+            plot != origin
+                && self.facts.visible(plot)
+                && self.facts.tile(plot).is_some_and(|tile| {
+                    (tile.city.is_none() || tile.owner == Some(self.facts.actor()))
+                        && (super::terrain_entry_allowed_with_passage(
+                            &caps,
+                            tile,
+                            caps.domain == Domain::Sea
+                                && self.facts.naval_passage(self.rules, plot),
+                        ) || caps.domain == Domain::Land && self.facts.deck(self.rules, plot))
                 })
-                .is_ok()
-                    && self.facts.visible(plot)
-                    && self.facts.tile(plot).is_some_and(|tile| {
-                        (tile.city.is_none() || tile.owner == Some(self.facts.actor()))
-                            && (super::terrain_entry_allowed_with_passage(
-                                &caps,
-                                tile,
-                                caps.domain == Domain::Sea
-                                    && self.facts.naval_passage(self.rules, plot),
-                            ) || caps.domain == Domain::Land
-                                && self.facts.deck(self.rules, plot))
-                    })
-            })
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect()
+        });
+        suggestions
     }
 }
 

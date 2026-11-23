@@ -2311,6 +2311,12 @@ fn move_to_keeps_sorted_suggestions_and_route_ties_on_a_narrow_wrapped_map() {
         view.plan_move_to(unit, PlotId(4)),
         Some(vec![PlotId(2), PlotId(4)])
     );
+
+    let player = sim.game.players.get_mut(OWNER).unwrap();
+    player.visible.remove(&PlotId(1));
+    player.known_plots.remove(&PlotId(3));
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.move_to_suggestions(unit), [2, 4, 5].map(PlotId));
 }
 
 #[test]
