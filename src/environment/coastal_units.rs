@@ -1,6 +1,6 @@
 //! Unit handling before a Coastal Lowland becomes Coast.
 use crate::{
-    MovementPoints, bridges, canals, espionage, geography,
+    bridges, canals, espionage, geography,
     hex::{Board, Hex},
     ids::{Id, PlotId, UnitId},
     model::{Feature, Game, Terrain},
@@ -54,7 +54,11 @@ pub(super) fn relocate(rules: &Ruleset, game: &mut Game, plot: PlotId, areas: &m
             continue;
         }
         if trade::is_trader(&unit.kind) {
-            relocate_trader(game, id, plot);
+            if let Some(route) = trade::unit_route(game, id) {
+                trade::cancel(game, route);
+            } else {
+                trade::recall_stock_trader(game, id, None, None);
+            }
             continue;
         }
         let Some(capabilities) = query::movement_capabilities(rules, game, id) else {
@@ -73,30 +77,6 @@ pub(super) fn relocate(rules: &Ruleset, game: &mut Game, plot: PlotId, areas: &m
             unit.embarked = embarked;
             unit.mark_activity();
         }
-    }
-}
-
-fn relocate_trader(game: &mut Game, id: UnitId, origin: PlotId) {
-    if let Some(route) = trade::unit_route(game, id) {
-        trade::cancel(game, route);
-        return;
-    }
-    let owner = game.units.get(id).unwrap().owner;
-    let Some(player) = game.players.get(owner).filter(|player| player.alive) else {
-        return;
-    };
-    let closest = player
-        .cities
-        .iter()
-        .filter_map(|&id| game.cities.get(id))
-        .filter(|city| city.owner == owner)
-        .filter_map(|city| Some((game.board.distance(origin, city.plot)?, city.plot)))
-        .min_by_key(|&(distance, _)| distance);
-    if let Some((_, plot)) = closest.filter(|&(distance, _)| distance != 0) {
-        let unit = game.units.relocate(id, plot).unwrap();
-        unit.embarked = false;
-        unit.mark_activity();
-        unit.movement = MovementPoints::ZERO;
     }
 }
 

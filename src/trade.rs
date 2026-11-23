@@ -17,7 +17,7 @@ pub struct State {
     // The establishment command already spent this activation's movement.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     launched_this_activation: BTreeSet<TradeRouteId>,
-    /// Nonadjacent leg indexes admitted at launch. Live traversal checks the directed map edge.
+    /// Nonadjacent leg indexes admitted at launch.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     portal_legs: BTreeMap<TradeRouteId, BTreeSet<usize>>,
 }
@@ -89,7 +89,7 @@ pub struct TradeRoute {
 }
 impl TradeRoute {
     /// Eligibility for a live route or an idle Trader's preview.
-    /// Passage along its next leg is checked when the Trader advances.
+    /// Authored routes check passage along the next leg when the Trader advances.
     pub(crate) fn is_operating(&self, game: &Game) -> bool {
         let (Some(origin), Some(destination), Some(owner), Some(trader)) = (
             game.cities.get(self.origin),
@@ -396,7 +396,7 @@ pub(crate) fn apply_plan(
     }
     events
 }
-/// Cancelled routes return the original unit to a surviving owned city; no new unit is minted.
+/// Cancel a route and recall its Trader to an owned city when one is available.
 pub fn cancel(game: &mut Game, id: TradeRouteId) {
     cancel_except(game, id, None);
 }
@@ -416,20 +416,59 @@ fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
     else {
         return;
     };
-    let home = game
+    let origin = game
         .cities
         .get(r.origin)
         .filter(|c| c.owner == r.owner && excluded != Some(r.origin))
-        .map(|c| c.plot)
-        .or_else(|| {
-            game.cities
-                .iter()
-                .find_map(|(id, c)| (c.owner == r.owner && excluded != Some(id)).then_some(c.plot))
-        });
-    let u = game
+        .map(|c| c.plot);
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        recall_stock_trader(game, r.trader, origin, excluded);
+        return;
+    }
+    let home = origin.or_else(|| {
+        game.cities
+            .iter()
+            .find_map(|(id, c)| (c.owner == r.owner && excluded != Some(id)).then_some(c.plot))
+    });
+    let from = unit.plot;
+    finish_recall(game, r.trader, home, from);
+}
+
+pub(crate) fn recall_stock_trader(
+    game: &mut Game,
+    trader: UnitId,
+    preferred: Option<PlotId>,
+    excluded: Option<CityId>,
+) {
+    let Some(unit) = game
         .units
-        .relocate(r.trader, home.unwrap_or(unit.plot))
-        .unwrap();
+        .get(trader)
+        .filter(|u| is_trader(&u.kind) && u.hp > 0)
+    else {
+        return;
+    };
+    let Some(owner) = game.players.get(unit.owner).filter(|player| player.alive) else {
+        return;
+    };
+    let from = unit.plot;
+    let home = preferred.or_else(|| {
+        owner
+            .cities
+            .iter()
+            .filter(|&&id| excluded != Some(id))
+            .filter_map(|&id| game.cities.get(id))
+            .filter(|city| city.owner == unit.owner)
+            .filter_map(|city| Some((game.board.distance(from, city.plot)?, city.plot)))
+            .min_by_key(|&(distance, _)| distance)
+            .map(|(_, plot)| plot)
+    });
+    if home.is_some_and(|plot| plot != from) {
+        finish_recall(game, trader, home, from);
+    }
+}
+
+fn finish_recall(game: &mut Game, trader: UnitId, home: Option<PlotId>, from: PlotId) {
+    let u = game.units.relocate(trader, home.unwrap_or(from)).unwrap();
     if home.is_some() {
         u.embarked = false;
     }
@@ -447,6 +486,17 @@ fn cancel_city_routes(game: &mut Game, city: CityId) {
         .collect();
     for id in ids {
         cancel_except(game, id, Some(city));
+    }
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID
+        && let Some(state) = game.cities.get(city)
+    {
+        let owner = state.owner;
+        for trader in game.units.ids_at_plot_in_entry_order(state.plot) {
+            let unit = game.units.get(trader).unwrap();
+            if unit.owner == owner && is_trader(&unit.kind) && !is_active_trader(game, trader) {
+                recall_stock_trader(game, trader, None, Some(city));
+            }
+        }
     }
 }
 pub fn city_removed(game: &mut Game, city: CityId) {
@@ -500,19 +550,22 @@ fn advance_route(rules: &Ruleset, game: &mut Game, id: TradeRouteId) -> Option<S
     } else {
         r.path_index + 1
     };
-    let current = (
-        r.path[r.path_index],
-        r.domain_at(game, r.path_index) == RouteDomain::Sea,
-    );
-    let next = (
-        r.path[next_index],
-        r.domain_at(game, next_index) == RouteDomain::Sea,
-    );
-    if path::cliff_blocked(rules, game, actor, current, next, false)
-        || !path::step_allowed(rules, game, actor, r.origin, r.destination, current, next)
-    {
-        cancel(game, id);
-        return Some("Trade route interrupted by an impassable route segment".into());
+    // Stock Traders follow their established itinerary even when a segment changes.
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        let current = (
+            r.path[r.path_index],
+            r.domain_at(game, r.path_index) == RouteDomain::Sea,
+        );
+        let next = (
+            r.path[next_index],
+            r.domain_at(game, next_index) == RouteDomain::Sea,
+        );
+        if path::cliff_blocked(rules, game, actor, current, next, false)
+            || !path::step_allowed(rules, game, actor, r.origin, r.destination, current, next)
+        {
+            cancel(game, id);
+            return Some("Trade route interrupted by an impassable route segment".into());
+        }
     }
     r.elapsed_turns += 1;
     r.path_index = next_index;

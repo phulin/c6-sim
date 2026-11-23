@@ -1440,7 +1440,10 @@ fn start_emergency_diplomacy(game: &mut Game, index: usize) {
         }
     }
     game.systems.congress.competitions[index].previous_open_borders = borders;
-    if !religious && let Some(target) = target {
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID
+        && !religious
+        && let Some(target) = target
+    {
         let routes: Vec<_> = game
             .trade_routes
             .iter()

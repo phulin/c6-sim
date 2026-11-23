@@ -106,7 +106,17 @@ pub fn trade_allowed_from_facts(
         })
 }
 pub fn trade_allowed(game: &Game, a: PlayerId, b: PlayerId) -> bool {
-    trade_allowed_from_facts(&game.systems.congress.active, game.turn, a, b)
+    !trade_policy_applies(game, a, b)
+        || trade_allowed_from_facts(&game.systems.congress.active, game.turn, a, b)
+}
+
+pub(super) fn trade_policy_applies(game: &Game, a: PlayerId, b: PlayerId) -> bool {
+    game.ruleset_id != crate::content::STOCK_RULESET_ID
+        || [a, b].into_iter().all(|id| {
+            game.players
+                .get(id)
+                .is_some_and(|player| player.kind == PlayerKind::Major)
+        })
 }
 pub fn luxury_amenity_delta(game: &Game, resource: &str, count: i32) -> i32 {
     active(game, Resolution::LuxuryPolicy)

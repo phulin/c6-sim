@@ -852,6 +852,7 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             }
         } else if e.resolution != Resolution::DiplomaticVictory {
             if e.resolution == Resolution::TradePolicy && e.side == Side::B {
+                let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
                 let interrupted: Vec<_> = game
                     .trade_routes
                     .iter()
@@ -860,15 +861,19 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                             .get(r.origin)
                             .zip(game.cities.get(r.destination))
                             .is_some_and(|(a, b)| {
-                                a.owner != b.owner
-                                    && (e.target == Target::Player(a.owner)
-                                        || e.target == Target::Player(b.owner))
+                                effects::trade_policy_applies(game, a.owner, b.owner)
+                                    && (!stock || trade_allowed(game, a.owner, b.owner))
+                                    && !trade_allowed_from_facts(
+                                        std::slice::from_ref(&e),
+                                        game.turn,
+                                        a.owner,
+                                        b.owner,
+                                    )
                             })
                     })
                     .map(|(id, _)| id)
                     .collect();
                 for id in interrupted {
-                    // Use the simulator's usual interruption rules to return the Trader.
                     crate::trade::cancel(game, id);
                 }
             }

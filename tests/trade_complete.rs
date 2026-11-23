@@ -20,12 +20,18 @@ use c6_sim::{
 };
 use std::sync::Arc;
 fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
+    fixture_with_city_states(width, 0)
+}
+fn fixture_with_city_states(
+    width: u32,
+    city_states: u32,
+) -> (Ruleset, Game, CityId, CityId, UnitId) {
     let mut rules = stock_ruleset();
     let mut g = new_game(
         &rules,
         GameConfig {
             major_players: 2,
-            city_states: 0,
+            city_states,
             barbarians: false,
             tribal_villages: false,
             ..Default::default()
@@ -49,12 +55,15 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         p.known_plots.clear();
         p.cities.clear();
         p.capital = None;
-        p.civilization = "america".into();
-        p.leader = "teddy_roosevelt".into();
+        p.capital_identity = None;
+        if p.kind == PlayerKind::Major {
+            p.civilization = "america".into();
+            p.leader = "teddy_roosevelt".into();
+            p.civics.insert("foreign_trade".into());
+            p.met.insert(PlayerId(1 - id.0));
+        }
         p.visible = g.board.ids().collect();
         p.discovered = (*p.visible).clone();
-        p.civics.insert("foreign_trade".into());
-        p.met.insert(PlayerId(1 - id.0));
     }
     let a = city(&mut g, PlayerId(0), PlotId(0));
     let b = city(&mut g, PlayerId(0), PlotId(width - 1));
@@ -357,21 +366,43 @@ fn final_route_step_credits_income_before_releasing_the_original_trader() {
 }
 
 #[test]
-fn trade_policy_embargo_returns_both_traders_from_sea_and_preserves_domestic_trade() {
+fn trade_policy_embargo_recalls_major_traders_and_preserves_domestic_and_minor_routes() {
     use c6_sim::congress::{
         Agenda, Command as CongressCommand, Enactment, Resolution, Session, Side, Target,
     };
 
-    let (rules, mut game, origin, domestic_destination, outgoing) = fixture(9);
+    let (rules, mut game, origin, domestic_destination, outgoing) = fixture_with_city_states(9, 1);
     let (actor, other) = (PlayerId(0), PlayerId(1));
     let foreign = city(&mut game, other, PlotId(3));
     let domestic_origin = city(&mut game, actor, PlotId(5));
+    let (minor, _) = game
+        .players
+        .iter()
+        .find(|(_, p)| p.kind == PlayerKind::CityState)
+        .unwrap();
+    let minor_destination = city(&mut game, minor, PlotId(7));
     let incoming = add_unit(&mut game, other, "trader", PlotId(3));
     let domestic = add_unit(&mut game, actor, "trader", PlotId(5));
+    let minor_trader = add_unit(&mut game, actor, "trader", PlotId(5));
+    game.players.get_mut(actor).unwrap().met.insert(minor);
+    game.players.get_mut(minor).unwrap().met.insert(actor);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .modifiers
+        .push(c6_sim::modifier::Modifier {
+            target: c6_sim::modifier::Target::Player,
+            condition: c6_sim::modifier::Condition::Always,
+            effect: c6_sim::modifier::Effect::TradeCapacity(1),
+        });
     for plot in [PlotId(1), PlotId(2)] {
         game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
-    for (player, city) in [(actor, foreign), (other, origin)] {
+    for (player, city) in [
+        (actor, foreign),
+        (other, origin),
+        (actor, minor_destination),
+    ] {
         let plot = game.cities.get(city).unwrap().plot;
         let remembered = game.board.get(plot).unwrap().clone();
         let state = game.players.get_mut(player).unwrap();
@@ -390,7 +421,11 @@ fn trade_policy_embargo_returns_both_traders_from_sea_and_preserves_domestic_tra
     for (player, orders) in [
         (
             actor,
-            &[(outgoing, foreign), (domestic, domestic_destination)][..],
+            &[
+                (outgoing, foreign),
+                (domestic, domestic_destination),
+                (minor_trader, minor_destination),
+            ][..],
         ),
         (other, &[(incoming, origin)][..]),
     ] {
@@ -417,12 +452,14 @@ fn trade_policy_embargo_returns_both_traders_from_sea_and_preserves_domestic_tra
         sim.execute(player, EngineCommand::EndTurn).unwrap();
     }
     let domestic_route = trade::unit_route(&sim.game, domestic).unwrap();
+    let minor_route = trade::unit_route(&sim.game, minor_trader).unwrap();
     let vote = EngineCommand::System(SystemCommand::Congress(CongressCommand::Vote {
         agenda: 0,
         side: Side::B,
         target: Target::Player(actor),
         votes: 1,
     }));
+    sim.game.active_player = actor;
     sim.game.phase = c6_sim::model::Phase::WorldCongress(c6_sim::congress::VotingSession::Regular);
     sim.game.systems.congress.session = Some(Session {
         opened: sim.game.turn,
@@ -444,6 +481,25 @@ fn trade_policy_embargo_returns_both_traders_from_sea_and_preserves_domestic_tra
     let moments = sim.game.systems.environment.historic_moments.clone();
     let mut replay =
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    let mut already_embargoed = Simulator {
+        rules: replay.rules.clone(),
+        game: replay.game.clone(),
+    };
+    already_embargoed.game.systems.congress.active[0].side = Side::B;
+    let before = already_embargoed
+        .game
+        .trade_routes
+        .ids()
+        .collect::<Vec<_>>();
+    already_embargoed.execute(other, vote.clone()).unwrap();
+    assert_eq!(
+        already_embargoed
+            .game
+            .trade_routes
+            .ids()
+            .collect::<Vec<_>>(),
+        before
+    );
     sim.execute(other, vote.clone()).unwrap();
     replay.execute(other, vote).unwrap();
 
@@ -453,12 +509,12 @@ fn trade_policy_embargo_returns_both_traders_from_sea_and_preserves_domestic_tra
     );
     assert_eq!(
         sim.game.trade_routes.ids().collect::<Vec<_>>(),
-        [domestic_route]
+        [domestic_route, minor_route]
     );
     assert_eq!(sim.game.units.len(), unit_count);
     assert_eq!(
         sim.game.players.get(actor).unwrap().units,
-        [outgoing, domestic]
+        [outgoing, domestic, minor_trader]
     );
     assert_eq!(sim.game.players.get(other).unwrap().units, [incoming]);
     for (trader, home) in [(outgoing, origin), (incoming, foreign)] {
@@ -482,6 +538,8 @@ fn trade_policy_embargo_returns_both_traders_from_sea_and_preserves_domestic_tra
         )
         .is_err()
     );
+    trade::on_player_turn(&sim.rules, &mut sim.game, actor);
+    assert!(sim.game.trade_routes.contains(minor_route));
     sim.execute(
         actor,
         trade_order(Command::ChangeOrigin {
@@ -871,6 +929,51 @@ fn cancellation_returns_unit_without_creating_a_post() {
     assert!(!trade::has_post(&g, b, PlayerId(0)));
     assert!(!trade::is_active_trader(&g, u));
 }
+
+#[test]
+fn declaring_war_immediately_recalls_both_traders_to_their_origins() {
+    use c6_sim::diplomacy::{self, CasusBelli};
+
+    let (rules, mut game, origin, _, outgoing) = fixture(7);
+    let (actor, other) = (PlayerId(0), PlayerId(1));
+    let foreign = city(&mut game, other, PlotId(4));
+    let incoming = add_unit(&mut game, other, "trader", PlotId(4));
+    for plot in [PlotId(1), PlotId(2), PlotId(3)] {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    for (owner, trader, destination) in [(actor, outgoing, foreign), (other, incoming, origin)] {
+        let plot = game.cities.get(destination).unwrap().plot;
+        let remembered = game.board.get(plot).unwrap().clone();
+        let player = game.players.get_mut(owner).unwrap();
+        player.known_plots.insert(plot, remembered);
+        player.technologies.insert("celestial_navigation".into());
+        let order = Command::Establish {
+            trader,
+            destination,
+        };
+        trade::validate(&rules, &game, owner, &order).unwrap();
+        trade::apply(&rules, &mut game, owner, order);
+        assert!(game.units.get(trader).unwrap().embarked);
+    }
+    let war = diplomacy::Command::DeclareWar {
+        target: other,
+        casus_belli: CasusBelli::Surprise,
+    };
+    diplomacy::apply_checked(&rules, &mut game, actor, war).unwrap();
+
+    assert!(game.trade_routes.is_empty());
+    assert!(game.systems.trade.trading_posts.is_empty());
+    for (owner, trader, home) in [(actor, outgoing, origin), (other, incoming, foreign)] {
+        assert_eq!(game.players.get(owner).unwrap().units, [trader]);
+        let unit = game.units.get(trader).unwrap();
+        assert_eq!(unit.plot, game.cities.get(home).unwrap().plot);
+        assert!(!unit.embarked);
+        assert!(unit.movement.is_empty());
+        assert_eq!(unit.standing_order, StandingOrder::None);
+    }
+    trade::validate_state(&game).unwrap();
+}
+
 #[test]
 fn fallout_ends_trade_and_removes_live_unit_references_immediately() {
     let (rules, mut game, _, destination, trader) = fixture(5);
@@ -1834,6 +1937,76 @@ fn captured_origin_recalls_to_another_city_and_preserves_its_posts() {
     assert_eq!(g.units.get(u).unwrap().plot, g.cities.get(b).unwrap().plot);
     assert!(trade::has_post(&g, a, PlayerId(0)));
 }
+
+#[test]
+fn stock_recall_from_lost_origin_uses_nearest_city_in_roster_order() {
+    let (rules, mut game, origin, destination, trader) = fixture(11);
+    let owner = PlayerId(0);
+    let left = city(&mut game, owner, PlotId(3));
+    let right = city(&mut game, owner, PlotId(5));
+    let idle = add_unit(&mut game, owner, "trader", PlotId(0));
+    let roster = &mut game.players.get_mut(owner).unwrap().cities;
+    assert_eq!(roster, &[origin, destination, left, right]);
+    roster.swap(2, 3);
+
+    let route = start(&rules, &mut game, trader, destination);
+    for _ in 0..3 {
+        advance_trade_turn(&rules, &mut game, owner);
+    }
+    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(4));
+    c6_sim::engine::transfer_city(&rules, &mut game, origin, PlayerId(1)).unwrap();
+
+    assert!(!game.trade_routes.contains(route));
+    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(5));
+    assert!(game.units.get(trader).unwrap().movement.is_empty());
+    assert_eq!(game.units.get(idle).unwrap().plot, PlotId(3));
+    assert!(game.units.get(idle).unwrap().movement.is_empty());
+    assert_eq!(game.players.get(owner).unwrap().units, [trader, idle]);
+    assert!(game.systems.trade.trading_posts.is_empty());
+    trade::validate_state(&game).unwrap();
+}
+
+#[test]
+fn stock_recall_without_relocation_preserves_trader_state() {
+    let (rules, mut game, origin, destination, trader) = fixture(3);
+    let owner = PlayerId(0);
+    c6_sim::engine::transfer_city(&rules, &mut game, destination, PlayerId(1)).unwrap();
+    let plot = game.cities.get(destination).unwrap().plot;
+    let remembered = game.board.get(plot).unwrap().clone();
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .known_plots
+        .insert(plot, remembered);
+    let route = start(&rules, &mut game, trader, destination);
+    let no_home = game.clone();
+    for _ in 0..3 {
+        advance_trade_turn(&rules, &mut game, owner);
+    }
+    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(0));
+    assert_eq!(no_home.units.get(trader).unwrap().plot, PlotId(1));
+    for (mut game, loses_origin) in [(game, false), (no_home, true)] {
+        let unit = game.units.get_mut(trader).unwrap();
+        unit.movement = c6_sim::MovementPoints::from_whole(1);
+        unit.standing_order = StandingOrder::Hold;
+        let before = serde_json::to_value(unit).unwrap();
+
+        if loses_origin {
+            trade::city_removed(&mut game, origin);
+        } else {
+            trade::cancel(&mut game, route);
+        }
+
+        assert!(!game.trade_routes.contains(route));
+        assert_eq!(
+            serde_json::to_value(game.units.get(trader).unwrap()).unwrap(),
+            before
+        );
+        assert!(game.systems.trade.trading_posts.is_empty());
+        trade::validate_state(&game).unwrap();
+    }
+}
+
 #[test]
 fn raid_total_war_and_legacy_policy_modifiers_are_scoped_for_trade_plunder() {
     let (mut r, mut g, _, b, u) = fixture(5);
@@ -3456,8 +3629,10 @@ fn quick_medieval_routes_scale_base_and_era_turns_separately() {
 }
 
 #[test]
-fn pillaged_tunnel_interrupts_a_live_route_and_returns_its_trader() {
-    let (r, mut g, _, b, u) = fixture(5);
+fn pillaged_tunnel_interrupts_an_authored_route_and_returns_its_trader() {
+    let (mut r, mut g, _, b, u) = fixture(5);
+    r.id = "authored_trade".into();
+    g.ruleset_id = r.id.clone();
     let tile = g.board.get_mut(PlotId(2)).unwrap();
     tile.terrain = Terrain::Mountain;
     tile.improvement = Some(Improvement {
@@ -3480,7 +3655,7 @@ fn pillaged_tunnel_interrupts_a_live_route_and_returns_its_trader() {
 }
 
 #[test]
-fn stock_route_skips_the_mountain_and_checks_the_live_tunnel_leg() {
+fn stock_route_skips_the_mountain_and_keeps_the_established_tunnel_leg() {
     let (rules, mut game, _, destination, trader) = fixture(7);
     let actor = PlayerId(0);
     c6_sim::engine::transfer_city(&rules, &mut game, destination, PlayerId(1)).unwrap();
@@ -3564,8 +3739,8 @@ fn stock_route_skips_the_mountain_and_checks_the_live_tunnel_leg() {
     advance_trade_turn(&rules, &mut game, actor);
     assert_eq!(game.units.get(trader).unwrap().plot, PlotId(2));
     advance_trade_turn(&rules, &mut game, actor);
-    assert!(!game.trade_routes.contains(id));
-    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(0));
+    assert!(game.trade_routes.contains(id));
+    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(4));
     trade::validate_state(&game).unwrap();
 }
 
@@ -3814,29 +3989,30 @@ fn trader_outside_an_owned_city_can_transfer_but_cannot_establish() {
 }
 
 #[test]
-fn idle_trader_can_transfer_after_its_city_changes_owner_or_is_razed() {
+fn stock_idle_trader_is_recalled_when_its_city_changes_owner_or_is_razed() {
     let (rules, mut game, home, lost, trader) = fixture(5);
     let actor = PlayerId(0);
     let recipient = PlayerId(1);
     let lost_plot = game.cities.get(lost).unwrap().plot;
     game.units.get_mut(trader).unwrap().plot = lost_plot;
-    c6_sim::engine::transfer_city(&rules, &mut game, lost, recipient).unwrap();
+    let mut transferred = game.clone();
+    c6_sim::engine::transfer_city(&rules, &mut transferred, lost, recipient).unwrap();
     let rules = Arc::new(rules);
     let mut razing = Simulator {
         rules: rules.clone(),
-        game: game.clone(),
+        game,
     };
-    razing.game.active_player = recipient;
+    razing.game.cities.get_mut(lost).unwrap().founder = recipient;
     razing.game.systems.pending_captures.insert(
         lost,
         PendingCapture {
-            captor: recipient,
-            previous_owner: actor,
+            captor: actor,
+            previous_owner: recipient,
         },
     );
     razing
         .execute(
-            recipient,
+            actor,
             EngineCommand::System(SystemCommand::ResolveCapturedCity {
                 city: lost,
                 disposition: CaptureDisposition::Raze,
@@ -3844,20 +4020,13 @@ fn idle_trader_can_transfer_after_its_city_changes_owner_or_is_razed() {
         )
         .unwrap();
     assert!(!razing.game.cities.contains(lost));
-    razing.game.active_player = actor;
-    for game in [game, razing.game] {
-        let mut sim = Simulator::new(rules.clone(), game).unwrap();
-        assert_eq!(sim.game.units.get(trader).unwrap().plot, lost_plot);
+    for game in [transferred, razing.game] {
+        let sim = Simulator::new(rules.clone(), game).unwrap();
+        let unit = sim.game.units.get(trader).unwrap();
+        assert_eq!(unit.plot, sim.game.cities.get(home).unwrap().plot);
+        assert!(unit.movement.is_empty());
         let unavailable = trade_order(Command::ChangeOrigin { trader, city: lost });
-        let recovery = trade_order(Command::ChangeOrigin { trader, city: home });
         assert!(!sim.player_view().unwrap().allows(&unavailable).unwrap());
-        assert!(sim.execute(actor, unavailable).is_err());
-        assert!(sim.player_view().unwrap().allows(&recovery).unwrap());
-        sim.execute(actor, recovery).unwrap();
-        assert_eq!(
-            sim.game.units.get(trader).unwrap().plot,
-            sim.game.cities.get(home).unwrap().plot
-        );
     }
 }
 
