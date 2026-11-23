@@ -588,7 +588,7 @@ fn world_era_countdown_observes_the_latest_boundary_with_or_without_readiness() 
 #[test]
 fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future() {
     let rules = Arc::new(Ruleset::stock());
-    let g = new_game(
+    let mut g = new_game(
         &rules,
         GameConfig {
             game_speed: GameSpeed::Marathon,
@@ -597,6 +597,13 @@ fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future
         },
     )
     .unwrap();
+    // The compatibility check rewinds the snapshot turn, so exclude Forest Fires
+    // whose active tile deadlines depend on the turn of ignition.
+    for tile in &mut g.board.plots {
+        if matches!(tile.feature, Some(Feature::Woods | Feature::Rainforest)) {
+            vegetation_fixture::clear_feature(tile);
+        }
+    }
     let mut original = Simulator::new(Arc::clone(&rules), g).unwrap();
     let g = &mut original.game;
     let opening_turn = g.turn;

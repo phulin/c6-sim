@@ -82,15 +82,17 @@ fn contact_award_leaves_borders_and_second_envoy_claims_the_shared_next_tile() {
     assert_eq!(diplomacy::effective_envoys(&sim.game, A, CS), 1);
     assert_eq!(size(&sim, city), opening_size);
 
+    let mut expected_rng = sim.game.rng.clone();
     let next = economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
-    let rng = sim.game.rng.clone();
+    assert_eq!(sim.game.rng, expected_rng);
+    expected_rng.gameplay.next_u64();
     send(&mut sim, A);
     assert_eq!(diplomacy::effective_envoys(&sim.game, A, CS), 2);
     assert_eq!(diplomacy::suzerain(&sim.game, CS), None);
     assert_eq!(size(&sim, city), opening_size + 1);
     assert_eq!(sim.game.board.get(next).unwrap().owner, Some(CS));
     assert!(sim.game.cities.get(city).unwrap().territory.contains(&next));
-    assert_eq!(sim.game.rng, rng);
+    assert_eq!(sim.game.rng, expected_rng);
 }
 
 #[test]

@@ -293,7 +293,7 @@ fn same_kind_can_be_reissued_next_era_but_not_after_completion_in_current_era() 
         target: MAJOR,
         quest: Quest::TrainUnit("archer".into()),
     };
-    let rng = serde_json::to_string(&sim.game.rng).unwrap();
+    let mut expected_rng = sim.game.rng.clone();
     for era in [Era::Ancient, Era::Classical] {
         sim.game.world.era = era;
         assert!(space(&sim).contains(&issue(MAJOR, Quest::TrainUnit("archer".into()))));
@@ -301,12 +301,15 @@ fn same_kind_can_be_reissued_next_era_but_not_after_completion_in_current_era() 
         d::on_unit_acquired(&sim.rules, &mut sim.game, MAJOR, "archer");
         let expected = if era == Era::Ancient { 1 } else { 2 };
         assert_eq!(d::effective_envoys(&sim.game, MAJOR, ISSUER), expected);
+        if era == Era::Classical {
+            expected_rng.gameplay.next_u64(); // The second Envoy expands the city-state's borders.
+        }
         d::on_unit_acquired(&sim.rules, &mut sim.game, MAJOR, "archer");
         assert_eq!(d::effective_envoys(&sim.game, MAJOR, ISSUER), expected);
         assert!(d::validate(&sim.rules, &sim.game, ISSUER, &command).is_err());
         assert!(!space(&sim).contains(&issue(MAJOR, Quest::TrainUnit("archer".into()))));
+        assert_eq!(sim.game.rng, expected_rng);
     }
-    assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
 }
 
 #[test]
