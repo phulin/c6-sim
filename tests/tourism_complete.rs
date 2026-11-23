@@ -560,10 +560,10 @@ fn each_source_settles_only_its_own_truncated_tourist_share() {
     g.players.get_mut(a).unwrap().team = Some(1);
     g.players.get_mut(b).unwrap().team = Some(1);
     culture::settle_dominance(&mut g);
-    assert_eq!(culture::visiting_tourists(&g, a), 0);
+    assert_eq!(culture::visiting_tourists(&g, a), 1); // Settled stock visits survive a team change.
     assert_eq!(theirs(&g), 1); // Team changes do not settle unrelated pairs.
     assert!(!culture::culturally_dominates(&g, a, b));
-    assert!(!culture::culturally_dominates(&g, a, d));
+    assert!(culture::culturally_dominates(&g, a, d)); // Retained at equality.
 
     let own = rankings(&r, &g, b);
     assert!(!own.culture_rivals.contains_key(&a));
@@ -1115,11 +1115,7 @@ fn st_basils_cathedral_adds_base_relic_tourism_to_reliquaries() {
         beliefs: ["reliquaries".into()].into(),
     });
     for city in [host, neighbor] {
-        game.cities
-            .get_mut(city)
-            .unwrap()
-            .religion_followers
-            .insert(religion, 5);
+        c6_sim::religion::force_majority(&mut game, city, religion);
     }
     game.world.wonders.remove(wonder);
     check(&game, [2400, 2400]);
