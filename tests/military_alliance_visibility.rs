@@ -341,6 +341,30 @@ fn sight_does_not_cross_agreements_and_war_retracts_only_alliance_sight() {
     assert!(!sees(&sim.game, PLAYER, THIRD_PLOT));
     assert!(!sees(&sim.game, THIRD, PLAYER_PLOT));
 
+    // Only the emergency partners need to rebuild their sight after this move.
+    // The ally still needs both the earlier and later owners' independent sight.
+    let player_sight = sim.game.players.get(PLAYER).unwrap().visible.clone();
+    let third_unit = sim.game.players.get(THIRD).unwrap().units[0];
+    let (old_edge, new_edge) = (PlotId(20), PlotId(15));
+    assert!(sees(&sim.game, ALLY, old_edge));
+    assert!(!sees(&sim.game, ALLY, new_edge));
+    sim.game.active_player = THIRD;
+    sim.decision_session()
+        .execute(
+            THIRD,
+            Command::MoveUnit {
+                unit: third_unit,
+                to: PlotId(17),
+            },
+        )
+        .unwrap();
+    assert_eq!(sim.game.players.get(PLAYER).unwrap().visible, player_sight);
+    assert!(sees(&sim.game, ALLY, PLAYER_PLOT));
+    assert!(sees(&sim.game, ALLY, new_edge));
+    assert!(!sees(&sim.game, ALLY, old_edge));
+    assert!(sees(&sim.game, THIRD, ALLY_PLOT));
+    assert!(!sees(&sim.game, THIRD, PLAYER_PLOT));
+
     diplomacy::enact_emergency_war(&mut sim.game, ALLY, PLAYER);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(!sees(&sim.game, PLAYER, ALLY_PLOT));

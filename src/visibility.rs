@@ -431,7 +431,6 @@ struct PlayerSight {
 }
 
 /// Visibility membership for publication and discovery plots in sight-source order.
-#[derive(Clone)]
 struct PublishedSight {
     plots: BTreeSet<PlotId>,
     additions: Vec<UnitSightAddition>,
@@ -590,12 +589,18 @@ fn refresh(
             }
         })
         .collect();
-    let needed_bases: BTreeSet<_> = observers
-        .iter()
-        .filter(|observer| observer.recalculate)
-        .flat_map(|observer| std::iter::once(observer.actor).chain(observer.partners()))
-        .filter(|id| game.players.get(*id).is_some())
-        .collect();
+    let mut needed_bases = BTreeSet::new();
+    let mut shared_bases = BTreeSet::new();
+    for observer in observers.iter().filter(|observer| observer.recalculate) {
+        needed_bases.insert(observer.actor);
+        for partner in observer
+            .partners()
+            .filter(|&id| game.players.get(id).is_some())
+        {
+            needed_bases.insert(partner);
+            shared_bases.insert(partner);
+        }
+    }
     let interests = SightInterests {
         rivers: river_names::has_pending_plots(rules, game),
         volcanoes: crate::environment::pending_volcanoes(rules, game),
@@ -610,7 +615,7 @@ fn refresh(
     let sight_interests = (discoveries || scout_reports).then_some(&interests);
     let ground_sight = sites.ground_sight();
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
-    let base_sight = collect_base_sight(
+    let mut base_sight = collect_base_sight(
         rules,
         game,
         &needed_bases,
@@ -709,7 +714,16 @@ fn refresh(
         let passage_for_player =
             passage.filter(|p| id == p.actor || partners.clone().any(|partner| partner == p.actor));
         let new_visible = sight.recalculate.then(|| {
-            let mut visible = base_sight[&id].clone();
+            let base = base_sight.get_mut(&id).expect("recalculated sight owner");
+            // Partners can still need the frozen base after its owner publishes sight.
+            let mut visible = PublishedSight {
+                plots: if shared_bases.contains(&id) {
+                    base.plots.clone()
+                } else {
+                    std::mem::take(&mut base.plots)
+                },
+                additions: std::mem::take(&mut base.additions),
+            };
             for partner in partners.clone() {
                 if let Some(sight) = base_sight.get(&partner) {
                     visible.plots.extend(sight.plots.iter().copied());
