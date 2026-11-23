@@ -231,13 +231,7 @@ fn works_validate_slots_swaps_and_theming() {
 }
 #[test]
 fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state() {
-    use c6_sim::{
-        Simulator,
-        action_space::{Availability, from_observation},
-        engine::Error,
-        systems::SystemCommand,
-        visibility::{Observation, observe_with_rules},
-    };
+    use c6_sim::{Simulator, action_space::Availability, engine::Error, systems::SystemCommand};
     use std::sync::Arc;
 
     let (rules, game, city) = fixture();
@@ -285,21 +279,15 @@ fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state()
         second: 0,
     };
     let wrap = |command| c6_sim::Command::System(SystemCommand::Culture(command));
-    let action_space = |sim: &Simulator| {
-        let view = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        let view: Observation =
-            serde_json::from_value(serde_json::to_value(view).unwrap()).unwrap();
-        from_observation(&sim.rules, &view)
-    };
+    let availability =
+        |sim: &Simulator, order: &Command| sim.player_view().unwrap().culture_availability(order);
     let check_scoped = |sim: &Simulator, order: &Command| {
         let player = sim.player_view().unwrap();
-        let named = action_space(sim);
-        let wrapped = wrap(order.clone());
+        let expected = availability(sim, order);
         assert_eq!(
-            player.culture_availability(order).as_ref(),
-            named.availability(&wrapped)
+            player.allows(&wrap(order.clone())).unwrap(),
+            expected.is_some()
         );
-        assert_eq!(player.allows(&wrapped).unwrap(), named.contains(&wrapped));
         let canonical = match order {
             Command::SwapWorks { first, second } if first > second => Command::SwapWorks {
                 first: *second,
@@ -325,7 +313,7 @@ fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state()
                 .iter()
                 .find(|choice| choice.command == canonical)
                 .map(|choice| &choice.availability),
-            named.availability(&wrapped),
+            expected.as_ref(),
         );
         assert_eq!(player.culture_work_ids().collect::<Vec<_>>(), [0, 1]);
         assert!(
@@ -368,12 +356,8 @@ fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state()
         .set_pillaged("art_museum", true);
     check_scoped(&sim, &swap);
     check_scoped(&sim, &move_work);
-    let space = action_space(&sim);
-    assert_eq!(space.availability(&wrap(swap.clone())), None);
-    assert_eq!(
-        space.availability(&wrap(move_work.clone())),
-        Some(&Availability::Known)
-    );
+    assert_eq!(availability(&sim, &swap), None);
+    assert_eq!(availability(&sim, &move_work), Some(Availability::Known));
     sim.validate(actor, &wrap(move_work.clone())).unwrap();
     for invalid in [
         swap.clone(),
@@ -402,10 +386,7 @@ fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state()
         .unwrap()
         .buildings
         .set_pillaged("art_museum", false);
-    assert_eq!(
-        action_space(&sim).availability(&wrap(swap.clone())),
-        Some(&Availability::Known)
-    );
+    assert_eq!(availability(&sim, &swap), Some(Availability::Known));
     check_scoped(&sim, &swap);
     check_scoped(&sim, &move_work);
     let report = sim.execute(actor, wrap(swap.clone())).unwrap();
@@ -420,17 +401,11 @@ fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state()
             sim.game.turn
         );
     }
-    assert_eq!(
-        action_space(&sim).availability(&wrap(move_work.clone())),
-        None
-    );
+    assert_eq!(availability(&sim, &move_work), None);
     assert_rejected(&mut sim, move_work.clone());
 
     sim.game.turn += 10;
-    assert_eq!(
-        action_space(&sim).availability(&wrap(move_work.clone())),
-        Some(&Availability::Known)
-    );
+    assert_eq!(availability(&sim, &move_work), Some(Availability::Known));
     check_scoped(&sim, &swap);
     check_scoped(&sim, &move_work);
     sim.execute(actor, wrap(move_work)).unwrap();
@@ -953,11 +928,10 @@ fn naturalists_cost_faith_and_parks_require_an_owned_diamond() {
 fn parks_offer_water_natural_wonders_but_reject_ordinary_water() {
     use c6_sim::{
         Simulator,
-        action_space::from_observation,
         geography::{self, NaturalWonder},
         hex::Hex,
         systems::SystemCommand,
-        visibility::{Observation, observe_with_rules, refresh_visibility},
+        visibility::refresh_visibility,
     };
     use std::sync::Arc;
 
@@ -1021,29 +995,38 @@ fn parks_offer_water_natural_wonders_but_reject_ordinary_water() {
     };
 
     let command = establish(&mut ordinary_water);
-    let view = observe_with_rules(&rules, &ordinary_water, actor).unwrap();
-    for plot in &plots[1..3] {
-        assert!(view.domains.derived_appeal.as_ref().unwrap()[plot] >= 2);
+    for &plot in &plots[1..3] {
+        assert!(geography::appeal(&rules, &ordinary_water, plot) >= 2);
     }
-    assert!(!from_observation(&rules, &view).contains(&command));
     let ordinary = Simulator {
         rules: rules.clone(),
         game: ordinary_water,
     };
+    assert!(!ordinary.player_view().unwrap().allows(&command).unwrap());
     assert!(ordinary.validate(actor, &command).is_err());
 
     let command = establish(&mut game);
-    let view = observe_with_rules(&rules, &game, actor).unwrap();
-    let mut view: Observation =
-        serde_json::from_slice(&serde_json::to_vec(&view).unwrap()).unwrap();
-    assert!(view.domains.derived_appeal.as_ref().unwrap()[&plots[3]] < 2);
+    assert!(geography::appeal(&rules, &game, plots[3]) < 2);
+    let mut undiscovered = Simulator {
+        rules: rules.clone(),
+        game: game.clone(),
+    };
+    undiscovered
+        .game
+        .systems
+        .geography
+        .knowledge
+        .get_mut(&actor)
+        .unwrap()
+        .wonders
+        .clear();
     assert!(
-        from_observation(&rules, &view).contains(&command),
-        "park choice missing with obligations {:?}",
-        view.pending_obligations
+        !undiscovered
+            .player_view()
+            .unwrap()
+            .allows(&command)
+            .unwrap()
     );
-    view.geography.wonders.clear();
-    assert!(!from_observation(&rules, &view).contains(&command));
 
     let mut sim = Simulator { rules, game };
     let c6_sim::Command::System(SystemCommand::Culture(Command::FoundPark { unit, .. })) = command

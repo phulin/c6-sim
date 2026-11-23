@@ -424,16 +424,10 @@ fn each_source_settles_only_its_own_truncated_tourist_share() {
     assert!(!culture::culturally_dominates(&g, a, b));
     assert!(!culture::culturally_dominates(&g, a, d));
 
-    let neutral = c6_sim::visibility::observe_with_rules(&r, &g, b).unwrap();
-    let rank = neutral.domains.world_rankings.unwrap();
-    let own = neutral.domains.culture.unwrap();
-    assert_eq!(rank.culture_rivals, own.rivals);
-    assert!(
-        own.rivals
-            .values()
-            .all(|rival| rival.visiting_tourists_from == 0)
-    );
-    assert_eq!(rank.civilizations[&c].culture.unwrap().visiting_tourists, 1);
+    let own = culture::observation(&r, &g, b);
+    assert!(!own.rivals.contains_key(&a));
+    assert_eq!(own.rivals[&c].visiting_tourists_from, 0);
+    assert_eq!(culture::visiting_tourists(&g, c), 1);
 }
 
 #[test]
@@ -1791,10 +1785,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         assert!(view.allows(&command).unwrap());
         assert!(view.rock_band_options(unit).iter().any(|option| matches!(&option.choices, ActionFamily::RockBand(choices) if choices.contains(&concert))));
         assert!(matches!(
-            sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .availability(&command),
+            view.rock_band_availability(&concert),
             Some(c6_sim::action_space::Availability::Conditional { .. })
         ));
     }
@@ -1922,7 +1913,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     );
 }
 #[test]
-fn observations_hide_other_peoples_works_and_bands_and_city_removal_preserves_ids() {
+fn culture_view_hides_foreign_works_and_city_removal_preserves_ids() {
     let (r, mut g, c, foreign) = fixture();
     g.systems
         .culture
@@ -1936,12 +1927,16 @@ fn observations_hide_other_peoples_works_and_bands_and_city_removal_preserves_id
         "theirs",
         PlayerId(1),
     ));
-    let obs = culture::observation(&r, &g, PlayerId(0));
-    assert_eq!(obs.works.len(), 1);
-    culture::on_city_removed(&mut g, c);
-    assert!(culture::observation(&r, &g, PlayerId(0)).works.is_empty());
-    assert_eq!(g.systems.culture.works.len(), 2);
-    assert_eq!(g.systems.culture.works[1].creator, "theirs");
+    let mut sim = c6_sim::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.culture_work_ids().collect::<Vec<_>>(), [0]);
+    culture::on_city_removed(&mut sim.game, c);
+    assert_eq!(sim.player_view().unwrap().culture_work_ids().next(), None);
+    assert_eq!(sim.game.systems.culture.works.len(), 2);
+    assert_eq!(sim.game.systems.culture.works[1].creator, "theirs");
 }
 #[test]
 fn performance_outcomes_cover_disbanding_and_tourism_government_rules() {

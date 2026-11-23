@@ -4,7 +4,6 @@ mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
-    action_space::ActionFamily,
     culture::{
         self, ArtifactOrigin, ArtifactProvenance, ArtifactType, Command as Dig, Site, SiteKind,
         Slot,
@@ -16,7 +15,6 @@ use c6_sim::{
     ordinary_content,
     rules::Ruleset,
     setup::{GameConfig, new_game},
-    visibility,
 };
 use std::sync::Arc;
 fn fixture() -> (Simulator, CityId, UnitId, PlayerId) {
@@ -109,11 +107,15 @@ fn dig(unit: UnitId, plot: PlotId, city: CityId, index: u8) -> Dig {
         },
     }
 }
-fn has_choice(sim: &Simulator, actor: PlayerId, command: &Dig) -> bool {
-    let o = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    culture::action_options(&sim.rules, &o)
+fn has_choice(sim: &Simulator, command: &Dig) -> bool {
+    let Dig::Excavate { unit, .. } = command else {
+        panic!("expected an excavation");
+    };
+    sim.player_view()
+        .unwrap()
+        .culture_options(culture::DecisionScope::Unit(*unit))
         .iter()
-        .any(|f| matches!(&f.choices, ActionFamily::Culture(cs) if cs.contains(command)))
+        .any(|choice| choice.command == *command)
 }
 fn nearby(sim: &Simulator, unit: UnitId) -> PlotId {
     let from = sim.game.units.get(unit).unwrap().plot;
@@ -161,20 +163,12 @@ fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
             }
             .into(),
         );
+        configuration_fixture::repair(&mut sim, actor);
         let command = dig(unit, plot, city, 0);
-        let observed = culture::observation_with_rules(&sim.rules, &sim.game, actor);
-        assert!(!observed.actions.unwrap().sites.contains_key(&plot));
-        assert!(
-            culture::observation_with_rules(&sim.rules, &sim.game, other)
-                .actions
-                .unwrap()
-                .sites
-                .contains_key(&plot)
-        );
         assert!(!culture::site_revealed(&sim.game, actor, plot));
         assert!(culture::site_revealed(&sim.game, other, plot));
         let before = serde_json::to_string(&sim.game).unwrap();
-        assert!(!has_choice(&sim, actor, &command));
+        assert!(!has_choice(&sim, &command));
         assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_err());
         assert!(!culture::legal_commands(&sim.rules, &sim.game, actor).contains(&command));
         assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
@@ -186,13 +180,15 @@ fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
             }
             .into(),
         );
-        assert!(has_choice(&sim, actor, &command));
+        configuration_fixture::repair(&mut sim, actor);
+        assert!(has_choice(&sim, &command));
         assert!(culture::legal_commands(&sim.rules, &sim.game, actor).contains(&command));
         assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_ok());
         let mut invalid = command.clone();
         if let Dig::Excavate { to, .. } = &mut invalid {
             to.index = 3;
         }
+        assert!(!has_choice(&sim, &invalid));
         assert!(culture::validate(&sim.rules, &sim.game, actor, &invalid).is_err());
         sim.game
             .players
@@ -201,14 +197,7 @@ fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
             .visible
             .remove(&plot);
         assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_err());
-        assert!(!has_choice(&sim, actor, &command));
-        assert!(
-            !culture::observation_with_rules(&sim.rules, &sim.game, actor)
-                .actions
-                .unwrap()
-                .sites
-                .contains_key(&plot)
-        );
+        assert!(!has_choice(&sim, &command));
     }
 }
 #[test]
@@ -251,7 +240,7 @@ fn real_water_navigation_uses_technology_and_civilization_capabilities() {
                     c6_sim::MovementPoints::from_whole(2);
                 let command = dig(unit, plot, city, 0);
                 assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_ok());
-                assert!(has_choice(&sim, actor, &command));
+                assert!(has_choice(&sim, &command));
                 culture::apply(&sim.rules, &mut sim.game, actor, command);
                 assert!(sim.game.systems.culture.exhausted_sites.contains(&plot));
             }

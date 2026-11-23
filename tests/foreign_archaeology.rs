@@ -2,7 +2,6 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    action_space::ActionFamily,
     culture::{self, Command as Dig, Site, SiteKind, Slot},
     engine::{Command, Simulator},
     ids::*,
@@ -98,11 +97,15 @@ fn dig(unit: UnitId, plot: PlotId, city: CityId, index: u8) -> Dig {
         },
     }
 }
-fn has_choice(sim: &Simulator, actor: PlayerId, command: &Dig) -> bool {
-    let o = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    culture::action_options(&sim.rules, &o)
+fn has_choice(sim: &Simulator, command: &Dig) -> bool {
+    let Dig::Excavate { unit, .. } = command else {
+        panic!("expected an excavation");
+    };
+    sim.player_view()
+        .unwrap()
+        .culture_options(culture::DecisionScope::Unit(*unit))
         .iter()
-        .any(|f| matches!(&f.choices, ActionFamily::Culture(cs) if cs.contains(command)))
+        .any(|choice| choice.command == *command)
 }
 #[test]
 fn borrowed_excavation_requires_a_current_civic_revealed_site() {
@@ -241,7 +244,7 @@ fn excavation(
     sim.game.active_player = actor;
     sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
     let command = dig(unit, plot, city, index);
-    assert!(has_choice(sim, actor, &command));
+    assert!(has_choice(sim, &command));
     sim.execute(
         actor,
         Command::System(c6_sim::systems::SystemCommand::Culture(command)),
@@ -396,7 +399,7 @@ fn entry_direction_current_revocation_and_failed_dig_are_atomic() {
     move_to(&mut sim, actor, unit, plot);
     sim.game.systems.diplomacy.treaties.clear();
     let command = dig(unit, plot, city, 0);
-    assert!(!has_choice(&sim, actor, &command));
+    assert!(!has_choice(&sim, &command));
     let before = serde_json::to_string(&sim.game).unwrap();
     assert!(
         sim.execute(
@@ -436,12 +439,12 @@ fn terracotta_is_owned_unit_permission_and_does_not_grant_other_civilians_access
         serde_json::from_str(r#"{"domain":"Land","can_embark":false,"can_enter_ocean":false}"#)
             .unwrap();
     assert!(!sparse.archaeologist_borders);
-    let mut observation = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(observation.unit_movement[&unit].archaeologist_borders);
-    observation.domains.culture = None;
-    let encoded = serde_json::to_string(&observation).unwrap();
-    let decoded: visibility::Observation = serde_json::from_str(&encoded).unwrap();
-    assert!(decoded.unit_movement[&unit].archaeologist_borders);
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .allows(&Command::MoveUnit { unit, to: plot })
+            .unwrap()
+    );
     assert!(!d::has_open_borders(
         &sim.rules,
         &sim.game,
@@ -630,10 +633,7 @@ fn existing_permission_policy_applies_to_entry_and_dig_with_documented_incident_
             sim.validate(actor, &order)
         );
         assert_eq!(
-            sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&order),
+            sim.player_view().unwrap().allows(&order).unwrap(),
             allowed,
             "observed {case}"
         );
@@ -683,27 +683,21 @@ fn terracotta_escort_checks_each_member_and_stale_border_observations_remain_con
     .unwrap();
     let order = Command::MoveUnit { unit, to: plot };
     assert!(c6_sim::query::can_enter(&sim.rules, &sim.game, unit, plot));
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&order)
-    );
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(actor, order.clone()).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
-    let mut o = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    o.visible.remove(&plot);
-    assert!(c6_sim::action_space::from_observation(&sim.rules, &o).contains(&order));
-    o.known_tiles.remove(&plot);
-    assert!(c6_sim::action_space::from_observation(&sim.rules, &o).contains(&order));
+    let player = sim.game.players.get_mut(actor).unwrap();
+    assert!(player.visible.remove(&plot));
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    let player = sim.game.players.get_mut(actor).unwrap();
+    let remembered = player.known_plots.remove(&plot).unwrap();
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.known_plots.insert(plot, remembered);
+    player.visible.insert(plot);
     grant(&mut sim, PlayerId(1), actor);
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&order)
-    );
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
     move_to(&mut sim, actor, unit, plot);
     assert_eq!(sim.game.units.get(military).unwrap().plot, plot);
 }
@@ -722,14 +716,14 @@ fn actual_refused_digs_allow_later_same_round_requests_without_stacking() {
     fresh(&mut sim, unit, next);
     excavation(&mut sim, city, unit, actor, next, 1);
     assert_eq!(d::grievances(&sim.game, victim, actor), 50);
-    let observation = visibility::observe_with_rules(&sim.rules, &sim.game, victim).unwrap();
+    sim.game.active_player = victim;
     let req = Command::System(c6_sim::systems::SystemCommand::Diplomacy(
         d::Command::RequestPromise {
             target: actor,
             kind: PromiseKind::StopDigging,
         },
     ));
-    assert!(c6_sim::action_space::from_observation(&sim.rules, &observation).contains(&req));
+    assert!(sim.player_view().unwrap().allows(&req).unwrap());
     request(&mut sim, actor, victim, PromiseKind::StopDigging);
     respond(&mut sim, actor, 1, false);
     let next = next_site(&sim);

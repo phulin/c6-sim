@@ -161,10 +161,10 @@ fn civilian_endpoint_is_shared_by_unit_and_person_movement() {
         unit: warrior,
         to: source,
     };
-    let frame = sim.decision_frame().unwrap();
-    assert!(!frame.action_space().contains(&person_move));
-    assert!(!frame.action_space().contains(&builder_move));
-    assert!(frame.action_space().contains(&warrior_move));
+    let view = sim.player_view().unwrap();
+    assert!(!view.allows(&person_move).unwrap());
+    assert!(!view.allows(&builder_move).unwrap());
+    assert!(view.allows(&warrior_move).unwrap());
     assert!(sim.execute(actor, person_move.clone()).is_err());
     assert!(sim.execute(actor, builder_move).is_err());
     sim.execute(actor, warrior_move).unwrap();
@@ -180,8 +180,9 @@ fn civilian_endpoint_is_shared_by_unit_and_person_movement() {
     let p = &mut sim.game.systems.culture.people[prophet_record as usize];
     p.charges = 0;
     p.location = culture::PersonLocation::Unit(prophet);
-    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(!view.great_person_occupants.iter().any(|p| p.plot == target));
+    let view = sim.player_view().unwrap();
+    assert!(view.owned_unit(prophet).is_some());
+    assert!(!view.allows(&person_move).unwrap());
     assert!(sim.execute(actor, person_move.clone()).is_err());
     sim.execute(
         actor,
@@ -273,12 +274,7 @@ fn recruitment_keeps_the_candidate_and_payment_until_a_slot_opens() {
         class: Class::Writer,
         payment: culture::Payment::Gold,
     });
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
     let order = Command::Recruit {
         class: Class::Writer,
         payment: culture::Payment::Gold,
@@ -310,10 +306,7 @@ fn recruitment_keeps_the_candidate_and_payment_until_a_slot_opens() {
     let player = sim.game.players.get_mut(actor).unwrap();
     player.visible.remove(&fallback);
     assert!(matches!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .availability(&command),
+        sim.player_view().unwrap().culture_availability(&order),
         Some(Availability::Conditional { .. })
     ));
     check_view(&sim);
@@ -333,12 +326,7 @@ fn recruitment_keeps_the_candidate_and_payment_until_a_slot_opens() {
         c6_sim::query::deployment_plot(&sim.rules, &sim.game, city, "builder"),
         Some(fallback)
     );
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
     check_view(&sim);
     sim.execute(actor, command).unwrap();
     assert!(sim.game.systems.culture.claimed.contains(&candidate));
@@ -451,20 +439,10 @@ fn admiral_transfer_requires_a_free_maritime_slot_and_city_center_origin() {
         person: admiral,
         city: destination,
     });
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&transfer)
-    );
+    assert!(!sim.player_view().unwrap().allows(&transfer).unwrap());
     assert!(sim.execute(actor, transfer.clone()).is_err());
     sim.game.units.get_mut(builder).unwrap().plot = PlotId(64);
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&transfer)
-    );
+    assert!(sim.player_view().unwrap().allows(&transfer).unwrap());
     sim.execute(actor, transfer).unwrap();
     assert_eq!(
         culture::person_position(&sim.game, admiral).unwrap().0,
@@ -509,17 +487,11 @@ fn concealed_naval_occupant_stops_an_admiral_after_commitment() {
         person: admiral,
         to: target,
     });
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.observation().visible.contains(&target));
-    assert!(
-        !frame
-            .observation()
-            .units
-            .iter()
-            .any(|(id, _)| *id == raider)
-    );
-    assert!(frame.action_space().contains(&command));
     let player = sim.player_view().unwrap();
+    assert!(player.is_visible(target));
+    assert!(!c6_sim::visibility::unit_visible(
+        &sim.rules, &sim.game, actor, raider
+    ));
     assert!(player.allows(&command).unwrap());
     assert!(
         player
@@ -550,13 +522,10 @@ fn concealed_naval_occupant_stops_an_admiral_after_commitment() {
         movement: MovementPoints::from_whole(4),
         embarked: false,
     };
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
     let player = sim.player_view().unwrap();
+    assert!(c6_sim::visibility::unit_visible(
+        &sim.rules, &sim.game, actor, raider
+    ));
     assert!(!player.allows(&command).unwrap());
     assert!(
         !player
@@ -679,32 +648,18 @@ fn foreign_people_are_visible_only_in_sight_and_retreat_on_hostile_entry() {
         unit: warrior,
         to: target,
     };
-    let observed = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(
-        observed
-            .great_person_occupants
-            .iter()
-            .any(|p| p.plot == target && p.owner == owner)
-    );
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    let view = sim.player_view().unwrap();
+    assert!(view.is_visible(target));
+    assert!(!view.allows(&command).unwrap());
     sim.game
         .players
         .get_mut(actor)
         .unwrap()
         .visible
         .remove(&target);
-    let observed = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(
-        !observed
-            .great_person_occupants
-            .iter()
-            .any(|p| p.plot == target)
-    );
+    let view = sim.player_view().unwrap();
+    assert!(!view.is_visible(target));
+    assert!(view.allows(&command).unwrap());
     sim.game
         .players
         .get_mut(actor)
@@ -712,12 +667,7 @@ fn foreign_people_are_visible_only_in_sight_and_retreat_on_hostile_entry() {
         .visible
         .insert(target);
     sim.game.diplomacy.relation_mut(owner, actor).at_war = true;
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
     sim.execute(actor, command).unwrap();
     assert_eq!(sim.game.units.get(warrior).unwrap().plot, target);
     assert_eq!(
@@ -1046,14 +996,12 @@ fn loyalty_retirements_require_the_owned_district_under_the_person() {
                 };
         };
         let check = |sim: &Simulator, targets: &[Target], expected| {
-            let frame = sim.decision_frame().unwrap();
             let view = sim.player_view().unwrap();
             let advertised = view.culture_options(culture::DecisionScope::Person(id));
             for choice in &advertised {
-                let order = stacking_command(choice.command.clone());
                 assert_eq!(
-                    frame.action_space().availability(&order),
-                    Some(&choice.availability)
+                    view.culture_availability(&choice.command),
+                    Some(choice.availability.clone())
                 );
             }
             for target in targets {
@@ -1073,11 +1021,6 @@ fn loyalty_retirements_require_the_owned_district_under_the_person() {
                         .any(|choice| stacking_command(choice.command.clone()) == command),
                     expected,
                     "{key}: {command:?}",
-                );
-                assert_eq!(
-                    frame.action_space().contains(&command),
-                    expected,
-                    "{key}: {command:?}"
                 );
             }
         };
@@ -1112,12 +1055,7 @@ fn loyalty_retirements_require_the_owned_district_under_the_person() {
             person: id,
             to: correct,
         });
-        assert!(
-            sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&travel)
-        );
+        assert!(sim.player_view().unwrap().allows(&travel).unwrap());
         sim.execute(actor, travel).unwrap();
         assert_eq!(
             culture::person_position(&sim.game, id),
@@ -1202,12 +1140,7 @@ fn loyalty_retirements_grant_six_per_owner_activation_through_all_site_aliases()
             assert_eq!(p.charges, 0);
             assert_eq!(p.activations, 1);
             assert!(sim.validate(actor, &command).is_err());
-            assert!(
-                !sim.decision_frame()
-                    .unwrap()
-                    .action_space()
-                    .contains(&command)
-            );
+            assert!(!sim.player_view().unwrap().allows(&command).unwrap());
             assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 25);
             assert_eq!(
                 culture::city_bonus(&sim.game, other_city, culture::CityBonusKind::Loyalty),
@@ -1835,21 +1768,23 @@ fn race_rng_cost_snapshot_pass_discount_and_patronage_consumption() {
     );
 }
 #[test]
-fn observation_redacts_other_players_locations_and_queries_preserve_rng() {
-    let (_, mut g, _) = fixture();
-    person(&mut g, "euclid", PlotId(65));
+fn culture_view_hides_other_players_great_people_and_preserves_rng() {
+    let (rules, mut g, _) = fixture();
+    let ours = person(&mut g, "euclid", PlotId(65));
     let enemy = person(&mut g, "hypatia", PlotId(66));
     g.systems.culture.people[enemy as usize].owner = PlayerId(1);
     let before = serde_json::to_string(&g).unwrap();
-    let observation = culture::observe_people(&g, PlayerId(0));
-    assert_eq!(observation.people.len(), 1);
+    let sim = c6_sim::Simulator {
+        rules: rules.into(),
+        game: g,
+    };
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.culture_person_ids().collect::<Vec<_>>(), [ours]);
     assert!(
-        observation
-            .people
-            .iter()
-            .all(|(_, p)| p.owner == PlayerId(0))
+        view.culture_options(culture::DecisionScope::Person(enemy))
+            .is_empty()
     );
-    assert_eq!(before, serde_json::to_string(&g).unwrap());
+    assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
 }
 #[test]
 fn optional_corporation_consumes_unused_merchant_and_products_require_external_placement() {
@@ -2378,12 +2313,8 @@ fn mausoleum_charge_grant_and_revocation_are_explicit_and_idempotent() {
 }
 
 #[test]
-fn culture_action_space_uses_observed_local_targets_and_work_locks() {
-    use c6_sim::{
-        action_space::{ActionFamily, ActionSpace, Availability},
-        engine,
-        systems::SystemCommand,
-    };
+fn culture_options_use_observed_local_targets_and_work_locks() {
+    use c6_sim::{action_space::Availability, engine};
     let (rules, mut game, city) = fixture();
     let theater = district(&game, city, "theater_square");
     game.districts
@@ -2418,58 +2349,49 @@ fn culture_action_space_uses_observed_local_targets_and_work_locks() {
         .collect();
     game.players.get_mut(PlayerId(0)).unwrap().known_plots = known;
     let before = serde_json::to_value(&game).unwrap();
-    let observation = c6_sim::visibility::observe_with_rules(&rules, &game, PlayerId(0)).unwrap();
-    let families = culture::action_options(&rules, &observation);
-    let space = ActionSpace {
-        families,
-        obligations: vec![],
-        ..ActionSpace::default()
-    };
-    let wrap = |c| engine::Command::System(SystemCommand::Culture(c));
-    let sim = engine::Simulator {
-        rules: rules.clone().into(),
-        game: game.clone(),
+    let mut sim = engine::Simulator {
+        rules: rules.into(),
+        game,
     };
     let view = sim.player_view().unwrap();
-    for person in [homer, galileo] {
-        let scoped = view.culture_options(culture::DecisionScope::Person(person));
-        let named: Vec<_> = space.representative_commands().into_iter().filter(|order| {
-            matches!(order, engine::Command::System(SystemCommand::Culture(
-                Command::Activate { person: id, .. } | Command::MovePerson { person: id, .. }
-                | Command::TransferPerson { person: id, .. } | Command::CreateCorporation { person: id, .. }
-            )) if *id == person)
-        }).collect();
-        assert_eq!(scoped.len(), named.len());
-        for choice in scoped {
-            let command = wrap(choice.command);
-            assert_eq!(space.availability(&command), Some(&choice.availability));
-            assert!(view.allows(&command).unwrap());
+    let allows = |order| view.allows(&stacking_command(order)).unwrap();
+    for scope in view.culture_scopes() {
+        for choice in view.culture_options(scope) {
+            assert_eq!(
+                view.culture_availability(&choice.command),
+                Some(choice.availability.clone())
+            );
+            assert!(allows(choice.command.clone()));
+            if choice.availability == Availability::Known {
+                culture::validate(&sim.rules, &sim.game, PlayerId(0), &choice.command)
+                    .unwrap_or_else(|e| panic!("{:?}: {e}", choice.command));
+            }
         }
     }
 
-    assert!(space.contains(&wrap(Command::Recruit {
+    assert!(allows(Command::Recruit {
         class: Class::Writer,
         payment: culture::Payment::Points
-    })));
-    assert!(space.contains(&wrap(Command::Pass {
+    }));
+    assert!(allows(Command::Pass {
         class: Class::Writer
-    })));
-    assert!(space.contains(&wrap(Command::Activate {
+    }));
+    assert!(allows(Command::Activate {
         person: homer,
         target: Target::Slot(Slot {
             city,
             building: "amphitheater".into(),
             index: 0
         })
-    })));
-    assert!(space.contains(&wrap(Command::Activate {
+    }));
+    assert!(allows(Command::Activate {
         person: galileo,
         target: Target::Plot(PlotId(65))
-    })));
-    assert!(!space.contains(&wrap(Command::Activate {
+    }));
+    assert!(!allows(Command::Activate {
         person: galileo,
         target: Target::Plot(PlotId(64))
-    })));
+    }));
     let move_work = Command::MoveWork {
         work: 0,
         to: Slot {
@@ -2478,31 +2400,20 @@ fn culture_action_space_uses_observed_local_targets_and_work_locks() {
             index: 0,
         },
     };
-    assert!(!space.contains(&wrap(move_work.clone())));
-    for family in &space.families {
-        if family.availability == Availability::Known
-            && let ActionFamily::Culture(commands) = &family.choices
-        {
-            for command in commands {
-                culture::validate(&rules, &game, PlayerId(0), command)
-                    .unwrap_or_else(|e| panic!("{command:?}: {e}"));
-            }
-        }
-    }
-    assert_eq!(before, serde_json::to_value(&game).unwrap());
-    game.turn += 10;
-    let observation = c6_sim::visibility::observe_with_rules(&rules, &game, PlayerId(0)).unwrap();
-    let space = ActionSpace {
-        families: culture::action_options(&rules, &observation),
-        obligations: vec![],
-        ..ActionSpace::default()
-    };
-    assert!(space.contains(&wrap(move_work)));
+    assert!(!allows(move_work.clone()));
+    assert_eq!(before, serde_json::to_value(&sim.game).unwrap());
+    sim.game.turn += 10;
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .allows(&stacking_command(move_work))
+            .unwrap()
+    );
 }
 
 #[test]
-fn culture_action_space_targets_visible_city_state_district_without_private_buildings() {
-    use c6_sim::action_space::{ActionFamily, Availability};
+fn culture_options_target_visible_city_state_district_without_private_buildings() {
+    use c6_sim::action_space::Availability;
     let (rules, mut game, _) = fixture();
     let owner = PlayerId(3);
     let city = game.cities.insert(City {
@@ -2533,21 +2444,26 @@ fn culture_action_space_targets_visible_city_state_district_without_private_buil
         .ids()
         .map(|id| (id, game.board.get(id).unwrap().clone()))
         .collect();
-    game.players.get_mut(PlayerId(0)).unwrap().known_plots = known;
-    let observation = c6_sim::visibility::observe_with_rules(&rules, &game, PlayerId(0)).unwrap();
-    assert!(
-        !observation
-            .owned_districts
-            .iter()
-            .any(|(id, _)| *id == harbor)
-    );
+    let player = game.players.get_mut(PlayerId(0)).unwrap();
+    player.known_plots = known;
+    player.met.insert(owner);
+    let sim = c6_sim::Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    assert!(view.known_player(owner).is_some());
+    assert!(view.owned_district(harbor).is_none());
     let command = Command::Activate {
         person: perry,
         target: Target::District(harbor),
     };
-    let families = culture::action_options(&rules, &observation);
-    assert!(families.iter().any(|f| f.availability==Availability::Known && matches!(&f.choices,ActionFamily::Culture(commands) if commands.contains(&command))));
-    culture::validate(&rules, &game, PlayerId(0), &command).unwrap();
+    assert!(
+        view.culture_options(culture::DecisionScope::Person(perry))
+            .iter()
+            .any(|choice| choice.availability == Availability::Known && choice.command == command)
+    );
+    culture::validate(&sim.rules, &sim.game, PlayerId(0), &command).unwrap();
 }
 
 #[test]

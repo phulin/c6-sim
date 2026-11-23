@@ -457,29 +457,25 @@ fn choices_use_only_home_even_with_many_compatible_museums_and_no_truth_leak() {
     let before = serde_json::to_string(&sim.game).unwrap();
     assert!(culture::validate(&sim.rules, &sim.game, actor, &bad).is_err());
     assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
-    let observed = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    let facts = observed
-        .domains
-        .culture
-        .as_ref()
-        .unwrap()
-        .actions
-        .as_ref()
-        .unwrap();
-    assert_eq!(facts.archaeologist_homes.len(), 1);
-    assert!(!facts.archaeologist_homes.contains_key(&foreign_unit));
-    let digs: Vec<_> = culture::action_options(&sim.rules, &observed)
-        .into_iter()
-        .flat_map(|f| match f.choices {
-            c6_sim::action_space::ActionFamily::Culture(c) => c,
-            _ => vec![],
-        })
-        .filter(|c| matches!(c, Culture::Excavate { .. }))
-        .collect();
+    let view = sim.player_view().unwrap();
+    let scope = culture::DecisionScope::Unit(id);
+    let foreign_scope = culture::DecisionScope::Unit(foreign_unit);
+    assert!(view.culture_scopes().contains(&scope));
+    assert!(!view.culture_scopes().contains(&foreign_scope));
+    assert!(view.culture_options(foreign_scope).is_empty());
+    let digs = view.culture_options(scope);
     assert_eq!(digs.len(), 6);
-    for cmd in digs {
-        assert!(matches!(&cmd,Culture::Excavate{to,..} if to.city==city));
-        culture::validate(&sim.rules, &sim.game, actor, &cmd).unwrap();
+    for origin in [actor, PlayerId(1)] {
+        for index in 0..3 {
+            let command = Culture::Excavate {
+                unit: id,
+                site: plot,
+                origin,
+                to: slot(city, index),
+            };
+            assert!(digs.iter().any(|choice| choice.command == command));
+            culture::validate(&sim.rules, &sim.game, actor, &command).unwrap();
+        }
     }
     let legacy = culture::legal_commands(&sim.rules, &sim.game, actor);
     assert_eq!(

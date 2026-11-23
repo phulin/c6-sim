@@ -3,7 +3,6 @@
 mod configuration_fixture;
 use c6_sim::systems::SystemCommand;
 use c6_sim::{
-    action_space::ActionFamily,
     culture::{
         self, Command as CultureCommand, Person, PersonLocation, Slot, Target, Work, WorkKind,
     },
@@ -14,7 +13,6 @@ use c6_sim::{
     production::ConstructionStatus,
     rules::Ruleset,
     setup::{GameConfig, new_game},
-    visibility,
 };
 use std::sync::Arc;
 const ACTOR: PlayerId = PlayerId(0);
@@ -146,15 +144,11 @@ fn command(target: Target) -> Command {
     }))
 }
 fn options(sim: &Simulator) -> Vec<CultureCommand> {
-    let mut view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-    view.domains.tactics = None;
-    view.domains.diplomacy = None;
-    culture::action_options(&sim.rules, &view)
+    sim.player_view()
+        .unwrap()
+        .culture_options(culture::DecisionScope::Person(0))
         .into_iter()
-        .flat_map(|family| match family.choices {
-            ActionFamily::Culture(c) => c,
-            _ => vec![],
-        })
+        .map(|choice| choice.command)
         .filter(|c| matches!(c, CultureCommand::Activate { person: 0, .. }))
         .collect()
 }
@@ -366,23 +360,11 @@ fn mary_counts_current_local_inventory_and_keeps_empire_artifact_tourism() {
     }
 }
 #[test]
-fn missing_private_domains_and_current_inventory_changes_fail_closed() {
+fn current_inventory_changes_update_activation_choices() {
     let (mut sim, city, district) = fixture("mary_leakey", false);
     artifact(&mut sim, city, 0);
     let before = sim.snapshot_json().unwrap();
-    let mut view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-    view.domains
-        .culture
-        .as_mut()
-        .unwrap()
-        .actions
-        .as_mut()
-        .unwrap()
-        .activation_sites
-        .clear();
-    assert!(culture::action_options(&sim.rules, &view).into_iter().all(|f| !matches!(f.choices, ActionFamily::Culture(ref commands) if commands.iter().any(|c|matches!(c,CultureCommand::Activate {person:0,..})))));
-    view.domains.culture = None;
-    assert!(culture::action_options(&sim.rules, &view).is_empty());
+    assert!(!options(&sim).is_empty());
     assert_eq!(before, sim.snapshot_json().unwrap());
     if let c6_sim::culture::WorkLocation::Slotted(slot) = &mut sim.game.systems.culture.works[0].location { slot.city = sim.game.players.get(HOST).unwrap().cities[0]; }
     assert!(options(&sim).is_empty());
@@ -443,25 +425,21 @@ fn mead_suzerain_qualifies_but_other_city_state_and_own_campus_do_not() {
     rejected(&mut sim, Target::City(city));
 }
 #[test]
-fn mead_visible_current_site_facts_are_bounded_and_missing_facts_fail_closed() {
-    let (mut sim, _city, district) = fixture("margaret_mead", true);
+fn mead_requires_a_visible_campus_for_activation_choices() {
+    let (mut sim, city, district) = fixture("margaret_mead", true);
     borders(&mut sim, HOST, ACTOR);
     let plot = sim.game.districts.get(district).unwrap().plot;
     let before = sim.snapshot_json().unwrap();
+    let expected = [
+        Target::Plot(plot),
+        Target::District(district),
+        Target::City(city),
+    ]
+    .map(|target| CultureCommand::Activate { person: 0, target });
     for _ in 0..3 {
-        assert!(!options(&sim).is_empty());
+        assert_eq!(options(&sim), expected);
     }
     assert_eq!(sim.snapshot_json().unwrap(), before);
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-    let sites = &view
-        .domains
-        .culture
-        .unwrap()
-        .actions
-        .unwrap()
-        .activation_sites;
-    assert_eq!(sites.len(), 1);
-    assert_eq!(sites[&plot].artifacts, 0);
     sim.game
         .players
         .get_mut(ACTOR)
@@ -469,7 +447,7 @@ fn mead_visible_current_site_facts_are_bounded_and_missing_facts_fail_closed() {
         .visible
         .remove(&plot);
     assert!(options(&sim).is_empty());
-    // Observation hides infrastructure; authoritative execution still knows the occupied site.
+    // The Campus is still physically present after it passes out of sight.
     assert!(
         sim.validate(ACTOR, &command(Target::District(district)))
             .is_ok()
@@ -674,18 +652,6 @@ fn contextual_sites_follow_installed_custom_replacement_metadata() {
             },
         );
         sim.game.districts.get_mut(district).unwrap().kind = actual.into();
-        let plot = sim.game.districts.get(district).unwrap().plot;
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-        assert_eq!(
-            view.domains
-                .culture
-                .unwrap()
-                .actions
-                .unwrap()
-                .activation_sites[&plot]
-                .family,
-            family
-        );
         assert!(!options(&sim).is_empty());
         assert!(
             sim.validate(ACTOR, &command(Target::District(district)))
@@ -698,17 +664,6 @@ fn contextual_sites_follow_installed_custom_replacement_metadata() {
             .get_mut(actual)
             .unwrap()
             .replaces = Some("commercial_hub".into());
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-        assert_eq!(
-            view.domains
-                .culture
-                .unwrap()
-                .actions
-                .unwrap()
-                .activation_sites[&plot]
-                .family,
-            "commercial_hub"
-        );
         assert!(options(&sim).is_empty());
         rejected(&mut sim, Target::District(district));
         Arc::make_mut(&mut sim.rules)

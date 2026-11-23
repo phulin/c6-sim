@@ -1,4 +1,5 @@
 use c6_sim::{
+    action_space::{ActionFamily, Availability, Family},
     content::stock_ruleset,
     espionage::{
         self, Command, EscapeRoute, Mission, MissionState, Promotion, TravelMode, TravelQuote,
@@ -96,19 +97,48 @@ fn establish(r: &Ruleset, g: &mut Game, spy: UnitId, city: CityId) {
     g.turn = due;
     espionage::on_player_turn(r, g, PlayerId(0));
 }
-fn choices(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
-    let mut o = c6_sim::visibility::observe(r, g, actor).unwrap();
-    o.domains.diplomacy = Some(c6_sim::diplomacy::observe_with_rules(r, g, actor));
-    espionage::action_options(r, &o)
-        .into_iter()
-        .flat_map(|f| {
-            if let c6_sim::action_space::ActionFamily::Espionage(commands) = f.choices {
-                commands
-            } else {
-                vec![]
-            }
-        })
+fn at_actor(rules: &Ruleset, game: &Game, actor: PlayerId) -> c6_sim::Simulator {
+    let mut game = game.clone();
+    game.active_player = actor;
+    c6_sim::Simulator {
+        rules: rules.clone().into(),
+        game,
+    }
+}
+
+fn families(view: &c6_sim::player_view::PlayerView<'_>) -> Vec<Family> {
+    view.espionage_spies()
+        .flat_map(|spy| view.espionage_options(spy))
         .collect()
+}
+
+fn orders(family: &Family) -> &[Command] {
+    let ActionFamily::Espionage(orders) = &family.choices else {
+        panic!("expected an espionage family");
+    };
+    orders
+}
+
+fn choices(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
+    families(&at_actor(r, g, actor).player_view().unwrap())
+        .iter()
+        .flat_map(orders)
+        .cloned()
+        .collect()
+}
+
+fn travel_quote(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    spy: UnitId,
+    city: CityId,
+) -> TravelQuote {
+    at_actor(rules, game, actor)
+        .player_view()
+        .unwrap()
+        .spy_travel_quote(spy, city)
+        .unwrap()
 }
 #[test]
 fn current_spy_decisions_include_remembered_travel_counterspy_and_promotions() {
@@ -212,8 +242,13 @@ fn escape_routes_and_release_use_only_observed_state_and_tag_the_obligation() {
         city: away,
         captor: PlayerId(1),
     };
-    let o = c6_sim::visibility::observe(&r, &g, PlayerId(0)).unwrap();
-    let families = espionage::action_options(&r, &o);
+    let sim = at_actor(&r, &g, PlayerId(0));
+    let view = sim.player_view().unwrap();
+    let families = view.espionage_options(spy);
+    assert!(
+        view.obligations()
+            .contains(&c6_sim::engine::Obligation::SpyEscape(spy))
+    );
     assert!(
         families
             .iter()
@@ -246,17 +281,39 @@ fn escape_routes_and_release_use_only_observed_state_and_tag_the_obligation() {
 fn counterspy_changes_do_not_change_view_options_or_rng_and_snapshots_continue() {
     let (r, mut g, spy, _, away, district) = fixture();
     establish(&r, &mut g, spy, away);
-    let o = c6_sim::visibility::observe(&r, &g, PlayerId(0)).unwrap();
-    let baseline = serde_json::to_value(espionage::action_options(&r, &o)).unwrap();
-    let defender = g.units.insert(Unit {
+    let mut sim = c6_sim::Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let options = |sim: &c6_sim::Simulator| {
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.espionage_spies().collect::<Vec<_>>(), [spy]);
+        view.espionage_options(spy)
+            .into_iter()
+            .map(|family| {
+                (
+                    orders(&family).to_vec(),
+                    family.availability,
+                    family.resolves,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let baseline = options(&sim);
+    let defender = sim.game.units.insert(Unit {
         owner: PlayerId(1),
         kind: "spy".into(),
         plot: PlotId(5),
         hp: 100,
         ..Default::default()
     });
-    g.players.get_mut(PlayerId(1)).unwrap().units.push(defender);
-    let mut guard = g.systems.espionage.spies[&spy].clone();
+    sim.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .units
+        .push(defender);
+    let mut guard = sim.game.systems.espionage.spies[&spy].clone();
     guard.owner = PlayerId(1);
     guard.level = 3;
     guard.promotions = [Promotion::Seduction].into();
@@ -265,27 +322,19 @@ fn counterspy_changes_do_not_change_view_options_or_rng_and_snapshots_continue()
         owner: PlayerId(1),
         mission: Mission::Counterspy,
         district: Some(district),
-        due: g.turn + 16,
+        due: sim.game.turn + 16,
     };
-    g.systems.espionage.spies.insert(defender, guard);
-    g.players.get_mut(PlayerId(1)).unwrap().gold = 999999;
-    let before = serde_json::to_value(&g).unwrap();
-    let o = c6_sim::visibility::observe(&r, &g, PlayerId(0)).unwrap();
-    assert_eq!(
-        baseline,
-        serde_json::to_value(espionage::action_options(&r, &o)).unwrap()
-    );
+    sim.game.systems.espionage.spies.insert(defender, guard);
+    sim.game.players.get_mut(PlayerId(1)).unwrap().gold = 999999;
+    let before = serde_json::to_value(&sim.game).unwrap();
+    assert_eq!(baseline, options(&sim));
     assert_eq!(
         before,
-        serde_json::to_value(&g).unwrap(),
+        serde_json::to_value(&sim.game).unwrap(),
         "queries do not mutate game or RNG"
     );
-    let loaded: Game = serde_json::from_value(before).unwrap();
-    let loaded_view = c6_sim::visibility::observe(&r, &loaded, PlayerId(0)).unwrap();
-    assert_eq!(
-        baseline,
-        serde_json::to_value(espionage::action_options(&r, &loaded_view)).unwrap()
-    );
+    sim.game = serde_json::from_value(before).unwrap();
+    assert_eq!(baseline, options(&sim));
 }
 
 #[test]
@@ -328,7 +377,7 @@ fn shared_assessment_agrees_on_commitments_duplicates_and_custom_restrictions() 
 }
 
 #[test]
-fn observed_control_changes_suppress_missions_but_unseen_changes_remain_conditional() {
+fn ownership_by_the_spy_owner_suppresses_the_foreign_mission() {
     let (r, mut g, spy, _, away, _) = fixture();
     let actor = PlayerId(0);
     establish(&r, &mut g, spy, away);
@@ -337,15 +386,12 @@ fn observed_control_changes_suppress_missions_but_unseen_changes_remain_conditio
         mission: Mission::GainSources,
         district: None,
     };
-    let before = c6_sim::visibility::observe(&r, &g, actor).unwrap();
+    assert!(choices(&r, &g, actor).contains(&command));
     g.cities.get_mut(away).unwrap().owner = actor;
     assert_eq!(
         espionage::validate(&r, &g, actor, &command).unwrap_err(),
         "city control changed"
     );
-    // The unchanged observer view cannot reveal a hidden transfer.
-    let old_options = espionage::action_options(&r, &before);
-    assert!(old_options.iter().any(|f| matches!(&f.choices, c6_sim::action_space::ActionFamily::Espionage(c) if c.contains(&command))));
     assert!(!choices(&r, &g, actor).contains(&command));
 }
 
@@ -610,12 +656,6 @@ fn friendship_and_alliance_restrictions_agree_without_revealing_hidden_targets()
         mission: Mission::FomentUnrest,
         district: None,
     };
-    let base = c6_sim::visibility::observe(&r, &g, actor).unwrap();
-    assert!(base.domains.diplomacy.is_none());
-    assert!(espionage::action_options(&r, &base).iter().any(|f|
-        matches!(&f.choices, c6_sim::action_space::ActionFamily::Espionage(commands) if commands.contains(&unrest))
-        && matches!(f.availability, c6_sim::action_space::Availability::Conditional { .. })
-    ));
     assert!(!choices(&r, &g, actor).contains(&unrest));
     assert!(espionage::validate(&r, &g, actor, &unrest).is_err());
     let attempt = Command::Start {
@@ -629,7 +669,12 @@ fn friendship_and_alliance_restrictions_agree_without_revealing_hidden_targets()
     // The observed choice still depends on target availability.
     let mut changed = g.clone();
     changed.districts.remove(district);
-    assert!(choices(&r, &changed, actor).contains(&attempt));
+    let hidden = at_actor(&r, &changed, actor);
+    let view = hidden.player_view().unwrap();
+    assert!(view.espionage_options(spy).iter().any(|family| {
+        orders(family).contains(&attempt)
+            && matches!(family.availability, Availability::Conditional { .. })
+    }));
     assert!(espionage::validate(&r, &changed, actor, &attempt).is_err());
 
     g.diplomacy.relation_mut(actor, PlayerId(1)).alliance = true;
@@ -719,12 +764,7 @@ fn city_state_suzerainty_and_city_center_guard_choices_share_admission() {
 fn many_fogged_agents_enumerate_only_mission_shaped_targets() {
     let (r, mut g, spy, _, away, district) = fixture();
     establish(&r, &mut g, spy, away);
-    let mut o = c6_sim::visibility::observe(&r, &g, PlayerId(0)).unwrap();
-    o.cities.clear();
-    for n in 1000..11000 {
-        o.known_tiles.insert(PlotId(n), Plot::default());
-    }
-    let mut agent = o.espionage.agents[&spy].clone();
+    let mut agent = g.systems.espionage.spies[&spy].clone();
     agent.intel = (1000..1256)
         .map(|n| espionage::DistrictIntel {
             district: DistrictId(n),
@@ -735,27 +775,24 @@ fn many_fogged_agents_enumerate_only_mission_shaped_targets() {
         district,
         kind: "commercial_hub".into(),
     });
-    o.espionage.agents.clear();
-    for n in 0..32 {
-        o.espionage.agents.insert(UnitId(1000 + n), agent.clone());
+    let actor = PlayerId(0);
+    g.players.get_mut(actor).unwrap().visible.clear();
+    g.players.get_mut(actor).unwrap().known_plots.clear();
+    *g.systems.espionage.spies.get_mut(&spy).unwrap() = agent.clone();
+    let unit = g.units.get(spy).unwrap().clone();
+    for _ in 1..32 {
+        let id = g.units.insert(unit.clone());
+        g.players.get_mut(actor).unwrap().units.push(id);
+        g.systems.espionage.spies.insert(id, agent.clone());
     }
-    // Remove the original unit's automatic fresh-spy candidate.
-    o.units.clear();
-    let options = espionage::action_options(&r, &o);
+    let options = choices(&r, &g, actor);
     let starts: Vec<_> = options
         .iter()
-        .flat_map(|f| match &f.choices {
-            c6_sim::action_space::ActionFamily::Espionage(commands) => commands.as_slice(),
-            _ => &[],
-        })
         .filter(|c| matches!(c, Command::Start { .. }))
         .collect();
     assert_eq!(starts.len(), 32 * 5);
     assert_eq!(starts.iter().filter(|c| matches!(c, Command::Start { mission: Mission::SiphonFunds, district: Some(d), .. } if *d == district)).count(), 32);
-    assert_eq!(
-        serde_json::to_value(&options).unwrap(),
-        serde_json::to_value(espionage::action_options(&r, &o)).unwrap()
-    );
+    assert_eq!(options, choices(&r, &g, actor));
 }
 
 fn travel_fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
@@ -778,7 +815,7 @@ fn travel_fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
 fn travel_quotes_use_known_road_sea_and_air_access() {
     let (rules, mut game, spy, home, away, _) = travel_fixture();
     let actor = PlayerId(0);
-    let quote = |game: &Game| espionage::observe(&rules, game, actor).travel_quotes[&spy][&away];
+    let quote = |game: &Game| travel_quote(&rules, game, actor, spy, away);
     let foot = quote(&game);
     assert_eq!(foot.mode, TravelMode::Foot);
     assert_eq!(foot.transport_turns, 2);
@@ -860,9 +897,11 @@ fn travel_quotes_use_known_road_sea_and_air_access() {
         .insert(PlotId(12));
     assert_eq!(quote(&game).mode, TravelMode::Air);
     assert!(
-        espionage::observe(&rules, &game, PlayerId(1))
-            .travel_quotes
-            .is_empty()
+        at_actor(&rules, &game, PlayerId(1))
+            .player_view()
+            .unwrap()
+            .spy_travel_quote(spy, away)
+            .is_none()
     );
 
     let onward = PlotId(14);
@@ -880,7 +919,7 @@ fn travel_quotes_use_known_road_sea_and_air_access() {
         .known_plots
         .insert(onward, known.clone());
     assert_eq!(
-        espionage::observe(&rules, &game, actor).travel_quotes[&spy][&third].transport_turns,
+        travel_quote(&rules, &game, actor, spy, third).transport_turns,
         3
     );
     act(
@@ -892,7 +931,7 @@ fn travel_quotes_use_known_road_sea_and_air_access() {
     game.turn += 3;
     espionage::on_player_turn(&rules, &mut game, actor);
     assert_eq!(
-        espionage::observe(&rules, &game, actor).travel_quotes[&spy][&third].transport_turns,
+        travel_quote(&rules, &game, actor, spy, third).transport_turns,
         1
     );
 }
@@ -904,8 +943,7 @@ fn travel_commitment_locks_arrival_and_establishment_across_save_resume() {
     let (rules, mut game, spy, _, away, district) = travel_fixture();
     let actor = PlayerId(0);
     game.systems.environment.speed_percent = 67;
-    let observed = c6_sim::visibility::observe(&rules, &game, actor).unwrap();
-    let quote = observed.espionage.travel_quotes[&spy][&away];
+    let quote = travel_quote(&rules, &game, actor, spy, away);
     assert_eq!(
         quote,
         TravelQuote {
@@ -986,7 +1024,7 @@ fn disguise_and_bodyguard_of_lies_waive_only_establishment() {
     use c6_sim::environment::{Age, Dedication};
     let (rules, mut game, spy, _, away, _) = travel_fixture();
     let actor = PlayerId(0);
-    let quote = |game: &Game| espionage::observe(&rules, game, actor).travel_quotes[&spy][&away];
+    let quote = |game: &Game| travel_quote(&rules, game, actor, spy, away);
     espionage::on_player_turn(&rules, &mut game, actor);
     let baseline = quote(&game);
     {
@@ -1051,10 +1089,9 @@ fn engine_order(order: Command) -> c6_sim::Command {
 }
 
 fn assert_borrowed_spy_parity(sim: &c6_sim::Simulator, spy: UnitId, denied: &[Command]) {
-    use c6_sim::action_space::ActionFamily;
     let view = sim.player_view().unwrap();
-    let exported = view.action_space().unwrap();
-    let expected: Vec<_> = exported
+    let action_space = view.action_space().unwrap();
+    let expected: Vec<_> = action_space
         .families
         .iter()
         .filter_map(|family| match &family.choices {
@@ -1072,7 +1109,7 @@ fn assert_borrowed_spy_parity(sim: &c6_sim::Simulator, spy: UnitId, denied: &[Co
                     | Command::Release { spy: id } => id == spy,
                 };
                 let command = engine_order(order.clone());
-                (matches_spy && exported.contains(&command)).then_some((
+                (matches_spy && action_space.contains(&command)).then_some((
                     command,
                     &family.availability,
                     &family.resolves,
@@ -1097,7 +1134,7 @@ fn assert_borrowed_spy_parity(sim: &c6_sim::Simulator, spy: UnitId, denied: &[Co
     assert_eq!(actual, expected);
     for order in denied {
         let command = engine_order(order.clone());
-        assert!(!exported.contains(&command), "{command:?}");
+        assert!(!action_space.contains(&command), "{command:?}");
         assert!(!view.allows(&command).unwrap(), "{command:?}");
     }
 }
@@ -1141,10 +1178,12 @@ fn borrowed_relocations_and_missions_follow_current_and_remembered_control() {
         .insert(target);
     let current = sim.player_view().unwrap();
     assert!(current.allows(&engine_order(travel.clone())).unwrap());
-    assert_eq!(
-        current.spy_travel_quote(spy, away),
-        Some(current.export().unwrap().espionage.travel_quotes[&spy][&away])
-    );
+    let quote = TravelQuote {
+        mode: TravelMode::Foot,
+        transport_turns: 2,
+        establishment_turns: 2,
+    };
+    assert_eq!(current.spy_travel_quote(spy, away), Some(quote));
     assert_borrowed_spy_parity(&sim, spy, std::slice::from_ref(&start));
 
     let player = sim.game.players.get_mut(actor).unwrap();
@@ -1152,10 +1191,7 @@ fn borrowed_relocations_and_missions_follow_current_and_remembered_control() {
     player.known_plots.insert(target, facts);
     let remembered = sim.player_view().unwrap();
     assert!(remembered.allows(&engine_order(travel.clone())).unwrap());
-    assert_eq!(
-        remembered.spy_travel_quote(spy, away),
-        Some(remembered.export().unwrap().espionage.travel_quotes[&spy][&away])
-    );
+    assert_eq!(remembered.spy_travel_quote(spy, away), Some(quote));
     assert_borrowed_spy_parity(&sim, spy, std::slice::from_ref(&start));
 
     establish(&sim.rules, &mut sim.game, spy, away);
