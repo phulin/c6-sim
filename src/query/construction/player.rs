@@ -605,25 +605,65 @@ impl CityConstruction<'_, '_, '_> {
             .view
             .player_with_luxuries_if(self.view.category_needs_luxuries(category));
         let content = ContentAccess::indexed(rules, player);
-        if matches!(
-            category,
-            ConstructionCategory::Districts
+        if let ConstructionMethod::Purchase(currency) = method {
+            match category {
+                ConstructionCategory::Projects
                 | ConstructionCategory::Wonders
-                | ConstructionCategory::Repairs
-        ) {
-            return self.spatial_candidates(&content, category, method);
+                | ConstructionCategory::Repairs => return Vec::new(),
+                ConstructionCategory::Districts
+                    if district_purchase_terms(rules, self.view.quotes.game, self.id)
+                        .is_none_or(|terms| terms.currency != currency) =>
+                {
+                    return Vec::new();
+                }
+                _ => {}
+            }
         }
-        if matches!(method, ConstructionMethod::Purchase(_))
-            && category == ConstructionCategory::Projects
-        {
-            return Vec::new();
+        let mut candidates = Vec::new();
+        self.visit_category_items(&content, category, |item| {
+            if let Ok(assessment) = self.assess(&content, &item, method) {
+                candidates.push((item, assessment));
+            }
+        });
+        candidates
+    }
+
+    /// Visit each authored or spatial item once, using the same category access
+    /// for all acquisition methods. The catalog order is the advertisement order.
+    pub(crate) fn visit_candidates(
+        &self,
+        mut visit: impl FnMut(&Production, &dyn Fn(ConstructionMethod) -> Option<ConstructionChoice>),
+    ) {
+        use ConstructionCategory::*;
+        for category in [Units, Buildings, Projects, Districts, Wonders, Repairs] {
+            let player = self
+                .view
+                .player_with_luxuries_if(self.view.category_needs_luxuries(category));
+            let content = ContentAccess::indexed(self.view.quotes.rules, player);
+            self.visit_category_items(&content, category, |item| {
+                visit(&item, &|method| self.assess(&content, &item, method).ok());
+            });
         }
-        non_spatial_catalog(rules, &content, self.view.catalog.as_ref(), Some(category))
-            .filter_map(|(item, _)| {
-                let assessment = self.assess(&content, &item, method).ok()?;
-                Some((item, assessment))
-            })
-            .collect()
+    }
+
+    fn visit_category_items(
+        &self,
+        content: &ContentAccess<'_>,
+        category: ConstructionCategory,
+        mut visit: impl FnMut(Production),
+    ) {
+        match category {
+            ConstructionCategory::Districts
+            | ConstructionCategory::Wonders
+            | ConstructionCategory::Repairs => self.visit_spatial_items(content, category, visit),
+            _ => non_spatial_catalog(
+                content.rules,
+                content,
+                self.view.catalog.as_ref(),
+                Some(category),
+            )
+            .for_each(|(item, _)| visit(item)),
+        }
     }
 
     /// An admitted Selection can also start as an Append if the queue admits it.
@@ -1125,27 +1165,18 @@ impl CityConstruction<'_, '_, '_> {
         }
     }
 
-    fn spatial_candidates(
+    fn visit_spatial_items(
         &self,
         content: &ContentAccess<'_>,
         category: ConstructionCategory,
-        method: ConstructionMethod,
-    ) -> Vec<(Production, ConstructionChoice)> {
+        mut visit: impl FnMut(Production),
+    ) {
         let rules = content.rules;
-        let mut out = Vec::new();
-        let mut consider = |item| {
-            if let Ok(choice) = self.assess(content, &item, method) {
-                out.push((item, choice));
-            }
-        };
         match category {
             ConstructionCategory::Repairs => {
-                if matches!(method, ConstructionMethod::Purchase(_)) {
-                    return out;
-                }
                 for (&id, district) in &self.map.districts {
                     if district.pillaged {
-                        consider(Production::Repair(crate::tactics::RepairTarget::District(
+                        visit(Production::Repair(crate::tactics::RepairTarget::District(
                             id,
                         )));
                     }
@@ -1153,7 +1184,7 @@ impl CityConstruction<'_, '_, '_> {
                 for (&id, district) in &self.map.districts {
                     if let Some(buildings) = district.buildings {
                         for building in buildings.pillaged() {
-                            consider(Production::Repair(crate::tactics::RepairTarget::Building {
+                            visit(Production::Repair(crate::tactics::RepairTarget::Building {
                                 district: id,
                                 building: building.clone(),
                             }));
@@ -1162,15 +1193,6 @@ impl CityConstruction<'_, '_, '_> {
                 }
             }
             ConstructionCategory::Districts => {
-                let terms = if let ConstructionMethod::Purchase(currency) = method {
-                    district_purchase_terms(rules, self.view.quotes.game, self.id)
-                        .filter(|terms| terms.currency == currency)
-                } else {
-                    None
-                };
-                if matches!(method, ConstructionMethod::Purchase(_)) && terms.is_none() {
-                    return out;
-                }
                 let kinds = rules
                     .districts
                     .iter()
@@ -1182,7 +1204,7 @@ impl CityConstruction<'_, '_, '_> {
                 for &plot in &self.city.territory {
                     for &(kind, district) in &kinds {
                         if !district.naval_passage {
-                            consider(Production::District {
+                            visit(Production::District {
                                 kind: kind.into(),
                                 plot,
                                 layout: DistrictLayout::SinglePlot,
@@ -1193,7 +1215,7 @@ impl CityConstruction<'_, '_, '_> {
                             .values()
                             .find(|d| d.plot == plot && d.kind == kind)
                         {
-                            consider(Production::District {
+                            visit(Production::District {
                                 kind: kind.into(),
                                 plot,
                                 layout: placed.layout.clone(),
@@ -1205,7 +1227,7 @@ impl CityConstruction<'_, '_, '_> {
                             |id| self.map.tile(id).cloned(),
                         ) {
                             for ports in pairs {
-                                consider(Production::District {
+                                visit(Production::District {
                                     kind: kind.into(),
                                     plot,
                                     layout: DistrictLayout::NavalPassage { ports },
@@ -1216,9 +1238,6 @@ impl CityConstruction<'_, '_, '_> {
                 }
             }
             ConstructionCategory::Wonders => {
-                if matches!(method, ConstructionMethod::Purchase(_)) {
-                    return out;
-                }
                 let game = self.view.quotes.game;
                 let kinds = rules
                     .wonders
@@ -1259,7 +1278,7 @@ impl CityConstruction<'_, '_, '_> {
                                 district_discovery: None,
                             };
                             for plan in canal_plans(&context, plot).0 {
-                                consider(Production::Wonder {
+                                visit(Production::Wonder {
                                     kind: kind.clone(),
                                     plot,
                                     layout: WonderLayout::Canal(plan),
@@ -1267,7 +1286,7 @@ impl CityConstruction<'_, '_, '_> {
                             }
                         } else if crate::bridges::is_bridge(rules, kind) {
                             if let Some(site) = self.view.disclosed_wonder_site(plot) {
-                                consider(Production::Wonder {
+                                visit(Production::Wonder {
                                     kind: kind.clone(),
                                     plot,
                                     layout: site.layout.clone(),
@@ -1278,7 +1297,7 @@ impl CityConstruction<'_, '_, '_> {
                                 })
                                 .unwrap_or_else(|| vec![0, 1, 2]);
                                 for axis in axes {
-                                    consider(Production::Wonder {
+                                    visit(Production::Wonder {
                                         kind: kind.clone(),
                                         plot,
                                         layout: WonderLayout::Bridge { axis },
@@ -1286,7 +1305,7 @@ impl CityConstruction<'_, '_, '_> {
                                 }
                             }
                         } else {
-                            consider(Production::Wonder {
+                            visit(Production::Wonder {
                                 kind: kind.clone(),
                                 plot,
                                 layout: WonderLayout::SinglePlot,
@@ -1297,7 +1316,6 @@ impl CityConstruction<'_, '_, '_> {
             }
             _ => unreachable!("nonspatial construction category"),
         }
-        out
     }
 }
 
