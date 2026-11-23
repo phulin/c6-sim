@@ -234,9 +234,11 @@ fn complete_wonder(
             ),
             WonderGrant::Unit(ref k, count) => grant_units(rules, game, actor, city, k, count),
             WonderGrant::Envoys(n) => game.players.get_mut(actor).unwrap().unassigned_envoys += n,
-            WonderGrant::GovernorTitles(n) => {
-                game.players.get_mut(actor).unwrap().governor_titles += n
-            }
+            WonderGrant::GovernorTitles(n) => game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .grant_governor_titles(rules, n),
             WonderGrant::DiplomaticVictory(n) => {
                 game.players
                     .get_mut(actor)
@@ -667,7 +669,7 @@ fn plaza_title(
         state.government_plaza_titles.insert((actor, tier))
     };
     if new_title {
-        player.governor_titles += 1;
+        player.grant_governor_titles(rules, 1);
     }
 }
 

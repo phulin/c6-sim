@@ -291,7 +291,13 @@ pub struct Player {
     pub pantheon: Option<Key>,
     pub great_people_points: crate::culture::GreatPersonPoints,
     pub governors: Vec<Governor>,
+    /// Unspent Governor Titles available for appointments and promotions.
     pub governor_titles: u32,
+    /// Titles consumed by stock appointments and promotions. Together with
+    /// unspent titles this gives the lifetime earned total. Older saves and
+    /// authored players may omit the count when their spending is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub governor_titles_spent: Option<u32>,
     pub diplomatic_favor: i32,
     pub diplomatic_victory_points: u32,
     pub space_race: crate::space_race::SpaceRacePhase,

@@ -38,7 +38,7 @@ Choose a preset with `--game-speed`. Game Speed scales many costs, thresholds, r
 
 ### Start Era
 
-`--start-era` accepts Ancient through Information. The default is Ancient. Later starts advance the opening turn, grant prior-era technology and civics, and give opening units and resources appropriate to the era. These setup grants skip normal completion rewards and quest progress. Cities founded from a later start have access to its founding package. The policy still chooses its first government and cards. Game Speed scales the offset from turn one. [Start Era reference](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6))
+`--start-era` accepts Ancient through Information. The default is Ancient. Later starts advance the opening turn, grant prior-era technology and civics, and give opening units and resources appropriate to the era. In stock games, the starting balance includes Envoys and Governor Titles from completed prior-era civics. Prior-era research granted at setup leaves quest progress unchanged. Cities founded from a later start have access to its founding package. The policy still chooses its first government and cards. Game Speed scales the offset from turn one. [Start Era reference](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6))
 
 ### Game Difficulty
 

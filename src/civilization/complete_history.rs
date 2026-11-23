@@ -349,7 +349,10 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 }
             }
             if !civic && key == "gunpowder" && owns(r, g, actor, Trait::GrandVizier) {
-                g.players.get_mut(actor).unwrap().governor_titles += 1;
+                g.players
+                    .get_mut(actor)
+                    .unwrap()
+                    .grant_governor_titles(r, 1);
             }
 
             if !civic

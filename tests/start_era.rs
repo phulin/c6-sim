@@ -61,7 +61,7 @@ fn configure_policies(sim: &mut Simulator) {
 }
 
 #[test]
-fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_rewards() {
+fn every_start_era_initializes_a_valid_deterministic_opening_with_prior_civic_rewards() {
     let rules = Arc::new(Ruleset::stock());
     let openings = [
         (StartEra::Ancient, 1, 10, 0, 0, 0, 2, 1),
@@ -73,6 +73,7 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
         (StartEra::Atomic, 366, 550, 1600, 16, 10, 9, 3),
         (StartEra::Information, 416, 710, 2400, 19, 14, 10, 4),
     ];
+    let governor_titles = [0, 2, 4, 6, 6, 8, 10, 10];
     let starting_strengths = [
         (20, 0),
         (35, 0),
@@ -83,8 +84,11 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
         (70, 60),
         (70, 75),
     ];
-    for ((start, turn, gold, faith, envoys, points, units, settlers), (melee, ranged)) in
-        openings.into_iter().zip(starting_strengths)
+    for (((start, turn, gold, faith, envoys, points, units, settlers), (melee, ranged)), titles) in
+        openings
+            .into_iter()
+            .zip(starting_strengths)
+            .zip(governor_titles)
     {
         // Isolate the era's historical grants from live opening discoveries.
         let config = GameConfig {
@@ -122,8 +126,12 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
         );
         assert_eq!(player.faith, faith * 100);
         assert_eq!(player.unassigned_envoys, envoys);
+        assert_eq!(
+            (player.governor_titles, player.governor_titles_spent),
+            (titles, Some(0))
+        );
         assert_eq!(player.diplomatic_victory_points, points);
-        assert_eq!(player.free_configuration, turn != 1);
+        assert!(player.free_configuration);
         assert_eq!(player.government, "chiefdom");
         assert!(player.cities.is_empty());
         for kind in ResearchKind::ALL {

@@ -413,7 +413,7 @@ fn apply_fixed(rules: &Ruleset, game: &mut Game, actor: PlayerId, reward: &Rewar
         Reward::Faith(amount) => p.add_generated_faith_saturating(*amount),
         Reward::Envoy => p.unassigned_envoys = p.unassigned_envoys.saturating_add(1),
         Reward::Favor(amount) => crate::congress::add_favor(game, actor, *amount),
-        Reward::GovernorTitle => p.governor_titles = p.governor_titles.saturating_add(1),
+        Reward::GovernorTitle => p.grant_governor_titles(rules, 1),
         Reward::Resource { kind, amount } => {
             let stock = p.resources.entry(kind.clone()).or_default();
             *stock = stock.saturating_add(*amount);

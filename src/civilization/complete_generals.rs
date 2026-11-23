@@ -230,7 +230,11 @@ pub fn retire_general(
                 spawn(r, g, actor, "trader", city);
             }
         }
-        FranciscoPaulaSantander => g.players.get_mut(actor).unwrap().governor_titles += 1,
+        FranciscoPaulaSantander => g
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .grant_governor_titles(r, 1),
         ManuelPiar => {
             g.systems
                 .civilization

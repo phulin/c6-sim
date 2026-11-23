@@ -4,6 +4,33 @@ use crate::modifier::{
 };
 use std::sync::LazyLock;
 
+// The loaded stock promotion catalog includes a starting promotion for
+// every Governor, including Ibrahim.
+const STOCK_GOVERNOR_TITLE_CAP: u32 = (GovernorKind::ALL.len() + Promotion::ALL.len()) as u32;
+
+impl Player {
+    pub(crate) fn grant_governor_titles(&mut self, rules: &Ruleset, amount: u32) {
+        if self.kind != PlayerKind::Major && rules.id == crate::content::STOCK_RULESET_ID {
+            return;
+        }
+        let amount = match self.governor_titles_spent {
+            Some(spent) => {
+                let earned = self.governor_titles.saturating_add(spent);
+                amount.min(STOCK_GOVERNOR_TITLE_CAP.saturating_sub(earned))
+            }
+            None => amount,
+        };
+        self.governor_titles = self.governor_titles.saturating_add(amount);
+    }
+
+    fn spend_governor_title(&mut self) {
+        self.governor_titles -= 1;
+        if let Some(spent) = &mut self.governor_titles_spent {
+            *spent = spent.saturating_add(1);
+        }
+    }
+}
+
 impl Governor {
     /// Remaining establishment time after applying decay to remembered progress.
     /// Unknown governor kinds have no defined delay. Eligibility and neutralization
@@ -627,7 +654,7 @@ impl GovernorPlan {
             }) => {
                 unassign_city_governor(game, actor, city, kind);
                 let player = game.players.get_mut(actor).unwrap();
-                player.governor_titles -= 1;
+                player.spend_governor_title();
                 player.governors.push(Governor {
                     kind: kind.key().into(),
                     city: Some(city),
@@ -648,7 +675,7 @@ impl GovernorPlan {
                 promotion,
             } => {
                 let player = game.players.get_mut(actor).unwrap();
-                player.governor_titles -= 1;
+                player.spend_governor_title();
                 player.governors[governor]
                     .promotions
                     .insert(promotion.key().into());

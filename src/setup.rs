@@ -770,6 +770,9 @@ pub fn new_game_with_roster(
             alive: true,
             gold: 1000,
             government: "chiefdom".into(),
+            governor_titles_spent: (rules.id == crate::content::STOCK_RULESET_ID
+                && kind == PlayerKind::Major)
+                .then_some(0),
             government_history: crate::government::initial_history("chiefdom"),
             last_adopted_government_by_tier: crate::government::initial_tier_history(
                 rules, "chiefdom",

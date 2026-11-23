@@ -371,8 +371,11 @@ pub(super) fn initialize_major(
     player.era = player.era.max(start.era());
     player.gold = profile.gold * 100;
     player.faith = profile.faith * 100;
-    player.unassigned_envoys = profile.envoys;
-    player.governor_titles = profile.governor_titles;
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if !stock {
+        player.unassigned_envoys = profile.envoys;
+        player.governor_titles = profile.governor_titles;
+    }
     player.diplomatic_victory_points = profile.diplomatic_points;
     player.opening_traders = profile.traders;
     for kind in ResearchKind::ALL {
@@ -381,7 +384,9 @@ pub(super) fn initialize_major(
             .iter()
             .filter(|(key, def)| def.era < start.era() && key.as_str() != kind.repeatable_key())
         {
-            kind.insert_completion(player, key);
+            if kind.insert_completion(player, key) && stock && kind.is_civic() {
+                crate::engine::apply_research_completion_reward(rules, player, kind, key);
+            }
         }
     }
     player.free_configuration = player.civics.contains("code_of_laws");

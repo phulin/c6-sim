@@ -20,7 +20,7 @@ mod routes;
 mod turn;
 use crate::{
     ids::*,
-    model::{City, District, Feature, Game, Improvement, Phase, PlayerKind, Unit},
+    model::{City, District, Feature, Game, Improvement, Phase, Player, PlayerKind, Unit},
     modifier::UnitAcquisitionSource,
     research::planning::Compiled,
     rules::{DecisionRules, Ruleset, compiled_construction::ConstructionCatalog},
@@ -879,18 +879,11 @@ pub(crate) fn grant_research_with_planning(
             crate::government::open_new_governments(rules, p, key);
         }
     }
-    if changed
-        && p.kind == PlayerKind::Major
-        && let Some(reward) = rules.research_completion_rewards.get(kind, key)
-    {
-        p.unassigned_envoys = p.unassigned_envoys.saturating_add(reward.envoys);
-        p.governor_titles = p.governor_titles.saturating_add(reward.governor_titles);
-        p.diplomatic_victory_points = p
-            .diplomatic_victory_points
-            .saturating_add(reward.diplomatic_victory_points);
+    if changed {
+        apply_research_completion_reward(rules, p, kind, key);
     }
     if repeatable && civic {
-        p.governor_titles = p.governor_titles.saturating_add(1);
+        p.grant_governor_titles(rules, 1);
         crate::congress::add_favor(game, actor, 50);
     }
     crate::research::share_completion_boost(rules, game, actor, key, kind, compiled);
@@ -904,6 +897,23 @@ pub(crate) fn grant_research_with_planning(
     );
     crate::research::advance_destination(rules, game, actor, kind, compiled);
     Ok(true)
+}
+
+pub(crate) fn apply_research_completion_reward(
+    rules: &Ruleset,
+    player: &mut Player,
+    kind: crate::research::ResearchKind,
+    key: &str,
+) {
+    if (player.kind == PlayerKind::Major || rules.id == crate::content::STOCK_RULESET_ID)
+        && let Some(reward) = rules.research_completion_rewards.get(kind, key)
+    {
+        player.unassigned_envoys = player.unassigned_envoys.saturating_add(reward.envoys);
+        player.grant_governor_titles(rules, reward.governor_titles);
+        player.diplomatic_victory_points = player
+            .diplomatic_victory_points
+            .saturating_add(reward.diplomatic_victory_points);
+    }
 }
 
 /// Internal constructor; callers preflight owner, rule identity and deployment.

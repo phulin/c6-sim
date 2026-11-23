@@ -1725,9 +1725,11 @@ impl EffectActivation {
                 PersonEffect::Amenities(n) => {
                     game.cities.get_mut(city.unwrap()).unwrap().amenities_bonus += n
                 }
-                PersonEffect::GovernorTitle => {
-                    game.players.get_mut(actor).unwrap().governor_titles += 1
-                }
+                PersonEffect::GovernorTitle => game
+                    .players
+                    .get_mut(actor)
+                    .unwrap()
+                    .grant_governor_titles(rules, 1),
                 PersonEffect::Envoys(n) => {
                     game.players.get_mut(actor).unwrap().unassigned_envoys += n
                 }
