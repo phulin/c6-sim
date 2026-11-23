@@ -575,7 +575,9 @@ impl<'g> PlayerView<'g> {
         {
             return None;
         }
-        Navigation::new(self.rules, self.game, self.actor, unit).ok()
+        Navigation::new(self.rules, self.game, self.actor, unit)
+            .ok()
+            .map(|navigation| navigation.with_published_sightings(self.has_published_sightings()))
     }
 
     /// Assess an order in an owned city. A denied order returns its disclosed reason.

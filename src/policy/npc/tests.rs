@@ -1052,3 +1052,39 @@ fn npc_preserves_the_unknown_authored_government_error() {
     );
     assert_same_state(&NpcPolicy::new(42), &policy);
 }
+
+#[test]
+fn first_npc_session_navigation_uses_current_redacted_occupants() {
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::Barbarian);
+    let rival = actor_of(&sim, PlayerKind::Major);
+    let center = PlotId(4 * sim.game.board.width + 5);
+    let neighbors = sim.game.board.geometry().neighbors(center);
+    let mover = place_npc_unit(&mut sim, actor, center, "warrior", 100);
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let new = place_npc_unit(&mut sim, rival, neighbors[0], "warrior", 100);
+    place_npc_unit(&mut sim, rival, neighbors[1], "spy", 100);
+    let frame = sim.decision_frame().unwrap();
+    let session = sim.decision_session();
+    let view = session.player_view().unwrap();
+    assert!(!view.has_published_sightings());
+    assert!(
+        view.entity_knowledge()
+            .unwrap()
+            .units
+            .current(new)
+            .is_none()
+    );
+    let destinations = view.move_unit_destinations(mover);
+    assert!(!destinations.contains(&neighbors[0]));
+    assert!(destinations.contains(&neighbors[1]));
+    let expected: Vec<_> = frame
+        .action_space()
+        .representative_commands()
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::MoveUnit { unit, to } if unit == mover => Some(to),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(destinations, expected);
+}

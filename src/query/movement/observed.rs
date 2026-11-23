@@ -428,15 +428,6 @@ impl<'a> Facts<'a> {
         }
     }
 
-    pub fn units_at(
-        self,
-        rules: &Ruleset,
-        plot: PlotId,
-        predicate: impl FnMut(Occupant<'a>) -> bool,
-    ) -> bool {
-        self.units_at_with_publication(rules, plot, true, predicate)
-    }
-
     pub(crate) fn units_at_with_publication(
         self,
         rules: &Ruleset,
@@ -600,6 +591,7 @@ impl<'a> Navigation<'a> {
             id,
             unit,
             group: facts.escort(id)?,
+            published: true,
         };
         if !query.co_located(|id| facts.owned_unit(id)) {
             return Err("movement requires all escort members on the same tile");
@@ -609,6 +601,11 @@ impl<'a> Navigation<'a> {
             player,
             tunnels: std::cell::OnceCell::new(),
         })
+    }
+
+    pub(crate) fn with_published_sightings(mut self, published: bool) -> Self {
+        self.query.published = published;
+        self
     }
 
     fn tunnels(&self) -> &BTreeSet<PlotId> {
@@ -658,7 +655,11 @@ impl<'a> Navigation<'a> {
         query.assess(
             to,
             |id| query.facts.owned_unit(id),
-            |test| query.facts.units_at(query.rules, to, test),
+            |test| {
+                query
+                    .facts
+                    .units_at_with_publication(query.rules, to, query.published, test)
+            },
             self.tunnels(),
             quote_remaining,
         )

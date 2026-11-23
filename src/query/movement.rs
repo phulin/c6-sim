@@ -1200,6 +1200,7 @@ pub(crate) fn fact_affordability(
         id,
         unit,
         group: escort.ok().flatten(),
+        published: true,
     };
     let adjacent = geometry.distance(unit.plot, to) == Some(1);
     let tunnels = fact_tunnel_exits(facts, geometry, unit.plot, rules, id);
@@ -1227,6 +1228,7 @@ struct StepQuery<'a, 'r> {
     id: UnitId,
     unit: &'a Unit,
     group: Option<tactics::EscortGroup<'a>>,
+    published: bool,
 }
 
 impl<'a> StepQuery<'a, '_> {
@@ -1281,7 +1283,13 @@ impl<'a> StepQuery<'a, '_> {
                             .get(unit.kind.as_str())
                             .is_some_and(|definition| definition.domain == Domain::Land)
                     || !fact_member_landing(
-                        self.rules, self.facts, member, unit, to, true, &occupants,
+                        self.rules,
+                        self.facts,
+                        member,
+                        unit,
+                        to,
+                        self.published,
+                        &occupants,
                     )
                     .can_stop()
             })
@@ -1377,7 +1385,7 @@ impl<'a> StepQuery<'a, '_> {
                             self.geometry,
                             to,
                             target,
-                            true,
+                            self.published,
                         )
                     });
             }
@@ -1527,6 +1535,7 @@ where
             id,
             unit,
             group,
+            published: true,
         },
         own_unit,
         occupants,
