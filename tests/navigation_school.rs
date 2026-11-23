@@ -1,4 +1,6 @@
 //! Public-description coverage for the approximate simulator, not native parity.
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -426,7 +428,7 @@ fn live_science_and_naval_completion_roundtrip_without_query_rng() {
         .unwrap()
         .buildings
         .remove("navigation_school");
-    without_school.execute(actor, Command::EndTurn).unwrap();
+    owner_activation::next_activation(&mut without_school, actor);
     assert_eq!(
         production::progress(&without_school.game, city),
         base_production
@@ -440,8 +442,8 @@ fn live_science_and_naval_completion_roundtrip_without_query_rng() {
             .production
             .is_some()
     );
-    sim.execute(actor, Command::EndTurn).unwrap();
-    replay.execute(actor, Command::EndTurn).unwrap();
+    owner_activation::next_activation(&mut sim, actor);
+    owner_activation::next_activation(&mut replay, actor);
     assert_eq!(
         sim.snapshot_json().unwrap(),
         replay.snapshot_json().unwrap()

@@ -1,6 +1,8 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 use c6_sim::{
     Command, Simulator,
     civilization::{Ability, ContentKind, UniqueContent, traits::Trait},
@@ -525,8 +527,8 @@ fn flood_barrier_progress_uses_shared_bonus_and_roundtrips() {
     sim.execute(DUTCH, Command::SkipUnit { unit }).unwrap();
     let snapshot = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    sim.execute(DUTCH, Command::EndTurn).unwrap();
-    replay.execute(DUTCH, Command::EndTurn).unwrap();
+    owner_activation::next_activation(&mut sim, DUTCH);
+    owner_activation::next_activation(&mut replay, DUTCH);
     assert_eq!(production::progress(&sim.game, own), base * 150 / 100);
     assert_eq!(
         sim.snapshot_json().unwrap(),

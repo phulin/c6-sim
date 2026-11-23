@@ -1,6 +1,8 @@
 //! Independent public-documentation profile, not native Civ VI parity.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
 #[path = "support/vegetation.rs"]
@@ -62,40 +64,49 @@ fn scenario() -> (Ruleset, Game, [CityId; 3]) {
         p.gold = 1_000_000;
     }
     g.players.get_mut(A).unwrap().civilization = "spain".into();
-    let cities = [(A, PlotId(13)), (A, PlotId(57)), (B, PlotId(61))].map(|(owner, plot)| {
-        let city = g.cities.insert(City {
-            owner,
-            founder: owner,
-            plot,
-            hp: 200,
-            population: 6,
-            loyalty: 100,
-            territory: [plot].into(),
-            ..Default::default()
-        });
-        let district = g.districts.insert(District {
-            city,
-            kind: "city_center".into(),
-            plot,
-            ..Default::default()
-        });
-        g.cities.get_mut(city).unwrap().districts.push(district);
-        let t = g.board.get_mut(plot).unwrap();
-        t.city = Some(city);
-        t.district = Some(district);
-        t.owner = Some(owner);
-        let p = g.players.get_mut(owner).unwrap();
-        p.cities.push(city);
-        if p.capital.is_none() {
-            p.capital = Some(city);
-            p.capital_identity = Some(c6_sim::capital::CapitalIdentity {
-                first_founded_plot: plot,
-                domination_city: city,
-            });
-        }
-        city
-    });
+    let cities = [(A, PlotId(13)), (A, PlotId(57)), (B, PlotId(61))]
+        .map(|(owner, plot)| add_city(&mut g, owner, plot));
     (r, g, cities)
+}
+
+fn add_city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
+    let city = g.cities.insert(City {
+        owner,
+        founder: owner,
+        plot,
+        hp: 200,
+        population: 6,
+        loyalty: 100,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    let district = g.districts.insert(District {
+        city,
+        kind: "city_center".into(),
+        plot,
+        ..Default::default()
+    });
+    g.cities.get_mut(city).unwrap().districts.push(district);
+    let t = g.board.get_mut(plot).unwrap();
+    t.city = Some(city);
+    t.district = Some(district);
+    t.owner = Some(owner);
+    let p = g.players.get_mut(owner).unwrap();
+    p.cities.push(city);
+    if p.capital.is_none() {
+        p.capital = Some(city);
+        p.capital_identity = Some(c6_sim::capital::CapitalIdentity {
+            first_founded_plot: plot,
+            domination_city: city,
+        });
+    }
+    city
+}
+
+fn add_rival_capital(g: &mut Game) -> CityId {
+    // Preserve a rival original capital so capturing the target does not end the game.
+    g.players.get_mut(B).unwrap().capital = None;
+    add_city(g, B, PlotId(89))
 }
 fn unit(g: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
     let id = g.units.insert(Unit {
@@ -678,6 +689,7 @@ fn treasure_fleet_formation_commands_enable_fleet_and_armada_at_mercantilism() {
 #[test]
 fn colonial_capture_builders_repeat_and_defer_through_shared_grant_path() {
     let (r, mut g, c) = scenario();
+    add_rival_capital(&mut g);
     let target = g.cities.get(c[2]).unwrap().plot;
     g.systems
         .geography
@@ -723,7 +735,7 @@ fn colonial_capture_builders_repeat_and_defer_through_shared_grant_path() {
             .count(),
         1
     );
-    s.game.players.get_mut(B).unwrap().alive = true;
+    assert!(s.game.players.get(B).unwrap().alive);
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, c[2], B).unwrap();
     let before = s
         .game
@@ -1515,8 +1527,8 @@ fn worked_mission_collected_in_actual_owner_settlement() {
     };
     control.game.board.get_mut(plot).unwrap().improvement = None;
     let before = s.game.rng.clone();
-    s.execute(A, Command::EndTurn).unwrap();
-    control.execute(A, Command::EndTurn).unwrap();
+    owner_activation::next_activation(&mut s, A);
+    owner_activation::next_activation(&mut control, A);
     assert_eq!(
         s.game.players.get(A).unwrap().faith - control.game.players.get(A).unwrap().faith,
         400
@@ -1528,7 +1540,7 @@ fn worked_mission_collected_in_actual_owner_settlement() {
     assert_eq!(progress(&s.game) - progress(&control.game), 200);
     assert_eq!(s.game.rng, control.game.rng);
     assert_eq!(s.game.rng.map, before.map);
-    assert_eq!(s.game.active_player, B);
+    assert_eq!(s.game.active_player, A);
 }
 
 #[test]
@@ -1667,6 +1679,7 @@ fn own_founded_reconversion_and_recapture_do_not_replay_first_conversion_score()
     use c6_sim::environment::{Age, Dedication};
     for converted_previously in [false, true] {
         let (r, mut g, c) = scenario();
+        let rival_capital = add_rival_capital(&mut g);
         let own = religion(&mut g, "Own");
         let rival = g.world.religions.insert(Religion {
             founder: B,
@@ -1677,6 +1690,7 @@ fn own_founded_reconversion_and_recapture_do_not_replay_first_conversion_score()
         faith(&mut g, c[0], own);
         faith(&mut g, c[1], own);
         faith(&mut g, c[2], rival);
+        faith(&mut g, rival_capital, rival);
         let era = g.systems.environment.eras.entry(A).or_default();
         era.age = Age::Normal;
         era.dedications = [Dedication::Exodus].into();
@@ -1725,7 +1739,7 @@ fn own_founded_reconversion_and_recapture_do_not_replay_first_conversion_score()
             }),
         )
         .unwrap();
-        s.game.players.get_mut(B).unwrap().alive = true;
+        assert!(s.game.players.get(B).unwrap().alive);
         c6_sim::engine::transfer_city(&s.rules, &mut s.game, c[2], B).unwrap();
         faith(&mut s.game, c[2], rival);
         s.game.cities.get_mut(c[2]).unwrap().hp = 1;
