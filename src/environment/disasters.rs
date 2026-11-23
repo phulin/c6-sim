@@ -79,6 +79,23 @@ pub(super) struct StormProfile {
     pub(super) severe: bool,
 }
 
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub(super) enum StormStrength {
+    Full = 100,
+    Half = 50,
+}
+
+impl StormStrength {
+    fn hits(self, roll: u8, odds: u8) -> bool {
+        let denominator = match self {
+            Self::Full => 8,
+            Self::Half => 16,
+        };
+        roll % denominator < odds
+    }
+}
+
 impl DisasterKind {
     /// The player-facing name of this moving storm at the given simulator severity.
     pub fn storm_name(self, severity: u32) -> Option<&'static str> {
@@ -191,6 +208,45 @@ impl StormProfile {
         affected.into_iter().collect()
     }
 
+    pub(super) fn stock_footprint(self, game: &Game, plot: PlotId) -> Vec<PlotId> {
+        let geometry = game.board.geometry();
+        let Some(center) = geometry.hex(plot) else {
+            return Vec::new();
+        };
+        let mut affected = vec![plot];
+        let mut visit = |hex| {
+            if let Some(id) = geometry.id_at(hex)
+                && !affected.contains(&id)
+            {
+                affected.push(id);
+            }
+        };
+        match self.footprint {
+            StormFootprint::Center => {}
+            StormFootprint::CrossTrack => {
+                for direction in [5, 4] {
+                    visit(center.neighbor(direction));
+                }
+            }
+            StormFootprint::Radius(1) => {
+                for direction in [5, 0, 1, 2, 3, 4] {
+                    visit(center.neighbor(direction));
+                }
+            }
+            StormFootprint::Radius(radius) => {
+                for dq in -radius..=radius {
+                    for dr in (-radius).max(-radius - dq)..=radius.min(radius - dq) {
+                        visit(Hex {
+                            q: center.q + dq,
+                            r: center.r + dr,
+                        });
+                    }
+                }
+            }
+        }
+        affected
+    }
+
     pub(super) fn unit_damage(self, kind: DisasterKind, water: bool) -> i32 {
         match (kind, self.severe, water) {
             (DisasterKind::Hurricane, false, true) => 40,
@@ -206,6 +262,7 @@ impl StormProfile {
         tile: &Plot,
         seed: u64,
         id: PlotId,
+        strength: StormStrength,
     ) -> StormImpact {
         // Per-plot effects remain stable regardless of visitation and consume no RNG draws.
         let [improvement, destruction, district, food, production, ..] =
@@ -232,11 +289,15 @@ impl StormProfile {
             _ => (0, 0),
         };
         StormImpact {
-            pillage_improvement: self.severe || improvement % 8 < 5,
-            destroy_improvement: self.severe && destruction % 8 < 3,
-            pillage_district: district % 8 < if self.severe { 5 } else { 2 },
-            food: if food % 8 < food_odds { 100 } else { 0 },
-            production: if production % 8 < production_odds {
+            pillage_improvement: strength.hits(improvement, if self.severe { 8 } else { 5 }),
+            destroy_improvement: self.severe && strength.hits(destruction, 3),
+            pillage_district: strength.hits(district, if self.severe { 5 } else { 2 }),
+            food: if strength.hits(food, food_odds) {
+                100
+            } else {
+                0
+            },
+            production: if strength.hits(production, production_odds) {
                 100
             } else {
                 0
@@ -621,6 +682,7 @@ pub(super) fn advance_weather(rules: &Ruleset, game: &mut Game) {
             game.systems.environment.weather.push(w);
         }
     }
+    super::storm_tracks::advance(rules, game);
     forest_fires::advance(rules, game);
 }
 

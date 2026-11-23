@@ -26,6 +26,7 @@ mod meteors;
 mod power;
 mod reactors;
 mod scheduler;
+mod storm_tracks;
 mod volcano_names;
 mod volcanoes;
 pub use ages::*;
@@ -41,6 +42,7 @@ pub use meteors::has_meteor_site;
 pub(crate) use meteors::{collect_meteor_site, collect_meteor_site_on_entry};
 pub use power::*;
 use scheduler::{SelectedEvent, draw_world_event};
+pub use storm_tracks::{CitizenName, StormEndpoint, StormTrack};
 use volcanoes::volcanic_footprint;
 pub use volcanoes::{VolcanoActivity, VolcanoSite, volcano_activity};
 pub(crate) use volcanoes::{discover_volcano, pending_volcanoes};
@@ -197,6 +199,17 @@ impl DisasterOccurrence {
             river: None,
         }
     }
+
+    fn record(self, game: &mut Game, affected: Vec<PlotId>) {
+        game.systems.environment.events.push(Event::Disaster {
+            turn: game.turn,
+            kind: self.kind,
+            epicenter: self.epicenter,
+            severity: self.severity,
+            affected,
+            river: self.river,
+        });
+    }
 }
 
 const STORM_LIFETIME: u32 = 3;
@@ -242,7 +255,14 @@ pub enum Event {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    /// Authored weather and active weather loaded from older saves.
     pub weather: Vec<ActiveWeather>,
+    /// Scheduled moving storms in creation order, including completed tracks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub storm_tracks: Vec<StormTrack>,
+    /// Per-player source-0 citizen name usage in definition order.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub citizen_name_usage: BTreeMap<PlayerId, Vec<u32>>,
     #[serde(skip_serializing_if = "DisasterIntensity::is_moderate")]
     pub disaster_intensity: DisasterIntensity,
     pub next_moment_event: u64,
@@ -1165,13 +1185,32 @@ fn resolve_disaster_footprint(
     game: &mut Game,
     occurrence: DisasterOccurrence,
     affected: Vec<PlotId>,
+    protection: (bool, bool),
+) {
+    apply_disaster_footprint(
+        rules,
+        game,
+        occurrence,
+        &affected,
+        protection,
+        StormStrength::Full,
+    );
+    occurrence.record(game, affected);
+}
+
+fn apply_disaster_footprint(
+    rules: &Ruleset,
+    game: &mut Game,
+    occurrence: DisasterOccurrence,
+    affected: &[PlotId],
     (dam_protected, bath_protected): (bool, bool),
+    storm_strength: StormStrength,
 ) {
     let DisasterOccurrence {
         kind,
         epicenter,
         severity,
-        river,
+        ..
     } = occurrence;
     let climate_phase = game.systems.environment.climate_phase;
     let volcano_profile = (kind == DisasterKind::Volcano)
@@ -1184,7 +1223,7 @@ fn resolve_disaster_footprint(
         .then(|| Desertification::new(game, epicenter, climate_phase));
     let mut victims = BTreeSet::new();
     let mut cities_hit = BTreeSet::new();
-    for &id in &affected {
+    for &id in affected {
         let owning_city = game
             .cities
             .iter()
@@ -1208,7 +1247,7 @@ fn resolve_disaster_footprint(
             .flatten();
         let storm_impact = storm
             .zip(storm_seed)
-            .map(|(storm, seed)| storm.impact(kind, tile, seed, id));
+            .map(|(storm, seed)| storm.impact(kind, tile, seed, id, storm_strength));
         let volcanic_destruction =
             !infrastructure_immune && kind == DisasterKind::Volcano && severity == 3;
         let ruin_improvement = volcanic_destruction
@@ -1394,14 +1433,6 @@ fn resolve_disaster_footprint(
     for victim in victims {
         crate::congress::disaster(game, victim);
     }
-    game.systems.environment.events.push(Event::Disaster {
-        turn: game.turn,
-        kind,
-        epicenter,
-        severity,
-        affected,
-        river,
-    });
 }
 fn plan_ice_melt(game: &mut Game) {
     const ICE_MELT_SALT: u64 = 0xc07a_441d_c41e_28db;
@@ -1780,17 +1811,10 @@ fn apply_scheduled_disaster(rules: &Ruleset, game: &mut Game, occurrence: Disast
         }
     } else if kind == DisasterKind::Drought {
         resolve_drought(game, plot, severity, true);
+    } else if let Some(profile) = kind.storm_profile(severity) {
+        storm_tracks::begin(rules, game, occurrence, profile);
     } else {
         resolve_disaster(rules, game, kind, plot, severity);
-    }
-    if kind.storm_profile(severity).is_some() {
-        game.systems.environment.weather.push(ActiveWeather {
-            kind,
-            plot,
-            severity,
-            remaining: STORM_LIFETIME - 1,
-            direction: storm_direction(game, plot),
-        });
     }
 }
 pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
@@ -1838,6 +1862,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     }) {
         return Err("invalid storm history without origin".into());
     }
+    storm_tracks::validate(game)?;
     if state
         .eras
         .values()

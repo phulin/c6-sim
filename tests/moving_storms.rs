@@ -1,5 +1,5 @@
 use c6_sim::{
-    environment::{self, ActiveWeather, DisasterKind, Event},
+    environment::{self, ActiveWeather, CitizenName, DisasterKind, Event, StormEndpoint},
     hex::Board,
     ids::PlotId,
     model::{Game, Improvement, Plot, Terrain, Unit},
@@ -99,6 +99,7 @@ fn a_world_ticket_without_a_storm_origin_records_history_without_a_location_draw
         }];
         assert_eq!(game.systems.environment.events, history);
         assert!(game.systems.environment.weather.is_empty());
+        assert!(game.systems.environment.storm_tracks.is_empty());
         assert!(game.systems.environment.hazards.is_empty());
         assert!(
             !game
@@ -140,6 +141,10 @@ fn a_hurricane_uses_one_location_draw_in_plot_order_including_ice() {
         (86, 19, 0, vec![plot(11, 1), plot(1, 3), plot(6, 4)]),
     ] {
         let mut game = scheduled_storm_fixture(&rules, Terrain::Coast);
+        game.players
+            .get_mut(game.active_player)
+            .unwrap()
+            .civilization = "unlisted".into();
         for &id in locations.iter().rev() {
             let tile = game.board.get_mut(id).unwrap();
             tile.terrain = Terrain::Ocean;
@@ -149,6 +154,7 @@ fn a_hurricane_uses_one_location_draw_in_plot_order_including_ice() {
         let mut expected = game.rng.clone();
         assert_eq!(expected.gameplay.below(200), Some(ticket));
         assert_eq!(expected.gameplay.below(locations.len() as u32), Some(index));
+        expected.gameplay.below(5);
 
         environment::on_round(&rules, &mut game);
 
@@ -157,7 +163,15 @@ fn a_hurricane_uses_one_location_draw_in_plot_order_including_ice() {
             (kind, center, severity),
             (DisasterKind::Hurricane, locations[index as usize], 1)
         );
-        assert_eq!(game.systems.environment.weather[0].plot, center);
+        let track = &game.systems.environment.storm_tracks[0];
+        assert_eq!(
+            track.endpoints,
+            [StormEndpoint {
+                turn: game.turn,
+                plot: center
+            }]
+        );
+        assert_eq!(track.name, None);
         assert_eq!(game.rng, expected);
     }
 }
@@ -254,72 +268,104 @@ fn all_eight_storm_footprints_use_the_documented_sizes() {
 }
 
 #[test]
-fn a_scheduled_storm_records_its_direction_and_has_two_movement_rounds() {
+fn a_scheduled_storm_records_endpoints_and_spends_the_draw_that_rejects_a_step() {
     let rules = Ruleset::stock();
-    let mut game = fixture(&rules, Terrain::Mountain, true);
+    let mut game = scheduled_storm_fixture(&rules, Terrain::Mountain);
+    game.board.wrap_x = true;
+    let actor = game.active_player;
+    game.players.get_mut(actor).unwrap().civilization = "america".into();
     let origin = plot(7, 7);
+    game.board.get_mut(origin).unwrap().owner = Some(actor);
     game.board.get_mut(origin).unwrap().terrain = Terrain::Ocean;
-    game.turn += 1;
-    game.world.turn_limit = 21;
-    game.systems.geography.wonders.clear();
-    let (seed, severity) = (0..1_000)
-        .find_map(|seed| {
-            let mut trial = game.clone();
-            trial.rng.gameplay = Rng::new(seed);
-            environment::on_round(&rules, &mut trial);
-            trial
-                .systems
-                .environment
-                .weather
-                .first()
-                .map(|storm| (seed, storm.severity))
-        })
-        .unwrap();
-    game.rng.gameplay = Rng::new(seed);
-    let mut expected_rng = game.rng.clone();
-    expected_rng.gameplay.below(200);
-    expected_rng.gameplay.below(1);
+    game.rng.gameplay = Rng::stock_gameplay(16);
+    let start_turn = game.turn;
     environment::on_round(&rules, &mut game);
     let (kind, center, level, _) = last_disaster(&game);
+    assert_eq!((kind, center, level), (DisasterKind::Hurricane, origin, 1));
+    assert_eq!(game.rng.gameplay.state, 3_066_891_580);
+    let started = &game.systems.environment.storm_tracks[0];
+    assert!(started.is_active());
+    assert_eq!(started.preview_direction, 2);
+    assert_eq!(started.end_turn, start_turn + 3);
     assert_eq!(
-        (kind, center, level),
-        (DisasterKind::Hurricane, origin, severity)
+        started.endpoints,
+        [StormEndpoint {
+            turn: start_turn,
+            plot: origin
+        }]
     );
-    assert_eq!(game.rng, expected_rng);
-    let [started] = game.systems.environment.weather.as_slice() else {
-        panic!("scheduled hurricane must remain active");
-    };
-    assert_eq!(started.remaining, 2);
-    let direction = started.direction;
-    let start = game.board.hex(origin).unwrap();
-    let mut restored: Game = serde_json::from_value(serde_json::to_value(&game).unwrap()).unwrap();
-    let mut cursor = start;
-    for remaining in [1, 0] {
-        for _ in 0..3 {
-            cursor = cursor.neighbor(direction);
-        }
-        for copy in [&mut game, &mut restored] {
-            no_new_storm(copy);
-            copy.turn += 1;
-            environment::on_round(&rules, copy);
-        }
-        assert_eq!(
-            serde_json::to_vec(&game).unwrap(),
-            serde_json::to_vec(&restored).unwrap()
-        );
-        let last_center = game.board.id_at(cursor).unwrap();
-        let (kind, center, level, _) = last_disaster(&game);
-        assert_eq!(
-            (kind, center, level),
-            (DisasterKind::Hurricane, last_center, severity)
-        );
-        if remaining == 1 {
-            let active = &game.systems.environment.weather[0];
-            assert_eq!((active.remaining, active.direction), (1, direction));
-        } else {
-            assert!(game.systems.environment.weather.is_empty());
-        }
+    assert_eq!(
+        started.name,
+        Some(CitizenName {
+            player: actor,
+            ordinal: 28
+        })
+    );
+    assert_eq!(game.systems.environment.citizen_name_usage[&actor][28], 1);
+    assert!(started.affected.is_empty());
+
+    // The first continuation pays 1, 2, 2 and 2 points, then rejects (8, 2).
+    // The ship lies in two of the accepted footprints and takes damage once.
+    for id in [plot(7, 6), plot(7, 5)] {
+        game.board.get_mut(id).unwrap().terrain = Terrain::Ocean;
     }
+    let later_ship_plot = plot(7, 3);
+    game.board.get_mut(later_ship_plot).unwrap().terrain = Terrain::Coast;
+    let first_ship = game.units.insert(Unit {
+        owner: actor,
+        kind: "galley".into(),
+        plot: plot(7, 5),
+        hp: 100,
+        ..Unit::default()
+    });
+    game.world.turn_limit = 100_001;
+    game.turn += 1;
+    environment::on_round(&rules, &mut game);
+    assert_eq!(game.rng.gameplay.state, 1_566_906_663);
+    assert_eq!(game.units.get(first_ship).unwrap().hp, 60);
+    let first = &game.systems.environment.storm_tracks[0];
+    assert_eq!(
+        first.endpoints[1],
+        StormEndpoint {
+            turn: start_turn + 1,
+            plot: plot(7, 3)
+        }
+    );
+    assert_eq!(first.preview_direction, 5);
+    assert_eq!(first.affected[0], plot(7, 6));
+    assert!(first.affected.contains(&origin));
+
+    let later_ship = game.units.insert(Unit {
+        owner: actor,
+        kind: "galley".into(),
+        plot: later_ship_plot,
+        hp: 100,
+        ..Unit::default()
+    });
+    let mut restored: Game = serde_json::from_value(serde_json::to_value(&game).unwrap()).unwrap();
+    for copy in [&mut game, &mut restored] {
+        copy.turn += 1;
+        environment::on_round(&rules, copy);
+        assert!(environment::validate_state(&rules, copy).is_ok());
+    }
+    assert_eq!(
+        serde_json::to_vec(&game).unwrap(),
+        serde_json::to_vec(&restored).unwrap()
+    );
+    assert_eq!(game.rng.gameplay.state, 3_078_935_673);
+    assert_eq!(game.units.get(later_ship).unwrap().hp, 100);
+    let finished = &game.systems.environment.storm_tracks[0];
+    assert!(!finished.is_active());
+    assert_eq!(
+        finished.endpoints[2],
+        StormEndpoint {
+            turn: start_turn + 2,
+            plot: plot(5, 3)
+        }
+    );
+    assert_eq!(finished.preview_direction, 0);
+    assert_eq!(finished.end_turn, start_turn + 3);
+    assert_eq!(game.systems.environment.events.len(), 3);
 }
 
 #[test]
