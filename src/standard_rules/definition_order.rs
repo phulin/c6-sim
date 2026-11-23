@@ -1,0 +1,77 @@
+//! Definition order in ordinary Gathering Storm. Supplemental definitions follow in key order.
+
+use crate::model::Key;
+use std::collections::BTreeMap;
+
+pub(crate) fn entries<'a, T>(
+    catalog: &'a BTreeMap<Key, T>,
+    order: &'static [&'static str],
+) -> impl Iterator<Item = (&'a Key, &'a T)> + 'a {
+    order
+        .iter()
+        .filter_map(|&key| catalog.get_key_value(key))
+        .chain(
+            catalog
+                .iter()
+                .filter(move |(key, _)| !order.contains(&key.as_str())),
+        )
+}
+
+#[rustfmt::skip]
+pub(crate) const UNITS: &[&str] = &[
+    "settler", "builder", "trader", "missionary", "apostle", "inquisitor", "guru", "warrior_monk",
+    "archaeologist", "great_general", "great_admiral", "great_engineer", "great_merchant", "great_prophet",
+    "great_scientist", "great_writer", "great_artist", "great_musician", "spy", "naturalist", "scout", "warrior",
+    "slinger", "barbarian_horseman", "barbarian_horse_archer", "war_cart", "galley", "viking_longship", "archer",
+    "spearman", "heavy_chariot", "battering_ram", "hoplite", "swordsman", "horseman", "saka_horse_archer",
+    "legion", "ngao_mbeba", "catapult", "siege_tower", "quadrireme", "maryannu_chariot_archer", "samurai",
+    "berserker", "knight", "varu", "mamluk", "crossbowman", "crouching_tiger", "military_engineer", "pikeman",
+    "musketman", "conquistador", "caravel", "bombard", "frigate", "privateer", "sea_dog", "field_cannon",
+    "cavalry", "cossack", "redcoat", "garde_imperiale", "medic", "ironclad", "rough_rider", "ranger",
+    "observation_balloon", "biplane", "infantry", "artillery", "battleship", "minas_geraes", "submarine",
+    "u_boat", "anti_tank_crew", "tank", "fighter", "p51_mustang", "bomber", "anti_air_gun", "machine_gun",
+    "aircraft_carrier", "destroyer", "helicopter", "nuclear_submarine", "mechanized_infantry", "rocket_artillery",
+    "mobile_sam", "jet_fighter", "jet_bomber", "missile_cruiser", "modern_at", "modern_armor", "man_at_arms",
+    "line_infantry", "trebuchet", "spec_ops", "drone", "pike_and_shot", "supply_convoy", "skirmisher", "courser",
+    "cuirassier", "giant_death_robot", "rock_band", "mountie", "black_army", "huszar", "warakaq",
+    "mandekalu_cavalry", "toa", "barbary_corsair", "bireme", "janissary", "carolean",
+];
+
+#[rustfmt::skip]
+pub(crate) const DISTRICTS: &[&str] = &[
+    "city_center", "holy_site", "campus", "encampment", "harbor", "aerodrome", "commercial_hub",
+    "entertainment_complex", "theater_square", "industrial_zone", "neighborhood", "aqueduct", "spaceport",
+    "wonder", "acropolis", "bath", "hansa", "lavra", "mbanza", "street_carnival", "royal_navy_dockyard",
+    "government_plaza", "water_park", "copacabana", "canal", "dam", "cothon", "suguba",
+];
+
+#[rustfmt::skip]
+pub(crate) const TECHNOLOGIES: &[&str] = &[
+    "pottery", "animal_husbandry", "mining", "sailing", "astrology", "irrigation", "archery", "writing",
+    "masonry", "bronze_working", "wheel", "celestial_navigation", "currency", "horseback_riding", "iron_working",
+    "shipbuilding", "mathematics", "construction", "engineering", "military_tactics", "apprenticeship",
+    "machinery", "education", "stirrups", "military_engineering", "castles", "cartography", "mass_production",
+    "banking", "gunpowder", "printing", "square_rigging", "astronomy", "metal_casting", "siege_tactics",
+    "industrialization", "scientific_theory", "ballistics", "military_science", "steam_power", "sanitation",
+    "economics", "rifling", "flight", "replaceable_parts", "steel", "electricity", "radio", "chemistry",
+    "combustion", "advanced_flight", "rocketry", "advanced_ballistics", "combined_arms", "plastics", "computers",
+    "nuclear_fission", "synthetic_materials", "telecommunications", "satellites", "guidance_systems", "lasers",
+    "composites", "stealth_technology", "robotics", "nanotechnology", "nuclear_fusion", "buttress", "refining",
+    "seasteads", "advanced_ai", "advanced_power_cells", "cybernetics", "smart_materials", "predictive_systems",
+    "offworld_mission", "future_tech",
+];
+
+#[rustfmt::skip]
+pub(crate) const CIVICS: &[&str] = &[
+    "code_of_laws", "craftsmanship", "foreign_trade", "military_tradition", "state_workforce", "early_empire",
+    "mysticism", "games_and_recreation", "political_philosophy", "drama_and_poetry", "military_training",
+    "defensive_tactics", "recorded_history", "theology", "naval_tradition", "feudalism", "civil_service",
+    "mercenaries", "medieval_faires", "guilds", "divine_right", "exploration", "humanism", "diplomatic_service",
+    "reformed_church", "mercantilism", "enlightenment", "colonialism", "civil_engineering", "nationalism",
+    "opera_and_ballet", "natural_history", "scorched_earth", "urbanization", "conservation", "capitalism",
+    "nuclear_program", "mass_media", "mobilization", "ideology", "democracy", "fascism", "communism", "cold_war",
+    "professional_sports", "cultural_heritage", "rapid_deployment", "space_race", "globalization", "social_media",
+    "future_civic", "environmentalism", "corporate_libertarianism", "digital_democracy", "synthetic_technocracy",
+    "near_future_governance", "global_warming_mitigation", "smart_power_doctrine", "information_warfare",
+    "exodus_imperative", "cultural_hegemony",
+];

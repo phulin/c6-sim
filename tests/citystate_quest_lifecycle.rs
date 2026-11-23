@@ -54,6 +54,13 @@ fn fixture() -> Simulator {
     s.game.active_player = CS;
     s
 }
+fn authored_fixture() -> Simulator {
+    let mut sim = fixture();
+    let profile = "authored-city-state-quests".to_owned();
+    std::sync::Arc::make_mut(&mut sim.rules).id = profile.clone();
+    sim.game.ruleset_id = profile;
+    sim
+}
 fn issue(s: &mut Simulator, actor: PlayerId, quest: Quest) {
     s.game.active_player = CS;
     s.execute(
@@ -302,7 +309,7 @@ fn holy_site_offer_respects_mvembas_construction_ban() {
 
 #[test]
 fn reserved_replacement_is_eligible_and_rewards_only_when_finished() {
-    let mut s = fixture();
+    let mut s = authored_fixture();
     let player = s.game.players.get_mut(A).unwrap();
     player.civilization = "korea".into();
     player.leader = "seondeok".into();
@@ -637,7 +644,7 @@ fn recruit(s: &mut Simulator, actor: PlayerId, class: Class) {
 
 #[test]
 fn last_great_scientist_rewards_the_recruiter_and_fails_rival_quests() {
-    let mut s = fixture();
+    let mut s = authored_fixture();
     found_capital(&mut s, A);
     let class = Class::Scientist;
     keep_last_candidate(&mut s, class);
@@ -1470,8 +1477,8 @@ fn peace_requires_next_peaceful_world_era_and_persists_in_snapshot() {
             .quest_war_suspended
             .contains(&(CS, A))
     );
-    assert!(offers(&restored, A));
-    assert!(pending(&restored, A).is_none());
+    assert!(!offers(&restored, A));
+    assert!(pending(&restored, A).is_some());
 }
 #[test]
 fn pending_requests_carry_over_world_eras_and_personal_eras_do_not_renew() {
@@ -1491,7 +1498,8 @@ fn pending_requests_carry_over_world_eras_and_personal_eras_do_not_renew() {
     assert!(!offers(&s, B));
     next_world_era(&mut s);
     assert_eq!(pending(&s, A), Some(&quest));
-    assert!(offers(&s, B));
+    assert!(!offers(&s, B));
+    assert!(pending(&s, B).is_some());
     next_world_era(&mut s);
     assert_eq!(pending(&s, A), Some(&quest));
     assert_eq!(envoys(&s, A), 0);
@@ -1786,7 +1794,8 @@ fn war_without_request_blocks_same_era_peace_without_inventing_failed_history() 
     assert!(!offers(&s, A));
     assert!(!resolution(&s, A, false));
     next_world_era(&mut s);
-    assert!(offers(&s, A));
+    assert!(!offers(&s, A));
+    assert!(pending(&s, A).is_some());
     assert!(s.game.systems.diplomacy.quest_failed_era.is_empty());
 }
 #[test]
@@ -1810,7 +1819,7 @@ fn completed_request_stays_successful_after_war_without_a_second_reward() {
 }
 #[test]
 fn contact_exposes_only_issuer_owned_choices_without_selecting_a_request() {
-    let mut s = fixture();
+    let mut s = authored_fixture();
     s.game.players.get_mut(A).unwrap().met.remove(&CS);
     s.game.players.get_mut(CS).unwrap().met.remove(&A);
     assert!(!offers(&s, A));

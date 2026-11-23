@@ -96,6 +96,9 @@ pub struct State {
     /// War cancellation renews only at a World Era transition while the pair is at peace.
     pub quest_war_suspended: std::collections::BTreeSet<(PlayerId, PlayerId)>,
     pub quest_completed_era: std::collections::BTreeSet<(PlayerId, PlayerId, Era)>,
+    /// Most recently completed stock quest kind, indexed by issuer then recipient.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    last_completed_stock_quest: BTreeMap<PlayerId, BTreeMap<PlayerId, StockQuestKind>>,
 }
 /// The route by which a city joined its new owner at zero Loyalty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,6 +263,42 @@ pub enum Quest {
     TradeRoute,
     /// A particular live outpost; centralized removal resolves this before plot reuse.
     DestroyBarbarianOutpost(PlotId),
+    /// Convert the issuing City-State's capital to the requested religion.
+    ConvertCityStateReligion(ReligionId),
+    /// Clear any Barbarian Outpost within five hexes of the issuing capital.
+    ClearBarbarianOutpost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum StockQuestKind {
+    ConvertReligion,
+    TradeRoute,
+    ClearBarbarianOutpost,
+    TrainUnit,
+    ConstructDistrict,
+    BoostTechnology,
+    BoostCivic,
+    RecruitGreatPerson,
+}
+
+impl Quest {
+    fn stock_kind(&self) -> Option<StockQuestKind> {
+        Some(match self {
+            Self::ConvertReligion | Self::ConvertCityStateReligion(_) => {
+                StockQuestKind::ConvertReligion
+            }
+            Self::TradeRoute => StockQuestKind::TradeRoute,
+            Self::DestroyBarbarianOutpost(_) | Self::ClearBarbarianOutpost => {
+                StockQuestKind::ClearBarbarianOutpost
+            }
+            Self::TrainUnit(_) => StockQuestKind::TrainUnit,
+            Self::ConstructDistrict(_) => StockQuestKind::ConstructDistrict,
+            Self::BoostTechnology(_) => StockQuestKind::BoostTechnology,
+            Self::BoostCivic(_) => StockQuestKind::BoostCivic,
+            Self::RecruitGreatPerson(_) => StockQuestKind::RecruitGreatPerson,
+            Self::Research(_) => return None,
+        })
+    }
 }
 
 pub fn install_rules(rules: &mut Ruleset) {
@@ -399,6 +438,7 @@ fn eligible_quest_kind(
         }),
         Quest::TradeRoute => !has_active_route_to(game, *target, actor),
         Quest::DestroyBarbarianOutpost(plot) => nearby_quest_outpost(game, actor, *plot),
+        Quest::ConvertCityStateReligion(_) | Quest::ClearBarbarianOutpost => false,
     }
 }
 
@@ -432,6 +472,12 @@ fn validate_quest_offer(
 ) -> Result<(), String> {
     diplomatic_actor(game, actor)?;
     validate_quest_recipient(game, actor, target)?;
+    if matches!(
+        quest,
+        Quest::ConvertCityStateReligion(_) | Quest::ClearBarbarianOutpost
+    ) {
+        return Err("this City-State quest is assigned automatically".into());
+    }
     if eligible_quest_kind(rules, game, actor, target, quest) {
         Ok(())
     } else {
@@ -1086,7 +1132,9 @@ pub(crate) fn settle_round_quests(rules: &Ruleset, game: &mut Game) -> Vec<Strin
             | Quest::ConvertReligion
             | Quest::ConstructDistrict(_)
             | Quest::TradeRoute
-            | Quest::DestroyBarbarianOutpost(_) => false,
+            | Quest::DestroyBarbarianOutpost(_)
+            | Quest::ConvertCityStateReligion(_)
+            | Quest::ClearBarbarianOutpost => false,
             Quest::Research(k) => game
                 .players
                 .get(p)
@@ -1239,6 +1287,29 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
             {
                 return Err("invalid pending outpost quest".into());
             }
+            if let Quest::ConvertCityStateReligion(faith) = quest
+                && game
+                    .world
+                    .religions
+                    .get(*faith)
+                    .is_none_or(|religion| religion.founder != recipient)
+            {
+                return Err("invalid pending City-State conversion quest".into());
+            }
+        }
+    }
+    for (&cs, recipients) in &game.systems.diplomacy.last_completed_stock_quest {
+        if game
+            .players
+            .get(cs)
+            .is_none_or(|p| p.kind != PlayerKind::CityState)
+            || recipients.keys().any(|&recipient| {
+                game.players
+                    .get(recipient)
+                    .is_none_or(|p| p.kind != PlayerKind::Major)
+            })
+        {
+            return Err("invalid completed City-State quest history".into());
         }
     }
     for &(cs, recipient) in &game.systems.diplomacy.quest_war_suspended {

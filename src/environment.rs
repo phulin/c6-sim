@@ -1674,7 +1674,7 @@ fn update_world_era_countdown(game: &mut Game) -> Option<Era> {
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let sea_level = settle_round_climate(game);
     settle_round_random_events(rules, game, sea_level);
-    settle_round_world_era(game);
+    settle_round_world_era(rules, game);
     vec![]
 }
 
@@ -1707,12 +1707,11 @@ fn apply_climate_phase(rules: &Ruleset, game: &mut Game, phase: u8) {
     game.world.climate = i32::from(phase);
 }
 
-pub(crate) fn settle_round_world_era(game: &mut Game) {
+pub(crate) fn settle_round_world_era(rules: &Ruleset, game: &mut Game) {
     if let Some(era) = update_world_era_countdown(game) {
         let majors: Vec<_> = living_majors(game).map(|(id, _)| id).collect();
         let speed = speed_percent(game);
         game.world.era = era;
-        crate::diplomacy::on_quest_world_era_changed(game);
         game.systems.environment.world_era_started = game.turn;
         game.systems.environment.world_era_transition_turn = None;
         for id in majors {
@@ -1755,6 +1754,7 @@ pub(crate) fn settle_round_world_era(game: &mut Game) {
             turn: game.turn,
             era,
         });
+        crate::diplomacy::on_quest_world_era_changed(rules, game);
     }
 }
 

@@ -3,6 +3,7 @@
 //! Costs are in hundredths. This catalog improves factual coverage in an
 //! approximate simulator; it is not an official rules database or parity claim.
 mod buildings;
+pub(crate) mod definition_order;
 mod districts;
 mod improvements;
 mod research;

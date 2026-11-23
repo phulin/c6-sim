@@ -1,6 +1,8 @@
 use c6_sim::{
     Simulator,
     content::stock_ruleset,
+    culture::Class,
+    diplomacy::Quest,
     ids::*,
     model::*,
     query,
@@ -229,6 +231,7 @@ fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
         assert!(!player.met.contains(&city_state));
     }
     assert!(game.systems.diplomacy.first_meet_envoys.is_empty());
+    assert_eq!(game.rng, rng);
 
     for (_, unit) in game.units.iter_mut() {
         match unit.owner {
@@ -236,6 +239,11 @@ fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
             id if id == second => unit.plot = adjacent_to_scout,
             _ => {}
         }
+    }
+    let mut expected_gameplay = rng.gameplay;
+    // Each viewer draws a quest kind and a Great Person class in viewer order.
+    for _ in 0..4 {
+        expected_gameplay.next_u64();
     }
     for _ in 0..2 {
         visibility::refresh_visibility(&rules, &mut game);
@@ -246,10 +254,18 @@ fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
         assert!(visibility::unit_visible(&rules, &game, second, scout));
         assert!(first_viewer.met.contains(&city_state));
         assert!(second_viewer.met.contains(&city_state));
+        let issuer = game.players.get(city_state).unwrap();
+        assert!(issuer.met.contains(&first));
+        assert!(issuer.met.contains(&second));
         assert_eq!(game.systems.diplomacy.first_meet_envoys[&city_state], first);
         assert_eq!(first_viewer.envoys[&city_state], 1);
         assert!(!second_viewer.envoys.contains_key(&city_state));
-        assert_eq!(game.rng, rng);
+        let quests = &game.systems.diplomacy.city_states[&city_state].quests;
+        assert_eq!(quests[&first], Quest::RecruitGreatPerson(Class::Scientist));
+        assert_eq!(quests[&second], Quest::RecruitGreatPerson(Class::General));
+        assert_eq!(game.rng.gameplay, expected_gameplay);
+        assert_eq!(game.rng.map, rng.map);
+        assert_eq!(game.rng.policy, rng.policy);
     }
 }
 

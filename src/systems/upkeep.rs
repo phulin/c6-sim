@@ -114,7 +114,7 @@ pub(crate) fn settle_round_start(rules: &Ruleset, game: &mut Game, initial: bool
         events.extend(crate::air::on_round(rules, game));
         events.extend(crate::diplomacy::settle_round_relations(rules, game));
     }
-    crate::environment::settle_round_world_era(game);
+    crate::environment::settle_round_world_era(rules, game);
     events.extend(crate::congress::on_round(rules, game));
     events
 }

@@ -141,8 +141,17 @@ impl PlayerView<'_> {
             .collect()
     }
 
+    pub(crate) fn npc_diplomatic_scopes(
+        &self,
+    ) -> impl Iterator<Item = crate::diplomacy::DecisionScope> + '_ {
+        let stock = self.rules.id == crate::content::STOCK_RULESET_ID;
+        self.diplomatic_scopes().filter(move |scope| {
+            !stock || !matches!(scope, crate::diplomacy::DecisionScope::QuestRecipient(_))
+        })
+    }
+
     pub(crate) fn npc_quest_orders(&self) -> Vec<Command> {
-        self.diplomatic_scopes()
+        self.npc_diplomatic_scopes()
             .filter_map(|scope| match scope {
                 crate::diplomacy::DecisionScope::QuestRecipient(target) => Some(target),
                 _ => None,

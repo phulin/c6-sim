@@ -1,5 +1,6 @@
 //! Ordinary Gathering Storm city-state roster. Scenario/replaced identities are marked.
 use super::*;
+mod stock_quests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SuzerainAbility {
     Akkad,
@@ -2111,10 +2112,19 @@ pub(super) fn complete_quest(
     {
         return false;
     }
-    game.systems
-        .diplomacy
+    let diplomacy = &mut game.systems.diplomacy;
+    diplomacy
         .quest_completed_era
         .insert((cs, actor, game.world.era));
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && let Some(kind) = quest.stock_kind()
+    {
+        diplomacy
+            .last_completed_stock_quest
+            .entry(cs)
+            .or_default()
+            .insert(actor, kind);
+    }
     place_envoys(rules, game, actor, cs, EnvoyAward::Quest);
     true
 }
@@ -2188,7 +2198,7 @@ pub(super) fn suspend_war_quests(game: &mut Game, a: PlayerId, b: PlayerId) {
     }
 }
 /// Peace alone does not renew requests; personal eras never call this hook.
-pub(crate) fn on_quest_world_era_changed(game: &mut Game) {
+pub(crate) fn on_quest_world_era_changed(rules: &Ruleset, game: &mut Game) {
     let retained = game
         .systems
         .diplomacy
@@ -2198,6 +2208,9 @@ pub(crate) fn on_quest_world_era_changed(game: &mut Game) {
         .filter(|&(cs, actor)| crate::systems::is_at_war(game, cs, actor))
         .collect();
     game.systems.diplomacy.quest_war_suspended = retained;
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        stock_quests::retry_at_world_era(rules, game);
+    }
 }
 pub fn on_great_person_recruited(
     rules: &Ruleset,
@@ -2247,23 +2260,28 @@ pub(crate) fn reconcile_great_person_quests(rules: &Ruleset, game: &mut Game) {
 /// Resolve neutral removals immediately; successful clearing preserves only its
 /// actor until OutpostCleared reaches the normal envoy completion callback.
 pub(crate) fn invalidate_outpost_quests(game: &mut Game, plot: PlotId, clearer: Option<PlayerId>) {
-    let quest = Quest::DestroyBarbarianOutpost(plot);
     let failed: Vec<_> = game
         .systems
         .diplomacy
         .city_states
         .iter()
         .flat_map(|(&cs, state)| {
-            state
-                .quests
-                .iter()
-                .filter_map(|(&recipient, q)| {
-                    (Some(recipient) != clearer && q == &quest).then_some((cs, recipient))
-                })
-                .collect::<Vec<_>>()
+            let game = &*game;
+            state.quests.iter().filter_map(move |(&recipient, quest)| {
+                let invalid = match quest {
+                    Quest::DestroyBarbarianOutpost(target) => {
+                        *target == plot && Some(recipient) != clearer
+                    }
+                    Quest::ClearBarbarianOutpost => {
+                        Some(recipient) != clearer && !stock_quests::has_nearby_outpost(game, cs)
+                    }
+                    _ => false,
+                };
+                invalid.then(|| (cs, recipient, quest.clone()))
+            })
         })
         .collect();
-    for (cs, recipient) in failed {
+    for (cs, recipient, quest) in failed {
         fail_quest(game, cs, recipient, &quest);
     }
 }
@@ -2279,6 +2297,15 @@ pub(super) fn eligible_train_unit_quest(
     let Some(unit) = rules.units.get(kind) else {
         return false;
     };
+    train_unit_quest_eligible(&civilization::ContentAccess::new(rules, player), kind, unit)
+}
+
+fn train_unit_quest_eligible(
+    content: &civilization::ContentAccess<'_>,
+    kind: &str,
+    unit: &crate::rules::UnitDef,
+) -> bool {
+    let (rules, player) = (content.rules, content.player);
     let technology_era = unit
         .requirements
         .technology
@@ -2291,12 +2318,11 @@ pub(super) fn eligible_train_unit_quest(
         .as_ref()
         .and_then(|key| rules.civics.get(key))
         .map(|research| research.era);
-    let content = civilization::ContentAccess::new(rules, player);
     (unit.melee > 0 || unit.ranged > 0 || unit.bombard > 0)
         && unit.acquisition == crate::rules::UnitAcquisition::Trainable
         && technology_era.max(civic_era) == Some(player.era)
         && content.available(ContentKind::Unit, kind)
-        && !train_unit_upgrade_available(&content, unit)
+        && !train_unit_upgrade_available(content, unit)
 }
 
 fn train_unit_upgrade_available(
@@ -2378,25 +2404,29 @@ fn complete_event_quests(
         }
         return;
     }
-    if let GameEvent::OutpostCleared { actor, plot, .. } = event {
+    if let GameEvent::OutpostCleared {
+        actor, plot, unit, ..
+    } = event
+    {
         let issuers: Vec<_> = game
             .systems
             .diplomacy
             .city_states
             .iter()
-            .filter(|(_, state)| {
-                state.quests.get(actor) == Some(&Quest::DestroyBarbarianOutpost(*plot))
+            .filter_map(|(&cs, state)| {
+                let quest = state.quests.get(actor)?;
+                let done = match quest {
+                    Quest::DestroyBarbarianOutpost(target) => target == plot,
+                    Quest::ClearBarbarianOutpost => game.units.get(*unit).is_some_and(|unit| {
+                        unit.owner == *actor && stock_quests::near_capital(game, cs, unit.plot)
+                    }),
+                    _ => false,
+                };
+                done.then(|| (cs, quest.clone()))
             })
-            .map(|(&cs, _)| cs)
             .collect();
-        for cs in issuers {
-            complete_quest(
-                rules,
-                game,
-                cs,
-                *actor,
-                &Quest::DestroyBarbarianOutpost(*plot),
-            );
+        for (cs, quest) in issuers {
+            complete_quest(rules, game, cs, *actor, &quest);
         }
         // A wartime recipient cannot earn the reward, but the target is gone.
         invalidate_outpost_quests(game, *plot, None);
@@ -2405,6 +2435,15 @@ fn complete_event_quests(
     if let GameEvent::UnitCreated { actor, kind } = event {
         on_unit_acquired(rules, game, *actor, kind);
         return;
+    }
+    if let GameEvent::ReligionConverted {
+        religion,
+        city,
+        city_owner,
+        ..
+    } = event
+    {
+        stock_quests::complete_religion(rules, game, *city_owner, *city, *religion);
     }
     let condition = match event {
         GameEvent::ProductionCompleted {
@@ -2483,6 +2522,19 @@ pub fn on_players_met(rules: &Ruleset, game: &mut Game, a: PlayerId, b: PlayerId
     let Some((major, cs)) = pair else {
         return;
     };
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && game
+            .players
+            .get(a)
+            .is_some_and(|p| p.alive && p.met.contains(&b))
+        && game
+            .players
+            .get_mut(b)
+            .is_some_and(|p| p.alive && p.met.insert(a))
+    {
+        crate::research_boosts::mark(game, b, crate::research_boosts::Source::Contacts);
+        stock_quests::attempt_issue(rules, game, cs, major);
+    }
     if let std::collections::btree_map::Entry::Vacant(e) =
         game.systems.diplomacy.first_meet_envoys.entry(cs)
     {

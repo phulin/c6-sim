@@ -30,5 +30,7 @@ mod governors_citystates_complete;
 mod hanno_grant;
 #[path = "../levy_game_speed.rs"]
 mod levy_game_speed;
+#[path = "../stock_initial_city_state_quests.rs"]
+mod stock_initial_city_state_quests;
 #[path = "../suzerain_visibility.rs"]
 mod suzerain_visibility;

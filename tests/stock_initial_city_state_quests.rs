@@ -1,0 +1,349 @@
+use c6_sim::{
+    Command, Simulator,
+    diplomacy::{self, Quest},
+    engine::GameEvent,
+    environment,
+    ids::{CityId, PlayerId, PlotId},
+    model::{Era, Religion},
+    npc, query, religion,
+    rng::Rng,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+};
+use std::sync::Arc;
+
+const MAJOR: PlayerId = PlayerId(0);
+const RIVAL: PlayerId = PlayerId(1);
+const ISSUER: PlayerId = PlayerId(2);
+
+fn fixture(seed: u64) -> Simulator {
+    let mut rules = Ruleset::stock();
+    // This supplemental district falls outside the verified definition order.
+    rules.districts.get_mut("preserve").unwrap().specialty = false;
+    let rules = Arc::new(rules);
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!game.players.get(MAJOR).unwrap().met.contains(&ISSUER));
+    assert!(!game.players.get(ISSUER).unwrap().met.contains(&MAJOR));
+    game.rng.gameplay = Rng::stock_gameplay(seed);
+    Simulator::new(rules, game).unwrap()
+}
+
+fn encounter(sim: &mut Simulator, observer: PlayerId, target: PlayerId) {
+    assert!(
+        sim.game
+            .players
+            .get_mut(observer)
+            .unwrap()
+            .met
+            .insert(target)
+    );
+    diplomacy::on_players_met(&sim.rules, &mut sim.game, observer, target);
+}
+
+fn envoys(sim: &Simulator) -> u32 {
+    sim.game
+        .players
+        .get(MAJOR)
+        .unwrap()
+        .envoys
+        .get(&ISSUER)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn quest(sim: &Simulator) -> Option<&Quest> {
+    sim.player_view().unwrap().city_state_quest(ISSUER)
+}
+
+fn capital(sim: &Simulator) -> (CityId, PlotId) {
+    let id = sim.game.players.get(ISSUER).unwrap().capital.unwrap();
+    (id, sim.game.cities.get(id).unwrap().plot)
+}
+
+#[test]
+fn contact_in_either_direction_draws_once_and_survives_reload() {
+    for (observer, target) in [(MAJOR, ISSUER), (ISSUER, MAJOR)] {
+        let mut sim = fixture(0);
+        let rng = sim.game.rng.clone();
+        assert_eq!(quest(&sim), None);
+        assert_eq!(envoys(&sim), 0);
+        encounter(&mut sim, observer, target);
+        assert!(
+            sim.game
+                .players
+                .get(target)
+                .unwrap()
+                .met
+                .contains(&observer)
+        );
+        assert_eq!(quest(&sim), Some(&Quest::TradeRoute));
+        assert_eq!(envoys(&sim), 1);
+        assert_eq!(sim.game.rng.gameplay.state, 12_345);
+        assert_eq!(sim.game.rng.map, rng.map);
+        assert_eq!(sim.game.rng.policy, rng.policy);
+
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut loaded = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+        diplomacy::on_players_met(&loaded.rules, &mut loaded.game, target, observer);
+        assert_eq!(loaded.snapshot_json().unwrap(), snapshot);
+        assert_eq!(quest(&loaded), Some(&Quest::TradeRoute));
+    }
+}
+
+#[test]
+fn a_checked_move_publishes_the_quest_during_first_contact() {
+    let mut sim = fixture(0);
+    let major_unit = sim.game.players.get(MAJOR).unwrap().units[0];
+    let start = sim.game.units.get(major_unit).unwrap().plot;
+    let unit = sim.game.players.get(ISSUER).unwrap().units[0];
+    let open = |plot| {
+        let tile = sim.game.board.get(plot).unwrap();
+        query::is_passable_land(tile)
+            && tile.owner.is_none()
+            && !sim.game.units.iter().any(|(_, unit)| unit.plot == plot)
+    };
+    let (from, to) = sim
+        .game
+        .board
+        .neighbors(start)
+        .into_iter()
+        .filter(|&plot| open(plot))
+        .find_map(|to| {
+            sim.game
+                .board
+                .neighbors(to)
+                .into_iter()
+                .find(|&from| open(from) && sim.game.board.distance(start, from) == Some(2))
+                .map(|from| (from, to))
+        })
+        .unwrap();
+    sim.game.units.get_mut(unit).unwrap().plot = from;
+    sim.game.active_player = ISSUER;
+    sim.decision_session()
+        .execute(ISSUER, Command::MoveUnit { unit, to })
+        .unwrap();
+    assert!(sim.game.players.get(ISSUER).unwrap().met.contains(&MAJOR));
+    sim.game.active_player = MAJOR;
+    assert!(quest(&sim).is_some());
+    assert_eq!(envoys(&sim), 1);
+}
+
+#[test]
+fn parameter_draws_use_stock_definition_order() {
+    for (seed, requested, rng_state) in [
+        (1, Quest::TrainUnit("spearman".into()), 2_524_885_223),
+        (
+            13,
+            Quest::ConstructDistrict("encampment".into()),
+            3_055_414_739,
+        ),
+        (
+            2,
+            Quest::BoostTechnology("irrigation".into()),
+            1_495_354_192,
+        ),
+        (3, Quest::BoostCivic("craftsmanship".into()), 465_823_161),
+    ] {
+        let mut sim = fixture(seed);
+        let player = sim.game.players.get(MAJOR).unwrap();
+        assert!(!player.technologies.contains("bronze_working"));
+        assert!(player.cities.is_empty());
+        encounter(&mut sim, MAJOR, ISSUER);
+        assert_eq!(quest(&sim), Some(&requested), "seed {seed}");
+        assert_eq!(sim.game.rng.gameplay.state, rng_state, "seed {seed}");
+    }
+}
+
+#[test]
+fn wartime_contact_and_an_existing_offer_skip_the_lottery() {
+    let mut at_war = fixture(1);
+    at_war.game.diplomacy.relation_mut(MAJOR, ISSUER).at_war = true;
+    encounter(&mut at_war, ISSUER, MAJOR);
+    assert_eq!(quest(&at_war), None);
+    assert_eq!(at_war.game.rng.gameplay.state, 1);
+
+    let mut offered = fixture(2);
+    let authored = Quest::Research("pottery".into());
+    offered
+        .game
+        .systems
+        .diplomacy
+        .city_states
+        .get_mut(&ISSUER)
+        .unwrap()
+        .quests
+        .insert(MAJOR, authored.clone());
+    encounter(&mut offered, MAJOR, ISSUER);
+    assert_eq!(quest(&offered), Some(&authored));
+    assert_eq!(offered.game.rng.gameplay.state, 2);
+}
+
+#[test]
+fn world_era_retries_peaceful_pairs_and_excludes_the_last_completed_kind() {
+    let mut sim = fixture(0);
+    encounter(&mut sim, MAJOR, ISSUER);
+    assert_eq!(quest(&sim), Some(&Quest::TradeRoute));
+    let (destination, _) = capital(&sim);
+    // The completed route has since expired, so Trade Route would otherwise be feasible.
+    diplomacy::on_citystate_event(
+        &sim.rules,
+        &mut sim.game,
+        &GameEvent::TradeEstablished {
+            actor: MAJOR,
+            origin: CityId(999),
+            destination,
+        },
+    );
+    assert_eq!(quest(&sim), None);
+    assert_eq!(envoys(&sim), 2);
+    encounter(&mut sim, ISSUER, RIVAL);
+    let rival_quest = sim.game.systems.diplomacy.city_states[&ISSUER].quests[&RIVAL].clone();
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+    sim.game.systems.environment.world_era_transition_turn = Some(sim.game.turn + 1);
+    environment::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.world.era, Era::Ancient);
+    assert_eq!(quest(&sim), None);
+
+    let mut at_war = Simulator {
+        rules: Arc::clone(&sim.rules),
+        game: sim.game.clone(),
+    };
+    at_war.game.diplomacy.relation_mut(MAJOR, ISSUER).at_war = true;
+    for game in [&mut sim, &mut at_war] {
+        game.game.turn += 1;
+        game.game.rng.gameplay = Rng::stock_gameplay(3);
+        environment::on_round(&game.rules, &mut game.game);
+        assert_eq!(game.game.world.era, Era::Classical);
+        assert_eq!(
+            game.game.systems.diplomacy.city_states[&ISSUER].quests[&RIVAL],
+            rival_quest
+        );
+    }
+    assert_eq!(quest(&sim), Some(&Quest::TrainUnit("galley".into())));
+    assert_eq!(sim.game.rng.gameplay.state, 679_304_702);
+    assert_eq!(quest(&at_war), None);
+    assert_eq!(at_war.game.rng.gameplay.state, 3_310_558_080);
+}
+
+#[test]
+fn an_outpost_quest_stays_open_while_any_nearby_camp_remains() {
+    let mut sim = fixture(1);
+    let (_, center) = capital(&sim);
+    let sites: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| {
+            sim.game
+                .board
+                .distance(center, plot)
+                .is_some_and(|d| (2..=5).contains(&d))
+        })
+        .collect();
+    let mut placed = sites
+        .into_iter()
+        .filter(|&plot| npc::place_camp(&mut sim.game, plot).is_ok());
+    let first = placed.next().unwrap();
+    let second = placed.next().unwrap();
+    encounter(&mut sim, MAJOR, ISSUER);
+    assert_eq!(quest(&sim), Some(&Quest::ClearBarbarianOutpost));
+    assert_eq!(sim.game.rng.gameplay.state, 1_103_527_590);
+    assert!(npc::remove_camp(&mut sim.game, first));
+    assert_eq!(quest(&sim), Some(&Quest::ClearBarbarianOutpost));
+    assert!(npc::remove_camp(&mut sim.game, second));
+    assert_eq!(quest(&sim), None);
+    assert!(sim.game.systems.diplomacy.quest_failed_era.contains(&(
+        ISSUER,
+        MAJOR,
+        sim.game.world.era
+    )));
+    assert_eq!(envoys(&sim), 1);
+}
+
+#[test]
+fn clearing_range_uses_the_clearing_unit_position() {
+    for (unit_distance, rewarded) in [(5, true), (6, false)] {
+        let mut sim = fixture(1);
+        let (_, center) = capital(&sim);
+        let nearest_sites: Vec<_> = sim
+            .game
+            .board
+            .ids()
+            .filter(|&plot| {
+                sim.game
+                    .board
+                    .distance(center, plot)
+                    .is_some_and(|d| (2..=5).contains(&d))
+            })
+            .collect();
+        let camp = nearest_sites
+            .into_iter()
+            .find(|&plot| npc::place_camp(&mut sim.game, plot).is_ok())
+            .unwrap();
+        encounter(&mut sim, MAJOR, ISSUER);
+        assert_eq!(quest(&sim), Some(&Quest::ClearBarbarianOutpost));
+
+        let unit = sim.game.players.get(MAJOR).unwrap().units[0];
+        let position = sim
+            .game
+            .board
+            .ids()
+            .find(|&plot| sim.game.board.distance(center, plot) == Some(unit_distance))
+            .unwrap();
+        sim.game.units.get_mut(unit).unwrap().plot = position;
+        // The clearing producer has removed the camp before delivering this event.
+        sim.game.world.camps.remove(&camp);
+        diplomacy::on_citystate_event(
+            &sim.rules,
+            &mut sim.game,
+            &GameEvent::OutpostCleared {
+                actor: MAJOR,
+                actor_era: None,
+                plot: camp,
+                unit,
+            },
+        );
+        assert_eq!(quest(&sim), None);
+        assert_eq!(envoys(&sim), 1 + u32::from(rewarded));
+    }
+}
+
+#[test]
+fn the_founded_religion_must_convert_the_city_state_capital() {
+    let mut sim = fixture(0);
+    let faith = sim.game.world.religions.insert(Religion {
+        founder: MAJOR,
+        name: "Test Religion".into(),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(MAJOR).unwrap().religion = Some(faith);
+    encounter(&mut sim, MAJOR, ISSUER);
+    assert_eq!(quest(&sim), Some(&Quest::ConvertCityStateReligion(faith)));
+    assert_eq!(sim.game.rng.gameplay.state, 12_345);
+
+    let (city, _) = capital(&sim);
+    let event = GameEvent::ReligionConverted {
+        actor: Some(RIVAL),
+        source: religion::ConversionSource::Spread,
+        city,
+        city_owner: ISSUER,
+        religion: faith,
+    };
+    diplomacy::on_citystate_event(&sim.rules, &mut sim.game, &event);
+    assert_eq!(quest(&sim), Some(&Quest::ConvertCityStateReligion(faith)));
+    let state = sim.game.cities.get_mut(city).unwrap();
+    state.religion_followers.insert(faith, state.population);
+    diplomacy::on_citystate_event(&sim.rules, &mut sim.game, &event);
+    assert_eq!(quest(&sim), None);
+    assert_eq!(envoys(&sim), 2);
+}

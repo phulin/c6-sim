@@ -790,7 +790,7 @@ fn borrowed_tactical_pillage_preserves_base_worker_ties() {
 }
 
 #[test]
-fn npc_issues_city_state_quests_in_recipient_order() {
+fn npc_issues_authored_city_state_quests_in_recipient_order() {
     use crate::diplomacy::Command::IssueQuest;
 
     let (mut sim, actor) = flat_npc_fixture(PlayerKind::CityState);
@@ -808,6 +808,19 @@ fn npc_issues_city_state_quests_in_recipient_order() {
         sim.game.players.get_mut(id).unwrap().met.insert(actor);
     }
     crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    {
+        let view = sim.player_view().unwrap();
+        assert!(view.npc_quest_orders().is_empty());
+        assert!(
+            view.diplomatic_scopes()
+                .any(|scope| matches!(scope, crate::diplomacy::DecisionScope::QuestRecipient(_)))
+        );
+        assert!(
+            view.npc_diplomatic_scopes()
+                .all(|scope| !matches!(scope, crate::diplomacy::DecisionScope::QuestRecipient(_)))
+        );
+    }
+    Arc::make_mut(&mut sim.rules).id = "authored".into();
     let quests = sim.player_view().unwrap().npc_quest_orders();
     assert!(quests.iter().all(|command| matches!(
         command,

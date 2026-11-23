@@ -538,7 +538,7 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
         &mut rng,
     ));
     commands.extend(representatives(
-        view.diplomatic_scopes()
+        view.npc_diplomatic_scopes()
             .flat_map(|scope| view.diplomatic_scope_options(scope)),
         &mut rng,
     ));
