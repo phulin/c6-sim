@@ -1132,6 +1132,13 @@ fn snapshot_load_clears_legacy_land_embarkation_and_preserves_other_state() {
     let unit = add_unit(&mut game, actor, "builder", plot, true);
     let ship = add_unit(&mut game, actor, "galley", plot, false);
     let person = add_person(&mut game, actor, "euclid", plot, true);
+    // The fixture grants both archaeology reveal civics directly. Mark their
+    // placement settled before testing normalization of legacy embarkation.
+    use c6_sim::culture::SiteKind;
+    game.systems
+        .culture
+        .generated_site_kinds
+        .extend([SiteKind::Antiquity, SiteKind::Shipwreck]);
     visibility::refresh_visibility(&rules, &mut game);
     let legacy = Simulator {
         rules: Arc::new(rules),
