@@ -308,7 +308,9 @@ fn begin_activation(
     let science_victory = settle_owner_economy(rules, game, actor, events, compiled);
     // Expire anarchy after its final economy settlement, before the next decision.
     crate::government::begin_activation(rules, game, actor);
-    if let Some(victory) = science_victory {
+    if let Some(victory) = science_victory
+        && game.players.get(actor).unwrap().alive
+    {
         game.world.winner = Some(victory);
         game.phase = Phase::Finished;
         return true;

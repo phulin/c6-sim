@@ -8,7 +8,7 @@ impl PlayerView<'_> {
             .then(|| space_race::expedition_destination(self.game))
     }
 
-    /// The actor's own expedition speed at the current paid Power state.
+    /// The actor's own expedition speed at the current project and Power eligibility.
     pub fn expedition_speed(&self) -> Option<u32> {
         space_race::expedition_speed(self.rules, self.game, self.actor)
     }

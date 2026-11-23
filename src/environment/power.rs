@@ -9,6 +9,9 @@ pub struct CityPower {
     pub free: u32,
     /// Power credited to this city in its owner's last fuel settlement.
     pub temporary: u32,
+    /// Terrestrial Laser eligibility at the last Power recalculation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrestrial_lasers_powered: Option<bool>,
 }
 
 impl CityPower {
@@ -287,12 +290,17 @@ pub(super) fn settle_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) ->
         .map(|(id, c)| (id, c.power.without_temporary(fully_powered_by_project(c))))
         .collect();
     let (_, dispatch) = plan_dispatch(rules, game, actor, power);
+    // Clearing old fuel credit leaves Power eligibility at its last update.
+    // A positive delivery recalculates it.
     for (_, city) in game.cities.iter_mut().filter(|(_, c)| c.owner == actor) {
         city.power.temporary = 0;
     }
     for generation in &dispatch.generation {
         for (&city, &power) in &generation.deliveries {
-            game.cities.get_mut(city).unwrap().power.temporary += power;
+            let city = game.cities.get_mut(city).unwrap();
+            city.power.temporary += power;
+            city.power.terrestrial_lasers_powered =
+                terrestrial_laser_power(rules, city, city.power);
         }
     }
     for (resource, amount) in fuel_spent(&dispatch) {
@@ -373,17 +381,23 @@ fn local_building_loads<'a>(
 
 fn local_power(rules: &Ruleset, game: &Game, city: CityId, c: &City) -> CityPower {
     CityPower {
-        required: required_power(rules, game, city, c),
+        required: required_power(rules, game, c),
         free: renewable_power(rules, game, city),
         ..CityPower::default()
     }
 }
 
-fn required_power(rules: &Ruleset, game: &Game, city: CityId, c: &City) -> u32 {
+fn required_power(rules: &Ruleset, game: &Game, c: &City) -> u32 {
     local_building_loads(rules, game, c)
         .map(|(_, load)| load)
         .fold(0u32, u32::saturating_add)
-        .saturating_add(crate::space_race::terrestrial_power_demand(game, city))
+        .saturating_add(crate::space_race::terrestrial_power_demand(c))
+}
+
+fn terrestrial_laser_power(rules: &Ruleset, city: &City, power: CityPower) -> Option<bool> {
+    (rules.id == crate::content::STOCK_RULESET_ID
+        && crate::space_race::terrestrial_power_demand(city) > 0)
+        .then(|| power.effective(fully_powered_by_project(city)).is_powered())
 }
 
 /// Refresh a city's ordinary demand and Free Power, retaining its fuel credit.
@@ -394,6 +408,7 @@ pub fn refresh_city_power(rules: &Ruleset, game: &mut Game, city: CityId) -> boo
     };
     let mut power = local_power(rules, game, city, c);
     power.temporary = c.power.temporary;
+    power.terrestrial_lasers_powered = terrestrial_laser_power(rules, c, power);
     if power == c.power {
         return false;
     }
@@ -407,10 +422,11 @@ pub(crate) fn refresh_city_free_power(rules: &Ruleset, game: &mut Game, city: Ci
     };
     let free = renewable_power(rules, game, city);
     if free != c.power.free {
-        let required = required_power(rules, game, city, c);
-        let power = &mut game.cities.get_mut(city).unwrap().power;
+        let mut power = c.power;
         power.free = free;
-        power.required = required;
+        power.required = required_power(rules, game, c);
+        power.terrestrial_lasers_powered = terrestrial_laser_power(rules, c, power);
+        game.cities.get_mut(city).unwrap().power = power;
     }
 }
 
@@ -439,8 +455,10 @@ pub(crate) fn refresh_cardiff_power(rules: &Ruleset, game: &mut Game, city_state
 
 pub(crate) fn refresh_city_required_power(rules: &Ruleset, game: &mut Game, city: CityId) {
     if let Some(c) = game.cities.get(city) {
-        let required = required_power(rules, game, city, c);
-        game.cities.get_mut(city).unwrap().power.required = required;
+        let mut power = c.power;
+        power.required = required_power(rules, game, c);
+        power.terrestrial_lasers_powered = terrestrial_laser_power(rules, c, power);
+        game.cities.get_mut(city).unwrap().power = power;
     }
 }
 
