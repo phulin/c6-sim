@@ -302,7 +302,7 @@ pub(crate) fn discover_at(rules: &Ruleset, game: &mut Game, actor: PlayerId, plo
     discover(rules, game, actor, rivers);
 }
 
-fn discover(rules: &Ruleset, game: &mut Game, actor: PlayerId, ids: Vec<RiverId>) {
+pub(crate) fn discover(rules: &Ruleset, game: &mut Game, actor: PlayerId, ids: Vec<RiverId>) {
     if ids.is_empty() {
         return;
     }
