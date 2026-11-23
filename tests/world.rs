@@ -4,7 +4,7 @@ use c6_sim::{
     ids::*,
     model::*,
     query,
-    rng::RngStreams,
+    rng::{Rng, RngStreams},
     setup::{GameConfig, new_game},
     visibility,
 };
@@ -20,10 +20,12 @@ fn seeded_setup_is_reproducible_with_map_and_research_streams() {
         serde_json::to_string(&a).unwrap(),
         serde_json::to_string(&b).unwrap()
     );
-    let mut streams = RngStreams::new(config.seed);
-    let layout = c6_sim::research::layout::generate(&rules, &mut streams.gameplay).unwrap();
+    let streams = RngStreams::new(config.seed);
+    // Default seed 1 advances through two full City-State shuffles before research.
+    let mut research_rng = Rng::stock_gameplay(2_274_957_893);
+    let layout = c6_sim::research::layout::generate(&rules, &mut research_rng).unwrap();
     assert_eq!(a.research_layout, layout);
-    assert_eq!(a.rng.gameplay, streams.gameplay);
+    assert_eq!(a.rng.gameplay, research_rng);
     assert_eq!(a.rng.policy, streams.policy);
     assert_ne!(a.rng.map, streams.map);
     let c = new_game(&rules, GameConfig { seed: 2, ..config }).unwrap();

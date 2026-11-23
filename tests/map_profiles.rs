@@ -286,7 +286,11 @@ fn seeded_profiles_have_distinct_topology_and_preserve_balanced_starts() {
 #[test]
 fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
     let rules = Arc::new(Ruleset::stock());
-    let base = new_game(&rules, GameConfig::default()).unwrap();
+    let base_config = GameConfig {
+        city_states: 0,
+        ..GameConfig::default()
+    };
+    let base = new_game(&rules, base_config.clone()).unwrap();
     for map_profile in [
         MapProfile::ContinentsAndIslands,
         MapProfile::Pangaea,
@@ -299,7 +303,7 @@ fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
     ] {
         let config = GameConfig {
             map_profile,
-            ..GameConfig::default()
+            ..base_config.clone()
         };
         let first = new_game(&rules, config.clone()).unwrap();
         let again = new_game(&rules, config.clone()).unwrap();

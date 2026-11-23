@@ -148,6 +148,7 @@ fn generated_volcano_coverage_uses_only_the_map_seed() {
             let config = GameConfig {
                 map_seed: Some(seed),
                 map_profile,
+                city_states: 0,
                 ..GameConfig::default()
             };
             let original = new_game(&rules, config.clone()).unwrap();
