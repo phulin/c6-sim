@@ -308,6 +308,9 @@ fn free_melee(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId) {
     if let Some(key) = best_unit(r, g, actor, UnitClass::Melee)
         && let Some(id) = spawn(r, g, actor, &key, plot)
     {
+        if r.id == crate::content::STOCK_RULESET_ID {
+            crate::tactics::on_unit_created(r, g, id);
+        }
         g.systems
             .civilization
             .units

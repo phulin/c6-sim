@@ -92,7 +92,15 @@ fn grant_unit(rules: &Ruleset, game: &mut Game, grant: &PendingUnitGrant) -> boo
         source,
     );
     crate::formation_production::grant(rules, game, id, key);
-    if grant.source == UnitGrantSource::StatueOfZeus {
+    // Kōtoku-in's Warrior Monks use the ordinary grant source, including in older snapshots.
+    let kotoku_in = rules.id == crate::content::STOCK_RULESET_ID
+        && key.as_str() == "warrior_monk"
+        && game
+            .systems
+            .ordinary_content
+            .completed_wonder_grants
+            .contains("kotoku_in");
+    if grant.source == UnitGrantSource::StatueOfZeus || kotoku_in {
         crate::tactics::on_unit_created(rules, game, id);
     }
     true

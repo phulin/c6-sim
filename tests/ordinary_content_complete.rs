@@ -595,6 +595,89 @@ fn hippodrome_district_and_building_grants_record_training_strength() {
 }
 
 #[test]
+fn emancipation_district_and_building_grants_record_base_strength() {
+    let (rules, mut opening, city) = fixture();
+    let actor = PlayerId(0);
+    let player = opening.players.get_mut(actor).unwrap();
+    player.civilization = "america".into();
+    player.leader = "abraham_lincoln".into();
+    player.technologies.insert("apprenticeship".into());
+    let plot = PlotId(66);
+    district(&mut opening, city, "industrial_zone", plot, &["workshop"]);
+
+    for item in [
+        Production::District {
+            kind: "industrial_zone".into(),
+            plot,
+            layout: Default::default(),
+        },
+        Production::Building("workshop".into()),
+    ] {
+        let mut game = opening.clone();
+        c6_sim::civilization::complete::on_event(
+            &rules,
+            &mut game,
+            GameEvent::ProductionCompleted {
+                actor,
+                city,
+                item,
+                source: ProductionSource::Production,
+                plaza_legacy_resolved: false,
+            },
+        );
+        let (id, unit) = game.units.iter().next().unwrap();
+        assert_eq!(unit.kind, "man_at_arms");
+        assert!(game.systems.civilization.units[&id].emancipation);
+        assert_eq!(
+            game.systems.tactics.strongest_melee[&actor],
+            rules.units["man_at_arms"].melee,
+        );
+    }
+}
+
+#[test]
+fn pax_britannica_foreign_continent_grant_records_base_strength() {
+    let (rules, mut game, capital) = fixture();
+    let actor = PlayerId(0);
+    let player = game.players.get_mut(actor).unwrap();
+    player.civilization = "england".into();
+    player.leader = "victoria".into();
+    player.technologies.insert("apprenticeship".into());
+
+    let home = game.cities.get(capital).unwrap().plot;
+    let plot = PlotId(30);
+    game.systems
+        .geography
+        .continents
+        .insert(home, ContinentId(0));
+    game.systems
+        .geography
+        .continents
+        .insert(plot, ContinentId(1));
+    let city = game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().cities.push(city);
+    game.board.get_mut(plot).unwrap().city = Some(city);
+    c6_sim::civilization::complete::on_event(
+        &rules,
+        &mut game,
+        GameEvent::CityFounded { actor, city },
+    );
+
+    let (_, unit) = game.units.iter().next().unwrap();
+    assert_eq!(unit.kind, "man_at_arms");
+    assert_eq!(unit.plot, plot);
+    assert_eq!(
+        game.systems.tactics.strongest_melee[&actor],
+        rules.units["man_at_arms"].melee,
+    );
+}
+
+#[test]
 fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
     let (mut r, mut g, c) = fixture();
     r.id = "authored-plaza-fixture".into();
@@ -751,6 +834,10 @@ fn kotoku_is_constructible_and_its_conditional_monks_use_the_religion_factory() 
         .collect();
     assert_eq!(monks.len(), 4);
     assert!(monks.iter().all(|(_, u)| u.religion == Some(religion)));
+    assert_eq!(
+        g.systems.tactics.strongest_melee[&PlayerId(0)],
+        r.units["warrior_monk"].melee,
+    );
     assert_eq!(ordinary::city_yield_percent(&r, &g, c).faith, 20);
     let (r, mut g, c) = fixture();
     completion(&mut g, &r, c, "kotoku_in", wonder);

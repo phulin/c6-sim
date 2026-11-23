@@ -103,7 +103,12 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                         .insert(continent.0)
                     && let Some(key) = best_unit(r, g, actor, UnitClass::Melee)
                 {
-                    spawn(r, g, actor, &key, c.plot);
+                    let unit = spawn(r, g, actor, &key, c.plot);
+                    if r.id == crate::content::STOCK_RULESET_ID
+                        && let Some(id) = unit
+                    {
+                        crate::tactics::on_unit_created(r, g, id);
+                    }
                 }
                 if owns(r, g, actor, Trait::TreasureFleet)
                     && crate::geography::original_capital_continent(g, actor)
