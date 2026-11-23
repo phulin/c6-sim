@@ -218,16 +218,15 @@ fn reward_preserves_captor_and_does_not_raise_training_history() {
         serde_json::to_value(&awarded.game.rng).unwrap(),
         serde_json::to_value(&control.game.rng).unwrap()
     );
-    assert_eq!(awarded.game.units.get(id).unwrap().promotions.len(), 1);
-    assert!(awarded.game.units.get(id).unwrap().experience > 17);
     assert_eq!(tactics::formation(&awarded.game, id), 2);
     assert_eq!(
         awarded.game.systems.tactics.strongest_melee,
         control.game.systems.tactics.strongest_melee
     );
-    let o =
-        c6_sim::visibility::observe_with_rules(&awarded.rules, &awarded.game, PlayerId(0)).unwrap();
-    assert_eq!(o.domains.tactics.unwrap().units[&id].formation, 2);
+    let view = awarded.player_view().unwrap();
+    let unit = view.owned_unit(id).unwrap();
+    assert_eq!(unit.promotions.len(), 1);
+    assert!(unit.experience > 17);
 }
 #[test]
 fn failed_attack_and_peaceful_transfer_do_not_award() {

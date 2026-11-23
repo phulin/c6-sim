@@ -1,11 +1,12 @@
 use c6_sim::{
-    Command, Simulator, action_space,
+    Command, Simulator,
     civilization::{self, Ability, traits::Trait},
     content::stock_ruleset,
     culture,
     engine::Currency,
     ids::*,
     model::*,
+    player_view::ConstructionMethod,
     religion::{self, Command as ReligionCommand},
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -160,7 +161,7 @@ fn minority_follower_beliefs_apply_once_even_without_a_city_majority() {
 }
 
 #[test]
-fn minority_purchase_unlocks_agree_with_observation_and_checked_execution() {
+fn minority_purchase_unlocks_agree_with_player_choices_and_checked_execution() {
     let (rules, mut game, city, _) = fixture();
     let majority = faith(&mut game, OTHER, "Local majority", &["choral_music"]);
     let monks = faith(&mut game, OTHER, "Monk faith", &["warrior_monks"]);
@@ -180,13 +181,28 @@ fn minority_purchase_unlocks_agree_with_observation_and_checked_execution() {
         rules: rules.into(),
         game,
     };
-    let choices = |sim: &Simulator| {
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, INDIA).unwrap();
-        action_space::from_observation(&sim.rules, &view)
+    let offered = |sim: &Simulator, command: &Command| {
+        let view = sim.player_view().unwrap();
+        match command {
+            Command::System(SystemCommand::Religion(ReligionCommand::Purchase {
+                city, ..
+            })) => view
+                .religion_city_options(*city)
+                .iter()
+                .any(|family| family.choices.contains(command)),
+            Command::Purchase {
+                city,
+                item,
+                currency,
+            } => view
+                .assess_construction(*city, item, ConstructionMethod::Purchase(*currency))
+                .is_ok(),
+            _ => panic!("unexpected purchase {command:?}"),
+        }
     };
     let rng = sim.game.rng.clone();
     for cmd in [&monk, &library] {
-        assert!(choices(&sim).contains(cmd), "policy choice {cmd:?}");
+        assert!(offered(&sim, cmd), "policy choice {cmd:?}");
         sim.validate(INDIA, cmd).unwrap();
     }
     sim.game
@@ -195,9 +211,9 @@ fn minority_purchase_unlocks_agree_with_observation_and_checked_execution() {
         .unwrap()
         .religion_followers
         .remove(&majority);
-    assert!(!choices(&sim).contains(&monk));
+    assert!(!offered(&sim, &monk));
     assert!(sim.validate(INDIA, &monk).is_err());
-    assert!(choices(&sim).contains(&library));
+    assert!(offered(&sim, &library));
     sim.execute(INDIA, library).unwrap();
 
     sim.game

@@ -1,5 +1,8 @@
 //! Public-description synthetic mechanics; this is not native Civ VI parity.
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
+    Simulator,
     civilization::{self, complete as civ},
     engine::{GameEvent, ProductionSource},
     hex::Board,
@@ -354,7 +357,7 @@ fn comandante_pool_is_unique_serialized_and_exhaustion_does_not_draw_rng() {
 #[test]
 fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
     use c6_sim::action_space::{ActionFamily, Availability};
-    let (r, mut g, a, c) = fixture("aztec", "montezuma");
+    let (mut r, mut g, a, c) = fixture("aztec", "montezuma");
     let center = g.cities.get(c).unwrap().plot;
     let plot = g.board.neighbors(center)[0];
     let builder = civ::spawn(&r, &mut g, a, "builder", plot).unwrap();
@@ -383,12 +386,16 @@ fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
             plot: site, layout: Default::default() },
     )
     .unwrap();
+    configuration_fixture::repair_state(&mut r, &mut g, a);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
-    let mut observed = c6_sim::visibility::observe_with_rules(&r, &g, a).unwrap();
-    observed.domains.civilization = Some(civ::observe(&g, a));
-    let rng = g.rng.clone();
-    let choices = civ::action_options(&r, &observed);
-    assert_eq!(g.rng, rng);
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let rng = sim.game.rng.clone();
+    let view = sim.player_view().unwrap();
+    let choices = view.civilization_unit_options(builder);
+    assert_eq!(sim.game.rng, rng);
     let commands: Vec<_> = choices
         .iter()
         .flat_map(|family| {
@@ -405,43 +412,75 @@ fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
     }));
     assert!(commands.contains(&&civ::Command::PlantWoods { unit: builder }));
     for command in commands {
-        civ::validate(&r, &g, a, command).unwrap();
+        civ::validate(&sim.rules, &sim.game, a, command).unwrap();
     }
-    let mut inca = observed.clone();
-    inca.player.civilization = "inca".into();
-    inca.player.leader = "pachacuti".into();
-    inca.player.civics.insert("foreign_trade".into());
-    let mountain = c6_sim::action_space::neighbors(&inca, plot)[0];
-    inca.known_tiles.get_mut(&mountain).unwrap().terrain = Terrain::Mountain;
-    inca.known_tiles.get_mut(&mountain).unwrap().improvement = Some(Improvement {
-        kind: "mine".into(),
-        pillaged: false,
-    });
-    inca.visible.remove(&mountain);
-    assert!(civ::action_options(&r, &inca).iter().any(|family| {
-        matches!(family.availability, Availability::Conditional { .. })
-            && matches!(&family.choices, ActionFamily::Civilization(commands)
-            if commands.contains(&civ::Command::CreateInfrastructure {
-                unit: builder, kind: "qhapaq_nan".into(), plot: mountain,
-            }))
-    }));
-    assert!(!observed.visible.contains(&PlotId(0)));
-    g.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Ocean;
-    let barbarian = g.players.insert(Player {
+    let hidden = PlotId(0);
+    assert!(!view.is_visible(hidden));
+    sim.game.board.get_mut(hidden).unwrap().terrain = Terrain::Ocean;
+    let barbarian = sim.game.players.insert(Player {
         kind: PlayerKind::Barbarian,
         ..Default::default()
     });
-    civ::spawn(&r, &mut g, barbarian, "warrior", PlotId(0));
-    let mut changed = c6_sim::visibility::observe_with_rules(&r, &g, a).unwrap();
-    changed.domains.civilization = Some(civ::observe(&g, a));
+    civ::spawn(&sim.rules, &mut sim.game, barbarian, "warrior", hidden);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let changed = sim.player_view().unwrap();
+    assert!(!changed.is_visible(hidden));
     assert_eq!(
-        serde_json::to_value(civ::action_options(&r, &observed)).unwrap(),
-        serde_json::to_value(civ::action_options(&r, &changed)).unwrap()
+        serde_json::to_value(choices).unwrap(),
+        serde_json::to_value(changed.civilization_unit_options(builder)).unwrap()
     );
 }
 
 #[test]
-fn comandante_observation_exposes_owned_identity_and_external_targets_only() {
+fn qhapaq_nan_remembered_mountain_keeps_placement_conditional() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+
+    let (mut rules, mut game, actor, _) = fixture("inca", "pachacuti");
+    let from = PlotId(0);
+    let mountain = game.board.neighbors(from)[0];
+    let builder = civ::spawn(&rules, &mut game, actor, "builder", from).unwrap();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("foreign_trade".into());
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    let tile = game.board.get_mut(mountain).unwrap();
+    tile.terrain = Terrain::Mountain;
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    assert!(game.players.get(actor).unwrap().visible.contains(&mountain));
+    rules.units.get_mut("builder").unwrap().sight = 0;
+    game.board.get_mut(mountain).unwrap().improvement = None;
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+
+    let sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    assert!(!view.is_visible(mountain));
+    let remembered = view.known_plot(mountain).unwrap();
+    assert_eq!(remembered.terrain, Terrain::Mountain);
+    assert_eq!(remembered.improvement.as_ref().unwrap().kind, "mine");
+    assert!(
+        view.civilization_unit_options(builder)
+            .iter()
+            .any(|family| {
+                matches!(family.availability, Availability::Conditional { .. })
+                    && matches!(&family.choices, ActionFamily::Civilization(commands)
+                    if commands.contains(&civ::Command::CreateInfrastructure {
+                        unit: builder, kind: "qhapaq_nan".into(), plot: mountain,
+                    }))
+            })
+    );
+}
+
+#[test]
+fn comandante_retirement_offers_only_eligible_targets() {
     use c6_sim::action_space::ActionFamily;
     let (r, mut g, a, c) = fixture("gran_colombia", "simon_bolivar");
     let plot = g.cities.get(c).unwrap().plot;
@@ -456,9 +495,13 @@ fn comandante_observation_exposes_owned_identity_and_external_targets_only() {
     let warrior = civ::spawn(&r, &mut g, a, "warrior", plot).unwrap();
     let builder = civ::spawn(&r, &mut g, a, "builder", plot).unwrap();
     c6_sim::visibility::refresh_visibility(&r, &mut g);
-    let mut observed = c6_sim::visibility::observe(&r, &g, a).unwrap();
-    observed.domains.civilization = Some(civ::observe(&g, a));
-    let choices = civ::action_options(&r, &observed);
+    let sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let view = sim.player_view().unwrap();
+    assert!(view.owned_unit(commander).is_some());
+    let choices = view.civilization_unit_options(commander);
     let commands: Vec<_> = choices
         .iter()
         .flat_map(|family| {
@@ -481,7 +524,7 @@ fn comandante_observation_exposes_owned_identity_and_external_targets_only() {
         target: None,
     }));
     for command in commands {
-        civ::validate(&r, &g, a, command).unwrap();
+        civ::validate(&sim.rules, &sim.game, a, command).unwrap();
     }
 }
 

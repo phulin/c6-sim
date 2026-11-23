@@ -1,5 +1,5 @@
 use c6_sim::{
-    Command, MovementPoints as Mp, Simulator, action_space,
+    Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
     engine::AttackTarget,
     ids::{PlayerId, PlotId, UnitId},
@@ -65,9 +65,13 @@ fn unit(sim: &mut Simulator, kind: &str, plot: u32, owner: PlayerId) -> UnitId {
     id
 }
 
-fn observed_contains(sim: &Simulator, command: &Command) -> bool {
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-    action_space::from_observation(&sim.rules, &view).contains(command)
+fn offers_attack(sim: &Simulator, attacker: UnitId, defender: UnitId) -> bool {
+    let command = attack(attacker, defender);
+    sim.player_view()
+        .unwrap()
+        .attack_options(attacker)
+        .iter()
+        .any(|family| family.choices.contains(&command))
 }
 
 fn battle() -> (Simulator, UnitId, UnitId) {
@@ -75,6 +79,7 @@ fn battle() -> (Simulator, UnitId, UnitId) {
     let a = unit(&mut sim, "winged_hussar", 50, ACTOR);
     let target_plot = sim.game.board.neighbors(PlotId(50))[0];
     let d = unit(&mut sim, "warrior", target_plot.0, RIVAL);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (sim, a, d)
 }
 fn attack(a: UnitId, d: UnitId) -> Command {
@@ -107,7 +112,7 @@ fn retreat_advances_preserves_damage_draws_and_snapshot_continuity() {
     // Sleep is cleared on forced retreat; fortification clear follows the same
     // shared move_escort transition and is checked separately below.
     let before = sim.snapshot_json().unwrap();
-    assert!(observed_contains(&sim, &attack(a, d)));
+    assert!(offers_attack(&sim, a, d));
     assert!(sim.validate(ACTOR, &attack(a, d)).is_ok());
     assert_eq!(before, sim.snapshot_json().unwrap());
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
@@ -231,18 +236,24 @@ fn custom_definition_uses_capability_and_hidden_blockers_do_not_leak_attack_choi
     let (mut sim, a, d) = battle();
     let mut custom = sim.rules.units["winged_hussar"].clone();
     custom.name = "Custom charger".into();
+    custom.sight = 1;
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
         .insert("custom_charger".into(), custom);
     sim.game.units.get_mut(a).unwrap().kind = "custom_charger".into();
     let original = sim.game.units.get(d).unwrap().plot;
-    let choices_before = observed_contains(&sim, &attack(a, d));
-    for to in destinations(&sim, a, d) {
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(offers_attack(&sim, a, d));
+    let retreat_plots = destinations(&sim, a, d);
+    assert!(!retreat_plots.is_empty());
+    for &to in &retreat_plots {
         unit(&mut sim, "warrior", to.0, RIVAL);
-        sim.game.players.get_mut(ACTOR).unwrap().visible.remove(&to);
     }
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let snapshot = sim.snapshot_json().unwrap();
-    assert!(choices_before && observed_contains(&sim, &attack(a, d)));
+    let view = sim.player_view().unwrap();
+    assert!(retreat_plots.iter().all(|&to| !view.is_visible(to)));
+    assert!(offers_attack(&sim, a, d));
     assert_eq!(snapshot, sim.snapshot_json().unwrap());
     sim.execute(ACTOR, attack(a, d)).unwrap();
     assert_eq!(sim.game.units.get(d).unwrap().plot, original);

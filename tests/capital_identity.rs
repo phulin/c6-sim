@@ -11,7 +11,7 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameConfig, new_game_with_roster},
     systems::{CaptureDisposition, SystemCommand, victories},
-    visibility::{observe, refresh_visibility},
+    visibility::refresh_visibility,
 };
 use std::sync::Arc;
 
@@ -333,15 +333,15 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
 
     capture(&mut ongoing, ROME, next);
     let mut sim = ongoing;
-    let captured = observe(&sim.rules, &sim.game, ROME)
-        .unwrap()
-        .cities
-        .into_iter()
-        .find(|(id, _)| *id == next)
-        .unwrap()
-        .1;
-    assert!(captured.protected_capital);
-    assert!(!captured.capital);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.owned_city(next).unwrap().owner, ROME);
+    assert!(c6_sim::capital::is_protected(&sim.game, next));
+    assert!(!c6_sim::capital::is_current(&sim.game, next));
+    assert!(
+        !view
+            .captured_city_dispositions(next)
+            .any(|choice| choice == CaptureDisposition::Raze)
+    );
     let captured_state = sim.snapshot_json().unwrap();
     assert!(
         sim.execute(ROME, disposition(next, CaptureDisposition::Raze))

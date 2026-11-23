@@ -1,5 +1,5 @@
 use c6_sim::{
-    Command, MovementPoints as Mp, RouteTier, Simulator, action_space,
+    Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
     culture::{Person, PersonLocation},
     engine::AttackTarget,
@@ -58,9 +58,16 @@ fn unit(sim: &mut Simulator, kind: &str, plot: u32, owner: PlayerId) -> UnitId {
     id
 }
 
-fn observed_contains(sim: &Simulator, command: &Command) -> bool {
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-    action_space::from_observation(&sim.rules, &view).contains(command)
+fn offers_order(sim: &Simulator, command: &Command) -> bool {
+    let view = sim.player_view().unwrap();
+    match *command {
+        Command::Attack { attacker, .. } => view
+            .attack_options(attacker)
+            .iter()
+            .any(|family| family.choices.contains(command)),
+        Command::MoveUnit { unit, to } => view.move_unit_destinations(unit).contains(&to),
+        _ => panic!("unexpected order {command:?}"),
+    }
 }
 
 fn battle(kind: &str) -> (Simulator, UnitId, Command) {
@@ -77,7 +84,7 @@ fn battle(kind: &str) -> (Simulator, UnitId, Command) {
 }
 
 #[test]
-fn domrey_moves_then_bombards_with_observed_choices_and_snapshot_continuation() {
+fn domrey_moves_then_bombards_with_player_choices_and_snapshot_continuation() {
     let (mut sim, id, attack) = battle("domrey");
     assert_eq!(sim.rules.units["domrey"].melee, 40);
     assert_eq!(sim.rules.units["domrey"].bombard, 50);
@@ -92,7 +99,7 @@ fn domrey_moves_then_bombards_with_observed_choices_and_snapshot_continuation() 
     .unwrap();
     assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ONE);
     let before = sim.snapshot_json().unwrap();
-    assert!(observed_contains(&sim, &attack));
+    assert!(offers_order(&sim, &attack));
     assert!(sim.validate(ACTOR, &attack).is_ok());
     assert_eq!(before, sim.snapshot_json().unwrap());
     assert_eq!(sim.game.rng, rng);
@@ -130,7 +137,7 @@ fn ordinary_trebuchet_retains_rest_promotion_and_convoy_rules() {
         )
         .unwrap();
         let allowed = exception != "none";
-        assert_eq!(observed_contains(&sim, &attack), allowed, "{exception}");
+        assert_eq!(offers_order(&sim, &attack), allowed, "{exception}");
         assert_eq!(sim.validate(ACTOR, &attack).is_ok(), allowed, "{exception}");
         if allowed {
             sim.execute(ACTOR, attack).unwrap();
@@ -223,19 +230,11 @@ fn catapult_move_and_fire_follows_the_live_great_general_aura() {
             attacker: id,
             target: AttackTarget::Unit(target_id),
         };
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
         assert_eq!(
             tactics::can_attack_after_moving(&sim.rules, &sim.game, id),
             enters_aura
         );
-        assert_eq!(
-            tactics::can_attack_after_moving_observed(&sim.rules, &view, id),
-            enters_aura
-        );
-        assert_eq!(
-            action_space::from_observation(&sim.rules, &view).contains(&attack),
-            enters_aura
-        );
+        assert_eq!(offers_order(&sim, &attack), enters_aura);
         assert_eq!(sim.validate(ACTOR, &attack).is_ok(), enters_aura);
         if enters_aura {
             sim.execute(ACTOR, attack).unwrap();
@@ -251,7 +250,7 @@ fn domrey_capability_needs_remaining_movement_and_an_attack() {
         let u = sim.game.units.get_mut(id).unwrap();
         u.movement = movement;
         u.attacks_remaining = attacks;
-        assert!(!observed_contains(&sim, &attack));
+        assert!(!offers_order(&sim, &attack));
         assert!(sim.validate(ACTOR, &attack).is_err());
     }
 }
@@ -288,7 +287,7 @@ fn domrey_zone_stops_land_movement_including_from_embarked_units() {
             unit: mover,
             to: PlotId(1),
         };
-        assert!(observed_contains(&sim, &step));
+        assert!(offers_order(&sim, &step));
         sim.execute(ACTOR, step).unwrap();
         assert_eq!(
             sim.game.units.get(mover).unwrap().movement,
@@ -299,7 +298,7 @@ fn domrey_zone_stops_land_movement_including_from_embarked_units() {
             unit: mover,
             to: PlotId(0),
         };
-        assert_eq!(observed_contains(&sim, &next), expected != Mp::ZERO);
+        assert_eq!(offers_order(&sim, &next), expected != Mp::ZERO);
         assert_eq!(sim.validate(ACTOR, &next).is_ok(), expected != Mp::ZERO);
     }
 }
@@ -321,7 +320,7 @@ fn installed_capabilities_work_for_custom_definitions_and_can_be_disabled() {
         },
     )
     .unwrap();
-    assert!(observed_contains(&sim, &attack));
+    assert!(offers_order(&sim, &attack));
     assert!(sim.validate(ACTOR, &attack).is_ok());
     assert!(query::zone_of_control(
         &sim.rules,
@@ -336,7 +335,7 @@ fn installed_capabilities_work_for_custom_definitions_and_can_be_disabled() {
         .get_mut("custom_siege")
         .unwrap()
         .exerts_zone_of_control = false;
-    assert!(!observed_contains(&sim, &attack));
+    assert!(!offers_order(&sim, &attack));
     assert!(sim.validate(ACTOR, &attack).is_err());
     assert!(!query::zone_of_control(
         &sim.rules,
@@ -355,7 +354,7 @@ fn embarked_siege_cannot_bombard_even_with_move_and_fire_or_exceptions() {
         u.embarked = true;
         u.promotions.insert("expert_crew".into());
         unit(&mut sim, "supply_convoy", 1, ACTOR);
-        assert!(!observed_contains(&sim, &attack));
+        assert!(!offers_order(&sim, &attack));
         assert!(sim.validate(ACTOR, &attack).is_err());
     }
 }
@@ -397,7 +396,7 @@ fn actual_embarkation_survives_snapshot_and_disembarkation_spends_movement() {
     .unwrap();
     assert!(sim.game.units.get(id).unwrap().embarked);
     assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ONE);
-    assert!(!observed_contains(&sim, &attack));
+    assert!(!offers_order(&sim, &attack));
     assert!(sim.validate(ACTOR, &attack).is_err());
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
@@ -405,7 +404,7 @@ fn actual_embarkation_survives_snapshot_and_disembarkation_spends_movement() {
         unit: id,
         to: PlotId(0),
     };
-    assert!(observed_contains(&restored, &disembark));
+    assert!(offers_order(&restored, &disembark));
     sim.execute(ACTOR, disembark.clone()).unwrap();
     restored.execute(ACTOR, disembark).unwrap();
     assert_eq!(
@@ -436,7 +435,7 @@ fn domrey_does_not_stop_a_ship_on_water() {
         unit: mover,
         to: PlotId(1),
     };
-    assert!(observed_contains(&sim, &step));
+    assert!(offers_order(&sim, &step));
     sim.execute(ACTOR, step).unwrap();
     assert_eq!(
         sim.game.units.get(mover).unwrap().movement,

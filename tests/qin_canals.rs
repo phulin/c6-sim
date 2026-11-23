@@ -34,12 +34,19 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     .unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
         .unwrap();
-    sim.execute(actor, found).unwrap();
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler: found.settler,
+            name: found.suggested_name,
+        },
+    )
+    .unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
     // A controlled owned arena preserves entity identities but replaces geography.
     let center = PlotId(6 * 20 + 8);
@@ -158,10 +165,22 @@ fn command(city: CityId, item: &Production) -> Command {
     }
 }
 fn menu(sim: &Simulator, city: CityId, item: &Production) -> bool {
-    sim.decision_frame()
+    sim.player_view()
         .unwrap()
-        .action_space()
-        .contains(&command(city, item))
+        .construction_candidates(
+            city,
+            c6_sim::player_view::ConstructionCategory::Districts,
+            c6_sim::player_view::ConstructionMethod::Select,
+        )
+        .unwrap()
+        .iter()
+        .any(|(candidate, choice)| {
+            candidate == item
+                && !matches!(
+                    choice.availability,
+                    c6_sim::action_space::Availability::Unconfirmed { .. }
+                )
+        })
 }
 #[test]
 fn early_canal_commands_pause_snapshot_complete_and_naval_traversal() {

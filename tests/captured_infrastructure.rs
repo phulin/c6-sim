@@ -319,11 +319,24 @@ fn compatible_work_rekeys_and_lost_capacity_is_private_zero_income_movable_reser
     assert_eq!(g.systems.culture.works[0].name, "work 0");
     assert_eq!(culture::city_yields(&r, &g, city).culture, 0);
     assert_eq!(culture::tourism_sources(&r, &g, NEW).secular, 0);
-    let query_rng = serde_json::to_value(&g).unwrap()["rng"].clone();
-    assert!(culture::observation(&r, &g, OLD).works.is_empty());
-    assert_eq!(culture::observation(&r, &g, NEW).works.len(), 1);
+    let query_rng = g.rng.clone();
+    let mut sim = Simulator {
+        rules: Arc::new(r.clone()),
+        game: g,
+    };
+    sim.game.active_player = OLD;
+    assert_eq!(sim.player_view().unwrap().culture_work_ids().next(), None);
+    sim.game.active_player = NEW;
+    assert_eq!(
+        sim.player_view()
+            .unwrap()
+            .culture_work_ids()
+            .collect::<Vec<_>>(),
+        [0]
+    );
+    let mut g = sim.game;
     assert!(culture::validate_state(&g).is_empty());
-    assert_eq!(serde_json::to_value(&g).unwrap()["rng"], query_rng);
+    assert_eq!(g.rng, query_rng);
     // The public snapshot boundary validates physical slots and reserve ownership.
     let mut snapshot_rules = r.clone();
     configuration_fixture::repair_state(&mut snapshot_rules, &mut g, OLD);
@@ -653,13 +666,8 @@ fn court_accession_checks_recipient_infrastructure_before_transfer() {
     )
     .unwrap();
     assert!(!sim.game.systems.diplomacy.defections.contains_key(&city));
-    let observed = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, NEW)
-        .unwrap()
-        .owned_districts
-        .into_iter()
-        .find(|(id, _)| *id == district)
-        .unwrap()
-        .1;
+    let view = sim.player_view().unwrap();
+    let observed = view.owned_district(district).unwrap();
     assert_eq!(observed.kind, "fixture_theater");
     assert_eq!(observed.construction_cost, 237);
 }
@@ -714,7 +722,12 @@ fn custom_unique_removal_uses_existing_work_tombstones_and_cleanup() {
             .specialists
             .contains_key(&district)
     );
-    assert!(culture::observation(&r, &g, NEW).works.is_empty());
+    g.active_player = NEW;
+    let sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    assert_eq!(sim.player_view().unwrap().culture_work_ids().next(), None);
 }
 #[test]
 fn rejected_combat_preflights_custom_transfer_before_damage_or_rng() {
@@ -982,10 +995,7 @@ fn nelson_activation(
 }
 #[test]
 fn nested_captured_dockyard_supports_harbor_buildings_and_great_admiral_activation() {
-    use c6_sim::{
-        action_space::{ActionFamily, Availability},
-        district_pricing, query, visibility,
-    };
+    use c6_sim::{action_space::Availability, district_pricing, query};
 
     let (mut rules, mut game, city, district) = fixture("rome", "england", "harbor");
     let plot = game.districts.get(district).unwrap().plot;
@@ -1015,16 +1025,18 @@ fn nested_captured_dockyard_supports_harbor_buildings_and_great_admiral_activati
     assert!(engine::grant_building(&rules, &mut game, city, "lighthouse").unwrap());
 
     let activate = nelson_activation(&mut game, NEW, city, plot);
-    let observation = visibility::observe_with_rules(&rules, &game, NEW).unwrap();
-    assert!(culture::action_options(&rules, &observation).iter().any(|family| {
-        family.availability == Availability::Known
-            && matches!(&family.choices, ActionFamily::Culture(commands) if commands.contains(&activate))
-    }));
     game.active_player = NEW;
     let mut simulator = Simulator {
         rules: Arc::new(rules),
         game,
     };
+    assert_eq!(
+        simulator
+            .player_view()
+            .unwrap()
+            .culture_availability(&activate),
+        Some(Availability::Known)
+    );
     simulator
         .execute(NEW, Command::System(SystemCommand::Culture(activate)))
         .unwrap();
@@ -1247,7 +1259,7 @@ fn medici_city_slots_follow_bank_grand_bazaar_family_and_preserve_mixed_works() 
 }
 #[test]
 fn reserve_art_keeps_age_lock_and_artifact_fullness_has_explicit_reserve_profile() {
-    use c6_sim::action_space::{ActionFamily, Availability};
+    use c6_sim::action_space::Availability;
     for kind in [
         WorkKind::Art(culture::ArtKind::Landscape),
         WorkKind::Artifact,
@@ -1290,41 +1302,43 @@ fn reserve_art_keeps_age_lock_and_artifact_fullness_has_explicit_reserve_profile
             index: 0,
         };
         let command = culture::Command::MoveWork { work: 0, to };
-        let offered = |game: &Game| {
-            let observation = c6_sim::visibility::observe_with_rules(&rules, game, NEW).unwrap();
-            culture::action_options(&rules, &observation)
+        game.active_player = NEW;
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let offered = |sim: &Simulator| {
+            sim.player_view()
+                .unwrap()
+                .culture_options(culture::DecisionScope::Work(0))
                 .iter()
-                .any(|family| {
-                    family.availability == Availability::Known
-                        && matches!(&family.choices,
-                    ActionFamily::Culture(commands) if commands.contains(&command))
+                .any(|choice| {
+                    choice.availability == Availability::Known && choice.command == command
                 })
         };
         let allowed = kind == WorkKind::Artifact;
-        assert_eq!(culture::work_move_allowed(&game, 0), allowed);
+        assert_eq!(culture::work_move_allowed(&sim.game, 0), allowed);
         assert_eq!(
-            culture::validate(&rules, &game, NEW, &command).is_ok(),
+            culture::validate(&sim.rules, &sim.game, NEW, &command).is_ok(),
             allowed
         );
-        assert_eq!(offered(&game), allowed);
-        game.turn += 10;
-        assert!(culture::work_move_allowed(&game, 0));
-        assert!(offered(&game));
-        culture::validate(&rules, &game, NEW, &command).unwrap();
-        culture::apply(&rules, &mut game, NEW, command);
-        assert_eq!(game.systems.culture.work_created_turn[&0], game.turn);
+        assert_eq!(offered(&sim), allowed);
+        sim.game.turn += 10;
+        assert!(culture::work_move_allowed(&sim.game, 0));
+        assert!(offered(&sim));
+        culture::validate(&sim.rules, &sim.game, NEW, &command).unwrap();
+        culture::apply(&sim.rules, &mut sim.game, NEW, command);
+        assert_eq!(
+            sim.game.systems.culture.work_created_turn[&0],
+            sim.game.turn
+        );
     }
 }
 #[test]
-fn recipient_observation_has_final_identity_without_rewriting_hidden_previous_memories() {
+fn recipient_view_shows_final_identity_and_preserves_hidden_previous_memories() {
     let (rules, mut game, city, district) = fixture("greece", "rome", "acropolis");
-    let remembered = game.board.get(PlotId(66)).unwrap().clone();
-    game.players
-        .get_mut(OLD)
-        .unwrap()
-        .known_plots
-        .insert(PlotId(66), remembered);
-    game.players.get_mut(OLD).unwrap().visible.clear();
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    assert!(game.players.get(OLD).unwrap().visible.contains(&PlotId(66)));
     let memory = serde_json::to_value(&game.players.get(OLD).unwrap().known_plots).unwrap();
     engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
     assert_eq!(
@@ -1336,12 +1350,19 @@ fn recipient_observation_has_final_identity_without_rewriting_hidden_previous_me
         Some(OLD)
     );
     assert_eq!(game.board.get(PlotId(66)).unwrap().owner, Some(NEW));
-    let view = c6_sim::visibility::observe_with_rules(&rules, &game, NEW).unwrap();
-    let (_, seen) = view
-        .owned_districts
-        .iter()
-        .find(|(id, _)| *id == district)
-        .unwrap();
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    game.active_player = OLD;
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let old_view = sim.player_view().unwrap();
+    assert!(!old_view.is_visible(PlotId(66)));
+    assert_eq!(old_view.known_plot(PlotId(66)).unwrap().owner, Some(OLD));
+    assert!(old_view.owned_district(district).is_none());
+    sim.game.active_player = NEW;
+    let new_view = sim.player_view().unwrap();
+    let seen = new_view.owned_district(district).unwrap();
     assert_eq!(seen.kind, "theater_square");
     assert_eq!(seen.construction_cost, 237);
 }

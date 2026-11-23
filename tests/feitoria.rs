@@ -435,31 +435,71 @@ fn options_share_placement_and_keep_hidden_neighbors_conditional() {
         action_space::{ActionFamily, Availability},
         civilization::complete as civ,
     };
-    let (r, mut g, _, _, _, nau) = fixture();
-    c6_sim::visibility::refresh_visibility(&r, &mut g);
-    let p = g.players.get_mut(PlayerId(0)).unwrap();
-    p.visible = (0..18).map(PlotId).collect();
-    let mut observed = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    observed.domains.civilization = Some(civ::observe(&g, PlayerId(0)));
+    let (rules, game, _, _, _, nau) = fixture();
+    let mut sim = c6_sim::Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let actor = PlayerId(0);
+    let host = PlayerId(1);
+    let site = PlotId(6);
+    sim.game.units.get_mut(nau).unwrap().plot = site;
     let command = civ::Command::CreateInfrastructure {
         unit: nau,
         kind: "feitoria".into(),
-        plot: PlotId(2),
+        plot: site,
     };
-    assert!(civ::action_options(&r,&observed).iter().any(|family| matches!(family.availability,Availability::Known)
-        && matches!(&family.choices,ActionFamily::Civilization(commands) if commands.contains(&command))));
-    for id in g.board.neighbors(PlotId(2)) {
-        observed.visible.remove(&id);
-    }
-    assert!(civ::action_options(&r,&observed).iter().any(|family| matches!(family.availability,Availability::Conditional{..})
-        && matches!(&family.choices,ActionFamily::Civilization(commands) if commands.contains(&command))));
-    observed
-        .known_players
-        .get_mut(&PlayerId(1))
+    let availability = |sim: &c6_sim::Simulator| {
+        sim.player_view()
+            .unwrap()
+            .civilization_unit_options(nau)
+            .into_iter()
+            .find_map(|family| match family.choices {
+                ActionFamily::Civilization(commands) if commands.contains(&command) => {
+                    Some(family.availability)
+                }
+                _ => None,
+            })
+    };
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(availability(&sim), Some(Availability::Known));
+
+    std::sync::Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("nau")
         .unwrap()
-        .open_borders = false;
-    assert!(!civ::action_options(&r,&observed).iter().any(|family|
-        matches!(&family.choices,ActionFamily::Civilization(commands) if commands.contains(&command))));
+        .sight = 0;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    assert!(view.is_visible(site));
+    assert!(
+        sim.game
+            .board
+            .neighbors(site)
+            .iter()
+            .any(|&plot| !view.is_visible(plot))
+    );
+    assert!(matches!(
+        availability(&sim),
+        Some(Availability::Conditional { .. })
+    ));
+
+    sim.game
+        .players
+        .get_mut(host)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .known_player(host)
+            .unwrap()
+            .open_borders
+    );
+    assert_eq!(availability(&sim), None);
 }
 
 #[test]

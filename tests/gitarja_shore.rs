@@ -1,5 +1,5 @@
 use c6_sim::{
-    Command, MovementPoints as Mp, Simulator, action_space,
+    Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
     engine::MovementResult,
     ids::{PlayerId, PlotId, UnitId},
@@ -83,9 +83,9 @@ fn cross(sim: &mut Simulator, id: UnitId, destination: PlotId, price: Mp, remain
         price
     );
     sim.validate(ACTOR, &command).unwrap();
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&command));
-    assert!(action_space::from_observation(&sim.rules, frame.observation()).contains(&command));
+    let view = sim.player_view().unwrap();
+    assert!(view.move_unit_destinations(id).contains(&destination));
+    assert_eq!(view.move_unit_remaining(id, destination), Some(remaining));
     assert_eq!(sim.snapshot_json().unwrap(), before);
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
     let actual = sim
@@ -198,10 +198,11 @@ fn landing_preserves_one_point_for_an_actual_spread_and_replays() {
     ));
     sim.validate(ACTOR, &command).unwrap();
     assert!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
-            .action_space()
-            .contains(&command)
+            .religion_unit_options(id)
+            .iter()
+            .any(|family| family.choices.contains(&command))
     );
     let rng = sim.game.rng.clone();
     let before = sim.snapshot_json().unwrap();
@@ -258,10 +259,10 @@ fn reject(sim: &mut Simulator, id: UnitId, to: PlotId) {
     let before = sim.snapshot_json().unwrap();
     assert!(sim.validate(ACTOR, &command).is_err());
     assert!(
-        !sim.decision_frame()
+        !sim.player_view()
             .unwrap()
-            .action_space()
-            .contains(&command)
+            .move_unit_destinations(id)
+            .contains(&to)
     );
     assert!(sim.execute(ACTOR, command).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);

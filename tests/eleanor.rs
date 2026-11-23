@@ -352,25 +352,23 @@ fn direct_accession_requires_external_response_and_survives_snapshot() {
     d::validate_state(&rules, &game).unwrap();
     d::settle_city_loyalty(&rules, &mut game, target); // held at the decision boundary
     assert_eq!(game.cities.get(target).unwrap().loyalty, 100);
-    let view = d::observe_with_rules(&rules, &game, E);
-    assert_eq!(
-        view.eligibility.defection_intents[&target].kind,
-        DefectionKind::CourtOfLove
-    );
-    assert!(
-        d::observe_with_rules(&rules, &game, FOREIGN)
-            .eligibility
-            .defection_intents
-            .is_empty()
-    );
-    let sim = c6_sim::Simulator {
+    let mut sim = c6_sim::Simulator {
         rules: std::sync::Arc::new(rules.clone()),
         game: game.clone(),
     };
+    sim.game.active_player = E;
+    let view = sim.player_view().unwrap();
+    assert!(view.defection_options(target).is_some());
     assert!(
-        sim.decision()
-            .mandatory
+        view.obligations()
             .contains(&c6_sim::engine::Obligation::Defection(target))
+    );
+    sim.game.active_player = FOREIGN;
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .defection_options(target)
+            .is_none()
     );
     let old_gold = game.players.get(E).unwrap().gold;
     let old_grievances = game.systems.diplomacy.grievances.len();
@@ -893,7 +891,7 @@ fn self_play_resolves_a_pending_defection_as_the_only_mandatory_decision() {
         sim.execute(E, command).unwrap();
     }
     assert_eq!(
-        sim.decision_frame().unwrap().obligations(),
+        sim.player_view().unwrap().obligations(),
         &[Obligation::Defection(target)]
     );
     assert!(sim.validate(E, &EngineCommand::EndTurn).is_err());
@@ -902,7 +900,7 @@ fn self_play_resolves_a_pending_defection_as_the_only_mandatory_decision() {
     assert_eq!(summary.actions, 1);
     assert!(!sim.game.systems.diplomacy.defections.contains_key(&target));
     assert!(
-        !sim.decision_frame()
+        !sim.player_view()
             .unwrap()
             .obligations()
             .contains(&Obligation::Defection(target))
@@ -920,13 +918,15 @@ fn pending_court_snapshot_envelope_restores_obligation_and_command_continuation(
             Simulator::from_snapshot_json(original.rules.clone(), &envelope).unwrap();
         assert_eq!(restored.snapshot_json().unwrap(), envelope);
         assert_eq!(restored.game.rng, pending_rng);
-        let decision = restored.decision();
-        assert!(decision.mandatory.contains(&Obligation::Defection(target)));
+        let view = restored.player_view().unwrap();
+        assert!(view.obligations().contains(&Obligation::Defection(target)));
         let response = EngineCommand::System(SystemCommand::Diplomacy(Command::RespondDefection {
             city: target,
             accept,
         }));
-        assert!(decision.is_required_command(&response));
+        let responses = view.defection_options(target).unwrap();
+        assert_eq!(responses.resolves, [Obligation::Defection(target)]);
+        assert!(responses.choices.contains(&response));
         restored.validate(E, &response).unwrap();
         assert_eq!(restored.game.cities.get(target).unwrap().owner, E);
         assert!(
@@ -952,8 +952,9 @@ fn pending_court_snapshot_envelope_restores_obligation_and_command_continuation(
         }
         assert!(
             !restored
-                .decision()
-                .mandatory
+                .player_view()
+                .unwrap()
+                .obligations()
                 .contains(&Obligation::Defection(target))
         );
         assert!(
