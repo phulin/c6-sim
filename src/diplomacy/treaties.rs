@@ -203,7 +203,7 @@ pub struct Treaty {
     pub from: PlayerId,
     pub to: PlayerId,
     pub terms: Terms,
-    /// End of the negotiated non-Gold terms or the authored basket's duration.
+    /// Generic negotiated end. Stock Alliance and registered trade clauses have their own clocks.
     pub until: u32,
 }
 
@@ -238,6 +238,20 @@ pub struct OngoingDealTerms {
 
 fn stock_deals(game: &Game) -> bool {
     game.ruleset_id == crate::content::STOCK_RULESET_ID
+}
+
+fn stock_treaty_until(state: &State, treaty: &Treaty) -> u32 {
+    if treaty.terms.alliance.is_some() {
+        let key = Diplomacy::key(treaty.from, treaty.to);
+        if let Some(declaration) = state.stock_alliance_declarations.get(&key) {
+            return if treaty.agreement == declaration.agreement {
+                state.alliances[&key].until
+            } else {
+                treaty.until.min(declaration.turn)
+            };
+        }
+    }
+    treaty.until
 }
 
 impl OngoingDealTerms {
@@ -641,6 +655,9 @@ fn assess_offer(
     {
         return Err("both partners require Civil Service".into());
     }
+    if give.alliance.is_some() && stock_deals(game) && relation.is_some_and(|r| r.alliance) {
+        return Err("an Alliance is already active".into());
+    }
     if give.alliance.is_some()
         && (relation.is_none_or(|r| !r.friendship || r.alliance) || give.peace)
     {
@@ -821,6 +838,18 @@ pub(super) fn accept_offer(
         settle_occupations(game, &offer);
     }
     let stock = stock_deals(game);
+    let alliance_until = if stock && offer.give.alliance.is_some() {
+        game.systems.diplomacy.stock_alliance_declarations.insert(
+            Diplomacy::key(offer.proposer, offer.target),
+            super::alliances::StockAllianceDeclaration {
+                turn: game.turn,
+                agreement,
+            },
+        );
+        super::alliances::stock_alliance_until(game, game.turn)
+    } else {
+        until
+    };
     let keep_deal = !stock
         || offer.give.has_non_trade_timed_terms()
         || offer.receive.has_non_trade_timed_terms();
@@ -863,7 +892,7 @@ pub(super) fn accept_offer(
             from,
             to,
             &terms,
-            until,
+            alliance_until,
         ));
         let r = game.diplomacy.relation_mut(from, to);
         if terms.peace {
@@ -1106,7 +1135,7 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
         .diplomacy
         .alliances
         .get(&Diplomacy::key(actor, target))
-        .map_or(0, |a| u32::from(a.level()));
+        .map_or(0, |a| u32::from(a.level_at(game)));
     suspend_war_quests(game, actor, target);
     let actor_met_target = game.players.get_mut(actor).unwrap().met.insert(target);
     let target_met_actor = game.players.get_mut(target).unwrap().met.insert(actor);
@@ -1391,23 +1420,54 @@ fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
     r.friendship = false;
     r.alliance = false;
 }
+
+pub(super) fn end_stock_alliance_friendship(game: &mut Game, key: u64) {
+    let ends = |t: &Treaty| {
+        t.terms.friendship && Diplomacy::key(t.from, t.to) == key && t.until > game.turn
+    };
+    let registrations: BTreeMap<_, _> = game
+        .systems
+        .diplomacy
+        .treaties
+        .iter()
+        .filter(|treaty| ends(treaty))
+        .filter_map(|treaty| {
+            let mut terms = stock_deal_terms(game, treaty)?;
+            terms.non_trade_severed.get_or_insert(game.turn);
+            Some((treaty.agreement, terms))
+        })
+        .collect();
+    let state = &mut game.systems.diplomacy;
+    for treaty in state.treaties.iter_mut().filter(|treaty| ends(treaty)) {
+        treaty.until = game.turn;
+    }
+    state.gold_installments.extend(registrations);
+}
+
 pub(super) fn expire_relations(game: &mut Game) {
     game.systems
         .diplomacy
         .denouncements
         .retain(|_, d| d.is_active(game.turn));
+    let stock = stock_deals(game);
+    let state = &game.systems.diplomacy;
     for (&key, relation) in &mut game.diplomacy.relations {
         let active = || {
-            game.systems.diplomacy.treaties.iter().filter(|t| {
-                t.until > game.turn
+            state.treaties.iter().filter(|t| {
+                let until = if stock {
+                    stock_treaty_until(state, t)
+                } else {
+                    t.until
+                };
+                until > game.turn
                     && Diplomacy::key(t.from, t.to) == key
                     && [t.from, t.to]
                         .into_iter()
                         .all(|party| game.players.get(party).is_some_and(|p| p.alive))
             })
         };
-        relation.friendship = active().any(|t| t.terms.friendship);
         relation.alliance = active().any(|t| t.terms.alliance.is_some());
+        relation.friendship = (stock && relation.alliance) || active().any(|t| t.terms.friendship);
         // Grievances are recorded in the diplomacy system.
         relation.grievances = 0;
     }
@@ -1436,8 +1496,13 @@ pub(crate) fn expire_agreements(rules: &Ruleset, game: &mut Game) -> Vec<String>
     for treaty in treaties {
         let living_parties = game.players.get(treaty.from).is_some_and(|p| p.alive)
             && game.players.get(treaty.to).is_some_and(|p| p.alive);
-        let due_for_access_cleanup = treaty.until == game.turn
-            || treaty.until < game.turn
+        let until = if stock {
+            stock_treaty_until(&game.systems.diplomacy, &treaty)
+        } else {
+            treaty.until
+        };
+        let due_for_access_cleanup = until == game.turn
+            || until < game.turn
                 && !game
                     .systems
                     .diplomacy
@@ -1459,7 +1524,7 @@ pub(crate) fn expire_agreements(rules: &Ruleset, game: &mut Game) -> Vec<String>
             crate::resources::note_resource_owner_change(game, treaty.to);
         }
         let registered = registered_agreements.contains(&treaty.agreement);
-        if living_parties && treaty.until > game.turn || registered && (stock || living_parties) {
+        if living_parties && until > game.turn || registered && (stock || living_parties) {
             game.systems.diplomacy.treaties.push(treaty);
         } else {
             game.systems
@@ -1550,7 +1615,7 @@ fn settle_stock_deals(
             .into_iter()
             .all(|party| game.players.get(party).is_some_and(|player| player.alive));
         let war = is_at_war(game, treaty.from, treaty.to);
-        let other_terms_remain = treaty.until > game.turn
+        let other_terms_remain = stock_treaty_until(state, treaty) > game.turn
             && living_parties
             && !war
             && (offer.give.has_non_trade_timed_terms()
@@ -1959,6 +2024,7 @@ fn apply_extended_terms(
         .collect();
     if let Some(kind) = t.alliance {
         record_gossip(game, from, GossipKind::Alliance { target: to, kind }, 0);
+        let stock = stock_deals(game);
         let a = game
             .systems
             .diplomacy
@@ -1974,6 +2040,9 @@ fn apply_extended_terms(
             });
         a.kind = kind;
         a.until = until;
+        if stock {
+            a.boost_elapsed = 0;
+        }
     }
     declared_wars
 }

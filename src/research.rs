@@ -742,7 +742,10 @@ pub(crate) fn share_completion_boost(
 
 #[derive(Clone, Copy)]
 enum BoostSource<'a> {
-    Explicit(Option<i32>),
+    Explicit {
+        percent: Option<i32>,
+        fallback: bool,
+    },
     Team(Option<i32>, Option<&'a Compiled>),
 }
 
@@ -755,6 +758,26 @@ pub fn grant_boost(
     key: &str,
     kind: ResearchKind,
 ) -> Result<bool, String> {
+    grant_explicit_boost(rules, game, actor, key, kind, true)
+}
+
+pub(crate) fn grant_stock_alliance_eureka(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+) -> Result<bool, String> {
+    grant_explicit_boost(rules, game, actor, key, ResearchKind::Technology, false)
+}
+
+fn grant_explicit_boost(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    kind: ResearchKind,
+    fallback: bool,
+) -> Result<bool, String> {
     let price = full_cost(rules, game, kind, key).ok_or("unknown research")?;
     game.players.get(actor).ok_or("unknown player")?;
     let row_percent = crate::research_boosts::catalog::stock_boost_percent(kind, key);
@@ -765,7 +788,10 @@ pub fn grant_boost(
         key,
         kind,
         price,
-        BoostSource::Explicit(row_percent),
+        BoostSource::Explicit {
+            percent: row_percent,
+            fallback,
+        },
     ))
 }
 
@@ -780,7 +806,7 @@ fn grant_boost_at_price(
 ) -> bool {
     let player = game.players.get(actor).unwrap();
     let eligible = match source {
-        BoostSource::Explicit(_) => kind.can_receive_boost(player, key),
+        BoostSource::Explicit { .. } => kind.can_receive_boost(player, key),
         BoostSource::Team(..) => !kind.completed(player, key) && !kind.boosted(player, key),
     };
     if !eligible {
@@ -801,16 +827,27 @@ fn grant_boost_at_price(
     let player = game.players.get_mut(actor).unwrap();
     kind.insert_boost(player, key);
     let credit = match source {
-        BoostSource::Explicit(Some(percent)) | BoostSource::Team(Some(percent), _) => {
-            stock_boost_credit(price, percent, bonus)
+        BoostSource::Explicit {
+            percent: Some(percent),
+            ..
         }
+        | BoostSource::Team(Some(percent), _) => stock_boost_credit(price, percent, bonus),
         // Explicit scenario and custom grants can target items without a stock row.
-        BoostSource::Explicit(None) => {
+        BoostSource::Explicit {
+            percent: None,
+            fallback: true,
+        } => {
             let percent = (40 + bonus).clamp(0, 100);
             (i64::from(price) * i64::from(percent) / 100) as i32
         }
         // The trigger is recorded even when the research has no Boost row.
-        BoostSource::Team(None, _) => return true,
+        BoostSource::Explicit {
+            percent: None,
+            fallback: false,
+        }
+        | BoostSource::Team(None, _) => {
+            return true;
+        }
     }
     .min(remaining);
     crate::diplomacy::on_quest_research_boosted(rules, game, actor, key, civic);
@@ -824,7 +861,7 @@ fn grant_boost_at_price(
     crate::environment::research_boosted(game, actor, key, civic);
     if babylon || (available && credit == remaining) {
         let compiled = match source {
-            BoostSource::Explicit(_) => None,
+            BoostSource::Explicit { .. } => None,
             BoostSource::Team(_, compiled) => compiled,
         };
         crate::engine::grant_research_with_planning(rules, game, actor, key, civic, compiled)

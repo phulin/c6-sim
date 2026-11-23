@@ -36,6 +36,16 @@ Stock Keep stores each major observer's raw city penalty before Grievance genera
 
 Pending final-city captures in older saves complete under the disposition rules in use when the capture was recorded, preserving any Grievances already awarded.
 
+## Alliances
+
+Stock Alliances gain one shared Alliance Point at the start of each round after declaration. Each direction with an ongoing Trade Route between the partners adds 0.25 points, regardless of the number of routes in that direction. The partners' active Alliance Point modifiers can increase the award. Level 2 takes 40, 53.5, 80, 120 or 240 points at Online, Quick, Standard, Epic or Marathon speed, respectively. Level 3 takes 120, 160.75, 240, 360 or 720 points.
+
+The stock Alliance lasts 20, 25, 30, 40 or 60 turns at those speeds. The relationship stays active through the final turn. The next round adds the last points and then ends the Alliance and Declared Friendship. Accumulated points stay with the pair. After declaring friendship again, the partners may form an Alliance of either the same or a different type, with immediate benefits at the retained level. The simulator handles ordinary independent-major Alliances through checked deals. The game also has a separate renewal action for permanent Alliances on teams.
+
+Level 2 and 3 Research Alliances check for Eurekas at the same Game Speed intervals, counted from the current Alliance declaration. Each partner can receive one Eureka from the other partner's completed or boosted technologies. The selection prioritizes technologies flagged critical and uses the last eligible technology in stock definition order within that priority. The check uses no random draws. A technology without a stock Eureka amount receives the Eureka flag and zero research progress.
+
+Older stock snapshots retain their saved expiry. A uniquely matching accepted deal recovers the declaration turn. Otherwise the saved eligible-round counter determines Research Alliance timing until the partners form a new Alliance.
+
 ## Trade Routes
 
 An idle Trader can transfer to another owned city or establish a route to a known eligible destination. Trader acquisition and new routes each check capacity. Foreign Trade and operating Market or Lighthouse families supply ordinary capacity, with at most one ordinary building contribution per city. Other installed effects can add capacity. A capacity bonus can use a completed structure or require it to be operating, according to its effect. Existing routes survive capacity loss.

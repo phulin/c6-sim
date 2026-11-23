@@ -47,6 +47,8 @@ pub struct State {
     agenda_observations: opinion::AgendaObservations,
     pub offers: Vec<Offer>,
     pub alliances: BTreeMap<u64, Alliance>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    stock_alliance_declarations: BTreeMap<u64, alliances::StockAllianceDeclaration>,
     pub missions: BTreeMap<u64, DiplomaticMission>,
     pub grievances: Vec<Grievance>,
     /// Stock bilateral balances by relationship key. Older pairs fall back to their event rows.
@@ -1437,6 +1439,27 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
         for terms in [&d.give, &d.receive] {
             validate_persisted_terms(_rules, terms)?;
+        }
+    }
+    let state = &game.systems.diplomacy;
+    for (&key, declaration) in &state.stock_alliance_declarations {
+        let valid = game.ruleset_id == crate::content::STOCK_RULESET_ID
+            && declaration.turn <= game.turn
+            && state.alliances.get(&key).is_some_and(|alliance| {
+                state
+                    .offers
+                    .get(declaration.agreement as usize)
+                    .is_some_and(|offer| {
+                        offer.resolved
+                            && offer.outcome == Some(OfferOutcome::Accepted)
+                            && Diplomacy::key(offer.proposer, offer.target) == key
+                            && offer.give.alliance == Some(alliance.kind)
+                            && offer.receive.alliance == Some(alliance.kind)
+                            && declaration.turn <= alliance.until
+                    })
+            });
+        if !valid {
+            return Err("invalid stock alliance declaration".into());
         }
     }
     for t in &game.systems.diplomacy.treaties {

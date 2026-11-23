@@ -1477,7 +1477,7 @@ pub fn citystate_adjacency_percent(game: &Game, city: CityId, kind: &str) -> i32
         .alliances
         .values()
         .filter(|a| a.until > game.turn && (a.a == c.owner || a.b == c.owner))
-        .map(|a| a.level() as i32 * 50)
+        .map(|a| a.level_at(game) as i32 * 50)
         .max()
         .unwrap_or(0)
 }

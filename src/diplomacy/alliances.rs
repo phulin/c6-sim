@@ -1,9 +1,27 @@
 use super::*;
-use crate::culture::Class;
+use crate::{
+    civilization::traits::Trait, culture::Class, research::ResearchKind,
+    standard_rules::definition_order,
+};
 
+const RAW_POINT: u32 = 25;
 const LEVEL_TWO_EXPERIENCE: u32 = 8000;
 const LEVEL_THREE_EXPERIENCE: u32 = 24000;
 const STANDARD_EUREKA_INTERVAL: u64 = 30;
+const CRITICAL_ALLIANCE_TECHNOLOGIES: &[&str] = &[
+    "rocketry",
+    "nuclear_fission",
+    "lasers",
+    "stealth_technology",
+    "nuclear_fusion",
+    "seasteads",
+    "advanced_ai",
+    "advanced_power_cells",
+    "cybernetics",
+    "smart_materials",
+    "predictive_systems",
+    "offworld_mission",
+];
 pub(crate) const CULTURE_SHARE_DIVISOR: i32 = 10;
 pub(crate) const TOURISM_SHARE_DIVISOR: i32 = 5;
 
@@ -15,7 +33,14 @@ pub struct Alliance {
     /// Hundredths of alliance experience; retained across renewals.
     pub experience: u32,
     pub until: u32,
+    /// Eligible rounds for authored games and stock saves without a known declaration.
     pub boost_elapsed: u32,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(super) struct StockAllianceDeclaration {
+    pub turn: u32,
+    pub agreement: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,32 +55,29 @@ pub struct AllianceProgress {
 
 impl Alliance {
     pub fn active(&self, game: &Game) -> bool {
-        self.until > game.turn
-            && [self.a, self.b]
-                .iter()
-                .all(|&id| game.players.get(id).is_some_and(|p| p.alive))
-            && !crate::systems::is_at_war(game, self.a, self.b)
+        self.until > game.turn && self.partners_at_peace(game)
     }
+    fn partners_at_peace(&self, game: &Game) -> bool {
+        [self.a, self.b]
+            .iter()
+            .all(|&id| game.players.get(id).is_some_and(|p| p.alive))
+            && !is_at_war(game, self.a, self.b)
+    }
+    /// Level at Standard speed, also used at all speeds by authored rules.
     pub fn level(&self) -> u8 {
-        if self.experience >= LEVEL_THREE_EXPERIENCE {
-            3
-        } else if self.experience >= LEVEL_TWO_EXPERIENCE {
-            2
-        } else {
-            1
-        }
+        level_at_thresholds(self.experience, standard_thresholds())
+    }
+    pub fn level_at(&self, game: &Game) -> u8 {
+        level_at_thresholds(self.experience, level_thresholds(game))
     }
     pub fn progress(&self, game: &Game) -> AllianceProgress {
         let active = self.active(game);
-        let level = self.level();
+        let thresholds = level_thresholds(game);
+        let level = level_at_thresholds(self.experience, thresholds);
         AllianceProgress {
             active,
             level,
-            next_level_threshold: match level {
-                1 => Some(LEVEL_TWO_EXPERIENCE),
-                2 => Some(LEVEL_THREE_EXPERIENCE),
-                _ => None,
-            },
+            next_level_threshold: thresholds.get(usize::from(level - 1)).copied(),
             eureka_interval: (active && level >= 2 && self.kind == AllianceKind::Research)
                 .then(|| research_alliance_eureka_interval(game)),
         }
@@ -69,16 +91,82 @@ impl Alliance {
             None
         }
     }
-    fn grants_shared_visibility(&self) -> bool {
-        self.kind == AllianceKind::Military && self.level() >= 2
+    fn grants_shared_visibility(&self, game: &Game) -> bool {
+        self.kind == AllianceKind::Military && self.level_at(game) >= 2
     }
-    fn shares_city_culture(&self) -> bool {
-        self.kind == AllianceKind::Cultural && self.level() >= 3
+    fn shares_city_culture(&self, game: &Game) -> bool {
+        self.kind == AllianceKind::Cultural && self.level_at(game) >= 3
     }
+}
+
+fn standard_thresholds() -> [u32; 2] {
+    [LEVEL_TWO_EXPERIENCE, LEVEL_THREE_EXPERIENCE]
+}
+
+fn level_thresholds(game: &Game) -> [u32; 2] {
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
+        return standard_thresholds();
+    }
+    let speed = u64::from(crate::environment::speed_percent(game));
+    standard_thresholds().map(|points| {
+        let raw = u64::from(points / RAW_POINT) * speed / 100;
+        (raw * u64::from(RAW_POINT)).min(u64::from(u32::MAX)) as u32
+    })
+}
+
+fn level_at_thresholds(experience: u32, [level_two, level_three]: [u32; 2]) -> u8 {
+    if experience >= level_three {
+        3
+    } else if experience >= level_two {
+        2
+    } else {
+        1
+    }
+}
+
+fn stock_alliance_duration(game: &Game) -> u32 {
+    match crate::environment::speed_percent(game) {
+        50 => 20,
+        67 => 25,
+        150 => 40,
+        300 => 60,
+        _ => 30,
+    }
+}
+
+pub(super) fn stock_alliance_until(game: &Game, declared: u32) -> u32 {
+    declared
+        .saturating_add(stock_alliance_duration(game))
+        .saturating_add(1)
+}
+
+fn stock_alliance_declared_turn(game: &Game, key: u64, alliance: &Alliance) -> Option<u32> {
+    let state = &game.systems.diplomacy;
+    if let Some(declaration) = state.stock_alliance_declarations.get(&key) {
+        return Some(declaration.turn);
+    }
+
+    // Old saves can recover the declaration from their one matching retained deal.
+    let mut matching = state.treaties.iter().filter_map(|treaty| {
+        let offer = state.offers.get(treaty.agreement as usize)?;
+        (treaty.from == offer.proposer
+            && treaty.to == offer.target
+            && Diplomacy::key(treaty.from, treaty.to) == key
+            && treaty.until == alliance.until
+            && treaty.terms.alliance == Some(alliance.kind)
+            && offer.outcome == Some(OfferOutcome::Accepted))
+        .then(|| treaty.until.checked_sub(offer.duration))
+        .flatten()
+    });
+    let declared = matching.next()?;
+    (matching.next().is_none() && declared <= game.turn).then_some(declared)
 }
 
 /// Eligible Research Alliance rounds per Eureka opportunity at the saved Game Speed.
 pub fn research_alliance_eureka_interval(game: &Game) -> u32 {
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        return stock_alliance_duration(game);
+    }
     let speed = u64::from(crate::environment::speed_percent(game));
     (STANDARD_EUREKA_INTERVAL * speed / 100).max(1) as u32
 }
@@ -96,7 +184,7 @@ pub(crate) fn alliance_favor(game: &Game, actor: PlayerId) -> i64 {
         .alliances
         .values()
         .filter(|a| a.partner(actor).is_some() && a.active(game))
-        .map(|a| i64::from(a.level()))
+        .map(|a| i64::from(a.level_at(game)))
         .sum()
 }
 pub fn alliance_trade_yields(game: &Game, owner: PlayerId, destination: PlayerId) -> Yields {
@@ -166,7 +254,7 @@ pub fn alliance_religious_combat_bonus(game: &Game, actor: PlayerId, target: Rel
     if game.systems.diplomacy.alliances.values().any(|a| {
         a.active(game)
             && a.kind == AllianceKind::Religious
-            && a.level() >= 2
+            && a.level_at(game) >= 2
             && a.partner(actor).is_some_and(|p| {
                 game.players
                     .get(p)
@@ -189,7 +277,7 @@ pub fn alliance_science_percent(game: &Game, actor: PlayerId) -> i32 {
     if game.systems.diplomacy.alliances.values().any(|a| {
         a.active(game)
             && a.kind == AllianceKind::Research
-            && a.level() >= 3
+            && a.level_at(game) >= 3
             && a.partner(actor)
                 .and_then(|id| game.players.get(id))
                 .is_some_and(|q| {
@@ -212,7 +300,7 @@ pub fn allied_common_war(game: &Game, actor: PlayerId) -> bool {
     game.systems.diplomacy.alliances.values().any(|a| {
         a.active(game)
             && a.kind == AllianceKind::Military
-            && a.level() >= 2
+            && a.level_at(game) >= 2
             && a.partner(actor).is_some_and(|p| {
                 game.players.iter().any(|(other, _)| {
                     ongoing_diplomatic_war(game, actor, other)
@@ -225,12 +313,12 @@ pub fn alliance_free_promotion(game: &Game, actor: PlayerId) -> bool {
     game.systems.diplomacy.alliances.values().any(|a| {
         a.active(game)
             && a.kind == AllianceKind::Military
-            && a.level() >= 3
+            && a.level_at(game) >= 3
             && a.partner(actor).is_some()
     })
 }
 pub fn alliance_shared_visibility(game: &Game, a: PlayerId, b: PlayerId) -> bool {
-    alliance(game, a, b).is_some_and(Alliance::grants_shared_visibility)
+    alliance(game, a, b).is_some_and(|a| a.grants_shared_visibility(game))
 }
 pub(crate) fn alliances_sharing_visibility(
     game: &Game,
@@ -239,14 +327,14 @@ pub(crate) fn alliances_sharing_visibility(
         .diplomacy
         .alliances
         .values()
-        .filter(|alliance| alliance.grants_shared_visibility() && alliance.active(game))
+        .filter(|alliance| alliance.grants_shared_visibility(game) && alliance.active(game))
         .map(|alliance| (alliance.a, alliance.b))
 }
 pub fn alliance_shared_suzerain(game: &Game, actor: PlayerId, cs: PlayerId) -> bool {
     game.systems.diplomacy.alliances.values().any(|a| {
         a.active(game)
             && a.kind == AllianceKind::Economic
-            && a.level() >= 3
+            && a.level_at(game) >= 3
             && a.partner(actor)
                 .is_some_and(|p| suzerain(game, cs) == Some(p))
     })
@@ -258,7 +346,7 @@ pub(crate) fn cultural_alliance_partner(game: &Game, actor: PlayerId) -> Option<
         .values()
         .find_map(|alliance| {
             let partner = alliance.partner(actor)?;
-            (alliance.shares_city_culture() && alliance.active(game)).then_some(partner)
+            (alliance.shares_city_culture(game) && alliance.active(game)).then_some(partner)
         })
 }
 
@@ -270,7 +358,7 @@ pub fn alliance_culture_sharing(
     city_culture: i32,
     city_tourism: i32,
 ) -> (i32, i32) {
-    if alliance(game, actor, partner).is_some_and(Alliance::shares_city_culture) {
+    if alliance(game, actor, partner).is_some_and(|a| a.shares_city_culture(game)) {
         (
             city_culture / CULTURE_SHARE_DIVISOR,
             city_tourism / TOURISM_SHARE_DIVISOR,
@@ -284,7 +372,7 @@ pub fn alliance_religious_faith(game: &Game, actor: PlayerId) -> i32 {
         .diplomacy
         .alliances
         .values()
-        .filter(|a| a.active(game) && a.kind == AllianceKind::Religious && a.level() >= 3)
+        .filter(|a| a.active(game) && a.kind == AllianceKind::Religious && a.level_at(game) >= 3)
         .filter_map(|a| a.partner(actor))
         .filter_map(|p| game.players.get(p)?.religion)
         .map(|r| {
@@ -296,41 +384,146 @@ pub fn alliance_religious_faith(game: &Game, actor: PlayerId) -> i32 {
         })
         .sum()
 }
+fn authored_alliance_points(rules: &Ruleset, game: &Game, a: &Alliance) -> u32 {
+    let mut xp = 100;
+    for (from, to) in [(a.a, a.b), (a.b, a.a)] {
+        if game.trade_routes.iter().any(|(_, r)| {
+            r.owner == from
+                && game
+                    .cities
+                    .get(r.destination)
+                    .is_some_and(|c| c.owner == to)
+        }) {
+            xp += 25 * crate::civilization::complete::alliance_experience_percent(game, a.a, a.b)
+                / 100;
+        }
+        xp += crate::ordinary_content::alliance_points_per_turn(rules, game, from);
+        xp += crate::government::abilities(rules, game, from).map_or(0, |a| a.alliance_points);
+    }
+    xp +=
+        crate::civilization::complete::alliance_common_war_experience(rules, game, a.a, a.b) as i32;
+    xp += (ibrahim_alliance_experience(game, a.a, a.b)
+        + ibrahim_alliance_experience(game, a.b, a.a)) as i32;
+    xp as u32
+}
+
+fn stock_alliance_points(rules: &Ruleset, game: &Game, a: &Alliance) -> u32 {
+    let partners = [a.a, a.b];
+    let [first, second] = partners.map(|p| game.players.get(p).unwrap());
+    let mut xp = i64::from(4 * RAW_POINT);
+    let route_directions = [(a.a, a.b), (a.b, a.a)]
+        .into_iter()
+        .filter(|&(from, to)| {
+            game.trade_routes.iter().any(|(_, route)| {
+                route.owner == from
+                    && game
+                        .cities
+                        .get(route.destination)
+                        .is_some_and(|c| c.owner == to)
+                    && route.is_operating(game)
+            })
+        })
+        .count() as u32;
+    let route_bonus = [first, second]
+        .into_iter()
+        .filter(|p| civilization::traits::has(rules, p, Trait::MediterraneanBride))
+        .count() as u32;
+    xp += i64::from(route_directions * (1 + route_bonus) * RAW_POINT);
+
+    for (from, to) in [(a.a, a.b), (a.b, a.a)] {
+        xp += i64::from(crate::ordinary_content::alliance_points_per_turn(
+            rules, game, from,
+        ));
+        xp += i64::from(
+            crate::government::abilities(rules, game, from).map_or(0, |g| g.alliance_points),
+        );
+        xp += i64::from(ibrahim_alliance_experience(game, from, to));
+    }
+    let common_enemy = game.players.iter().any(|(enemy, p)| {
+        p.alive
+            && p.kind == PlayerKind::Major
+            && is_at_war(game, a.a, enemy)
+            && is_at_war(game, a.b, enemy)
+    });
+    if common_enemy {
+        let common_war_bonus = [first, second]
+            .into_iter()
+            .filter(|p| civilization::traits::has(rules, p, Trait::Enkidu))
+            .count() as u32;
+        xp += i64::from(common_war_bonus * 2 * RAW_POINT);
+    }
+    xp.clamp(0, i64::from(u32::MAX)) as u32
+}
+
+fn grant_stock_alliance_eurekas(rules: &Ruleset, game: &mut Game, alliance: &Alliance) {
+    let mut partners = [alliance.a, alliance.b];
+    partners.sort_unstable();
+    let [a, b] = partners;
+    for (recipient, donor) in [(a, b), (b, a)] {
+        let to = game.players.get(recipient).unwrap();
+        let from = game.players.get(donor).unwrap();
+        let tech = definition_order::TECHNOLOGIES
+            .iter()
+            .copied()
+            .filter(|&key| {
+                rules.technologies.contains_key(key)
+                    && (from.technologies.contains(key) || from.boosted_techs.contains(key))
+                    && ResearchKind::Technology.can_receive_boost(to, key)
+            })
+            .max_by_key(|key| CRITICAL_ALLIANCE_TECHNOLOGIES.contains(key));
+        if let Some(key) = tech {
+            crate::research::grant_stock_alliance_eureka(rules, game, recipient, key)
+                .expect("eligible stock Research Alliance Eureka");
+        }
+    }
+}
+
 pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
     let keys: Vec<_> = game.systems.diplomacy.alliances.keys().copied().collect();
     let eureka_interval = research_alliance_eureka_interval(game);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     for key in keys {
         let mut a = game.systems.diplomacy.alliances[&key].clone();
-        if !a.active(game) {
+        if stock
+            && [a.a, a.b].into_iter().any(|id| {
+                game.players
+                    .get(id)
+                    .is_none_or(|p| p.kind != PlayerKind::Major)
+            })
+        {
+            continue;
+        }
+        let active = a.active(game);
+        let expires_this_round = stock
+            && a.until == game.turn
+            && a.partners_at_peace(game)
+            && game
+                .systems
+                .diplomacy
+                .stock_alliance_declarations
+                .get(&key)
+                .is_none_or(|declaration| a.until == stock_alliance_until(game, declaration.turn));
+        if !active && !expires_this_round {
             if a.until > game.turn {
                 a.until = game.turn;
                 game.systems.diplomacy.alliances.insert(key, a);
             }
             continue;
         }
-        let old = a.level();
-        let mut xp = 100;
-        for (from, to) in [(a.a, a.b), (a.b, a.a)] {
-            if game.trade_routes.iter().any(|(_, r)| {
-                r.owner == from
-                    && game
-                        .cities
-                        .get(r.destination)
-                        .is_some_and(|c| c.owner == to)
-            }) {
-                xp += 25
-                    * crate::civilization::complete::alliance_experience_percent(game, a.a, a.b)
-                    / 100;
-            }
-            xp += crate::ordinary_content::alliance_points_per_turn(rules, game, from);
-            xp += crate::government::abilities(rules, game, from).map_or(0, |a| a.alliance_points);
+        let declared = stock
+            .then(|| stock_alliance_declared_turn(game, key, &a))
+            .flatten();
+        if declared == Some(game.turn) {
+            continue;
         }
-        xp += crate::civilization::complete::alliance_common_war_experience(rules, game, a.a, a.b)
-            as i32;
-        xp += (ibrahim_alliance_experience(game, a.a, a.b)
-            + ibrahim_alliance_experience(game, a.b, a.a)) as i32;
-        a.experience = a.experience.saturating_add(xp as u32);
-        let level = a.level();
+        let old = a.level_at(game);
+        let points = if stock {
+            stock_alliance_points(rules, game, &a)
+        } else {
+            authored_alliance_points(rules, game, &a)
+        };
+        a.experience = a.experience.saturating_add(points);
+        let level = a.level_at(game);
         if old < 2 && level >= 2 {
             for p in [a.a, a.b] {
                 crate::research_boosts::record(
@@ -342,10 +535,24 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                 );
             }
         }
-        if a.kind == AllianceKind::Research && level >= 2 {
-            a.boost_elapsed = a.boost_elapsed.saturating_add(1);
-            if a.boost_elapsed >= eureka_interval {
-                a.boost_elapsed = 0;
+        if expires_this_round {
+            super::treaties::end_stock_alliance_friendship(game, key);
+        }
+        if active && a.kind == AllianceKind::Research && level >= 2 {
+            let due = if let Some(declared) = declared {
+                (game.turn - declared).is_multiple_of(eureka_interval)
+            } else {
+                a.boost_elapsed = a.boost_elapsed.saturating_add(1);
+                if a.boost_elapsed >= eureka_interval {
+                    a.boost_elapsed = 0;
+                    true
+                } else {
+                    false
+                }
+            };
+            if due && stock {
+                grant_stock_alliance_eurekas(rules, game, &a);
+            } else if due {
                 for (from, to) in [(a.a, a.b), (a.b, a.a)] {
                     let donor = game.players.get(from).unwrap();
                     let boosts: Vec<_> = donor
@@ -354,8 +561,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                         .filter(|t| {
                             rules.technologies.contains_key(*t)
                                 && game.players.get(to).is_some_and(|p| {
-                                    crate::research::ResearchKind::Technology
-                                        .can_receive_boost(p, t)
+                                    ResearchKind::Technology.can_receive_boost(p, t)
                                 })
                         })
                         .cloned()
@@ -366,14 +572,14 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                             game,
                             to,
                             &boosts[index as usize],
-                            crate::research::ResearchKind::Technology,
+                            ResearchKind::Technology,
                         )
                         .expect("eligible research alliance Eureka");
                     }
                 }
             }
         }
-        if a.kind == AllianceKind::Cultural && level >= 2 {
+        if active && a.kind == AllianceKind::Cultural && level >= 2 {
             for (from, to) in [(a.a, a.b), (a.b, a.a)] {
                 let origins: std::collections::BTreeSet<_> = game
                     .trade_routes
@@ -436,7 +642,7 @@ pub fn alliance_envoy_points(game: &Game, actor: PlayerId) -> i32 {
         .diplomacy
         .alliances
         .values()
-        .filter(|a| a.active(game) && a.kind == AllianceKind::Economic && a.level() >= 2)
+        .filter(|a| a.active(game) && a.kind == AllianceKind::Economic && a.level_at(game) >= 2)
         .filter_map(|a| a.partner(actor))
         .map(|partner| {
             game.players
@@ -484,7 +690,7 @@ pub fn alliance_religious_pressure_percent(
         .diplomacy
         .alliances
         .values()
-        .filter(|a| a.active(game) && a.kind == AllianceKind::Religious && a.level() >= 3)
+        .filter(|a| a.active(game) && a.kind == AllianceKind::Religious && a.level_at(game) >= 3)
         .filter_map(|a| a.partner(actor))
         .filter_map(|p| game.players.get(p).and_then(|p| p.religion))
         .any(|r| city.religion_followers.get(&r).copied().unwrap_or(0) == 0);
