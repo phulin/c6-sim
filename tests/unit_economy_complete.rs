@@ -565,6 +565,8 @@ fn gold_maintenance_policies_apply_once_per_eligible_unit_after_formation_scalin
     };
 
     let (mut sim, actor, city) = fixture();
+    Arc::make_mut(&mut sim.rules).id = "authored-gold-maintenance".into();
+    sim.game.ruleset_id = sim.rules.id.clone();
     let center = sim.game.cities.get(city).unwrap().plot;
     let warrior = sim.game.players.get(actor).unwrap().units[0];
     sim.game
@@ -647,6 +649,62 @@ fn gold_maintenance_policies_apply_once_per_eligible_unit_after_formation_scalin
         .unwrap()
         .maintenance += 2;
     assert_eq!(upkeep(&sim), (i32::MAX, 200));
+}
+
+#[test]
+fn stock_gold_rounds_corps_upkeep_before_the_owner_adjustment() {
+    use c6_sim::{environment::Age, model::Era};
+
+    let (mut sim, actor, city) = fixture();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    add_unit(&mut sim, actor, "builder", center);
+    let warrior = sim.game.players.get(actor).unwrap().units[0];
+    sim.game
+        .systems
+        .tactics
+        .units
+        .entry(warrior)
+        .or_default()
+        .formation = 2;
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.units.get_mut("warrior").unwrap().maintenance = 300;
+    rules
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .wildcard_slots = 1;
+    let upkeep =
+        |sim: &Simulator| unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor);
+    assert_eq!(upkeep(&sim), 500);
+
+    sim.game.world.era = Era::Industrial;
+    sim.game
+        .systems
+        .environment
+        .eras
+        .entry(actor)
+        .or_default()
+        .age = Age::Dark;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .policies
+        .insert("elite_forces".into());
+    assert_eq!(upkeep(&sim), 700);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("state_workforce".into());
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .policies
+        .insert("conscription".into());
+    assert_eq!(upkeep(&sim), 600);
 }
 
 #[test]

@@ -600,12 +600,17 @@ fn due_stock_counterspy_finishes_before_the_owners_decisions() {
 fn stock_deployment_handles_lost_destination_before_due() {
     let actor = PlayerId(0);
     let (rules, mut game, spy, home, away, _) = fixture();
+    let upkeep = |game: &Game| c6_sim::unit_economy::total_gold_maintenance(&rules, game, actor);
+    let opening_upkeep = upkeep(&game);
+    let spy_upkeep = rules.units["spy"].maintenance;
+    assert!(spy_upkeep > 0);
     act(
         &rules,
         &mut game,
         actor,
         Command::Travel { spy, city: away },
     );
+    assert_eq!(upkeep(&game), opening_upkeep - spy_upkeep);
     game.cities.get_mut(away).unwrap().owner = PlayerId(2);
     espionage::reconcile(&rules, &mut game);
     assert!(matches!(
@@ -626,6 +631,7 @@ fn stock_deployment_handles_lost_destination_before_due() {
         espionage::on_player_turn(&rules, &mut loaded, actor);
         if let Some(city) = capital {
             assert!(loaded.units.contains(spy));
+            assert_eq!(upkeep(&loaded), opening_upkeep);
             assert_eq!(
                 loaded.systems.espionage.spies[&spy].status,
                 MissionState::Ready { city, owner: actor }

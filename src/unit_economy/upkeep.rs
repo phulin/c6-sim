@@ -88,6 +88,30 @@ impl PolicyEffect {
             .map(Operation::Add)
             .chain(operations.iter().copied())
     }
+
+    fn stock_unit_gold_maintenance_operations(&self) -> impl Iterator<Item = Operation> + '_ {
+        use RecipientCondition::{MilitaryCombatUnit, SameOwner};
+
+        // Elite Forces and its legacy equivalent contribute to the owner's
+        // Treasury adjustment in stock rules.
+        let (legacy, operations) = match self {
+            Self::CombatMaintenance(amount) => {
+                (Some(Value::UnitGoldMaintenanceSurcharge(*amount)), &[][..])
+            }
+            Self::UnitGoldMaintenanceModifier(rule)
+                if rule.recipient == RecipientKind::Unit
+                    && rule.conditions.len() == 2
+                    && rule.conditions.contains(&SameOwner)
+                    && rule.conditions.contains(&MilitaryCombatUnit) =>
+            {
+                (None, rule.operations.as_slice())
+            }
+            _ => (None, &[][..]),
+        };
+        self.unit_gold_maintenance_operations(None)
+            .chain(legacy.into_iter().map(Operation::Add))
+            .chain(operations.iter().copied())
+    }
 }
 
 fn is_military_combat_unit(def: &UnitDef) -> bool {
@@ -127,6 +151,9 @@ fn adjusted_gold_maintenance(
 }
 
 pub fn total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return stock_total_gold_maintenance(rules, game, actor);
+    }
     owner_unit_maintenance(rules, game, actor)
         .map(|(id, def, discount, surcharge)| {
             adjusted_gold_maintenance(
@@ -135,6 +162,36 @@ pub fn total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
                 discount,
                 surcharge,
             )
+        })
+        .fold(0, i32::saturating_add)
+}
+
+fn stock_total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    if game
+        .players
+        .get(actor)
+        .is_none_or(|player| !player.kind.uses_gold_budget())
+    {
+        return 0;
+    }
+    let discount = i64::from(stock_owner_maintenance_discount(rules, game, actor));
+    game.units
+        .ids_for_owner_in_slot_order(actor)
+        .filter(|&id| !crate::diplomacy::is_levied_unit(game, id))
+        .filter_map(|id| {
+            let unit = game.units.get(id).filter(|unit| unit.owner == actor)?;
+            let maintenance = rules.units.get(unit.kind.as_str())?.maintenance;
+            if maintenance <= 0 {
+                return None;
+            }
+            let base = i64::from(maintenance);
+            let formation_base = match crate::tactics::maintenance_percent(game, id) {
+                // Corps and Fleets round 150% upkeep to whole Gold, with ties rounding up.
+                150 => (base * 3 + 100) / 200 * 100,
+                200 => base * 2,
+                _ => base,
+            };
+            Some((formation_base - discount).clamp(0, i64::from(i32::MAX)) as i32)
         })
         .fold(0, i32::saturating_add)
 }
@@ -148,17 +205,25 @@ pub(crate) fn bankruptcy_candidates<'a>(
         .filter_map(|(id, def, discount, _)| (def.maintenance > discount).then_some(id))
 }
 
-pub(crate) fn owner_bankruptcy_discount(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+pub(crate) fn stock_owner_maintenance_discount(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> i32 {
     let trait_discount = game.players.get(actor).map_or(0, |player| {
         crate::civilization::complete::maintenance_discount(rules, player)
     });
     ordinary_content::active_policy_effects(rules, game, actor)
-        .flat_map(|effect| effect.unit_gold_maintenance_operations(None))
-        .filter_map(|operation| match operation {
-            Operation::Add(Value::UnitGoldMaintenanceReduction(amount)) => Some(amount),
-            _ => None,
+        .flat_map(PolicyEffect::stock_unit_gold_maintenance_operations)
+        .fold(trait_discount, |discount, operation| match operation {
+            Operation::Add(Value::UnitGoldMaintenanceReduction(amount)) => {
+                discount.saturating_add(amount)
+            }
+            Operation::Add(Value::UnitGoldMaintenanceSurcharge(amount)) => {
+                discount.saturating_sub(amount)
+            }
+            _ => discount,
         })
-        .fold(trait_discount, i32::saturating_add)
 }
 
 fn owner_unit_maintenance<'a>(

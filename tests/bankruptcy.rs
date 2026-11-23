@@ -182,6 +182,43 @@ fn ties_follow_recycled_owner_slots_and_ignore_stored_promotion_levels() {
 }
 
 #[test]
+fn spy_disband_ranking_uses_acquired_promotions() {
+    use c6_sim::espionage::{MissionState, Promotion, Spy};
+
+    for acquired in [false, true] {
+        let mut sim = fixture();
+        let plot = center(&sim);
+        let spy = add(&mut sim, OWNER, "spy", plot);
+        let scout = add(&mut sim, OWNER, "scout", plot);
+        sim.game.systems.espionage.spies.insert(
+            spy,
+            Spy {
+                owner: OWNER,
+                level: 2,
+                promotions: acquired
+                    .then_some(Promotion::Disguise)
+                    .into_iter()
+                    .collect(),
+                promotion_pending: true,
+                sources_until: 0,
+                promotion_offers: [Promotion::AceDriver].into(),
+                status: MissionState::Home,
+                intel: Vec::new(),
+            },
+        );
+        let cost = income(&sim) + 900;
+        set_cost(&mut sim, "spy", cost);
+        set_cost(&mut sim, "scout", 100);
+        sim.game.players.get_mut(OWNER).unwrap().gold = 0;
+
+        end(&mut sim);
+
+        assert_eq!(sim.game.units.contains(spy), acquired);
+        assert_eq!(sim.game.units.contains(scout), !acquired);
+    }
+}
+
+#[test]
 fn candidate_maintenance_uses_base_cost_and_only_the_owner_discount() {
     use c6_sim::{
         modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
@@ -709,8 +746,26 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
         .entry(fighter)
         .or_default()
         .resource_exempt = true;
+    let district = sim.game.cities.get(city(&sim)).unwrap().districts[0];
+    sim.game
+        .districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("monument".into());
     let cost = income(&sim) + 1900;
-    set_cost(&mut sim, "aircraft_carrier", cost);
+    let set_monument_cost = |sim: &mut Simulator, maintenance| {
+        Arc::make_mut(&mut sim.rules)
+            .buildings
+            .get_mut("monument")
+            .unwrap()
+            .maintenance = maintenance;
+    };
+    set_monument_cost(&mut sim, cost);
+    assert_eq!(
+        c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, OWNER),
+        100
+    );
     let player = sim.game.players.get_mut(OWNER).unwrap();
     player.gold = 0;
     player.resources.insert("iron".into(), 2);
@@ -722,7 +777,7 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
     };
-    set_cost(&mut single_loss, "aircraft_carrier", cost - 1000);
+    set_monument_cost(&mut single_loss, cost - 1000);
     end(&mut single_loss);
     assert!(single_loss.game.units.contains(carrier));
     assert!(single_loss.game.units.contains(fighter));
@@ -817,56 +872,69 @@ fn strategic_upkeep_counts_held_units_before_new_city_units() {
 }
 
 #[test]
-fn losing_last_cityless_major_unit_eliminates_before_publishing_its_activation() {
-    let rules = Arc::new(Ruleset::stock());
-    let game = new_game(
-        &rules,
-        GameConfig {
-            major_players: 2,
-            city_states: 0,
-            barbarians: false,
-            tribal_villages: false,
-            victory_conditions: c6_sim::model::VictoryConditions::from_enabled([
-                c6_sim::model::VictoryKind::Science,
-            ]),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let mut sim = Simulator { rules, game };
-    let roster = sim.game.players.get(OWNER).unwrap().units.clone();
-    for id in roster {
-        sim.game.units.remove(id);
-    }
-    sim.game.players.get_mut(OWNER).unwrap().units.clear();
-    let unit = add(&mut sim, OWNER, "warrior", PlotId(0));
-    set_cost(&mut sim, "warrior", 1000);
-    sim.game.players.get_mut(OWNER).unwrap().research.selected = Some("pottery".into());
-    sim.game
-        .players
-        .get_mut(OWNER)
-        .unwrap()
-        .civic_research
-        .selected = Some("code_of_laws".into());
-    sim.game.players.get_mut(OWNER).unwrap().gold = 0;
-    sim.execute(OWNER, Command::EndTurn).unwrap();
-    assert!(sim.game.units.contains(unit));
-    let rival = sim.game.active_player;
-    for command in [
-        Command::ChooseResearch {
-            technology: "pottery".into(),
-        },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-        Command::EndTurn,
+fn only_settler_disbanding_rechecks_stock_defeat_for_a_cityless_major() {
+    for (destroyed_kind, survivor_kind, remains_alive) in [
+        ("archer", "warrior", true),
+        ("settler", "warrior", false),
+        ("settler", "settler", true),
     ] {
-        sim.execute(rival, command).unwrap();
+        let rules = Arc::new(Ruleset::stock());
+        let game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                tribal_villages: false,
+                victory_conditions: c6_sim::model::VictoryConditions::from_enabled([
+                    c6_sim::model::VictoryKind::Science,
+                ]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut sim = Simulator { rules, game };
+        let roster = sim.game.players.get(OWNER).unwrap().units.clone();
+        for id in roster {
+            sim.game.units.remove(id);
+        }
+        sim.game.players.get_mut(OWNER).unwrap().units.clear();
+        let unit = add(&mut sim, OWNER, destroyed_kind, PlotId(0));
+        let survivor = add(&mut sim, OWNER, survivor_kind, PlotId(1));
+        // A positive Settler cost lets this fixture exercise the typed destruction listener.
+        set_cost(&mut sim, destroyed_kind, 1000);
+        sim.game.players.get_mut(OWNER).unwrap().research.selected = Some("pottery".into());
+        sim.game
+            .players
+            .get_mut(OWNER)
+            .unwrap()
+            .civic_research
+            .selected = Some("code_of_laws".into());
+        sim.game.players.get_mut(OWNER).unwrap().gold = 0;
+        sim.execute(OWNER, Command::EndTurn).unwrap();
+        assert!(sim.game.units.contains(unit));
+        assert!(sim.game.units.contains(survivor));
+        let rival = sim.game.active_player;
+        for command in [
+            Command::ChooseResearch {
+                technology: "pottery".into(),
+            },
+            Command::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+            Command::EndTurn,
+        ] {
+            sim.execute(rival, command).unwrap();
+        }
+        assert!(!sim.game.units.contains(unit));
+        assert_eq!(sim.game.players.get(OWNER).unwrap().alive, remains_alive);
+        assert_eq!(sim.game.units.contains(survivor), remains_alive);
+        assert_eq!(
+            sim.game.active_player,
+            if remains_alive { OWNER } else { rival }
+        );
+        assert_eq!(sim.game.phase, c6_sim::model::Phase::Decisions);
     }
-    assert!(!sim.game.units.contains(unit));
-    assert!(!sim.game.players.get(OWNER).unwrap().alive);
-    assert_eq!(sim.game.active_player, rival);
-    assert_eq!(sim.game.phase, c6_sim::model::Phase::Decisions);
 }
 
 fn npc_owner(sim: &mut Simulator, kind: c6_sim::model::PlayerKind) -> PlayerId {
@@ -1075,7 +1143,7 @@ fn city_state_budget_still_charges_buildings_and_disbands_at_unfunded_threshold(
 }
 
 #[test]
-fn a_cityless_city_state_with_city_history_is_defeated_during_disbanding() {
+fn disbanding_a_nonsettler_does_not_recheck_stock_city_state_defeat() {
     let mut sim = fixture();
     let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::CityState);
     let plot = open_plot(&sim);
@@ -1099,9 +1167,9 @@ fn a_cityless_city_state_with_city_history_is_defeated_during_disbanding() {
         unit.0, owner.0
     );
     assert!(report.events.contains(&disband));
-    assert!(!sim.game.players.get(owner).unwrap().alive);
-    assert!(!sim.game.units.contains(survivor));
-    assert_ne!(sim.game.active_player, owner);
+    assert!(sim.game.players.get(owner).unwrap().alive);
+    assert!(sim.game.units.contains(survivor));
+    assert_eq!(sim.game.active_player, owner);
 }
 
 #[test]

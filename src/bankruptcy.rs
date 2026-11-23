@@ -76,7 +76,7 @@ fn disband_stock_units(
     actor: PlayerId,
     attempts: usize,
 ) -> Vec<String> {
-    let discount = crate::unit_economy::owner_bankruptcy_discount(rules, game, actor).max(0);
+    let discount = crate::unit_economy::stock_owner_maintenance_discount(rules, game, actor).max(0);
     let mut events = Vec::new();
     for _ in 0..attempts {
         let mut children_by_carrier = BTreeMap::<_, Vec<_>>::new();
@@ -104,7 +104,11 @@ fn disband_stock_units(
             } else {
                 children_by_carrier.get(&id).map_or(0, Vec::len)
             };
-            let promotions = unit.promotions.len();
+            let spy_promotions = held.map_or_else(
+                || crate::espionage::acquired_promotion_count(game, id),
+                |facts| facts.spy_acquired_promotions,
+            );
+            let promotions = unit.promotions.len() + usize::from(spy_promotions);
             // Each running minimum can independently change the choice.
             if children < fewest_children {
                 chosen = Some((id, delayed));
@@ -119,12 +123,18 @@ fn disband_stock_units(
             // Marking a held unit again is a no-op. A new scan would make the same choice.
             break;
         };
+        let lost_settler = game
+            .units
+            .get(id)
+            .is_some_and(|unit| unit.kind == "settler");
         for child in children_by_carrier.remove(&id).into_iter().flatten() {
             crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, child);
         }
         crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
         events.push(disband_event(actor, id));
-        if crate::engine::defeat::settle_stock_default(rules, game, actor) {
+        if lost_settler
+            && crate::engine::defeat::settle_stock_after_settler_destroyed(rules, game, actor)
+        {
             events.push(format!("Player {} eliminated after bankruptcy", actor.0));
         }
     }

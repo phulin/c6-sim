@@ -1302,6 +1302,8 @@ struct OwnerUnitRoster {
 pub(crate) struct HeldUnitFacts {
     #[serde(default)]
     pub(crate) resource_exempt: bool,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub(crate) spy_acquired_promotions: u8,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1578,9 +1580,12 @@ impl UnitStore {
                         if !available
                             && seen.insert(*id)
                             && self.get(*id).is_some_and(|u| u.owner == owner) => {}
-                    Some(OwnerUnitSlot::Held { id, unit, .. })
+                    Some(OwnerUnitSlot::Held { id, unit, facts })
                         if !available
                             && unit.owner == owner
+                            && (facts.spy_acquired_promotions == 0 || unit.kind == "spy")
+                            && usize::from(facts.spy_acquired_promotions)
+                                <= crate::espionage::PROMOTIONS.len()
                             && (self.contains(*id) || self.store.is_tombstone(*id)) => {}
                     None if available => {}
                     _ => return false,
@@ -2878,12 +2883,24 @@ mod owner_unit_roster_tests {
         let (owner, recipient) = (PlayerId(0), PlayerId(1));
         let mut units = UnitStore::new();
         let first = units.insert(resident(owner));
-        let second = units.insert(resident(owner));
+        let second = units.insert(Unit {
+            kind: "spy".into(),
+            ..resident(owner)
+        });
         let third = units.insert(resident(owner));
         let facts = HeldUnitFacts {
             resource_exempt: true,
+            ..Default::default()
         };
-        units.remove_with_delayed_owner_slot(second, facts).unwrap();
+        units
+            .remove_with_delayed_owner_slot(
+                second,
+                HeldUnitFacts {
+                    spy_acquired_promotions: 2,
+                    ..facts
+                },
+            )
+            .unwrap();
         units.remove_with_delayed_owner_slot(first, facts).unwrap();
         units.transfer_owner(third, recipient, Some(facts)).unwrap();
         let replacement = units.insert(resident(owner));
@@ -2906,14 +2923,15 @@ mod owner_unit_roster_tests {
                 .map(|(id, unit, held)| (
                     id,
                     unit.owner,
-                    held.is_some_and(|facts| facts.resource_exempt)
+                    held.is_some_and(|facts| facts.resource_exempt),
+                    held.map_or(0, |facts| facts.spy_acquired_promotions),
                 ))
                 .collect::<Vec<_>>(),
             [
-                (first, owner, true),
-                (second, owner, true),
-                (third, owner, true),
-                (replacement, owner, false)
+                (first, owner, true, 0),
+                (second, owner, true, 2),
+                (third, owner, true, 0),
+                (replacement, owner, false, 0)
             ],
         );
         units.release_delayed_owner_slots(recipient);

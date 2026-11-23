@@ -26,7 +26,7 @@ pub use upkeep::{
     State, UpkeepFact, can_heal, gold_maintenance, settle_resources, shortage_strength,
     total_gold_maintenance, validate,
 };
-pub(crate) use upkeep::{bankruptcy_candidates, owner_bankruptcy_discount, pay_upkeep};
+pub(crate) use upkeep::{bankruptcy_candidates, pay_upkeep, stock_owner_maintenance_discount};
 
 /// Definition/research availability, independent of funds, stock and deployment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

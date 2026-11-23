@@ -44,8 +44,12 @@ impl Killer {
     }
 }
 
-/// Recheck default defeat after a stock delayed unit death.
-pub(crate) fn settle_stock_default(rules: &Ruleset, game: &mut Game, owner: PlayerId) -> bool {
+/// Recheck the default stock defeat requirement after a Settler is destroyed.
+pub(crate) fn settle_stock_after_settler_destroyed(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+) -> bool {
     let player = game.players.get(owner).unwrap();
     if !player.alive || !matches!(player.kind, PlayerKind::Major | PlayerKind::CityState) {
         return false;
@@ -57,7 +61,9 @@ pub(crate) fn settle_stock_default(rules: &Ruleset, game: &mut Game, owner: Play
             .units
             .units_for_owner_in_slot_order_including_held(owner)
             .peekable();
-        roster.peek().is_some() && !roster.any(|(_, unit, held)| held.is_none() && unit.hp > 0)
+        roster.peek().is_some()
+            && !roster
+                .any(|(_, unit, held)| held.is_none() && unit.hp > 0 && unit.kind == "settler")
     };
     if defeated {
         crate::lifecycle::eliminate_player(rules, game, owner);

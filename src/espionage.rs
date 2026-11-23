@@ -590,6 +590,15 @@ fn fresh(owner: PlayerId) -> Spy {
         intel: vec![],
     }
 }
+
+pub(crate) fn acquired_promotion_count(game: &Game, spy: UnitId) -> u8 {
+    game.systems
+        .espionage
+        .spies
+        .get(&spy)
+        .map_or(0, |record| record.promotions.len() as u8)
+}
+
 pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
     let s = game.systems.espionage.spies.get_mut(&spy).unwrap();
     let released_owner = (game.ruleset_id == crate::content::STOCK_RULESET_ID
@@ -634,9 +643,7 @@ pub(crate) fn restore_legacy_detached_spies(rules: &Ruleset, game: &mut Game) {
 
 fn send_off_map(game: &mut Game, spy: UnitId) {
     if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        let facts = HeldUnitFacts {
-            resource_exempt: crate::civilization::complete::unit_resource_exempt(game, spy),
-        };
+        let facts = crate::lifecycle::held_unit_facts(game, spy);
         game.units.detach_owner_slot(spy, Some(facts));
     }
 }
