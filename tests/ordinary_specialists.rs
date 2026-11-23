@@ -6,6 +6,7 @@ use c6_sim::{
     engine::{Command, Simulator},
     ids::*,
     model::*,
+    modifier::YieldChannel,
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -1579,6 +1580,168 @@ fn stock_named_focuses_prioritize_their_yield_before_neutral_yields() {
     rules.resources.get_mut("test_job_1").unwrap().yields = y(0, 200, 0, 0, 0, 300);
     economy::assign_citizens(rules, &mut sim.game, city);
     assert_eq!(economy::citizen_tiles(rules, &sim.game, city), [production]);
+}
+
+#[test]
+fn stock_yield_controls_cycle_through_player_view_and_snapshots() {
+    use YieldPreference::{Favored, Ignored, Neutral};
+
+    let (mut sim, actor, city) = fixture();
+    let order = |focus| Command::SetCitizenFocus { city, focus };
+    let mut expected = CitizenYieldPreferences::default();
+
+    for (channel, preference) in [
+        (YieldChannel::Production, Favored),
+        (YieldChannel::Science, Favored),
+        (YieldChannel::Production, Ignored),
+    ] {
+        let view = sim.player_view().unwrap();
+        let focus = view.owned_city(city).unwrap().focus;
+        assert_eq!(focus.preferences(), expected);
+        let choice = order(focus.cycle(channel));
+        assert!(view.allows(&choice).unwrap());
+        assert!(view.action_space().unwrap().contains(&choice));
+        assert_eq!(
+            view.city_economy_options(city)
+                .iter()
+                .filter(|command| **command == choice)
+                .count(),
+            1
+        );
+
+        match channel {
+            YieldChannel::Production => expected.production = preference,
+            YieldChannel::Science => expected.science = preference,
+            _ => unreachable!(),
+        }
+        let rng = sim.game.rng.clone();
+        sim.execute(actor, choice).unwrap();
+        assert_eq!(
+            sim.game.cities.get(city).unwrap().focus.preferences(),
+            expected
+        );
+        assert_eq!(sim.game.rng, rng);
+    }
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let view = restored.player_view().unwrap();
+    let focus = view.owned_city(city).unwrap().focus;
+    assert_eq!(focus.preferences(), expected);
+    assert_eq!(
+        view.city_economy_options(city),
+        sim.player_view().unwrap().city_economy_options(city)
+    );
+
+    let skipped = order(
+        focus
+            .cycle(YieldChannel::Culture)
+            .cycle(YieldChannel::Faith),
+    );
+    assert!(!view.allows(&skipped).unwrap());
+    assert!(!view.action_space().unwrap().contains(&skipped));
+    assert!(restored.execute(actor, skipped).is_err());
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+
+    let neutralize_production = order(focus.cycle(YieldChannel::Production));
+    assert_eq!(neutralize_production, order(CitizenFocus::Science));
+    restored.execute(actor, neutralize_production).unwrap();
+    expected.production = Neutral;
+    assert_eq!(
+        restored.game.cities.get(city).unwrap().focus.preferences(),
+        expected
+    );
+    assert!(
+        restored
+            .snapshot_json()
+            .unwrap()
+            .contains("\"focus\":\"Science\"")
+    );
+}
+
+#[test]
+fn authored_citizen_focus_choices_keep_the_named_presets() {
+    let (mut sim, actor, city) = fixture();
+    Arc::make_mut(&mut sim.rules).id = "authored citizen focus".into();
+    sim.game.ruleset_id = sim.rules.id.clone();
+    let order = |focus| Command::SetCitizenFocus { city, focus };
+    let preset = order(CitizenFocus::Science);
+    assert!(sim.player_view().unwrap().allows(&preset).unwrap());
+    sim.execute(actor, preset).unwrap();
+
+    let view = sim.player_view().unwrap();
+    let focus = view.owned_city(city).unwrap().focus;
+    assert_eq!(focus, CitizenFocus::Science);
+    let choice = order(focus.cycle(YieldChannel::Food));
+    assert!(!view.allows(&choice).unwrap());
+    assert!(!view.city_economy_options(city).contains(&choice));
+    assert!(sim.execute(actor, choice).is_err());
+}
+
+#[test]
+fn stock_citizen_jobs_sum_favored_yields_and_exclude_ignored_yields() {
+    let (mut sim, actor, city, [production, gold, both]) = balanced_fixture(
+        1,
+        [
+            y(0, 400, 0, 0, 0, 0),
+            y(0, 0, 800, 900, 0, 0),
+            y(0, 200, 400, 0, 100, 0),
+        ],
+    );
+    for (channel, winner) in [
+        (YieldChannel::Production, production),
+        (YieldChannel::Gold, gold),
+        (YieldChannel::Science, gold),
+        (YieldChannel::Science, both),
+    ] {
+        let focus = sim.game.cities.get(city).unwrap().focus.cycle(channel);
+        sim.execute(actor, Command::SetCitizenFocus { city, focus })
+            .unwrap();
+        assert_eq!(
+            economy::citizen_tiles(&sim.rules, &sim.game, city),
+            [winner]
+        );
+    }
+}
+
+#[test]
+fn stock_ignored_food_still_covers_outstanding_consumption() {
+    let (sim, actor, city, plots) = balanced_fixture(2, [Yields::ZERO; 3]);
+    let [production, food, locked] = job_plots_in_spiral(&sim, city, plots);
+    for (fixed_food, winner) in [(200, production), (0, food)] {
+        let mut sim = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        set_job_yields(
+            &mut sim,
+            [
+                (production, y(0, 100, 0, 0, 0, 0)),
+                (food, y(200, 0, 0, 0, 0, 0)),
+                (locked, y(fixed_food, 100, 0, 0, 0, 0)),
+            ],
+        );
+        lock_plot(&mut sim, actor, city, locked, true);
+        for _ in 0..2 {
+            let focus = sim
+                .game
+                .cities
+                .get(city)
+                .unwrap()
+                .focus
+                .cycle(YieldChannel::Food);
+            sim.execute(actor, Command::SetCitizenFocus { city, focus })
+                .unwrap();
+        }
+        assert_eq!(
+            sim.game.cities.get(city).unwrap().focus.preferences().food,
+            YieldPreference::Ignored
+        );
+        assert_eq!(
+            economy::citizen_tiles(&sim.rules, &sim.game, city),
+            [locked, winner]
+        );
+    }
 }
 
 #[test]

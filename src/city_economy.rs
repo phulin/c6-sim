@@ -493,9 +493,24 @@ fn specialist_limit(
         .map(|available| (available as u32).min(slots))
 }
 
-pub(crate) fn validate_focus_change(city: &City, focus: CitizenFocus) -> Result<(), &'static str> {
-    if city.focus == focus {
+pub(crate) fn validate_focus_change(
+    rules: &Ruleset,
+    city: &City,
+    focus: CitizenFocus,
+) -> Result<(), &'static str> {
+    if city.focus.preferences() == focus.preferences() {
         return Err("focus unchanged");
+    }
+    if matches!(focus, CitizenFocus::Preferences(_)) {
+        if !uses_stored_workforce(rules) {
+            return Err("independent citizen yield preferences require stock rules");
+        }
+        if !CitizenFocus::YIELD_PRESETS
+            .into_iter()
+            .any(|(channel, _)| city.focus.cycle(channel) == focus)
+        {
+            return Err("citizen focus must cycle one yield preference");
+        }
     }
     Ok(())
 }
@@ -729,7 +744,7 @@ fn authored_focus_score(focus: CitizenFocus, y: Yields) -> i64 {
     let food = i64::from(y.food);
     let production = i64::from(y.production);
     match focus {
-        CitizenFocus::Balanced => {
+        CitizenFocus::Balanced | CitizenFocus::Preferences(_) => {
             food * 3
                 + production * 3
                 + i64::from(y.gold)

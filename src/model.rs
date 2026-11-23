@@ -7,7 +7,7 @@ pub use crate::rules::{
 use crate::{
     hex::Board,
     ids::*,
-    modifier::Modifier,
+    modifier::{Modifier, YieldChannel},
     resources::{ResourceBalances, ResourceTypeNames},
     rng::RngStreams,
     rules::{
@@ -431,7 +431,106 @@ pub enum CitizenFocus {
     Science,
     Culture,
     Faith,
+    /// Stock preferences beyond the named presets.
+    Preferences(CitizenYieldPreferences),
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum YieldPreference {
+    #[default]
+    Neutral,
+    Favored,
+    Ignored,
+}
+
+/// A stock city's preference for each yield used to score citizen jobs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CitizenYieldPreferences {
+    pub food: YieldPreference,
+    pub production: YieldPreference,
+    pub gold: YieldPreference,
+    pub science: YieldPreference,
+    pub culture: YieldPreference,
+    pub faith: YieldPreference,
+}
+
+impl CitizenYieldPreferences {
+    pub fn preference(self, channel: YieldChannel) -> YieldPreference {
+        match channel {
+            YieldChannel::Food => self.food,
+            YieldChannel::Production => self.production,
+            YieldChannel::Gold => self.gold,
+            YieldChannel::Science => self.science,
+            YieldChannel::Culture => self.culture,
+            YieldChannel::Faith => self.faith,
+        }
+    }
+
+    fn preference_mut(&mut self, channel: YieldChannel) -> &mut YieldPreference {
+        match channel {
+            YieldChannel::Food => &mut self.food,
+            YieldChannel::Production => &mut self.production,
+            YieldChannel::Gold => &mut self.gold,
+            YieldChannel::Science => &mut self.science,
+            YieldChannel::Culture => &mut self.culture,
+            YieldChannel::Faith => &mut self.faith,
+        }
+    }
+}
+
+impl CitizenFocus {
+    pub(crate) const YIELD_PRESETS: [(YieldChannel, Self); 6] = [
+        (YieldChannel::Food, Self::Food),
+        (YieldChannel::Production, Self::Production),
+        (YieldChannel::Gold, Self::Gold),
+        (YieldChannel::Science, Self::Science),
+        (YieldChannel::Culture, Self::Culture),
+        (YieldChannel::Faith, Self::Faith),
+    ];
+
+    pub fn preferences(self) -> CitizenYieldPreferences {
+        if let Self::Preferences(preferences) = self {
+            return preferences;
+        }
+        let mut preferences = CitizenYieldPreferences::default();
+        if let Some((channel, _)) = Self::YIELD_PRESETS
+            .into_iter()
+            .find(|&(_, preset)| preset == self)
+        {
+            *preferences.preference_mut(channel) = YieldPreference::Favored;
+        }
+        preferences
+    }
+
+    /// The canonical result of clicking one stock yield control.
+    pub fn cycle(self, channel: YieldChannel) -> Self {
+        let mut preferences = self.preferences();
+        let preference = preferences.preference_mut(channel);
+        *preference = match *preference {
+            YieldPreference::Neutral => YieldPreference::Favored,
+            YieldPreference::Favored => YieldPreference::Ignored,
+            YieldPreference::Ignored => YieldPreference::Neutral,
+        };
+        Self::from(preferences)
+    }
+}
+
+impl From<CitizenYieldPreferences> for CitizenFocus {
+    fn from(preferences: CitizenYieldPreferences) -> Self {
+        let mut focus = Self::Balanced;
+        for (channel, preset) in Self::YIELD_PRESETS {
+            match preferences.preference(channel) {
+                YieldPreference::Neutral => (),
+                YieldPreference::Favored if focus == Self::Balanced => focus = preset,
+                YieldPreference::Favored | YieldPreference::Ignored => {
+                    return Self::Preferences(preferences);
+                }
+            }
+        }
+        focus
+    }
+}
+
 /// A trainable unit commitment at a specific formation rank.
 /// All formation ranks for the same unit kind share one production investment.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

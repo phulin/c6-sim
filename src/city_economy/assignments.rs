@@ -5,7 +5,8 @@ use super::{
 use crate::{
     hex::{Board, Hex},
     ids::{CityId, DistrictId, PlotId},
-    model::{CitizenFocus, City, Game},
+    model::{CitizenFocus, CitizenYieldPreferences, City, Game, YieldPreference},
+    modifier::YieldChannel,
     query::{
         CityYieldInputs, workable_plots_with_rules, worked_plot_yields_for_city,
         worked_plot_yields_with,
@@ -422,7 +423,8 @@ fn assess(
                 let food = initial.project(&mut inputs.food_projection(rules, game, city));
                 FoodBalance::new(c.population, food).whole_food_needed()
             });
-            let (picks, unemployed) = best_stock_jobs(&ranked, remaining, c.focus, || *food_needed);
+            let (picks, unemployed) =
+                best_stock_jobs(&ranked, remaining, c.focus.preferences(), || *food_needed);
             jobs.jobs.extend(
                 picks
                     .into_iter()
@@ -577,19 +579,18 @@ struct StockJobValue {
 }
 
 impl StockJobValue {
-    fn from_yields(focus: CitizenFocus, yields: Yields) -> Self {
+    fn from_yields(preferences: CitizenYieldPreferences, yields: Yields) -> Self {
         let whole = |value: i32| i64::from(value.div_euclid(100));
         let food = whole(yields.food);
         let mut score = [0, 0];
-        for (kind, weighted_yield) in [
-            (CitizenFocus::Food, food * 2),
-            (CitizenFocus::Production, whole(yields.production) * 2),
-            (CitizenFocus::Gold, whole(yields.gold)),
-            (CitizenFocus::Science, whole(yields.science) * 2),
-            (CitizenFocus::Culture, whole(yields.culture) * 2),
-            (CitizenFocus::Faith, whole(yields.faith) * 2),
-        ] {
-            score[usize::from(kind != focus)] += weighted_yield;
+        for (channel, _) in CitizenFocus::YIELD_PRESETS {
+            let tier = match preferences.preference(channel) {
+                YieldPreference::Favored => 0,
+                YieldPreference::Neutral => 1,
+                YieldPreference::Ignored => continue,
+            };
+            let weight = if channel == YieldChannel::Gold { 1 } else { 2 };
+            score[tier] += whole(channel.amount(yields)) * weight;
         }
         Self { food, score }
     }
@@ -616,7 +617,7 @@ impl StockJobValue {
 fn best_stock_jobs(
     ranked: &[RankedJob],
     workers: u32,
-    focus: CitizenFocus,
+    preferences: CitizenYieldPreferences,
     food_needed: impl Fn() -> i64,
 ) -> (Vec<JobPick>, u32) {
     let capacity = ranked
@@ -633,7 +634,7 @@ fn best_stock_jobs(
     let mut plans = vec![StockJobValue::default(); workers_to_place + 1];
     let mut choices = Vec::new();
     for work in ranked {
-        let weight = StockJobValue::from_yields(focus, work.yields);
+        let weight = StockJobValue::from_yields(preferences, work.yields);
         for _ in 0..(work.job.slots() as usize).min(workers_to_place) {
             let offset = choices.len();
             choices.resize(offset + workers_to_place, false);

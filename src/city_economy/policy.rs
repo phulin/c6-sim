@@ -1,16 +1,6 @@
 use super::*;
 use crate::{engine::Command as EngineCommand, systems::SystemCommand};
 
-const FOCUSES: [CitizenFocus; 7] = [
-    CitizenFocus::Balanced,
-    CitizenFocus::Food,
-    CitizenFocus::Production,
-    CitizenFocus::Gold,
-    CitizenFocus::Science,
-    CitizenFocus::Culture,
-    CitizenFocus::Faith,
-];
-
 pub(crate) struct Choices<'g> {
     rules: &'g Ruleset,
     game: &'g Game,
@@ -38,7 +28,7 @@ impl<'g> Choices<'g> {
     }
 
     pub(crate) fn allows_focus(&self, focus: CitizenFocus) -> bool {
-        validate_focus_change(self.owned, focus).is_ok()
+        validate_focus_change(self.rules, self.owned, focus).is_ok()
     }
 
     pub(crate) fn allows_assignment(&self, plot: PlotId, worked: bool) -> bool {
@@ -55,9 +45,17 @@ impl<'g> Choices<'g> {
     }
 
     pub(crate) fn primitive_options(&self) -> impl Iterator<Item = EngineCommand> + '_ {
-        FOCUSES
+        let current = self.owned.focus;
+        let stock = uses_stored_workforce(self.rules);
+        let cycles = CitizenFocus::YIELD_PRESETS
             .into_iter()
+            .filter(move |_| stock)
+            .map(move |(channel, _)| current.cycle(channel))
+            .filter(|focus| matches!(focus, CitizenFocus::Preferences(_)));
+        std::iter::once(CitizenFocus::Balanced)
+            .chain(CitizenFocus::YIELD_PRESETS.map(|(_, focus)| focus))
             .filter(|&focus| self.allows_focus(focus))
+            .chain(cycles)
             .map(|focus| EngineCommand::SetCitizenFocus {
                 city: self.city,
                 focus,
