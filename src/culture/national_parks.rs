@@ -176,6 +176,12 @@ impl ParkDesignation {
         let moment = HistoricMoment::NationalPark {
             plot: self.park.plots[0],
         };
+        if let Some(reference) = super::tourism::park_reference(&game.board, &self.park) {
+            game.systems
+                .culture
+                .park_designators
+                .insert(reference, self.actor);
+        }
         game.systems.culture.parks.push(self.park);
         crate::diplomacy::opinion::on_national_park(game, self.actor);
         crate::research_boosts::mark(game, self.actor, crate::research_boosts::Source::Parks);

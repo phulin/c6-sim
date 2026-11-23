@@ -235,9 +235,7 @@ impl<'a> Decisions<'a> {
                             },
                         )
                 })
-                && !self.game.systems.culture.parks.iter().any(|park| {
-                    owned(self.game, self.actor, park.city) && park.plots.contains(plot)
-                })
+                && !protected_plot(self.game, *plot)
         });
         eligible.then(|| eligibility_availability(undisclosed_appeal))
     }

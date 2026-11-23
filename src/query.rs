@@ -144,6 +144,7 @@ pub fn happiness(rules: &Ruleset, game: &Game, city: CityId) -> HappinessLevel {
 #[derive(Clone, Copy)]
 struct AmenityBalance {
     base: i32,
+    park_luxury_priority_delta: i32,
     local_luxuries: i32,
     add: i32,
     percent: i32,
@@ -151,7 +152,12 @@ struct AmenityBalance {
 
 impl AmenityBalance {
     fn allocation_score(self) -> i32 {
-        apply_percent(self.base.saturating_add(self.add), self.percent)
+        apply_percent(
+            self.base
+                .saturating_add(self.park_luxury_priority_delta)
+                .saturating_add(self.add),
+            self.percent,
+        )
     }
 
     fn with_luxuries(self, luxuries: i32) -> i32 {
@@ -249,6 +255,7 @@ fn non_luxury_amenities_with_modifiers(
     }
     let (trait_amenities, trait_luxuries) =
         crate::civilization::traits::amenity_sources(rules, game, city_id);
+    let park_amenities = crate::culture::park_amenity_state(rules, game, city_id);
     total += modifiers.modifier_amenities
         + crate::geography::city_amenities(game, city_id)
         + crate::diplomacy::city_amenities(rules, game, city_id)
@@ -265,11 +272,13 @@ fn non_luxury_amenities_with_modifiers(
         + crate::diplomacy::citystate_amenities(game, city_id)
         + crate::diplomacy::special_improvement_amenities(game, city_id)
         + crate::culture::regional_bonuses(game, city_id).1
-        + crate::culture::park_amenity_points(game, city_id)
         - crate::bankruptcy::amenity_penalty(game, city.owner)
         - amenity_demand(city.population);
     AmenityBalance {
-        base: total,
+        base: total.saturating_add(park_amenities.points),
+        park_luxury_priority_delta: park_amenities
+            .luxury_priority_points
+            .saturating_sub(park_amenities.points),
         local_luxuries: trait_luxuries
             + crate::ordinary_content::local_luxury_amenities(rules, game, city_id),
         add: modifiers.wonders.add.amenities,

@@ -2,6 +2,7 @@
 use super::*;
 use crate::congress::{WorkTourismEffect, work_tourism_effect};
 use crate::content::STOCK_RULESET_ID;
+use crate::hex::Board;
 use crate::modifier::{TourismPolicyScope, policy_tourism_percents};
 use crate::ordinary_content::{
     TourismSource, no_religious_tourism_penalty, wonder_tourism_effects,
@@ -448,17 +449,48 @@ fn tourism_sources_in(
             out.add_secular(city, i64::from(amount));
         }
     }
-    let park_percent = i64::from(crate::environment::park_tourism_percent(game, actor));
+    let stock = rules.id == STOCK_RULESET_ID;
+    let mut stock_park_tourism = BTreeMap::<CityId, i64>::new();
     for park in &game.systems.culture.parks {
-        if included(park.city) && owned(game, actor, park.city) {
-            let n = park
-                .plots
-                .iter()
-                .map(|p| i64::from(crate::geography::appeal_value(game, *p).max(0)) * 100)
-                .sum::<i64>();
-            let local = city_bonuses.get(&park.city).map_or(0, |b| b.national_parks);
-            out.add_secular(park.city, n * (park_percent + local) / 100);
+        if let Some(reference) = park_reference(&game.board, park)
+            && let Some(city) = park_host(game, reference, actor)
+            && included(city)
+        {
+            if stock {
+                let appeal = park
+                    .plots
+                    .into_iter()
+                    .map(|plot| park_appeal(game, plot))
+                    .sum::<i64>();
+                let percent = if appeal > 0 {
+                    let designator = game
+                        .systems
+                        .culture
+                        .park_designators
+                        .get(&reference)
+                        .copied()
+                        .or_else(|| game.cities.get(park.city).map(|city| city.owner))
+                        .unwrap_or(actor);
+                    i64::from(crate::environment::park_tourism_percent(game, designator))
+                } else {
+                    100
+                };
+                *stock_park_tourism.entry(city).or_default() += appeal * percent;
+            } else {
+                let appeal = park
+                    .plots
+                    .into_iter()
+                    .map(|plot| i64::from(crate::geography::appeal_value(game, plot).max(0)))
+                    .sum::<i64>();
+                let percent = i64::from(crate::environment::park_tourism_percent(game, actor));
+                let local = city_bonuses.get(&city).map_or(0, |b| b.national_parks);
+                out.add_secular(city, appeal * (percent + local));
+            }
         }
+    }
+    for (city, base) in stock_park_tourism {
+        let local = city_bonuses.get(&city).map_or(0, |b| b.national_parks);
+        out.add_secular(city, base * (100 + local) / 100);
     }
     // Public ability wording scopes Flight Tourism to cities near the current
     // capital. Use current ownership, not founder identity, and count all known
@@ -1544,55 +1576,137 @@ pub struct CultureRivalProgress {
 
 /// National Park Amenities in hundredths.
 pub fn park_amenities(game: &Game, city: CityId) -> i32 {
-    park_amenity_points(game, city) * 100
-}
-
-/// Whole Amenities from the parks and their host cities' current owners.
-pub(crate) fn park_amenity_points(game: &Game, city: CityId) -> i32 {
-    let Some(recipient) = game.cities.get(city) else {
-        return 0;
+    let points = match &game.systems.culture.settled_park_amenities {
+        Some(settled) => settled.get(&city).map_or(0, |amenities| amenities.points),
+        None => live_park_amenity_points(game, city),
     };
-    game.systems
-        .culture
-        .parks
-        .iter()
-        .filter_map(|park| game.cities.get(park.city).map(|host| (park, host)))
-        .filter(|(_, host)| host.owner == recipient.owner)
-        .map(|(park, host)| {
-            if park.city == city {
-                return 2;
-            }
-            // Approximate proximity by City Center distance, breaking ties by CityId.
-            let rank = |id, plot| (game.board.distance(host.plot, plot).unwrap_or(u32::MAX), id);
-            let recipient_rank = rank(city, recipient.plot);
-            let closer = game
-                .cities
-                .iter()
-                .filter(|(id, other)| {
-                    *id != park.city
-                        && other.owner == host.owner
-                        && rank(*id, other.plot) < recipient_rank
-                })
-                .take(4)
-                .count();
-            i32::from(closer < 4)
-        })
-        .sum()
+    points.saturating_mul(100)
 }
 
-/// Simulator policy: losing any park tile outside its parent city's current
-/// ownership dissolves the entire park. A whole-city transfer preserves it because
-/// the city's owner changes before its territory. No reward or reservation ledger
-/// survives removal from the authoritative park list.
-pub(crate) fn on_plot_owner_changed(game: &mut Game, plot: PlotId) {
-    let owner = game.board.get(plot).and_then(|tile| tile.owner);
-    game.systems.culture.parks.retain(|park| {
-        !park.plots.contains(&plot)
-            || game
-                .cities
-                .get(park.city)
-                .is_some_and(|city| Some(city.owner) == owner)
-    });
+pub(super) fn park_reference(board: &Board, park: &Park) -> Option<PlotId> {
+    // The south tip is the reference. The stored member order comes from the command.
+    park.plots
+        .iter()
+        .filter_map(|&plot| board.hex(plot).map(|hex| (hex.r, plot)))
+        .max()
+        .map(|(_, plot)| plot)
+}
+
+fn park_appeal(game: &Game, plot: PlotId) -> i64 {
+    if game.board.get(plot).is_some_and(crate::query::is_water)
+        && crate::geography::natural_wonder_at(game, plot).is_none()
+    {
+        return 0;
+    }
+    i64::from(crate::geography::appeal_value(game, plot))
+}
+
+fn park_host(game: &Game, reference: PlotId, owner: PlayerId) -> Option<CityId> {
+    if game.board.get(reference)?.owner != Some(owner) {
+        return None;
+    }
+    game.players.get(owner)?.cities.iter().copied().find(|&id| {
+        game.cities
+            .get(id)
+            .is_some_and(|city| city.owner == owner && city.territory.contains(&reference))
+    })
+}
+
+pub(crate) fn park_amenity_state(rules: &Ruleset, game: &Game, city: CityId) -> ParkAmenityState {
+    if rules.id == STOCK_RULESET_ID
+        && let Some(settled) = &game.systems.culture.settled_park_amenities
+    {
+        return settled.get(&city).copied().unwrap_or_default();
+    }
+    let points = live_park_amenity_points(game, city);
+    ParkAmenityState {
+        points,
+        luxury_priority_points: points,
+    }
+}
+
+fn live_park_amenity_points(game: &Game, city: CityId) -> i32 {
+    game.cities
+        .get(city)
+        .and_then(|host| live_park_amenities(game, host.owner).remove(&city))
+        .unwrap_or_default()
+}
+
+fn live_park_amenities(game: &Game, owner: PlayerId) -> BTreeMap<CityId, i32> {
+    let mut amenities = BTreeMap::new();
+    let Some(player) = game.players.get(owner) else {
+        return amenities;
+    };
+    let mut neighbors = Vec::new();
+    for park in &game.systems.culture.parks {
+        let Some(reference) = park_reference(&game.board, park) else {
+            continue;
+        };
+        let Some(host) = park_host(game, reference, owner) else {
+            continue;
+        };
+        *amenities.entry(host).or_default() += 2;
+        neighbors.clear();
+        neighbors.extend(player.cities.iter().filter_map(|&id| {
+            let city = game.cities.get(id)?;
+            if id == host || city.owner != owner {
+                return None;
+            }
+            Some((game.board.distance(reference, city.plot)?, id))
+        }));
+        // Stable ties follow the player's recycled city slots.
+        neighbors.sort_by_key(|&(distance, _)| distance);
+        for &(_, city) in neighbors.iter().take(4) {
+            *amenities.entry(city).or_default() += 1;
+        }
+    }
+    amenities
+}
+
+pub(crate) fn settle_park_amenities(game: &mut Game, owner: PlayerId) {
+    let live = live_park_amenities(game, owner);
+    let mut settled = game
+        .systems
+        .culture
+        .settled_park_amenities
+        .take()
+        .unwrap_or_else(|| {
+            // Older saves used live park Amenities. Use those balances until each owner refreshes.
+            game.players
+                .iter()
+                .flat_map(|(other, _)| {
+                    live_park_amenities(game, other)
+                        .into_iter()
+                        .map(|(id, points)| {
+                            (
+                                id,
+                                ParkAmenityState {
+                                    points,
+                                    luxury_priority_points: points,
+                                },
+                            )
+                        })
+                })
+                .collect()
+        });
+    if let Some(player) = game.players.get(owner) {
+        for &city in &player.cities {
+            let points = live.get(&city).copied().unwrap_or_default();
+            let luxury_priority_points = settled.get(&city).map_or(0, |previous| previous.points);
+            if points == 0 && luxury_priority_points == 0 {
+                settled.remove(&city);
+            } else {
+                settled.insert(
+                    city,
+                    ParkAmenityState {
+                        points,
+                        luxury_priority_points,
+                    },
+                );
+            }
+        }
+    }
+    game.systems.culture.settled_park_amenities = Some(settled);
 }
 
 pub fn on_city_removed(game: &mut Game, city: CityId) {
@@ -1601,7 +1715,27 @@ pub fn on_city_removed(game: &mut Game, city: CityId) {
             game.systems.culture.destroyed_works.insert(i as u32);
         }
     }
-    game.systems.culture.parks.retain(|p| p.city != city);
+    if let Some(removed) = game.cities.get(city) {
+        let board = &game.board;
+        let culture = &mut game.systems.culture;
+        culture.parks.retain(|park| {
+            let Some(reference) = park_reference(board, park) else {
+                return true;
+            };
+            if removed.territory.contains(&reference)
+                && board
+                    .get(reference)
+                    .is_some_and(|tile| tile.owner == Some(removed.owner))
+            {
+                culture.park_designators.remove(&reference);
+                return false;
+            }
+            true
+        });
+    }
+    if let Some(settled) = &mut game.systems.culture.settled_park_amenities {
+        settled.remove(&city);
+    }
     game.systems
         .culture
         .archaeologist_museum

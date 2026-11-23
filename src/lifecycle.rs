@@ -722,7 +722,6 @@ pub(crate) fn set_plot_owner(game: &mut Game, plot: PlotId, owner: Option<Player
     }
     game.board.get_mut(plot).unwrap().owner = owner;
     crate::research_boosts::plot_changed(game, plot);
-    crate::culture::on_plot_owner_changed(game, plot);
     crate::congress::emergency_plot_owner_changed(game, plot, previous);
 }
 fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId) {

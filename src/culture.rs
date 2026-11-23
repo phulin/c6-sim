@@ -174,6 +174,12 @@ pub struct State {
     /// Depleted by extraction or neutral destruction; never respawned.
     pub exhausted_sites: BTreeSet<PlotId>,
     pub parks: Vec<Park>,
+    /// Original designator keyed by the park's southern plot.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub park_designators: BTreeMap<PlotId, PlayerId>,
+    /// Absence marks an older snapshot or an authored ruleset with live Amenities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_park_amenities: Option<BTreeMap<CityId, ParkAmenityState>>,
     pub lifetime_culture: BTreeMap<PlayerId, i64>,
     /// Lifetime Tourism in whole hundredths, by source and destination.
     pub tourism_by_target: BTreeMap<PlayerId, BTreeMap<PlayerId, i64>>,
@@ -268,6 +274,11 @@ pub struct Site {
 pub struct Park {
     pub city: CityId,
     pub plots: [PlotId; 4],
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct ParkAmenityState {
+    pub points: i32,
+    pub luxury_priority_points: i32,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Payment {

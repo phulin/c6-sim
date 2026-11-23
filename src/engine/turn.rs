@@ -440,6 +440,9 @@ fn settle_owner_economy(
     compiled: Option<ActivationRules<'_, '_>>,
 ) -> Option<Victory> {
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if stock {
+        crate::culture::settle_park_amenities(game, actor);
+    }
     let speed = crate::space_race::expedition_speed(rules, game, actor);
     let science_victory = if stock {
         crate::space_race::settle_expedition(rules, game, actor, speed)

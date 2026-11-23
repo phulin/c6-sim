@@ -638,7 +638,7 @@ fn captured_unfinished_harbor_uses_new_owner_at_completion() {
 }
 
 #[test]
-fn claiming_park_land_dissolves_the_partial_park_and_its_live_rewards() {
+fn claiming_non_reference_park_land_preserves_the_park_and_its_tourism() {
     use c6_sim::{culture, hex::Hex, systems::SystemCommand};
     let (mut sim, own, foreign, _) = fixture();
     let h = sim.game.board.hex(STOLEN).unwrap();
@@ -690,7 +690,11 @@ fn claiming_park_land_dissolves_the_partial_park_and_its_live_rewards() {
     )
     .unwrap();
     sim.game.active_player = DUTCH;
-    assert_eq!(culture::park_amenities(&sim.game, foreign), 200);
+    assert_eq!(
+        sim.game.systems.culture.park_designators.get(&plots[3]),
+        Some(&FOREIGN)
+    );
+    assert_eq!(culture::park_amenities(&sim.game, foreign), 0);
     let tourism = culture::tourism(&sim.rules, &sim.game, FOREIGN);
     assert!(tourism > 0);
     assert!(plots.iter().all(|p| culture::protected_plot(&sim.game, *p)));
@@ -706,14 +710,17 @@ fn claiming_park_land_dissolves_the_partial_park_and_its_live_rewards() {
         Some(FOREIGN),
         "the park's outer tile remains foreign"
     );
-    assert!(sim.game.systems.culture.parks.is_empty());
-    assert!(
-        plots
-            .iter()
-            .all(|p| !culture::protected_plot(&sim.game, *p))
+    assert_eq!(sim.game.systems.culture.parks.len(), 1);
+    assert!(plots.iter().all(|p| culture::protected_plot(&sim.game, *p)));
+    let appeal: i32 = plots
+        .into_iter()
+        .map(|plot| i32::from(c6_sim::geography::appeal_value(&sim.game, plot)))
+        .sum();
+    assert_eq!(
+        culture::tourism(&sim.rules, &sim.game, FOREIGN),
+        appeal * 100
     );
-    assert_eq!(culture::park_amenities(&sim.game, foreign), 0);
-    assert_eq!(culture::tourism(&sim.rules, &sim.game, FOREIGN), 0);
+    assert_eq!(culture::tourism(&sim.rules, &sim.game, DUTCH), 0);
     assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
     assert_eq!(
         sim.snapshot_json().unwrap(),
@@ -729,6 +736,7 @@ fn whole_city_capture_retains_the_park_for_its_new_owner() {
     let plots = [STOLEN, PlotId(64), PlotId(49), PlotId(77)];
     for plot in plots {
         claim(&mut sim.game, foreign, plot);
+        sim.game.board.get_mut(plot).unwrap().appeal = 3;
     }
     sim.game.systems.culture.parks.push(culture::Park {
         city: foreign,
@@ -736,11 +744,74 @@ fn whole_city_capture_retains_the_park_for_its_new_owner() {
     });
     engine::transfer_city(&sim.rules, &mut sim.game, foreign, DUTCH).unwrap();
     assert_eq!(sim.game.systems.culture.parks.len(), 1);
-    assert_eq!(culture::park_amenities(&sim.game, foreign), 200);
+    assert!(culture::tourism_sources_in_city(&sim.rules, &sim.game, DUTCH, foreign).secular > 0);
+    assert_eq!(culture::tourism(&sim.rules, &sim.game, FOREIGN), 0);
     assert!(
         plots
             .iter()
             .all(|p| sim.game.board.get(*p).unwrap().owner == Some(DUTCH))
+    );
+}
+
+#[test]
+fn annexing_the_south_tip_changes_the_park_host_and_keeps_its_designator() {
+    use c6_sim::{
+        culture,
+        environment::{Age, Dedication},
+    };
+    let (mut sim, own, foreign, _) = fixture();
+    sim.game
+        .players
+        .get_mut(DUTCH)
+        .unwrap()
+        .technologies
+        .remove("computers");
+    let south = PlotId(77);
+    let plots = [STOLEN, PlotId(64), PlotId(49), south];
+    for plot in plots {
+        claim(&mut sim.game, foreign, plot);
+        sim.game.board.get_mut(plot).unwrap().appeal = 3;
+    }
+    sim.game.systems.culture.parks.push(culture::Park {
+        city: foreign,
+        plots,
+    });
+    sim.game
+        .systems
+        .culture
+        .park_designators
+        .insert(south, FOREIGN);
+    let era = sim
+        .game
+        .systems
+        .environment
+        .eras
+        .entry(FOREIGN)
+        .or_default();
+    era.age = Age::Golden;
+    era.dedications.insert(Dedication::WishYouWereHere);
+    claim(&mut sim.game, own, south);
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let signed_appeal: i64 = plots
+        .into_iter()
+        .map(|plot| i64::from(c6_sim::geography::appeal_value(&replay.game, plot)))
+        .sum();
+    assert!(signed_appeal > 0);
+    assert_eq!(
+        culture::tourism_sources_in_city(&replay.rules, &replay.game, DUTCH, own).secular,
+        signed_appeal * 200
+    );
+    assert_eq!(culture::tourism(&replay.rules, &replay.game, FOREIGN), 0);
+    culture::on_city_removed(&mut replay.game, foreign);
+    assert_eq!(replay.game.systems.culture.parks.len(), 1);
+    culture::on_city_removed(&mut replay.game, own);
+    assert!(replay.game.systems.culture.parks.is_empty());
+    assert!(replay.game.systems.culture.park_designators.is_empty());
+    assert!(
+        plots
+            .into_iter()
+            .all(|plot| !culture::protected_plot(&replay.game, plot))
     );
 }
 

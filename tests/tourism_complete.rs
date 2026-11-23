@@ -1,7 +1,6 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    city_economy,
     content::stock_ruleset,
     culture::{self, ArtKind, Slot, Work, WorkKind},
     diplomacy::{Terms, Treaty},
@@ -971,7 +970,7 @@ fn golden_gate_national_park_tourism_uses_installed_city_effects_with_dedication
         era.age = Age::Golden;
         era.dedications.insert(Dedication::WishYouWereHere);
     }
-    check(&rules, &game, &with_parks, inner * 3, outer * 2);
+    check(&rules, &game, &with_parks, inner * 4, outer * 2);
 
     let bridge = rules.wonders.get_mut("golden_gate_bridge").unwrap();
     let park_operation = Operation::AddPercent(Value::Tourism {
@@ -991,7 +990,56 @@ fn golden_gate_national_park_tourism_uses_installed_city_effects_with_dedication
     for game in [&mut game, &mut with_parks] {
         game.world.wonders.insert(custom_key.into(), other);
     }
-    check(&rules, &game, &with_parks, inner * 2, outer * 3);
+    check(&rules, &game, &with_parks, inner * 2, outer * 4);
+}
+
+#[test]
+fn national_park_tourism_uses_signed_appeal_and_retains_submerged_members() {
+    let (rules, mut game, actor, [host, other]) = golden_gate_tourism_fixture();
+    let target = PlayerId(2);
+    game.world.wonders.remove("golden_gate_bridge");
+    game.world.wonders.insert("pyramids".into(), other);
+    let center = game.board.hex(game.cities.get(host).unwrap().plot).unwrap();
+    let plots = [(1, -1), (2, -1), (2, -2), (1, 0)].map(|(q, r)| {
+        let plot = game
+            .board
+            .id_at(Hex {
+                q: center.q + q,
+                r: center.r + r,
+            })
+            .unwrap();
+        game.cities.get_mut(host).unwrap().territory.insert(plot);
+        game.board.get_mut(plot).unwrap().owner = Some(actor);
+        plot
+    });
+    game.systems
+        .culture
+        .parks
+        .push(culture::Park { city: host, plots });
+    game.board.get_mut(plots[3]).unwrap().terrain = Terrain::Coast;
+    for (plot, wanted) in plots.into_iter().zip([2, 2, -10, 30]) {
+        let appeal = c6_sim::geography::appeal_value(&game, plot);
+        game.board.get_mut(plot).unwrap().appeal += wanted - appeal;
+    }
+    let era = game.systems.environment.eras.entry(actor).or_default();
+    era.age = c6_sim::environment::Age::Golden;
+    era.dedications
+        .insert(c6_sim::environment::Dedication::WishYouWereHere);
+    assert!(culture::protected_plot(&game, plots[3]));
+    assert_eq!(
+        culture::tourism_sources_in_city(&rules, &game, actor, host).secular,
+        -600
+    );
+    assert_eq!(culture::tourism_to(&rules, &game, actor, target), 200);
+
+    assert!(culture::create_relic(&mut game, actor, Some(host)));
+    assert_eq!(culture::tourism_to(&rules, &game, actor, target), 400);
+    game.players
+        .get_mut(target)
+        .unwrap()
+        .civics
+        .insert("enlightenment".into());
+    assert_eq!(culture::tourism_to(&rules, &game, actor, target), 200);
 }
 
 #[test]
@@ -1611,7 +1659,7 @@ fn religious_tourism_halves_each_city_subtotal_before_combining_them() {
 }
 
 #[test]
-fn park_is_vertical_and_amenities_follow_city() {
+fn park_is_vertical_and_produces_tourism_before_amenities_settle() {
     let (r, mut g, c, _) = fixture();
     let hex = c6_sim::hex::Hex { q: 5, r: 5 };
     let middle = g.board.id_at(hex).unwrap();
@@ -1672,14 +1720,15 @@ fn park_is_vertical_and_amenities_follow_city() {
         culture::tourism_sources_in_city(&r, &g, actor, c).secular,
         i64::from(current_appeal)
     );
-    assert_eq!(culture::park_amenities(&g, c), 200);
-    assert_eq!(query::amenities(&r, &g, c), before + 2);
+    assert_eq!(culture::park_amenities(&g, c), 0);
+    assert_eq!(query::amenities(&r, &g, c), before);
     assert!(!g.units.contains(unit));
 }
 
 #[test]
-fn park_amenities_reach_the_four_closest_cities_of_the_same_owner() {
-    let rules = stock_ruleset();
+fn park_amenities_refresh_at_activation_and_use_the_four_closest_cities_to_the_south_tip() {
+    let mut rules = stock_ruleset();
+    rules.resources.get_mut("honey").unwrap().amenity_cities = 1;
     let mut game = new_game(
         &rules,
         GameConfig {
@@ -1699,8 +1748,8 @@ fn park_amenities_reach_the_four_closest_cities_of_the_same_owner() {
         (4, 6, owner, 1),
         (-4, 6, owner, 1), // Across the wrap seam.
         (0, 11, owner, 1),
-        (8, 6, owner, 1), // Beyond six tiles, wins the distance tie by CityId.
-        (-8, 6, owner, 0),
+        (8, 6, owner, 1), // Beyond six tiles and closer to the park than the west city.
+        (-7, 6, owner, 0), // Closer to the host City Center.
         (0, 3, neighbor, 0),
     ]
     .map(|(q, r, owner, delta)| {
@@ -1721,51 +1770,81 @@ fn park_amenities_reach_the_four_closest_cities_of_the_same_owner() {
         tile.city = Some(id);
         (id, delta)
     });
-    let [(host, _), .., (fifth, _), _] = cases;
+    let [(host, _), .., (east, _), (west, _), _] = cases;
     let plots = [(1, 5), (2, 5), (2, 4), (1, 6)].map(|(q, r)| {
         let plot = game.board.id_at(Hex { q, r }).unwrap();
         game.board.get_mut(plot).unwrap().owner = Some(owner);
         game.cities.get_mut(host).unwrap().territory.insert(plot);
         plot
     });
-    let before = cases.map(|(id, _)| query::amenities(&rules, &game, id));
-    let growth = city_economy::growth_percent(&rules, &game, host);
-    let production = query::city_yields(&rules, &game, host).production;
-    game.systems
-        .culture
-        .parks
-        .push(culture::Park { city: host, plots });
-
-    for ((id, delta), baseline) in cases.into_iter().zip(before) {
-        assert_eq!(
-            query::amenities(&rules, &game, id),
-            baseline + delta,
-            "{id:?}"
-        );
-    }
-    assert!(city_economy::growth_percent(&rules, &game, host) > growth);
-    assert!(query::city_yields(&rules, &game, host).production > production);
-
     game.players
         .get_mut(owner)
         .unwrap()
         .resources
         .insert("honey".into(), 1);
-    assert_eq!(query::luxury_amenities(&rules, &game, host), 0);
-    assert_eq!(query::luxury_amenities(&rules, &game, fifth), 1);
-
-    culture::on_city_removed(&mut game, host);
+    game.systems
+        .culture
+        .parks
+        .push(culture::Park { city: host, plots });
+    assert_eq!(culture::park_amenities(&game, host), 0);
     assert_eq!(query::luxury_amenities(&rules, &game, host), 1);
-    assert_eq!(query::luxury_amenities(&rules, &game, fifth), 0);
-    game.players
-        .get_mut(owner)
-        .unwrap()
-        .resources
-        .remove("honey");
-    assert_eq!(
-        cases.map(|(id, _)| query::amenities(&rules, &game, id)),
-        before
-    );
+    let mut sim = c6_sim::Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.game.active_player = neighbor;
+    end_park_fixture_activation(&mut sim);
+    assert_eq!(sim.game.active_player, owner);
+
+    for (id, points) in cases {
+        assert_eq!(culture::park_amenities(&sim.game, id), points * 100);
+    }
+    // The first luxury assignment still uses the previous Park balance.
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, host), 1);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, west), 0);
+    end_park_fixture_activation(&mut sim);
+    end_park_fixture_activation(&mut sim);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, host), 0);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, west), 1);
+
+    // Match an empire whose west city reused an earlier player-local slot.
+    let cities = &mut sim.game.players.get_mut(owner).unwrap().cities;
+    cities.swap(4, 5);
+    assert_eq!(cities[4..], [west, east]);
+    let east_plot = sim.game.board.id_at(Hex { q: 9, r: 6 }).unwrap();
+    let state = sim.game.cities.get_mut(east).unwrap();
+    let old_plot = state.plot;
+    state.plot = east_plot;
+    state.territory.remove(&old_plot);
+    state.territory.insert(east_plot);
+    sim.game.board.get_mut(east_plot).unwrap().city = Some(east);
+    sim.game.board.get_mut(east_plot).unwrap().owner = Some(owner);
+    sim.game.board.get_mut(old_plot).unwrap().city = None;
+    sim.game.board.get_mut(old_plot).unwrap().owner = None;
+    end_park_fixture_activation(&mut sim);
+    end_park_fixture_activation(&mut sim);
+    assert_eq!(culture::park_amenities(&sim.game, east), 0);
+    assert_eq!(culture::park_amenities(&sim.game, west), 100);
+}
+
+fn end_park_fixture_activation(sim: &mut c6_sim::Simulator) {
+    let actor = sim.game.active_player;
+    configuration_fixture::repair(sim, actor);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    for city in player.cities.clone() {
+        if sim.game.cities.get(city).unwrap().production.is_none() {
+            c6_sim::production::select(
+                &sim.rules,
+                &mut sim.game,
+                city,
+                Production::Unit("warrior".into()),
+            )
+            .unwrap();
+        }
+    }
+    sim.execute(actor, c6_sim::Command::EndTurn).unwrap();
 }
 
 #[test]
