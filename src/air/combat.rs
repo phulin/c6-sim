@@ -881,7 +881,7 @@ fn air_strength_modifier(
             0
         }
 }
-fn xp(
+pub(super) fn xp(
     rules: &Ruleset,
     game: &mut Game,
     id: UnitId,

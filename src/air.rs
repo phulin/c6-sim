@@ -719,6 +719,15 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             _ => None,
         };
         let opponent_kind = game.players.get(defender_owner).unwrap().kind;
+        let (shared_attack, shared_defense) = if stock {
+            (
+                crate::civilization::enkidu::recipient(rules, game, unit, defender_owner),
+                target_unit
+                    .and_then(|id| crate::civilization::enkidu::recipient(rules, game, id, actor)),
+            )
+        } else {
+            (None, None)
+        };
         let diplomacy = match target {
             Target::Unit(_) => combat::diplomatic_strength(game, actor, defender_owner),
             Target::City(_) | Target::District(_) => {
@@ -878,23 +887,11 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             }
         }
         if let Some((id, attack_strength, defense_strength, ranged)) = unit_experience {
-            let gain = crate::tactics::experience_gain(
-                rules,
-                game,
-                unit,
-                crate::tactics::Experience::Unit {
-                    own_strength: attack_strength,
-                    enemy_strength: defense_strength,
-                    ranged,
-                    initiated: true,
-                    defeated_enemy: defender_lost,
-                    opponent: opponent_kind,
-                },
-            );
-            let defensive_gain = crate::tactics::experience_gain(
+            combat::xp(
                 rules,
                 game,
                 id,
+                shared_defense,
                 crate::tactics::Experience::Unit {
                     own_strength: defense_strength,
                     enemy_strength: attack_strength,
@@ -904,20 +901,32 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                     opponent: game.players.get(actor).unwrap().kind,
                 },
             );
-            crate::tactics::award_experience(game, id, defensive_gain);
-            crate::tactics::award_experience(game, unit, gain);
-        } else {
-            let gain = crate::tactics::experience_gain(
+            combat::xp(
                 rules,
                 game,
                 unit,
+                shared_attack,
+                crate::tactics::Experience::Unit {
+                    own_strength: attack_strength,
+                    enemy_strength: defense_strength,
+                    ranged,
+                    initiated: true,
+                    defeated_enemy: defender_lost,
+                    opponent: opponent_kind,
+                },
+            );
+        } else {
+            combat::xp(
+                rules,
+                game,
+                unit,
+                shared_attack,
                 crate::tactics::Experience::CityAttack {
                     reduced_to_zero: false,
                     already_zero: target_site.unwrap().inner_hp <= 0,
                     opponent: opponent_kind,
                 },
             );
-            crate::tactics::award_experience(game, unit, gain);
         }
         use crate::diplomacy::BattleParticipant;
         let defender = match target {
