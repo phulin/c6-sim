@@ -136,7 +136,7 @@ mod tests {
         ];
         assert_eq!(
             serde_json::to_vec(&simulator.decision()).unwrap(),
-            serde_json::to_vec(&native[0].to_legacy()).unwrap()
+            serde_json::to_vec(&Decision::from(view.export_frame().unwrap())).unwrap()
         );
 
         let session = simulator.decision_session();
