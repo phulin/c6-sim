@@ -414,7 +414,11 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
             assert_choice(&mut NpcPolicy::new(seed), &view, &before);
         }
     }
-    sim.game.units.get_mut(garrison).unwrap().standing_order = StandingOrder::None;
+    let allowance = crate::readiness::movement_allowance(&sim.rules, &sim.game, garrison);
+    let fortified = sim.game.units.get_mut(garrison).unwrap();
+    fortified.resume_attention();
+    fortified.reset_movement(allowance);
+    fortified.fortified_turns = 1;
 
     let mut session = sim.decision_session();
     assert!(!session.player_view().unwrap().has_published_sightings());
