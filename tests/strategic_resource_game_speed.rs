@@ -7,7 +7,7 @@ use c6_sim::{
     civilization::CivilizationSelection,
     engine::{Command, Currency, complete_city_production},
     ids::{CityId, DistrictId, PlayerId},
-    model::{District, Production, UnitFormation, UnitOrder},
+    model::{District, Governor, Production, Terrain, UnitFormation, UnitOrder},
     ordinary_content::resource_stockpile_capacity,
     production::{self, QueueEdit},
     query,
@@ -28,7 +28,9 @@ const PROFILES: [(GameSpeed, i32, i32, i32); 5] = [
 
 fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
     let mut rules = Ruleset::stock();
-    rules.units.get_mut("swordsman").unwrap().faith_cost = 20_000;
+    for kind in ["swordsman", "frigate"] {
+        rules.units.get_mut(kind).unwrap().faith_cost = 20_000;
+    }
     let game = new_game_with_roster(
         &rules,
         GameConfig {
@@ -314,6 +316,162 @@ fn gold_army_purchase_uses_the_operating_academy_quote_and_whole_stock() {
     sim.execute(actor, purchase).unwrap();
     assert_eq!(iron(&sim, actor), 0);
     assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+}
+
+#[test]
+fn black_marketeer_rounds_after_the_academy_formation_discount() {
+    let (mut sim, actor, city) = fixture(GameSpeed::Quick);
+    unlock_swordsman(&mut sim, actor);
+    install_encampment(&mut sim, city, &["barracks", "armory", "military_academy"]);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics.insert("nationalism".into());
+    player.governors.push(Governor {
+        kind: "magnus".into(),
+        city: Some(city),
+        promotions: ["provision", "black_marketeer"].map(String::from).into(),
+        established_turn: sim.game.turn,
+        ..Default::default()
+    });
+    sim.game.cities.get_mut(city).unwrap().governor = Some("magnus".into());
+    configuration_fixture::repair(&mut sim, actor);
+    let rank = UnitFormation::CorpsOrFleet;
+    let swordsman = Production::Unit(UnitOrder::new("swordsman", rank));
+    let warrior = train(city, Production::Unit(UnitOrder::new("warrior", rank)));
+    let recruit = train(city, swordsman.clone());
+    set_iron(&mut sim, actor, 3);
+    assert!(offered(&sim, actor, &warrior));
+    assert!(!offered(&sim, actor, &recruit));
+    rejected_without_payment(&mut sim, actor, &recruit);
+    set_iron(&mut sim, actor, 4);
+    assert!(!offered(&sim, actor, &warrior));
+    let commands = [
+        recruit,
+        Command::Purchase {
+            city,
+            currency: Currency::Gold,
+            item: swordsman.clone(),
+        },
+        Command::Purchase {
+            city,
+            currency: Currency::Faith,
+            item: swordsman,
+        },
+    ];
+    for command in commands {
+        let mut attempt = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+        set_iron(&mut attempt, actor, 3);
+        assert!(!offered(&attempt, actor, &command));
+        rejected_without_payment(&mut attempt, actor, &command);
+        set_iron(&mut attempt, actor, 4);
+        assert!(offered(&attempt, actor, &command));
+        attempt.execute(actor, command.clone()).unwrap();
+        if matches!(command, Command::SetProduction { .. }) {
+            assert_eq!(
+                attempt.game.players.get(actor).unwrap().reserved_resources["iron"],
+                4
+            );
+            production::add(&attempt.rules, &mut attempt.game, city, 1).unwrap();
+        }
+        assert_eq!(iron(&attempt, actor), 0);
+    }
+}
+
+#[test]
+fn seaport_discounts_the_whole_fleet_and_armada_for_training_and_purchase() {
+    let (mut sim, actor, city) = fixture(GameSpeed::Quick);
+    let district = install_encampment(&mut sim, city, &["lighthouse", "shipyard", "seaport"]);
+    let harbor = sim.game.districts.get_mut(district).unwrap();
+    harbor.kind = "harbor".into();
+    harbor.fortification = None;
+    sim.game.board.get_mut(harbor.plot).unwrap().terrain = Terrain::Coast;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.insert("square_rigging".into());
+    player
+        .civics
+        .extend(["nationalism".into(), "mobilization".into()]);
+    configuration_fixture::repair(&mut sim, actor);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    for (formation, cost) in [
+        (UnitFormation::CorpsOrFleet, 20),
+        (UnitFormation::ArmyOrArmada, 30),
+    ] {
+        let frigate = Production::Unit(UnitOrder::new("frigate", formation));
+        let commands = [
+            train(city, frigate.clone()),
+            Command::Purchase {
+                city,
+                currency: Currency::Gold,
+                item: frigate.clone(),
+            },
+            Command::Purchase {
+                city,
+                currency: Currency::Faith,
+                item: frigate,
+            },
+        ];
+        for command in commands {
+            let mut attempt = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+            let niter = "niter";
+            attempt
+                .game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .resources
+                .insert(niter.into(), cost - 1);
+            assert!(!offered(&attempt, actor, &command), "{command:?}");
+            rejected_without_payment(&mut attempt, actor, &command);
+            let player = attempt.game.players.get_mut(actor).unwrap();
+            player.resources.insert(niter.into(), cost);
+            assert!(offered(&attempt, actor, &command), "{command:?}");
+            attempt.execute(actor, command.clone()).unwrap();
+            if matches!(command, Command::SetProduction { .. }) {
+                let player = attempt.game.players.get(actor).unwrap();
+                assert_eq!(player.reserved_resources[niter], cost);
+                production::add(&attempt.rules, &mut attempt.game, city, 1).unwrap();
+            }
+            assert_eq!(attempt.game.players.get(actor).unwrap().resources[niter], 0);
+        }
+    }
+}
+
+#[test]
+fn formation_discounts_leave_small_costs_whole() {
+    let (mut sim, actor, city) = fixture(GameSpeed::Quick);
+    let resource = Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("swordsman")
+        .unwrap();
+    resource.resource_cost.as_mut().unwrap().acquisition = 1;
+    unlock_swordsman(&mut sim, actor);
+    install_encampment(&mut sim, city, &["barracks", "armory", "military_academy"]);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .extend(["nationalism".into(), "mobilization".into()]);
+    configuration_fixture::repair(&mut sim, actor);
+    for (formation, cost) in [
+        (UnitFormation::Single, 1),
+        (UnitFormation::CorpsOrFleet, 2),
+        (UnitFormation::ArmyOrArmada, 3),
+    ] {
+        let order = train(
+            city,
+            Production::Unit(UnitOrder::new("swordsman", formation)),
+        );
+        let mut attempt = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+        set_iron(&mut attempt, actor, cost - 1);
+        rejected_without_payment(&mut attempt, actor, &order);
+        set_iron(&mut attempt, actor, cost);
+        attempt.execute(actor, order).unwrap();
+        assert_eq!(
+            attempt.game.players.get(actor).unwrap().reserved_resources["iron"],
+            cost
+        );
+    }
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! reads world state and performs neither price calculation nor affordability checks.
 use crate::{
     civilization::{ContentAccess, ContentKind},
+    formation_production::CityResourceTerms,
     ids::PlayerId,
     model::{Key, Player, PlayerKind, Plot, Unit, UnitOrder},
     modifier::UpgradeCostChannel,
@@ -98,9 +99,8 @@ pub(crate) fn can_recruit_definition(
 pub(crate) fn fundable_training_successors(
     content: &ContentAccess<'_>,
     order: &UnitOrder,
-    retained: i32,
+    resource_terms: CityResourceTerms,
     speed_percent: u32,
-    has_academy: bool,
 ) -> Vec<UnitOrder> {
     let (rules, player) = (content.rules, content.player);
     let has_training_progression =
@@ -133,13 +133,7 @@ pub(crate) fn fundable_training_successors(
             && (current.class == UnitClass::Support) == (source.class == UnitClass::Support)
         {
             let successor = UnitOrder::new(next, order.formation);
-            let payment = crate::formation_production::city_resource_cost_at_speed(
-                current,
-                &successor,
-                retained,
-                speed_percent,
-                has_academy,
-            );
+            let payment = resource_terms.cost(rules, current, &successor, speed_percent);
             if can_pay_available(player, payment.as_ref()) {
                 candidates.push(successor);
             }
@@ -317,8 +311,8 @@ pub fn policy_upgrade_discount(rules: &Ruleset, policies: &BTreeSet<Key>) -> Upg
     result
 }
 
-/// Same-resource upgrades retain that resource. Formation size increases both
-/// upgrade costs. The levy modifier is applied after the ordinary card discount.
+/// Standalone upgrade quote using authored rules. Same-resource upgrades retain
+/// that resource and formation size increases both upgrade costs.
 pub fn upgrade_quote(
     old: &UnitDef,
     next: &UnitDef,
@@ -340,7 +334,15 @@ pub fn upgrade_quote_at_speed(
         crate::query::scale_production_cost(old.cost, speed_percent),
         crate::query::scale_production_cost(next.cost, speed_percent),
     );
-    upgrade_quote_with_costs(old, next, production_costs, discount, facts, speed_percent)
+    upgrade_quote_with_costs(
+        old,
+        next,
+        production_costs,
+        discount,
+        facts,
+        speed_percent,
+        false,
+    )
 }
 
 fn upgrade_quote_with_costs(
@@ -350,6 +352,7 @@ fn upgrade_quote_with_costs(
     discount: UpgradeDiscount,
     facts: UpgradeFacts,
     speed_percent: u32,
+    stock: bool,
 ) -> UpgradeQuote {
     let size = i32::from(facts.formation_size.clamp(1, 3));
     let difference = (i128::from(next_cost) - i128::from(old_cost)).max(0);
@@ -369,10 +372,17 @@ fn upgrade_quote_with_costs(
             return None;
         }
         let base = scale_resource_cost(cost.acquisition, speed_percent).saturating_mul(size);
-        let amount = retained_resource_amount(
-            retained_resource_amount(base, 100 - discount.resource.clamp(0, 100)),
-            levy_retained,
-        );
+        let policy_discount = discount.resource.clamp(0, 100);
+        let amount = if stock {
+            let after_levy = i64::from(base) * i64::from(levy_retained) / 100;
+            let saved = after_levy * i64::from(policy_discount) / 100;
+            (after_levy - saved).max(i64::from(after_levy > 0)) as i32
+        } else {
+            retained_resource_amount(
+                retained_resource_amount(base, 100 - policy_discount),
+                levy_retained,
+            )
+        };
         resource_payment(cost, amount)
     });
     UpgradeQuote { gold, resource }
@@ -450,7 +460,8 @@ pub fn plan_upgrade_at_speed<'r>(
     mut facts: UpgradeFacts,
     speed_percent: u32,
 ) -> Result<UpgradePlan<'r>, String> {
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if stock {
         if !player.alive || unit.hp <= 0 {
             return Err("upgrade requires a living unit and owner".into());
         }
@@ -504,6 +515,7 @@ pub fn plan_upgrade_at_speed<'r>(
         policy_upgrade_discount(rules, eligible_policies),
         facts,
         speed_percent,
+        stock,
     );
     if !can_afford_upgrade(player, &quote) {
         return Err("insufficient gold or strategic stock for upgrade".into());

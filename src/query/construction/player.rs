@@ -867,9 +867,9 @@ impl CityConstruction<'_, '_, '_> {
             unit_economy::fundable_training_successors(
                 content,
                 order,
-                unit_economy::adapter::acquisition_retained_percent(game, self.id),
+                self.quotes
+                    .resource_terms(needs_seaport_resource_fact(rules, order)),
                 speed_percent,
-                self.quotes.has_military_academy(),
             )
         } else {
             Vec::new()

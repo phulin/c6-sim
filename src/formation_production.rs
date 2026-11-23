@@ -105,8 +105,27 @@ pub fn purchase_cost(base: i32, order: &UnitOrder) -> i32 {
 
 pub(crate) const MILITARY_ACADEMY_RETAINED_PERCENT: i32 = 75;
 
-pub(crate) fn has_military_academy(rules: &Ruleset, game: &Game, city: CityId) -> bool {
-    crate::ordinary_content::has_building(rules, game, city, "military_academy")
+pub(crate) fn has_formation_discount_facility(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    domain: Domain,
+) -> bool {
+    let facility = match domain {
+        Domain::Land => "military_academy",
+        Domain::Sea => "seaport",
+        Domain::Air => return false,
+    };
+    crate::ordinary_content::has_building(rules, game, city, facility)
+}
+
+pub(crate) fn needs_seaport_resource_fact(rules: &Ruleset, order: &UnitOrder) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+        && order.formation != UnitFormation::Single
+        && rules
+            .units
+            .get(order.as_str())
+            .is_some_and(|def| def.domain == Domain::Sea)
 }
 
 pub fn resource_cost(d: &UnitDef, order: &UnitOrder, retained: i32) -> Option<ResourcePayment> {
@@ -119,10 +138,10 @@ pub fn resource_cost_at_speed(
     retained: i32,
     speed_percent: u32,
 ) -> Option<ResourcePayment> {
-    city_resource_cost_at_speed(d, order, retained, speed_percent, false)
+    authored_resource_cost(d, order, retained, speed_percent, false)
 }
 
-pub(crate) fn city_resource_cost_at_speed(
+fn authored_resource_cost(
     d: &UnitDef,
     order: &UnitOrder,
     retained: i32,
@@ -141,6 +160,51 @@ pub(crate) fn city_resource_cost_at_speed(
         );
     }
     Some(payment)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CityResourceTerms {
+    pub retained_percent: i32,
+    pub has_military_academy: bool,
+    pub has_seaport: bool,
+}
+
+impl CityResourceTerms {
+    pub(crate) fn cost(
+        self,
+        rules: &Ruleset,
+        def: &UnitDef,
+        order: &UnitOrder,
+        speed_percent: u32,
+    ) -> Option<ResourcePayment> {
+        if rules.id != crate::content::STOCK_RULESET_ID {
+            return authored_resource_cost(
+                def,
+                order,
+                self.retained_percent,
+                speed_percent,
+                self.has_military_academy,
+            );
+        }
+
+        let mut payment = crate::unit_economy::acquisition_cost_at_speed(def, 100, speed_percent)?;
+        let size = i64::from(order.formation.size());
+        let mut amount = i64::from(payment.amount) * size;
+        let facility_discount = match def.domain {
+            Domain::Land => self.has_military_academy,
+            Domain::Sea => self.has_seaport,
+            Domain::Air => false,
+        };
+        if size > 1 && facility_discount {
+            amount -= amount * 64 / 256;
+        }
+        // The city fact is 20% only when Magnus has established Black Marketeer.
+        if self.retained_percent == 20 {
+            amount -= (amount * 204 + 128) / 256;
+        }
+        payment.amount = amount.clamp(1, i64::from(i32::MAX)) as i32;
+        Some(payment)
+    }
 }
 pub fn grant(rules: &Ruleset, game: &mut Game, id: crate::ids::UnitId, order: &UnitOrder) {
     let formation = match order.formation {

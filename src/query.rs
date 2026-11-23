@@ -3137,6 +3137,8 @@ struct CityPurchaseQuotes<'q, 'a> {
     city_percent: OnceCell<i32>,
     land_military_discount: OnceCell<i32>,
     military_academy: OnceCell<bool>,
+    strategic_retained_percent: OnceCell<i32>,
+    seaport: OnceCell<bool>,
 }
 
 impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
@@ -3148,17 +3150,44 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
             city_percent: OnceCell::new(),
             land_military_discount: OnceCell::new(),
             military_academy: OnceCell::new(),
+            strategic_retained_percent: OnceCell::new(),
+            seaport: OnceCell::new(),
         }
     }
 
     fn has_military_academy(&self) -> bool {
         *self.military_academy.get_or_init(|| {
-            crate::formation_production::has_military_academy(
+            crate::formation_production::has_formation_discount_facility(
                 self.owner.rules,
                 self.owner.game,
                 self.id,
+                Domain::Land,
             )
         })
+    }
+
+    fn has_seaport(&self) -> bool {
+        *self.seaport.get_or_init(|| {
+            crate::formation_production::has_formation_discount_facility(
+                self.owner.rules,
+                self.owner.game,
+                self.id,
+                Domain::Sea,
+            )
+        })
+    }
+
+    fn resource_terms(
+        &self,
+        needs_seaport: bool,
+    ) -> crate::formation_production::CityResourceTerms {
+        crate::formation_production::CityResourceTerms {
+            retained_percent: *self.strategic_retained_percent.get_or_init(|| {
+                crate::unit_economy::adapter::acquisition_retained_percent(self.owner.game, self.id)
+            }),
+            has_military_academy: self.has_military_academy(),
+            has_seaport: needs_seaport && self.has_seaport(),
+        }
     }
 
     fn academy_gold_discount(&self, unit: Option<&UnitDef>, faith: bool) -> bool {

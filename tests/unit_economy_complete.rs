@@ -272,6 +272,103 @@ fn typed_and_legacy_upgrade_discounts_share_rounding_and_independent_caps() {
 }
 
 #[test]
+fn stock_field_upgrade_applies_raven_king_before_policy_cost_reduction() {
+    for (acquisition, levied, policy, civic, expected) in [
+        (20, false, None, None, 13),
+        (20, true, None, None, 3),
+        (20, false, Some("retinues"), Some("mercenaries"), 7),
+        (20, true, Some("retinues"), Some("mercenaries"), 2),
+        (
+            20,
+            true,
+            Some("force_modernization"),
+            Some("urbanization"),
+            2,
+        ),
+        (1, true, Some("retinues"), Some("mercenaries"), 0),
+    ] {
+        let (mut sim, actor, city) = fixture_with_city_states(1);
+        let player = sim.game.players.get_mut(actor).unwrap();
+        let unit = player
+            .units
+            .iter()
+            .copied()
+            .find(|id| sim.game.units.get(*id).unwrap().kind == "warrior")
+            .unwrap();
+        sim.game.units.get_mut(unit).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
+        sim.game.systems.environment.speed_percent = GameSpeed::Quick.percent();
+        Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut("swordsman")
+            .unwrap()
+            .resource_cost
+            .as_mut()
+            .unwrap()
+            .acquisition = acquisition;
+        if levied {
+            player.civilization = "hungary".into();
+            player.leader = "matthias_corvinus".into();
+            let city_state = *sim
+                .game
+                .systems
+                .diplomacy
+                .city_states
+                .keys()
+                .next()
+                .unwrap();
+            player.envoys.insert(city_state, 3);
+            sim.game
+                .systems
+                .diplomacy
+                .levies
+                .push(c6_sim::diplomacy::ArmyLevy {
+                    city_state,
+                    controller: actor,
+                    units: vec![unit],
+                    expires: sim.game.turn + 30,
+                    paid: 10,
+                    returned: false,
+                });
+        }
+        if let (Some(policy), Some(civic)) = (policy, civic) {
+            sim.game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .civics
+                .insert(civic.into());
+            configuration_fixture::select(&mut sim, actor, &[policy]);
+        }
+        refresh_visibility(&sim.rules, &mut sim.game);
+        if expected > 0 {
+            set_funds(&mut sim, actor, 1_000_000, expected - 1);
+            let before = sim.snapshot_json().unwrap();
+            assert!(sim.player_view().unwrap().upgrade_option(unit).is_none());
+            assert!(sim.execute(actor, Command::UpgradeUnit { unit }).is_err());
+            assert_eq!(sim.snapshot_json().unwrap(), before);
+        }
+        set_funds(&mut sim, actor, 1_000_000, expected);
+        let plan = sim.player_view().unwrap().upgrade_option(unit).unwrap_or_else(|| {
+            panic!(
+                "acquisition {acquisition}, levied {levied}, policy {policy:?}, expected {expected}: {:?}",
+                sim.validate(actor, &Command::UpgradeUnit { unit }),
+            )
+        });
+        assert_eq!(
+            plan.quote.resource.map_or(0, |payment| payment.amount),
+            expected
+        );
+        let replacement = upgrade_replacement::upgrade(&mut sim, actor, unit);
+        assert_eq!(sim.game.units.get(replacement).unwrap().kind, "swordsman");
+        assert_eq!(
+            c6_sim::diplomacy::is_levied_unit(&sim.game, replacement),
+            levied
+        );
+        assert_eq!(stock(&sim, actor), 0);
+    }
+}
+
+#[test]
 fn upgrade_card_definitions_require_bounded_fee_discount_percentages() {
     let (sim, _, _) = fixture();
     let mut rules = (*sim.rules).clone();

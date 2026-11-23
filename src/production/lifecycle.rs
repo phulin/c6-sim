@@ -271,13 +271,22 @@ fn live_payment(
     let speed = crate::environment::speed_percent(game);
     match item {
         Production::Unit(order) => {
+            use crate::formation_production::{CityResourceTerms, has_formation_discount_facility};
+            use crate::rules::Domain;
             let def = rules.units.get(order.as_str())?;
-            let retained = crate::unit_economy::adapter::acquisition_retained_percent(game, city);
-            let academy = crate::formation_production::has_military_academy(rules, game, city);
-            crate::formation_production::city_resource_cost_at_speed(
-                def, order, retained, speed, academy,
-            )
-            .map(|payment| (payment, CarbonUsage::Unit))
+            let has_facility = order.formation != UnitFormation::Single
+                && (def.domain == Domain::Land || rules.id == crate::content::STOCK_RULESET_ID)
+                && has_formation_discount_facility(rules, game, city, def.domain);
+            let terms = CityResourceTerms {
+                retained_percent: crate::unit_economy::adapter::acquisition_retained_percent(
+                    game, city,
+                ),
+                has_military_academy: has_facility && def.domain == Domain::Land,
+                has_seaport: has_facility && def.domain == Domain::Sea,
+            };
+            terms
+                .cost(rules, def, order, speed)
+                .map(|payment| (payment, CarbonUsage::Unit))
         }
         Production::Project(kind) => crate::query::construction::project_resource_quote(
             rules.projects.get(kind.as_str())?,

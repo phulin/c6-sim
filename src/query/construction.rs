@@ -6,6 +6,7 @@ use crate::engine::Currency;
 use crate::environment::{
     RiverEdge, RiverNetwork, edges_sharing_river_vertex, flood_at, floodplain,
 };
+use crate::formation_production::{CityResourceTerms, needs_seaport_resource_fact};
 use crate::geography::ContinentId;
 use crate::hex::{Board, HexGeometry};
 use crate::model::{BuildingKind, DistrictKind, Terrain as TileTerrain, WonderKind};
@@ -221,6 +222,8 @@ pub struct CityConstructionFacts {
     pub resource_retained_percent: Option<i32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_military_academy: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_seaport: bool,
     #[serde(with = "recruitment_entries")]
     pub unit_recruitment: BTreeMap<UnitOrder, Result<(), RecruitmentDenial>>,
     pub building_restrictions: BTreeMap<BuildingKind, Result<(), String>>,
@@ -232,6 +235,17 @@ pub struct CityConstructionFacts {
     /// Own operational Aerodrome and City Center plots with free recruitment slots.
     pub air_deployment_plots: BTreeSet<PlotId>,
 }
+
+impl CityConstructionFacts {
+    fn resource_terms(&self) -> CityResourceTerms {
+        CityResourceTerms {
+            retained_percent: self.resource_retained_percent.unwrap_or(100),
+            has_military_academy: self.has_military_academy,
+            has_seaport: self.has_seaport,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConstructionFacts {
     #[serde(default, skip_serializing_if = "crate::setup::StartEra::is_ancient")]
@@ -519,6 +533,7 @@ fn city_order_facts<'a>(
     // The observation catalog groups all formations of each unit kind.
     let mut last_unit_gate = None::<(&str, Result<(), RecruitmentDenial>)>;
     let mut has_units = false;
+    let mut needs_seaport = false;
     let mut unit_terms = None;
     let air_training = OnceCell::new();
     let wall_upgrade = OnceCell::new();
@@ -538,6 +553,7 @@ fn city_order_facts<'a>(
         match item {
             Production::Unit(k) => {
                 has_units = true;
+                needs_seaport = needs_seaport || needs_seaport_resource_fact(rules, k);
                 let kind = k.as_str();
                 let gate = match last_unit_gate {
                     Some((previous, ref gate)) if previous == kind => gate,
@@ -630,11 +646,19 @@ fn city_order_facts<'a>(
     }
     // The observation catalog is already in key order within each map.
     // Collect the entries at once so the maps can be built in bulk.
+    let resources_needed = has_units || matches!(currencies, QuoteCurrencies::Both);
+    let resource_terms = city_quotes
+        .filter(|_| resources_needed)
+        .map(|quotes| quotes.resource_terms(needs_seaport));
     CityConstructionFacts {
-        resource_retained_percent: (has_units || matches!(currencies, QuoteCurrencies::Both))
-            .then(|| unit_economy::adapter::acquisition_retained_percent(game, city)),
-        has_military_academy: (has_units || matches!(currencies, QuoteCurrencies::Both))
-            && city_quotes.is_some_and(super::CityPurchaseQuotes::has_military_academy),
+        resource_retained_percent: resources_needed.then(|| {
+            resource_terms.map_or_else(
+                || unit_economy::adapter::acquisition_retained_percent(game, city),
+                |terms| terms.retained_percent,
+            )
+        }),
+        has_military_academy: resource_terms.is_some_and(|terms| terms.has_military_academy),
+        has_seaport: resource_terms.is_some_and(|terms| terms.has_seaport),
         extra_specialty_districts: if matches!(currencies, QuoteCurrencies::Both) {
             extra_specialty_districts(game, city)
         } else {
@@ -2452,15 +2476,14 @@ fn eligibility(
                 )?;
             }
             let new_commitment = new_unit_commitment(c, item, method);
-            let retained = cf.resource_retained_percent.unwrap_or(100);
+            let resource_terms = cf.resource_terms();
             if checks_unit_supersession(c, item, method) {
                 let derive = || {
                     unit_economy::fundable_training_successors(
                         content,
                         k,
-                        retained,
+                        resource_terms,
                         context.speed_percent,
-                        cf.has_military_academy,
                     )
                 };
                 let derived;
@@ -2477,13 +2500,7 @@ fn eligibility(
                 }
                 if new_commitment && !matches!(method, AcquisitionMethod::Queue) {
                     assessment.resource_payment =
-                        crate::formation_production::city_resource_cost_at_speed(
-                            d,
-                            k,
-                            retained,
-                            context.speed_percent,
-                            cf.has_military_academy,
-                        );
+                        resource_terms.cost(rules, d, k, context.speed_percent);
                     if !unit_economy::can_pay_available(
                         player,
                         assessment.resource_payment.as_ref(),
@@ -3193,24 +3210,22 @@ fn truth_acquisition_assessment(
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
     let content = ContentAccess::new(rules, player);
     let speed_percent = crate::environment::speed_percent(game);
+    let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
     let successors = if let Production::Unit(order) = item
         && checks_unit_supersession(c, item, method)
     {
-        let retained = unit_economy::adapter::acquisition_retained_percent(game, city);
-        let has_academy = crate::formation_production::has_military_academy(rules, game, city);
+        let city_quotes = quotes.for_city(city).ok_or("unknown city")?;
         unit_economy::fundable_training_successors(
             &content,
             order,
-            retained,
+            city_quotes.resource_terms(needs_seaport_resource_fact(rules, order)),
             speed_percent,
-            has_academy,
         )
     } else {
         Vec::new()
     };
     let successor_items: Vec<_> = successors.iter().cloned().map(Production::Unit).collect();
     let orders = std::iter::once(item).chain(&successor_items);
-    let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
     let mut cf = city_facts(&quotes, city, orders.clone()).ok_or("unknown city")?;
     if matches!(item, Production::District { .. })
         && matches!(method, AcquisitionMethod::Purchase { .. })
