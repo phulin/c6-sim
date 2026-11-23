@@ -416,6 +416,9 @@ fn spawn(
         game.units.get_mut(id).unwrap().fortified = true;
     }
     game.systems.npc.units.insert(id, CampUnit { home, role });
+    if matches!(role, Role::Scout { .. }) && tribes::camp_tribe_name(game, home).is_some() {
+        game.systems.npc.scout_birth_sight.insert(id, kind);
+    }
     Some(id)
 }
 
@@ -643,6 +646,17 @@ fn advance_camp(
 
 /// Approximate standard-mode schedules, independent of NPC action selection.
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let events = begin_scout_activation(rules, game);
+    if scout_reports::scout_birth_sight_pending(game) {
+        // Standalone rounds have no managed activation publication.
+        crate::visibility::refresh_visibility(rules, game);
+    }
+    scout_reports::finish_scout_activation(rules, game);
+    events
+}
+
+/// Camp upkeep runs before the movement planner and scouting behavior nodes.
+pub(crate) fn begin_scout_activation(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     super::reconcile(game);
     let Some(owner) = barbarian(game) else {
         return vec![];
@@ -651,7 +665,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let camps: Vec<_> = game.world.camps.keys().copied().collect();
     for plot in camps {
         advance_camp(rules, game, owner, plot, &mut events);
-        scout_reports::activate(rules, game, owner, plot);
+        scout_reports::activate_upkeep(rules, game, plot);
     }
     // Authored outposts retain their scenario scouting behavior.
     let units: Vec<_> = game.systems.npc.units.keys().copied().collect();
@@ -663,6 +677,14 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     }
     if game.systems.npc.spawn_new_camps {
         place_outposts(rules, game, owner, false);
+    }
+    if game
+        .world
+        .camps
+        .keys()
+        .any(|&plot| tribes::camp_tribe_name(game, plot).is_some())
+    {
+        game.systems.npc.scout_activation_pending = Some(owner);
     }
     events
 }
@@ -706,7 +728,7 @@ fn place_outposts(rules: &Ruleset, game: &mut Game, owner: PlayerId, map_setup: 
                 for role in [Role::Guardian, Role::Scout { report: None }] {
                     spawn(rules, game, plot, owner, kind, role, SpawnUnit::Initial);
                 }
-                scout_reports::activate(rules, game, owner, plot);
+                scout_reports::activate_upkeep(rules, game, plot);
             } else {
                 maintain_camp(rules, game, owner, plot, kind);
             }

@@ -90,7 +90,16 @@ impl ScoutRoutes {
             }
             let best = match home {
                 Some(home) => {
-                    return_steps(&search, &caps, origin, home, &destinations, &mut reached)
+                    let include_home = !facts.scout_returns_to_ring(unit, home);
+                    return_steps(
+                        &search,
+                        &caps,
+                        origin,
+                        home,
+                        include_home,
+                        &destinations,
+                        &mut reached,
+                    )
                 }
                 None => {
                     if known.is_empty() {
@@ -123,6 +132,7 @@ fn return_steps(
     caps: &MovementCapabilities,
     origin: PlotId,
     home: PlotId,
+    include_home: bool,
     offered: &BTreeSet<PlotId>,
     reached: &mut [u8],
 ) -> BTreeSet<PlotId> {
@@ -139,11 +149,14 @@ fn return_steps(
     // gives every shortest continuation. Excluding the origin avoids scoring
     // a dead end by routing back through the Scout's current tile.
     let mut adjacent = [PlotId(0); 6];
-    let mut layer: Vec<_> = std::iter::once(home)
+    let mut layer: Vec<_> = include_home
+        .then_some(home)
+        .into_iter()
         .chain(geometry.neighbors_into(home, &mut adjacent).iter().copied())
         .filter(|&plot| {
             if let Some(depth) = reached.get_mut(plot.index())
                 && enterable(plot)
+                && (include_home || !search.occupied.contains(&plot))
             {
                 *depth = 0;
                 return true;

@@ -168,6 +168,14 @@ impl<'a> PolicyFacts<'a> {
         self.owned_unit(id).map(|unit| unit.plot)
     }
 
+    pub(super) fn scout_returns_to_ring(&self, id: UnitId, home: PlotId) -> bool {
+        self.game
+            .world
+            .camps
+            .get(&home)
+            .is_some_and(|camp| camp.scouting.has_selected_returning_scout(id))
+    }
+
     pub(super) fn scout_capabilities(
         &self,
         id: UnitId,

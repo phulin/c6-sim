@@ -3,8 +3,8 @@ use super::{
     camp_tribe_name, camps::start_reported_raid, captive_safety,
 };
 use crate::{
-    ids::{PlayerId, PlotId, UnitId},
-    model::{Game, PlayerKind},
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{Game, Player, PlayerKind},
     rules::Ruleset,
     setup::GameDifficulty,
 };
@@ -20,25 +20,71 @@ pub struct Scouting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     returning: Option<ReturningScout>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    reported_cities: Vec<RaidTarget>,
+    reported_cities: Vec<CityComponent>,
 }
 
 impl Scouting {
     pub(super) fn is_empty(&self) -> bool {
         self == &Self::default()
     }
+
+    pub(super) fn has_selected_returning_scout(&self, unit: UnitId) -> bool {
+        self.returning
+            .is_some_and(|returning| returning.unit == unit && returning.selected)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ReturningScout {
     unit: UnitId,
+    city: CityComponent,
     selected: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct CityComponent {
+    owner: PlayerId,
+    slot: u32,
+}
+
+impl CityComponent {
+    fn resolve(self, game: &Game) -> Option<RaidTarget> {
+        let player = game.players.get(self.owner)?;
+        if !player.alive || player.kind != PlayerKind::Major {
+            return None;
+        }
+        let (_, city) = occupied_slots(player).find(|&(slot, _)| slot == self.slot)?;
+        let state = game.cities.get(city)?;
+        (state.owner == self.owner).then_some(RaidTarget {
+            city,
+            plot: state.plot,
+        })
+    }
+
+    fn valid(self, game: &Game) -> bool {
+        game.players.get(self.owner).is_some_and(|player| {
+            (self.slot as usize) < player.cities.len() + player.free_city_slots.len()
+        })
+    }
+}
+
+fn occupied_slots(player: &Player) -> impl Iterator<Item = (u32, CityId)> {
+    (0..)
+        .filter(|slot| !player.free_city_slots.contains(slot))
+        .zip(player.cities.iter().copied())
+}
+
 pub(crate) fn observes_unit_sight(game: &Game, unit: UnitId) -> bool {
-    game.systems.npc.units.get(&unit).is_some_and(|mission| {
-        matches!(mission.role, Role::Scout { .. }) && camp_tribe_name(game, mission.home).is_some()
-    })
+    let npc = &game.systems.npc;
+    npc.scout_birth_sight.get(&unit) != Some(&CampKind::Naval)
+        && npc.units.get(&unit).is_some_and(|mission| {
+            matches!(mission.role, Role::Scout { .. })
+                && camp_tribe_name(game, mission.home).is_some()
+        })
+}
+
+pub(crate) fn scout_birth_sight_pending(game: &Game) -> bool {
+    !game.systems.npc.scout_birth_sight.is_empty()
 }
 
 /// Consume a seat's fresh sighting from the ordered unit visibility producer.
@@ -64,17 +110,21 @@ pub(crate) fn on_unit_sight(game: &mut Game, unit: UnitId, owner: PlayerId, plot
     let Some(player) = game.players.get(victim) else {
         return;
     };
-    let Some(target) = player.cities.iter().copied().find_map(|city| {
+    let Some((slot, target)) = occupied_slots(player).find_map(|(slot, city)| {
         let state = game.cities.get(city)?;
-        (state.owner == victim && state.territory.contains(&plot)).then_some(RaidTarget {
-            city,
-            plot: state.plot,
-        })
+        (state.owner == victim && state.territory.contains(&plot)).then_some((
+            slot,
+            RaidTarget {
+                city,
+                plot: state.plot,
+            },
+        ))
     }) else {
         return;
     };
     let major = player.kind == PlayerKind::Major;
     let home = npc.units[&unit].home;
+    // Scenario configuration currently exposes a single handicap for the map.
     let handicap = game
         .world
         .difficulty
@@ -90,6 +140,10 @@ pub(crate) fn on_unit_sight(game: &mut Game, unit: UnitId, owner: PlayerId, plot
     if major && scouting.returning.is_none() {
         scouting.returning = Some(ReturningScout {
             unit,
+            city: CityComponent {
+                owner: victim,
+                slot,
+            },
             selected: false,
         });
         game.systems.npc.units.get_mut(&unit).unwrap().role = Role::Scout {
@@ -109,6 +163,9 @@ fn report_for(game: &Game, home: PlotId, unit: UnitId) -> Option<RaidTarget> {
 }
 
 pub(super) fn reconcile(game: &mut Game) {
+    let npc = &mut game.systems.npc;
+    npc.scout_birth_sight
+        .retain(|unit, _| npc.units.contains_key(unit));
     for (&home, camp) in &mut game.world.camps {
         if let Some(returning) = camp.scouting.returning
             && !matches!(game.systems.npc.units.get(&returning.unit), Some(CampUnit {
@@ -120,62 +177,125 @@ pub(super) fn reconcile(game: &mut Game) {
     }
 }
 
-pub(super) fn valid_state(game: &Game, valid_target: impl Fn(RaidTarget) -> bool) -> bool {
-    game.systems
-        .npc
-        .scout_sighting_turns
-        .keys()
-        .all(|&victim| game.players.get(victim).is_some())
+pub(super) fn valid_state(game: &Game) -> bool {
+    let npc = &game.systems.npc;
+    npc.scout_activation_pending
+        .is_none_or(|owner| barbarian(game) == Some(owner))
+        && npc
+            .scout_birth_sight
+            .keys()
+            .all(|id| npc.units.contains_key(id))
+        && npc
+            .scout_sighting_turns
+            .keys()
+            .all(|&victim| game.players.get(victim).is_some())
         && game.world.camps.iter().all(|(&home, camp)| {
             let scouting = &camp.scouting;
             scouting.is_empty()
                 || camp_tribe_name(game, home).is_some()
+                    && scouting.returning.is_none_or(|returning| {
+                        report_for(game, home, returning.unit).is_some()
+                            && returning.city.valid(game)
+                    })
                     && scouting
-                        .returning
-                        .is_none_or(|returning| report_for(game, home, returning.unit).is_some())
-                    && scouting.reported_cities.iter().copied().all(&valid_target)
+                        .reported_cities
+                        .iter()
+                        .all(|report| report.valid(game))
         })
 }
 
-pub(super) fn activate(rules: &Ruleset, game: &mut Game, owner: PlayerId, home: PlotId) {
-    let Some(tribe) = camp_tribe_name(game, home) else {
+fn threshold(game: &Game, home: PlotId) -> Option<u32> {
+    let tribe = camp_tribe_name(game, home)?;
+    Some(
+        if tribe.kind == CampKind::Naval && tribe.variant == CampTribeNameVariant::Three {
+            NAVAL_TRIBE_THREE_RAID_BOLDNESS
+        } else {
+            ORDINARY_RAID_BOLDNESS
+        },
+    )
+}
+
+pub(super) fn activate_upkeep(rules: &Ruleset, game: &mut Game, home: PlotId) {
+    let Some(threshold) = threshold(game, home) else {
         return;
-    };
-    let threshold = if tribe.kind == CampKind::Naval && tribe.variant == CampTribeNameVariant::Three
-    {
-        NAVAL_TRIBE_THREE_RAID_BOLDNESS
-    } else {
-        ORDINARY_RAID_BOLDNESS
     };
     let scouting = &mut game.world.camps.get_mut(&home).unwrap().scouting;
     scouting.boldness = scouting.boldness.saturating_add(BOLDNESS_PER_ACTIVATION);
-    if let Some(returning) = scouting.returning {
-        advance_return(rules, game, owner, home, returning);
-    }
-    if !matches!(game.world.camps[&home].phase, CampPhase::Scouting)
-        || game.world.camps[&home].scouting.boldness < threshold
+    if let Some(&target) = scouting.reported_cities.last()
+        && try_start_raid(rules, game, home, target, threshold)
     {
-        return;
+        game.world
+            .camps
+            .get_mut(&home)
+            .unwrap()
+            .scouting
+            .reported_cities
+            .pop();
     }
-    while let Some(target) = game
+}
+
+/// Run after initial unit sight, so a locally born Scout can participate this turn.
+pub(crate) fn finish_scout_activation(rules: &Ruleset, game: &mut Game) {
+    game.systems.npc.scout_birth_sight.clear();
+    let Some(owner) = game.systems.npc.scout_activation_pending.take() else {
+        return;
+    };
+    let returning: Vec<_> = game
         .world
         .camps
-        .get_mut(&home)
-        .unwrap()
-        .scouting
-        .reported_cities
-        .pop()
-    {
-        if game
-            .cities
-            .get(target.city)
-            .and_then(|city| game.players.get(city.owner))
-            .is_some_and(|victim| victim.alive && victim.kind == PlayerKind::Major)
-        {
-            start_reported_raid(rules, game, home, target);
-            return;
+        .iter()
+        .filter_map(|(&home, camp)| camp.scouting.returning.map(|returning| (home, returning)))
+        .collect();
+    for (home, returning) in returning {
+        if let Some(threshold) = threshold(game, home) {
+            run_return(rules, game, owner, home, returning, threshold);
         }
     }
+}
+
+fn run_return(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    home: PlotId,
+    returning: ReturningScout,
+    threshold: u32,
+) {
+    if let Some(target) = advance_return(rules, game, owner, home, returning) {
+        if !try_start_raid(rules, game, home, target, threshold) {
+            game.world
+                .camps
+                .get_mut(&home)
+                .unwrap()
+                .scouting
+                .reported_cities
+                .push(target);
+        }
+        game.systems
+            .npc
+            .units
+            .get_mut(&returning.unit)
+            .unwrap()
+            .role = Role::Scout { report: None };
+    }
+}
+
+/// Returns true when a report has been handled and can be removed from the stack.
+fn try_start_raid(
+    rules: &Ruleset,
+    game: &mut Game,
+    home: PlotId,
+    report: CityComponent,
+    threshold: u32,
+) -> bool {
+    let camp = &game.world.camps[&home];
+    if !matches!(camp.phase, CampPhase::Scouting) || camp.scouting.boldness < threshold {
+        return false;
+    }
+    if let Some(target) = report.resolve(game) {
+        start_reported_raid(rules, game, home, target);
+    }
+    true
 }
 
 fn advance_return(
@@ -184,19 +304,15 @@ fn advance_return(
     owner: PlayerId,
     home: PlotId,
     returning: ReturningScout,
-) {
-    let Some(target) = report_for(game, home, returning.unit) else {
-        return;
-    };
-    let Some(unit) = game.units.get(returning.unit).filter(|unit| unit.hp > 0) else {
-        return;
-    };
+) -> Option<CityComponent> {
+    report_for(game, home, returning.unit)?;
+    let unit = game.units.get(returning.unit).filter(|unit| unit.hp > 0)?;
     if unit.hp <= 75
         && captive_safety::influence(rules, game, owner)
             .get(&unit.plot)
             .is_some_and(|&threat| threat > 0)
     {
-        return;
+        return None;
     }
     let mut landings = captive_safety::one_turn_landings(rules, game, returning.unit, unit);
     let complete = if returning.selected {
@@ -213,18 +329,13 @@ fn advance_return(
     let scouting = &mut game.world.camps.get_mut(&home).unwrap().scouting;
     if complete {
         scouting.returning = None;
-        scouting.reported_cities.push(target);
-        game.systems
-            .npc
-            .units
-            .get_mut(&returning.unit)
-            .unwrap()
-            .role = Role::Scout { report: None };
+        Some(returning.city)
     } else {
         scouting.returning = Some(ReturningScout {
             selected: true,
             ..returning
         });
+        None
     }
 }
 
@@ -327,6 +438,21 @@ mod tests {
         RaidTarget { city, plot: center }
     }
 
+    fn queued_targets(game: &Game) -> Vec<RaidTarget> {
+        game.world.camps[&CAMP]
+            .scouting
+            .reported_cities
+            .iter()
+            .filter_map(|report| report.resolve(game))
+            .collect()
+    }
+
+    fn activate(rules: &Ruleset, game: &mut Game, owner: PlayerId, home: PlotId) {
+        activate_upkeep(rules, game, home);
+        game.systems.npc.scout_activation_pending = Some(owner);
+        finish_scout_activation(rules, game);
+    }
+
     #[test]
     fn qualifying_sight_uses_plot_city_and_first_report_keeps_control() {
         let (_, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
@@ -365,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_return_to_the_exact_outpost_queues_until_bold_enough() {
+    fn fresh_returns_queue_until_bold_enough_and_the_latest_report_starts_first() {
         let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
         let scout = scout(&mut game, owner, "scout", PlotId(66));
         let target = city(&mut game, PlayerId(0), PlotId(100), PlotId(99));
@@ -374,21 +500,24 @@ mod tests {
         activate(&rules, &mut game, owner, CAMP);
         let camp = &game.world.camps[&CAMP];
         assert!(camp.scouting.returning.is_none());
-        assert_eq!(camp.scouting.reported_cities, [target]);
+        assert_eq!(queued_targets(&game), [target]);
         assert_eq!(camp.phase, CampPhase::Scouting);
 
         game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        let latest = city(&mut game, PlayerId(1), PlotId(107), PlotId(108));
+        on_unit_sight(&mut game, scout, owner, PlotId(108));
         for _ in 0..3 {
             game.turn += 1;
             activate(&rules, &mut game, owner, CAMP);
             assert_eq!(game.world.camps[&CAMP].phase, CampPhase::Scouting);
         }
+        assert_eq!(queued_targets(&game), [target, latest]);
         game.turn += 1;
         activate(&rules, &mut game, owner, CAMP);
         assert!(
-            matches!(game.world.camps[&CAMP].phase, CampPhase::Raiding { target: city, .. } if city == target)
+            matches!(game.world.camps[&CAMP].phase, CampPhase::Raiding { target: city, .. } if city == latest)
         );
-        assert!(game.world.camps[&CAMP].scouting.reported_cities.is_empty());
+        assert_eq!(queued_targets(&game), [target]);
     }
 
     #[test]
@@ -403,7 +532,7 @@ mod tests {
         assert!(game.world.camps[&CAMP].scouting.returning.unwrap().selected);
 
         activate(&rules, &mut game, owner, CAMP);
-        assert_eq!(game.world.camps[&CAMP].scouting.reported_cities, [target]);
+        assert_eq!(queued_targets(&game), [target]);
         while game.world.camps[&CAMP].scouting.boldness < 98 {
             activate(&rules, &mut game, owner, CAMP);
         }
@@ -412,5 +541,24 @@ mod tests {
         assert!(
             matches!(game.world.camps[&CAMP].phase, CampPhase::Raiding { target: city, .. } if city == target)
         );
+    }
+
+    #[test]
+    fn an_established_scout_can_report_with_a_one_turn_landing_on_the_ring() {
+        let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        let scout = scout(&mut game, owner, "scout", PlotId(67));
+        game.units.get_mut(scout).unwrap().movement = MovementPoints::ONE;
+        let target = city(&mut game, PlayerId(0), PlotId(100), PlotId(99));
+        on_unit_sight(&mut game, scout, owner, PlotId(99));
+
+        activate(&rules, &mut game, owner, CAMP);
+        assert!(
+            game.world.camps[&CAMP]
+                .scouting
+                .has_selected_returning_scout(scout)
+        );
+        activate(&rules, &mut game, owner, CAMP);
+        assert_eq!(game.units.get(scout).unwrap().plot, PlotId(67));
+        assert_eq!(queued_targets(&game), [target]);
     }
 }

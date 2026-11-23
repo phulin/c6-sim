@@ -15,13 +15,17 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use camps::{clear_camp, on_unit_enter_at, seed_outposts, seed_villages};
+pub(crate) use camps::{
+    begin_scout_activation, clear_camp, on_unit_enter_at, seed_outposts, seed_villages,
+};
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub(crate) use rewards::collect_claimed_village;
 pub use rewards::{
     Reward, RewardCategory, collect_village, grant_reward, place_village, village_available,
 };
-pub(crate) use scout_reports::{observes_unit_sight, on_unit_sight};
+pub(crate) use scout_reports::{
+    finish_scout_activation, observes_unit_sight, on_unit_sight, scout_birth_sight_pending,
+};
 pub(crate) use scout_routes::ScoutRoutes;
 pub use tribes::{CampTribeName, CampTribeNameVariant, camp_tribe_name};
 pub(crate) use view::PolicyFacts;
@@ -118,6 +122,11 @@ pub struct State {
     /// Next turn on which the Barbarian manager accepts another sighting of a seat.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scout_sighting_turns: BTreeMap<PlayerId, u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scout_activation_pending: Option<PlayerId>,
+    /// Scout units whose first placement sight is waiting to be published.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scout_birth_sight: BTreeMap<UnitId, CampKind>,
 }
 
 impl State {
@@ -207,7 +216,7 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
     if !tribes::valid_history(game) {
         return Err("invalid Barbarian tribe name history".into());
     }
-    if !scout_reports::valid_state(game, valid_target) {
+    if !scout_reports::valid_state(game) {
         return Err("invalid Barbarian scout report state".into());
     }
     if game.systems.npc.captives.iter().any(|(&unit, &tribe)| {
