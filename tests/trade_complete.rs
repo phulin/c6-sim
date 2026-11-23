@@ -3459,6 +3459,24 @@ fn stock_tunnel_efficiency_counts_the_origin_and_needs_district_gold() {
         started_turn: None,
     };
     assert_eq!(trade::route_yields(&rules, &game, &route).gold, 563);
+    game.board.get_mut(PlotId(4)).unwrap().road = RouteTier::Railroad;
+    assert_eq!(trade::route_yields(&rules, &game, &route).gold, 600);
+    game.board.get_mut(PlotId(4)).unwrap().route_pillaged = true;
+    assert_eq!(trade::route_yields(&rules, &game, &route).gold, 563);
+
+    let mut adjacent = route.clone();
+    adjacent.path.insert(3, PlotId(3));
+    adjacent.path_domains.insert(3, trade::RouteDomain::Land);
+    let canal_plot = PlotId(5);
+    let canal = game.districts.insert(District {
+        city: origin,
+        plot: canal_plot,
+        kind: "canal".into(),
+        ..Default::default()
+    });
+    game.cities.get_mut(origin).unwrap().districts.push(canal);
+    game.board.get_mut(canal_plot).unwrap().district = Some(canal);
+    assert_eq!(trade::route_yields(&rules, &game, &adjacent).gold, 549);
     game.cities.get_mut(destination).unwrap().owner = actor;
     assert_eq!(trade::route_yields(&rules, &game, &route).gold, 0);
 }

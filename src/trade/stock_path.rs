@@ -168,10 +168,7 @@ impl<'a> Search<'a> {
                             .is_some_and(crate::query::is_water)
                     }
                 });
-        if coastal_center
-            || crate::bridges::stock_deck(self.rules, self.game, plot)
-            || crate::canals::naval_passage(self.rules, self.game, plot)
-        {
+        if coastal_center || stock_dual_surface(self.rules, self.game, plot) {
             None
         } else {
             Some(sea)

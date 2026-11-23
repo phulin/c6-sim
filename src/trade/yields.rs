@@ -155,6 +155,7 @@ fn calculate_origin_yields(
             .clamp(0, i64::from(i32::MAX)) as i32;
     }
     if foreign && !route.path.is_empty() {
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
         let score: usize = route
             .path
             .iter()
@@ -162,20 +163,24 @@ fn calculate_origin_yields(
             .skip(1)
             .filter_map(|(index, id)| game.board.get(*id).map(|tile| (index, *id, tile)))
             .map(|(index, plot, t)| {
-                let tunnel_use = if rules.id == crate::content::STOCK_RULESET_ID {
-                    game.board
+                let water = crate::query::is_water(t);
+                let railroad = t.operational_route() == crate::RouteTier::Railroad;
+                if stock {
+                    let jump = game
+                        .board
                         .distance(route.path[index - 1], plot)
-                        .is_some_and(|distance| distance > 1)
-                } else {
-                    t.improvement.as_ref().is_some_and(|i| {
-                        !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
-                    })
-                };
-                if tunnel_use {
+                        .is_some_and(|distance| distance > 1);
+                    let dual_surface =
+                        t.city.is_none() && path::stock_dual_surface(rules, game, plot);
+                    15 * (usize::from(jump) + usize::from(dual_surface))
+                        + 2 * (usize::from(water) + usize::from(railroad))
+                } else if t.improvement.as_ref().is_some_and(|i| {
+                    !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
+                }) {
                     15
                 } else if crate::bridges::deck(rules, game, plot)
-                    || matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
-                    || t.operational_route() == crate::RouteTier::Railroad
+                    || water
+                    || railroad
                     || route.domain_at(game, index) == RouteDomain::Sea
                         && crate::canals::naval_passage(rules, game, plot)
                 {
@@ -185,7 +190,7 @@ fn calculate_origin_yields(
                 }
             })
             .sum();
-        if rules.id == crate::content::STOCK_RULESET_ID {
+        if stock {
             let ratio_q8 = (score.saturating_mul(256) / route.path.len()).min(256) as i64;
             let bonus = (i64::from(district_gold) * ratio_q8 / 256) as i32;
             out.gold = out.gold.saturating_add(bonus);

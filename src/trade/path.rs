@@ -10,6 +10,10 @@ fn water(game: &Game, plot: PlotId) -> bool {
         .get(plot)
         .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
 }
+
+pub(super) fn stock_dual_surface(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
+    crate::bridges::stock_deck(rules, game, plot) || crate::canals::naval_passage(rules, game, plot)
+}
 fn port_city(rules: &Ruleset, game: &Game, plot: PlotId) -> Option<CityId> {
     let tile = game.board.get(plot)?;
     tile.city
