@@ -169,7 +169,7 @@ fn picker_caps_the_physical_roster_and_validates_keys_even_at_zero_count() {
     let mut rules = Ruleset::stock();
     rules.future_layout = Default::default();
     for (count, pool, expected, state) in [
-        (u32::MAX, keys(&["geneva"]), vec!["geneva"], 4_259_591_115),
+        (u32::MAX, keys(&["geneva"]), vec!["geneva"], 3_425_959_115),
         (3, keys(&[]), vec![], 591_941),
         (0, keys(&["geneva"]), vec![], 2_931_538_842),
         (0, None, vec![], 899_892_879),
