@@ -50,6 +50,17 @@ fn add_major(sim: &mut Simulator) -> PlayerId {
     })
 }
 
+fn grievance_fixture() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
+    use c6_sim::model::{VictoryConditions, VictoryKind};
+    let (mut sim, home, city, first, second) = fixture();
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|kind| *kind != VictoryKind::Domination),
+    );
+    (sim, home, city, first, second)
+}
+
 fn mark_occupied(sim: &mut Simulator, city: CityId, founder: PlayerId, previous: PlayerId) {
     let state = sim.game.cities.get_mut(city).unwrap();
     state.founder = founder;
@@ -521,7 +532,7 @@ fn founder_grievances_use_only_the_positive_directional_net_and_cap() {
 
 #[test]
 fn founder_grievances_follow_the_current_owner_even_without_a_capture() {
-    let (mut sim, home, city, _, _) = fixture();
+    let (mut sim, home, city, _, _) = grievance_fixture();
     let (owner, founder) = (PlayerId(0), PlayerId(1));
     let intermediary = add_major(&mut sim);
     let home_plot = sim.game.cities.get(home).unwrap().plot;
@@ -562,7 +573,7 @@ fn founder_grievances_follow_the_current_owner_even_without_a_capture() {
 
 #[test]
 fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() {
-    let (mut sim, _, city, _, _) = fixture();
+    let (mut sim, _, city, _, _) = grievance_fixture();
     let (owner, founder) = (PlayerId(0), PlayerId(1));
     let garrison = capture(&mut sim, owner, city);
     keep(&mut sim, owner, city);
@@ -668,7 +679,7 @@ fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() 
 
 #[test]
 fn defeated_founder_stops_penalizing_loyalty_before_grievances_decay() {
-    let (mut sim, _, city, _, _) = fixture();
+    let (mut sim, _, city, _, _) = grievance_fixture();
     let (owner, founder) = (PlayerId(0), PlayerId(1));
     let last_city = sim
         .game
