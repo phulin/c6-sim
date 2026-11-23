@@ -1,4 +1,4 @@
-//! Approximate contiguous-unlock field progression, from public player reports.
+//! Field upgrade selection, admission, and replacement.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -9,7 +9,10 @@ use c6_sim::{
     diplomacy::Quest,
     engine::{AttackMode, AttackTarget},
     ids::{PlayerId, PlotId, UnitId},
-    model::{OriginalVegetation, PermanentUnitAbility, Terrain, Unit, UnitActivity},
+    model::{
+        OriginalVegetation, PermanentUnitAbility, PlayerKind, StandingOrder, Terrain, Unit,
+        UnitActivity,
+    },
     rules::Ruleset,
     setup::new_game_with_roster,
     systems::SystemCommand,
@@ -92,13 +95,16 @@ fn plan(sim: &Simulator, actor: PlayerId, unit: UnitId) -> Result<(String, Upgra
     let policies = c6_sim::ordinary_content::active_policy_keys(&sim.rules, &sim.game, actor)
         .cloned()
         .collect();
+    // This reference quote assumes a governing city for the unit's plot.
+    let mut facts = unit_economy::adapter::upgrade_facts(&sim.game, unit);
+    facts.resource_exempt = false;
     unit_economy::plan_upgrade_at_speed(
         &sim.rules,
         sim.game.units.get(unit).unwrap(),
         sim.game.players.get(actor).unwrap(),
         true,
         &policies,
-        unit_economy::adapter::upgrade_facts(&sim.game, unit),
+        facts,
         c6_sim::environment::speed_percent(&sim.game),
     )
     .map(|p| (p.target.into(), p.quote))
@@ -148,6 +154,143 @@ fn enemy(sim: &mut Simulator, actor: PlayerId, kind: &str, plot: PlotId) -> Unit
 }
 
 #[test]
+fn field_upgrade_requires_living_non_barbarian_owner_and_unit() {
+    let (mut sim, actor, unit) = fixture();
+    unlock(&mut sim, actor, &["swordsman"]);
+    admitted(&sim, actor, unit, true);
+
+    sim.game.units.get_mut(unit).unwrap().hp = 0;
+    rejects_atomically(&mut sim, actor, unit, "living unit");
+    sim.game.units.get_mut(unit).unwrap().hp = 100;
+
+    sim.game.players.get_mut(actor).unwrap().alive = false;
+    rejects_atomically(&mut sim, actor, unit, "living unit and owner");
+    sim.game.players.get_mut(actor).unwrap().alive = true;
+
+    sim.game.players.get_mut(actor).unwrap().kind = PlayerKind::Barbarian;
+    rejects_atomically(&mut sim, actor, unit, "Barbarian");
+}
+
+#[test]
+fn city_state_actor_waives_strategic_cost_but_its_suzerain_pays() {
+    let (mut sim, major, visitor) = fixture();
+    let state = sim
+        .game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::CityState).then_some(id))
+        .unwrap();
+    let city = sim.game.players.get(state).unwrap().cities[0];
+    let plot = sim.game.cities.get(city).unwrap().plot;
+    sim.game.units.get_mut(visitor).unwrap().plot = plot;
+    let major_player = sim.game.players.get_mut(major).unwrap();
+    major_player.met.insert(state);
+    major_player.envoys.insert(state, 3);
+    major_player.resources.remove("iron");
+    unlock(&mut sim, major, &["swordsman"]);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(c6_sim::diplomacy::suzerain(&sim.game, state), Some(major));
+    rejects_atomically(&mut sim, major, visitor, "strategic stock");
+
+    let resident = sim.game.players.get(state).unwrap().units[0];
+    assert_eq!(sim.game.units.get(resident).unwrap().kind, "warrior");
+    sim.game.active_player = state;
+    let funds = 100_000;
+    sim.game.players.get_mut(state).unwrap().gold = funds;
+    unlock(&mut sim, state, &["swordsman"]);
+    admitted(&sim, state, resident, true);
+    let (_, quote) = plan(&sim, state, resident).unwrap();
+    assert!(quote.resource.is_none());
+    let replacement = upgrade_replacement::upgrade(&mut sim, state, resident);
+    assert_eq!(sim.game.units.get(replacement).unwrap().kind, "swordsman");
+    assert_eq!(
+        sim.game.players.get(state).unwrap().gold,
+        funds - quote.gold
+    );
+}
+
+#[test]
+fn stock_strategic_payment_uses_governing_city_territory() {
+    let (mut sim, actor, unit) = fixture();
+    unlock(&mut sim, actor, &["swordsman"]);
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("swordsman")
+        .unwrap()
+        .resource_cost
+        .as_mut()
+        .unwrap()
+        .resource = "oil".into();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let governing_city = sim.game.cities.get(city).unwrap();
+    let plot = governing_city
+        .territory
+        .iter()
+        .copied()
+        .find(|id| {
+            *id != governing_city.plot
+                && !governing_city.worked_plots.contains(id)
+                && c6_sim::query::is_passable_land(sim.game.board.get(*id).unwrap())
+        })
+        .unwrap();
+    sim.game.units.get_mut(unit).unwrap().plot = plot;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let (_, quote) = plan(&sim, actor, unit).unwrap();
+    let amount = quote.resource.unwrap().amount;
+    let stock = amount - 1;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("oil".into(), stock);
+    rejects_atomically(&mut sim, actor, unit, "strategic stock");
+
+    // Keep the friendly border while removing its governing city assignment.
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .remove(&plot);
+    let view = sim.player_view().unwrap();
+    let option = view.upgrade_option(unit).unwrap();
+    assert_eq!(option.target, "swordsman");
+    assert_eq!(option.quote.gold, quote.gold);
+    assert!(option.quote.resource.is_none());
+    let command = Command::UpgradeUnit { unit };
+    assert!(view.allows(&command).unwrap());
+    sim.validate(actor, &command).unwrap();
+
+    let footprint = c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor);
+    upgrade_replacement::upgrade(&mut sim, actor, unit);
+    assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], stock);
+    assert_eq!(
+        c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor),
+        footprint
+    );
+}
+
+#[test]
+fn stock_replacement_restores_sleep_and_skip_turn_attention() {
+    for order in [StandingOrder::Sleep, StandingOrder::Hold] {
+        let (mut sim, actor, old) = fixture();
+        unlock(&mut sim, actor, &["swordsman"]);
+        let source = sim.game.units.get_mut(old).unwrap();
+        source.standing_order = order;
+        source.activity = UnitActivity::Active;
+        admitted(&sim, actor, old, true);
+
+        let replacement = upgrade_replacement::upgrade(&mut sim, actor, old);
+        let unit = sim.game.units.get(replacement).unwrap();
+        assert_eq!(unit.standing_order, order);
+        assert_eq!(unit.activity, UnitActivity::Idle);
+        assert_eq!(unit.movement, MovementPoints::ZERO);
+        assert_eq!(unit.attacks_remaining, 1);
+    }
+}
+
+#[test]
 fn warrior_upgrade_creates_a_swordsman_and_breaks_the_escort() {
     let (mut sim, actor, old) = fixture();
     unlock(&mut sim, actor, &["swordsman"]);
@@ -189,7 +332,7 @@ fn warrior_upgrade_creates_a_swordsman_and_breaks_the_escort() {
     assert_eq!(replacement.kind, "swordsman");
     assert_eq!((replacement.owner, replacement.plot), (actor, plot));
     assert_eq!((replacement.hp, replacement.experience), (61, 1));
-    assert_eq!(replacement.activity, UnitActivity::Attacked);
+    assert_eq!(replacement.activity, UnitActivity::Idle);
     assert!(replacement.promotions.contains("battlecry"));
     assert_eq!(tactics::promotion_level(&sim.game, unit), 1);
     assert_eq!(replacement.training_experience_bonus(), 25);
@@ -521,7 +664,7 @@ fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
         assert_eq!(upgraded.standing_order, c6_sim::model::StandingOrder::None);
         assert!(upgraded.movement.is_empty());
         assert_eq!(upgraded.attacks_remaining, 1);
-        assert_eq!(upgraded.activity, original.activity);
+        assert_eq!(upgraded.activity, UnitActivity::Idle);
         assert!(!upgraded.fortified);
         let mut expected_roster = ids;
         expected_roster.retain(|id| *id != unit);
@@ -879,7 +1022,7 @@ fn training_hard_stops_do_not_block_field_chain_and_only_final_quest_completes()
 }
 
 #[test]
-fn snapshot_continuation_uses_identical_target_quote_result_and_exemption() {
+fn snapshot_continuation_retains_upkeep_exemption_but_still_charges_for_upgrade() {
     let (mut sim, actor, unit) = fixture();
     unlock(&mut sim, actor, &["swordsman", "man_at_arms", "musketman"]);
     sim.game
@@ -892,7 +1035,8 @@ fn snapshot_continuation_uses_identical_target_quote_result_and_exemption() {
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert_eq!(plan(&sim, actor, unit), plan(&restored, actor, unit));
-    assert!(plan(&sim, actor, unit).unwrap().1.resource.is_none());
+    let charge = plan(&sim, actor, unit).unwrap().1.resource.unwrap();
+    let initial_stock = sim.game.players.get(actor).unwrap().resources[&charge.resource];
     admitted(&restored, actor, unit, true);
     let upgraded = upgrade_replacement::upgrade(&mut sim, actor, unit);
     assert_eq!(
@@ -904,6 +1048,10 @@ fn snapshot_continuation_uses_identical_target_quote_result_and_exemption() {
         restored.snapshot_json().unwrap()
     );
     assert!(unit_economy::adapter::upgrade_facts(&sim.game, upgraded).resource_exempt);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources[&charge.resource],
+        initial_stock - charge.amount
+    );
 }
 
 #[test]

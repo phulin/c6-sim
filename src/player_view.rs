@@ -738,7 +738,9 @@ impl<'g> PlayerView<'g> {
     pub(crate) fn may_offer_upgrade_option(&self, unit: &Unit) -> bool {
         use crate::civilization::{ContentKind, replacement_for};
 
-        if unit.movement.is_empty()
+        if (self.rules.id == crate::content::STOCK_RULESET_ID
+            && (unit.hp <= 0 || self.player.kind == PlayerKind::Barbarian))
+            || unit.movement.is_empty()
             || !self.is_visible(unit.plot)
             || !self.known_plot(unit.plot).is_some_and(|plot| {
                 crate::territory::from_visible_border(
@@ -2248,7 +2250,7 @@ mod tests {
         let mut sim = unit_order_fixture();
         let actor = sim.game.active_player;
         let plot = PlotId(0);
-        sim.game.board.get_mut(plot).unwrap().owner = Some(actor);
+        add_defensive_city(&mut sim.game, actor, plot);
         remember_work_plot(&mut sim, plot);
         let unit = add_unit(&mut sim.game, actor, plot, "warrior", 100);
         let player = sim.game.players.get_mut(actor).unwrap();

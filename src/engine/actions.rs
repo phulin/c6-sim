@@ -390,24 +390,10 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         }
         Command::UpgradeUnit { unit } => {
             let u = own_unit(game, actor, *unit)?;
-            let friendly = crate::territory::from_game(
-                game,
-                actor,
-                game.board.get(u.plot).and_then(|tile| tile.owner),
-            )
-            .is_friendly();
-            let facts = crate::unit_economy::adapter::upgrade_facts(game, *unit);
-            let eligible_policies = crate::ordinary_content::active_policy_keys(rules, game, actor)
-                .cloned()
-                .collect();
-            return crate::unit_economy::plan_upgrade_at_speed(
-                rules,
-                u,
-                p,
-                friendly,
-                &eligible_policies,
-                facts,
-                crate::environment::speed_percent(game),
+            let owner = game.board.get(u.plot).and_then(|tile| tile.owner);
+            let friendly = crate::territory::from_game(game, actor, owner).is_friendly();
+            return crate::unit_economy::adapter::plan_upgrade_on_plot(
+                rules, game, p, *unit, u, owner, friendly,
             )
             .map(|plan| PreparedAction::Upgrade { unit: *unit, plan });
         }
@@ -1744,6 +1730,8 @@ pub(super) fn consume_charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
     }
 }
 fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, target: &str) -> UnitId {
+    use crate::model::StandingOrder;
+
     let old = game.units.get(old_id).unwrap().clone();
     let definition = &rules.units[target];
     let rank = crate::tactics::formation(game, old_id);
@@ -1777,7 +1765,16 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         UnitAcquisitionSource::Grant,
     );
     let unit = game.units.get_mut(id).unwrap();
-    unit.activity = old.activity;
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        if matches!(
+            old.standing_order,
+            StandingOrder::Sleep | StandingOrder::Hold
+        ) {
+            unit.standing_order = old.standing_order;
+        }
+    } else {
+        unit.activity = old.activity;
+    }
     unit.hp = old.hp;
     unit.experience = old.experience;
     unit.promotion_ready |= old.promotion_ready;

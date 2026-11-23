@@ -5,7 +5,7 @@
 use crate::{
     civilization::{ContentAccess, ContentKind},
     ids::PlayerId,
-    model::{Key, Player, Plot, Unit, UnitOrder},
+    model::{Key, Player, PlayerKind, Plot, Unit, UnitOrder},
     modifier::UpgradeCostChannel,
     ordinary_content::PolicyEffect,
     rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
@@ -377,9 +377,8 @@ fn upgrade_quote_with_costs(
     UpgradeQuote { gold, resource }
 }
 
-/// Select the latest consecutively researched successor, following actual owner
-/// replacements at each edge. This bounded public-reference policy ignores
-/// training hard stops and funds; only the final destination is quoted and paid.
+/// Follow the owner's consecutively researched upgrade edges. Training cutoffs
+/// do not break the chain, and affordability is checked at its endpoint.
 fn upgrade_target<'r>(
     rules: &'r Ruleset,
     player: &Player,
@@ -447,9 +446,18 @@ pub fn plan_upgrade_at_speed<'r>(
     player: &Player,
     friendly_territory: bool,
     eligible_policies: &BTreeSet<Key>,
-    facts: UpgradeFacts,
+    mut facts: UpgradeFacts,
     speed_percent: u32,
 ) -> Result<UpgradePlan<'r>, String> {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        if !player.alive || unit.hp <= 0 {
+            return Err("upgrade requires a living unit and owner".into());
+        }
+        if player.kind == PlayerKind::Barbarian {
+            return Err("Barbarian units cannot use field upgrades".into());
+        }
+        facts.resource_exempt |= player.kind == PlayerKind::CityState;
+    }
     if unit.movement.is_empty() || !friendly_territory {
         return Err("upgrade requires movement and friendly territory".into());
     }
