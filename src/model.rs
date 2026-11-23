@@ -1646,7 +1646,6 @@ impl UnitStore {
         if self.detached_owner_units.is_some() {
             return;
         }
-        self.detached_owner_units = Some(Shared::default());
         for id in ids {
             self.detach_owner_slot(id, None);
         }
@@ -2859,14 +2858,17 @@ mod owner_unit_roster_tests {
         let last = units.insert(resident(first_owner));
         let mut legacy = serde_json::to_value(&units).unwrap();
         legacy.as_object_mut().unwrap().remove("owner_rosters");
-        let resumed: UnitStore = serde_json::from_value(legacy).unwrap();
+        let mut resumed: UnitStore = serde_json::from_value(legacy).unwrap();
         assert_eq!(
             resumed
                 .ids_for_owner_in_slot_order(first_owner)
                 .collect::<Vec<_>>(),
             [first, last],
         );
-        let mut malformed = serde_json::to_value(&resumed).unwrap();
+        let expected = serde_json::to_value(&resumed).unwrap();
+        resumed.restore_legacy_detached_units([]);
+        assert_eq!(serde_json::to_value(&resumed).unwrap(), expected);
+        let mut malformed = expected;
         malformed["owner_rosters"]["0"]["slots"][0] = serde_json::json!(other);
         assert!(serde_json::from_value::<UnitStore>(malformed).is_err());
     }
