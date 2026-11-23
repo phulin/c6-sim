@@ -204,7 +204,7 @@ pub(super) struct AppliedAction {
 pub(super) enum CompletionPlacement {
     Default,
     Unit {
-        deployment: query::construction::UnitDeployment,
+        deployment: Option<query::construction::UnitDeployment>,
         defer_citizens: bool,
     },
     PurchasedDistrict(query::construction::DistrictPurchaseSite),
@@ -464,14 +464,31 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                     if rules.units[key.as_str()].class == crate::rules::UnitClass::Religious {
                         return Err("use Religion::Purchase for religious units".into());
                     }
+                    let stock_surface =
+                        query::construction::uses_stock_surface_recruitment(rules, key.as_str());
+                    if stock_surface {
+                        require(
+                            query::construction::stock_purchase_deployment_available(
+                                rules,
+                                game,
+                                *city,
+                                key.as_str(),
+                            ),
+                            "no room for purchased unit",
+                        )?;
+                    }
+                    let deployment = query::construction::truth_unit_recruitment(
+                        rules,
+                        game,
+                        *city,
+                        key.as_str(),
+                    );
+                    require(
+                        stock_surface || deployment.is_some(),
+                        "no room for purchased unit",
+                    )?;
                     CompletionPlacement::Unit {
-                        deployment: query::construction::truth_unit_recruitment(
-                            rules,
-                            game,
-                            *city,
-                            key.as_str(),
-                        )
-                        .ok_or("no room for purchased unit")?,
+                        deployment,
                         defer_citizens: false,
                     }
                 } else {
@@ -2715,29 +2732,38 @@ pub(super) fn complete_production(
                 }
                 normalize_followers(game, city, previous);
             }
-            let unit = spawn_unit_with_origin(
-                rules,
-                game,
-                actor,
-                k.as_str(),
-                deployment.plot,
-                Some(city),
-                source.into(),
-            );
-            if let Some(base) = deployment.air_base {
-                game.systems
-                    .air
-                    .aircraft
-                    .insert(unit, crate::air::Aircraft { base, patrol: None });
-            }
-            crate::formation_production::grant(rules, game, unit, &k);
+            let unit = if let Some(deployment) = deployment {
+                let unit = spawn_unit_with_origin(
+                    rules,
+                    game,
+                    actor,
+                    k.as_str(),
+                    deployment.plot,
+                    Some(city),
+                    source.into(),
+                );
+                if let Some(base) = deployment.air_base {
+                    game.systems
+                        .air
+                        .aircraft
+                        .insert(unit, crate::air::Aircraft { base, patrol: None });
+                }
+                crate::formation_production::grant(rules, game, unit, &k);
+                events.push(format!("City {} completed {k}", city.0));
+                unit
+            } else {
+                events.push(format!(
+                    "City {} completed {k} without a legal deployment slot",
+                    city.0
+                ));
+                crate::lifecycle::insert_unplaced_unit(game, actor, &k)
+            };
             if matches!(
                 source,
                 ProductionSource::Production | ProductionSource::Purchase
             ) {
                 crate::tactics::on_unit_created(rules, game, unit);
             }
-            events.push(format!("City {} completed {k}", city.0));
         }
         Production::Building(k) => {
             let (district, _) = completed_building_site(rules, game, c, &k)

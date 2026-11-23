@@ -806,7 +806,10 @@ fn resolve_city_production(
         // Training checks run when work arrives. A ready front still tries to deploy.
         let deployment =
             crate::query::construction::truth_unit_recruitment(rules, game, city, key.as_str());
+        let stock_surface =
+            crate::query::construction::uses_stock_surface_recruitment(rules, key.as_str());
         if deployment.is_none()
+            && !stock_surface
             && !rules
                 .units
                 .get(key.as_str())
@@ -814,7 +817,7 @@ fn resolve_city_production(
         {
             return ProductionResolution::DeploymentBlocked;
         }
-        deployment.map(|deployment| actions::CompletionPlacement::Unit {
+        (deployment.is_some() || stock_surface).then_some(actions::CompletionPlacement::Unit {
             deployment,
             defer_citizens,
         })

@@ -43,9 +43,9 @@ struct ImprovedPlot<'a> {
 }
 
 struct OwnedUnit<'a> {
-    id: UnitId,
-    unit: &'a Unit,
+    kind: &'a UnitKind,
     base_kind: &'a str,
+    formation: u8,
 }
 
 /// Board candidates gathered on first use and shared within one ResearchTriggers pass.
@@ -190,7 +190,11 @@ impl<'a> Evaluation<'a> {
             Victims => self
                 .history
                 .is_some_and(|history| !history.victims_by_unit.is_empty()),
-            Units(count) => self.player.units.len() >= count as usize,
+            Units(count) => {
+                self.player.units.len() >= count as usize
+                    || self.rules.id == crate::content::STOCK_RULESET_ID
+                        && self.game.units.owner_roster_count(self.actor) >= count as usize
+            }
             Cities => !self.player.cities.is_empty(),
             DistrictSlots(count) => {
                 *self.district_slots.get_or_init(|| {
@@ -243,21 +247,24 @@ impl<'a> Evaluation<'a> {
 
     fn units(&self) -> &[OwnedUnit<'a>] {
         self.units.get_or_init(|| {
-            self.player
-                .units
-                .iter()
-                .filter_map(|&id| {
-                    self.game
-                        .units
-                        .get(id)
-                        .filter(|unit| unit.owner == self.actor)
-                        .map(|unit| OwnedUnit {
-                            id,
-                            unit,
-                            base_kind: base(self.rules, &unit.kind),
-                        })
+            let placed = self.player.units.iter().filter_map(|&id| {
+                let unit = self.game.units.get(id).filter(|u| u.owner == self.actor)?;
+                Some(OwnedUnit {
+                    kind: &unit.kind,
+                    base_kind: base(self.rules, &unit.kind),
+                    formation: crate::tactics::formation(self.game, id),
                 })
-                .collect()
+            });
+            let unplaced = self
+                .game
+                .units
+                .live_unplaced_units(self.actor)
+                .map(|unit| OwnedUnit {
+                    kind: &unit.kind,
+                    base_kind: base(self.rules, &unit.kind),
+                    formation: unit.formation.size(),
+                });
+            placed.chain(unplaced).collect()
         })
     }
 
@@ -357,6 +364,13 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
                     .sum()
             })
             .unwrap_or(0),
+        // Machinery reads the exact Archer type from owner storage, including delayed slots.
+        Units("archer") if rules.id == crate::content::STOCK_RULESET_ID => {
+            game.units
+                .owner_roster(actor)
+                .filter(|(_, unit)| unit.kind().as_str() == "archer")
+                .count() as u32
+        }
         Units(key) => evaluation
             .units()
             .iter()
@@ -405,7 +419,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .units()
             .iter()
             .filter(|unit| {
-                rules.units.get_kind(&unit.unit.kind).is_some_and(|d| {
+                rules.units.get_kind(unit.kind).is_some_and(|d| {
                     d.domain == Domain::Land
                         && !matches!(
                             d.class,
@@ -467,10 +481,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
         Corps | Armies => evaluation
             .units()
             .iter()
-            .filter(|unit| {
-                crate::tactics::formation(game, unit.id)
-                    == if matches!(metric, Corps) { 2 } else { 3 }
-            })
+            .filter(|unit| unit.formation == if matches!(metric, Corps) { 2 } else { 3 })
             .count() as u32,
         GreatPeople => game
             .systems
@@ -550,7 +561,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .filter(|unit| {
                 rules
                     .units
-                    .get_kind(&unit.unit.kind)
+                    .get_kind(unit.kind)
                     .is_some_and(|d| d.class == *class)
             })
             .count() as u32,

@@ -1,7 +1,7 @@
 //! Gold costs and paid strategic upkeep for the current owner roster.
 use crate::{
     ids::{PlayerId, UnitId},
-    model::{Game, Key, PlayerKind},
+    model::{Game, Key, OwnerRosterUnit, PlayerKind},
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     ordinary_content::{self, PolicyEffect},
     rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
@@ -176,19 +176,25 @@ fn stock_total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -
     }
     let discount = i64::from(stock_owner_maintenance_discount(rules, game, actor));
     game.units
-        .ids_for_owner_in_slot_order(actor)
-        .filter(|&id| !crate::diplomacy::is_levied_unit(game, id))
-        .filter_map(|id| {
-            let unit = game.units.get(id).filter(|unit| unit.owner == actor)?;
-            let maintenance = rules.units.get(unit.kind.as_str())?.maintenance;
+        .owner_roster(actor)
+        .filter(|(id, unit)| unit.held().is_none() && !crate::diplomacy::is_levied_unit(game, *id))
+        .filter_map(|(id, unit)| {
+            let size = match unit {
+                OwnerRosterUnit::Placed(unit, _) if unit.owner == actor => {
+                    crate::tactics::formation(game, id)
+                }
+                OwnerRosterUnit::Placed(..) => return None,
+                OwnerRosterUnit::Unplaced(unit, _) => unit.formation.size(),
+            };
+            let maintenance = rules.units.get_kind(unit.kind())?.maintenance;
             if maintenance <= 0 {
                 return None;
             }
             let base = i64::from(maintenance);
-            let formation_base = match crate::tactics::maintenance_percent(game, id) {
+            let formation_base = match size {
                 // Corps and Fleets round 150% upkeep to whole Gold, with ties rounding up.
-                150 => (base * 3 + 100) / 200 * 100,
-                200 => base * 2,
+                2 => (base * 3 + 100) / 200 * 100,
+                3 => base * 2,
                 _ => base,
             };
             Some((formation_base - discount).clamp(0, i64::from(i32::MAX)) as i32)
@@ -290,27 +296,24 @@ pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .filter_map(|&id| {
             let unit = game.units.get(id).filter(|unit| unit.owner == actor)?;
             let exempt = crate::civilization::complete::unit_resource_exempt(game, id);
-            Some((id, unit, exempt))
+            Some((id, &unit.kind, exempt))
         });
     let stock_roster = stock
         .then_some(actor)
         .into_iter()
-        .flat_map(|actor| {
-            game.units
-                .units_for_owner_in_slot_order_including_held(actor)
-        })
-        .map(|(id, unit, held)| {
-            let exempt = held.map_or_else(
+        .flat_map(|actor| game.units.owner_roster(actor))
+        .map(|(id, unit)| {
+            let exempt = unit.held().map_or_else(
                 || crate::civilization::complete::unit_resource_exempt(game, id),
                 |facts| facts.resource_exempt,
             );
-            (id, unit, exempt)
+            (id, unit.kind(), exempt)
         });
     let mut demand = BTreeMap::<&str, UpkeepFact>::new();
-    for (id, unit, exempt) in authored_units.chain(stock_roster) {
+    for (id, kind, exempt) in authored_units.chain(stock_roster) {
         if let Some(cost) = rules
             .units
-            .get(unit.kind.as_str())
+            .get_kind(kind)
             .and_then(|def| def.resource_cost.as_ref())
             && cost.upkeep > 0
         {

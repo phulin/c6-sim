@@ -688,7 +688,7 @@ fn ready_production_requires_a_representable_home_with_vacancies() {
     );
 }
 #[test]
-fn adjacent_purchase_uses_recruiting_city_and_raze_retires_faraway_deployment() {
+fn purchase_requires_a_civilian_slot_and_raze_retires_the_faraway_archaeologist() {
     let (mut sim, city, actor) = fixture(0);
     sim.game.world.victory_conditions = VictoryConditions::from_enabled(
         VictoryKind::ALL
@@ -705,9 +705,14 @@ fn adjacent_purchase_uses_recruiting_city_and_raze_retires_faraway_deployment() 
         ..Default::default()
     });
     sim.game.players.get_mut(actor).unwrap().units.push(blocker);
+    let before = sim.snapshot_json().unwrap();
+    assert!(purchase(&mut sim, city, actor).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    let neighbor = sim.game.board.neighbors(center)[0];
+    sim.game.units.get_mut(blocker).unwrap().plot = neighbor;
     purchase(&mut sim, city, actor).unwrap();
     let id = unit(&sim);
-    assert_ne!(sim.game.units.get(id).unwrap().plot, center);
+    assert_eq!(sim.game.units.get(id).unwrap().plot, center);
     assert_eq!(sim.game.systems.culture.archaeologist_museum[&id], city);
     let former_owner = PlayerId(1);
     let (second, _) = other_museum(&mut sim, former_owner);

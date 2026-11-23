@@ -9,12 +9,28 @@ pub(crate) fn insert_unit(game: &mut Game, mut unit: Unit) -> UnitId {
     unit.recovery_eligible = Some(false);
     let id = game.units.insert(unit);
     game.players.get_mut(owner).unwrap().units.push(id);
+    unit_created(game, owner, kind);
+    id
+}
+
+/// Preserve the owner-local allocation when a newly recruited unit has no valid plot.
+pub(crate) fn insert_unplaced_unit(game: &mut Game, owner: PlayerId, order: &UnitOrder) -> UnitId {
+    let kind = game.units.kind_for_key(order.as_str());
+    let id = game.units.insert_unplaced(UnplacedUnit {
+        owner,
+        kind: kind.clone(),
+        formation: order.formation,
+    });
+    unit_created(game, owner, kind);
+    id
+}
+
+fn unit_created(game: &mut Game, owner: PlayerId, kind: UnitKind) {
     crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Units);
     crate::engine::emit_game_event(
         game,
         crate::engine::GameEvent::UnitCreated { actor: owner, kind },
     );
-    id
 }
 
 /// Economic/voluntary deletion has no combat callbacks; carrier cargo is lost too.
@@ -62,10 +78,19 @@ fn destroy_unit_core(
     unit: UnitId,
     held: Option<HeldUnitFacts>,
 ) -> bool {
-    let settler_owner = game.units.get(unit).and_then(|unit| {
-        (rules.id == crate::content::STOCK_RULESET_ID && unit.kind == "settler")
-            .then_some(unit.owner)
-    });
+    let settler_owner = (rules.id == crate::content::STOCK_RULESET_ID)
+        .then(|| {
+            game.units
+                .get(unit)
+                .map(|unit| (&unit.kind, unit.owner))
+                .or_else(|| {
+                    game.units
+                        .unplaced(unit)
+                        .map(|unit| (&unit.kind, unit.owner))
+                })
+                .and_then(|(kind, owner)| (kind.as_str() == "settler").then_some(owner))
+        })
+        .flatten();
     remove_unit_core(rules, game, unit, held);
     settler_owner.is_some_and(|owner| {
         crate::engine::defeat::settle_stock_after_settler_destroyed(rules, game, owner)
@@ -111,6 +136,13 @@ pub(crate) fn held_unit_facts(game: &Game, unit: UnitId) -> HeldUnitFacts {
 
 fn remove_unit_core(rules: &Ruleset, game: &mut Game, unit: UnitId, held: Option<HeldUnitFacts>) {
     let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
+        if let Some(unplaced) = game.units.remove_unplaced(unit, held.is_some()) {
+            crate::research_boosts::mark(
+                game,
+                unplaced.owner,
+                crate::research_boosts::Source::Units,
+            );
+        }
         return;
     };
     for levy in &mut game.systems.diplomacy.levies {
@@ -166,6 +198,7 @@ pub(crate) fn defeat_major_at_turn_limit(rules: &Ruleset, game: &mut Game, owner
     for unit in player.units.clone() {
         remove_unit(rules, game, unit);
     }
+    remove_unplaced_owner_units(game, owner, false);
     cede_defeated_major_occupations(game, owner);
 
     use crate::espionage::MissionState;
@@ -247,6 +280,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
             remove_unit(rules, game, unit);
         }
     }
+    remove_unplaced_owner_units(game, owner, stock);
     let player = game.players.get_mut(owner).unwrap();
     player.alive = false;
     if player.kind == crate::model::PlayerKind::Major {
@@ -264,6 +298,17 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
             clear_stock_wars(game, owner);
         }
         crate::systems::retest_victory_after_player_change(game, owner);
+    }
+}
+
+fn remove_unplaced_owner_units(game: &mut Game, owner: PlayerId, delayed: bool) {
+    let ids: Vec<_> = game
+        .units
+        .ids_for_owner_in_slot_order(owner)
+        .filter(|&id| game.units.unplaced(id).is_some())
+        .collect();
+    for id in ids {
+        game.units.remove_unplaced(id, delayed);
     }
 }
 

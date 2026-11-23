@@ -689,8 +689,10 @@ fn bank_allows_signed_unit_work_and_rejects_negative_buildings_and_duplicates() 
 }
 
 #[test]
-fn blocked_deployment_preserves_ready_investment_until_a_slot_opens() {
-    let (rules, mut game, actor, city) = fixture();
+fn authored_blocked_deployment_preserves_ready_investment_until_a_slot_opens() {
+    let mut rules = Ruleset::stock();
+    rules.id = "authored_deployment".into();
+    let (rules, mut game, actor, city) = fixture_for(rules);
     let target = Production::Unit("scout".into());
     production::select(&rules, &mut game, city, target.clone()).unwrap();
     let cost = c6_sim::query::production_cost_in_city(&rules, &game, city, &target).unwrap();

@@ -1013,7 +1013,10 @@ impl CityConstruction<'_, '_, '_> {
             if purchase_cost.is_some_and(|cost| cost > budget) {
                 return Err("insufficient funds".into());
             }
-            if let Production::Unit(order) = item {
+            // Stock surface-unit purchase previews skip the command's deployment check.
+            if let Production::Unit(order) = item
+                && !uses_stock_surface_recruitment(context.content.rules, order.as_str())
+            {
                 require(
                     self.deployment(order.as_str(), context.map),
                     "unit deployment depends on stale or unknown plots",

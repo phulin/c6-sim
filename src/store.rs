@@ -52,6 +52,13 @@ impl<I: Id, T> Store<I, T> {
         self.live += 1;
         id
     }
+    /// Allocate an ID for a record kept outside these slots.
+    pub(crate) fn reserve(&mut self) -> I {
+        let id = I::from_index(self.slots.len());
+        self.slots.push(None);
+        id
+    }
+
     pub fn get(&self, id: I) -> Option<&T> {
         self.slots.get(id.index())?.as_ref()
     }

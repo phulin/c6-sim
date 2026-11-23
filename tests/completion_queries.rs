@@ -2092,7 +2092,7 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
 }
 
 #[test]
-fn purchase_choices_prune_known_cost_and_deployment_blockers() {
+fn stock_purchase_preview_checks_funds_and_leaves_occupancy_to_execution() {
     use c6_sim::{Command, Simulator, engine::Currency};
 
     let (rules, mut game, actor, city) = construction_fixture();
@@ -2129,7 +2129,7 @@ fn purchase_choices_prune_known_cost_and_deployment_blockers() {
         });
         sim.game.players.get_mut(actor).unwrap().units.push(unit);
     }
-    assert!(!construction_commands(&sim).contains(&command));
+    assert!(construction_commands(&sim).contains(&command));
     assert!(sim.validate(actor, &command).is_err());
 }
 
@@ -2291,17 +2291,17 @@ fn land_combat_purchases_follow_the_live_encampment_and_city_center_slots() {
     }
     sim.execute(actor, gold).unwrap();
     let recruited = unit_id(&sim, "spec_ops", encampment);
-    assert_eq!(availability(&sim, &faith), None);
+    assert_eq!(availability(&sim, &faith), Some(Availability::Known));
     assert!(sim.validate(actor, &faith).is_err());
 
     sim.game.units.get_mut(recruited).unwrap().plot = reserve;
     sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Placed;
-    assert_eq!(availability(&sim, &faith), None);
+    assert_eq!(availability(&sim, &faith), Some(Availability::Known));
     assert!(sim.validate(actor, &faith).is_err());
     let d = sim.game.districts.get_mut(district).unwrap();
     d.construction = ConstructionStatus::Complete;
     d.pillaged = true;
-    assert_eq!(availability(&sim, &faith), None);
+    assert_eq!(availability(&sim, &faith), Some(Availability::Known));
     assert!(sim.validate(actor, &faith).is_err());
 
     sim.game.units.get_mut(center_blocker).unwrap().plot = other_reserve;
@@ -2313,6 +2313,247 @@ fn land_combat_purchases_follow_the_live_encampment_and_city_center_slots() {
     assert_eq!(availability(&sim, &faith), Some(Availability::Known));
     sim.execute(actor, faith).unwrap();
     unit_id(&sim, "spec_ops", encampment);
+}
+
+#[test]
+fn stock_recruitment_uses_last_encampment_until_one_sends_it_to_the_center() {
+    use c6_sim::{Command, Simulator, engine::Currency};
+
+    let (rules, mut game, actor, city) = construction_fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    let sites: Vec<_> = game
+        .board
+        .ids()
+        .filter(|&plot| game.board.distance(center, plot) == Some(2))
+        .take(2)
+        .collect();
+    let [first, last] = sites[..] else {
+        panic!("expected two military sites")
+    };
+    add_deployment_district(&mut game, city, first, "encampment");
+    add_deployment_district(&mut game, city, last, "thanh");
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let command = Command::Purchase {
+        city,
+        item: Production::Unit("spec_ops".into()),
+        currency: Currency::Gold,
+    };
+    sim.execute(actor, command.clone()).unwrap();
+    let unit = sim.game.units.ids().next().unwrap();
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, last);
+    sim.game.units.get_mut(unit).unwrap().plot = first;
+    sim.execute(actor, command).unwrap();
+    assert_eq!(sim.game.units.get(UnitId(unit.0 + 1)).unwrap().plot, center);
+}
+
+#[test]
+fn city_center_fallout_checks_active_progress_and_build_charges() {
+    use c6_sim::{
+        Command, Simulator,
+        engine::Currency,
+        production::{self, QueueEdit},
+    };
+
+    let (rules, game, actor, city) = construction_fixture();
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let target = Production::Unit("spec_ops".into());
+    let builder = Production::Unit("builder".into());
+    production::select(&sim.rules, &mut sim.game, city, target.clone()).unwrap();
+    sim.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append {
+                item: builder.clone(),
+            },
+        },
+    )
+    .unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &target).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost + 17).unwrap();
+
+    sim.game
+        .systems
+        .air
+        .fallout
+        .insert(center, sim.game.turn + 10);
+    let buy = |item| Command::Purchase {
+        city,
+        item,
+        currency: Currency::Gold,
+    };
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .allows(&buy(target.clone()))
+            .unwrap()
+    );
+    assert!(sim.validate(actor, &buy(target)).is_err());
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .allows(&buy(builder.clone()))
+            .unwrap()
+    );
+    assert!(sim.validate(actor, &buy(builder.clone())).is_ok());
+
+    production::add(&sim.rules, &mut sim.game, city, 100).unwrap();
+    let c = sim.game.cities.get(city).unwrap();
+    assert_eq!(c.production.as_ref(), Some(&builder));
+    assert_eq!(c.production_bank.overflow, 0);
+    assert_eq!(c.production_bank.invested(&builder), 0);
+    assert!(sim.game.units.is_empty());
+}
+
+#[test]
+fn stock_naval_purchase_falls_back_from_harbor_only_to_an_open_sea_center() {
+    use c6_sim::{Command, Simulator, engine::Currency};
+
+    for open_sea in [false, true] {
+        let (rules, mut game, actor, city) = construction_fixture();
+        let center = game.cities.get(city).unwrap().plot;
+        let harbor = game
+            .board
+            .ids()
+            .find(|&plot| game.board.distance(center, plot) == Some(2))
+            .unwrap();
+        let shore = game.board.neighbors(center)[0];
+        if open_sea {
+            for (index, tile) in game.board.plots.iter_mut().enumerate() {
+                if index != center.0 as usize {
+                    tile.terrain = Terrain::Coast;
+                }
+            }
+        } else {
+            game.board.get_mut(shore).unwrap().terrain = Terrain::Coast;
+        }
+        game.board.get_mut(harbor).unwrap().terrain = Terrain::Coast;
+        add_deployment_district(&mut game, city, harbor, "harbor");
+        let resident = game.units.insert(Unit {
+            owner: actor,
+            kind: "galley".into(),
+            plot: harbor,
+            hp: 100,
+            ..Default::default()
+        });
+        game.players.get_mut(actor).unwrap().units.push(resident);
+        assert_eq!(c6_sim::geography::is_lake(&game, shore), !open_sea);
+        reveal_construction_fixture(&mut game, actor);
+        let mut sim = Simulator {
+            rules: rules.into(),
+            game,
+        };
+        sim.execute(
+            actor,
+            Command::Purchase {
+                city,
+                item: Production::Unit("aircraft_carrier".into()),
+                currency: Currency::Gold,
+            },
+        )
+        .unwrap();
+        let ship = sim.game.units.get(UnitId(resident.0 + 1)).unwrap();
+        assert_eq!(ship.plot, if open_sea { center } else { harbor });
+    }
+}
+
+#[test]
+fn stock_city_recruitment_without_a_legal_plot_preserves_owner_ids_and_gold_upkeep() {
+    use c6_sim::{
+        Command, Simulator,
+        engine::{self, Currency},
+        production, unit_economy,
+    };
+
+    let (rules, mut game, actor, city) = construction_fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    let harbor = game
+        .board
+        .ids()
+        .find(|&plot| game.board.distance(center, plot) == Some(2))
+        .unwrap();
+    let tile = game.board.get_mut(harbor).unwrap();
+    tile.terrain = Terrain::Coast;
+    tile.feature = Some(Feature::Ice);
+    add_deployment_district(&mut game, city, harbor, "harbor");
+    reveal_construction_fixture(&mut game, actor);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let item = Production::Unit("aircraft_carrier".into());
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    production::select(&sim.rules, &mut sim.game, city, item.clone()).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost + 17).unwrap();
+    assert!(engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut Vec::new()
+    ));
+    let bank = &sim.game.cities.get(city).unwrap().production_bank;
+    assert_eq!(bank.invested(&item), 0);
+    assert_eq!(bank.overflow, 17);
+    let charge = query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false).unwrap();
+    let starting_gold = sim.game.players.get(actor).unwrap().gold;
+    sim.execute(
+        actor,
+        Command::Purchase {
+            city,
+            item,
+            currency: Currency::Gold,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold,
+        starting_gold - charge
+    );
+    assert!(sim.game.units.is_empty());
+    assert_eq!(sim.player_view().unwrap().owned_units().count(), 0);
+    assert_eq!(
+        unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor),
+        2 * sim.rules.units["aircraft_carrier"].maintenance,
+    );
+    assert_eq!(
+        sim.game.systems.tactics.strongest_melee[&actor],
+        sim.rules.units["aircraft_carrier"].melee,
+    );
+
+    let saved = serde_json::to_value(&sim.game).unwrap();
+    for id in [0, 1] {
+        assert_eq!(
+            saved["units"]["unplaced"][id.to_string()]["kind"],
+            "aircraft_carrier"
+        );
+        assert!(saved["units"]["slots"][id].is_null());
+        assert!(saved["units"]["plot_entries"][id.to_string()].is_null());
+        let command = Command::MoveUnit {
+            unit: UnitId(id as u32),
+            to: harbor,
+        };
+        assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+        assert!(sim.validate(actor, &command).is_err());
+    }
+    sim.game = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&sim.game).unwrap(), saved);
+    sim.execute(
+        actor,
+        Command::Purchase {
+            city,
+            item: Production::Unit("builder".into()),
+            currency: Currency::Gold,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.ids().collect::<Vec<_>>(), [UnitId(2)]);
 }
 
 #[test]

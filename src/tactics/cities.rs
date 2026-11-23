@@ -3,7 +3,11 @@ use super::*;
 use crate::rules::UnitDef;
 
 pub fn formation_base_strength(game: &Game, id: UnitId) -> i32 {
-    match formation(game, id) {
+    formation_strength(formation(game, id))
+}
+
+fn formation_strength(size: u8) -> i32 {
+    match size {
         2 => 10,
         3 => 17,
         _ => 0,
@@ -272,20 +276,29 @@ pub(super) fn uninjured_city_ranged_strength(
     strongest + crate::modifier::city_policy_ranged_strike_strength(rules, game, city)
 }
 pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
-    let Some(u) = game.units.get(id) else { return };
-    let Some(d) = rules.units.get(u.kind.as_str()) else {
+    let Some((owner, kind, size)) = game
+        .units
+        .get(id)
+        .map(|unit| (unit.owner, &unit.kind, formation(game, id)))
+        .or_else(|| {
+            game.units
+                .unplaced(id)
+                .map(|unit| (unit.owner, &unit.kind, unit.formation.size()))
+        })
+    else {
+        return;
+    };
+    let Some(d) = rules.units.get_kind(kind) else {
         return;
     };
     if !crate::formation_production::eligible(d) {
         return;
     }
-    let owner = u.owner;
-    let melee = base_melee(game, id, u, d);
-    let ranged = if d.ranged > 0 {
-        d.ranged + formation_base_strength(game, id)
-    } else {
-        0
-    };
+    let bonus = formation_strength(size);
+    let melee = crate::diplomacy::unit_melee_override(game, kind.as_str(), owner)
+        .unwrap_or(d.melee)
+        + bonus;
+    let ranged = if d.ranged > 0 { d.ranged + bonus } else { 0 };
     let entry = game
         .systems
         .tactics

@@ -2461,17 +2461,44 @@ fn eligibility(
             if d.can_found && (player.kind != PlayerKind::Major || c.population < 2) {
                 return Err("settler requires major civilization and population two".into());
             }
+            let stock = uses_stock_surface_recruitment(rules, k.as_str());
+            let coast = if d.domain == Domain::Sea {
+                map.any(map.geometry.neighbors(c.plot), |id| {
+                    map.check(id, |tile| {
+                        if stock {
+                            stock_naval_water(map.game, id, tile)
+                        } else {
+                            super::is_water(tile)
+                        }
+                    })
+                })
+            } else {
+                Check::No
+            };
             if d.domain == Domain::Sea {
+                let has_harbor = if stock {
+                    c.districts
+                        .iter()
+                        .filter_map(|id| map.districts.get(id))
+                        .any(|district| {
+                            district.construction == ConstructionStatus::Complete
+                                && stock_military_district(district.kind.as_str(), Domain::Sea)
+                        })
+                } else {
+                    deployment_district_plots(rules, c, map, "harbor")
+                        .next()
+                        .is_some()
+                };
                 require(
-                    Check::from(
-                        deployment_district_plots(rules, c, map, "harbor")
-                            .next()
-                            .is_some(),
-                    )
-                    .or(map.any(map.geometry.neighbors(c.plot), |id| {
-                        map.check(id, super::is_water)
-                    })),
-                    "naval unit requires coastal city or operating harbor",
+                    Check::from(has_harbor).or(coast),
+                    "naval unit requires coastal city or Harbor",
+                    unknown,
+                )?;
+            }
+            if stock {
+                require(
+                    stock_training_available(rules, c, map, d, coast),
+                    "unit requires a recruiting site without enemy occupation, pillage, or fallout",
                     unknown,
                 )?;
             }
@@ -3453,6 +3480,293 @@ pub(super) fn truth_can_place_district(
         AcquisitionMethod::Selection,
     )
 }
+pub(crate) fn uses_stock_surface_recruitment(rules: &Ruleset, key: &str) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+        && rules.units.get(key).is_some_and(|definition| {
+            definition.domain != Domain::Air
+                && definition.class != UnitClass::Religious
+                && matches!(
+                    definition.acquisition,
+                    UnitAcquisition::Trainable | UnitAcquisition::PurchaseOnly
+                )
+        })
+}
+
+fn stock_military_district(kind: &str, domain: Domain) -> bool {
+    match domain {
+        Domain::Land => matches!(kind, "encampment" | "ikanda" | "thanh"),
+        Domain::Sea => matches!(kind, "harbor" | "royal_navy_dockyard" | "cothon"),
+        Domain::Air => false,
+    }
+}
+
+fn stock_military_districts<'a>(
+    game: &'a Game,
+    city: &'a City,
+    domain: Domain,
+) -> impl Iterator<Item = &'a District> {
+    city.districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .filter(move |district| {
+            district.construction == ConstructionStatus::Complete
+                && stock_military_district(district.kind.as_str(), domain)
+        })
+}
+
+fn stock_plot_occupants<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    plot: PlotId,
+) -> impl Iterator<Item = (UnitId, &'a Unit, &'a UnitDef)> {
+    game.units.iter().filter_map(move |(id, unit)| {
+        if unit.plot != plot
+            || unit.kind == "spy"
+            || crate::trade::is_trader(&unit.kind)
+            || crate::religion::religious_kind(unit.kind.as_str())
+        {
+            return None;
+        }
+        Some((id, unit, rules.units.get_kind(&unit.kind)?))
+    })
+}
+
+fn stock_combatant(definition: &UnitDef) -> bool {
+    definition.melee > 0 || definition.ranged > 0 || definition.bombard > 0
+}
+
+fn stock_enemy_occupies(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    plot: PlotId,
+    includes: impl Fn(UnitId) -> bool,
+) -> bool {
+    stock_plot_occupants(rules, game, plot).any(|(id, unit, definition)| {
+        unit.hp > 0
+            && definition.domain != Domain::Air
+            && stock_combatant(definition)
+            && crate::systems::is_at_war(game, owner, unit.owner)
+            && includes(id)
+    })
+}
+
+fn stock_naval_water(game: &Game, plot: PlotId, tile: &Plot) -> bool {
+    super::is_navigable_water(tile) && crate::geography::passable(game, plot)
+}
+
+fn stock_naval_center(game: &Game, city: &City, require_open_sea: bool) -> bool {
+    game.board.neighbors(city.plot).into_iter().any(|plot| {
+        game.board
+            .get(plot)
+            .is_some_and(|tile| stock_naval_water(game, plot, tile))
+            && (!require_open_sea || !crate::geography::is_lake(game, plot))
+    })
+}
+
+fn stock_recruitment_terrain(game: &Game, plot: PlotId, domain: Domain) -> bool {
+    game.board.get(plot).is_some_and(|tile| match domain {
+        Domain::Land => land_deployment_terrain(tile) && crate::geography::passable(game, plot),
+        Domain::Sea => stock_naval_water(game, plot, tile),
+        Domain::Air => false,
+    })
+}
+
+fn stock_surface_center(game: &Game, city: &City, domain: Domain) -> bool {
+    if domain == Domain::Sea {
+        stock_naval_center(game, city, false)
+    } else {
+        stock_recruitment_terrain(game, city.plot, domain)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct StockTrainingSite {
+    pillaged: Check,
+    contaminated: Check,
+    occupied: Check,
+}
+
+fn stock_training_site(
+    rules: &Ruleset,
+    city: &City,
+    map: &PlacementMap<'_>,
+    kind: &str,
+) -> StockTrainingSite {
+    let districts = || {
+        city.districts
+            .iter()
+            .filter_map(|id| map.districts.get(id))
+            .filter(|district| district.kind.as_str() == kind)
+    };
+    let first_district = districts().next();
+    let first_plot = first_district
+        .map(|district| district.plot)
+        .or_else(|| (kind == "city_center").then_some(city.plot));
+    let contaminated = |plot| map.check(plot, |_| map.contaminated.contains(&plot));
+    let fallout = if first_district.is_some() {
+        map.any(districts().map(|district| district.plot), contaminated)
+    } else {
+        first_plot.map_or(Check::No, contaminated)
+    };
+    let occupied = first_plot.map_or(Check::No, |plot| {
+        map.check(plot, |_| {
+            stock_enemy_occupies(rules, map.game, city.owner, plot, |id| {
+                matches!(map.tiles, Tiles::Truth(_))
+                    || crate::visibility::unit_visible(rules, map.game, city.owner, id)
+            })
+        })
+    });
+    StockTrainingSite {
+        pillaged: Check::from(
+            first_district.is_some() && districts().all(|district| district.pillaged),
+        ),
+        contaminated: fallout,
+        occupied,
+    }
+}
+
+fn stock_training_available(
+    rules: &Ruleset,
+    city: &City,
+    map: &PlacementMap<'_>,
+    definition: &UnitDef,
+    coast: Check,
+) -> Check {
+    let center = stock_training_site(rules, city, map, "city_center");
+    let inland = if definition.domain == Domain::Sea {
+        coast.not()
+    } else {
+        Check::No
+    };
+    let mut sites = city
+        .districts
+        .iter()
+        .filter_map(|id| map.districts.get(id))
+        .filter(|district| {
+            stock_combatant(definition)
+                && district.construction == ConstructionStatus::Complete
+                && stock_military_district(district.kind.as_str(), definition.domain)
+        })
+        .peekable();
+    // Each completed military district type contributes its conditions against the Center.
+    let status = if sites.peek().is_some() {
+        sites.fold(
+            StockTrainingSite {
+                pillaged: Check::No,
+                contaminated: Check::No,
+                occupied: Check::No,
+            },
+            |prior, district| {
+                let site = stock_training_site(rules, city, map, district.kind.as_str());
+                StockTrainingSite {
+                    pillaged: prior
+                        .pillaged
+                        .or(site.pillaged.and(center.pillaged.or(inland))),
+                    contaminated: prior
+                        .contaminated
+                        .or(site.contaminated.and(center.contaminated.or(inland))),
+                    occupied: prior
+                        .occupied
+                        .or(site.occupied.and(center.occupied.or(inland))),
+                }
+            },
+        )
+    } else {
+        StockTrainingSite {
+            occupied: Check::No,
+            ..center
+        }
+    };
+    let blocked = status.occupied.or(if definition.charges > 0 {
+        status.pillaged.and(status.contaminated.not())
+    } else {
+        status.pillaged.or(status.contaminated)
+    });
+    blocked.not()
+}
+
+/// The purchase command tests City Center and military district slots before payment.
+pub(crate) fn stock_purchase_deployment_available(
+    rules: &Ruleset,
+    game: &Game,
+    id: CityId,
+    key: &str,
+) -> bool {
+    let Some(city) = game.cities.get(id) else {
+        return false;
+    };
+    let Some(definition) = rules.units.get(key) else {
+        return false;
+    };
+    let free = |plot| {
+        key == "spy"
+            || crate::trade::is_trader(key)
+            || !stock_plot_occupants(rules, game, plot).any(|(_, _, occupant)| {
+                occupant.domain == definition.domain
+                    && occupant.formation_class() == definition.formation_class()
+            }) && !(definition.formation_class() == FormationClass::Civilian
+                && game.systems.culture.people.iter().any(|person| {
+                    person.on_map().is_some_and(|(at, _)| at == plot)
+                        && if crate::culture::person_is_admiral(person) {
+                            definition.domain == Domain::Sea
+                        } else {
+                            definition.domain == Domain::Land
+                        }
+                }))
+    };
+    stock_military_districts(game, city, definition.domain).any(|district| {
+        !district.pillaged
+            && !city
+                .districts
+                .iter()
+                .filter_map(|id| game.districts.get(*id))
+                .find(|first| first.kind == district.kind)
+                .is_some_and(|first| {
+                    stock_enemy_occupies(rules, game, city.owner, first.plot, |_| true)
+                })
+            && free(district.plot)
+    }) || (stock_surface_center(game, city, definition.domain) && free(city.plot))
+}
+
+fn stock_recruitment_plot(rules: &Ruleset, game: &Game, city: &City, key: &str) -> Option<PlotId> {
+    let definition = rules.units.get(key)?;
+    let center_valid = stock_surface_center(game, city, definition.domain);
+    let center = center_valid.then_some(city.plot);
+    if definition.melee <= 0 {
+        return center;
+    }
+    let major = game
+        .players
+        .get(city.owner)
+        .is_some_and(|owner| owner.kind == PlayerKind::Major);
+    let map = truth_map(game);
+    let preferred = stock_military_districts(game, city, definition.domain).filter(|district| {
+        let status = stock_training_site(rules, city, &map, district.kind.as_str());
+        status.pillaged == Check::No
+            && status.contaminated == Check::No
+            && (!major || status.occupied == Check::No)
+    });
+    let occupied = |plot| {
+        stock_plot_occupants(rules, game, plot)
+            .any(|(_, _, other)| other.formation_class() == definition.formation_class())
+    };
+    // Later eligible districts replace earlier choices. A Center fallback ends the scan.
+    let mut site = None;
+    for district in preferred {
+        if center_valid
+            && occupied(district.plot)
+            && !occupied(city.plot)
+            && (definition.domain != Domain::Sea || stock_naval_center(game, city, true))
+        {
+            return center;
+        }
+        site = Some(district.plot);
+    }
+    let Some(plot) = site else { return center };
+    stock_recruitment_terrain(game, plot, definition.domain).then_some(plot)
+}
+
 pub(crate) struct UnitDeployment {
     pub(crate) plot: PlotId,
     pub(crate) air_base: Option<crate::air::Base>,
@@ -3474,6 +3788,13 @@ pub(crate) fn truth_unit_recruitment(
     city: CityId,
     key: &str,
 ) -> Option<UnitDeployment> {
+    if uses_stock_surface_recruitment(rules, key) {
+        let plot = stock_recruitment_plot(rules, game, game.cities.get(city)?, key)?;
+        return Some(UnitDeployment {
+            plot,
+            air_base: None,
+        });
+    }
     truth_deployment(rules, game, city, key, true)
 }
 

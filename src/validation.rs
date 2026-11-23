@@ -43,19 +43,27 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
             .owner_rosters_valid(|owner| game.players.contains(owner)),
         "invalid owner-local unit roster",
     )?;
-    require(
-        game.players.ids().all(|owner| {
-            game.units
-                .units_for_owner_in_slot_order_including_held(owner)
-                .all(|(_, unit, held)| {
-                    held.is_none()
-                        || (rules.id == crate::content::STOCK_RULESET_ID
-                            && rules.units.contains_key(unit.kind.as_str())
-                            && game.board.get(unit.plot).is_some())
-                })
-        }),
-        "invalid held owner-local unit",
-    )?;
+    for owner in game.players.ids() {
+        for (_, unit) in game.units.owner_roster(owner) {
+            match unit {
+                OwnerRosterUnit::Placed(unit, Some(_)) => require(
+                    rules.id == crate::content::STOCK_RULESET_ID
+                        && rules.units.contains_key(unit.kind.as_str())
+                        && game.board.get(unit.plot).is_some(),
+                    "invalid held owner-local unit",
+                )?,
+                OwnerRosterUnit::Unplaced(unit, _) => require(
+                    crate::query::construction::uses_stock_surface_recruitment(
+                        rules,
+                        unit.kind.as_str(),
+                    ) && (unit.formation == UnitFormation::Single
+                        || crate::formation_production::eligible(&rules.units[unit.kind.as_str()])),
+                    "invalid unplaced city recruitment",
+                )?,
+                OwnerRosterUnit::Placed(_, None) => {}
+            }
+        }
+    }
     crate::movement::portals::validate(rules, game)?;
     validate_entities(rules, game)?;
     crate::ordinary_content::validate_plaza_state(rules, game)?;

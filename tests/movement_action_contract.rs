@@ -189,7 +189,7 @@ fn builder_purchase_uses_the_city_center_beside_support() {
         currency: Currency::Gold,
     };
     let blocked = buy("battering_ram");
-    assert!(!sim.player_view().unwrap().allows(&blocked).unwrap());
+    assert!(sim.player_view().unwrap().allows(&blocked).unwrap());
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(ACTOR, blocked).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);

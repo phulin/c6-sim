@@ -88,16 +88,14 @@ fn disband_stock_units(
         let mut chosen = None;
         let mut fewest_children = usize::MAX;
         let mut fewest_promotions = usize::MAX;
-        for (id, unit, held) in game
-            .units
-            .units_for_owner_in_slot_order_including_held(actor)
-        {
-            let Some(def) = rules.units.get(unit.kind.as_str()) else {
+        for (id, unit) in game.units.owner_roster(actor) {
+            let Some(def) = rules.units.get_kind(unit.kind()) else {
                 continue;
             };
             if def.maintenance <= discount {
                 continue;
             }
+            let held = unit.held();
             let delayed = held.is_some();
             let children = if delayed {
                 0
@@ -108,7 +106,12 @@ fn disband_stock_units(
                 || crate::espionage::acquired_promotion_count(game, id),
                 |facts| facts.spy_acquired_promotions,
             );
-            let promotions = unit.promotions.len() + usize::from(spy_promotions);
+            let promotions = match unit {
+                crate::model::OwnerRosterUnit::Placed(unit, _) => {
+                    unit.promotions.len() + usize::from(spy_promotions)
+                }
+                crate::model::OwnerRosterUnit::Unplaced(..) => 0,
+            };
             // Each running minimum can independently change the choice.
             if children < fewest_children {
                 chosen = Some((id, delayed));
@@ -202,4 +205,52 @@ pub(crate) fn validate_state(game: &Game) -> Result<(), String> {
         return Err("invalid bankruptcy settlement history".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        model::UnitOrder,
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn stock_bankruptcy_disbands_unplaced_units_and_reclaims_delayed_slots() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        game.units = Default::default();
+        game.players.get_mut(actor).unwrap().units.clear();
+        let order = UnitOrder::from("aircraft_carrier");
+        let first = crate::lifecycle::insert_unplaced_unit(&mut game, actor, &order);
+        let second = crate::lifecycle::insert_unplaced_unit(&mut game, actor, &order);
+        game.players.get_mut(actor).unwrap().gold = -2_000;
+        assert_eq!(
+            settle(&rules, &mut game, actor),
+            [disband_event(actor, first)]
+        );
+        assert!(game.units.unplaced(first).is_none());
+        assert!(game.units.unplaced(second).is_some());
+        assert_eq!(
+            game.units
+                .owner_roster(actor)
+                .map(|(id, unit)| (id, unit.held().is_some()))
+                .collect::<Vec<_>>(),
+            [(first, true), (second, false)],
+        );
+        let saved = serde_json::to_string(&game.units).unwrap();
+        game.units = serde_json::from_str(&saved).unwrap();
+        let mut close = game.units.begin_owner_unit_close(actor);
+        assert!(close.next_live(&game.units).is_none());
+        close.finish(&mut game.units);
+        let next = crate::lifecycle::insert_unplaced_unit(&mut game, actor, &order);
+        assert_eq!(next, UnitId(second.0 + 1));
+        assert_eq!(
+            game.units
+                .ids_for_owner_in_slot_order(actor)
+                .collect::<Vec<_>>(),
+            [next, second]
+        );
+    }
 }

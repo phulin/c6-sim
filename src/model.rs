@@ -1287,9 +1287,18 @@ pub struct Unit {
 pub struct UnitStore {
     store: Store<UnitId, Shared<StoredUnit>>,
     last_plot_entry: u64,
+    unplaced: Shared<BTreeMap<UnitId, UnplacedUnit>>,
     owner_rosters: Shared<BTreeMap<PlayerId, Shared<OwnerUnitRoster>>>,
     detached_owner_units: Option<Shared<BTreeSet<UnitId>>>,
     names: Option<Arc<UnitTypeNames>>,
+}
+
+/// A stock city recruitment whose initial plot refused placement.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct UnplacedUnit {
+    pub(crate) owner: PlayerId,
+    pub(crate) kind: UnitKind,
+    pub(crate) formation: UnitFormation,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1316,6 +1325,31 @@ enum OwnerUnitSlot {
         #[serde(default)]
         facts: HeldUnitFacts,
     },
+    HeldUnplaced {
+        id: UnitId,
+        unplaced: UnplacedUnit,
+    },
+}
+
+pub(crate) enum OwnerRosterUnit<'a> {
+    Placed(&'a Unit, Option<HeldUnitFacts>),
+    Unplaced(&'a UnplacedUnit, bool),
+}
+
+impl<'a> OwnerRosterUnit<'a> {
+    pub(crate) fn kind(&self) -> &'a UnitKind {
+        match self {
+            Self::Placed(unit, _) => &unit.kind,
+            Self::Unplaced(unit, _) => &unit.kind,
+        }
+    }
+
+    pub(crate) fn held(&self) -> Option<HeldUnitFacts> {
+        match self {
+            Self::Placed(_, held) => *held,
+            Self::Unplaced(_, held) => held.then(HeldUnitFacts::default),
+        }
+    }
 }
 
 impl OwnerUnitRoster {
@@ -1328,7 +1362,7 @@ impl OwnerUnitRoster {
         }
     }
 
-    fn remove(&mut self, id: UnitId, held: Option<(&Shared<Unit>, HeldUnitFacts)>) -> bool {
+    fn remove(&mut self, id: UnitId, held: Option<OwnerUnitSlot>) -> bool {
         let Some(slot) = self
             .slots
             .iter()
@@ -1336,16 +1370,10 @@ impl OwnerUnitRoster {
         else {
             return false;
         };
-        if let Some((unit, facts)) = held {
-            self.slots[slot] = Some(OwnerUnitSlot::Held {
-                id,
-                unit: unit.clone(),
-                facts,
-            });
-        } else {
-            self.slots[slot] = None;
+        if held.is_none() {
             self.released.push(slot);
         }
+        self.slots[slot] = held;
         true
     }
 }
@@ -1363,9 +1391,11 @@ impl OwnerUnitClose {
         let roster = units.owner_rosters.get(&self.owner)?;
         for slot in self.remaining.by_ref() {
             match &roster.slots[slot] {
-                Some(OwnerUnitSlot::Live(id)) => return Some(*id),
-                Some(OwnerUnitSlot::Held { .. }) => self.delayed.push(slot),
-                None => {}
+                Some(OwnerUnitSlot::Live(id)) if units.contains(*id) => return Some(*id),
+                Some(OwnerUnitSlot::Held { .. } | OwnerUnitSlot::HeldUnplaced { .. }) => {
+                    self.delayed.push(slot)
+                }
+                Some(OwnerUnitSlot::Live(_)) | None => {}
             }
         }
         None
@@ -1380,7 +1410,7 @@ impl OwnerUnitClose {
         for slot in self.delayed {
             debug_assert!(matches!(
                 roster.slots[slot],
-                Some(OwnerUnitSlot::Held { .. })
+                Some(OwnerUnitSlot::Held { .. } | OwnerUnitSlot::HeldUnplaced { .. })
             ));
             roster.slots[slot] = None;
             roster.released.push(slot);
@@ -1427,13 +1457,19 @@ impl Serialize for UnitStore {
         }
 
         let has_rosters = !self.owner_rosters.is_empty();
+        let has_unplaced = !self.unplaced.is_empty();
         let mut saved = serializer.serialize_struct(
             "UnitStore",
-            3 + usize::from(has_rosters) + usize::from(self.detached_owner_units.is_some()),
+            3 + usize::from(has_rosters)
+                + usize::from(has_unplaced)
+                + usize::from(self.detached_owner_units.is_some()),
         )?;
         saved.serialize_field("slots", &Slots(&self.store))?;
         saved.serialize_field("last_plot_entry", &self.last_plot_entry)?;
         saved.serialize_field("plot_entries", &PlotEntries(&self.store))?;
+        if has_unplaced {
+            saved.serialize_field("unplaced", &self.unplaced)?;
+        }
         if has_rosters {
             saved.serialize_field("owner_rosters", &self.owner_rosters)?;
         }
@@ -1485,6 +1521,8 @@ impl<'de> Deserialize<'de> for UnitStore {
             #[serde(default)]
             owner_rosters: Option<BTreeMap<PlayerId, Shared<OwnerUnitRoster>>>,
             #[serde(default)]
+            unplaced: Shared<BTreeMap<UnitId, UnplacedUnit>>,
+            #[serde(default)]
             detached_owner_units: Option<Shared<BTreeSet<UnitId>>>,
         }
 
@@ -1494,6 +1532,7 @@ impl<'de> Deserialize<'de> for UnitStore {
             plot_entries,
             owner_rosters,
             detached_owner_units,
+            unplaced,
         } = Saved::deserialize(deserializer)?;
         // Leave room for future placements even in a snapshot with an authored counter.
         if last_plot_entry > i64::MAX as u64 {
@@ -1536,6 +1575,7 @@ impl<'de> Deserialize<'de> for UnitStore {
             last_plot_entry,
             owner_rosters: owner_rosters.into(),
             detached_owner_units,
+            unplaced,
             names: None,
         };
         if !units.owner_rosters_valid(|_| true) {
@@ -1561,7 +1601,37 @@ impl UnitStore {
         id
     }
 
-    /// Live units in ascending owner-local slot order.
+    pub(crate) fn insert_unplaced(&mut self, unit: UnplacedUnit) -> UnitId {
+        let id = self.store.reserve();
+        self.owner_rosters.entry(unit.owner).or_default().insert(id);
+        self.unplaced.insert(id, unit);
+        id
+    }
+
+    pub(crate) fn unplaced(&self, id: UnitId) -> Option<&UnplacedUnit> {
+        self.unplaced.get(&id)
+    }
+
+    pub(crate) fn live_unplaced_units(
+        &self,
+        owner: PlayerId,
+    ) -> impl Iterator<Item = &UnplacedUnit> {
+        self.unplaced
+            .values()
+            .filter(move |unit| unit.owner == owner)
+    }
+
+    pub(crate) fn remove_unplaced(&mut self, id: UnitId, delayed: bool) -> Option<UnplacedUnit> {
+        let unit = self.unplaced.remove(&id)?;
+        let held = delayed.then(|| OwnerUnitSlot::HeldUnplaced {
+            id,
+            unplaced: unit.clone(),
+        });
+        self.release_owner_slot(unit.owner, id, held);
+        Some(unit)
+    }
+
+    /// Live units, including unplaced units, in ascending owner-local slot order.
     pub(crate) fn ids_for_owner_in_slot_order(
         &self,
         owner: PlayerId,
@@ -1576,18 +1646,48 @@ impl UnitStore {
             })
     }
 
+    pub(crate) fn owner_roster_count(&self, owner: PlayerId) -> usize {
+        self.owner_rosters
+            .get(&owner)
+            .map_or(0, |roster| roster.slots.len() - roster.released.len())
+    }
+
     /// Live units and delayed-death records in ascending owner-local slot order.
-    pub(crate) fn units_for_owner_in_slot_order_including_held(
+    pub(crate) fn owner_roster(
         &self,
         owner: PlayerId,
-    ) -> impl Iterator<Item = (UnitId, &Unit, Option<HeldUnitFacts>)> + '_ {
+    ) -> impl Iterator<Item = (UnitId, OwnerRosterUnit<'_>)> {
         self.owner_rosters
             .get(&owner)
             .into_iter()
             .flat_map(|roster| &roster.slots)
             .filter_map(|slot| match slot.as_ref()? {
-                OwnerUnitSlot::Live(id) => Some((*id, self.get(*id)?, None)),
-                OwnerUnitSlot::Held { id, unit, facts } => Some((*id, &**unit, Some(*facts))),
+                OwnerUnitSlot::Live(id) => {
+                    let unit = if let Some(unit) = self.get(*id) {
+                        OwnerRosterUnit::Placed(unit, None)
+                    } else {
+                        OwnerRosterUnit::Unplaced(self.unplaced(*id)?, false)
+                    };
+                    Some((*id, unit))
+                }
+                OwnerUnitSlot::Held { id, unit, facts } => {
+                    Some((*id, OwnerRosterUnit::Placed(unit, Some(*facts))))
+                }
+                OwnerUnitSlot::HeldUnplaced { id, unplaced } => {
+                    Some((*id, OwnerRosterUnit::Unplaced(unplaced, true)))
+                }
+            })
+    }
+
+    /// Map units and their delayed-death records in owner-local slot order.
+    pub(crate) fn units_for_owner_in_slot_order_including_held(
+        &self,
+        owner: PlayerId,
+    ) -> impl Iterator<Item = (UnitId, &Unit, Option<HeldUnitFacts>)> + '_ {
+        self.owner_roster(owner)
+            .filter_map(|(id, unit)| match unit {
+                OwnerRosterUnit::Placed(unit, held) => Some((id, unit, held)),
+                OwnerRosterUnit::Unplaced(..) => None,
             })
     }
 
@@ -1608,7 +1708,9 @@ impl UnitStore {
                     Some(OwnerUnitSlot::Live(id))
                         if !available
                             && seen.insert(*id)
-                            && self.get(*id).is_some_and(|u| u.owner == owner) => {}
+                            && (self.get(*id).is_some_and(|u| u.owner == owner)
+                                || (self.store.is_tombstone(*id)
+                                    && self.unplaced(*id).is_some_and(|u| u.owner == owner))) => {}
                     Some(OwnerUnitSlot::Held { id, unit, facts })
                         if !available
                             && unit.owner == owner
@@ -1616,6 +1718,11 @@ impl UnitStore {
                             && usize::from(facts.spy_acquired_promotions)
                                 <= crate::espionage::PROMOTIONS.len()
                             && (self.contains(*id) || self.store.is_tombstone(*id)) => {}
+                    Some(OwnerUnitSlot::HeldUnplaced { id, unplaced })
+                        if !available
+                            && unplaced.owner == owner
+                            && self.store.is_tombstone(*id)
+                            && self.unplaced(*id).is_none() => {}
                     None if available => {}
                     _ => return false,
                 }
@@ -1628,26 +1735,21 @@ impl UnitStore {
                 }
             }
         }
-        seen.len() == self.len()
+        seen.len() == self.len() + self.unplaced.len()
     }
 
-    fn release_owner_slot(
-        &mut self,
-        owner: PlayerId,
-        id: UnitId,
-        held: Option<(&Shared<Unit>, HeldUnitFacts)>,
-    ) {
+    fn release_owner_slot(&mut self, owner: PlayerId, id: UnitId, held: Option<OwnerUnitSlot>) {
         if self
             .owner_rosters
             .get_mut(&owner)
-            .is_some_and(|roster| roster.remove(id, held))
+            .is_some_and(|roster| roster.remove(id, held.clone()))
         {
             return;
         }
         // Raw fixture edits can change Unit.owner without transferring the slot.
         self.owner_rosters
             .values_mut()
-            .any(|roster| roster.remove(id, held));
+            .any(|roster| roster.remove(id, held.clone()));
     }
 
     pub(crate) fn transfer_owner(
@@ -1663,12 +1765,12 @@ impl UnitStore {
                 .as_ref()
                 .is_some_and(|units| units.contains(&id));
             if !detached {
-                let held = held.map(|facts| (Shared::from(self.get(id).unwrap().clone()), facts));
-                self.release_owner_slot(
-                    owner,
+                let held = held.map(|facts| OwnerUnitSlot::Held {
                     id,
-                    held.as_ref().map(|(unit, facts)| (unit, *facts)),
-                );
+                    unit: self.get(id).unwrap().clone().into(),
+                    facts,
+                });
+                self.release_owner_slot(owner, id, held);
                 self.owner_rosters.entry(recipient).or_default().insert(id);
             }
             self.get_mut(id).unwrap().owner = recipient;
@@ -1694,13 +1796,17 @@ impl UnitStore {
             return;
         };
         let owner = unit.owner;
-        let held = held.map(|facts| (Shared::from(unit.clone()), facts));
+        let held = held.map(|facts| OwnerUnitSlot::Held {
+            id,
+            unit: unit.clone().into(),
+            facts,
+        });
         if self
             .detached_owner_units
             .get_or_insert_with(Shared::default)
             .insert(id)
         {
-            self.release_owner_slot(owner, id, held.as_ref().map(|(unit, facts)| (unit, *facts)));
+            self.release_owner_slot(owner, id, held);
         }
     }
 
@@ -1824,7 +1930,15 @@ impl UnitStore {
             .as_mut()
             .is_some_and(|detached| detached.remove(&id))
         {
-            self.release_owner_slot(unit.owner, id, Some((&unit, facts)));
+            self.release_owner_slot(
+                unit.owner,
+                id,
+                Some(OwnerUnitSlot::Held {
+                    id,
+                    unit: unit.clone(),
+                    facts,
+                }),
+            );
         }
         Some(unit)
     }
@@ -1833,6 +1947,9 @@ impl UnitStore {
         let names = rules.units.names();
         self.names = Some(Arc::clone(&names));
         for (_, unit) in self.iter_mut() {
+            unit.kind.bind(&names);
+        }
+        for unit in self.unplaced.values_mut() {
             unit.kind.bind(&names);
         }
         names
