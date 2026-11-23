@@ -187,25 +187,23 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
                 }
             }
         }
-        for &plot in observer.observed {
-            let absent: Vec<_> = self
-                .records_by_plot
-                .get(&plot)
-                .into_iter()
-                .flatten()
-                .filter(|id| !found.contains_key(id))
-                .copied()
-                .collect();
-            for id in absent {
-                if self
-                    .records
-                    .get(&id)
-                    .is_some_and(&mut could_remain_undetected)
-                {
-                    self.clear_current(id, plot);
-                } else {
-                    self.forget(id, &position);
-                }
+        let mut absent = Vec::new();
+        visit_observed_sites(observer.observed, &self.records_by_plot, |plot, ids| {
+            absent.extend(
+                ids.iter()
+                    .filter(|id| !found.contains_key(id))
+                    .map(|&id| (plot, id)),
+            );
+        });
+        for (plot, id) in absent {
+            if self
+                .records
+                .get(&id)
+                .is_some_and(&mut could_remain_undetected)
+            {
+                self.clear_current(id, plot);
+            } else {
+                self.forget(id, &position);
             }
         }
         for (id, (record, current)) in found {
@@ -671,5 +669,57 @@ mod tests {
             });
             assert_eq!(results, [(PlotId(2), vec![4]), (PlotId(7), vec![1, 0])]);
         }
+    }
+
+    #[test]
+    fn sparse_stale_sightings_keep_fogged_records_and_plot_order() {
+        let mut known = Sightings::default();
+        let initial_plots = [PlotId(2), PlotId(4), PlotId(8)].into();
+        let carrier_ranges = BTreeMap::new();
+        let mut observer = Observer {
+            actor: PlayerId(0),
+            visible: &initial_plots,
+            observed: &initial_plots,
+            sight_changed: false,
+            reconcile_roster: false,
+            passage: None,
+            emergency_partners: &[],
+            detects_in_passage: false,
+            carrier_ranges: &carrier_ranges,
+        };
+        let record = |id, plot| (id, ((id, PlotId(plot)), true));
+        let position = |&(_, plot): &(u32, PlotId)| plot;
+        known.update(
+            &observer,
+            [
+                record(1, 4),
+                record(2, 2),
+                record(3, 4),
+                record(4, 8),
+                record(5, 2),
+            ]
+            .into(),
+            position,
+            |_| false,
+        );
+
+        let observed = (1..8).map(PlotId).collect();
+        observer.visible = &observed;
+        observer.observed = &observed;
+        observer.sight_changed = true;
+        let mut assessed = Vec::new();
+        known.update(&observer, [record(5, 6)].into(), position, |&(id, _)| {
+            assessed.push(id);
+            id == 1
+        });
+
+        assert_eq!(assessed, [2, 1, 3]);
+        assert_eq!(known.last_seen(1), Some(&(1, PlotId(4))));
+        assert!(known.current(1).is_none());
+        assert!(known.last_seen(2).is_none());
+        assert!(known.last_seen(3).is_none());
+        assert_eq!(known.last_seen(4), Some(&(4, PlotId(8))));
+        assert!(known.current(4).is_none());
+        assert_eq!(known.current(5), Some(&(5, PlotId(6))));
     }
 }
