@@ -10,38 +10,12 @@ use crate::{
     visibility::intelligence::PlayerEntityKnowledge,
 };
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Observation {
-    pub visible_villages: BTreeSet<PlotId>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub visible_outposts: BTreeSet<PlotId>,
-    /// Only this observer's own camp assignments.
-    pub missions: BTreeMap<UnitId, UnitMission>,
-}
-
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum UnitMission {
     Guard,
     Scout { return_to: Option<PlotId> },
     Raid { destination: Option<PlotId> },
     Captive { outpost: Option<PlotId> },
-}
-
-pub fn observe(game: &Game, actor: PlayerId) -> Observation {
-    let mut view = observe_movement(game, actor);
-    let assignments = &game.systems.npc;
-    // Captures in older saves have an origin but no saved outpost association.
-    let legacy = (barbarian(game) == Some(actor)).then_some(&game.systems.tactics.civilian_origins);
-    view.missions = assignments
-        .units
-        .keys()
-        .chain(assignments.captives.keys())
-        .chain(legacy.into_iter().flat_map(|origins| origins.keys()))
-        .filter_map(|&id| {
-            unit_mission(game, actor, id, legacy.is_some()).map(|mission| (id, mission))
-        })
-        .collect();
-    view
 }
 
 fn unit_mission(
@@ -67,31 +41,9 @@ fn unit_mission(
             },
         });
     }
+    // Captures in older saves have an origin but no saved outpost association.
     (legacy_captives && game.systems.tactics.civilian_origins.contains_key(&id))
         .then_some(UnitMission::Captive { outpost: None })
-}
-
-pub(crate) fn observe_movement(game: &Game, actor: PlayerId) -> Observation {
-    let Some(player) = game.players.get(actor) else {
-        return Observation::default();
-    };
-    Observation {
-        visible_villages: game
-            .systems
-            .npc
-            .villages
-            .intersection(&player.visible)
-            .copied()
-            .collect(),
-        visible_outposts: game
-            .world
-            .camps
-            .keys()
-            .copied()
-            .filter(|plot| player.visible.contains(plot))
-            .collect(),
-        ..Default::default()
-    }
 }
 
 /// The policy's scoring inputs at an actor's decision boundary.

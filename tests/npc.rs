@@ -178,13 +178,12 @@ fn movement_claims_village_once_and_player_knowledge_respects_fog() {
     player.discovered.insert(distant);
     player.known_plots.insert(distant, remembered);
 
-    let view = npc::observe(&sim.game, actor);
     let player_view = sim.player_view().unwrap();
     assert!(player_view.is_visible(plot));
     assert!(!player_view.is_visible(distant));
     assert!(player_view.known_plot(distant).is_some());
-    assert!(view.visible_villages.contains(&plot));
-    assert!(!view.visible_villages.contains(&distant));
+    assert!(player_view.visible_tribal_village(plot));
+    assert!(!player_view.visible_tribal_village(distant));
 
     let before = sim.game.rng.clone();
     let snapshot = sim.snapshot_json().unwrap();
@@ -593,8 +592,29 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
     );
 
     refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(npc::observe(&sim.game, PlayerId(0)).missions.is_empty());
     let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), owner);
+    assert!(matches!(
+        view.known_npc_mission(scout),
+        Some(npc::UnitMission::Scout { return_to: Some(plot) }) if plot == home
+    ));
+    let mut major_activation = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    major_activation.execute(owner, Command::EndTurn).unwrap();
+    let major_view = major_activation.player_view().unwrap();
+    assert_eq!(major_view.player(), PlayerId(0));
+    assert!(major_view.is_visible(approach));
+    assert!(
+        major_view
+            .entity_knowledge()
+            .unwrap()
+            .units
+            .current(scout)
+            .is_some()
+    );
+    assert!(major_view.known_npc_mission(scout).is_none());
     let mut policy = NpcPolicy::new(3);
     assert_eq!(
         policy.choose_view(&view).unwrap(),
@@ -1187,8 +1207,21 @@ fn sumerian_dispersal_uses_the_identical_village_pool_and_clears_once() {
     let from = PlotId(100);
     let target = sim.game.board.neighbors(from)[0];
     let unit = unit(&mut sim.game, actor, "scout", from);
+    let distant = PlotId(310);
     npc::place_camp(&mut sim.game, target).unwrap();
+    npc::place_camp(&mut sim.game, distant).unwrap();
     refresh_visibility(&sim.rules, &mut sim.game);
+    let remembered = sim.game.board.get(distant).unwrap().clone();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.discovered.insert(distant);
+    player.known_plots.insert(distant, remembered);
+
+    let view = sim.player_view().unwrap();
+    assert!(view.visible_barbarian_outpost(target));
+    assert!(view.known_plot(distant).is_some());
+    assert!(!view.is_visible(distant));
+    assert!(!view.visible_barbarian_outpost(distant));
+
     let mut expected = sim.game.clone();
     expected.units.get_mut(unit).unwrap().plot = target;
     let reward = npc::grant_reward(&sim.rules, &mut expected, unit, target).unwrap();
@@ -1197,6 +1230,9 @@ fn sumerian_dispersal_uses_the_identical_village_pool_and_clears_once() {
         .execute(actor, Command::MoveUnit { unit, to: target })
         .unwrap();
     assert!(!sim.game.world.camps.contains_key(&target));
+    let view = sim.player_view().unwrap();
+    assert!(view.is_visible(target));
+    assert!(!view.visible_barbarian_outpost(target));
     assert_eq!(sim.game.rng, expected.rng);
     assert!(village_moments(&sim.game).is_empty());
     assert!(
@@ -1510,11 +1546,20 @@ fn barbarian_captive_keeps_its_tribe_after_outpost_removal_and_can_be_rescued() 
     assert_eq!(c6_sim::tactics::escort(&sim.game, captive), None);
     assert_eq!(sim.game.systems.npc.captives[&captive], Some(0));
     assert_eq!(sim.game.systems.npc.units[&raider].home, home);
-    assert!(npc::observe(&sim.game, major).missions.is_empty());
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), barbarian);
+    assert!(matches!(
+        view.known_npc_mission(captive),
+        Some(npc::UnitMission::Captive { outpost: Some(plot) }) if plot == home
+    ));
 
     assert!(npc::remove_camp(&mut sim.game, home));
     assert_eq!(sim.game.units.get(captive).unwrap().plot, capture_plot);
     assert_eq!(sim.game.systems.npc.captives[&captive], Some(0));
+    assert!(matches!(
+        sim.player_view().unwrap().known_npc_mission(captive),
+        Some(npc::UnitMission::Captive { outpost: Some(plot) }) if plot == home
+    ));
     assert!(sim.game.units.contains(raider));
     assert!(!sim.game.systems.npc.units.contains_key(&raider));
     next_barbarian_activation(&mut sim, barbarian);
@@ -1533,8 +1578,19 @@ fn barbarian_captive_keeps_its_tribe_after_outpost_removal_and_can_be_rescued() 
     .unwrap();
     assert_eq!(sim.game.units.get(captive).unwrap().plot, capture_plot);
     let rescuer = unit(&mut sim.game, major, "warrior", from);
-    sim.game.active_player = major;
-    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(barbarian, Command::EndTurn).unwrap();
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), major);
+    assert!(view.is_visible(capture_plot));
+    assert!(
+        view.entity_knowledge()
+            .unwrap()
+            .units
+            .current(captive)
+            .is_some()
+    );
+    assert!(view.known_npc_mission(captive).is_none());
+    assert!(view.known_npc_mission(rescuer).is_none());
     sim.execute(
         major,
         Command::System(SystemCommand::Tactics(Tactical::CaptureCivilian {

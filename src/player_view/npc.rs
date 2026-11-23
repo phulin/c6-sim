@@ -2,6 +2,22 @@ use super::*;
 use crate::engine::Currency;
 
 impl PlayerView<'_> {
+    /// Whether the plot currently shows a Tribal Village.
+    pub fn visible_tribal_village(&self, plot: PlotId) -> bool {
+        self.movement_facts().visible_village(plot)
+    }
+
+    /// Whether the plot currently shows a Barbarian Outpost.
+    pub fn visible_barbarian_outpost(&self, plot: PlotId) -> bool {
+        self.movement_facts().visible_outpost(plot)
+    }
+
+    /// The NPC mission assigned to one of this player's units, if any.
+    pub fn known_npc_mission(&self, unit: UnitId) -> Option<crate::npc::UnitMission> {
+        crate::npc::PolicyFacts::borrowed(self.rules, self.game, self.actor, self.player, None)
+            .mission(unit)
+    }
+
     pub(crate) fn npc_production_orders(
         &self,
         cities: Vec<CityId>,

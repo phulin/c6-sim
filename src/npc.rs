@@ -21,7 +21,7 @@ pub use rewards::{
 };
 pub(crate) use scout_routes::ScoutRoutes;
 pub(crate) use view::PolicyFacts;
-pub use view::{Observation, UnitMission, observe};
+pub use view::UnitMission;
 
 pub(crate) const BARBARIAN_HORSEMAN: &str = "barbarian_horseman";
 pub(crate) const BARBARIAN_HORSE_ARCHER: &str = "barbarian_horse_archer";

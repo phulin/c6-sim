@@ -2810,9 +2810,7 @@ fn automate_exploration_leaves_visible_and_newly_spotted_tribal_villages_for_man
         let unit = add(&mut sim, OWNER, "warrior", line[0]);
         c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         assert_eq!(
-            c6_sim::npc::observe(&sim.game, OWNER)
-                .visible_villages
-                .contains(&village),
+            sim.player_view().unwrap().visible_tribal_village(village),
             village_index == 1
         );
         let rng = sim.game.rng.clone();
@@ -2833,11 +2831,7 @@ fn automate_exploration_leaves_visible_and_newly_spotted_tribal_villages_for_man
             c6_sim::MovementPoints::from_whole(2 - stopped_index as i32)
         );
         assert!(explorer.needs_orders());
-        assert!(
-            c6_sim::npc::observe(&sim.game, OWNER)
-                .visible_villages
-                .contains(&village)
-        );
+        assert!(sim.player_view().unwrap().visible_tribal_village(village));
 
         if village_index == 1 {
             let report = sim
