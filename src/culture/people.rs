@@ -3512,9 +3512,8 @@ pub fn on_hostile_person_entry_on_surface(
     for (id, owner) in prophets {
         if let Some(to) = retreat_destination(rules, game, owner, plot, false) {
             crate::tactics::detach_unit(rules, game, id);
-            let unit = game.units.get_mut(id).unwrap();
+            let unit = game.units.relocate(id, to).unwrap();
             unit.mark_activity();
-            unit.plot = to;
             unit.embarked = false;
             unit.movement = crate::MovementPoints::ZERO;
             events.push("great prophet retreated".into());
@@ -3740,9 +3739,8 @@ fn move_person_on_surface(
 ) {
     match game.systems.culture.people[index as usize].location {
         PersonLocation::Unit(id) => {
-            let u = game.units.get_mut(id).unwrap();
+            let u = game.units.relocate(id, plot).unwrap();
             u.mark_activity();
-            u.plot = plot;
             u.embarked = embarked;
             u.movement = movement;
         }

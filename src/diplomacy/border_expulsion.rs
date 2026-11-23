@@ -334,8 +334,7 @@ fn relocate_unit(
     plot: PlotId,
     embarked: bool,
 ) -> bool {
-    let unit = game.units.get_mut(id).unwrap();
-    unit.plot = plot;
+    let unit = game.units.relocate(id, plot).unwrap();
     unit.embarked = embarked;
     unit.mark_activity();
     rules.units[unit.kind.as_str()].class == UnitClass::NavalCarrier

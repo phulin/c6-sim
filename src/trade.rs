@@ -341,9 +341,8 @@ pub(crate) fn apply_plan(
     match plan {
         Plan::ChangeOrigin { trader, plot } => {
             crate::tactics::detach_unit(rules, game, trader);
-            let u = game.units.get_mut(trader).unwrap();
+            let u = game.units.relocate(trader, plot).unwrap();
             u.mark_activity();
-            u.plot = plot;
             u.embarked = false;
             u.movement = crate::MovementPoints::ZERO;
         }
@@ -391,9 +390,9 @@ fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
     let Some(r) = remove_route(game, id) else {
         return;
     };
-    let Some(u) = game
+    let Some(unit) = game
         .units
-        .get_mut(r.trader)
+        .get(r.trader)
         .filter(|u| u.owner == r.owner && is_trader(&u.kind) && u.hp > 0)
     else {
         return;
@@ -408,8 +407,11 @@ fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
                 .iter()
                 .find_map(|(id, c)| (c.owner == r.owner && excluded != Some(id)).then_some(c.plot))
         });
-    if let Some(plot) = home {
-        u.plot = plot;
+    let u = game
+        .units
+        .relocate(r.trader, home.unwrap_or(unit.plot))
+        .unwrap();
+    if home.is_some() {
         u.embarked = false;
     }
     u.mark_activity();
@@ -504,9 +506,8 @@ fn advance_route(rules: &Ruleset, game: &mut Game, id: TradeRouteId) -> Option<S
     let previous = game.units.get(r.trader).unwrap().plot;
     let plot = r.path[r.path_index];
     let water = r.domain_at(game, r.path_index) == RouteDomain::Sea;
-    let u = game.units.get_mut(r.trader).unwrap();
+    let u = game.units.relocate(r.trader, plot).unwrap();
     u.mark_activity();
-    u.plot = plot;
     u.embarked = water;
     u.movement = crate::MovementPoints::ZERO;
     if crate::civilization::traits::has(

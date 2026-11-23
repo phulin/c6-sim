@@ -546,10 +546,9 @@ pub(crate) fn prepare_flight(
 pub(crate) fn apply_flight(rules: &Ruleset, game: &mut Game, plan: FlightPlan) -> Vec<String> {
     let recovery_eligible =
         plan.spend_movement && crate::tactics::heals_after_attack(game, plan.unit);
-    let u = game.units.get_mut(plan.unit).unwrap();
+    let u = game.units.relocate(plan.unit, plan.plot).unwrap();
     u.recovery_eligible = Some(recovery_eligible);
     u.mark_activity();
-    u.plot = plan.plot;
     if plan.spend_movement {
         u.movement = crate::MovementPoints::ZERO;
     }
@@ -1020,14 +1019,13 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                                 d <= rules.units[u.kind.as_str()].movement.max(0) as u32
                             })
                 }) {
-                    let u = game.units.get_mut(id).unwrap();
+                    let u = game.units.relocate(id, p).unwrap();
                     u.recovery_eligible = Some(false);
                     u.mark_activity();
-                    u.plot = p;
                     game.systems.air.aircraft.get_mut(&id).unwrap().patrol = None;
                 } else if a.patrol.is_none() && u.plot != p {
                     // Carried aircraft have not flown: transport does not break their rest.
-                    game.units.get_mut(id).unwrap().plot = p;
+                    game.units.relocate(id, p).unwrap();
                 }
             }
             None => {
@@ -1305,10 +1303,9 @@ fn evacuate_base(
             })
             .min();
         if let Some((_, destination, plot)) = destination {
-            let u = game.units.get_mut(id).unwrap();
+            let u = game.units.relocate(id, plot).unwrap();
             retain_legacy_recovery_after_activity(u);
             u.mark_activity();
-            u.plot = plot;
             u.movement = crate::MovementPoints::ZERO;
             let a = game.systems.air.aircraft.get_mut(&id).unwrap();
             a.base = destination;

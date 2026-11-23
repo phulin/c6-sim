@@ -1064,12 +1064,65 @@ pub struct Unit {
     pub embarked: bool,
 }
 /// Stable unit instances with a shared, ruleset-bound key catalog in managed play.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct UnitStore {
-    store: Store<UnitId, Shared<Unit>>,
+    #[serde(flatten)]
+    store: Store<UnitId, Shared<StoredUnit>>,
+    last_plot_entry: u64,
     #[serde(skip)]
     names: Option<Arc<UnitTypeNames>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct StoredUnit {
+    #[serde(flatten)]
+    unit: Unit,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plot_entry: Option<PlotEntry>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct PlotEntry {
+    plot: PlotId,
+    order: u64,
+}
+
+impl<'de> Deserialize<'de> for UnitStore {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Saved {
+            #[serde(flatten)]
+            store: Store<UnitId, Shared<StoredUnit>>,
+            #[serde(default)]
+            last_plot_entry: u64,
+        }
+
+        let Saved {
+            store,
+            last_plot_entry,
+        } = Saved::deserialize(deserializer)?;
+        // Leave room for future placements even in a snapshot with an authored counter.
+        if last_plot_entry > i64::MAX as u64 {
+            return Err(serde::de::Error::custom(
+                "unit plot entry counter out of range",
+            ));
+        }
+        let mut used_orders = BTreeSet::new();
+        for (_, slot) in store.iter() {
+            if let Some(entry) = slot.plot_entry
+                && (entry.order == 0
+                    || entry.order > last_plot_entry
+                    || !used_orders.insert(entry.order))
+            {
+                return Err(serde::de::Error::custom("invalid unit plot entry order"));
+            }
+        }
+        Ok(Self {
+            store,
+            last_plot_entry,
+            names: None,
+        })
+    }
 }
 
 impl UnitStore {
@@ -1081,15 +1134,58 @@ impl UnitStore {
         if let Some(names) = &self.names {
             unit.kind.bind(names);
         }
-        self.store.insert(unit.into())
+        let plot_entry = Some(self.next_plot_entry(unit.plot));
+        self.store.insert(StoredUnit { unit, plot_entry }.into())
+    }
+
+    /// Update a validated placement and return the unit for the caller's action bookkeeping.
+    pub(crate) fn relocate(&mut self, id: UnitId, plot: PlotId) -> Option<&mut Unit> {
+        let previous = self.get(id)?.plot;
+        let entry = (previous != plot).then(|| self.next_plot_entry(plot));
+        let slot = self.store.get_mut(id).unwrap();
+        if let Some(entry) = entry {
+            slot.plot_entry = Some(entry);
+            slot.unit.plot = plot;
+        }
+        Some(&mut slot.unit)
+    }
+
+    fn next_plot_entry(&mut self, plot: PlotId) -> PlotEntry {
+        self.last_plot_entry = self
+            .last_plot_entry
+            .checked_add(1)
+            .expect("unit plot entry order exhausted");
+        PlotEntry {
+            plot,
+            order: self.last_plot_entry,
+        }
+    }
+
+    /// Plot residents in entry order. Legacy residents and raw fixture placements
+    /// with no matching stamp precede tracked entries in stable unit ID order.
+    pub fn ids_at_plot_in_entry_order(&self, plot: PlotId) -> Vec<UnitId> {
+        let mut residents: Vec<_> = self
+            .store
+            .iter()
+            .filter(|(_, slot)| slot.unit.plot == plot)
+            .map(|(id, slot)| {
+                let order = slot
+                    .plot_entry
+                    .filter(|entry| entry.plot == plot)
+                    .map(|entry| entry.order);
+                (order, id)
+            })
+            .collect();
+        residents.sort_unstable();
+        residents.into_iter().map(|(_, id)| id).collect()
     }
 
     pub fn get(&self, id: UnitId) -> Option<&Unit> {
-        self.store.get(id).map(|unit| &**unit)
+        self.store.get(id).map(|slot| &slot.unit)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (UnitId, &Unit)> {
-        self.store.iter().map(|(id, unit)| (id, &**unit))
+        self.store.iter().map(|(id, slot)| (id, &slot.unit))
     }
 
     pub fn ids(&self) -> impl Iterator<Item = UnitId> + '_ {
@@ -1109,15 +1205,15 @@ impl UnitStore {
     }
 
     pub fn get_mut(&mut self, id: UnitId) -> Option<&mut Unit> {
-        self.store.get_mut(id).map(|unit| &mut **unit)
+        self.store.get_mut(id).map(|slot| &mut slot.unit)
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (UnitId, &mut Unit)> {
-        self.store.iter_mut().map(|(id, unit)| (id, &mut **unit))
+        self.store.iter_mut().map(|(id, slot)| (id, &mut slot.unit))
     }
 
     pub fn remove(&mut self, id: UnitId) -> Option<Unit> {
-        self.store.remove(id).map(Shared::into_inner)
+        self.store.remove(id).map(|slot| slot.into_inner().unit)
     }
 
     pub(crate) fn bind_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {
@@ -1129,7 +1225,7 @@ impl UnitStore {
                 names
             }
         };
-        for (_, unit) in self.store.iter_mut() {
+        for (_, unit) in self.iter_mut() {
             unit.kind.bind(&names);
         }
         names
@@ -1867,6 +1963,99 @@ mod building_inventory_tests {
             Some(Pillaged)
         );
         assert_eq!(serde_json::to_vec(&buildings).unwrap(), snapshot);
+    }
+}
+
+#[cfg(test)]
+mod plot_entry_tests {
+    use super::{PlotId, Unit, UnitStore};
+
+    fn resident(plot: PlotId) -> Unit {
+        Unit {
+            plot,
+            ..Unit::default()
+        }
+    }
+
+    #[test]
+    fn plot_entries_follow_real_relocations_and_survive_serialization() {
+        let home = PlotId(1);
+        let other = PlotId(2);
+        let mut units = UnitStore::new();
+        let first = units.insert(resident(home));
+        let second = units.insert(resident(home));
+        assert_eq!(units.ids_at_plot_in_entry_order(home), vec![first, second]);
+
+        units.relocate(first, other).unwrap();
+        assert_eq!(units.ids_at_plot_in_entry_order(home), vec![second]);
+        assert_eq!(units.ids_at_plot_in_entry_order(other), vec![first]);
+        units.relocate(first, home).unwrap();
+        units.relocate(second, home).unwrap().hp = 50;
+        assert_eq!(units.ids_at_plot_in_entry_order(home), vec![second, first]);
+
+        let newest = units.insert(resident(home));
+        units.remove(newest).unwrap();
+        let last_plot_entry = units.last_plot_entry;
+        let snapshot = serde_json::to_string(&units).unwrap();
+        let mut resumed: UnitStore = serde_json::from_str(&snapshot).unwrap();
+        assert_eq!(resumed.last_plot_entry, last_plot_entry);
+        assert_eq!(
+            resumed.ids_at_plot_in_entry_order(home),
+            vec![second, first]
+        );
+        assert_eq!(resumed.get(second).unwrap().hp, 50);
+        assert!(!resumed.contains(newest));
+
+        let replacement = resumed.insert(resident(home));
+        assert!(replacement > newest);
+        assert_eq!(resumed.last_plot_entry, last_plot_entry + 1);
+        assert_eq!(
+            resumed.ids_at_plot_in_entry_order(home),
+            vec![second, first, replacement]
+        );
+    }
+
+    #[test]
+    fn plot_entries_accept_legacy_slots_and_raw_fixture_placements() {
+        let home = PlotId(1);
+        let other = PlotId(2);
+        let legacy = serde_json::json!({"slots": [resident(home), resident(home)]});
+        let mut units: UnitStore = serde_json::from_value(legacy).unwrap();
+        let first = super::UnitId(0);
+        let second = super::UnitId(1);
+        let third = units.insert(resident(other));
+        let fourth = units.insert(resident(home));
+        units.get_mut(third).unwrap().plot = home;
+        assert_eq!(
+            units.ids_at_plot_in_entry_order(home),
+            vec![first, second, third, fourth]
+        );
+        assert!(units.ids_at_plot_in_entry_order(other).is_empty());
+
+        units.relocate(first, other).unwrap();
+        units.relocate(first, home).unwrap();
+        assert_eq!(
+            units.ids_at_plot_in_entry_order(home),
+            vec![second, third, fourth, first]
+        );
+        let value = serde_json::to_value(&units).unwrap();
+        assert_eq!(value["slots"][0]["plot"], home.0);
+    }
+
+    #[test]
+    fn plot_entries_reject_invalid_serialized_orders() {
+        let mut units = UnitStore::new();
+        units.insert(resident(PlotId(1)));
+        units.insert(resident(PlotId(2)));
+        let valid = serde_json::to_value(units).unwrap();
+        for order in [0, 2, 3] {
+            let mut invalid = valid.clone();
+            invalid["slots"][0]["plot_entry"]["order"] = order.into();
+            assert!(serde_json::from_value::<UnitStore>(invalid).is_err());
+        }
+        let mut invalid = valid;
+        invalid["last_plot_entry"] = u64::MAX.into();
+        assert!(serde_json::from_value::<UnitStore>(invalid).is_err());
     }
 }
 

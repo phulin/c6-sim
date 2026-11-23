@@ -929,9 +929,8 @@ impl TheologicalCombatPlan {
                 game.units.get(attacker).unwrap(),
                 b.plot,
             );
-            let u = game.units.get_mut(attacker).unwrap();
+            let u = game.units.relocate(attacker, b.plot).unwrap();
             u.mark_activity();
-            u.plot = b.plot;
             u.embarked = embarked;
         }
         for (loser, winner) in [(&a, &b), (&b, &a)] {

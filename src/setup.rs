@@ -339,9 +339,7 @@ fn place_ocean_starts(
             }
             ocean_starts.push(start);
             for (id, plot) in deployment {
-                let unit = game.units.get_mut(id).unwrap();
-                unit.plot = plot;
-                unit.embarked = true;
+                game.units.relocate(id, plot).unwrap().embarked = true;
             }
         }
     }

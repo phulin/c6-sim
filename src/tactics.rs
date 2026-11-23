@@ -358,9 +358,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 crate::bridges::embarked_after(rules, game, game.units.get(unit).unwrap(), to);
             detach_unit(rules, game, unit);
             update_recovery_after_action(game, unit);
-            let u = game.units.get_mut(unit).unwrap();
+            let u = game.units.relocate(unit, to).unwrap();
             u.mark_activity();
-            u.plot = to;
             u.embarked = embarked;
             u.movement = crate::MovementPoints::ZERO;
             u.fortified = false;
@@ -964,9 +963,8 @@ pub(crate) fn place_moving_unit(
     remaining: crate::MovementPoints,
     embarked: bool,
 ) {
-    if let Some(v) = game.units.get_mut(unit) {
+    if let Some(v) = game.units.relocate(unit, to) {
         v.mark_activity();
-        v.plot = to;
         v.embarked = embarked;
         v.movement = remaining;
     }
