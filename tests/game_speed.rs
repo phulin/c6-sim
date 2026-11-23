@@ -186,7 +186,7 @@ fn technology_and_civic_queries_boosts_and_completion_share_the_scaled_price() {
 
 #[test]
 fn resolved_future_nodes_keep_base_prices_in_the_research_view() {
-    let rules = Ruleset::stock();
+    let rules = Arc::new(Ruleset::stock());
     let kind = ResearchKind::Technology;
     for (speed, price, remaining) in [
         (GameSpeed::Quick, 154_100, 92_800),
@@ -211,9 +211,15 @@ fn resolved_future_nodes_keep_base_prices_in_the_research_view() {
             .expect("the default seed moves a technology into the 2,300 Science cost group");
         assert_eq!(rules.technologies[&key].cost, 220_000);
         assert!(research::grant_boost(&rules, &mut game, actor, &key, kind).unwrap());
-        let player = game.players.get(actor).unwrap();
-        let view = research::layout::observe(&rules, &game, player);
-        let observed = &view.technologies[&key];
+        let sim = Simulator {
+            rules: rules.clone(),
+            game,
+        };
+        let observed = sim
+            .player_view()
+            .unwrap()
+            .future_research_node(kind, &key)
+            .unwrap();
         assert_eq!(observed.base_cost, 230_000, "{speed:?}");
         assert_eq!(observed.cost, price, "{speed:?}");
         // The stock 40% Eureka truncates its fraction to 102/256 and grants

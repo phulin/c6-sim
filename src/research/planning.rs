@@ -8,11 +8,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::membership::{CivicId, Domain, Domains, ResearchMembership, TechnologyId};
-#[cfg(test)]
-use super::track::InvestmentLookup;
 use super::track::TrackDomain;
-#[cfg(test)]
-use super::unpaid;
 use super::{ResearchKey, ResearchKind, full_cost, layout, price_from_base, remaining_at_price};
 use crate::{
     ids::Id,
@@ -33,52 +29,6 @@ pub struct Plan {
     pub steps: Vec<Step>,
     /// Current total after applying the track's banked overflow once.
     pub remaining_ordinary_cost: i64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Graph {
-    /// Disclosed unfinished items whose full prerequisite closure can be planned.
-    pub nodes: BTreeMap<Key, Node>,
-    pub overflow: i32,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Node {
-    pub remaining_cost: i32,
-    pub prerequisites: Vec<Key>,
-}
-
-impl Graph {
-    pub fn plan(&self, destination: &str) -> Option<Plan> {
-        let items = required_order(
-            destination,
-            |key| {
-                self.nodes
-                    .get(key)
-                    .map(|node| node.prerequisites.as_slice())
-            },
-            key_edges,
-            |_| false,
-        )?;
-        Some(quote(items, self.overflow, |key| {
-            self.nodes[key].remaining_cost
-        }))
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct View {
-    pub technologies: Graph,
-    pub civics: Graph,
-}
-
-impl View {
-    pub fn track(&self, kind: ResearchKind) -> &Graph {
-        match kind {
-            ResearchKind::Technology => &self.technologies,
-            ResearchKind::Civic => &self.civics,
-        }
-    }
 }
 
 /// Visit visible, reachable items one time, adding the lowest stable key
@@ -191,7 +141,7 @@ pub(super) fn next_item<'a>(
 }
 
 /// Quote a destination using current prices, investments, and banked income.
-pub fn plan(
+pub(crate) fn plan(
     rules: &Ruleset,
     game: &Game,
     player: &Player,
@@ -199,22 +149,20 @@ pub fn plan(
     destination: &str,
 ) -> Option<Plan> {
     let items = ordered_items(rules, game, player, kind, destination)?;
-    Some(quote(items, kind.track(player).overflow, |key| {
-        item_cost(rules, game, player, kind, key)
-    }))
+    Some(quote(
+        items.into_iter().map(|key| {
+            let cost = full_cost(rules, game, kind, key).expect("known plan item");
+            (key, remaining_at_price(player, kind, key, cost))
+        }),
+        kind.track(player).overflow,
+    ))
 }
 
-fn item_cost(rules: &Ruleset, game: &Game, player: &Player, kind: ResearchKind, key: &str) -> i32 {
-    let cost = full_cost(rules, game, kind, key).expect("known plan item");
-    remaining_at_price(player, kind, key, cost)
-}
-
-fn quote(items: Vec<&str>, overflow: i32, cost: impl Fn(&str) -> i32) -> Plan {
+fn quote<'a>(items: impl Iterator<Item = (&'a str, i32)>, overflow: i32) -> Plan {
     let steps: Vec<_> = items
-        .into_iter()
-        .map(|key| Step {
+        .map(|(key, remaining_cost)| Step {
             key: key.into(),
-            remaining_cost: cost(key),
+            remaining_cost,
         })
         .collect();
     let remaining_cost: i64 = steps
@@ -224,13 +172,6 @@ fn quote(items: Vec<&str>, overflow: i32, cost: impl Fn(&str) -> i32) -> Plan {
     Plan {
         steps,
         remaining_ordinary_cost: (remaining_cost - i64::from(overflow)).max(0),
-    }
-}
-
-pub fn observe(rules: &Ruleset, game: &Game, player: &Player) -> View {
-    View {
-        technologies: observe_track(rules, game, player, ResearchKind::Technology),
-        civics: observe_track(rules, game, player, ResearchKind::Civic),
     }
 }
 
@@ -249,9 +190,7 @@ struct IndexedTrack<I> {
 }
 
 struct IndexedNode<I> {
-    #[cfg(test)]
     era: Era,
-    #[cfg(test)]
     base_cost: i32,
     future: bool,
     prerequisites: Vec<I>,
@@ -332,29 +271,34 @@ impl Compiled {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn observe(&self, game: &Game, player: &Player) -> View {
-        View {
-            technologies: self.technologies.observe(
-                game,
-                &player.technologies,
-                &player.boosted_techs,
-                &player.research,
-                player
-                    .research
-                    .investments
-                    .lookup_technology(&self.technologies.domain),
-            ),
-            civics: self.civics.observe(
-                game,
-                &player.civics,
-                &player.boosted_civics,
-                &player.civic_research,
-                player
-                    .civic_research
-                    .investments
-                    .lookup_civic(&self.civics.domain),
-            ),
+    pub(crate) fn plan(
+        &self,
+        game: &Game,
+        player: &Player,
+        kind: ResearchKind,
+        destination: &str,
+    ) -> Option<Plan> {
+        match kind {
+            ResearchKind::Technology => {
+                let track = &self.technologies;
+                track.plan(
+                    game,
+                    &player.technologies,
+                    &player.boosted_techs,
+                    &player.research,
+                    track.domain.id(destination)?,
+                )
+            }
+            ResearchKind::Civic => {
+                let track = &self.civics;
+                track.plan(
+                    game,
+                    &player.civics,
+                    &player.boosted_civics,
+                    &player.civic_research,
+                    track.domain.id(destination)?,
+                )
+            }
         }
     }
 
@@ -401,9 +345,7 @@ impl<I: Id> IndexedTrack<I> {
                     })
                     .collect();
                 Some(IndexedNode {
-                    #[cfg(test)]
                     era: definition.era,
-                    #[cfg(test)]
                     base_cost: node.cost,
                     future: in_future_layout,
                     prerequisites,
@@ -432,6 +374,16 @@ impl<I: Id> IndexedTrack<I> {
         boosted: &ResearchMembership<I>,
         destination: I,
     ) -> Option<I> {
+        self.visit_order(completed, boosted, destination, |_| {})
+    }
+
+    fn visit_order(
+        &self,
+        completed: &ResearchMembership<I>,
+        boosted: &ResearchMembership<I>,
+        destination: I,
+        mut visit: impl FnMut(I),
+    ) -> Option<I> {
         let node = self.nodes.get(destination.index())?.as_ref()?;
         let completed = completed.lookup(&self.domain);
         let boosted = boosted.lookup(&self.domain);
@@ -440,6 +392,7 @@ impl<I: Id> IndexedTrack<I> {
             return None;
         }
         if node.prerequisites.is_empty() {
+            visit(destination);
             return Some(destination);
         }
         if node.future && !boosted.contains(destination, || self.key(destination)) {
@@ -449,7 +402,10 @@ impl<I: Id> IndexedTrack<I> {
                 .prerequisites
                 .iter()
                 .all(|&id| is_completed(id))
-                .then_some(destination);
+                .then(|| {
+                    visit(destination);
+                    destination
+                });
         }
 
         let mut visits = vec![Visit::Unseen; self.nodes.len() + self.undefined_keys.len()];
@@ -481,10 +437,10 @@ impl<I: Id> IndexedTrack<I> {
             remaining += 1;
         }
 
-        // The first step is the least key ready now. Still visit the
-        // full closure to reject cycles behind that first step.
+        // Visit the full closure to reject cycles behind the first ready item.
         let first = ready.peek()?.0;
         while let Some(Reverse(id)) = ready.pop() {
+            visit(id);
             remaining -= 1;
             for &dependent in &self.dependents[id.index()] {
                 if let Visit::Pending(count) = &mut visits[dependent.index()] {
@@ -553,55 +509,26 @@ impl<I: Id> IndexedTrack<I> {
             .collect()
     }
 
-    #[cfg(test)]
-    fn observe(
+    fn plan(
         &self,
         game: &Game,
         completed: &ResearchMembership<I>,
         boosted: &ResearchMembership<I>,
         track: &super::ResearchTrack,
-        investments: InvestmentLookup<'_, I>,
-    ) -> Graph {
-        let membership = completed.lookup(&self.domain);
-        let nodes = self
-            .reachability(completed, boosted)
-            .into_iter()
-            .enumerate()
-            .filter(|&(_, count)| count == Some(0))
-            .map(|(index, _)| {
-                let key = &self.domain.keys()[index];
-                let node = self.nodes[index].as_ref().expect("reachable node");
+        destination: I,
+    ) -> Option<Plan> {
+        let mut items = Vec::new();
+        self.visit_order(completed, boosted, destination, |id| items.push(id))?;
+        Some(quote(
+            items.into_iter().map(|id| {
+                let key = self.key(id);
+                let node = self.nodes[id.index()].as_ref().expect("known plan item");
                 let price = price_from_base(game, node.era, node.base_cost);
-                let prerequisites = node
-                    .prerequisites
-                    .iter()
-                    .copied()
-                    .filter(|&parent| !membership.contains(parent, || self.key(parent)))
-                    .map(|id| self.key(id).into())
-                    .collect();
-                (
-                    key.clone(),
-                    Node {
-                        remaining_cost: unpaid(
-                            price,
-                            investments.invested(I::from_index(index), || key),
-                        ),
-                        prerequisites,
-                    },
-                )
-            })
-            .collect();
-        Graph {
-            nodes,
-            overflow: track.overflow,
-        }
+                (key, track.unpaid_at_price(key, price))
+            }),
+            track.overflow,
+        ))
     }
-}
-
-struct DisclosedNode<'a> {
-    key: &'a str,
-    era: Era,
-    resolved: layout::Resolved<'a>,
 }
 
 pub(super) fn reachable_destinations<'a>(
@@ -610,17 +537,6 @@ pub(super) fn reachable_destinations<'a>(
     player: &Player,
     kind: ResearchKind,
 ) -> Vec<&'a str> {
-    reachable_nodes(rules, game, player, kind)
-        .map(|node| node.key)
-        .collect()
-}
-
-fn reachable_nodes<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
-    player: &Player,
-    kind: ResearchKind,
-) -> impl Iterator<Item = DisclosedNode<'a>> + use<'a> {
     let unfinished = |key: &str| !kind.completed(player, key);
     let disclosed: Vec<_> = kind
         .definitions(rules)
@@ -637,24 +553,22 @@ fn reachable_nodes<'a>(
             {
                 return None;
             }
-            Some(DisclosedNode {
-                key,
-                era: definition.era,
-                resolved,
-            })
+            Some((key.as_str(), resolved.prerequisites))
         })
         .collect();
 
-    // Observation needs only reachability. Keep the definitions' key order
+    // Keep the definitions' key order
     // for lookups and let ready nodes satisfy their dependents in any order.
     let mut prerequisites_left = vec![0; disclosed.len()];
     let mut dependents = vec![Vec::new(); disclosed.len()];
     let mut ready = Vec::new();
-    for (index, node) in disclosed.iter().enumerate() {
-        for prerequisite in node.resolved.prerequisites.iter().filter(|p| unfinished(p)) {
+    for (index, (_, prerequisites)) in disclosed.iter().enumerate() {
+        for prerequisite in prerequisites.iter().filter(|p| unfinished(p)) {
             prerequisites_left[index] += 1;
             // An unfinished hidden or undefined prerequisite never clears.
-            if let Ok(parent) = disclosed.binary_search_by_key(&prerequisite.as_str(), |n| n.key) {
+            if let Ok(parent) =
+                disclosed.binary_search_by_key(&prerequisite.as_str(), |(key, _)| *key)
+            {
                 dependents[parent].push(index);
             }
         }
@@ -675,33 +589,8 @@ fn reachable_nodes<'a>(
         .into_iter()
         .zip(prerequisites_left)
         .filter(|(_, count)| *count == 0)
-        .map(|(node, _)| node)
-}
-
-fn observe_track(rules: &Ruleset, game: &Game, player: &Player, kind: ResearchKind) -> Graph {
-    let track = kind.track(player);
-    let nodes = reachable_nodes(rules, game, player, kind)
-        .map(|node| {
-            let price = price_from_base(game, node.era, node.resolved.cost);
-            (
-                node.key.into(),
-                Node {
-                    remaining_cost: track.unpaid_at_price(node.key, price),
-                    prerequisites: node
-                        .resolved
-                        .prerequisites
-                        .iter()
-                        .filter(|parent| !kind.completed(player, parent))
-                        .cloned()
-                        .collect(),
-                },
-            )
-        })
-        .collect();
-    Graph {
-        nodes,
-        overflow: track.overflow,
-    }
+        .map(|((key, _), _)| key)
+        .collect()
 }
 
 #[cfg(test)]
@@ -746,10 +635,13 @@ mod tests {
             (ResearchKind::Technology, "writing"),
             (ResearchKind::Civic, "craftsmanship"),
         ] {
-            assert_eq!(
-                compiled.observe(&bound, bound.players.get(actor).unwrap()),
-                observe(&rules, &named, named.players.get(actor).unwrap()),
-            );
+            for key in kind.definitions(&rules).keys() {
+                assert_eq!(
+                    compiled.plan(&bound, bound.players.get(actor).unwrap(), kind, key),
+                    plan(&rules, &named, named.players.get(actor).unwrap(), kind, key),
+                    "{kind:?} {key}",
+                );
+            }
             for (game, graph) in [(&mut named, None), (&mut bound, Some(&compiled))] {
                 let player = game.players.get(actor).unwrap();
                 SelectionPlan::destination(&rules, game, player, kind, destination, graph)
@@ -801,8 +693,6 @@ mod tests {
             named.civics.unbind();
             named.boosted_techs.unbind();
             named.boosted_civics.unbind();
-            let projection = compiled.observe(&game, player);
-            assert_eq!(projection, observe(&rules, &game, &named));
             for ((kind, key), expected) in [
                 (Technology, "pottery"),
                 (Technology, "writing"),
@@ -818,17 +708,16 @@ mod tests {
                     expected
                 );
                 assert_eq!(next_item(&rules, &game, &named, kind, key), expected);
+                let quote = compiled.plan(&game, player, kind, key);
+                assert_eq!(quote, plan(&rules, &game, &named, kind, key));
                 assert_eq!(
-                    projection
-                        .track(kind)
-                        .plan(key)
+                    quote
                         .and_then(|plan| plan.steps.into_iter().next())
                         .as_ref()
                         .map(|step| step.key.as_str()),
                     expected,
                 );
             }
-            projection
         };
 
         check(&player, [None; 3]);
@@ -842,10 +731,15 @@ mod tests {
                 .contains(future, || panic!("known ID"))
         );
         player.technologies.insert("foreign_prerequisite".into());
-        let projection = check(&player, [Some("animal_husbandry"), None, None]);
-        assert_eq!(
-            projection.technologies.nodes["pottery"].prerequisites,
-            ["mining", "animal_husbandry", "mining"],
+        check(&player, [Some("animal_husbandry"), None, None]);
+        assert!(
+            compiled
+                .plan(&game, &player, Technology, "pottery")
+                .unwrap()
+                .steps
+                .iter()
+                .map(|step| step.key.as_str())
+                .eq(["animal_husbandry", "mining", "pottery"])
         );
 
         player.technologies.insert("offworld_mission".into());
@@ -884,9 +778,11 @@ mod tests {
 
         let compiled = Compiled::new(&rules, &game);
         let player = game.players.get(game.active_player).unwrap();
-        assert_eq!(
-            compiled.observe(&game, player),
-            observe(&rules, &game, player)
+        assert!(plan(&rules, &game, player, ResearchKind::Technology, "pottery").is_none());
+        assert!(
+            compiled
+                .plan(&game, player, ResearchKind::Technology, "pottery")
+                .is_none()
         );
         assert_eq!(
             compiled

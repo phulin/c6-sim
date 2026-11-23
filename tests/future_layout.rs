@@ -203,10 +203,20 @@ fn future_research_facts_stay_hidden_until_discovery_or_boost_without_rng() {
     let mut sim = sim(81);
     let actor = sim.game.active_player;
     let rng = sim.game.rng.clone();
-    let initial_layout =
-        layout::observe(&sim.rules, &sim.game, sim.game.players.get(actor).unwrap());
-    assert!(initial_layout.technologies.is_empty());
-    assert!(initial_layout.civics.is_empty());
+    let view = sim.player_view().unwrap();
+    for (kind, nodes) in [
+        (Technology, &sim.game.research_layout.technologies),
+        (ResearchKind::Civic, &sim.game.research_layout.civics),
+    ] {
+        for key in nodes.keys() {
+            assert!(
+                view.future_research_node(kind, key).is_none(),
+                "{kind:?} {key}"
+            );
+        }
+    }
+    assert!(view.future_research_node(Technology, "pottery").is_none());
+    assert!(view.future_research_node(Technology, "unknown").is_none());
     assert_eq!(sim.game.rng, rng);
     assert_eq!(
         query::research_cost(&sim.rules, &sim.game, actor, "smart_materials", false),
@@ -222,8 +232,12 @@ fn future_research_facts_stay_hidden_until_discovery_or_boost_without_rng() {
         .map(|(k, n)| (k.clone(), n.clone()))
         .unwrap();
     research::grant_boost(&sim.rules, &mut sim.game, actor, &key, Technology).unwrap();
-    let known_layout = layout::observe(&sim.rules, &sim.game, sim.game.players.get(actor).unwrap());
-    let fact = &known_layout.technologies[&key];
+    let fact = sim
+        .player_view()
+        .unwrap()
+        .future_research_node(Technology, &key)
+        .unwrap();
+    assert_eq!(fact.layer, node.layer);
     assert_eq!(fact.base_cost, node.cost);
     assert!(fact.prerequisites.is_empty());
     assert_eq!(fact.hidden_prerequisites, node.prerequisites.len());
@@ -240,8 +254,12 @@ fn future_research_facts_stay_hidden_until_discovery_or_boost_without_rng() {
     for p in node.prerequisites {
         c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &p, false).unwrap();
     }
-    let known_layout = layout::observe(&sim.rules, &sim.game, sim.game.players.get(actor).unwrap());
-    assert!(known_layout.technologies[&key].available);
+    let view = sim.player_view().unwrap();
+    assert!(
+        view.future_research_node(Technology, &key)
+            .unwrap()
+            .available
+    );
     assert!(
         sim.player_view()
             .unwrap()

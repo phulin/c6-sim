@@ -378,48 +378,35 @@ pub struct NodeView {
     pub hidden_prerequisites: usize,
     pub available: bool,
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct View {
-    pub technologies: BTreeMap<Key, NodeView>,
-    pub civics: BTreeMap<Key, NodeView>,
-}
-pub fn observe(rules: &Ruleset, game: &Game, player: &Player) -> View {
-    let mut view = View::default();
-    for kind in ResearchKind::ALL {
-        let target = match kind {
-            ResearchKind::Technology => &mut view.technologies,
-            ResearchKind::Civic => &mut view.civics,
-        };
-        for (key, n) in game.research_layout.track(kind) {
-            if !revealed(rules, game, kind, player, key) {
-                continue;
-            }
-            let prerequisites: Vec<_> = n
-                .prerequisites
-                .iter()
-                .filter(|p| revealed(rules, game, kind, player, p))
-                .cloned()
-                .collect();
-            target.insert(
-                key.clone(),
-                NodeView {
-                    layer: n.layer,
-                    base_cost: n.cost,
-                    cost: super::full_cost(rules, game, kind, key).expect("known layout node"),
-                    remaining_cost: super::remaining_at_price(
-                        player,
-                        kind,
-                        key,
-                        super::full_cost(rules, game, kind, key).expect("known layout node"),
-                    ),
-                    hidden_prerequisites: n.prerequisites.len() - prerequisites.len(),
-                    prerequisites,
-                    available: kind.available(rules, game, player, key),
-                },
-            );
-        }
+pub(crate) fn disclosed_node(
+    rules: &Ruleset,
+    game: &Game,
+    player: &Player,
+    kind: ResearchKind,
+    key: &str,
+) -> Option<NodeView> {
+    let resolved = resolve(rules, game, kind, key)?;
+    let layer = resolved.layer?;
+    if !revealed(rules, game, kind, player, key) {
+        return None;
     }
-    view
+
+    let cost = super::full_cost(rules, game, kind, key)?;
+    let prerequisites: Vec<_> = resolved
+        .prerequisites
+        .iter()
+        .filter(|p| revealed(rules, game, kind, player, p))
+        .cloned()
+        .collect();
+    Some(NodeView {
+        layer,
+        base_cost: resolved.cost,
+        cost,
+        remaining_cost: super::remaining_at_price(player, kind, key, cost),
+        hidden_prerequisites: resolved.prerequisites.len() - prerequisites.len(),
+        prerequisites,
+        available: kind.available(rules, game, player, key),
+    })
 }
 
 #[cfg(test)]

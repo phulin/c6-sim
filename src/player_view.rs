@@ -29,7 +29,11 @@ use crate::{
     ordinary_content,
     query::construction::player::ConstructionView,
     query::movement::{self, Affordability, Navigation, StepAssessment},
-    research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
+    research::{
+        ResearchKind, layout,
+        planning::{self, Compiled},
+        policy::Choices as ResearchChoices,
+    },
     rules::Ruleset,
     systems::SystemCommand,
     tactics::{Command as TacticalCommand, local_actions::Borrowed as LocalTactics},
@@ -467,6 +471,24 @@ impl<'g> PlayerView<'g> {
     fn city_economy_choices(&self, city: CityId) -> Option<CityEconomyChoices<'g>> {
         let choices = CityEconomyChoices::new(self.rules, self.game, self.actor, city)?;
         (self.is_alive() && self.can_offer_unit_orders()).then_some(choices)
+    }
+
+    /// One disclosed Future Era node and its current price for the active player.
+    pub fn future_research_node(&self, kind: ResearchKind, key: &str) -> Option<layout::NodeView> {
+        layout::disclosed_node(self.rules, self.game, self.player, kind, key)
+    }
+
+    /// Price an unfinished destination whose unfinished prerequisites are all disclosed.
+    /// This readout is independent of when the player may select a research destination.
+    pub fn research_destination_quote(
+        &self,
+        kind: ResearchKind,
+        destination: &str,
+    ) -> Option<planning::Plan> {
+        match self.research {
+            Some(compiled) => compiled.plan(self.game, self.player, kind, destination),
+            None => planning::plan(self.rules, self.game, self.player, kind, destination),
+        }
     }
 
     /// Selectable research commands for one tree, in direct, destination and
