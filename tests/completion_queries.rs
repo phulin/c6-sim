@@ -2274,7 +2274,9 @@ fn navigation_prunes_known_rough_terrain_at_low_movement() {
     assert!(!frame.action_space().contains(&move_to_rough));
     assert!(frame.action_space().contains(&move_to_flat));
 
-    let full = query::unit_stats(&sim.rules, &sim.game, unit).unwrap().movement;
+    let full = query::unit_stats(&sim.rules, &sim.game, unit)
+        .unwrap()
+        .movement;
     sim.game.units.get_mut(unit).unwrap().movement = full;
     let frame = sim.decision_frame().unwrap();
     assert!(frame.action_space().contains(&move_to_rough));
