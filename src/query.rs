@@ -1505,7 +1505,7 @@ pub fn movement_capabilities(
     let unit = game.units.get(id)?;
     let access = unit.kind == "archaeologist"
         && crate::ordinary_content::archaeologist_open_borders(rules, game, unit.owner);
-    let definition = rules.units.get(unit.kind.as_str())?;
+    let definition = rules.units.get_kind(&unit.kind)?;
     movement_capabilities_for_unit(rules, game, id, unit, definition, access)
 }
 
@@ -2794,7 +2794,7 @@ pub fn purchase_percent(
     match item {
         Production::Unit(order) => {
             let kind = order.as_str();
-            let unit = rules.units.get(kind);
+            let unit = rules.units.get_kind(&order.kind);
             let percent = city_quotes.unit_percent(kind, unit, faith);
             let retained =
                 formation_purchase_retained(order, city_quotes.academy_gold_discount(unit, faith));
@@ -2813,8 +2813,8 @@ pub fn faith_purchase_allowed(
 ) -> bool {
     let quotes = PurchaseQuotes::new(rules, game, actor);
     match item {
-        Production::Unit(key) => {
-            quotes.allows_faith_unit(key.as_str(), rules.units.get(key.as_str()))
+        Production::Unit(order) => {
+            quotes.allows_faith_unit(order.as_str(), rules.units.get_kind(&order.kind))
         }
         Production::Building(key) => {
             quotes.allows_faith_building(key, rules.buildings.get(key.as_str()))
@@ -3143,13 +3143,10 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         let owner = self.owner;
         let (rules, game) = (owner.rules, owner.game);
         match item {
-            Production::Unit(order) => {
-                let kind = order.as_str();
-                Some(
-                    self.unit_terms(kind, rules.units.get(kind), faith)?
-                        .cost(order, owner.speed),
-                )
-            }
+            Production::Unit(order) => Some(
+                self.unit_terms(order.as_str(), rules.units.get_kind(&order.kind), faith)?
+                    .cost(order, owner.speed),
+            ),
             Production::Building(kind) => {
                 let kind = kind.as_str();
                 self.building_cost(kind, rules.buildings.get(kind)?, faith)

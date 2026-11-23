@@ -1307,7 +1307,7 @@ fn grant_unit_abilities(
     let Some(u) = game.units.get(unit) else {
         return;
     };
-    let Some(def) = rules.units.get(u.kind.as_str()) else {
+    let Some(def) = rules.units.get_kind(&u.kind) else {
         return;
     };
     let land_combat = def.domain == Domain::Land && def.melee > 0;

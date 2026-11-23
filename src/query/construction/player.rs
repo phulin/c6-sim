@@ -714,10 +714,13 @@ impl CityConstruction<'_, '_, '_> {
                         // Each kind's consecutive formations share city and currency terms.
                         let terms = &mut last_unit_terms[index];
                         if terms.as_ref().is_none_or(|(kind, _)| kind != &order.kind) {
-                            let kind = order.as_str();
                             *terms = Some((
                                 order.kind.clone(),
-                                self.quotes.unit_terms(kind, rules.units.get(kind), faith),
+                                self.quotes.unit_terms(
+                                    order.as_str(),
+                                    rules.units.get_kind(&order.kind),
+                                    faith,
+                                ),
                             ));
                         }
                         terms.as_ref().and_then(|(_, terms)| {
