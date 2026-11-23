@@ -1395,7 +1395,7 @@ fn fog_reconnaissance_counterspy_and_control_cleanup() {
 }
 #[test]
 fn pending_escape_capture_release_and_promote_are_external() {
-    let (r, mut g, spy, _, away, _) = fixture();
+    let (r, mut g, spy, home, away, _) = fixture();
     let owner = PlayerId(0);
     let captor = PlayerId(1);
     establish(&r, &mut g, spy, away);
@@ -1443,7 +1443,14 @@ fn pending_escape_capture_release_and_promote_are_external() {
         )))
         .unwrap()
     );
+    g.units.get_mut(spy).unwrap().plot = g.cities.get(away).unwrap().plot;
     act(&r, &mut g, captor, release);
+    assert_eq!(
+        g.units.get(spy).unwrap().plot,
+        g.cities.get(home).unwrap().plot
+    );
+    let wire = serde_json::to_value(&g.units).unwrap();
+    assert_eq!(wire["detached_owner_units"], serde_json::json!([]));
     g.active_player = owner;
     let s = g.systems.espionage.spies.get_mut(&spy).unwrap();
     s.level = 1;

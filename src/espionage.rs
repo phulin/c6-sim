@@ -592,11 +592,24 @@ fn fresh(owner: PlayerId) -> Spy {
 }
 pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
     let s = game.systems.espionage.spies.get_mut(&spy).unwrap();
+    let released_owner = (game.ruleset_id == crate::content::STOCK_RULESET_ID
+        && matches!(s.status, MissionState::Captured { .. }))
+    .then_some(s.owner);
     s.status = MissionState::Home;
     s.intel.clear();
     s.sources_until = 0;
     game.systems.espionage.pursuit.remove(&spy);
     game.systems.espionage.siphon_estimates.remove(&spy);
+    if let Some(owner) = released_owner
+        && let Some(capital) = game
+            .players
+            .get(owner)
+            .and_then(|player| player.capital)
+            .and_then(|capital| game.cities.get(capital))
+            .filter(|city| city.owner == owner)
+    {
+        let _ = game.units.relocate(spy, capital.plot);
+    }
     game.units.reattach_owner_slot(spy);
 }
 
