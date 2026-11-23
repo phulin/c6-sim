@@ -49,6 +49,12 @@ pub struct State {
     pub alliances: BTreeMap<u64, Alliance>,
     pub missions: BTreeMap<u64, DiplomaticMission>,
     pub grievances: Vec<Grievance>,
+    /// Stock bilateral balances by relationship key. Older pairs fall back to their event rows.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub grievance_balances: BTreeMap<u64, GrievanceBalance>,
+    /// Directed ordinary occupation flags used by stock Grievance decay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grievance_occupations: Option<BTreeSet<u64>>,
     pub promises: Vec<Promise>,
     pub incidents: Vec<DiplomaticIncident>,
     pub gossip: Vec<Gossip>,

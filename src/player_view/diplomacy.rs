@@ -230,7 +230,7 @@ impl<'g> PlayerView<'g> {
             .filter(move |incident| incident.victim == actor)
     }
 
-    /// Grievance records involving the active player.
+    /// Grievance events involving the active player. Stock records retain their posted amount.
     pub fn diplomatic_grievances(&self) -> impl Iterator<Item = &'g Grievance> + use<'g> {
         let actor = self.actor;
         self.game
@@ -239,6 +239,25 @@ impl<'g> PlayerView<'g> {
             .grievances
             .iter()
             .filter(move |grievance| grievance.victim == actor || grievance.offender == actor)
+    }
+
+    /// Active player's current Grievance balance with a met player.
+    /// Positive points are held by the active player and negative points are owed.
+    pub fn diplomatic_grievance_balance(&self, peer: PlayerId) -> Option<i32> {
+        if peer == self.actor
+            || !self.player.met.contains(&peer)
+            || !matches!(
+                self.game.players.get(peer)?.kind,
+                PlayerKind::Major | PlayerKind::CityState
+            )
+        {
+            return None;
+        }
+        let limit = i64::from(i32::MAX);
+        Some(
+            diplomacy::signed_grievance_balance(self.game, self.actor, peer).clamp(-limit, limit)
+                as i32,
+        )
     }
 
     /// Conquests in which this player took part or for which they received Gossip.

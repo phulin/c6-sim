@@ -1214,7 +1214,7 @@ pub(super) fn expire_relations(game: &mut Game) {
         };
         relation.friendship = active().any(|t| t.terms.friendship);
         relation.alliance = active().any(|t| t.terms.alliance.is_some());
-        // Directional grievance history is authoritative; legacy aggregate is empty.
+        // Grievances are recorded in the diplomacy system.
         relation.grievances = 0;
     }
 }
@@ -1888,6 +1888,7 @@ pub(crate) fn record_city_occupation(
     let state = game.cities.get_mut(city).unwrap();
     state.occupied = occupied;
     state.owner_before_occupation = Some(previous);
+    set_stock_grievance_occupation(game, attacker, previous, true);
     // Pending captures from older saves can already carry their occupation charge.
     let occupations = &mut game.systems.diplomacy.occupations;
     let previously_charged = occupations
@@ -2174,9 +2175,16 @@ pub fn record_city_liberation(game: &mut Game, liberator: PlayerId, city: CityId
         .cities
         .get(city)
         .map_or(0, |c| (c.population as i32 * 5).min(50));
-    for g in &mut game.systems.diplomacy.grievances {
-        if g.offender == liberator {
-            g.remaining = (g.remaining - reduction).max(0);
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        let victims: Vec<_> = game.players.ids().filter(|&id| id != liberator).collect();
+        for victim in victims {
+            reduce_stock_grievances(game, victim, liberator, reduction);
+        }
+    } else {
+        for g in &mut game.systems.diplomacy.grievances {
+            if g.offender == liberator {
+                g.remaining = (g.remaining - reduction).max(0);
+            }
         }
     }
 }
@@ -2290,7 +2298,14 @@ fn settle_occupations(game: &mut Game, offer: &Offer) {
         } else {
             offer.receive.cities.contains(&city)
         };
-        if returned {
+        if returned && game.ruleset_id == crate::content::STOCK_RULESET_ID {
+            reduce_stock_grievances(
+                game,
+                occupation.victim,
+                occupation.occupier,
+                occupation.grievances,
+            );
+        } else if returned {
             let mut reduction = occupation.grievances;
             for g in &mut game.systems.diplomacy.grievances {
                 if g.victim == occupation.victim && g.offender == occupation.occupier {
@@ -2308,6 +2323,7 @@ fn settle_occupations(game: &mut Game, offer: &Offer) {
                 "city ceded at peace",
             );
         }
+        preserve_stock_grievance_occupations(game);
         if let Some(c) = game.cities.get_mut(city) {
             c.occupied = false;
         }

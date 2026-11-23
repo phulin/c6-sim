@@ -87,6 +87,17 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
         crate::culture::settle_dominance(game);
     }
     if was_alive {
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            for other in game.players.ids().filter(|&id| id != owner) {
+                if let Some(relation) = game
+                    .diplomacy
+                    .relations
+                    .get_mut(&Diplomacy::key(owner, other))
+                {
+                    relation.at_war = false;
+                }
+            }
+        }
         crate::systems::retest_domination_after_player_removed(game, owner);
     }
 }
@@ -427,6 +438,7 @@ impl CityTransfer {
 
         // Recall Traders while their former home and the previous owner still exist.
         crate::trade::city_owner_changed(game, city);
+        crate::diplomacy::preserve_stock_grievance_occupations(game);
         lose_city(game, old_owner, city);
         clear_governors(game, city);
         gain_city(game, recipient, city);
@@ -447,6 +459,7 @@ impl CityTransfer {
         state.governor = None;
         state.worked_plots.clear();
         state.workforce = None;
+        crate::diplomacy::refresh_stock_grievance_occupation(game, old_owner, recipient);
         crate::capital::city_gained(game, recipient, city);
         crate::systems::retest_domination_after_city_change(game);
         crate::culture::normalize_captured_works(game, city, recipient, &building_keys);

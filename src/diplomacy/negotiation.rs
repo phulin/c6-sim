@@ -77,19 +77,77 @@ pub struct Grievance {
     pub victim: PlayerId,
     pub offender: PlayerId,
     pub turn: u32,
+    /// Amount posted in stock games. Older snapshots and authored games store the unpaid remainder.
     pub remaining: i32,
     pub reason: String,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrievanceBalance {
+    pub amount: i64,
+    pub holder: Option<PlayerId>,
+}
+
+impl GrievanceBalance {
+    fn from_signed(amount: i64, victim: PlayerId, offender: PlayerId) -> Self {
+        Self {
+            amount: amount.saturating_abs(),
+            holder: match amount.cmp(&0) {
+                std::cmp::Ordering::Greater => Some(victim),
+                std::cmp::Ordering::Less => Some(offender),
+                std::cmp::Ordering::Equal => None,
+            },
+        }
+    }
+
+    fn signed(self, victim: PlayerId) -> i64 {
+        match self.holder {
+            Some(holder) if holder == victim => self.amount,
+            Some(_) => -self.amount,
+            None => 0,
+        }
+    }
+
+    fn post(&mut self, victim: PlayerId, amount: i32) {
+        let amount = i64::from(amount);
+        if self.holder.is_some_and(|holder| holder != victim) {
+            if amount > self.amount {
+                self.amount = amount - self.amount;
+                self.holder = Some(victim);
+            } else {
+                self.amount -= amount;
+            }
+        } else {
+            self.amount = self.amount.saturating_add(amount);
+            self.holder = Some(victim);
+        }
+    }
+}
+
+fn grievance_pair(key: u64) -> (PlayerId, PlayerId) {
+    (PlayerId((key >> 32) as u32), PlayerId(key as u32))
+}
+
 /// Outstanding directed balance, offset by transgressions in the opposite direction.
 pub fn grievances(game: &Game, victim: PlayerId, offender: PlayerId) -> i32 {
     signed_grievance_balance(game, victim, offender).clamp(0, i64::from(i32::MAX)) as i32
 }
 
-fn signed_grievance_balance(game: &Game, victim: PlayerId, offender: PlayerId) -> i64 {
+pub(crate) fn signed_grievance_balance(game: &Game, victim: PlayerId, offender: PlayerId) -> i64 {
+    if let Some(balance) = game
+        .systems
+        .diplomacy
+        .grievance_balances
+        .get(&Diplomacy::key(victim, offender))
+    {
+        return balance.signed(victim);
+    }
+    legacy_grievance_balance(&game.systems.diplomacy.grievances, victim, offender)
+}
+
+fn legacy_grievance_balance(grievances: &[Grievance], victim: PlayerId, offender: PlayerId) -> i64 {
     let sum = |a, b| {
-        game.systems
-            .diplomacy
-            .grievances
+        grievances
             .iter()
             .filter(|g| g.victim == a && g.offender == b)
             .map(|g| i64::from(g.remaining))
@@ -98,14 +156,71 @@ fn signed_grievance_balance(game: &Game, victim: PlayerId, offender: PlayerId) -
     sum(victim, offender) - sum(offender, victim)
 }
 
+fn legacy_grievance_totals(state: &State) -> BTreeMap<u64, i64> {
+    let mut totals = BTreeMap::new();
+    for g in &state.grievances {
+        let key = Diplomacy::key(g.victim, g.offender);
+        if g.remaining == 0 || state.grievance_balances.contains_key(&key) {
+            continue;
+        }
+        let amount = i64::from(g.remaining);
+        *totals.entry(key).or_default() += if g.victim < g.offender {
+            amount
+        } else {
+            -amount
+        };
+    }
+    totals
+}
+
+pub(super) fn grievance_totals(game: &Game) -> BTreeMap<u64, i64> {
+    let state = &game.systems.diplomacy;
+    let mut totals = legacy_grievance_totals(state);
+    totals.extend(
+        state
+            .grievance_balances
+            .iter()
+            .map(|(&key, balance)| (key, balance.signed(grievance_pair(key).0))),
+    );
+    totals
+}
+
+fn stock_grievance_balance_mut(
+    game: &mut Game,
+    victim: PlayerId,
+    offender: PlayerId,
+) -> &mut GrievanceBalance {
+    let key = Diplomacy::key(victim, offender);
+    let state = &mut game.systems.diplomacy;
+    state.grievance_balances.entry(key).or_insert_with(|| {
+        let amount = legacy_grievance_balance(&state.grievances, victim, offender);
+        GrievanceBalance::from_signed(amount, victim, offender)
+    })
+}
+
+pub(super) fn reduce_stock_grievances(
+    game: &mut Game,
+    victim: PlayerId,
+    offender: PlayerId,
+    amount: i32,
+) {
+    if amount > 0 && signed_grievance_balance(game, victim, offender) > 0 {
+        let balance = stock_grievance_balance_mut(game, victim, offender);
+        balance.amount = (balance.amount - i64::from(amount)).max(0);
+        if balance.amount == 0 {
+            balance.holder = None;
+        }
+    }
+}
+
 /// Recurring Diplomatic Favor deduction after offsetting Grievances across living majors.
 pub(crate) fn recurring_grievance_favor_penalty(game: &Game, actor: PlayerId) -> i32 {
     let total = game
         .players
         .iter()
         .filter(|(id, player)| *id != actor && player.alive && player.kind == PlayerKind::Major)
-        .map(|(other, _)| signed_grievance_balance(game, other, actor))
-        .sum::<i64>();
+        .map(|(other, _)| i128::from(signed_grievance_balance(game, other, actor)))
+        .sum::<i128>();
     (total.saturating_sub(200) / 50).clamp(0, 10) as i32
 }
 
@@ -119,11 +234,15 @@ fn append_grievances(
     if victim == offender || amount <= 0 {
         return;
     }
-    for old in &mut game.systems.diplomacy.grievances {
-        if old.victim == offender && old.offender == victim {
-            let offset = old.remaining.min(amount);
-            old.remaining -= offset;
-            amount -= offset;
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        stock_grievance_balance_mut(game, victim, offender).post(victim, amount);
+    } else {
+        for old in &mut game.systems.diplomacy.grievances {
+            if old.victim == offender && old.offender == victim {
+                let offset = old.remaining.min(amount);
+                old.remaining -= offset;
+                amount -= offset;
+            }
         }
     }
     game.systems.diplomacy.grievances.push(Grievance {
@@ -956,27 +1075,7 @@ pub(super) fn reduce_war_weariness(
     }
 }
 
-pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
-    let refunds: Vec<_> = game
-        .systems
-        .diplomacy
-        .promises
-        .iter_mut()
-        .filter(|p| p.expires <= game.turn && p.accepted.is_none() && !p.refunded)
-        .map(|p| {
-            p.refunded = true;
-            p.to
-        })
-        .collect();
-    for player in refunds {
-        refund_promise_favor(game, player);
-    }
-    for offer in &mut game.systems.diplomacy.offers {
-        if !offer.resolved && offer.expires <= game.turn {
-            offer.resolved = true;
-            offer.outcome = Some(OfferOutcome::Expired);
-        }
-    }
+fn decay_authored_grievances(rules: &Ruleset, game: &mut Game) {
     let mut decay = BTreeMap::new();
     for g in &game.systems.diplomacy.grievances {
         // A defeated player's historical war relation can outlast its participation.
@@ -1014,6 +1113,188 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
             g.remaining -= d;
             *left -= d;
         }
+    }
+}
+
+fn stock_occupation_pairs(game: &Game) -> impl Iterator<Item = (PlayerId, PlayerId)> + '_ {
+    let state = &game.systems.diplomacy;
+    game.cities.iter().filter_map(move |(id, city)| {
+        if !city.occupied {
+            return None;
+        }
+        let previous = city.owner_before_occupation.or_else(|| {
+            state
+                .occupations
+                .get(&id)
+                .filter(|occupation| occupation.occupier == city.owner)
+                .map(|occupation| occupation.victim)
+        })?;
+        (city.owner != previous).then_some((city.owner, previous))
+    })
+}
+
+pub(crate) fn preserve_stock_grievance_occupations(game: &mut Game) {
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID
+        && game.systems.diplomacy.grievance_occupations.is_none()
+    {
+        let pairs = stock_occupation_pairs(game)
+            .map(|(occupier, previous)| directed_key(occupier, previous))
+            .collect();
+        game.systems.diplomacy.grievance_occupations = Some(pairs);
+    }
+}
+
+pub(crate) fn refresh_stock_grievance_occupation(
+    game: &mut Game,
+    occupier: PlayerId,
+    other: PlayerId,
+) {
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID || occupier == other {
+        return;
+    }
+    let occupied = stock_occupation_pairs(game).any(|pair| pair == (occupier, other));
+    set_stock_grievance_occupation(game, occupier, other, occupied);
+}
+
+pub(super) fn set_stock_grievance_occupation(
+    game: &mut Game,
+    occupier: PlayerId,
+    other: PlayerId,
+    occupied: bool,
+) {
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID || occupier == other {
+        return;
+    }
+    preserve_stock_grievance_occupations(game);
+    let occupations = game
+        .systems
+        .diplomacy
+        .grievance_occupations
+        .as_mut()
+        .unwrap();
+    let key = directed_key(occupier, other);
+    if occupied {
+        occupations.insert(key);
+    } else {
+        occupations.remove(&key);
+    }
+}
+
+fn decay_stock_grievances(rules: &Ruleset, game: &mut Game) {
+    let majors: Vec<_> = game
+        .players
+        .iter()
+        .filter_map(|(id, player)| (player.kind == PlayerKind::Major).then_some(id))
+        .collect();
+    let state = &game.systems.diplomacy;
+    let legacy = legacy_grievance_totals(state);
+    let mut occupations: BTreeMap<u64, i64> = match &state.grievance_occupations {
+        Some(occupations) => occupations.iter().map(|&key| (key, 1)).collect(),
+        None => stock_occupation_pairs(game)
+            .map(|(occupier, previous)| (directed_key(occupier, previous), 1))
+            .collect(),
+    };
+    for &major in &majors {
+        if let Some(city) =
+            crate::capital::domination_city(game, major).and_then(|id| game.cities.get(id))
+            && city.founder == major
+            && city.owner != major
+        {
+            occupations.insert(directed_key(city.owner, major), 3);
+        }
+    }
+
+    let mut updates = Vec::new();
+    for (index, &first) in majors.iter().enumerate() {
+        for &second in &majors[index + 1..] {
+            if crate::systems::is_at_war(game, first, second)
+                || (!game.players.get(first).unwrap().met.contains(&second)
+                    && !game.players.get(second).unwrap().met.contains(&first))
+            {
+                continue;
+            }
+            let key = Diplomacy::key(first, second);
+            let old = state
+                .grievance_balances
+                .get(&key)
+                .copied()
+                .unwrap_or_else(|| {
+                    GrievanceBalance::from_signed(
+                        legacy.get(&key).copied().unwrap_or_default(),
+                        first,
+                        second,
+                    )
+                });
+            let holder = old.holder.unwrap_or(first);
+            let offender = if holder == first { second } else { first };
+            let decay_blocker = if old.holder.is_some() {
+                offender
+            } else {
+                first
+            };
+            if crate::ordinary_content::grievances_do_not_decay(rules, game, decay_blocker) {
+                continue;
+            }
+            let era_decay = if old.amount == 0 {
+                0
+            } else {
+                10 - game.world.era as i64
+            };
+            let held = |owner, previous| {
+                occupations
+                    .get(&directed_key(owner, previous))
+                    .copied()
+                    .unwrap_or(0)
+            };
+            let mut delta = held(offender, holder) - held(holder, offender) - era_decay;
+            if let Some(holder) = old.holder {
+                delta -= i64::from(ibrahim_grievance_decay(game, offender, holder));
+                if matches!(
+                    agendas::historical_agenda(&game.players.get(holder).unwrap().leader),
+                    Some(
+                        HistoricalAgenda::WithYourShieldOrOnIt | HistoricalAgenda::ShortLifeOfGlory
+                    )
+                ) {
+                    delta *= 2;
+                }
+            }
+            let amount = old.amount.saturating_add(delta).max(0);
+            let balance = GrievanceBalance {
+                amount,
+                holder: old.holder.filter(|_| amount > 0),
+            };
+            if balance != old || legacy.contains_key(&key) {
+                updates.push((key, balance));
+            }
+        }
+    }
+    game.systems.diplomacy.grievance_balances.extend(updates);
+}
+
+pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
+    let refunds: Vec<_> = game
+        .systems
+        .diplomacy
+        .promises
+        .iter_mut()
+        .filter(|p| p.expires <= game.turn && p.accepted.is_none() && !p.refunded)
+        .map(|p| {
+            p.refunded = true;
+            p.to
+        })
+        .collect();
+    for player in refunds {
+        refund_promise_favor(game, player);
+    }
+    for offer in &mut game.systems.diplomacy.offers {
+        if !offer.resolved && offer.expires <= game.turn {
+            offer.resolved = true;
+            offer.outcome = Some(OfferOutcome::Expired);
+        }
+    }
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if !stock {
+        decay_authored_grievances(rules, game);
     }
     // Batch the latest resolved troop undertaking per directional pair. Select
     // before checking expiry so expired newer rows never revive older history.
@@ -1059,6 +1340,9 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
         .collect();
     for (offender, victim) in lingering {
         record_promise_offense(game, offender, victim, PromiseKind::MoveTroops);
+    }
+    if stock {
+        decay_stock_grievances(rules, game);
     }
 }
 /// The capture facts disclosed to a participant or a recipient of matching Gossip.
@@ -1297,6 +1581,32 @@ pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
     for g in &s.grievances {
         if g.victim == g.offender || !exists(g.victim) || !exists(g.offender) || g.remaining < 0 {
             return Err("invalid directional grievance".into());
+        }
+    }
+    for (&key, balance) in &s.grievance_balances {
+        let (first, second) = grievance_pair(key);
+        if game.ruleset_id != crate::content::STOCK_RULESET_ID
+            || first >= second
+            || !exists(first)
+            || !exists(second)
+            || balance.amount < 0
+            || balance
+                .holder
+                .is_some_and(|holder| holder != first && holder != second)
+        {
+            return Err("invalid bilateral grievance balance".into());
+        }
+    }
+    if let Some(occupations) = &s.grievance_occupations {
+        for &key in occupations {
+            let (occupier, previous) = grievance_pair(key);
+            if game.ruleset_id != crate::content::STOCK_RULESET_ID
+                || occupier == previous
+                || !exists(occupier)
+                || !exists(previous)
+            {
+                return Err("invalid grievance occupation identity".into());
+            }
         }
     }
     for (index, p) in s.promises.iter().enumerate() {

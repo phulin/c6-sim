@@ -2,7 +2,8 @@ use super::configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{
-        self as d, Alliance, AllianceKind, CasusBelli, Command, OfferOutcome, PromiseKind, Terms,
+        self as d, Alliance, AllianceKind, CasusBelli, Command, Grievance, OfferOutcome,
+        PromiseKind, Terms,
     },
     engine::Simulator,
     ids::*,
@@ -133,6 +134,208 @@ fn directed_grievances_offset_decay_by_world_era_and_pause_at_war() {
     d::on_round(&r, &mut g);
     assert_eq!(d::grievances(&g, PlayerId(0), PlayerId(1)), 63);
 }
+
+#[test]
+fn grievance_decay_applies_once_to_the_net_balance_of_a_legacy_pair() {
+    let (rules, mut game) = fixture();
+    game.turn = 1;
+    let (victim, offender) = (PlayerId(1), PlayerId(0));
+    for (victim, offender, remaining) in [(victim, offender, 60), (offender, victim, 55)] {
+        game.systems.diplomacy.grievances.push(Grievance {
+            victim,
+            offender,
+            turn: game.turn,
+            remaining,
+            reason: "legacy grievance".into(),
+        });
+    }
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    round_trip(&mut sim);
+    assert_eq!(d::grievances(&sim.game, victim, offender), 5);
+    sim.game.turn += 1;
+    d::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(d::grievances(&sim.game, victim, offender), 0);
+    assert_eq!(d::grievances(&sim.game, offender, victim), 0);
+    assert_eq!(sim.game.systems.diplomacy.grievances.len(), 2);
+    assert!(
+        sim.game
+            .systems
+            .diplomacy
+            .grievances
+            .iter()
+            .all(|g| g.turn == 1 && g.reason == "legacy grievance")
+    );
+    d::add_grievances(&mut sim.game, offender, victim, 3, "new transgression");
+    assert_eq!(d::grievances(&sim.game, offender, victim), 3);
+    round_trip(&mut sim);
+}
+
+#[test]
+fn grievance_decay_requires_contact_between_two_majors() {
+    let (rules, mut game) = fixture();
+    let (victim, offender, city_state) = (PlayerId(0), PlayerId(1), PlayerId(3));
+    game.players.get_mut(victim).unwrap().met.remove(&offender);
+    game.players.get_mut(offender).unwrap().met.remove(&victim);
+    d::add_grievances(&mut game, victim, offender, 40, "pre-contact grievance");
+    d::add_grievances(&mut game, city_state, offender, 40, "city-state grievance");
+    game.turn += 1;
+    d::on_round(&rules, &mut game);
+    assert_eq!(d::grievances(&game, victim, offender), 40);
+    assert_eq!(d::grievances(&game, city_state, offender), 40);
+
+    game.players.get_mut(victim).unwrap().met.insert(offender);
+    game.turn += 1;
+    d::on_round(&rules, &mut game);
+    assert!(d::grievances(&game, victim, offender) < 40);
+    assert_eq!(d::grievances(&game, city_state, offender), 40);
+}
+
+#[test]
+fn grievance_decay_uses_world_era_at_every_game_speed() {
+    let (victim, offender) = (PlayerId(0), PlayerId(1));
+    for speed in [
+        GameSpeed::Online,
+        GameSpeed::Quick,
+        GameSpeed::Standard,
+        GameSpeed::Epic,
+        GameSpeed::Marathon,
+    ] {
+        let (rules, mut game) = fixture_at_speed(speed);
+        game.players.get_mut(victim).unwrap().era = Era::Information;
+        d::add_grievances(&mut game, victim, offender, 100, "test grievance");
+        let mut balance = 100;
+        for (era, rate) in [
+            (Era::Ancient, 10),
+            (Era::Classical, 9),
+            (Era::Medieval, 8),
+            (Era::Renaissance, 7),
+            (Era::Industrial, 6),
+            (Era::Modern, 5),
+            (Era::Atomic, 4),
+            (Era::Information, 3),
+            (Era::Future, 2),
+        ] {
+            game.world.era = era;
+            game.turn += 1;
+            d::on_round(&rules, &mut game);
+            balance -= rate;
+            assert_eq!(
+                d::grievances(&game, victim, offender),
+                balance,
+                "{speed:?} {era:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn grievance_decay_can_grow_and_attach_an_unheld_original_capital_balance() {
+    let (rules, mut game) = fixture();
+    let (victim, offender) = (PlayerId(0), PlayerId(1));
+    game.world.era = Era::Future;
+    let capital = city(&mut game, offender.0, victim.0, 15);
+    game.players.get_mut(victim).unwrap().capital_identity =
+        Some(c6_sim::capital::CapitalIdentity {
+            first_founded_plot: PlotId(15),
+            domination_city: capital,
+        });
+    let key = c6_sim::model::Diplomacy::key(victim, offender);
+    for (turn, amount) in [(1, 3), (2, 4)] {
+        game.turn = turn;
+        d::on_round(&rules, &mut game);
+        let balance = game.systems.diplomacy.grievance_balances[&key];
+        assert_eq!(balance.amount, amount);
+        assert_eq!(balance.holder, None);
+        assert_eq!(d::grievances(&game, victim, offender), 0);
+        assert_eq!(d::grievances(&game, offender, victim), 0);
+        assert!(game.systems.diplomacy.grievances.is_empty());
+    }
+    d::add_grievances(&mut game, victim, offender, 6, "award after growth");
+    assert_eq!(d::grievances(&game, victim, offender), 10);
+    game.turn = 3;
+    d::on_round(&rules, &mut game);
+    assert_eq!(d::grievances(&game, victim, offender), 11);
+    d::add_grievances(&mut game, offender, victim, 11, "equal counterclaim");
+    assert_eq!(d::grievances(&game, victim, offender), 0);
+    assert_eq!(d::grievances(&game, offender, victim), 0);
+    let balance = game.systems.diplomacy.grievance_balances[&key];
+    assert_eq!(balance.amount, 0);
+    assert_eq!(balance.holder, Some(victim));
+    game.turn = 4;
+    d::on_round(&rules, &mut game);
+    assert_eq!(d::grievances(&game, victim, offender), 3);
+    assert_eq!(
+        game.systems
+            .diplomacy
+            .grievances
+            .iter()
+            .map(|g| (g.turn, g.remaining))
+            .collect::<Vec<_>>(),
+        [(2, 6), (3, 11)]
+    );
+}
+
+#[test]
+fn grievance_decay_uses_the_offender_policy_and_established_ibrahim_and_holder_agenda() {
+    let (rules, mut game) = fixture();
+    let (victim, offender) = (PlayerId(0), PlayerId(1));
+    game.world.era = Era::Information;
+    let capital = city(&mut game, victim.0, victim.0, 15);
+    let holder = game.players.get_mut(victim).unwrap();
+    holder.capital = Some(capital);
+    holder.leader = "gorgo".into();
+    let debtor = game.players.get_mut(offender).unwrap();
+    debtor.government = "democracy".into();
+    debtor.civics.insert("democracy".into());
+    debtor.policies = ["cyber_warfare".into()].into_iter().collect();
+    debtor.governors.push(Governor {
+        kind: "ibrahim".into(),
+        city: Some(capital),
+        promotions: ["capou_agha".into()].into(),
+        established_turn: 3,
+        ..Default::default()
+    });
+    game.systems
+        .environment
+        .eras
+        .entry(offender)
+        .or_default()
+        .age = c6_sim::environment::Age::Dark;
+    assert!(c6_sim::ordinary_content::grievances_do_not_decay(
+        &rules, &game, offender
+    ));
+    d::add_grievances(&mut game, victim, offender, 100, "test grievance");
+    game.turn = 1;
+    d::on_round(&rules, &mut game);
+    assert_eq!(d::grievances(&game, victim, offender), 100);
+    game.players.get_mut(offender).unwrap().policies = Default::default();
+    game.turn = 2;
+    d::on_round(&rules, &mut game);
+    assert_eq!(d::grievances(&game, victim, offender), 94);
+    game.turn = 3;
+    d::on_round(&rules, &mut game);
+    assert_eq!(d::grievances(&game, victim, offender), 86);
+}
+
+#[test]
+fn grievance_decay_respects_a_retained_war_in_an_older_snapshot() {
+    let (rules, mut game) = fixture();
+    let (victim, offender) = (PlayerId(0), PlayerId(1));
+    d::add_grievances(&mut game, victim, offender, 40, "test grievance");
+    game.players.get_mut(victim).unwrap().alive = false;
+    game.diplomacy.relation_mut(victim, offender).at_war = true;
+    game.turn += 1;
+    d::on_round(&rules, &mut game);
+    assert_eq!(d::grievances(&game, victim, offender), 40);
+    game.diplomacy.relation_mut(victim, offender).at_war = false;
+    game.turn += 1;
+    d::on_round(&rules, &mut game);
+    assert_eq!(d::grievances(&game, victim, offender), 30);
+}
+
 #[test]
 fn luxury_lease_returns_and_cannot_be_resold() {
     let (r, mut g) = fixture();

@@ -2470,6 +2470,11 @@ fn combat(
                             },
                         );
                     }
+                    crate::diplomacy::refresh_stock_grievance_occupation(
+                        game,
+                        attacker.owner,
+                        before_occupation,
+                    );
                     assign_citizens(rules, game, c);
                     normalize_followers(game, c, old_population);
                     advance = true;

@@ -489,12 +489,45 @@ fn grievance_decay_precedes_the_round_award() {
     let before = favor(&sim, OWNER);
     next_activation(&mut sim, OWNER);
     assert_eq!(favor(&sim, OWNER), before);
-    assert_eq!(sim.game.systems.diplomacy.grievances[0].remaining, 240);
+    assert_eq!(diplomacy::grievances(&sim.game, PARTNER, OWNER), 240);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.diplomatic_grievance_balance(PARTNER), Some(-240));
+    assert_eq!(view.diplomatic_grievance_balance(OWNER), None);
+    assert_eq!(view.diplomatic_grievance_balance(PlayerId(u32::MAX)), None);
+    assert_eq!(view.diplomatic_grievances().next().unwrap().remaining, 250);
 
     sim.game.diplomacy.relation_mut(OWNER, PARTNER).at_war = true;
     diplomacy::add_grievances(&mut sim.game, PARTNER, OWNER, 10, "test transgression");
     next_activation(&mut sim, OWNER);
     assert_eq!(favor(&sim, OWNER), before - 1);
+}
+
+#[test]
+fn grievance_decay_on_the_era_boundary_precedes_favor_and_city_loyalty() {
+    let (mut sim, city, _) = fixture();
+    let state = sim.game.cities.get_mut(city).unwrap();
+    state.founder = PARTNER;
+    state.set_loyalty(50);
+    // Decaying 259 by the incoming Classical rate would leave a Favor penalty.
+    sim.game.systems.environment.world_era_transition_turn = Some(sim.game.turn + 1);
+    diplomacy::add_grievances(&mut sim.game, PARTNER, OWNER, 259, "test transgression");
+    let before = favor(&sim, OWNER);
+    let mut control = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    control.game.systems.diplomacy.grievances.clear();
+    control.game.systems.diplomacy.grievance_balances.clear();
+
+    next_activation(&mut sim, OWNER);
+    next_activation(&mut control, OWNER);
+    assert_eq!(sim.game.world.era, Era::Classical);
+    assert_eq!(diplomacy::grievances(&sim.game, PARTNER, OWNER), 249);
+    assert_eq!(favor(&sim, OWNER), before);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().loyalty_units(),
+        control.game.cities.get(city).unwrap().loyalty_units() - 249 * 6
+    );
 }
 
 #[test]

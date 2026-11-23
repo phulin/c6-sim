@@ -5,7 +5,9 @@ use c6_sim::{
     diplomacy,
     engine::{self, AttackMode, AttackTarget, Command, Error, Obligation, Simulator},
     ids::*,
-    model::{City, Player, PlayerKind, StandingOrder, Terrain, WonderLayout, WonderSite},
+    model::{
+        City, Diplomacy, Player, PlayerKind, StandingOrder, Terrain, WonderLayout, WonderSite,
+    },
     production::ConstructionStatus,
     systems::{CaptureDisposition, SystemCommand},
 };
@@ -660,6 +662,11 @@ fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() 
     control
         .systems
         .diplomacy
+        .grievance_balances
+        .remove(&Diplomacy::key(founder, owner));
+    control
+        .systems
+        .diplomacy
         .grievances
         .retain(|g| g.victim != founder || g.offender != owner);
     diplomacy::on_round(&sim.rules, &mut control);
@@ -667,7 +674,7 @@ fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() 
     diplomacy::settle_city_loyalty(&sim.rules, &mut control, city);
     diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     let decayed_balance = diplomacy::grievances(&sim.game, founder, owner);
-    assert!(decayed_balance < ceded_balance);
+    assert_eq!(decayed_balance, ceded_balance - 9);
     let settled_penalty =
         diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances_units();
     assert!(settled_penalty < 0);
@@ -696,9 +703,10 @@ fn defeated_founder_stops_penalizing_loyalty_before_grievances_decay() {
     capture(&mut sim, owner, last_city);
     keep(&mut sim, owner, last_city);
     assert!(!sim.game.players.get(founder).unwrap().alive);
-    assert!(sim.game.diplomacy.relation(founder, owner).unwrap().at_war);
+    assert!(!sim.game.diplomacy.relation(founder, owner).unwrap().at_war);
 
     sim.game.systems.diplomacy.grievances.clear();
+    sim.game.systems.diplomacy.grievance_balances.clear();
     diplomacy::add_grievances(
         &mut sim.game,
         founder,
@@ -716,5 +724,5 @@ fn defeated_founder_stops_penalizing_loyalty_before_grievances_decay() {
         diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances_units(),
         0
     );
-    assert!(sim.game.diplomacy.relation(founder, owner).unwrap().at_war);
+    assert!(!sim.game.diplomacy.relation(founder, owner).unwrap().at_war);
 }

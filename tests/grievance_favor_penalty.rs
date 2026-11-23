@@ -1,7 +1,7 @@
 use c6_sim::{
     civilization::CivilizationSelection,
     congress::{self, EmergencyCommand, ScoredCompetition, ScoredKind},
-    diplomacy::{Grievance, add_grievances},
+    diplomacy::add_grievances,
     ids::PlayerId,
     model::Game,
     rules::Ruleset,
@@ -66,6 +66,7 @@ fn grievance_favor_deduction_at_threshold_ramp_and_cap() {
         (2000, 10),
     ] {
         game.systems.diplomacy.grievances.clear();
+        game.systems.diplomacy.grievance_balances.clear();
         add_grievances(&mut game, FIRST, OWNER, grievances, "test transgression");
         assert_eq!(
             settle_favor(&rules, &mut game),
@@ -86,13 +87,7 @@ fn grievance_favor_offsets_signed_balances_across_living_majors() {
     game.diplomacy.relation_mut(OWNER, FIRST).at_war = true;
 
     add_grievances(&mut game, FIRST, OWNER, 450, "wartime transgression");
-    game.systems.diplomacy.grievances.push(Grievance {
-        victim: OWNER,
-        offender: FIRST,
-        turn: game.turn,
-        remaining: 50,
-        reason: "reciprocal balance".into(),
-    });
+    add_grievances(&mut game, OWNER, FIRST, 50, "reciprocal balance");
     add_grievances(&mut game, OWNER, SECOND, 100, "credit against unmet major");
     add_grievances(&mut game, OWNER, THIRD, 50, "credit against teammate");
     add_grievances(&mut game, CITY_STATE, OWNER, 1000, "city-state creditor");

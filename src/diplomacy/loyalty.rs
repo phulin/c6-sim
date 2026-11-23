@@ -122,7 +122,7 @@ impl LoyaltyBreakdown {
 
 struct LoyaltyFacts {
     work_counts: BTreeMap<CityId, i32>,
-    grievance_totals: OnceCell<BTreeMap<(PlayerId, PlayerId), i64>>,
+    grievance_totals: OnceCell<BTreeMap<u64, i64>>,
 }
 
 impl LoyaltyFacts {
@@ -142,16 +142,16 @@ impl LoyaltyFacts {
         {
             return 0;
         }
-        let diplomacy = &game.systems.diplomacy;
-        let totals = self.grievance_totals.get_or_init(|| {
-            let mut totals = BTreeMap::new();
-            for g in &diplomacy.grievances {
-                *totals.entry((g.victim, g.offender)).or_default() += i64::from(g.remaining);
-            }
-            totals
-        });
-        let total = |victim, offender| totals.get(&(victim, offender)).copied().unwrap_or_default();
-        let net = total(city.founder, city.owner) - total(city.owner, city.founder);
+        let totals = self.grievance_totals.get_or_init(|| grievance_totals(game));
+        let total = totals
+            .get(&Diplomacy::key(city.founder, city.owner))
+            .copied()
+            .unwrap_or_default();
+        let net = if city.founder < city.owner {
+            total
+        } else {
+            -total
+        };
         // Each net Grievance costs 6/256 of a point, capped at ten points.
         -(net
             .saturating_mul(6)
@@ -581,6 +581,9 @@ pub(super) fn commit_free_city_transfer(
 ) {
     let state = game.cities.get(city).unwrap();
     let (previous, center) = (state.owner, state.plot);
+    let occupation = state
+        .occupied
+        .then(|| owner_before_occupation(game, city, previous));
     let authored_defender = if rules.id == crate::content::STOCK_RULESET_ID {
         let defender = stock_free_city_defender(rules, game, city);
         transfer.apply_with_pre_transfer(rules, game, |game, owner| {
@@ -599,6 +602,9 @@ pub(super) fn commit_free_city_transfer(
     let state = game.cities.get_mut(city).unwrap();
     state.set_loyalty(100);
     state.occupied = false;
+    if let Some(occupied_from) = occupation {
+        refresh_stock_grievance_occupation(game, previous, occupied_from);
+    }
     settle_loyalty_city_loss(rules, game, previous);
     if let Some(kind) = authored_defender {
         let state = game.cities.get(city).unwrap();
