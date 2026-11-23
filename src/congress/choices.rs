@@ -42,114 +42,6 @@ impl InvitationOptions {
         votes > 0 && votes <= self.max_votes
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn aid_domain_includes_intermediate_fixed_point_amounts() {
-        let options = AidOptions {
-            competition: 0,
-            min_gold: 1,
-            max_gold: 12345,
-        };
-        assert!(options.contains(1234));
-        assert!(options.contains(12345));
-        assert!(!options.contains(0));
-        assert!(!options.contains(12346));
-        let invitation = InvitationOptions {
-            competition: 0,
-            max_votes: 18,
-            required_approval: None,
-            price: VotePrice::default(),
-        };
-        assert!(invitation.contains_votes(13));
-        assert!(!invitation.contains_votes(0));
-        assert!(!invitation.contains_votes(19));
-    }
-
-    #[test]
-    fn optional_congress_choices_keep_aid_treasury_private() {
-        use crate::{
-            congress::{Competition, EmergencyKind},
-            engine::{Command as EngineCommand, Simulator},
-            setup::{GameConfig, new_game},
-            systems::SystemCommand,
-        };
-
-        let rules = Ruleset::stock();
-        let mut game = new_game(&rules, GameConfig::default()).unwrap();
-        let actor = game.active_player;
-        let (recipient, _) = game
-            .players
-            .iter()
-            .find(|(id, player)| *id != actor && player.kind == crate::model::PlayerKind::Major)
-            .unwrap();
-        game.players.get_mut(actor).unwrap().gold = 12345;
-        game.players.get_mut(actor).unwrap().diplomatic_favor = 1000;
-        game.players.get_mut(recipient).unwrap().gold = i32::MAX;
-        game.turn = 32;
-        game.world.era = crate::model::Era::Medieval;
-        super::super::disaster(&mut game, actor);
-        game.systems.congress.competitions.push(Competition {
-            kind: EmergencyKind::Aid { victim: recipient },
-            invited: vec![actor],
-            prepared_electorate: false,
-            responses: [(actor, true)].into(),
-            scores: Default::default(),
-            deadline: game.turn + 10,
-            started: true,
-            resolved: false,
-            ballots: Default::default(),
-            opens: 15,
-            announced: true,
-            last_scored_turn: game.turn,
-            away_turns: 0,
-            previous_open_borders: Default::default(),
-        });
-        let sim = Simulator {
-            rules: std::sync::Arc::new(rules),
-            game,
-        };
-        let view = sim.player_view().unwrap();
-        let optional = view.optional_congress_options();
-        assert_eq!(optional.len(), 2);
-        assert!(matches!(optional[0].choices, ActionFamily::CongressAid(_)));
-        assert!(matches!(optional[1].choices, ActionFamily::Congress(_)));
-        assert!(optional.iter().all(|family| family.resolves.is_empty()));
-        let all = view.congress_options();
-        let orders = [
-            EmergencyCommand::Propose { opportunity: 0 },
-            EmergencyCommand::SendAid {
-                competition: 0,
-                gold: 1234,
-            },
-        ];
-        for order in orders {
-            let order = Command::Emergency(order);
-            let command = EngineCommand::System(SystemCommand::Congress(order));
-            assert!(view.allows(&command).unwrap());
-            for families in [&optional, &all] {
-                assert!(
-                    families
-                        .iter()
-                        .any(|family| family.choices.contains(&command))
-                );
-            }
-        }
-        assert!(
-            super::super::validate(
-                &sim.rules,
-                &sim.game,
-                actor,
-                &Command::Emergency(EmergencyCommand::SendAid {
-                    competition: 0,
-                    gold: 1234,
-                }),
-            )
-            .is_err()
-        );
-    }
-}
 
 fn invitation_options(game: &Game, actor: PlayerId) -> Vec<InvitationOptions> {
     let price = VotePrice::for_game(game);
@@ -297,4 +189,113 @@ pub(crate) fn allows_order(
         return aid_option(game, actor, competition).is_some_and(|options| options.contains(gold));
     }
     super::validate(rules, game, actor, command).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn aid_domain_includes_intermediate_fixed_point_amounts() {
+        let options = AidOptions {
+            competition: 0,
+            min_gold: 1,
+            max_gold: 12345,
+        };
+        assert!(options.contains(1234));
+        assert!(options.contains(12345));
+        assert!(!options.contains(0));
+        assert!(!options.contains(12346));
+        let invitation = InvitationOptions {
+            competition: 0,
+            max_votes: 18,
+            required_approval: None,
+            price: VotePrice::default(),
+        };
+        assert!(invitation.contains_votes(13));
+        assert!(!invitation.contains_votes(0));
+        assert!(!invitation.contains_votes(19));
+    }
+
+    #[test]
+    fn optional_congress_choices_keep_aid_treasury_private() {
+        use crate::{
+            congress::{Competition, EmergencyKind},
+            engine::{Command as EngineCommand, Simulator},
+            setup::{GameConfig, new_game},
+            systems::SystemCommand,
+        };
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let (recipient, _) = game
+            .players
+            .iter()
+            .find(|(id, player)| *id != actor && player.kind == crate::model::PlayerKind::Major)
+            .unwrap();
+        game.players.get_mut(actor).unwrap().gold = 12345;
+        game.players.get_mut(actor).unwrap().diplomatic_favor = 1000;
+        game.players.get_mut(recipient).unwrap().gold = i32::MAX;
+        game.turn = 32;
+        game.world.era = crate::model::Era::Medieval;
+        super::super::disaster(&mut game, actor);
+        game.systems.congress.competitions.push(Competition {
+            kind: EmergencyKind::Aid { victim: recipient },
+            invited: vec![actor],
+            prepared_electorate: false,
+            responses: [(actor, true)].into(),
+            scores: Default::default(),
+            deadline: game.turn + 10,
+            started: true,
+            resolved: false,
+            ballots: Default::default(),
+            opens: 15,
+            announced: true,
+            last_scored_turn: game.turn,
+            away_turns: 0,
+            previous_open_borders: Default::default(),
+        });
+        let sim = Simulator {
+            rules: std::sync::Arc::new(rules),
+            game,
+        };
+        let view = sim.player_view().unwrap();
+        let optional = view.optional_congress_options();
+        assert_eq!(optional.len(), 2);
+        assert!(matches!(optional[0].choices, ActionFamily::CongressAid(_)));
+        assert!(matches!(optional[1].choices, ActionFamily::Congress(_)));
+        assert!(optional.iter().all(|family| family.resolves.is_empty()));
+        let all = view.congress_options();
+        let orders = [
+            EmergencyCommand::Propose { opportunity: 0 },
+            EmergencyCommand::SendAid {
+                competition: 0,
+                gold: 1234,
+            },
+        ];
+        for order in orders {
+            let order = Command::Emergency(order);
+            let command = EngineCommand::System(SystemCommand::Congress(order));
+            assert!(view.allows(&command).unwrap());
+            for families in [&optional, &all] {
+                assert!(
+                    families
+                        .iter()
+                        .any(|family| family.choices.contains(&command))
+                );
+            }
+        }
+        assert!(
+            super::super::validate(
+                &sim.rules,
+                &sim.game,
+                actor,
+                &Command::Emergency(EmergencyCommand::SendAid {
+                    competition: 0,
+                    gold: 1234,
+                }),
+            )
+            .is_err()
+        );
+    }
 }
