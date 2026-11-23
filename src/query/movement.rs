@@ -857,14 +857,14 @@ pub(crate) fn fact_member_landing<'a>(
     published: bool,
     occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
 ) -> Landing {
-    if !crate::unit_orders::has_route_domain(rules, unit) || facts.cliff(rules, unit, plot) {
+    let Some(def) = crate::unit_orders::route_definition(rules, unit) else {
+        return Landing::Blocked;
+    };
+    if facts.cliff(rules, unit, plot) {
         return Landing::Blocked;
     }
     let Some(tile) = facts.tile(plot) else {
         return Landing::Open;
-    };
-    let Some(def) = rules.units.get(unit.kind.as_str()) else {
-        return Landing::Blocked;
     };
     let caps = facts.capabilities(rules, id);
     let deck_edge =
@@ -878,11 +878,12 @@ pub(crate) fn fact_member_landing<'a>(
         || def.domain == Domain::Sea && !facts.naval_edge(unit.plot, plot)
         || !deck_edge
             && caps.as_ref().is_some_and(|caps| {
-                !super::terrain_entry_allowed_with_passage(
-                    caps,
-                    tile,
-                    facts.naval_passage(rules, plot),
-                )
+                // Naval passage only enables entry to land without a City Center.
+                let passage = caps.domain == Domain::Sea
+                    && !super::is_water(tile)
+                    && tile.city.is_none()
+                    && facts.naval_passage(rules, plot);
+                !super::terrain_entry_allowed_with_passage(caps, tile, passage)
             })
     {
         return Landing::Blocked;

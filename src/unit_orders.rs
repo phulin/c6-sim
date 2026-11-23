@@ -3,7 +3,7 @@ use crate::{
     engine::Command,
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, PlayerKind, StandingOrder, Unit},
-    rules::{Domain, Ruleset, UnitClass},
+    rules::{Domain, Ruleset, UnitClass, UnitDef},
     visibility,
 };
 
@@ -13,12 +13,17 @@ mod routes;
 pub(crate) use routes::{plan_exploration_route, plan_move_to_route, validate_move_to_endpoint};
 
 pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {
-    unit.kind != "spy"
-        && !crate::trade::is_trader(&unit.kind)
-        && rules
-            .units
-            .get(unit.kind.as_str())
-            .is_some_and(|def| matches!(def.domain, Domain::Land | Domain::Sea))
+    route_definition(rules, unit).is_some()
+}
+
+pub(crate) fn route_definition<'r>(rules: &'r Ruleset, unit: &Unit) -> Option<&'r UnitDef> {
+    if unit.kind == "spy" || crate::trade::is_trader(&unit.kind) {
+        return None;
+    }
+    rules
+        .units
+        .get(unit.kind.as_str())
+        .filter(|def| matches!(def.domain, Domain::Land | Domain::Sea))
 }
 
 /// A checked unit order, prepared against the current game.
