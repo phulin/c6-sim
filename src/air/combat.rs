@@ -370,6 +370,8 @@ struct Encounter {
     defense: i32,
     fighter: bool,
     initiated: bool,
+    // An interceptor can kill the striking aircraft before the main attack resolves.
+    main_combatants: Option<(UnitId, UnitId)>,
 }
 /// Damage is simultaneous; immutable killer facts survive reciprocal defeat.
 fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut Vec<String>) {
@@ -380,6 +382,7 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
         defense,
         fighter,
         initiated,
+        main_combatants,
     } = encounter;
     let a = game.units.get(attacker).unwrap().clone();
     let d = game.units.get(defender).unwrap().clone();
@@ -440,6 +443,9 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
             opponent: game.players.get(a.owner).unwrap().kind,
         },
     );
+    if let Some((attacker, defender)) = main_combatants {
+        crate::npc::on_unit_combat(game, attacker, defender);
+    }
     for (id, killer, killed, owner, kind) in [
         (defender, &ak, killed_d, a.owner, &a.kind),
         (attacker, &dk, killed_a, d.owner, &d.kind),
@@ -508,6 +514,7 @@ pub(super) fn dogfight(
             defense,
             fighter: true,
             initiated,
+            main_combatants: Some((attacker, defender)),
         },
         trace,
     );
@@ -524,10 +531,15 @@ pub(super) fn intercept(
     actor: PlayerId,
     attacker: UnitId,
     plot: PlotId,
-    excluded: Option<UnitId>,
+    main_target: Option<UnitId>,
     trace: &mut Vec<String>,
 ) -> Interception {
     let mut result = Interception::default();
+    let excluded = main_target.filter(|&id| {
+        game.units
+            .get(id)
+            .is_some_and(|unit| rules.units[unit.kind.as_str()].domain == Domain::Air)
+    });
     for fighter in [false, true] {
         if !game.units.contains(attacker) {
             break;
@@ -595,6 +607,7 @@ pub(super) fn intercept(
                 defense,
                 fighter,
                 initiated: false,
+                main_combatants: main_target.map(|target| (attacker, target)),
             },
             trace,
         );

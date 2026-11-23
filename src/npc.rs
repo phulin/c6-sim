@@ -24,7 +24,8 @@ pub use rewards::{
     Reward, RewardCategory, collect_village, grant_reward, place_village, village_available,
 };
 pub(crate) use scout_reports::{
-    finish_scout_activation, observes_unit_sight, on_unit_sight, scout_birth_sight_pending,
+    finish_scout_activation, observes_unit_sight, on_unit_combat, on_unit_sight,
+    scout_birth_sight_pending,
 };
 pub(crate) use scout_routes::ScoutRoutes;
 pub use tribes::{CampTribeName, CampTribeNameVariant, camp_tribe_name};

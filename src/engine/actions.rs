@@ -2210,6 +2210,7 @@ fn combat(
             let u = game.units.get_mut(t).unwrap();
             u.hp -= damage;
             let lost = u.hp <= 0;
+            crate::npc::on_unit_combat(game, id, t);
             crate::tactics::award_experience(game, t, defender_xp);
             if lost {
                 super::defeat::resolve(rules, game, t, &attacking_killer, events);

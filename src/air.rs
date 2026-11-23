@@ -625,13 +625,9 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         actor,
         unit,
         plot,
-        if dogfight {
-            match target {
-                Target::Unit(id) => Some(id),
-                _ => None,
-            }
-        } else {
-            None
+        match target {
+            Target::Unit(id) => Some(id),
+            _ => None,
         },
         &mut combat_events,
     );
@@ -730,6 +726,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         match target {
             Target::Unit(id) => {
                 game.units.get_mut(id).unwrap().hp -= damage;
+                crate::npc::on_unit_combat(game, unit, id);
                 if game.units.get(id).unwrap().hp <= 0 {
                     crate::engine::defeat::resolve(rules, game, id, &killer, &mut combat_events);
                     if fighter {

@@ -11,13 +11,13 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-const BOLDNESS_PER_ACTIVATION: u32 = 2;
-const ORDINARY_RAID_BOLDNESS: u32 = 10;
-const NAVAL_TRIBE_THREE_RAID_BOLDNESS: u32 = 100;
+const BOLDNESS_PER_ACTIVATION: i32 = 2;
+const ORDINARY_RAID_BOLDNESS: i32 = 10;
+const NAVAL_TRIBE_THREE_RAID_BOLDNESS: i32 = 100;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scouting {
-    boldness: u32,
+    boldness: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     returning: Option<ReturningScout>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -209,7 +209,63 @@ pub(super) fn valid_state(game: &Game) -> bool {
         })
 }
 
-fn threshold(game: &Game, home: PlotId) -> Option<u32> {
+/// Update outpost boldness after damage and before combat defeat removes assignments.
+pub(crate) fn on_unit_combat(game: &mut Game, attacker: UnitId, defender: UnitId) {
+    let Some((attacking, defending)) = game.units.get(attacker).zip(game.units.get(defender))
+    else {
+        return;
+    };
+    let casualty = if defending.hp <= 0 {
+        defender
+    } else if attacking.hp <= 0 {
+        attacker
+    } else {
+        return;
+    };
+    let is_barbarian = |unit: &Unit| {
+        game.players
+            .get(unit.owner)
+            .is_some_and(|player| player.kind == PlayerKind::Barbarian)
+    };
+    let attacker_is_barbarian = is_barbarian(attacking);
+    let defender_is_barbarian = is_barbarian(defending);
+    let participant = if attacker_is_barbarian {
+        attacker
+    } else if defender_is_barbarian {
+        defender
+    } else {
+        return;
+    };
+    let Some(mission) = game.systems.npc.units.get(&participant) else {
+        return;
+    };
+    let home = mission.home;
+    if camp_tribe_name(game, home).is_none() {
+        return;
+    }
+    let own_loss = if casualty == defender {
+        defender_is_barbarian
+    } else {
+        attacker_is_barbarian
+    };
+    let change = if !own_loss {
+        15
+    } else if game
+        .systems
+        .npc
+        .units
+        .get(&casualty)
+        .is_some_and(|mission| matches!(mission.role, Role::Scout { .. }))
+    {
+        -5
+    } else {
+        -10
+    };
+    let scouting = &mut game.world.camps.get_mut(&home).unwrap().scouting;
+    scouting.boldness = scouting.boldness.wrapping_add(change);
+}
+
+fn threshold(game: &Game, home: PlotId) -> Option<i32> {
     let tribe = camp_tribe_name(game, home)?;
     Some(
         if tribe.kind == CampKind::Naval && tribe.variant == CampTribeNameVariant::Three {
@@ -225,7 +281,7 @@ pub(super) fn activate_upkeep(rules: &Ruleset, game: &mut Game, home: PlotId) {
         return;
     };
     let scouting = &mut game.world.camps.get_mut(&home).unwrap().scouting;
-    scouting.boldness = scouting.boldness.saturating_add(BOLDNESS_PER_ACTIVATION);
+    scouting.boldness = scouting.boldness.wrapping_add(BOLDNESS_PER_ACTIVATION);
     scouting.return_tree_ended = false;
     if let Some(&target) = scouting.reported_cities.last()
         && try_start_raid(rules, game, home, target, threshold)
@@ -265,7 +321,7 @@ fn run_return(
     owner: PlayerId,
     home: PlotId,
     returning: ReturningScout,
-    threshold: u32,
+    threshold: i32,
 ) {
     if let Some(target) = advance_return(rules, game, owner, home, returning) {
         if !try_start_raid(rules, game, home, target, threshold) {
@@ -292,7 +348,7 @@ fn try_start_raid(
     game: &mut Game,
     home: PlotId,
     report: CityComponent,
-    threshold: u32,
+    threshold: i32,
 ) -> bool {
     let camp = &game.world.camps[&home];
     if !matches!(camp.phase, CampPhase::Scouting) || camp.scouting.boldness < threshold {
@@ -443,13 +499,16 @@ fn has_return_route(
 mod tests {
     use super::*;
     use crate::{
-        MovementPoints,
+        MovementPoints, air,
+        engine::{AttackMode, AttackTarget, Command, Simulator},
         hex::Board,
-        model::{City, Improvement, Player, Plot, Terrain, Unit},
+        model::{City, District, Improvement, Player, Plot, Terrain, Unit},
         npc::{Camp, CampTribeName},
         setup::{GameConfig, new_game},
+        systems::SystemCommand,
+        tactics,
     };
-    use std::collections::BTreeSet;
+    use std::{collections::BTreeSet, sync::Arc};
 
     const CAMP: PlotId = PlotId(65);
 
@@ -468,10 +527,15 @@ mod tests {
         .unwrap();
         game.board = Board::new(15, 15, false, Plot::default());
         game.systems.geography = Default::default();
+        game.systems.environment = Default::default();
+        game.systems.culture.people_effects.starting_plots.clear();
         game.units = Default::default();
         for (_, player) in game.players.iter_mut() {
             player.units.clear();
             player.visible.clear();
+            player.discovered.clear();
+            player.known_plots.clear();
+            player.known_cliff_edges.clear();
         }
         game.turn = 4;
         let owner = game.players.insert(Player {
@@ -502,6 +566,7 @@ mod tests {
             plot,
             hp: 100,
             movement: MovementPoints::from_whole(3),
+            attacks_remaining: 1,
             ..Unit::default()
         });
         game.players.get_mut(owner).unwrap().units.push(id);
@@ -551,6 +616,212 @@ mod tests {
         activate_upkeep(rules, game, home);
         game.systems.npc.scout_activation_pending = Some(owner);
         finish_scout_activation(rules, game);
+    }
+
+    #[test]
+    fn unit_combat_uses_the_first_casualty_and_the_outpost_role() {
+        let scout_role = Role::Scout { report: None };
+        for (barbarian_attacks, major_hp, barbarian_hp, role, expected) in [
+            (false, 100, 100, scout_role, 0),
+            (false, 100, 1, scout_role, -5),
+            (false, 100, 1, Role::Guardian, -10),
+            (false, 1, 100, Role::Guardian, 15),
+            (false, 1, 1, scout_role, -5),
+            (true, 1, 1, scout_role, 15),
+        ] {
+            let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+            let major = add_unit(&mut game, PlayerId(0), "warrior", PlotId(72));
+            let barbarian = add_unit(&mut game, owner, "warrior", PlotId(73));
+            let (actor, attacker, defender) = if barbarian_attacks {
+                (owner, barbarian, major)
+            } else {
+                (PlayerId(0), major, barbarian)
+            };
+            game.active_player = actor;
+            game.units.get_mut(major).unwrap().hp = major_hp;
+            game.units.get_mut(barbarian).unwrap().hp = barbarian_hp;
+            game.systems
+                .npc
+                .units
+                .insert(barbarian, CampUnit { home: CAMP, role });
+            crate::visibility::refresh_visibility(&rules, &mut game);
+            game.systems.district_pricing = Default::default();
+            let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+            sim.decision_session()
+                .execute(
+                    actor,
+                    Command::Attack {
+                        attacker,
+                        target: AttackTarget::Unit(defender),
+                        mode: AttackMode::Melee,
+                    },
+                )
+                .unwrap();
+            assert_eq!(sim.game.units.contains(major), major_hp > 1);
+            assert_eq!(sim.game.units.contains(barbarian), barbarian_hp > 1);
+            assert_eq!(sim.game.world.camps[&CAMP].scouting.boldness, expected);
+            if expected < 0 {
+                let saved = sim.snapshot_json().unwrap();
+                let mut restored =
+                    Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+                assert_eq!(restored.game.world.camps[&CAMP].scouting.boldness, expected);
+                activate_upkeep(&restored.rules, &mut restored.game, CAMP);
+                assert_eq!(
+                    restored.game.world.camps[&CAMP].scouting.boldness,
+                    expected + 2
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_attacking_tribe_processes_combat_between_two_barbarians() {
+        let (_, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        let attacker = add_unit(&mut game, owner, "warrior", PlotId(72));
+        let defender = scout(&mut game, owner, "scout", PlotId(73));
+        game.units.get_mut(defender).unwrap().hp = 0;
+
+        on_unit_combat(&mut game, attacker, defender);
+        assert_eq!(game.world.camps[&CAMP].scouting.boldness, 0);
+
+        let other_home = PlotId(69);
+        game.world.camps.insert(other_home, Camp::default());
+        game.systems.npc.units.insert(
+            attacker,
+            CampUnit {
+                home: other_home,
+                role: Role::Guardian,
+            },
+        );
+        on_unit_combat(&mut game, attacker, defender);
+        assert_eq!(game.world.camps[&other_home].scouting.boldness, 0);
+
+        game.systems.npc.camp_history.push(other_home);
+        game.systems.npc.camp_tribe_names.insert(
+            1,
+            CampTribeName {
+                kind: CampKind::Land,
+                variant: CampTribeNameVariant::Two,
+            },
+        );
+        on_unit_combat(&mut game, attacker, defender);
+        assert_eq!(game.world.camps[&CAMP].scouting.boldness, 0);
+        assert_eq!(game.world.camps[&other_home].scouting.boldness, -5);
+    }
+
+    #[test]
+    fn fortified_site_bombardment_does_not_change_boldness() {
+        for city_center in [true, false] {
+            let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+            let actor = game.active_player;
+            let center = PlotId(90);
+            let encampment = PlotId(92);
+            let target = city(&mut game, actor, center, encampment);
+            let city = game.cities.get_mut(target.city).unwrap();
+            city.hp = 200;
+            city.population = 1;
+            game.board.get_mut(center).unwrap().city = Some(target.city);
+            let mut center_district = District {
+                kind: "city_center".into(),
+                plot: center,
+                city: target.city,
+                ..District::default()
+            };
+            center_district.buildings.install("ancient_walls".into());
+            for district in [
+                center_district,
+                District {
+                    kind: "encampment".into(),
+                    plot: encampment,
+                    city: target.city,
+                    fortification: Some(Default::default()),
+                    ..District::default()
+                },
+            ] {
+                let plot = district.plot;
+                let id = game.districts.insert(district);
+                game.cities.get_mut(target.city).unwrap().districts.push(id);
+                game.board.get_mut(plot).unwrap().district = Some(id);
+                game.board.get_mut(plot).unwrap().improvement = None;
+            }
+            let defender = scout(&mut game, owner, "scout", PlotId(91));
+            game.units.get_mut(defender).unwrap().hp = 1;
+            crate::visibility::refresh_visibility(&rules, &mut game);
+            let command = if city_center {
+                tactics::Command::CityRangedAttack {
+                    city: target.city,
+                    target: defender,
+                }
+            } else {
+                tactics::Command::DistrictRangedAttack {
+                    district: game.board.get(encampment).unwrap().district.unwrap(),
+                    target: defender,
+                }
+            };
+            let mut sim = Simulator {
+                rules: Arc::new(rules),
+                game,
+            };
+            sim.execute(actor, Command::System(SystemCommand::Tactics(command)))
+                .unwrap();
+            assert!(!sim.game.units.contains(defender));
+            assert_eq!(sim.game.world.camps[&CAMP].scouting.boldness, 0);
+        }
+    }
+
+    #[test]
+    fn air_strike_boldness_uses_the_main_target_even_after_interception() {
+        for (intercepted, barbarian_target, expected) in
+            [(false, true, -5), (true, true, 15), (true, false, 0)]
+        {
+            let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+            let actor = game.active_player;
+            let base = PlotId(72);
+            let tile = game.board.get_mut(base).unwrap();
+            tile.owner = Some(actor);
+            tile.improvement = Some(Improvement {
+                kind: "airstrip".into(),
+                pillaged: false,
+            });
+            let attacker = add_unit(&mut game, actor, "bomber", base);
+            game.systems.air.aircraft.insert(
+                attacker,
+                air::Aircraft {
+                    base: air::Base::Airstrip(base),
+                    patrol: None,
+                },
+            );
+            add_unit(&mut game, actor, "warrior", PlotId(59));
+            let target_plot = PlotId(74);
+            let target = if barbarian_target {
+                scout(&mut game, owner, "scout", target_plot)
+            } else {
+                let rival = PlayerId(1);
+                game.diplomacy.relation_mut(actor, rival).at_war = true;
+                add_unit(&mut game, rival, "scout", target_plot)
+            };
+            game.units.get_mut(target).unwrap().hp = 1;
+            if intercepted {
+                game.units.get_mut(attacker).unwrap().hp = 1;
+                scout(&mut game, owner, "anti_air_gun", PlotId(73));
+            }
+            crate::visibility::refresh_visibility(&rules, &mut game);
+            let mut sim = Simulator {
+                rules: Arc::new(rules),
+                game,
+            };
+            sim.execute(
+                actor,
+                Command::System(SystemCommand::Air(air::Command::Strike {
+                    unit: attacker,
+                    target: air::Target::Unit(target),
+                })),
+            )
+            .unwrap();
+            assert_eq!(sim.game.units.contains(attacker), !intercepted);
+            assert_eq!(sim.game.units.contains(target), intercepted);
+            assert_eq!(sim.game.world.camps[&CAMP].scouting.boldness, expected);
+        }
     }
 
     #[test]
