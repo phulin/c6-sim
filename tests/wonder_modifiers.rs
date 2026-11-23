@@ -769,6 +769,7 @@ fn statue_of_liberty_locks_current_owners_cities_from_the_completed_plot() {
     assert!(game.cities.get(six).unwrap().loyalty < 100);
     assert_eq!(game.cities.get(rival).unwrap().loyalty, 100);
 
+    game.cities.get_mut(host).unwrap().owner_before_occupation = Some(OWNER);
     game.systems.pending_captures.insert(
         host,
         PendingCapture {
