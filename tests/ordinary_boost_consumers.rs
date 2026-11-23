@@ -136,6 +136,7 @@ fn chemistry_consumes_real_level_advance_of_any_alliance_for_both_partners() {
             .unwrap()
             .experience = 7900;
         let before_rng = serde_json::to_string(&s.game.rng).unwrap();
+        s.game.turn += 1;
         d::on_round(&s.rules, &mut s.game);
         assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), before_rng);
         for who in [A, B] {
@@ -145,6 +146,7 @@ fn chemistry_consumes_real_level_advance_of_any_alliance_for_both_partners() {
         assert!(!has(&s, C, "chemistry"));
         let mut r = replay(&s);
         for run in [&mut s, &mut r] {
+            run.game.turn += 1;
             d::on_round(&run.rules, &mut run.game);
             assert_eq!(count(run, A, Historical::AllianceLevelTwo), 1);
             // Historical achievement remains after expiry; it is not inferred
@@ -450,6 +452,7 @@ fn chemistry_boost_completes_paused_research_and_emits_the_shared_callback_once(
         .investments
         .insert("chemistry".into(), cost * 70 / 100);
     p.research.investments.insert("pottery".into(), 100);
+    s.game.turn += 1;
     d::on_round(&s.rules, &mut s.game);
     let rng = serde_json::to_string(&s.game.rng).unwrap();
     boosts::apply(&s.rules, &mut s.game, A);
@@ -474,6 +477,7 @@ fn supplied_research_scope_and_custom_unavailability_remain_authoritative() {
         .get_mut(&Diplomacy::key(A, B))
         .unwrap()
         .experience = 7900;
+    s.game.turn += 1;
     d::on_round(&s.rules, &mut s.game);
     let rules = Arc::make_mut(&mut s.rules);
     let def = rules.technologies.remove("chemistry").unwrap();

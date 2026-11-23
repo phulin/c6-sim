@@ -1051,10 +1051,10 @@ fn alliance_favor_uses_round_start_level_and_active_term() {
         end(&mut sim);
     }
     assert!(diplomacy::alliance(&sim.game, first, second).is_none());
-    assert_eq!(favor(&sim), [18, 18]);
+    assert_eq!(favor(&sim), [60, 60]);
     end(&mut sim);
     end(&mut sim);
-    assert_eq!(favor(&sim), [18, 18]);
+    assert_eq!(favor(&sim), [60, 60]);
 }
 #[test]
 fn installed_trade_alliance_influence_and_gpp_clauses_remove_without_fallback() {

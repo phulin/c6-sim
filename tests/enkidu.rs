@@ -525,7 +525,7 @@ fn ruleset_trait_removal_and_custom_install_control_all_benefits() {
     d::on_round(&r, &mut g);
     assert_eq!(
         g.systems.diplomacy.alliances[&Diplomacy::key(PlayerId(0), PlayerId(1))].experience,
-        150
+        200
     );
 }
 

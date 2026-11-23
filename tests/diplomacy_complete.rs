@@ -572,13 +572,7 @@ fn alliances_gain_levels_keep_experience_and_apply_typed_benefits() {
         .unwrap()
         .technologies
         .insert("writing".into());
-    g.systems
-        .diplomacy
-        .alliances
-        .get_mut(&key)
-        .unwrap()
-        .boost_elapsed = 29;
-    g.turn = 2;
+    g.turn = 30;
     d::on_round(&r, &mut g);
     let ally = g.players.get(PlayerId(1)).unwrap();
     assert!(ally.boosted_techs.contains("writing"));
