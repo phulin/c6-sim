@@ -113,7 +113,9 @@ impl<'a> Orders<'a> {
             || unit.kind == "military_engineer" && !unit.embarked
             || def.class == UnitClass::GiantDeathRobot
                 && self.player.technologies.contains("cybernetics")
-            || def.can_paradrop && def.domain == Domain::Land && !unit.embarked
+            || def.can_paradrop
+                && def.domain == Domain::Land
+                && (self.rules.id == crate::content::STOCK_RULESET_ID || !unit.embarked)
         {
             return true;
         }

@@ -12,6 +12,8 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+mod stock;
+
 const RANGE: u32 = 7;
 const AIRFIELD_RANGE: u32 = 12;
 
@@ -461,7 +463,13 @@ pub(crate) struct Plan {
     unit: UnitId,
     pub(crate) from: PlotId,
     to: PlotId,
-    blocked: bool,
+    landing: Landing,
+}
+
+enum Landing {
+    Arrive,
+    Unavailable,
+    PlacementRefused,
 }
 
 pub(crate) fn prepare(
@@ -471,6 +479,9 @@ pub(crate) fn prepare(
     id: UnitId,
     to: PlotId,
 ) -> Result<Plan, String> {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return stock::prepare(rules, game, actor, id, to);
+    }
     let assessment = Assessment::game(rules, game, actor).ok_or("Paradrop unavailable")?;
     let unit = game
         .units
@@ -523,7 +534,11 @@ pub(crate) fn prepare(
         from,
         to,
         unit: id,
-        blocked,
+        landing: if blocked {
+            Landing::Unavailable
+        } else {
+            Landing::Arrive
+        },
     })
 }
 
@@ -536,6 +551,10 @@ pub(super) fn borrowed_options(
     id: UnitId,
     unit: &Unit,
 ) -> Vec<Command> {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return stock::Assessment::new(rules, game, actor, sightings, id)
+            .map_or_else(Vec::new, |assessment| assessment.commands());
+    }
     Assessment::borrowed(rules, game, actor, player, sightings).commands(id, unit)
 }
 
@@ -548,6 +567,10 @@ pub(super) fn borrowed_allows(
     id: UnitId,
     to: PlotId,
 ) -> bool {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return stock::Assessment::new(rules, game, actor, sightings, id)
+            .is_some_and(|assessment| assessment.allows(to));
+    }
     let Some(unit) = game.units.get(id) else {
         return false;
     };
@@ -558,18 +581,41 @@ pub(super) fn borrowed_allows(
 }
 
 pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<String> {
-    if plan.blocked {
-        let unit = game
-            .units
-            .get_mut(plan.unit)
-            .expect("prepared Paradrop unit");
-        unit.mark_activity();
-        unit.movement = MovementPoints::ZERO;
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if matches!(plan.landing, Landing::Unavailable) {
+        if !stock {
+            let unit = game
+                .units
+                .get_mut(plan.unit)
+                .expect("prepared Paradrop unit");
+            unit.mark_activity();
+            unit.movement = MovementPoints::ZERO;
+        }
         return vec!["Paradrop aborted: route unavailable".into()];
     }
 
-    move_escort(rules, game, plan.unit, plan.to, MovementPoints::ZERO);
-    let mut events = on_unit_enter(rules, game, plan.unit);
+    if stock {
+        super::escorts::detach_formation_target(rules, game, plan.unit);
+        if matches!(plan.landing, Landing::PlacementRefused) {
+            let unit = game
+                .units
+                .get_mut(plan.unit)
+                .expect("prepared Paradrop unit");
+            unit.movement = MovementPoints::ZERO;
+            unit.resume_attention();
+            return vec!["Paradrop aborted: route unavailable".into()];
+        }
+        super::update_recovery_after_action(game, plan.unit);
+        super::place_moving_unit(game, plan.unit, plan.to, MovementPoints::ZERO, false);
+        super::mark_escort_movement(rules, game, plan.unit);
+    } else {
+        move_escort(rules, game, plan.unit, plan.to, MovementPoints::ZERO);
+    }
+    let mut events = if stock {
+        super::on_unit_enter_without_capture(rules, game, plan.unit)
+    } else {
+        on_unit_enter(rules, game, plan.unit)
+    };
     geography::unit_moved(rules, game, plan.unit);
     crate::religion::on_unit_moved(rules, game);
     let to = game.units.get(plan.unit).map_or(plan.to, |unit| unit.plot);

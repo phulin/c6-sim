@@ -2118,6 +2118,8 @@ mod tests {
         let origin = PlotId(27);
         let destination = PlotId(29);
         let unit = add_unit(&mut sim.game, actor, origin, "spec_ops", 100);
+        sim.game.units.get_mut(unit).unwrap().movement =
+            crate::readiness::individual_allowance(&sim.rules, &sim.game, unit);
         work_tile(&mut sim, origin);
         work_tile(&mut sim, destination).owner = None;
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);

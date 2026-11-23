@@ -1065,16 +1065,21 @@ pub(crate) fn enemy_defensible_district(
         tile.owner
             .is_some_and(|owner| super::at_war(game, actor, owner))
             && (tile.city.is_some()
-                || tile
-                    .district
-                    .and_then(|id| game.districts.get(id))
-                    .is_some_and(|district| {
-                        crate::production::district_operational(district)
-                            && rules
-                                .districts
-                                .get(district.kind.as_str())
-                                .is_some_and(|def| def.defensible)
-                    }))
+                || defensible_district_on_tile(rules, game, tile)
+                    .is_some_and(crate::production::district_operational))
+    })
+}
+
+pub(crate) fn defensible_district_on_tile<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    tile: &Plot,
+) -> Option<&'a crate::model::District> {
+    game.districts.get(tile.district?).filter(|district| {
+        rules
+            .districts
+            .get(district.kind.as_str())
+            .is_some_and(|definition| definition.defensible)
     })
 }
 
@@ -1711,6 +1716,29 @@ fn stock_fact_zone_of_control(
             })
         },
     )
+}
+
+/// Whether the acting formation's current plot is controlled under stock rules.
+pub(crate) fn observed_formation_in_zone_of_control(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    id: UnitId,
+    published: bool,
+) -> bool {
+    !formation_ignores_zone_of_control(rules, facts.game, id)
+        && facts
+            .owned_unit(control_member(facts.game, id))
+            .zip(current_control_domain(rules, facts.game, id))
+            .is_some_and(|(mover, domain)| {
+                stock_fact_zone_of_control(
+                    rules,
+                    facts,
+                    published,
+                    (id, mover),
+                    (mover.plot, None),
+                    domain,
+                )
+            })
 }
 
 /// Land Zone of Control as seen by the actor considering a Paradrop launch.

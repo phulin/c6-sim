@@ -1528,6 +1528,8 @@ mod tests {
                 .find(|&plot| sim.game.units.iter().all(|(_, unit)| unit.plot != plot))
                 .unwrap();
             sim.game.units.get_mut(unit).unwrap().kind = "spec_ops".into();
+            sim.game.units.get_mut(unit).unwrap().movement =
+                crate::readiness::individual_allowance(&sim.rules, &sim.game, unit);
             sim.game.players.get_mut(actor).unwrap().met.insert(host);
             if city_state {
                 sim.game.players.get_mut(host).unwrap().kind = PlayerKind::CityState;

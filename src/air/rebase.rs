@@ -140,22 +140,10 @@ impl<'a> StockRebase<'a> {
     }
 
     fn airstrip_occupation(&self) -> bool {
-        // The stock Rebase check uses the Airstrip type ordinal where the
-        // improvement occupation query expects a plot index.
-        const AIRSTRIP_TYPE_AS_PLOT: PlotId = PlotId(13);
-        self.game
-            .board
-            .get(AIRSTRIP_TYPE_AS_PLOT)
-            .is_some_and(|tile| {
-                tile.improvement.is_some()
-                    && if is_airstrip(tile) {
-                        airstrip_owner(self.rules, self.game, AIRSTRIP_TYPE_AS_PLOT, tile)
-                            == Some(self.actor)
-                    } else {
-                        tile.owner == Some(self.actor)
-                    }
-            })
-            && stock_occupied(self.rules, self.game, self.actor, AIRSTRIP_TYPE_AS_PLOT)
+        stock_airstrip_occupation_plot(self.rules, self.game, self.actor, |plot| {
+            self.game.board.get(plot)
+        })
+        .is_some_and(|plot| stock_occupied(self.rules, self.game, self.actor, plot))
     }
 
     fn resolve(&self, plot: PlotId, occupied: &impl Fn(Base) -> usize) -> Option<Base> {

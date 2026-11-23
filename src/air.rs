@@ -129,20 +129,9 @@ fn base_details(
                     && (allow_pillaged || !d.pillaged)
             })
             .and_then(|d| {
-                game.cities.get(d.city).map(|c| {
-                    (
-                        Some(c.owner),
-                        d.plot,
-                        2 + usize::from(d.building_operational("hangar"))
-                            + usize::from(d.building_operational("airport"))
-                            + crate::culture::district_bonus(
-                                game,
-                                id,
-                                crate::culture::DistrictBonusKind::AirSlots,
-                            )
-                            .max(0) as usize,
-                    )
-                })
+                game.cities
+                    .get(d.city)
+                    .map(|c| (Some(c.owner), d.plot, district_air_slots(game, id, d)))
             }),
         Base::Airstrip(id) => game
             .board
@@ -177,7 +166,25 @@ fn base_details(
     }
 }
 
-fn airstrip_owner(rules: &Ruleset, game: &Game, plot: PlotId, tile: &Plot) -> Option<PlayerId> {
+pub(crate) fn district_air_slots(game: &Game, id: DistrictId, district: &District) -> usize {
+    let base = match district.kind.as_str() {
+        "city_center" => 1,
+        "aerodrome" => {
+            2 + usize::from(district.building_operational("hangar"))
+                + usize::from(district.building_operational("airport"))
+        }
+        _ => 0,
+    };
+    base + crate::culture::district_bonus(game, id, crate::culture::DistrictBonusKind::AirSlots)
+        .max(0) as usize
+}
+
+pub(crate) fn airstrip_owner(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    tile: &Plot,
+) -> Option<PlayerId> {
     if rules.id == crate::content::STOCK_RULESET_ID {
         game.systems
             .air
@@ -188,6 +195,25 @@ fn airstrip_owner(rules: &Ruleset, game: &Game, plot: PlotId, tile: &Plot) -> Op
     } else {
         tile.owner
     }
+}
+
+pub(crate) fn stock_airstrip_occupation_plot<'a>(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    tile_at: impl FnOnce(PlotId) -> Option<&'a Plot>,
+) -> Option<PlotId> {
+    // The stock Airstrip checks pass the improvement definition's zero-based
+    // index to the owned-improvement query as a plot index.
+    let plot = PlotId(13);
+    let tile = tile_at(plot)?;
+    let owner = if is_airstrip(tile) {
+        airstrip_owner(rules, game, plot, tile)
+    } else {
+        tile.improvement.as_ref()?;
+        tile.owner
+    };
+    (owner == Some(actor)).then_some(plot)
 }
 
 pub(crate) fn record_airstrip_builder(
@@ -1493,7 +1519,7 @@ pub(crate) fn clear_fallout(game: &mut Game, plot: PlotId) {
     game.systems.air.fallout.remove(&plot);
 }
 
-fn intact_airstrip(tile: &Plot) -> bool {
+pub(crate) fn intact_airstrip(tile: &Plot) -> bool {
     tile.improvement
         .as_ref()
         .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
