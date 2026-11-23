@@ -199,11 +199,7 @@ fn acceptance_of_multiple_items_is_atomic_and_rechecks() {
             duration: 30,
         },
     );
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .resources
-        .insert("iron".into(), 9);
+    g.players.get_mut(PlayerId(0)).unwrap().diplomatic_favor = 19;
     let mut expected = g.clone();
     expected.systems.diplomacy.offers[0].resolved = true;
     expected.systems.diplomacy.offers[0].outcome = Some(d::OfferOutcome::Unavailable);
