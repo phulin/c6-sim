@@ -253,7 +253,7 @@ pub(crate) fn relocate(
             moved_carrier |= relocate_unit(rules, game, id, plot, embarked);
             events.push(expelled.into());
         } else if matches!(loss, AccessLoss::CityFounding { center: true, .. }) {
-            crate::lifecycle::remove_unit_with_cargo(rules, game, id);
+            crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
             events.push("A unit was lost during city founding".into());
         } else {
             events.push(blocked.into());
@@ -456,7 +456,7 @@ fn relocate_founding_air(
             .insert(id, Aircraft { base, patrol: None });
         events.push("An aircraft was displaced by city founding".into());
     } else {
-        crate::lifecycle::remove_unit(rules, game, id);
+        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
         events.push("An aircraft was lost during city founding".into());
     }
 }

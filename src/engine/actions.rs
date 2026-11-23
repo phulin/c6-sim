@@ -3096,7 +3096,11 @@ fn found_city(
     crate::resources::note_luxury_plot_change(game, plot);
     crate::resources::reconcile_luxury_amenities(rules, game);
     crate::systems::retest_domination_after_city_change(game);
-    remove_unit(rules, game, settler);
+    if stock {
+        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, settler);
+    } else {
+        remove_unit(rules, game, settler);
+    }
     if opening_settler {
         crate::setup::start_era::deploy_founding_units(rules, game, actor, city);
     }

@@ -416,6 +416,14 @@ fn close_borders(sim: &mut Simulator) {
     configuration_fixture::repair(sim, ACTOR);
 }
 
+fn saved_owner_slots(sim: &Simulator, owner: PlayerId) -> Vec<serde_json::Value> {
+    let units = serde_json::to_value(&sim.game.units).unwrap();
+    units["owner_rosters"][owner.0.to_string()]["slots"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
 #[test]
 fn stock_founding_displaces_center_units_to_first_revealed_legal_landing() {
     let (mut sim, settler) = fixture();
@@ -452,8 +460,35 @@ fn stock_foundation_removes_trapped_center_units_and_leaves_trapped_ring_units()
     let at_ring = place_unit(&mut sim, OWNER, "warrior", ring);
     sim.execute(ACTOR, command(settler)).unwrap();
     assert!(sim.game.units.get(at_center).is_none());
+    let foreign_slots = saved_owner_slots(&sim, OWNER);
+    assert_eq!(foreign_slots[0]["id"], serde_json::json!(at_center));
+    assert_eq!(foreign_slots[1], serde_json::json!(at_ring));
     assert_eq!(sim.game.units.get(at_ring).unwrap().plot, ring);
     assert_eq!(sim.game.board.get(ring).unwrap().owner, Some(ACTOR));
+}
+
+#[test]
+fn stock_founding_retains_the_settler_slot_through_the_opening_builder_grant() {
+    let (mut sim, settler) = fixture();
+    sim.game.world.start_era = StartEra::Classical;
+    sim.game.world.era = StartEra::Classical.era();
+    sim.game.units.get_mut(settler).unwrap().opening_settler_for = Some(ACTOR);
+    let warrior = place_unit(&mut sim, ACTOR, "warrior", SITE);
+    sim.execute(ACTOR, command(settler)).unwrap();
+    assert!(sim.game.units.get(settler).is_none());
+    let builder = sim
+        .game
+        .units
+        .iter()
+        .find_map(|(id, unit)| (unit.owner == ACTOR && unit.kind == "builder").then_some(id))
+        .unwrap();
+    let slots = saved_owner_slots(&sim, ACTOR);
+    assert_eq!(slots[0]["id"], serde_json::json!(settler));
+    assert_eq!(slots[1], serde_json::json!(warrior));
+    assert_eq!(slots[2], serde_json::json!(builder));
+    let saved = sim.snapshot_json().unwrap();
+    let replay = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    assert_eq!(saved_owner_slots(&replay, ACTOR), slots);
 }
 
 #[test]
