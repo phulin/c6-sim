@@ -582,7 +582,6 @@ pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) ->
         .collect()
 }
 pub(super) fn advance_weather(rules: &Ruleset, game: &mut Game) {
-    forest_fires::advance(rules, game);
     let weather = std::mem::take(&mut game.systems.environment.weather);
     for mut w in weather {
         if w.remaining == 0 {
@@ -622,6 +621,7 @@ pub(super) fn advance_weather(rules: &Ruleset, game: &mut Game) {
             game.systems.environment.weather.push(w);
         }
     }
+    forest_fires::advance(rules, game);
 }
 
 fn advance_legacy_weather(rules: &Ruleset, game: &mut Game, mut weather: ActiveWeather) {

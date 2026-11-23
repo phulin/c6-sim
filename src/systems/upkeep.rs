@@ -77,34 +77,157 @@ fn active_major(game: &Game, actor: PlayerId) -> bool {
 
 /// Settle the shared round-start systems before any owner decisions.
 pub(crate) fn settle_round_start(rules: &Ruleset, game: &mut Game, initial: bool) -> Vec<String> {
-    crate::environment::sample_carbon_round(game);
-    let mut events = Vec::new();
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if initial && !stock {
+        crate::environment::sample_carbon_round(game);
+        crate::culture::initialize_people_races(game);
+        return crate::congress::on_round(rules, game);
+    }
+
+    let sea_level = crate::environment::settle_round_climate(game);
     if initial {
-        if rules.id == crate::content::STOCK_RULESET_ID {
-            crate::culture::initialize_stock_people_timeline(rules, game);
-            crate::culture::check_last_prophet(rules, game);
-        } else {
-            crate::culture::initialize_people_races(game);
-        }
-    } else {
-        events.extend(crate::environment::on_round(rules, game));
+        crate::culture::initialize_stock_people_timeline(rules, game);
+    }
+    crate::culture::check_last_prophet(rules, game);
+    let mut events = crate::religion::on_round(rules, game);
+    if !initial {
+        events.extend(crate::espionage::on_round(rules, game));
+        events.extend(crate::city_economy::on_round(rules, game));
+        events.extend(crate::culture::on_round(rules, game));
+    }
+    events.extend(crate::diplomacy::settle_round_quests(rules, game));
+    if !initial {
+        crate::environment::settle_round_random_events(rules, game, sea_level);
+        events.extend(crate::air::on_round(rules, game));
         events.extend(crate::diplomacy::settle_round_relations(rules, game));
     }
+    crate::environment::settle_round_world_era(game);
     events.extend(crate::congress::on_round(rules, game));
     events
 }
 
-/// Round boundary for world systems, scheduled Congress resolution and camp spawning.
+/// Run the shared round systems and camp schedules for standalone callers.
 /// No major-player policy is run.
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    let mut events = vec![];
-    crate::culture::check_last_prophet(rules, game);
-    events.extend(crate::religion::on_round(rules, game));
-    events.extend(crate::air::on_round(rules, game));
-    events.extend(crate::espionage::on_round(rules, game));
-    events.extend(crate::city_economy::on_round(rules, game));
-    events.extend(crate::culture::on_round(rules, game));
-    events.extend(settle_round_start(rules, game, false));
+    let mut events = settle_round_start(rules, game, false);
     events.extend(crate::npc::on_round(rules, game));
     events
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        diplomacy::Quest,
+        environment::{self, ActiveWeather, CarbonUsage, DisasterKind, Event},
+        setup::{GameConfig, StartEra, new_game},
+    };
+
+    #[test]
+    fn stock_opening_skips_weather_then_quests_weather_and_era_precede_congress() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                start_era: StartEra::Classical,
+                city_states: 1,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let actor = game.active_player;
+        let city_state = game
+            .players
+            .iter()
+            .find(|(_, player)| player.kind == PlayerKind::CityState)
+            .unwrap()
+            .0;
+        let storm = game
+            .board
+            .ids()
+            .find(|&plot| {
+                game.board
+                    .neighbors(plot)
+                    .first()
+                    .is_some_and(|&next| !crate::query::is_water(game.board.get(next).unwrap()))
+            })
+            .unwrap();
+        game.systems.environment.weather.push(ActiveWeather {
+            kind: DisasterKind::Storm,
+            plot: storm,
+            severity: 1,
+            remaining: 1,
+            direction: 0,
+        });
+        game.systems.environment.hazards.clear();
+        game.systems.geography.wonders.clear();
+        let mut expected_rng = game.rng.gameplay.clone();
+        let before_events = game.systems.environment.events.len();
+        settle_round_start(&rules, &mut game, true);
+        assert_eq!(game.systems.environment.weather.len(), 1);
+        assert_eq!(game.systems.environment.events.len(), before_events);
+        assert_eq!(game.rng.gameplay, expected_rng);
+
+        game.turn += 1;
+        game.systems.environment.world_era_transition_turn = Some(game.turn);
+        game.systems.congress.last_session = 1;
+        game.systems
+            .diplomacy
+            .city_states
+            .get_mut(&city_state)
+            .unwrap()
+            .quests
+            .insert(actor, Quest::Research("pottery".into()));
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert("pottery".into());
+        environment::record_carbon_use(&mut game, actor, "coal", 10_000, CarbonUsage::Building);
+        settle_round_start(&rules, &mut game, false);
+        assert!(game.systems.diplomacy.quest_completed_era.contains(&(
+            city_state,
+            actor,
+            Era::Classical
+        )));
+        assert!(game.systems.environment.weather.is_empty());
+        let events: Vec<_> = game.systems.environment.events[before_events..]
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    Event::Disaster { .. } | Event::SeaRise { .. } | Event::EraChanged { .. }
+                )
+            })
+            .collect();
+        assert!(matches!(
+            events.as_slice(),
+            [
+                Event::Disaster {
+                    kind: DisasterKind::Storm,
+                    ..
+                },
+                Event::SeaRise { phase: 1, .. },
+                Event::EraChanged {
+                    era: Era::Medieval,
+                    ..
+                },
+            ]
+        ));
+        assert_eq!(
+            environment::carbon_round_sample(&game).unwrap().turn,
+            game.turn
+        );
+        assert_eq!(expected_rng.below(1), Some(0));
+        assert_eq!(game.rng.gameplay, expected_rng);
+        assert_eq!(game.phase, Phase::Decisions);
+        assert!(crate::congress::open_voting(
+            &rules,
+            &mut game,
+            &mut Vec::new()
+        ));
+        assert!(matches!(game.phase, Phase::WorldCongress(_)));
+        assert_ne!(game.rng.gameplay, expected_rng);
+    }
 }

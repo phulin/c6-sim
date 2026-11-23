@@ -39,7 +39,7 @@ pub(crate) use deforestation::record_removed_feature;
 pub use meteors::has_meteor_site;
 pub(crate) use meteors::{collect_meteor_site, collect_meteor_site_on_entry};
 pub use power::*;
-use scheduler::draw_world_disaster;
+use scheduler::{SelectedEvent, draw_world_event};
 pub use volcanoes::{VolcanoActivity, volcano_activity};
 use volcanoes::{advance_volcanoes, volcanic_footprint};
 
@@ -259,7 +259,7 @@ pub struct State {
     pub eras: BTreeMap<PlayerId, PlayerEra>,
     pub events: Vec<Event>,
     pub climate_phase: u8,
-    /// Last global turn that evaluated a stock climate phase.
+    /// Last global turn that sampled the stock climate target.
     #[serde(skip_serializing_if = "Option::is_none")]
     last_climate_update: Option<u32>,
     #[serde(skip_serializing_if = "deforestation::Deforestation::is_empty")]
@@ -1636,38 +1636,28 @@ fn update_world_era_countdown(game: &mut Game) -> Option<Era> {
     (game.turn >= transition_turn).then_some(next)
 }
 
+/// Settle the environment for standalone callers, including authored ongoing effects.
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    sample_carbon_round(game);
-    let sea_level_event = update_climate(rules, game);
-    advance_weather(rules, game);
-    update_era_and_disasters(rules, game, sea_level_event);
+    let sea_level = settle_round_climate(game);
+    settle_round_random_events(rules, game, sea_level);
+    settle_round_world_era(game);
     vec![]
 }
 
-fn update_climate(rules: &Ruleset, game: &mut Game) -> bool {
-    let current = game.systems.environment.climate_phase;
+pub(crate) fn settle_round_climate(game: &mut Game) -> Option<u8> {
+    sample_carbon_round(game);
     if carbon::authored_world_carbon(game).is_some() {
-        let phase = climate_phase_for_emissions(game);
-        if phase > current {
-            apply_climate_phase(rules, game, phase);
-        }
-        return false;
+        return None;
     }
-    let opening = scheduler::disaster_opening_turn(game);
-    if game.turn < opening || game.systems.environment.last_climate_update == Some(game.turn) {
-        return false;
+    if game.turn < scheduler::disaster_opening_turn(game)
+        || game.systems.environment.last_climate_update == Some(game.turn)
+    {
+        return None;
     }
     game.systems.environment.last_climate_update = Some(game.turn);
     deforestation::update(game);
-    let next = current + 1;
-    if game.turn <= opening
-        || climate_phase_for_emissions(game) < next
-        || !scheduler::draw_sea_level_change(game, next)
-    {
-        return false;
-    }
-    apply_climate_phase(rules, game, next);
-    true
+    let applied = game.systems.environment.climate_phase;
+    (climate_phase_for_emissions(game) > applied).then_some(applied + 1)
 }
 
 fn apply_climate_phase(rules: &Ruleset, game: &mut Game, phase: u8) {
@@ -1683,7 +1673,7 @@ fn apply_climate_phase(rules: &Ruleset, game: &mut Game, phase: u8) {
     game.world.climate = i32::from(phase);
 }
 
-fn update_era_and_disasters(rules: &Ruleset, game: &mut Game, sea_level_event: bool) {
+pub(crate) fn settle_round_world_era(game: &mut Game) {
     if let Some(era) = update_world_era_countdown(game) {
         let majors: Vec<_> = living_majors(game).map(|(id, _)| id).collect();
         let speed = speed_percent(game);
@@ -1732,33 +1722,51 @@ fn update_era_and_disasters(rules: &Ruleset, game: &mut Game, sea_level_event: b
             era,
         });
     }
-    if !sea_level_event
-        && let Some(DisasterOccurrence {
-            kind,
-            epicenter: plot,
-            severity,
-            river,
-        }) = draw_world_disaster(game)
-    {
-        if kind == DisasterKind::Flood {
-            resolve_selected_river_flood(rules, game, plot, severity, river);
-        } else if kind == DisasterKind::Drought {
-            resolve_drought(game, plot, severity, true);
-        } else {
-            resolve_disaster(rules, game, kind, plot, severity);
-        }
-        if kind.storm_profile(severity).is_some() {
-            game.systems.environment.weather.push(ActiveWeather {
-                kind,
-                plot,
-                severity,
-                remaining: 2,
-                direction: storm_direction(game, plot),
-            });
+}
+
+pub(crate) fn settle_round_random_events(rules: &Ruleset, game: &mut Game, sea_level: Option<u8>) {
+    // Legacy authored CO₂ amounts may explicitly set several phases at once.
+    if carbon::authored_world_carbon(game).is_some() {
+        let phase = climate_phase_for_emissions(game);
+        if phase > game.systems.environment.climate_phase {
+            apply_climate_phase(rules, game, phase);
         }
     }
+    advance_weather(rules, game);
     advance_volcanoes(rules, game);
+    match draw_world_event(game, sea_level) {
+        Some(SelectedEvent::SeaLevel(phase)) => apply_climate_phase(rules, game, phase),
+        Some(SelectedEvent::Disaster(occurrence)) => {
+            apply_scheduled_disaster(rules, game, occurrence)
+        }
+        None => {}
+    }
     reactors::advance_reactors(game);
+}
+
+fn apply_scheduled_disaster(rules: &Ruleset, game: &mut Game, occurrence: DisasterOccurrence) {
+    let DisasterOccurrence {
+        kind,
+        epicenter: plot,
+        severity,
+        river,
+    } = occurrence;
+    if kind == DisasterKind::Flood {
+        resolve_selected_river_flood(rules, game, plot, severity, river);
+    } else if kind == DisasterKind::Drought {
+        resolve_drought(game, plot, severity, true);
+    } else {
+        resolve_disaster(rules, game, kind, plot, severity);
+    }
+    if kind.storm_profile(severity).is_some() {
+        game.systems.environment.weather.push(ActiveWeather {
+            kind,
+            plot,
+            severity,
+            remaining: 2,
+            direction: storm_direction(game, plot),
+        });
+    }
 }
 pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (id, h) in &game.systems.environment.hazards {
