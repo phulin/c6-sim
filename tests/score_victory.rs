@@ -873,6 +873,7 @@ fn time_defeat_precedes_a_diplomatic_callback_when_score_is_disabled() {
         let state = sim.game.cities.get_mut(city).unwrap();
         state.occupied = true;
         state.owner_before_occupation = Some(former_owner);
+        state.capture_grievance_penalties = Some([(former_owner, 50)].into());
         sim.game.systems.diplomacy.occupations.insert(
             city,
             c6_sim::diplomacy::Occupation {

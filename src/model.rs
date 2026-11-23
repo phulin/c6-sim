@@ -400,6 +400,9 @@ pub struct City {
     /// Owner at the start of the city's latest occupation, retained after peace or cession.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_before_occupation: Option<PlayerId>,
+    /// Raw stock LastWarmongerPenalty by observer. An absent cache can predate capture history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_grievance_penalties: Option<BTreeMap<PlayerId, i32>>,
     /// The player who liberated this city and whose foreign pressure it ignores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub liberator: Option<PlayerId>,

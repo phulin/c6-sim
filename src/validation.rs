@@ -412,6 +412,19 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "missing city owner before occupation",
         )?;
         require(
+            c.capture_grievance_penalties
+                .as_ref()
+                .is_none_or(|penalties| {
+                    rules.id == crate::content::STOCK_RULESET_ID
+                        && penalties.keys().all(|&observer| {
+                            game.players
+                                .get(observer)
+                                .is_some_and(|player| player.kind == PlayerKind::Major)
+                        })
+                }),
+            "invalid city capture Grievances observer",
+        )?;
+        require(
             c.liberator
                 .is_none_or(|liberator| game.players.contains(liberator)),
             "missing city liberator",

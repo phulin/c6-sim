@@ -80,42 +80,7 @@ pub(crate) fn defeat_major_at_turn_limit(rules: &Ruleset, game: &mut Game, owner
     for unit in player.units.clone() {
         remove_unit(rules, game, unit);
     }
-
-    let occupations: Vec<_> = game
-        .cities
-        .iter()
-        .filter_map(|(id, city)| {
-            (city.occupied
-                && game
-                    .players
-                    .get(city.owner)
-                    .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
-                && crate::diplomacy::owner_before_occupation(game, id, city.founder) == owner)
-                .then_some(id)
-        })
-        .collect();
-    if !occupations.is_empty() {
-        crate::diplomacy::preserve_stock_grievance_occupations(game);
-    }
-    for city in occupations {
-        let state = game.cities.get_mut(city).unwrap();
-        state.occupied = false;
-        let occupier = state.owner;
-        // Occupation stores the former owner's penalty. Other observers' cached penalties are absent.
-        if let Some(occupation) = game.systems.diplomacy.occupations.get(&city)
-            && occupation.occupier == occupier
-            && occupation.victim == owner
-            && game.players.get(owner).unwrap().met.contains(&occupier)
-        {
-            crate::diplomacy::add_direct_grievances(
-                game,
-                owner,
-                occupier,
-                occupation.grievances,
-                "city ceded",
-            );
-        }
-    }
+    cede_defeated_major_occupations(game, owner);
 
     use crate::espionage::MissionState;
     let prisoners: Vec<_> = game
@@ -151,6 +116,23 @@ pub(crate) fn defeat_major_at_turn_limit(rules: &Ruleset, game: &mut Game, owner
         .retain(|promise| promise.by != owner && promise.to != owner);
 }
 
+fn cede_defeated_major_occupations(game: &mut Game, owner: PlayerId) {
+    let occupations: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(_, player)| player.alive && player.kind == PlayerKind::Major)
+        .flat_map(|(_, player)| player.cities.iter().copied())
+        .filter(|&id| {
+            let city = game.cities.get(id).unwrap();
+            city.occupied
+                && crate::diplomacy::owner_before_occupation(game, id, city.founder) == owner
+        })
+        .collect();
+    for city in occupations {
+        crate::diplomacy::cede_stock_city(game, city);
+    }
+}
+
 fn clear_stock_wars(game: &mut Game, owner: PlayerId) {
     for other in game.players.ids().filter(|&id| id != owner) {
         if let Some(relation) = game
@@ -173,6 +155,9 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
     let was_alive = player.alive;
     player.alive = false;
     if player.kind == crate::model::PlayerKind::Major {
+        if was_alive && rules.id == crate::content::STOCK_RULESET_ID {
+            cede_defeated_major_occupations(game, owner);
+        }
         crate::congress::remove_emergency_sponsor(game, owner);
         crate::congress::remove_scored_discussion_member(game, owner);
         crate::culture::settle_dominance(game);
@@ -553,6 +538,11 @@ impl CityTransfer {
 
         let state = game.cities.get_mut(city).unwrap();
         state.owner = recipient;
+        if stock {
+            state.occupied = false;
+            state.owner_before_occupation = Some(recipient);
+            state.capture_grievance_penalties = Some(Default::default());
+        }
         state.food = Default::default();
         state.power = Default::default();
         crate::space_race::clear_captured_project_effects(rules, state);

@@ -77,7 +77,7 @@ pub struct Grievance {
     pub victim: PlayerId,
     pub offender: PlayerId,
     pub turn: u32,
-    /// Amount posted in stock games. Older snapshots and authored games store the unpaid remainder.
+    /// Signed amount posted in stock games. Older snapshots and authored games store the unpaid remainder.
     pub remaining: i32,
     pub reason: String,
 }
@@ -108,8 +108,7 @@ impl GrievanceBalance {
         }
     }
 
-    fn post(&mut self, victim: PlayerId, amount: i32) {
-        let amount = i64::from(amount);
+    fn post(&mut self, victim: PlayerId, amount: i64) {
         if self.holder.is_some_and(|holder| holder != victim) {
             if amount > self.amount {
                 self.amount = amount - self.amount;
@@ -231,12 +230,16 @@ fn append_grievances(
     mut amount: i32,
     reason: &str,
 ) {
-    if victim == offender || amount <= 0 {
+    if victim == offender {
         return;
     }
     if game.ruleset_id == crate::content::STOCK_RULESET_ID {
-        stock_grievance_balance_mut(game, victim, offender).post(victim, amount);
+        let holder = if amount < 0 { offender } else { victim };
+        stock_grievance_balance_mut(game, victim, offender).post(holder, i64::from(amount).abs());
     } else {
+        if amount <= 0 {
+            return;
+        }
         for old in &mut game.systems.diplomacy.grievances {
             if old.victim == offender && old.offender == victim {
                 let offset = old.remaining.min(amount);
@@ -262,7 +265,61 @@ pub(crate) fn add_direct_grievances(
 ) {
     let percent = (100 + crate::congress::grievance_percent(game, offender, victim)).max(0);
     let adjusted = (i64::from(amount) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX));
-    append_grievances(game, victim, offender, adjusted as i32, reason);
+    if adjusted != 0 {
+        append_grievances(game, victim, offender, adjusted as i32, reason);
+    }
+}
+
+fn scaled_city_grievance(game: &Game, observer: PlayerId, owner: PlayerId, raw: i32) -> i32 {
+    let percent = 100_i32.wrapping_add(crate::congress::grievance_percent(game, owner, observer));
+    let product = raw.wrapping_mul(percent);
+    (f64::from(product) * 0.01) as i32
+}
+
+pub(super) fn apply_stock_city_grievance(
+    game: &mut Game,
+    observer: PlayerId,
+    owner: PlayerId,
+    raw: i32,
+    reason: &str,
+) {
+    if raw != 0 {
+        let amount = scaled_city_grievance(game, observer, owner, raw);
+        append_grievances(game, observer, owner, amount, reason);
+    }
+}
+
+pub(super) fn refund_stock_city_grievance(
+    game: &mut Game,
+    observer: PlayerId,
+    former_owner: PlayerId,
+    raw: i32,
+) {
+    let amount = i64::from(scaled_city_grievance(game, observer, former_owner, raw))
+        .min(signed_grievance_balance(game, observer, former_owner));
+    if amount > 0 {
+        append_grievances(
+            game,
+            observer,
+            former_owner,
+            -(amount as i32),
+            "city returned",
+        );
+    }
+}
+
+pub(super) fn cache_stock_city_grievance(
+    game: &mut Game,
+    city: CityId,
+    observer: PlayerId,
+    raw: i32,
+) {
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .capture_grievance_penalties
+        .get_or_insert_with(BTreeMap::new)
+        .insert(observer, raw);
 }
 
 pub(super) fn add_grievances_from_city_disposition(
@@ -272,6 +329,7 @@ pub(super) fn add_grievances_from_city_disposition(
     amount: i32,
     reason: &str,
     legacy: bool,
+    capture: Option<CityId>,
 ) {
     let recipients: Vec<_> = game
         .players
@@ -284,26 +342,29 @@ pub(super) fn add_grievances_from_city_disposition(
     // Recipients resolve in player-slot order. The victim's full award can
     // settle an outstanding balance before a later observer checks it.
     for recipient in recipients {
-        if recipient == victim {
-            add_direct_grievances(game, victim, offender, amount, reason);
-        } else if recipient != offender {
+        if recipient == offender {
+            continue;
+        }
+        let (raw, event) = if recipient == victim {
+            (amount, reason)
+        } else {
             let percent = sympathy_percent(game, recipient, victim);
-            if percent == 0 {
-                continue;
-            }
             let adjusted_amount = if !legacy && signed_grievance_balance(game, offender, victim) > 0
             {
                 amount * 25 / 100
             } else {
                 amount
             };
-            add_direct_grievances(
-                game,
-                recipient,
-                offender,
+            (
                 adjusted_amount * percent / 100,
                 "transgression against friend or ally",
-            );
+            )
+        };
+        if let Some(city) = capture {
+            cache_stock_city_grievance(game, city, recipient, raw);
+            apply_stock_city_grievance(game, recipient, offender, raw, event);
+        } else {
+            add_direct_grievances(game, recipient, offender, raw, event);
         }
     }
 }
@@ -1579,7 +1640,15 @@ pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
         }
     }
     for g in &s.grievances {
-        if g.victim == g.offender || !exists(g.victim) || !exists(g.offender) || g.remaining < 0 {
+        if g.victim == g.offender
+            || !exists(g.victim)
+            || !exists(g.offender)
+            || g.remaining < 0
+                && (game.ruleset_id != crate::content::STOCK_RULESET_ID
+                    || !s
+                        .grievance_balances
+                        .contains_key(&Diplomacy::key(g.victim, g.offender)))
+        {
             return Err("invalid directional grievance".into());
         }
     }

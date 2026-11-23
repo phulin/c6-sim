@@ -61,6 +61,11 @@ fn found(sim: &mut Simulator, actor: PlayerId) -> CityId {
 
 fn raze_captured(sim: &mut Simulator, city: CityId, captor: PlayerId, previous_owner: PlayerId) {
     sim.game.active_player = captor;
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .owner_before_occupation = Some(previous_owner);
     sim.game.systems.pending_captures.insert(
         city,
         PendingCapture {

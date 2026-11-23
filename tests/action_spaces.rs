@@ -95,6 +95,7 @@ fn terms(max: i32) -> TermsOptions {
         )]),
         luxuries: BTreeMap::new(),
         cities: Knowledge::Known(vec![]),
+        ceded_cities: Knowledge::Known(vec![]),
         great_works: Knowledge::Known(vec![]),
         work_options: None,
         prisoners: Knowledge::Known(vec![]),

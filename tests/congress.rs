@@ -718,7 +718,7 @@ fn military_emergency_capture_qualifies_regardless_of_victory_standings() {
 }
 
 #[test]
-fn city_capture_and_cession_preserve_the_owner_before_an_existing_occupation() {
+fn city_capture_preserves_the_prior_owner_and_generic_transfer_starts_fresh() {
     use c6_sim::engine::{AttackMode, AttackTarget};
 
     let (mut sim, _, city, _, _) = fortified_sites::fixture();
@@ -750,7 +750,8 @@ fn city_capture_and_cession_preserve_the_owner_before_an_existing_occupation() {
     c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, occupier).unwrap();
     let state = sim.game.cities.get(city).unwrap();
     assert_eq!(state.owner, occupier);
-    assert_eq!(state.owner_before_occupation, Some(former_owner));
+    assert_eq!(state.owner_before_occupation, Some(occupier));
+    assert!(!state.occupied);
 }
 
 #[test]

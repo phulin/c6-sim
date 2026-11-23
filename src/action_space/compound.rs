@@ -296,6 +296,8 @@ pub struct TermsOptions {
     pub resources: BTreeMap<String, Amount>,
     pub luxuries: BTreeMap<String, Amount>,
     pub cities: Knowledge<Vec<CityId>>,
+    #[serde(default = "no_ceded_cities")]
+    pub ceded_cities: Knowledge<Vec<CityId>>,
     pub great_works: Knowledge<Vec<WorkTransfer>>,
     pub work_options: Option<WorkOptions>,
     pub prisoners: Knowledge<Vec<UnitId>>,
@@ -320,6 +322,7 @@ impl Default for TermsOptions {
             resources: BTreeMap::new(),
             luxuries: BTreeMap::new(),
             cities: Knowledge::Known(Vec::new()),
+            ceded_cities: no_ceded_cities(),
             great_works: Knowledge::Known(Vec::new()),
             work_options: None,
             prisoners: Knowledge::Known(Vec::new()),
@@ -334,6 +337,10 @@ impl Default for TermsOptions {
         }
     }
 }
+fn no_ceded_cities() -> Knowledge<Vec<CityId>> {
+    Knowledge::Known(Vec::new())
+}
+
 fn disclosed_contains<T: PartialEq>(options: &Knowledge<Vec<T>>, value: &T) -> bool {
     match options {
         Knowledge::Known(xs) => xs.contains(value),
@@ -359,6 +366,10 @@ impl TermsOptions {
                 .all(|(k, n)| *n > 0 && self.luxuries.get(k).is_some_and(|a| a.contains(*n)))
             && t.cities.iter().collect::<BTreeSet<_>>().len() == t.cities.len()
             && t.cities.iter().all(|c| disclosed_contains(&self.cities, c))
+            && t.ceded_cities.iter().collect::<BTreeSet<_>>().len() == t.ceded_cities.len()
+            && t.ceded_cities
+                .iter()
+                .all(|c| disclosed_contains(&self.ceded_cities, c))
             && t.great_works.iter().all(|w| match &self.great_works {
                 Knowledge::Known(pairs) => {
                     pairs.contains(w)
@@ -469,6 +480,11 @@ impl TermsOptions {
             .into_iter()
             .map(|i| cities[i])
             .collect();
+        let ceded_cities = disclosed(&self.ceded_cities);
+        t.ceded_cities = subset(rng, ceded_cities.len())
+            .into_iter()
+            .map(|i| ceded_cities[i])
+            .collect();
         let works = disclosed(&self.great_works);
         let mut sources = works.iter().map(|w| w.work).collect::<BTreeSet<_>>();
         if let Some(options) = &self.work_options {
@@ -546,7 +562,9 @@ impl DealOptions {
                 || *duration == GOLD_PER_TURN_DURATION
                     && give.has_fixed_trade_duration(receive, self.stock_ongoing_terms))
             && (!self.stock_ongoing_terms
-                || give.gold_per_turn % WHOLE_GOLD == 0 && receive.gold_per_turn % WHOLE_GOLD == 0)
+                || give.gold_per_turn % WHOLE_GOLD == 0
+                    && receive.gold_per_turn % WHOLE_GOLD == 0
+                    && give.unique_city_items(receive))
             && self.give.contains_at_duration(give, GOLD_PER_TURN_DURATION)
             && self
                 .receive

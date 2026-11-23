@@ -78,12 +78,24 @@ fn founder_recapturing_from_an_occupation_of_their_own_city_keeps_it_automatical
     let (mut sim, _, city, _, _) = fixture_without_domination();
     let (actor, occupier) = (PlayerId(0), PlayerId(1));
     mark_occupied(&mut sim, city, actor, actor);
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .capture_grievance_penalties = Some([(actor, 75)].into());
 
     capture(&mut sim, actor, city);
 
     let captured = sim.game.cities.get(city).unwrap();
     assert!(!captured.occupied);
     assert_eq!(captured.owner_before_occupation, Some(actor));
+    assert!(
+        captured
+            .capture_grievance_penalties
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
     assert!(!sim.game.systems.pending_captures.contains_key(&city));
     assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
     assert!(sim.game.systems.diplomacy.grievances.is_empty());
@@ -238,6 +250,11 @@ fn razing_an_occupied_city_attributes_grievances_to_its_saved_owner() {
     let previous = add_major(&mut sim);
     mark_occupied(&mut sim, city, occupier, previous);
     sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .capture_grievance_penalties = Some([(previous, 90)].into());
+    sim.game
         .players
         .get_mut(previous)
         .unwrap()
@@ -248,6 +265,13 @@ fn razing_an_occupied_city_attributes_grievances_to_its_saved_owner() {
 
     let captured = sim.game.cities.get(city).unwrap();
     assert_eq!(captured.owner_before_occupation, Some(previous));
+    assert!(
+        captured
+            .capture_grievance_penalties
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
     let view = sim.player_view().unwrap();
     assert!(
         view.captured_city_dispositions(city)
@@ -267,6 +291,57 @@ fn razing_an_occupied_city_attributes_grievances_to_its_saved_owner() {
     assert!(!sim.game.cities.contains(city));
     assert_eq!(diplomacy::grievances(&sim.game, occupier, actor), 0);
     assert_eq!(diplomacy::grievances(&sim.game, previous, actor), 225);
+    assert!(
+        sim.game
+            .systems
+            .diplomacy
+            .grievances
+            .iter()
+            .all(|event| event.reason != "city ceded")
+    );
+}
+
+#[test]
+fn a_city_held_through_two_captures_is_ceded_by_the_owner_before_occupation() {
+    let (mut sim, _, city, _, _) = fixture_without_domination();
+    let [captor, occupier] = [0, 1].map(PlayerId);
+    let prior_owner = add_major(&mut sim);
+    mark_occupied(&mut sim, city, occupier, prior_owner);
+    sim.game
+        .players
+        .get_mut(prior_owner)
+        .unwrap()
+        .met
+        .insert(captor);
+    capture(&mut sim, captor, city);
+    keep(&mut sim, captor, city);
+    assert_eq!(diplomacy::grievances(&sim.game, prior_owner, captor), 75);
+    assert!(!sim.game.cities.get(city).unwrap().occupied);
+
+    let cede = diplomacy::Command::Propose {
+        target: captor,
+        give: diplomacy::Terms {
+            ceded_cities: vec![city],
+            ..Default::default()
+        },
+        receive: Default::default(),
+        duration: 10,
+    };
+    assert!(diplomacy::apply_checked(&sim.rules, &mut sim.game, occupier, cede.clone()).is_err());
+    diplomacy::apply_checked(&sim.rules, &mut sim.game, prior_owner, cede).unwrap();
+    diplomacy::apply_checked(
+        &sim.rules,
+        &mut sim.game,
+        captor,
+        diplomacy::Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.cities.get(city).unwrap().owner, captor);
+    assert_eq!(diplomacy::grievances(&sim.game, prior_owner, captor), 150);
+    assert_eq!(diplomacy::grievances(&sim.game, occupier, captor), 0);
 }
 
 #[test]
@@ -603,7 +678,10 @@ fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() 
         diplomacy::Command::Propose {
             target: founder,
             give: peace.clone(),
-            receive: peace,
+            receive: diplomacy::Terms {
+                ceded_cities: vec![city],
+                ..peace
+            },
             duration: 10,
         },
     )
@@ -680,6 +758,91 @@ fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() 
 }
 
 #[test]
+fn returning_a_city_refunds_only_living_observers_and_clamps_to_the_balance() {
+    let (mut sim, home, city, _, _) = fixture_without_domination();
+    let [captor, victim] = [0, 1].map(PlayerId);
+    let observer = add_major(&mut sim);
+    let dead_observer = add_major(&mut sim);
+    sim.game.players.get_mut(captor).unwrap().capital = Some(home);
+    for witness in [observer, dead_observer] {
+        sim.game
+            .players
+            .get_mut(witness)
+            .unwrap()
+            .met
+            .insert(captor);
+        sim.game.diplomacy.relation_mut(witness, victim).alliance = true;
+    }
+    capture(&mut sim, captor, city);
+    keep(&mut sim, captor, city);
+    assert_eq!(
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .capture_grievance_penalties,
+        Some([(victim, 75), (observer, 37), (dead_observer, 37)].into())
+    );
+    sim.game.players.get_mut(dead_observer).unwrap().alive = false;
+    sim.game.cities.get_mut(city).unwrap().hp = 200;
+    diplomacy::add_grievances(&mut sim.game, captor, victim, 65, "prior Grievances");
+    assert_eq!(diplomacy::grievances(&sim.game, victim, captor), 10);
+    sim.game.turn = 10;
+    diplomacy::apply_checked(
+        &sim.rules,
+        &mut sim.game,
+        captor,
+        diplomacy::Command::Propose {
+            target: victim,
+            give: diplomacy::Terms {
+                cities: vec![city],
+                peace: true,
+                ..Default::default()
+            },
+            receive: diplomacy::Terms {
+                peace: true,
+                ..Default::default()
+            },
+            duration: 10,
+        },
+    )
+    .unwrap();
+    diplomacy::apply_checked(
+        &sim.rules,
+        &mut sim.game,
+        victim,
+        diplomacy::Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    )
+    .unwrap();
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.owner, victim);
+    assert!(!state.occupied);
+    assert!(
+        state
+            .capture_grievance_penalties
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
+    let refunds: Vec<_> = sim
+        .game
+        .systems
+        .diplomacy
+        .grievances
+        .iter()
+        .filter(|event| event.reason == "city returned")
+        .map(|event| (event.victim, event.offender, event.remaining))
+        .collect();
+    assert_eq!(refunds, [(victim, captor, -10), (observer, captor, -37)]);
+    assert_eq!(diplomacy::grievances(&sim.game, victim, captor), 0);
+    assert_eq!(diplomacy::grievances(&sim.game, captor, victim), 0);
+    assert_eq!(diplomacy::grievances(&sim.game, dead_observer, captor), 37);
+}
+
+#[test]
 fn defeated_founder_stops_penalizing_loyalty_before_grievances_decay() {
     let (mut sim, _, city, _, _) = fixture_without_domination();
     let (owner, founder) = (PlayerId(0), PlayerId(1));
@@ -695,7 +858,27 @@ fn defeated_founder_stops_penalizing_loyalty_before_grievances_decay() {
         .unwrap();
     capture(&mut sim, owner, city);
     keep(&mut sim, owner, city);
+    let raw = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .capture_grievance_penalties
+        .clone();
+    assert!(sim.game.cities.get(city).unwrap().occupied);
     capture(&mut sim, owner, last_city);
+    assert!(!sim.game.cities.get(city).unwrap().occupied);
+    assert_eq!(
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .capture_grievance_penalties,
+        raw
+    );
+    assert!(sim.game.systems.diplomacy.grievances.iter().any(|event| {
+        event.reason == "city ceded" && event.victim == founder && event.offender == owner
+    }));
     keep(&mut sim, owner, last_city);
     assert!(!sim.game.players.get(founder).unwrap().alive);
     assert!(!sim.game.diplomacy.relation(founder, owner).unwrap().at_war);

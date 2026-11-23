@@ -481,6 +481,9 @@ impl<'a> BorrowedDiplomacy<'a> {
         }
         self.resource_terms(&mut options, baskets);
         self.city_and_work_terms(&mut options, baskets);
+        if options.stock_ongoing_terms {
+            self.cede_city_terms(&mut options, baskets);
+        }
         self.prisoner_terms(&mut options, baskets);
         let borders =
             if baskets.is_none_or(|(give, receive)| give.open_borders || receive.open_borders) {
@@ -623,6 +626,37 @@ impl<'a> BorrowedDiplomacy<'a> {
 
     fn city_transferable(&self, id: CityId) -> bool {
         super::super::treaties::owned_city_transferable(self.rules, self.game, self.actor, id)
+    }
+
+    fn cede_city_terms(&self, options: &mut DealOptions, baskets: Option<(&Terms, &Terms)>) {
+        let allowed = |from, to, selected: Option<&Terms>| {
+            let game = self.game;
+            let cedable = |&id: &CityId| super::super::treaties::city_cedable(game, from, to, id);
+            let cities = if let Some(terms) = selected {
+                terms.ceded_cities.iter().copied().filter(cedable).collect()
+            } else {
+                let mut cities: Vec<_> = game
+                    .players
+                    .get(to)
+                    .unwrap()
+                    .cities
+                    .iter()
+                    .copied()
+                    .filter(|&id| game.cities.get(id).is_some_and(|city| city.occupied))
+                    .filter(cedable)
+                    .collect();
+                cities.sort_unstable();
+                cities
+            };
+            Knowledge::Known(cities)
+        };
+        options.give.ceded_cities =
+            allowed(self.actor, options.target, baskets.map(|(give, _)| give));
+        options.receive.ceded_cities = allowed(
+            options.target,
+            self.actor,
+            baskets.map(|(_, receive)| receive),
+        );
     }
 
     fn prisoner_terms(&self, options: &mut DealOptions, baskets: Option<(&Terms, &Terms)>) {

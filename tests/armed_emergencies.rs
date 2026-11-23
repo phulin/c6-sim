@@ -1009,6 +1009,10 @@ fn failed_citystate_trade_reward_applies_only_to_routes_to_the_occupied_city() {
         .envoys
         .insert(PlayerId(4), 1);
     c6_sim::engine::transfer_city(&rules, &mut game, occupied, PlayerId(0)).unwrap();
+    game.cities
+        .get_mut(occupied)
+        .unwrap()
+        .owner_before_occupation = Some(PlayerId(4));
     c::city_captured(&rules, &mut game, occupied, PlayerId(4), PlayerId(0));
     let index = propose(&rules, &mut game, 1, 0);
     join_all(&rules, &mut game, index);
@@ -1052,6 +1056,10 @@ fn military_healing_prize_reaches_round_recovery_in_target_territory() {
         game.systems.geography.continents.insert(plot, continent);
     }
     c6_sim::engine::transfer_city(&rules, &mut game, liberated, PlayerId(0)).unwrap();
+    game.cities
+        .get_mut(liberated)
+        .unwrap()
+        .owner_before_occupation = Some(PlayerId(1));
     game.players
         .get_mut(PlayerId(0))
         .unwrap()
@@ -1472,6 +1480,10 @@ fn military_electorate_uses_current_contact_cities_teams_and_diplomacy() {
     let ally = PlayerId(3);
     let emergency_city = city(&mut game, 1, 10);
     c6_sim::engine::transfer_city(&rules, &mut game, emergency_city, target).unwrap();
+    game.cities
+        .get_mut(emergency_city)
+        .unwrap()
+        .owner_before_occupation = Some(sponsor);
     city(&mut game, 1, 20);
     city(&mut game, 2, 30);
     city(&mut game, 3, 40);
@@ -1564,6 +1576,10 @@ fn elimination_removes_a_saved_sponsor_even_after_actual_liberation() {
             .insert(PlotId(plot), continent);
     }
     c6_sim::engine::transfer_city(&rules, &mut game, occupied, target).unwrap();
+    game.cities
+        .get_mut(occupied)
+        .unwrap()
+        .owner_before_occupation = Some(victim);
     c::city_captured(&rules, &mut game, occupied, victim, target);
     assert_eq!(
         game.systems.congress.opportunities[0].eligible_proposers,

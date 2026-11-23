@@ -45,6 +45,9 @@ pub struct Terms {
     /// Luxury copies loaned as ongoing terms. Strategic resources use resources.
     pub luxuries: BTreeMap<String, i32>,
     pub cities: Vec<CityId>,
+    /// Cities held by the other party that the former owner agrees to cede.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ceded_cities: Vec<CityId>,
     pub great_works: Vec<WorkTransfer>,
     pub prisoners: Vec<UnitId>,
     pub joint_wars: Vec<PlayerId>,
@@ -112,6 +115,7 @@ impl Terms {
         self.diplomatic_favor == 0
             && self.luxuries.is_empty()
             && self.cities.is_empty()
+            && self.ceded_cities.is_empty()
             && self.great_works.is_empty()
             && self.prisoners.is_empty()
             && self.joint_wars.is_empty()
@@ -125,6 +129,16 @@ impl Terms {
             && !self.friendship
             && self.alliance.is_none()
             && !self.peace
+    }
+
+    pub(crate) fn unique_city_items(&self, other: &Self) -> bool {
+        let mut seen = BTreeSet::new();
+        self.cities
+            .iter()
+            .chain(&self.ceded_cities)
+            .chain(&other.cities)
+            .chain(&other.ceded_cities)
+            .all(|&city| seen.insert(city))
     }
 }
 
@@ -427,6 +441,9 @@ fn assess_offer(
     let (give, receive) = baskets;
     validate_terms_shape(rules, give)?;
     validate_terms_shape(rules, receive)?;
+    if stock_deals(game) && !give.unique_city_items(receive) {
+        return Err("duplicate city deal item".into());
+    }
     if stock_deals(game)
         && [give, receive]
             .iter()
@@ -457,6 +474,14 @@ fn assess_offer(
         .map(|w| w.work)
         .collect();
     validate_extended_terms(rules, game, actor, target, give, &vacating, proposal)?;
+    if proposal
+        && receive
+            .ceded_cities
+            .iter()
+            .any(|&city| !city_cedable(game, target, actor, city))
+    {
+        return Err("Cede City requires a matching former owner and current owner, and an original capital must still be occupied".into());
+    }
     if !proposal {
         validate_extended_terms(rules, game, target, actor, receive, &vacating, false)?;
     }
@@ -508,6 +533,8 @@ fn assess_offer(
             || !receive.luxuries.is_empty()
             || !give.cities.is_empty()
             || !receive.cities.is_empty()
+            || !give.ceded_cities.is_empty()
+            || !receive.ceded_cities.is_empty()
             || !give.great_works.is_empty()
             || !receive.great_works.is_empty()
             || !give.prisoners.is_empty()
@@ -1707,6 +1734,25 @@ pub(super) fn owned_city_transferable(
     })
 }
 
+pub(super) fn city_cedable(game: &Game, from: PlayerId, to: PlayerId, city: CityId) -> bool {
+    stock_deals(game)
+        && [from, to].iter().all(|&id| {
+            game.players
+                .get(id)
+                .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+        })
+        && game.cities.get(city).is_some_and(|state| {
+            let original_major_capital = crate::capital::is_protected(game, city)
+                && game
+                    .players
+                    .get(state.founder)
+                    .is_some_and(|founder| founder.kind == PlayerKind::Major);
+            state.owner == to
+                && state.owner_before_occupation == Some(from)
+                && (state.occupied || !original_major_capital)
+        })
+}
+
 fn validate_extended_terms(
     rules: &Ruleset,
     game: &Game,
@@ -1733,6 +1779,11 @@ fn validate_extended_terms(
     }
     if !unique(&t.cities) || !unique(&t.prisoners) || !unique(&t.joint_wars) {
         return Err("duplicate deal item".into());
+    }
+    for &city in &t.ceded_cities {
+        if !city_cedable(game, from, to, city) {
+            return Err("Cede City requires a matching former owner and current owner, and an original capital must still be occupied".into());
+        }
     }
     for city in &t.cities {
         if !owned_city_transferable(rules, game, from, *city) {
@@ -1863,8 +1914,21 @@ fn apply_extended_terms(
         );
     }
     for &city in &t.cities {
+        let penalties = if stock_deals(game) {
+            stock_city_transfer_penalties(game, city)
+        } else {
+            Vec::new()
+        };
         crate::engine::transfer_city(rules, game, city, to).expect("validated city transfer");
         game.cities.get_mut(city).unwrap().occupied = false;
+        for (observer, raw) in penalties {
+            if game.players.get(observer).unwrap().met.contains(&from) {
+                refund_stock_city_grievance(game, observer, from, raw);
+            }
+        }
+    }
+    for &city in &t.ceded_cities {
+        cede_stock_city(game, city);
     }
     for work in &t.great_works {
         game.systems.culture.works[work.work as usize].location = work.destination.clone().into();
@@ -2204,6 +2268,14 @@ pub(crate) fn record_city_occupation(
         .players
         .get(attacker)
         .is_some_and(|player| player.kind == PlayerKind::Major);
+    let stock_capture = !legacy && stock_deals(game) && major_conqueror;
+    if stock_capture {
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .capture_grievance_penalties
+            .get_or_insert_with(BTreeMap::new);
+    }
     if last_city && !legacy {
         // Stock non-major conquest bypasses the Keep callback.
         if major_conqueror {
@@ -2232,6 +2304,7 @@ pub(crate) fn record_city_occupation(
             amount,
             "city occupied",
             legacy,
+            stock_capture.then_some(city),
         );
     }
 }
@@ -2243,15 +2316,17 @@ fn record_last_city_occupation(
     victim: PlayerId,
 ) {
     let kind = game.players.get(victim).unwrap().kind;
+    let stock = stock_deals(game);
     let (amount, reason) = match kind {
         PlayerKind::CityState => (50, "city-state conquered"),
         PlayerKind::Major => (
             2 * scale_city_grievances(game, city, 75),
             "civilization eliminated",
         ),
+        PlayerKind::FreeCities if stock => (0, "city occupied"),
         _ => return,
     };
-    let joint_partner = if kind == PlayerKind::Major {
+    let joint_partner = if kind == PlayerKind::Major || stock && kind == PlayerKind::FreeCities {
         first_joint_war_partner(game, attacker, victim)
     } else {
         None
@@ -2267,7 +2342,9 @@ fn record_last_city_occupation(
                 && (kind != PlayerKind::CityState || player.met.contains(&victim))
         })
         .map(|(id, _)| {
-            let points = if kind == PlayerKind::Major && has_active_denouncement(game, id, victim) {
+            let points = if stock && kind == PlayerKind::Major && is_at_war(game, id, victim) {
+                amount - amount * 40 / 100
+            } else if kind == PlayerKind::Major && has_active_denouncement(game, id, victim) {
                 amount - amount * 20 / 100
             } else {
                 amount
@@ -2276,7 +2353,14 @@ fn record_last_city_occupation(
         })
         .collect();
     for (recipient, points) in recipients {
-        add_direct_grievances(game, recipient, attacker, points, reason);
+        if stock {
+            apply_stock_city_grievance(game, recipient, attacker, points, reason);
+            if kind != PlayerKind::CityState {
+                cache_stock_city_grievance(game, city, recipient, points);
+            }
+        } else {
+            add_direct_grievances(game, recipient, attacker, points, reason);
+        }
     }
 }
 
@@ -2344,6 +2428,7 @@ pub(crate) fn record_city_raze(
                 (amount - credit).max(0),
                 "city razed",
                 false,
+                None,
             );
             return;
         }
@@ -2412,20 +2497,28 @@ fn city_disposition_grievances(
     legacy: bool,
 ) -> i32 {
     let state = game.cities.get(city).unwrap();
-    // Peace can leave a war record in the saved game.
-    let casus = if !is_at_war(game, attacker, previous)
-        && game
-            .players
-            .get(previous)
-            .is_some_and(|player| player.kind == PlayerKind::Major)
-    {
+    let victim_kind = game.players.get(previous).map(|player| player.kind);
+    let major_victim = victim_kind == Some(PlayerKind::Major);
+    let stock_keep = !razed && !legacy && stock_deals(game);
+    let at_war = is_at_war(game, attacker, previous);
+    let war = game
+        .systems
+        .diplomacy
+        .wars
+        .get(&Diplomacy::key(attacker, previous));
+    if stock_keep && victim_kind == Some(PlayerKind::CityState) && (!at_war || war.is_none()) {
+        return 50;
+    }
+    let fallback = if stock_keep && major_victim {
         CasusBelli::Surprise
     } else {
-        game.systems
-            .diplomacy
-            .wars
-            .get(&Diplomacy::key(attacker, previous))
-            .map_or(CasusBelli::Formal, |war| war.casus_belli)
+        CasusBelli::Formal
+    };
+    // Peace can leave a war record in the saved game.
+    let casus = if !at_war && major_victim {
+        CasusBelli::Surprise
+    } else {
+        war.map_or(fallback, |war| war.casus_belli)
     };
     let casus = if legacy {
         crate::civilization::complete::effective_war_penalties(game, attacker, casus)
@@ -2664,7 +2757,81 @@ pub struct Occupation {
     pub victim: PlayerId,
     pub grievances: i32,
 }
+
+fn stock_city_transfer_penalties(game: &Game, city: CityId) -> Vec<(PlayerId, i32)> {
+    let state = game.cities.get(city).expect("validated city transfer");
+    if game.players.get(state.owner).unwrap().kind != PlayerKind::Major {
+        return Vec::new();
+    }
+    state
+        .capture_grievance_penalties
+        .iter()
+        .flatten()
+        .filter(|&(observer, raw)| {
+            *raw != 0
+                && game
+                    .players
+                    .get(*observer)
+                    .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+        })
+        .map(|(&observer, &raw)| (observer, raw))
+        .collect()
+}
+
+fn clear_stock_city_occupation(game: &mut Game, city: CityId) {
+    preserve_stock_grievance_occupations(game);
+    game.cities.get_mut(city).unwrap().occupied = false;
+    game.systems.diplomacy.occupations.remove(&city);
+}
+
+pub(crate) fn cede_stock_city(game: &mut Game, city: CityId) {
+    let state = game.cities.get(city).expect("validated city cession");
+    let owner = state.owner;
+    let penalties: Vec<_> = state
+        .capture_grievance_penalties
+        .iter()
+        .flatten()
+        .map(|(&observer, &raw)| (observer, raw))
+        .collect();
+    clear_stock_city_occupation(game, city);
+    if game.players.get(owner).unwrap().kind != PlayerKind::Major {
+        return;
+    }
+    for (observer, raw) in penalties {
+        if raw != 0
+            && game.players.get(observer).is_some_and(|player| {
+                player.kind == PlayerKind::Major && player.met.contains(&owner)
+            })
+        {
+            apply_stock_city_grievance(game, observer, owner, raw, "city ceded");
+        }
+    }
+}
+
+fn settle_stock_peace_occupations(game: &mut Game, a: PlayerId, b: PlayerId) {
+    let occupied: Vec<_> = game
+        .cities
+        .iter()
+        .filter_map(|(id, state)| {
+            (state.occupied
+                && (state.owner == a || state.owner == b)
+                && Diplomacy::key(
+                    state.owner,
+                    owner_before_occupation(game, id, state.founder),
+                ) == Diplomacy::key(a, b))
+            .then_some(id)
+        })
+        .collect();
+    for city in occupied {
+        clear_stock_city_occupation(game, city);
+    }
+}
+
 fn settle_occupations(game: &mut Game, offer: &Offer) {
+    if stock_deals(game) {
+        settle_stock_peace_occupations(game, offer.proposer, offer.target);
+        return;
+    }
     let affected: Vec<_> = game
         .systems
         .diplomacy
@@ -2681,14 +2848,7 @@ fn settle_occupations(game: &mut Game, offer: &Offer) {
         } else {
             offer.receive.cities.contains(&city)
         };
-        if returned && game.ruleset_id == crate::content::STOCK_RULESET_ID {
-            reduce_stock_grievances(
-                game,
-                occupation.victim,
-                occupation.occupier,
-                occupation.grievances,
-            );
-        } else if returned {
+        if returned {
             let mut reduction = occupation.grievances;
             for g in &mut game.systems.diplomacy.grievances {
                 if g.victim == occupation.victim && g.offender == occupation.occupier {
@@ -2706,7 +2866,6 @@ fn settle_occupations(game: &mut Game, offer: &Offer) {
                 "city ceded at peace",
             );
         }
-        preserve_stock_grievance_occupations(game);
         if let Some(c) = game.cities.get_mut(city) {
             c.occupied = false;
         }
@@ -2825,6 +2984,9 @@ pub struct Conquest {
     pub(super) grievances_at_disposition: bool,
 }
 fn validate_terms_shape(rules: &Ruleset, t: &Terms) -> Result<(), String> {
+    if rules.id != crate::content::STOCK_RULESET_ID && !t.ceded_cities.is_empty() {
+        return Err("Cede City requires the stock Gathering Storm rules".into());
+    }
     if t.gold < 0
         || t.gold_per_turn < 0
         || t.diplomatic_favor < 0

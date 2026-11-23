@@ -1,6 +1,8 @@
 //! Independent public-rules regression coverage; not original-engine parity.
 use c6_sim::{
     MovementPoints,
+    action_space::{ActionFamily, Knowledge},
+    congress::{Enactment, Resolution, Side, Target},
     content::stock_ruleset,
     diplomacy::{self as d, CasusBelli},
     engine::{AttackTarget, Command, Simulator},
@@ -158,6 +160,41 @@ fn resolve(sim: &mut Simulator, city: CityId, disposition: CaptureDisposition) {
         Command::System(SystemCommand::ResolveCapturedCity { city, disposition }),
     )
     .unwrap();
+}
+
+fn accept_deal(sim: &mut Simulator, proposer: PlayerId, target: PlayerId, proposal: d::Command) {
+    let offer = sim.game.systems.diplomacy.offers.len() as u32;
+    d::apply_checked(&sim.rules, &mut sim.game, proposer, proposal).unwrap();
+    d::apply_checked(
+        &sim.rules,
+        &mut sim.game,
+        target,
+        d::Command::Respond {
+            offer,
+            accept: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sim.game.systems.diplomacy.offers[offer as usize].outcome,
+        Some(d::OfferOutcome::Accepted)
+    );
+}
+
+fn cede_proposal(recipient: PlayerId, city: CityId, peace: bool) -> d::Command {
+    d::Command::Propose {
+        target: recipient,
+        give: d::Terms {
+            ceded_cities: vec![city],
+            peace,
+            ..Default::default()
+        },
+        receive: d::Terms {
+            peace,
+            ..Default::default()
+        },
+        duration: 10,
+    }
 }
 
 #[test]
@@ -411,9 +448,17 @@ fn defeated_major_grievances_follow_disposition_and_city_size() {
     );
     resolve(&mut sim, city, CaptureDisposition::Keep);
     // The integer average of populations 4 and 11 is 7. Keep rounds the
-    // reduction before doubling the charge and applying the Denouncement.
-    assert_eq!(d::grievances(&sim.game, observer, captor), 69);
+    // reduction before doubling the charge and applying the wartime discount.
+    assert_eq!(d::grievances(&sim.game, observer, captor), 52);
     assert_eq!(event_cost(&sim, "civilization eliminated"), 86);
+    assert_eq!(
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .capture_grievance_penalties,
+        Some([(victim, 86), (observer, 52)].into())
+    );
     assert_eq!(d::grievances(&sim.game, stranger, captor), 0);
     assert_eq!(d::grievances(&sim.game, captor, captor), 0);
 
@@ -708,7 +753,10 @@ fn peace_ceding_retains_the_occupation_cost() {
             d::Command::Propose {
                 target: PlayerId(1),
                 give: terms.clone(),
-                receive: terms,
+                receive: d::Terms {
+                    ceded_cities: vec![city],
+                    ..terms
+                },
                 duration: 10,
             },
         )
@@ -724,9 +772,204 @@ fn peace_ceding_retains_the_occupation_cost() {
         )
         .unwrap();
         assert_eq!(balance(&sim), declaration + occupied * 2);
-        assert_eq!(event_cost(&sim, "city ceded at peace"), occupied);
+        assert_eq!(event_cost(&sim, "city ceded"), occupied);
         assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
     }
+}
+
+#[test]
+fn cede_city_reuses_each_observers_raw_penalty_after_peace_and_reload() {
+    let (mut sim, city, unit) = fixture(true);
+    let [captor, victim, ally, friend] = [0, 1, 2, 3].map(PlayerId);
+    sim.game.diplomacy.relation_mut(ally, victim).alliance = true;
+    sim.game.diplomacy.relation_mut(friend, victim).friendship = true;
+    declare(&mut sim);
+    capture(&mut sim, city, unit);
+    resolve(&mut sim, city, CaptureDisposition::Keep);
+    let raw = Some([(victim, 75), (ally, 37), (friend, 18)].into());
+    assert_eq!(
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .capture_grievance_penalties,
+        raw
+    );
+
+    sim.game.turn += 10;
+    sim.game.active_player = victim;
+    let cede = cede_proposal(captor, city, true);
+    let options = sim
+        .player_view()
+        .unwrap()
+        .diplomatic_scope_options(d::DecisionScope::Deal(captor));
+    assert!(options.iter().any(|family| {
+        matches!(&family.choices, ActionFamily::NegotiatedDeal(options)
+            if options.give.ceded_cities == Knowledge::Known(vec![city]) && options.contains(&cede))
+    }));
+    let mut duplicate = cede.clone();
+    if let d::Command::Propose { receive, .. } = &mut duplicate {
+        receive.cities.push(city);
+    }
+    assert!(d::apply_checked(&sim.rules, &mut sim.game, victim, duplicate).is_err());
+
+    let mut sim =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    sim.game.players.get_mut(ally).unwrap().alive = false;
+    sim.game.diplomacy.relation_mut(ally, victim).alliance = false;
+    sim.game
+        .players
+        .get_mut(friend)
+        .unwrap()
+        .met
+        .remove(&captor);
+    for (player, side) in [(captor, Side::A), (ally, Side::B)] {
+        sim.game.systems.congress.active.push(Enactment {
+            resolution: Resolution::PublicRelations,
+            side,
+            target: Target::Player(player),
+            expires: sim.game.turn + 10,
+        });
+    }
+    let history = sim.game.systems.diplomacy.grievances.len();
+    accept_deal(&mut sim, victim, captor, cede);
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.owner, captor);
+    assert_eq!(state.owner_before_occupation, Some(victim));
+    assert!(!state.occupied);
+    assert_eq!(state.capture_grievance_penalties, raw);
+    let cessions: Vec<_> = sim.game.systems.diplomacy.grievances[history..]
+        .iter()
+        .filter(|event| event.reason == "city ceded")
+        .map(|event| (event.victim, event.offender, event.remaining))
+        .collect();
+    assert_eq!(cessions, [(victim, captor, 150), (ally, captor, 55)]);
+
+    let repeated = cede_proposal(captor, city, false);
+    let view = sim.player_view().unwrap();
+    assert!(view.diplomatic_availability(&repeated).is_some());
+    let options = view.diplomatic_scope_options(d::DecisionScope::Deal(captor));
+    assert!(options.iter().any(|family| {
+        matches!(&family.choices, ActionFamily::NegotiatedDeal(options)
+            if options.give.ceded_cities == Knowledge::Known(vec![]))
+    }));
+    accept_deal(&mut sim, victim, captor, repeated);
+    assert_eq!(event_cost(&sim, "city ceded"), 300);
+}
+
+#[test]
+fn signed_cession_can_reverse_the_balance_and_survives_reload() {
+    let (mut sim, city, unit) = fixture(true);
+    let [captor, victim] = [0, 1].map(PlayerId);
+    declare(&mut sim);
+    capture(&mut sim, city, unit);
+    resolve(&mut sim, city, CaptureDisposition::Keep);
+    assert_eq!(balance(&sim), 175);
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .capture_grievance_penalties = Some([(victim, -200)].into());
+    sim.game.turn += 10;
+    let cede = cede_proposal(captor, city, true);
+    accept_deal(&mut sim, victim, captor, cede);
+    let sim =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    assert_eq!(balance(&sim), 0);
+    assert_eq!(d::grievances(&sim.game, captor, victim), 25);
+    assert_eq!(event_cost(&sim, "city ceded"), -200);
+    assert_eq!(event_cost(&sim, "city occupied"), 75);
+}
+
+#[test]
+fn a_missing_legacy_cache_does_not_recreate_cession_grievances() {
+    let (mut sim, city, unit) = fixture(true);
+    let [captor, victim] = [0, 1].map(PlayerId);
+    declare(&mut sim);
+    capture(&mut sim, city, unit);
+    resolve(&mut sim, city, CaptureDisposition::Keep);
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .capture_grievance_penalties = None;
+    assert_eq!(sim.game.systems.diplomacy.occupations[&city].grievances, 75);
+    let mut sim =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    sim.game.turn += 10;
+    let cede = cede_proposal(captor, city, true);
+    accept_deal(&mut sim, victim, captor, cede);
+    let state = sim.game.cities.get(city).unwrap();
+    assert!(!state.occupied);
+    assert!(state.capture_grievance_penalties.is_none());
+    assert_eq!(event_cost(&sim, "city ceded"), 0);
+    assert_eq!(balance(&sim), 175);
+}
+
+#[test]
+fn cede_city_can_clear_an_occupied_original_capital_once() {
+    let (mut sim, city, unit) = fixture(true);
+    let [captor, victim] = [0, 1].map(PlayerId);
+    declare(&mut sim);
+    capture(&mut sim, city, unit);
+    resolve(&mut sim, city, CaptureDisposition::Keep);
+    sim.game.players.get_mut(victim).unwrap().capital_identity =
+        Some(c6_sim::capital::CapitalIdentity {
+            first_founded_plot: sim.game.cities.get(city).unwrap().plot,
+            domination_city: city,
+        });
+    sim.game.turn += 10;
+    accept_deal(&mut sim, victim, captor, cede_proposal(captor, city, true));
+    assert_eq!(event_cost(&sim, "city ceded"), 75);
+    assert!(
+        d::apply_checked(
+            &sim.rules,
+            &mut sim.game,
+            victim,
+            cede_proposal(captor, city, false),
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn a_nonzero_cached_penalty_can_post_zero_grievances() {
+    let (mut sim, city, unit) = fixture(true);
+    let [captor, victim] = [0, 1].map(PlayerId);
+    sim.game.diplomacy.relation_mut(captor, victim).at_war = true;
+    for player in [captor, victim] {
+        sim.game.systems.congress.active.push(Enactment {
+            resolution: Resolution::PublicRelations,
+            side: Side::B,
+            target: Target::Player(player),
+            expires: sim.game.turn + 10,
+        });
+    }
+    capture(&mut sim, city, unit);
+    resolve(&mut sim, city, CaptureDisposition::Keep);
+    assert_eq!(
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .capture_grievance_penalties
+            .as_ref()
+            .unwrap()[&victim],
+        75
+    );
+    accept_deal(&mut sim, victim, captor, cede_proposal(captor, city, true));
+    let ledger = &sim.game.systems.diplomacy;
+    let balance = ledger.grievance_balances[&Diplomacy::key(captor, victim)];
+    assert_eq!((balance.holder, balance.amount), (Some(victim), 0));
+    assert_eq!(
+        ledger
+            .grievances
+            .iter()
+            .filter(|event| event.victim == victim && event.offender == captor)
+            .map(|event| (event.reason.as_str(), event.remaining))
+            .collect::<Vec<_>>(),
+        [("city occupied", 0), ("city ceded", 0)]
+    );
 }
 
 #[test]
@@ -768,8 +1011,8 @@ fn pending_capture_blocks_peace_until_the_disposition_is_resolved() {
     sim.execute(PlayerId(0), accept).unwrap();
 
     assert_eq!(event_cost(&sim, "city occupied"), 75);
-    assert_eq!(event_cost(&sim, "city ceded at peace"), 75);
-    assert_eq!(balance(&sim), 250);
+    assert_eq!(event_cost(&sim, "city ceded"), 0);
+    assert_eq!(balance(&sim), 175);
     assert!(!sim.game.cities.get(city).unwrap().occupied);
     assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
 }
