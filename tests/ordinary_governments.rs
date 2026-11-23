@@ -1503,12 +1503,7 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
         name: "Faith".into(),
         ..Default::default()
     });
-    s.game
-        .cities
-        .get_mut(c)
-        .unwrap()
-        .religion_followers
-        .insert(faith, 1);
+    c6_sim::religion::force_majority(&mut s.game, c, faith);
     s.game.players.get_mut(PlayerId(0)).unwrap().religion = Some(faith);
     let holy = district(&mut s, c, p[0], "holy_site");
     s.game
