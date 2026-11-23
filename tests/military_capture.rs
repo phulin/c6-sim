@@ -131,7 +131,6 @@ fn nonfounder_recapturing_their_occupied_city_must_choose_and_cannot_raze() {
     let captured = sim.game.cities.get(city).unwrap();
     assert!(!captured.occupied);
     assert_eq!(captured.owner_before_occupation, Some(actor));
-    let population = captured.population as i32;
     let pending = &sim.game.systems.pending_captures[&city];
     assert_eq!(pending.previous_owner, occupier);
     let view = sim.player_view().unwrap();
@@ -161,7 +160,7 @@ fn nonfounder_recapturing_their_occupied_city_must_choose_and_cannot_raze() {
     assert!(!sim.game.cities.get(city).unwrap().occupied);
     assert!(!sim.game.systems.pending_captures.contains_key(&city));
     assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
-    let amount = population * 5 * 150 / 100;
+    let amount = 75;
     assert_eq!(diplomacy::grievances(&sim.game, ally, actor), amount / 2);
     assert_eq!(diplomacy::grievances(&sim.game, friend, actor), amount / 4);
     for observer in [actor, occupier, founder, unknown_ally] {
@@ -199,7 +198,6 @@ fn founder_recapturing_another_players_occupied_city_can_only_keep() {
         let captured = sim.game.cities.get(city).unwrap();
         assert_eq!(captured.owner_before_occupation, Some(previous));
         assert!(!captured.occupied);
-        let base = captured.population as i32 * 5;
         let view = sim.player_view().unwrap();
         assert!(view.obligations().contains(&Obligation::CapturedCity(city)));
         assert_eq!(
@@ -216,8 +214,8 @@ fn founder_recapturing_another_players_occupied_city_can_only_keep() {
         assert_eq!(
             diplomacy::grievances(&sim.game, previous, actor),
             match (at_war, met) {
-                (true, _) => base / 2,
-                (false, true) => base * 150 / 100,
+                (true, _) => 25,
+                (false, true) => 75,
                 (false, false) => 0,
             },
         );
@@ -241,7 +239,6 @@ fn razing_an_occupied_city_attributes_grievances_to_its_saved_owner() {
 
     let captured = sim.game.cities.get(city).unwrap();
     assert_eq!(captured.owner_before_occupation, Some(previous));
-    let base = captured.population as i32 * 5;
     let view = sim.player_view().unwrap();
     assert!(
         view.captured_city_dispositions(city)
@@ -260,10 +257,7 @@ fn razing_an_occupied_city_attributes_grievances_to_its_saved_owner() {
 
     assert!(!sim.game.cities.contains(city));
     assert_eq!(diplomacy::grievances(&sim.game, occupier, actor), 0);
-    assert_eq!(
-        diplomacy::grievances(&sim.game, previous, actor),
-        base * 450 / 100
-    );
+    assert_eq!(diplomacy::grievances(&sim.game, previous, actor), 225);
 }
 
 #[test]
@@ -282,17 +276,13 @@ fn keep_uses_legacy_pending_owner_and_distinguishes_a_surviving_city_state() {
         capture(&mut sim, actor, city);
         let captured = sim.game.cities.get_mut(city).unwrap();
         captured.owner_before_occupation = None;
-        let base = captured.population as i32 * 5;
 
         keep(&mut sim, actor, city);
 
         let kept = sim.game.cities.get(city).unwrap();
-        assert!(kept.occupied);
+        assert_eq!(kept.occupied, !last_city);
         assert_eq!(kept.owner_before_occupation, Some(previous));
-        assert_eq!(
-            diplomacy::grievances(&sim.game, previous, actor),
-            if last_city { base } else { 0 },
-        );
+        assert_eq!(diplomacy::grievances(&sim.game, previous, actor), 0);
     }
 }
 

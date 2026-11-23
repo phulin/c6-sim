@@ -72,6 +72,9 @@ pub struct State {
     pub gold_installments: BTreeMap<u32, GoldInstallments>,
     pub denouncements: BTreeMap<u64, Denouncement>,
     pub wars: BTreeMap<u64, War>,
+    /// Target of the most recent Joint War committed to by each pair of partners.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub joint_war_targets: BTreeMap<u64, PlayerId>,
     pub aligned_wars: BTreeMap<u64, PlayerId>,
     pub city_states: BTreeMap<PlayerId, CityState>,
     /// Failed requests block replacement in their resolution era, without counting as success.
@@ -1522,6 +1525,17 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
             || w.aggressor != a && w.aggressor != b
         {
             return Err("invalid war record".into());
+        }
+    }
+    for (&key, &target) in &game.systems.diplomacy.joint_war_targets {
+        let a = PlayerId((key >> 32) as u32);
+        let b = PlayerId(key as u32);
+        if a >= b
+            || a == target
+            || b == target
+            || [a, b, target].iter().any(|&id| !game.players.contains(id))
+        {
+            return Err("invalid Joint War target".into());
         }
     }
     for (&city, intent) in &game.systems.diplomacy.defections {

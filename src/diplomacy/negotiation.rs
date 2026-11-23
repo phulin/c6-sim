@@ -146,6 +146,49 @@ pub(super) fn add_direct_grievances(
     append_grievances(game, victim, offender, adjusted as i32, reason);
 }
 
+pub(super) fn add_grievances_from_city_disposition(
+    game: &mut Game,
+    victim: PlayerId,
+    offender: PlayerId,
+    amount: i32,
+    reason: &str,
+    legacy: bool,
+) {
+    let recipients: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(_, p)| {
+            p.kind == PlayerKind::Major && p.met.contains(&offender) && (!legacy || p.alive)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    // Recipients resolve in player-slot order. The victim's full award can
+    // settle an outstanding balance before a later observer checks it.
+    for recipient in recipients {
+        if recipient == victim {
+            add_direct_grievances(game, victim, offender, amount, reason);
+        } else if recipient != offender {
+            let percent = sympathy_percent(game, recipient, victim);
+            if percent == 0 {
+                continue;
+            }
+            let adjusted_amount = if !legacy && signed_grievance_balance(game, offender, victim) > 0
+            {
+                amount * 25 / 100
+            } else {
+                amount
+            };
+            add_direct_grievances(
+                game,
+                recipient,
+                offender,
+                adjusted_amount * percent / 100,
+                "transgression against friend or ally",
+            );
+        }
+    }
+}
+
 pub fn add_grievances(
     game: &mut Game,
     victim: PlayerId,
@@ -153,53 +196,18 @@ pub fn add_grievances(
     amount: i32,
     reason: &str,
 ) {
-    add_grievances_with_observers(game, victim, offender, amount, reason, |_| true);
-}
-
-pub(super) fn add_grievances_from_city_occupation(
-    game: &mut Game,
-    victim: PlayerId,
-    offender: PlayerId,
-    amount: i32,
-) {
-    add_grievances_with_observers(game, victim, offender, amount, "city occupied", |p| {
-        p.alive && p.kind == PlayerKind::Major && p.met.contains(&offender)
-    });
-}
-
-fn add_grievances_with_observers(
-    game: &mut Game,
-    victim: PlayerId,
-    offender: PlayerId,
-    amount: i32,
-    reason: &str,
-    can_observe: impl Fn(&Player) -> bool,
-) {
     let sympathizers: Vec<_> = game
         .players
         .iter()
         .filter(|(id, p)| {
-            *id != victim
-                && *id != offender
-                && p.alive
-                && p.kind == PlayerKind::Major
-                && can_observe(p)
+            *id != victim && *id != offender && p.alive && p.kind == PlayerKind::Major
         })
         .filter_map(|(id, _)| {
-            let relation = game.diplomacy.relation(id, victim);
-            let percent = if relation.is_some_and(|r| r.alliance) {
-                50
-            } else if relation.is_some_and(|r| r.friendship) {
-                25
-            } else {
-                0
-            };
+            let percent = sympathy_percent(game, id, victim);
             (percent > 0).then_some((id, (i64::from(amount) * i64::from(percent) / 100) as i32))
         })
         .collect();
-    if game.players.get(victim).is_none_or(can_observe) {
-        add_direct_grievances(game, victim, offender, amount, reason);
-    }
+    add_direct_grievances(game, victim, offender, amount, reason);
     for (player, points) in sympathizers {
         add_direct_grievances(
             game,
@@ -208,6 +216,17 @@ fn add_grievances_with_observers(
             points,
             "transgression against friend or ally",
         );
+    }
+}
+
+fn sympathy_percent(game: &Game, recipient: PlayerId, victim: PlayerId) -> i32 {
+    let relation = game.diplomacy.relation(recipient, victim);
+    if relation.is_some_and(|r| r.alliance) {
+        50
+    } else if relation.is_some_and(|r| r.friendship) {
+        25
+    } else {
+        0
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
