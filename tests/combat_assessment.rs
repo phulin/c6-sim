@@ -738,6 +738,50 @@ fn expert_marksman_retains_both_attacks_after_spending_movement() {
 }
 
 #[test]
+fn civilian_capture_respects_movement_permission_after_an_extra_attack() {
+    let owner = PlayerId(0);
+    let (mut sim, attacker, defender) = arena("archer", 1);
+    let from = sim.game.units.get(attacker).unwrap().plot;
+    let defender_plot = sim.game.units.get(defender).unwrap().plot;
+    let civilian_plot = sim
+        .game
+        .board
+        .neighbors(from)
+        .into_iter()
+        .find(|&plot| plot != defender_plot)
+        .unwrap();
+    let civilian = unit(&sim.rules, &mut sim.game, 1, "builder", civilian_plot);
+    let unit_state = sim.game.units.get_mut(attacker).unwrap();
+    let full = unit_state.movement;
+    unit_state.promotions.insert("expert_marksman".into());
+    unit_state.attacks_remaining = 2;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let capture = Command::System(c6_sim::systems::SystemCommand::Tactics(
+        tactics::Command::CaptureCivilian {
+            unit: attacker,
+            target: civilian,
+        },
+    ));
+    assert!(sim.player_view().unwrap().allows(&capture).unwrap());
+    assert!(sim.validate(owner, &capture).is_ok());
+
+    sim.execute(owner, command(attacker, defender, AttackMode::Ranged))
+        .unwrap();
+    let unit_state = sim.game.units.get(attacker).unwrap();
+    assert_eq!(
+        (unit_state.movement, unit_state.attacks_remaining),
+        (full, 1)
+    );
+    let view = sim.player_view().unwrap();
+    assert!(!view.allows(&capture).unwrap());
+    assert!(view.civilian_capture_options(attacker).is_empty());
+    assert!(sim.validate(owner, &capture).is_err());
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(owner, capture).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+}
+
+#[test]
 fn stock_attack_allowance_adds_bonuses_and_authored_allowance_caps_them() {
     let (mut sim, attacker, _) = arena("archer", 1);
     sim.game

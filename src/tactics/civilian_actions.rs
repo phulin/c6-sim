@@ -30,7 +30,7 @@ impl CapturePlan {
         let attacker = game.units.get(unit)?;
         if attacker.owner != actor
             || attacker.hp <= 0
-            || attacker.movement.is_empty()
+            || crate::query::remaining_movement(rules, game, unit).is_empty()
             || !military(rules, attacker)
             || is_escorted(game, unit)
         {

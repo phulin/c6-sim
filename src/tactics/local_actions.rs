@@ -203,7 +203,7 @@ impl<'a> Capture<'a> {
     ) -> Option<Self> {
         (unit.owner == knowledge.actor()
             && unit.hp > 0
-            && !unit.movement.is_empty()
+            && !query::remaining_movement(rules, knowledge.game, id).is_empty()
             && military(rules, unit))
         .then_some(Self {
             rules,
