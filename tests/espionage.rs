@@ -1916,7 +1916,11 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
     for (escape, has_slot) in [(true, true), (true, false), (false, true)] {
         let mut game: Game = serde_json::from_str(&saved).unwrap();
         if !has_slot {
-            game.districts.get_mut(own_d).unwrap().buildings = Default::default();
+            for slot in c6_sim::culture::slots(&game, home) {
+                let mut resident = game.systems.culture.works[0].clone();
+                resident.location = slot.into();
+                game.systems.culture.works.push(resident);
+            }
         }
         game.rng.gameplay = escape_rng(1, 0..1, if escape { 181..216 } else { 135..181 });
         act(
@@ -2776,10 +2780,6 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
     let agent = &sim.game.systems.espionage.spies[&spy];
     assert_eq!(agent.promotion_offers.len(), 17);
     let outside_sample = Promotion::Linguist;
-    sim.game.systems.espionage.spies[&spy].status = MissionState::Ready {
-        city: away,
-        owner: defender,
-    };
     configuration_fixture::select(&mut sim, actor, &[]);
 
     assert!(
