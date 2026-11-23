@@ -391,7 +391,8 @@ pub enum CitizenFocus {
     Culture,
     Faith,
 }
-/// A specific trainable unit commitment. Formation is part of investment identity.
+/// A trainable unit commitment at a specific formation rank.
+/// All formation ranks for the same unit kind share one production investment.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct UnitOrder {
     pub kind: UnitKind,
