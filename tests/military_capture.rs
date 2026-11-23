@@ -3,7 +3,7 @@ mod support;
 
 use c6_sim::{
     diplomacy,
-    engine::{self, AttackMode, AttackTarget, Command, Error, Simulator},
+    engine::{self, AttackMode, AttackTarget, Command, Error, Obligation, Simulator},
     ids::*,
     model::{City, Player, PlayerKind, StandingOrder, Terrain, WonderLayout, WonderSite},
     production::ConstructionStatus,
@@ -48,6 +48,252 @@ fn add_major(sim: &mut Simulator) -> PlayerId {
         government_history: c6_sim::government::initial_history("chiefdom"),
         ..Default::default()
     })
+}
+
+fn mark_occupied(sim: &mut Simulator, city: CityId, founder: PlayerId, previous: PlayerId) {
+    let state = sim.game.cities.get_mut(city).unwrap();
+    state.founder = founder;
+    state.occupied = true;
+    state.owner_before_occupation = Some(previous);
+    sim.game.systems.diplomacy.occupations.insert(
+        city,
+        diplomacy::Occupation {
+            occupier: state.owner,
+            victim: previous,
+            grievances: 0,
+        },
+    );
+}
+
+#[test]
+fn founder_recapturing_from_an_occupation_of_their_own_city_keeps_it_automatically() {
+    let (mut sim, _, city, _, _) = fixture();
+    let (actor, occupier) = (PlayerId(0), PlayerId(1));
+    mark_occupied(&mut sim, city, actor, actor);
+
+    capture(&mut sim, actor, city);
+
+    let captured = sim.game.cities.get(city).unwrap();
+    assert!(!captured.occupied);
+    assert_eq!(captured.owner_before_occupation, Some(actor));
+    assert!(!sim.game.systems.pending_captures.contains_key(&city));
+    assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
+    assert!(sim.game.systems.diplomacy.grievances.is_empty());
+    let view = sim.player_view().unwrap();
+    assert!(!view.obligations().contains(&Obligation::CapturedCity(city)));
+    assert_eq!(view.captured_city_dispositions(city).count(), 0);
+    let report = view.conquest_reports().next().unwrap();
+    assert_eq!((report.conqueror, report.victim), (actor, occupier));
+    assert_eq!(
+        sim.validate(
+            actor,
+            &Command::System(SystemCommand::ResolveCapturedCity {
+                city,
+                disposition: CaptureDisposition::Keep,
+            }),
+        ),
+        Err(Error::Invalid("city has no pending disposition".into())),
+    );
+}
+
+#[test]
+fn nonfounder_recapturing_their_occupied_city_must_choose_and_cannot_raze() {
+    let (mut sim, _, city, _, _) = fixture();
+    let (actor, occupier) = (PlayerId(0), PlayerId(1));
+    let founder = add_major(&mut sim);
+    mark_occupied(&mut sim, city, founder, actor);
+    // An older occupied city can carry its former owner only in the occupation record.
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .owner_before_occupation = None;
+    let ally = add_major(&mut sim);
+    let friend = add_major(&mut sim);
+    let unknown_ally = add_major(&mut sim);
+    for observer in [ally, friend] {
+        sim.game
+            .players
+            .get_mut(observer)
+            .unwrap()
+            .met
+            .insert(actor);
+    }
+    sim.game.diplomacy.relation_mut(ally, actor).alliance = true;
+    sim.game.diplomacy.relation_mut(friend, actor).friendship = true;
+    sim.game
+        .diplomacy
+        .relation_mut(unknown_ally, actor)
+        .alliance = true;
+
+    capture(&mut sim, actor, city);
+
+    let captured = sim.game.cities.get(city).unwrap();
+    assert!(!captured.occupied);
+    assert_eq!(captured.owner_before_occupation, Some(actor));
+    let population = captured.population as i32;
+    let pending = &sim.game.systems.pending_captures[&city];
+    assert_eq!(pending.previous_owner, occupier);
+    let view = sim.player_view().unwrap();
+    assert!(view.obligations().contains(&Obligation::CapturedCity(city)));
+    assert_eq!(
+        view.captured_city_dispositions(city).collect::<Vec<_>>(),
+        [CaptureDisposition::Keep, CaptureDisposition::Liberate],
+    );
+    assert_eq!(
+        sim.execute(actor, Command::EndTurn).unwrap_err(),
+        Error::Invalid("resolve captured city disposition before other actions".into()),
+    );
+    assert_eq!(
+        sim.execute(
+            actor,
+            Command::System(SystemCommand::ResolveCapturedCity {
+                city,
+                disposition: CaptureDisposition::Raze,
+            }),
+        )
+        .unwrap_err(),
+        Error::Invalid("city disposition unavailable".into()),
+    );
+
+    keep(&mut sim, actor, city);
+
+    assert!(!sim.game.cities.get(city).unwrap().occupied);
+    assert!(!sim.game.systems.pending_captures.contains_key(&city));
+    assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
+    let amount = population * 5 * 150 / 100;
+    assert_eq!(diplomacy::grievances(&sim.game, ally, actor), amount / 2);
+    assert_eq!(diplomacy::grievances(&sim.game, friend, actor), amount / 4);
+    for observer in [actor, occupier, founder, unknown_ally] {
+        assert_eq!(diplomacy::grievances(&sim.game, observer, actor), 0);
+    }
+}
+
+#[test]
+fn founder_recapturing_another_players_occupied_city_can_only_keep() {
+    for (at_war, met) in [(false, false), (false, true), (true, true)] {
+        let (mut sim, _, city, _, _) = fixture();
+        let (actor, occupier) = (PlayerId(0), PlayerId(1));
+        let previous = add_major(&mut sim);
+        mark_occupied(&mut sim, city, actor, previous);
+        if met {
+            sim.game
+                .players
+                .get_mut(previous)
+                .unwrap()
+                .met
+                .insert(actor);
+        }
+        sim.game.diplomacy.relation_mut(actor, previous).at_war = at_war;
+        sim.game.systems.diplomacy.wars.insert(
+            c6_sim::model::Diplomacy::key(actor, previous),
+            diplomacy::War {
+                aggressor: actor,
+                started: sim.game.turn,
+                casus_belli: diplomacy::CasusBelli::HolyWar,
+            },
+        );
+
+        capture(&mut sim, actor, city);
+
+        let captured = sim.game.cities.get(city).unwrap();
+        assert_eq!(captured.owner_before_occupation, Some(previous));
+        assert!(!captured.occupied);
+        let base = captured.population as i32 * 5;
+        let view = sim.player_view().unwrap();
+        assert!(view.obligations().contains(&Obligation::CapturedCity(city)));
+        assert_eq!(
+            view.captured_city_dispositions(city).collect::<Vec<_>>(),
+            [CaptureDisposition::Keep],
+        );
+
+        keep(&mut sim, actor, city);
+
+        assert_eq!(sim.game.cities.get(city).unwrap().occupied, at_war);
+        let occupation = sim.game.systems.diplomacy.occupations.get(&city);
+        assert_eq!(occupation.map(|o| o.victim), at_war.then_some(previous));
+        assert_eq!(diplomacy::grievances(&sim.game, occupier, actor), 0);
+        assert_eq!(
+            diplomacy::grievances(&sim.game, previous, actor),
+            match (at_war, met) {
+                (true, _) => base / 2,
+                (false, true) => base * 150 / 100,
+                (false, false) => 0,
+            },
+        );
+    }
+}
+
+#[test]
+fn razing_an_occupied_city_attributes_grievances_to_its_saved_owner() {
+    let (mut sim, _, city, _, _) = fixture();
+    let (actor, occupier) = (PlayerId(0), PlayerId(1));
+    let previous = add_major(&mut sim);
+    mark_occupied(&mut sim, city, occupier, previous);
+    sim.game
+        .players
+        .get_mut(previous)
+        .unwrap()
+        .met
+        .insert(actor);
+
+    capture(&mut sim, actor, city);
+
+    let captured = sim.game.cities.get(city).unwrap();
+    assert_eq!(captured.owner_before_occupation, Some(previous));
+    let base = captured.population as i32 * 5;
+    let view = sim.player_view().unwrap();
+    assert!(
+        view.captured_city_dispositions(city)
+            .any(|d| d == CaptureDisposition::Raze)
+    );
+    assert_eq!(view.conquest_reports().next().unwrap().victim, occupier);
+
+    sim.execute(
+        actor,
+        Command::System(SystemCommand::ResolveCapturedCity {
+            city,
+            disposition: CaptureDisposition::Raze,
+        }),
+    )
+    .unwrap();
+
+    assert!(!sim.game.cities.contains(city));
+    assert_eq!(diplomacy::grievances(&sim.game, occupier, actor), 0);
+    assert_eq!(
+        diplomacy::grievances(&sim.game, previous, actor),
+        base * 450 / 100
+    );
+}
+
+#[test]
+fn keep_uses_legacy_pending_owner_and_distinguishes_a_surviving_city_state() {
+    for last_city in [false, true] {
+        let (mut sim, _, city, _, _) = fixture();
+        let (actor, previous) = (PlayerId(0), PlayerId(1));
+        let owner = sim.game.players.get_mut(previous).unwrap();
+        owner.kind = PlayerKind::CityState;
+        owner.met.insert(actor);
+        if last_city {
+            // A city-state can own multiple cities in the simulator.
+            let spare = owner.cities[1];
+            engine::transfer_city(&sim.rules, &mut sim.game, spare, actor).unwrap();
+        }
+        capture(&mut sim, actor, city);
+        let captured = sim.game.cities.get_mut(city).unwrap();
+        captured.owner_before_occupation = None;
+        let base = captured.population as i32 * 5;
+
+        keep(&mut sim, actor, city);
+
+        let kept = sim.game.cities.get(city).unwrap();
+        assert!(kept.occupied);
+        assert_eq!(kept.owner_before_occupation, Some(previous));
+        assert_eq!(
+            diplomacy::grievances(&sim.game, previous, actor),
+            if last_city { base } else { 0 },
+        );
+    }
 }
 
 #[test]

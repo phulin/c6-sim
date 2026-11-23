@@ -185,7 +185,7 @@ fn military_capture_preserves_population_normalization_occupation_and_snapshot_r
     capture(&mut s, R, city);
     assert_eq!(s.game.cities.get(city).unwrap().population, 5);
     assert_eq!(benefits(&s, city), (0, 0));
-    disposition(&mut s, city, CaptureDisposition::Keep);
+    assert!(!s.game.systems.pending_captures.contains_key(&city));
     capture(&mut s, O, city);
     assert_eq!(s.game.cities.get(city).unwrap().population, 5);
     assert_eq!(benefits(&s, city), (1, 4));

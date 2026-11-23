@@ -48,9 +48,17 @@ pub(crate) fn prepare(
     }
     let resolution = match choice {
         CaptureDisposition::Keep => Resolution::Keep,
-        CaptureDisposition::Raze => Resolution::Raze(
-            lifecycle::prepare_city_raze(game, city).map_err(|_| "city disposition unavailable")?,
-        ),
+        CaptureDisposition::Raze => {
+            let before_occupation =
+                crate::diplomacy::owner_before_occupation(game, city, pending.previous_owner);
+            if state.founder == actor || before_occupation == actor {
+                return Err("city disposition unavailable".into());
+            }
+            Resolution::Raze(
+                lifecycle::prepare_city_raze(game, city)
+                    .map_err(|_| "city disposition unavailable")?,
+            )
+        }
         CaptureDisposition::Liberate => {
             Resolution::Liberate(CityTransfer::prepare_liberation(rules, game, city)?)
         }

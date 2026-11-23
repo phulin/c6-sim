@@ -219,7 +219,9 @@ fn pending_capture_with_legacy_occupation_keeps_its_existing_charge() {
         let (mut sim, city, unit) = fixture(true);
         declare(&mut sim);
         capture(&mut sim, city, unit);
-        sim.game.cities.get_mut(city).unwrap().occupied = true;
+        let state = sim.game.cities.get_mut(city).unwrap();
+        state.occupied = true;
+        state.owner_before_occupation = None;
         sim.game.systems.diplomacy.occupations.insert(
             city,
             d::Occupation {
@@ -235,6 +237,17 @@ fn pending_capture_with_legacy_occupation_keeps_its_existing_charge() {
         resolve(&mut restored, city, disposition);
 
         assert_eq!(event_cost(&restored, "city occupied"), 20);
+        if disposition == CaptureDisposition::Keep {
+            assert_eq!(
+                restored
+                    .game
+                    .cities
+                    .get(city)
+                    .unwrap()
+                    .owner_before_occupation,
+                Some(PlayerId(1)),
+            );
+        }
         assert_eq!(
             event_cost(&restored, "city razed"),
             if disposition == CaptureDisposition::Raze {

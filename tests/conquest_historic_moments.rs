@@ -197,6 +197,9 @@ fn once_per_plot_founder_recapture_survives_serialization_and_resettlement() {
     let serialized = serde_json::to_string(&sim.game).unwrap();
     sim.game = serde_json::from_str(&serialized).unwrap();
 
+    // Let the founder's occupation end before the next war.
+    sim.game.cities.get_mut(founded_city).unwrap().occupied = false;
+    sim.game.systems.diplomacy.occupations.remove(&founded_city);
     capture(&mut sim, ACTOR, founded_city);
     disposition(&mut sim, ACTOR, founded_city, CaptureDisposition::Raze);
     let resettled = city(&mut sim.game, RIVAL.0, plot);

@@ -153,11 +153,37 @@ pub fn add_grievances(
     amount: i32,
     reason: &str,
 ) {
+    add_grievances_with_observers(game, victim, offender, amount, reason, |_| true);
+}
+
+pub(super) fn add_grievances_from_city_occupation(
+    game: &mut Game,
+    victim: PlayerId,
+    offender: PlayerId,
+    amount: i32,
+) {
+    add_grievances_with_observers(game, victim, offender, amount, "city occupied", |p| {
+        p.alive && p.kind == PlayerKind::Major && p.met.contains(&offender)
+    });
+}
+
+fn add_grievances_with_observers(
+    game: &mut Game,
+    victim: PlayerId,
+    offender: PlayerId,
+    amount: i32,
+    reason: &str,
+    can_observe: impl Fn(&Player) -> bool,
+) {
     let sympathizers: Vec<_> = game
         .players
         .iter()
         .filter(|(id, p)| {
-            *id != victim && *id != offender && p.alive && p.kind == PlayerKind::Major
+            *id != victim
+                && *id != offender
+                && p.alive
+                && p.kind == PlayerKind::Major
+                && can_observe(p)
         })
         .filter_map(|(id, _)| {
             let relation = game.diplomacy.relation(id, victim);
@@ -171,7 +197,9 @@ pub fn add_grievances(
             (percent > 0).then_some((id, (i64::from(amount) * i64::from(percent) / 100) as i32))
         })
         .collect();
-    add_direct_grievances(game, victim, offender, amount, reason);
+    if game.players.get(victim).is_none_or(can_observe) {
+        add_direct_grievances(game, victim, offender, amount, reason);
+    }
     for (player, points) in sympathizers {
         add_direct_grievances(
             game,

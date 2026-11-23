@@ -1784,35 +1784,79 @@ pub fn record_city_capture(game: &mut Game, attacker: PlayerId, city: CityId, pr
     }
 }
 
+pub(crate) fn owner_before_occupation(game: &Game, city: CityId, fallback: PlayerId) -> PlayerId {
+    let state = game.cities.get(city).unwrap();
+    state
+        .owner_before_occupation
+        .or_else(|| {
+            // Older saves retain the former owner in the occupation record.
+            game.systems
+                .diplomacy
+                .occupations
+                .get(&city)
+                .filter(|occupation| occupation.occupier == state.owner)
+                .map(|occupation| occupation.victim)
+        })
+        .unwrap_or(fallback)
+}
+
 pub(crate) fn record_city_occupation(
     game: &mut Game,
     attacker: PlayerId,
     city: CityId,
-    previous: PlayerId,
+    captured_from: PlayerId,
 ) {
-    game.cities.get_mut(city).unwrap().occupied = true;
+    let previous = owner_before_occupation(game, city, captured_from);
+    let occupied = is_at_war(game, attacker, previous);
+    let state = game.cities.get_mut(city).unwrap();
+    state.occupied = occupied;
+    state.owner_before_occupation = Some(previous);
     // Pending captures from older saves can already carry their occupation charge.
-    if game.systems.diplomacy.occupations.contains_key(&city) {
+    let occupations = &mut game.systems.diplomacy.occupations;
+    let previously_charged = occupations
+        .get(&city)
+        .is_some_and(|old| old.occupier == attacker && old.victim == previous);
+    if !occupied {
+        occupations.remove(&city);
+    }
+    if previously_charged {
         return;
     }
     let amount = city_disposition_grievances(game, attacker, city, previous, false);
-    game.systems.diplomacy.occupations.insert(
-        city,
-        Occupation {
-            occupier: attacker,
-            victim: previous,
-            grievances: amount,
-        },
-    );
-    add_city_disposition_grievances(game, previous, attacker, amount, "city occupied");
+    if occupied {
+        game.systems.diplomacy.occupations.insert(
+            city,
+            Occupation {
+                occupier: attacker,
+                victim: previous,
+                grievances: amount,
+            },
+        );
+    }
+    if game.players.get(previous).is_some_and(|player| {
+        player.alive
+            && player.kind != PlayerKind::FreeCities
+            && (player.kind != PlayerKind::CityState || !player.cities.is_empty())
+    }) {
+        if game
+            .players
+            .get(attacker)
+            .is_some_and(|player| player.kind == PlayerKind::Major)
+        {
+            add_grievances_from_city_occupation(game, previous, attacker, amount);
+        }
+    } else {
+        add_city_disposition_grievances(game, previous, attacker, amount, "city occupied");
+    }
 }
 
 pub(crate) fn record_city_raze(
     game: &mut Game,
     attacker: PlayerId,
     city: CityId,
-    previous: PlayerId,
+    captured_from: PlayerId,
 ) {
+    let previous = owner_before_occupation(game, city, captured_from);
     let amount = city_disposition_grievances(game, attacker, city, previous, true);
     let credit = game
         .systems
@@ -1834,9 +1878,8 @@ pub(crate) fn record_city_raze(
         .conquests
         .iter()
         .rev()
-        .find(|conquest| {
-            conquest.city == city && conquest.conqueror == attacker && conquest.victim == previous
-        })
+        .find(|conquest| conquest.city == city && conquest.conqueror == attacker)
+        .filter(|conquest| conquest.victim == previous)
         .map(|conquest| conquest.city_state_observers.clone());
     for observer in observers.into_iter().flatten() {
         add_direct_grievances(game, observer, attacker, 50, "city-state razed");
@@ -1869,12 +1912,21 @@ fn city_disposition_grievances(
     razed: bool,
 ) -> i32 {
     let state = game.cities.get(city).unwrap();
-    let casus = game
-        .systems
-        .diplomacy
-        .wars
-        .get(&Diplomacy::key(attacker, previous))
-        .map_or(CasusBelli::Formal, |war| war.casus_belli);
+    // Peace can leave a war record in the saved game.
+    let casus = if !is_at_war(game, attacker, previous)
+        && game
+            .players
+            .get(previous)
+            .is_some_and(|player| player.kind == PlayerKind::Major)
+    {
+        CasusBelli::Surprise
+    } else {
+        game.systems
+            .diplomacy
+            .wars
+            .get(&Diplomacy::key(attacker, previous))
+            .map_or(CasusBelli::Formal, |war| war.casus_belli)
+    };
     // Keep the recorded declaration unchanged: only its penalty interpretation changes.
     let casus = crate::civilization::complete::effective_war_penalties(game, attacker, casus);
     let base = (state.population.min(10) as i32) * 5;

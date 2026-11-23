@@ -2279,19 +2279,14 @@ fn combat(
                             events.push(format!("Barbarians razed city {}", c.0));
                         }
                     } else {
-                        let before_occupation = game
-                            .systems
-                            .diplomacy
-                            .occupations
-                            .get(&c)
-                            .filter(|occupation| occupation.occupier == owner)
-                            .map_or(owner, |occupation| {
-                                game.cities
-                                    .get(c)
-                                    .unwrap()
-                                    .owner_before_occupation
-                                    .unwrap_or(occupation.victim)
-                            });
+                        let city = game.cities.get(c).unwrap();
+                        let before_occupation = if city.occupied {
+                            crate::diplomacy::owner_before_occupation(game, c, owner)
+                        } else {
+                            owner
+                        };
+                        let automatic_keep =
+                            city.founder == attacker.owner && before_occupation == attacker.owner;
                         let capture_conversion =
                             crate::civilization::conquest::capture_conversion(rules, game, id, c);
                         let fortification_capture =
@@ -2329,10 +2324,11 @@ fn combat(
                         if city.founder != attacker.owner {
                             crate::diplomacy::reset_loyalty(rules, game, c, 50);
                         }
-                        if game
-                            .players
-                            .get(attacker.owner)
-                            .is_some_and(|p| p.kind == PlayerKind::Major)
+                        if !automatic_keep
+                            && game
+                                .players
+                                .get(attacker.owner)
+                                .is_some_and(|p| p.kind == PlayerKind::Major)
                         {
                             game.systems.pending_captures.insert(
                                 c,

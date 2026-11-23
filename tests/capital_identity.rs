@@ -401,7 +401,7 @@ fn lost_claim_stays_fixed_while_the_palace_moves_and_recapture_restores_eligibil
     assert_eq!(sim.game.cities.get(foreign).unwrap().founder, ROME);
 
     capture(&mut sim, DIDO, original);
-    keep(&mut sim, DIDO, original);
+    assert!(!sim.game.systems.pending_captures.contains_key(&original));
     assert_eq!(capital_seat(&sim, DIDO), Some(foreign));
     assert_eq!(sim.game.cities.get(original).unwrap().founder, DIDO);
     assert!(has_domination_claims(&sim, DIDO));
