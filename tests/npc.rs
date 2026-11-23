@@ -933,6 +933,70 @@ fn stock_scout_reports_a_farm_only_on_a_fresh_barbarian_sight_transition() {
     );
 }
 
+#[test]
+fn stock_land_scout_placement_sight_can_report_before_the_barbarian_decision() {
+    for kind in [CampKind::Land, CampKind::Naval] {
+        let mut sim = blank();
+        let owner = barbarian(&mut sim.game);
+        let home = PlotId(100);
+        let berth = sim.game.board.neighbors(home)[0];
+        let (farm, center) = sim
+            .game
+            .board
+            .ids()
+            .filter(|&plot| {
+                sim.game.board.distance(home, plot) == Some(3)
+                    && sim.game.board.distance(berth, plot) == Some(2)
+            })
+            .find_map(|farm| {
+                sim.game
+                    .board
+                    .neighbors(farm)
+                    .into_iter()
+                    .find(|&plot| sim.game.board.distance(home, plot) == Some(4))
+                    .map(|center| (farm, center))
+            })
+            .unwrap();
+        let city = found(&mut sim, center);
+        assert!(sim.game.cities.get(city).unwrap().territory.contains(&farm));
+        sim.game.board.get_mut(farm).unwrap().improvement = Some(c6_sim::model::Improvement {
+            kind: "farm".into(),
+            pillaged: false,
+        });
+        if kind == CampKind::Naval {
+            sim.game.board.get_mut(berth).unwrap().terrain = Terrain::Coast;
+        }
+        npc::place_camp(&mut sim.game, home).unwrap();
+        assert_eq!(sim.game.world.camps[&home].kind, kind);
+        sim.game.systems.npc.camp_tribe_names.insert(
+            0,
+            npc::CampTribeName {
+                kind,
+                variant: npc::CampTribeNameVariant::One,
+            },
+        );
+        let before_barbarians = PlayerId(1);
+        let player = sim.game.players.get_mut(before_barbarians).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        sim.game.active_player = before_barbarians;
+        sim.execute(before_barbarians, Command::EndTurn).unwrap();
+
+        assert_eq!(sim.game.active_player, owner);
+        assert!(sim.game.players.get(owner).unwrap().visible.contains(&farm));
+        assert_eq!(
+            sim.game
+                .systems
+                .npc
+                .scout_sighting_turns
+                .contains_key(&PlayerId(0)),
+            kind == CampKind::Land
+        );
+        assert!(sim.game.systems.npc.scout_activation_pending.is_none());
+        assert!(sim.game.systems.npc.scout_birth_sight.is_empty());
+    }
+}
+
 const RAID_HOME: PlotId = PlotId(100);
 
 fn raid_outpost(

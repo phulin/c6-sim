@@ -4,8 +4,9 @@ use super::{
 };
 use crate::{
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Game, Player, PlayerKind},
-    rules::Ruleset,
+    model::{Game, Player, PlayerKind, Unit},
+    query::movement::observed::Facts,
+    rules::{Domain, Ruleset},
     setup::GameDifficulty,
 };
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,8 @@ pub struct Scouting {
     boldness: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     returning: Option<ReturningScout>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    return_tree_ended: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reported_cities: Vec<CityComponent>,
 }
@@ -53,6 +56,7 @@ impl CityComponent {
         if !player.alive || player.kind != PlayerKind::Major {
             return None;
         }
+        // City transfer releases the old owner's slot. A later city may reuse it.
         let (_, city) = occupied_slots(player).find(|&(slot, _)| slot == self.slot)?;
         let state = game.cities.get(city)?;
         (state.owner == self.owner).then_some(RaidTarget {
@@ -137,7 +141,7 @@ pub(crate) fn on_unit_sight(game: &mut Game, unit: UnitId, owner: PlayerId, plot
         .insert(victim, game.turn.saturating_add(cooldown));
 
     let scouting = &mut game.world.camps.get_mut(&home).unwrap().scouting;
-    if major && scouting.returning.is_none() {
+    if major && scouting.returning.is_none() && !scouting.return_tree_ended {
         scouting.returning = Some(ReturningScout {
             unit,
             city: CityComponent {
@@ -173,6 +177,7 @@ pub(super) fn reconcile(game: &mut Game) {
             }) if *assigned == home)
         {
             camp.scouting.returning = None;
+            camp.scouting.return_tree_ended = true;
         }
     }
 }
@@ -221,6 +226,7 @@ pub(super) fn activate_upkeep(rules: &Ruleset, game: &mut Game, home: PlotId) {
     };
     let scouting = &mut game.world.camps.get_mut(&home).unwrap().scouting;
     scouting.boldness = scouting.boldness.saturating_add(BOLDNESS_PER_ACTIVATION);
+    scouting.return_tree_ended = false;
     if let Some(&target) = scouting.reported_cities.last()
         && try_start_raid(rules, game, home, target, threshold)
     {
@@ -314,29 +320,123 @@ fn advance_return(
     {
         return None;
     }
-    let mut landings = captive_safety::one_turn_landings(rules, game, returning.unit, unit);
-    let complete = if returning.selected {
-        landings.any(|(plot, _)| {
-            game.board.distance(plot, home) == Some(1)
-                && (plot == unit.plot
-                    || !game.units.iter().any(|(_, other)| {
-                        other.owner == owner && other.hp > 0 && other.plot == plot
-                    }))
-        })
-    } else {
-        landings.any(|(plot, remaining)| plot == home && !remaining.is_empty())
+    let can_land_on_ring = |plot| {
+        game.board.distance(plot, home) == Some(1)
+            && (plot == unit.plot || !friendly_occupant(game, owner, plot))
     };
-    let scouting = &mut game.world.camps.get_mut(&home).unwrap().scouting;
+    let landings = captive_safety::one_turn_landings(rules, game, returning.unit, unit, &[]);
+    let mut reaches_exact = false;
+    let mut complete = false;
+    for (plot, remaining) in landings {
+        if returning.selected && can_land_on_ring(plot)
+            || !returning.selected && plot == home && !remaining.is_empty()
+        {
+            complete = true;
+            break;
+        }
+        reaches_exact |= plot == home && plot != unit.plot;
+    }
     if complete {
+        let scouting = &mut game.world.camps.get_mut(&home).unwrap().scouting;
         scouting.returning = None;
-        Some(returning.city)
-    } else {
-        scouting.returning = Some(ReturningScout {
+        scouting.return_tree_ended = true;
+        return Some(returning.city);
+    }
+    if !returning.selected {
+        let selected = reaches_exact || has_return_route(rules, game, returning.unit, unit, home);
+        let scouting = &mut game.world.camps.get_mut(&home).unwrap().scouting;
+        scouting.returning = selected.then_some(ReturningScout {
             selected: true,
             ..returning
         });
-        None
+        scouting.return_tree_ended = !selected;
+        if !selected {
+            game.systems
+                .npc
+                .units
+                .get_mut(&returning.unit)
+                .unwrap()
+                .role = Role::Scout { report: None };
+        }
     }
+    None
+}
+
+fn friendly_occupant(game: &Game, owner: PlayerId, plot: PlotId) -> bool {
+    game.players
+        .get(owner)
+        .into_iter()
+        .flat_map(|player| player.units.iter())
+        .any(|&id| {
+            game.units
+                .get(id)
+                .is_some_and(|unit| unit.hp > 0 && unit.plot == plot)
+        })
+}
+
+fn has_return_route(
+    rules: &Ruleset,
+    game: &Game,
+    scout: UnitId,
+    unit: &Unit,
+    home: PlotId,
+) -> bool {
+    // The initial move test has the exact land outpost as its destination.
+    if unit.plot == home
+        || rules
+            .units
+            .get(unit.kind.as_str())
+            .is_none_or(|def| def.domain != Domain::Land)
+    {
+        return false;
+    }
+    let player = game.players.get(unit.owner).unwrap();
+    let facts = Facts {
+        game,
+        actor: unit.owner,
+        player,
+    };
+    let has_route = |destination| {
+        crate::unit_orders::plan_move_to_route(rules, facts, true, scout, destination).is_some()
+    };
+    if has_route(home) {
+        return true;
+    }
+    let layer = crate::query::OccupancyLayer::for_unit(rules, &unit.kind, false);
+    let guards: Vec<_> = player
+        .units
+        .iter()
+        .copied()
+        .filter(|&id| {
+            game.units.get(id).is_some_and(|guard| {
+                guard.hp > 0
+                    && guard.plot == home
+                    && crate::query::OccupancyLayer::for_unit(rules, &guard.kind, guard.embarked)
+                        == layer
+            })
+        })
+        .collect();
+    // The formation planner permits a same-class friendly stack at the
+    // destination from the second path turn. The one-turn search can isolate
+    // first-turn collisions. A route to an approach with a legal final step
+    // represents the later arrival without removing the actual guardian.
+    if guards.is_empty()
+        || captive_safety::one_turn_landings(rules, game, scout, unit, &guards)
+            .any(|(plot, _)| plot == home)
+    {
+        return false;
+    }
+    let mut projected = unit.clone();
+    projected.reset_movement(crate::readiness::movement_allowance(rules, game, scout));
+    game.board.neighbors(home).into_iter().any(|plot| {
+        if plot != unit.plot && !has_route(plot) {
+            return false;
+        }
+        projected.plot = plot;
+        projected.embarked = game.board.get(plot).is_some_and(crate::query::is_water);
+        crate::query::movement::quote_homeland_step(rules, game, scout, &projected, home, &guards)
+            .is_some_and(|(_, landing)| landing.can_stop())
+    })
 }
 
 #[cfg(test)]
@@ -491,6 +591,62 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_report_resolves_the_victims_recycled_slot() {
+        let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        let scout = scout(&mut game, owner, "scout", PlotId(66));
+        let victim = PlayerId(0);
+        let original = city(&mut game, victim, PlotId(100), PlotId(99));
+        on_unit_sight(&mut game, scout, owner, PlotId(99));
+        activate(&rules, &mut game, owner, CAMP);
+        assert_eq!(queued_targets(&game), [original]);
+
+        game.cities.get_mut(original.city).unwrap().owner = PlayerId(1);
+        let player = game.players.get_mut(victim).unwrap();
+        player.cities.clear();
+        player.free_city_slots.push(0);
+        assert!(queued_targets(&game).is_empty());
+        let replacement = crate::lifecycle::insert_city(
+            &mut game,
+            City {
+                owner: victim,
+                plot: PlotId(137),
+                territory: BTreeSet::from([PlotId(137)]),
+                ..City::default()
+            },
+        );
+        assert_eq!(
+            queued_targets(&game),
+            [RaidTarget {
+                city: replacement,
+                plot: PlotId(137)
+            }]
+        );
+    }
+
+    #[test]
+    fn a_naval_scout_gains_the_exploration_role_after_placement_sight() {
+        let (rules, mut game, owner) = fixture(CampKind::Naval, CampTribeNameVariant::One);
+        let berth = PlotId(66);
+        game.board.get_mut(berth).unwrap().terrain = Terrain::Coast;
+        let scout = scout(&mut game, owner, "galley", berth);
+        game.systems
+            .npc
+            .scout_birth_sight
+            .insert(scout, CampKind::Naval);
+        let target = city(&mut game, PlayerId(0), PlotId(100), PlotId(99));
+        on_unit_sight(&mut game, scout, owner, PlotId(99));
+        assert_eq!(report_for(&game, CAMP, scout), None);
+        assert!(game.systems.npc.scout_sighting_turns.is_empty());
+
+        activate(&rules, &mut game, owner, CAMP);
+        on_unit_sight(&mut game, scout, owner, PlotId(99));
+        assert_eq!(report_for(&game, CAMP, scout), Some(target));
+        activate(&rules, &mut game, owner, CAMP);
+        assert_eq!(report_for(&game, CAMP, scout), None);
+        assert!(queued_targets(&game).is_empty());
+    }
+
+    #[test]
     fn fresh_returns_queue_until_bold_enough_and_the_latest_report_starts_first() {
         let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
         let scout = scout(&mut game, owner, "scout", PlotId(66));
@@ -505,8 +661,12 @@ mod tests {
 
         game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
         let latest = city(&mut game, PlayerId(1), PlotId(107), PlotId(108));
+        game.turn += 1;
+        activate_upkeep(&rules, &mut game, CAMP);
         on_unit_sight(&mut game, scout, owner, PlotId(108));
-        for _ in 0..3 {
+        game.systems.npc.scout_activation_pending = Some(owner);
+        finish_scout_activation(&rules, &mut game);
+        for _ in 0..2 {
             game.turn += 1;
             activate(&rules, &mut game, owner, CAMP);
             assert_eq!(game.world.camps[&CAMP].phase, CampPhase::Scouting);
@@ -528,8 +688,15 @@ mod tests {
         let scout = scout(&mut game, owner, "galley", shore);
         let target = city(&mut game, PlayerId(0), PlotId(100), PlotId(99));
         on_unit_sight(&mut game, scout, owner, PlotId(99));
-        activate(&rules, &mut game, owner, CAMP);
-        assert!(game.world.camps[&CAMP].scouting.returning.unwrap().selected);
+        game.world
+            .camps
+            .get_mut(&CAMP)
+            .unwrap()
+            .scouting
+            .returning
+            .as_mut()
+            .unwrap()
+            .selected = true;
 
         activate(&rules, &mut game, owner, CAMP);
         assert_eq!(queued_targets(&game), [target]);
@@ -549,6 +716,7 @@ mod tests {
         let scout = scout(&mut game, owner, "scout", PlotId(67));
         game.units.get_mut(scout).unwrap().movement = MovementPoints::ONE;
         let target = city(&mut game, PlayerId(0), PlotId(100), PlotId(99));
+        crate::visibility::refresh_visibility(&rules, &mut game);
         on_unit_sight(&mut game, scout, owner, PlotId(99));
 
         activate(&rules, &mut game, owner, CAMP);
@@ -559,6 +727,25 @@ mod tests {
         );
         activate(&rules, &mut game, owner, CAMP);
         assert_eq!(game.units.get(scout).unwrap().plot, PlotId(67));
+        assert_eq!(queued_targets(&game), [target]);
+    }
+
+    #[test]
+    fn an_exhausted_scout_can_select_a_later_route_to_a_guarded_outpost() {
+        let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        add_unit(&mut game, owner, "spearman", CAMP);
+        let scout = scout(&mut game, owner, "scout", PlotId(66));
+        let target = city(&mut game, PlayerId(0), PlotId(100), PlotId(99));
+        on_unit_sight(&mut game, scout, owner, PlotId(99));
+        game.units.get_mut(scout).unwrap().movement = MovementPoints::ZERO;
+
+        activate(&rules, &mut game, owner, CAMP);
+        assert!(
+            game.world.camps[&CAMP]
+                .scouting
+                .has_selected_returning_scout(scout)
+        );
+        activate(&rules, &mut game, owner, CAMP);
         assert_eq!(queued_targets(&game), [target]);
     }
 }

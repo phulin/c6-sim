@@ -147,8 +147,13 @@ pub(super) fn one_turn_landings(
     game: &Game,
     id: UnitId,
     unit: &Unit,
+    ignored_combat: &[UnitId],
 ) -> impl Iterator<Item = (PlotId, MovementPoints)> + use<> {
-    reach(rules, game, id, unit, &ThreatOccupancy::default())
+    let occupancy = ThreatOccupancy {
+        combat_units: ignored_combat.to_vec(),
+        ..ThreatOccupancy::default()
+    };
+    reach(rules, game, id, unit, &occupancy)
         .into_iter()
         .filter(|position| position.landing.can_stop())
         .map(|position| (position.plot, position.remaining))
