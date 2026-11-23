@@ -2169,7 +2169,8 @@ fn move_to_fixture() -> (Simulator, [PlotId; 7]) {
 fn move_to_fixture_with_majors(majors: u32) -> (Simulator, [PlotId; 7]) {
     let mut sim = fixture_with_majors(majors);
     sim.game.board.cliff_edges.clear();
-    sim.game.board.river_edges.clear();
+    sim.game.board.clear_rivers();
+    sim.game.systems.geography.river_names.clear();
     for (_, player) in sim.game.players.iter_mut() {
         player.known_cliff_edges.clear();
     }

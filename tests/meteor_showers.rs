@@ -43,7 +43,8 @@ fn fixture() -> Simulator {
     )
     .unwrap();
     game.board.plots.fill(Plot::default());
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
+    game.systems.geography.river_names.clear();
     game.board.cliff_edges.clear();
     game.systems.environment.hazards.clear();
     for (_, player) in game.players.iter_mut() {

@@ -308,7 +308,7 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
     sim.game.active_player = actor;
     sim.game.board.plots.fill(Default::default());
     sim.game.board.cliff_edges.clear();
-    sim.game.board.river_edges.clear();
+    sim.game.board.clear_rivers();
     sim.game.world.wonder_sites.clear();
     sim.game.world.camps.clear();
     sim.game.systems.geography = Default::default();
@@ -490,7 +490,7 @@ fn flat_npc_fixture(kind: PlayerKind) -> (Simulator, PlayerId) {
     sim.game.players.get_mut(actor).unwrap().kind = kind;
     sim.game.board.plots.fill(Default::default());
     sim.game.board.cliff_edges.clear();
-    sim.game.board.river_edges.clear();
+    sim.game.board.clear_rivers();
     sim.game.world.wonder_sites.clear();
     sim.game.world.camps.clear();
     sim.game.systems.geography = Default::default();

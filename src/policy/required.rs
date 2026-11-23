@@ -943,8 +943,10 @@ mod tests {
             .unwrap()
             .0;
         let foreign = add_city(&mut sim, other, center);
-        let edge = |a: PlotId, b: PlotId| (a.min(b), a.max(b));
-        sim.game.board.river_edges = [edge(site, left), edge(site, right)].into_iter().collect();
+        sim.game.board.clear_rivers();
+        sim.game.systems.geography.river_names.clear();
+        assert!(sim.game.board.set_river(site, left, true));
+        assert!(sim.game.board.set_river(site, right, true));
         let player = sim.game.players.get_mut(actor).unwrap();
         for plot in [site, left, right] {
             let observed = player.known_plots.get(&plot).cloned().unwrap_or_default();

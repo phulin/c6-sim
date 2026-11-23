@@ -575,7 +575,7 @@ mod tests {
             player.discovered.clear();
         }
         game.board.plots.fill(Plot::default());
-        game.board.river_edges.clear();
+        game.board.clear_rivers();
         game.board.cliff_edges.clear();
         let from = PlotId(game.board.width * 2 + 2);
         let to = PlotId(from.0 + 1);

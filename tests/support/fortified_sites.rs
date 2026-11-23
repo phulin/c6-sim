@@ -26,7 +26,7 @@ pub fn fixture() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
     game.systems.geography.unit_gifts.clear();
     game.systems.geography.fjord_visits.clear();
     game.board.cliff_edges.clear();
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
     for t in &mut game.board.plots {
         *t = Plot {
             terrain: Terrain::Grassland,

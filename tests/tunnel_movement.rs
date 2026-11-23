@@ -32,7 +32,7 @@ fn fixture() -> (Simulator, UnitId, PlotId, PlotId, Vec<PlotId>) {
     for plot in &mut game.board.plots {
         *plot = Default::default();
     }
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
     game.board.cliff_edges.clear();
     game.players.get_mut(ACTOR).unwrap().met.insert(RIVAL);
     game.players.get_mut(RIVAL).unwrap().met.insert(ACTOR);

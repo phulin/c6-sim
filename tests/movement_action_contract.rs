@@ -52,7 +52,7 @@ fn fixture() -> (Simulator, UnitId) {
             ..Default::default()
         };
     }
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
     game.board.cliff_edges.clear();
     game.board.get_mut(TO).unwrap().owner = Some(OWNER);
     game.players

@@ -2840,7 +2840,8 @@ fn natural_drought_centers_require_a_complete_ring_of_dry_grassland_or_plains() 
     let neighbors = game.board.neighbors(center);
     assert_eq!(neighbors.len(), 6);
     let kind = DisasterKind::Drought;
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
+    game.systems.geography.river_names.clear();
     for tile in &mut game.board.plots {
         tile.terrain = Terrain::Grassland;
     }

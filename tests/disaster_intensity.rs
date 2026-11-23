@@ -202,7 +202,8 @@ fn scheduled_drought_applies_seven_tile_footprints_and_ordered_damage_rolls() {
     let mut original = new_game(&rules, config()).unwrap();
     original.turn += 1;
     original.world.turn_limit = 21;
-    original.board.river_edges.clear();
+    original.board.clear_rivers();
+    original.systems.geography.river_names.clear();
     original.systems.geography.wonders.clear();
     for tile in &mut original.board.plots {
         tile.terrain = Terrain::Grassland;

@@ -54,7 +54,7 @@ fn detour() -> RouteFixture {
     game.systems.geography = Default::default();
     game.systems.environment.hazards.clear();
     game.board.cliff_edges.clear();
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
         player.visible.clear();

@@ -40,7 +40,7 @@ fn fixture() -> Simulator {
     for plot in &mut game.board.plots {
         *plot = Default::default();
     }
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
     game.board.cliff_edges.clear();
     Simulator::new(rules.into(), game).unwrap()
 }

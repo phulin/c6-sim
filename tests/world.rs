@@ -45,6 +45,10 @@ fn seeded_setup_is_reproducible_with_map_and_research_streams() {
     for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
         research_rng.below(size).unwrap();
     }
+    assert!(!a.systems.geography.river_names.is_empty());
+    for _ in &a.systems.geography.river_names {
+        research_rng.next_u64();
+    }
     assert_eq!(a.rng.gameplay, research_rng);
     assert_eq!(a.rng.policy, streams.policy);
     assert_ne!(a.rng.map, streams.map);

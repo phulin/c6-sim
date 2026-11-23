@@ -37,7 +37,7 @@ fn fixture() -> (Ruleset, Game) {
     for tile in &mut game.board.plots {
         *tile = Plot::default();
     }
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
     game.board.cliff_edges.clear();
     for (_, p) in game.players.iter_mut() {
         p.units.clear();

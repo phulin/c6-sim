@@ -59,7 +59,7 @@ fn fixture_with_city_states(major_players: u32, city_states: u32) -> (Ruleset, G
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
     g.board.cliff_edges.clear();
-    g.board.river_edges.clear();
+    g.board.clear_rivers();
     for (_, player) in g.players.iter_mut() {
         player.known_cliff_edges.clear();
     }

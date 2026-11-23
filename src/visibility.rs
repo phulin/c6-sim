@@ -2130,7 +2130,8 @@ mod tests {
         };
         let shown = add_unit(&mut game, "warrior");
         add_unit(&mut game, "spy");
-        game.board.river_edges.clear();
+        game.board.clear_rivers();
+        game.systems.geography.river_names.clear();
         assert!(game.board.set_river(center, remembered, true));
         assert!(game.board.set_river(remembered, frontier, true));
         let player = game.players.get_mut(actor).unwrap();

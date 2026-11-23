@@ -27,7 +27,7 @@ fn fixture() -> (Ruleset, Game) {
     .unwrap();
     g.units = Default::default();
     g.systems.geography = Default::default();
-    g.board.river_edges.clear();
+    g.board.clear_rivers();
     g.board.cliff_edges.clear();
     for (_, p) in g.players.iter_mut() {
         p.units.clear();

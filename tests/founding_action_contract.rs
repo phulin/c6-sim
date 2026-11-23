@@ -32,7 +32,7 @@ fn fixture() -> (Simulator, UnitId) {
     game.units = Default::default();
     game.cities = Default::default();
     game.systems.geography = Default::default();
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
     game.board.cliff_edges.clear();
     for (_, player) in game.players.iter_mut() {
         player.units.clear();

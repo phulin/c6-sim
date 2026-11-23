@@ -26,7 +26,7 @@ fn fixture(rules: Ruleset, norwegian: bool) -> Simulator {
     game.units = Default::default();
     game.systems.npc.villages.clear();
     game.systems.geography = Default::default();
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
     game.board.cliff_edges.clear();
     for (_, p) in game.players.iter_mut() {
         p.units.clear();

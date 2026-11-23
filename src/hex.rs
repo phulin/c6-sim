@@ -167,6 +167,7 @@ pub struct Board {
     pub plots: Vec<crate::model::Plot>,
     #[serde(default)]
     pub cliff_edges: BTreeSet<(PlotId, PlotId)>,
+    /// Physical crossings. Use the river methods to keep registrations and plot flags aligned.
     pub river_edges: BTreeSet<RiverEdge>,
     /// River instances in creation order, each with its own mapped Floodplains.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -254,6 +255,17 @@ impl Board {
             self.plots[id.0 as usize].river = river;
         }
         true
+    }
+
+    /// Remove all river crossings, identities, and mapped Floodplains from the board.
+    pub fn clear_rivers(&mut self) {
+        self.river_edges.clear();
+        self.rivers.clear();
+        self.river_registrations.clear();
+        self.plot_river_ids.take();
+        for plot in &mut self.plots {
+            plot.river = false;
+        }
     }
 
     /// Set a shared river edge and register its identity on both bank plots.
@@ -473,6 +485,13 @@ mod tests {
         assert!(board.set_river(banks[1], plot, false));
         assert!(board.river_ids_at(banks[1]).is_empty());
         assert_eq!(board.first_floodplain_river(plot), Some(first));
+
+        board.clear_rivers();
+        assert!(board.river_edges.is_empty());
+        assert!(board.river_registrations().is_empty());
+        assert_eq!(board.rivers().len(), 0);
+        assert!(board.river_ids_at(plot).is_empty());
+        assert!(board.plots.iter().all(|plot| !plot.river));
     }
     #[test]
     fn topology() {

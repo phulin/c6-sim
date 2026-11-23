@@ -28,7 +28,8 @@ fn fixture(kind: &str) -> (Simulator, UnitId, CityId, ReligionId) {
     game.systems.geography.unit_gifts.clear();
     game.systems.geography.fjord_visits.clear();
     game.board.cliff_edges.clear();
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
+    game.systems.geography.river_names.clear();
     for tile in &mut game.board.plots {
         *tile = Plot {
             terrain: Terrain::Grassland,

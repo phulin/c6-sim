@@ -53,7 +53,8 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     let old = sim.game.cities.get(city).unwrap().plot;
     sim.game.board.get_mut(old).unwrap().city = None;
     sim.game.cities.get_mut(city).unwrap().plot = center;
-    sim.game.board.river_edges.clear();
+    sim.game.board.clear_rivers();
+    sim.game.systems.geography.river_names.clear();
     sim.game.board.cliff_edges.clear();
     for (_, player) in sim.game.players.iter_mut() {
         player.known_cliff_edges.clear();

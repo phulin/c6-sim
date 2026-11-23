@@ -29,7 +29,7 @@ fn fixture(sea: bool) -> (Ruleset, Game) {
     game.units = Default::default();
     game.systems.geography = Default::default();
     game.board.cliff_edges.clear();
-    game.board.river_edges.clear();
+    game.board.clear_rivers();
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
         player.civilization = "arabia".into();

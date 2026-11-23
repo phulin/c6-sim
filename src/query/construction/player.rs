@@ -1501,8 +1501,10 @@ mod tests {
         let left = neighbor(3);
         let right = neighbor(4);
         let tributary = neighbor(5);
-        let edge = |a: PlotId, b: PlotId| (a.min(b), a.max(b));
-        sim.game.board.river_edges = [edge(site, left), edge(site, right)].into_iter().collect();
+        sim.game.board.clear_rivers();
+        sim.game.systems.geography.river_names.clear();
+        assert!(sim.game.board.set_river(site, left, true));
+        assert!(sim.game.board.set_river(site, right, true));
         let player = sim.game.players.get_mut(actor).unwrap();
         player.technologies.insert("buttress".into());
         for plot in [site, left, right] {
@@ -1543,7 +1545,7 @@ mod tests {
             assessment(&sim.game),
             Availability::Conditional { .. }
         ));
-        sim.game.board.river_edges.insert(edge(site, tributary));
+        assert!(sim.game.board.set_river(site, tributary, true));
         assert!(matches!(
             assessment(&sim.game),
             Availability::Conditional { .. }

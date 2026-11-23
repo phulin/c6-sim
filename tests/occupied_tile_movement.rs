@@ -67,7 +67,7 @@ fn fixture() -> (Simulator, [PlotId; 6]) {
     sim.game.units = Default::default();
     sim.game.systems.geography = Default::default();
     sim.game.board.cliff_edges.clear();
-    sim.game.board.river_edges.clear();
+    sim.game.board.clear_rivers();
     for tile in &mut sim.game.board.plots {
         tile.river = false;
     }
