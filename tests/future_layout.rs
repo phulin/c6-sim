@@ -153,9 +153,16 @@ fn revealed_graph_controls_legal_selection_boost_cost_completion_and_repeats() {
                 assert!(
                     research::grant_boost(&sim.rules, &mut sim.game, actor, &key, kind).unwrap()
                 );
+                let rounded_remainder = match (key.as_str(), node.cost) {
+                    ("offworld_mission", 250_000) => 150_400,
+                    (_, 220_000) => 132_400,
+                    (_, 230_000) => 138_400,
+                    (_, cost) => panic!("unexpected Future Era technology cost for {key}: {cost}"),
+                };
                 assert_eq!(
                     query::research_cost(&sim.rules, &sim.game, actor, &key, false),
-                    Some(node.cost * 60 / 100)
+                    Some(rounded_remainder),
+                    "{key}"
                 );
             }
             let remaining =

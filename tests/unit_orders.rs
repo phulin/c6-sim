@@ -335,10 +335,12 @@ fn skip_turn_counts_other_owners_regardless_of_domain_or_class_at_peace() {
     let warrior = add(&mut sim, OWNER, "warrior", plot);
     let fighter = add(&mut sim, OWNER, "fighter", plot);
     add(&mut sim, rival, "builder", plot);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert_skip_available(&sim, warrior, false);
     // Aircraft do not count themselves, so one foreign candidate is insufficient.
     assert_skip_available(&sim, fighter, true);
     add(&mut sim, PlayerId(2), "galley", plot);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert_skip_available(&sim, fighter, false);
     sim.game.diplomacy.relation_mut(OWNER, PlayerId(2)).at_war = true;
     assert_skip_available(&sim, fighter, true);
@@ -383,6 +385,7 @@ fn skip_turn_ignores_rival_theological_units_and_counts_teammates() {
         unit.religion = Some(religion);
         unit.religious_strength = 100;
     }
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert_skip_available(&sim, apostle, true);
 
     for player in [OWNER, rival] {
