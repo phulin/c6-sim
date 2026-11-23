@@ -6,7 +6,7 @@ use crate::{
 };
 use std::{
     cell::OnceCell,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::OnceLock,
 };
 
@@ -31,10 +31,22 @@ pub(super) fn base<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
     }
     key
 }
-fn has_building(rules: &Ruleset, district: &District, key: &str) -> bool {
-    district
-        .operating_buildings()
-        .any(|b| base(rules, b) == key)
+/// Precompute replacement chains once for the installed trigger catalog.
+pub(super) struct ReplacementBases(HashMap<String, String>);
+
+impl ReplacementBases {
+    pub(super) fn new(rules: &Ruleset) -> Self {
+        Self(
+            rules
+                .unique_content
+                .iter()
+                .filter_map(|(key, content)| {
+                    content.replaces.as_ref()?;
+                    Some((key.clone(), base(rules, key).to_owned()))
+                })
+                .collect(),
+        )
+    }
 }
 
 struct ImprovedPlot<'a> {
@@ -76,6 +88,7 @@ pub(super) enum RequiredInput {
     Religion,
     Pantheon,
     Parks(u32),
+    ThemedWorkCount,
 }
 
 impl RequiredInput {
@@ -106,7 +119,7 @@ impl RequiredInput {
             Condition::CompletedSpecialtyDistrict
             | Condition::UniversityByMountain
             | Condition::BreathtakingNeighborhood => Some(Self::DistrictSlots(1)),
-            Condition::ThemedBuilding => Some(Self::Cities),
+            Condition::ThemedBuilding => Some(Self::ThemedWorkCount),
             Condition::Religion => Some(Self::Religion),
             Condition::Pantheon => Some(Self::Pantheon),
             Condition::All(conditions) => conditions.iter().find_map(Self::for_condition),
@@ -142,6 +155,7 @@ pub(super) struct Evaluation<'a> {
     actor: PlayerId,
     player: &'a Player,
     history: Option<&'a History>,
+    replacement_bases: Option<&'a ReplacementBases>,
     cities: OnceCell<Vec<(CityId, &'a City)>>,
     district_slots: OnceCell<usize>,
     districts: OnceCell<Vec<&'a District>>,
@@ -157,6 +171,7 @@ impl<'a> Evaluation<'a> {
         actor: PlayerId,
         player: &'a Player,
         improvement_sources: PlotSources<'a>,
+        replacement_bases: Option<&'a ReplacementBases>,
     ) -> Self {
         Self {
             rules,
@@ -164,6 +179,7 @@ impl<'a> Evaluation<'a> {
             actor,
             player,
             history: game.systems.research_boosts.players.get(&actor),
+            replacement_bases,
             cities: OnceCell::new(),
             district_slots: OnceCell::new(),
             districts: OnceCell::new(),
@@ -210,7 +226,21 @@ impl<'a> Evaluation<'a> {
             Religion => self.player.religion.is_some(),
             Pantheon => self.player.pantheon.is_some(),
             Parks(count) => self.game.systems.culture.parks.len() >= count as usize,
+            ThemedWorkCount => self.game.systems.culture.works.len() >= 2,
         }
+    }
+
+    fn base(&self, key: &'a str) -> &'a str {
+        match self.replacement_bases {
+            Some(bases) => bases.0.get(key).map_or(key, String::as_str),
+            None => base(self.rules, key),
+        }
+    }
+
+    fn has_building(&self, district: &'a District, key: &str) -> bool {
+        district
+            .operating_buildings()
+            .any(|building| self.base(building) == key)
     }
 
     fn cities(&self) -> &[(CityId, &'a City)] {
@@ -251,7 +281,7 @@ impl<'a> Evaluation<'a> {
                 let unit = self.game.units.get(id).filter(|u| u.owner == self.actor)?;
                 Some(OwnedUnit {
                     kind: &unit.kind,
-                    base_kind: base(self.rules, &unit.kind),
+                    base_kind: self.base(&unit.kind),
                     formation: crate::tactics::formation(self.game, id),
                 })
             });
@@ -261,7 +291,7 @@ impl<'a> Evaluation<'a> {
                 .live_unplaced_units(self.actor)
                 .map(|unit| OwnedUnit {
                     kind: &unit.kind,
-                    base_kind: base(self.rules, &unit.kind),
+                    base_kind: self.base(&unit.kind),
                     formation: unit.formation.size(),
                 });
             placed.chain(unplaced).collect()
@@ -325,7 +355,7 @@ impl<'a> Evaluation<'a> {
             return None;
         }
         Some(ImprovedPlot {
-            kind: base(self.rules, &improvement.kind),
+            kind: self.base(&improvement.kind),
             resource: tile.resource.as_deref(),
         })
     }
@@ -350,7 +380,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .map(|h| {
                 h.victims_by_unit
                     .iter()
-                    .filter(|(kind, _)| base(rules, kind) == *key)
+                    .filter(|(kind, _)| evaluation.base(kind) == *key)
                     .map(|(_, n)| *n)
                     .sum()
             })
@@ -359,7 +389,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .map(|h| {
                 h.kills_by_unit
                     .iter()
-                    .filter(|(kind, _)| base(rules, kind) == *key)
+                    .filter(|(kind, _)| evaluation.base(kind) == *key)
                     .map(|(_, n)| *n)
                     .sum()
             })
@@ -379,12 +409,12 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
         Buildings(key) => evaluation
             .districts()
             .iter()
-            .filter(|district| has_building(rules, district, key))
+            .filter(|district| evaluation.has_building(district, key))
             .count() as u32,
         Districts(key) => evaluation
             .districts()
             .iter()
-            .filter(|d| base(rules, &d.kind) == *key)
+            .filter(|d| evaluation.base(&d.kind) == *key)
             .count() as u32,
         Improvements(key) => evaluation
             .improvements()
@@ -411,7 +441,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
                     .get(d.kind.as_str())
                     .is_some_and(|d| d.specialty)
             })
-            .map(|d| base(rules, &d.kind))
+            .map(|d| evaluation.base(&d.kind))
             .collect::<BTreeSet<_>>()
             .len() as u32,
         ImprovementsTotal => evaluation.improvements().len() as u32,
@@ -508,7 +538,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .filter(|district| {
                 ["coal_power_plant", "oil_power_plant", "nuclear_power_plant"]
                     .iter()
-                    .any(|key| has_building(rules, district, key))
+                    .any(|key| evaluation.has_building(district, key))
             })
             .count() as u32,
         GovernmentSlots => rules
@@ -620,7 +650,7 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
             })
         }
         Condition::UniversityByMountain => evaluation.districts().iter().any(|d| {
-            has_building(rules, d, "university")
+            evaluation.has_building(d, "university")
                 && game.board.neighbors(d.plot).iter().any(|p| {
                     game.board
                         .get(*p)
@@ -633,7 +663,7 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
             .foreign_airfields_built
             .contains(&actor),
         Condition::BreathtakingNeighborhood => evaluation.districts().iter().any(|d| {
-            base(rules, &d.kind) == "neighborhood"
+            evaluation.base(&d.kind) == "neighborhood"
                 && crate::geography::appeal_value(game, d.plot) >= 4
         }),
         Condition::ThemedBuilding => evaluation.cities().iter().any(|(id, _)| {

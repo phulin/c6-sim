@@ -9,7 +9,7 @@ use crate::{
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
@@ -202,7 +202,7 @@ pub mod catalog;
 mod evaluate;
 mod incremental;
 pub use catalog::{Condition, Definition, Metric};
-use evaluate::{Evaluation, ImprovementSources, PlotSources, RequiredInput};
+use evaluate::{Evaluation, ImprovementSources, PlotSources, ReplacementBases, RequiredInput};
 pub(crate) use incremental::*;
 
 fn wonder_era(history: Historical) -> Option<crate::model::Era> {
@@ -256,7 +256,7 @@ fn eligible_with_sources(
     let Some(player) = game.players.get(actor) else {
         return vec![];
     };
-    let evaluation = evaluate::Evaluation::new(rules, game, actor, player, sources);
+    let evaluation = evaluate::Evaluation::new(rules, game, actor, player, sources, None);
     matching_boosts(
         &evaluation,
         automatic.filter(|entry| entry.kind.can_receive_boost(player, entry.key)),
@@ -291,23 +291,37 @@ enum TriggerId {
 pub(crate) struct IndexedTriggers {
     domains: Domains,
     batches: Vec<TriggerBatch>,
+    replacement_bases: OnceLock<ReplacementBases>,
 }
 
 /// Conditions in one batch keep their catalog order. Each bit identifies an
 /// entry, so a missing input can rule out all of its entries in one operation.
 #[derive(Default)]
 struct TriggerBatch {
-    entries: Vec<(catalog::Automatic, TriggerId)>,
+    entries: Vec<IndexedTrigger>,
     ungated: u128,
     history_masks: Vec<u128>,
     input_masks: Vec<(RequiredInput, u128)>,
 }
 
+struct IndexedTrigger {
+    key: &'static str,
+    id: TriggerId,
+    condition: IndexedCondition,
+}
+
+enum IndexedCondition {
+    Technology(Option<TechnologyId>, &'static str),
+    Civic(Option<CivicId>, &'static str),
+    Other(&'static Condition),
+}
+
 impl TriggerBatch {
-    fn add(&mut self, entry: catalog::Automatic, id: TriggerId) {
+    fn add(&mut self, trigger: IndexedTrigger, condition: &Condition) {
         let bit = 1 << self.entries.len();
-        self.entries.push((entry, id));
-        match RequiredInput::for_condition(entry.condition) {
+        let input = RequiredInput::for_condition(condition);
+        self.entries.push(trigger);
+        match input {
             Some(RequiredInput::History(event)) => {
                 let index = event as usize;
                 if self.history_masks.len() <= index {
@@ -330,7 +344,7 @@ impl TriggerBatch {
     fn candidates<'a>(
         &'a self,
         evaluation: &Evaluation<'_>,
-    ) -> impl Iterator<Item = &'a (catalog::Automatic, TriggerId)> + use<'a> {
+    ) -> impl Iterator<Item = &'a IndexedTrigger> + use<'a> {
         let mut input_mask = self.ungated;
         for event in evaluation.recorded_events() {
             if let Some(mask) = self.history_masks.get(event as usize) {
@@ -377,45 +391,80 @@ impl IndexedTriggers {
             if batch.entries.len() == u128::BITS as usize {
                 batches.push(std::mem::take(&mut batch));
             }
-            batch.add(entry, id);
+            let condition = match entry.condition {
+                Condition::Technology(key) => {
+                    IndexedCondition::Technology(domains.technologies.id(*key), key)
+                }
+                Condition::Civic(key) => IndexedCondition::Civic(domains.civics.id(*key), key),
+                condition => IndexedCondition::Other(condition),
+            };
+            batch.add(
+                IndexedTrigger {
+                    key: entry.key,
+                    id,
+                    condition,
+                },
+                entry.condition,
+            );
         }
         if !batch.entries.is_empty() {
             batches.push(batch);
         }
-        Self { domains, batches }
+        Self {
+            domains,
+            batches,
+            replacement_bases: OnceLock::new(),
+        }
     }
 
-    fn pending<'a>(
-        &'a self,
-        player: &'a Player,
-        evaluation: &'a Evaluation<'_>,
-    ) -> impl Iterator<Item = catalog::Automatic> + 'a {
+    fn eligible(&self, player: &Player, evaluation: &Evaluation<'_>) -> Vec<Boost> {
         let technologies = player.technologies.lookup(&self.domains.technologies);
         let technology_boosts = player.boosted_techs.lookup(&self.domains.technologies);
         let civics = player.civics.lookup(&self.domains.civics);
         let civic_boosts = player.boosted_civics.lookup(&self.domains.civics);
-        self.batches
-            .iter()
-            .flat_map(move |batch| batch.candidates(evaluation))
-            .filter_map(move |&(entry, id)| {
-                let pending = match id {
+        let mut boosts = Vec::new();
+        for batch in &self.batches {
+            for trigger in batch.candidates(evaluation) {
+                let key = trigger.key;
+                let pending = match trigger.id {
                     TriggerId::Technology(id) => {
-                        !technologies.contains(id, || entry.key)
-                            && !technology_boosts.contains(id, || entry.key)
+                        !technologies.contains(id, || key)
+                            && !technology_boosts.contains(id, || key)
                     }
                     TriggerId::Civic(id) => {
-                        !civics.contains(id, || entry.key)
-                            && !civic_boosts.contains(id, || entry.key)
+                        !civics.contains(id, || key) && !civic_boosts.contains(id, || key)
                     }
                 };
-                pending.then_some(entry)
-            })
+                if !pending {
+                    continue;
+                }
+                let satisfied = match trigger.condition {
+                    IndexedCondition::Technology(Some(id), key) => {
+                        technologies.contains(id, || key)
+                    }
+                    IndexedCondition::Civic(Some(id), key) => civics.contains(id, || key),
+                    IndexedCondition::Technology(None, key) => technologies.contains_undefined(key),
+                    IndexedCondition::Civic(None, key) => civics.contains_undefined(key),
+                    IndexedCondition::Other(condition) => evaluate::matches(evaluation, condition),
+                };
+                if satisfied {
+                    boosts.push(Boost {
+                        key: key.into(),
+                        civic: matches!(trigger.id, TriggerId::Civic(_)),
+                    });
+                }
+            }
+        }
+        boosts
     }
 }
 
 enum TriggerEntries<'a> {
     Named(Vec<catalog::Automatic>),
-    Indexed(&'a IndexedTriggers),
+    Indexed {
+        triggers: &'a IndexedTriggers,
+        replacement_bases: &'a ReplacementBases,
+    },
 }
 
 /// Inputs shared across all players during one pass of automatic research triggers.
@@ -439,7 +488,12 @@ impl<'a> TriggerPass<'a> {
     pub(crate) fn indexed(rules: &'a Ruleset, triggers: &'a IndexedTriggers) -> Self {
         Self {
             rules,
-            automatic: TriggerEntries::Indexed(triggers),
+            automatic: TriggerEntries::Indexed {
+                triggers,
+                replacement_bases: triggers
+                    .replacement_bases
+                    .get_or_init(|| ReplacementBases::new(rules)),
+            },
             improvements: ImprovementSources::default(),
         }
     }
@@ -450,13 +504,22 @@ impl<'a> TriggerPass<'a> {
             TriggerEntries::Named(entries) => {
                 eligible_with_sources(self.rules, game, actor, entries.iter().copied(), sources)
             }
-            TriggerEntries::Indexed(triggers) => {
+            TriggerEntries::Indexed {
+                triggers,
+                replacement_bases,
+            } => {
                 let Some(player) = game.players.get(actor) else {
                     return Vec::new();
                 };
-                let evaluation =
-                    evaluate::Evaluation::new(self.rules, game, actor, player, sources);
-                matching_boosts(&evaluation, triggers.pending(player, &evaluation))
+                let evaluation = Evaluation::new(
+                    self.rules,
+                    game,
+                    actor,
+                    player,
+                    sources,
+                    Some(replacement_bases),
+                );
+                triggers.eligible(player, &evaluation)
             }
         };
         grant_eligible(self.rules, game, actor, boosts)
@@ -648,5 +711,64 @@ mod tests {
             );
             assert_eq!(serde_json::to_vec(&game).unwrap(), expected_state);
         }
+    }
+
+    #[test]
+    fn indexed_full_pass_resolves_authored_research_and_unit_replacements() {
+        use crate::{
+            civilization::{ContentKind, UniqueContent},
+            model::Unit,
+        };
+
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        rules.civics.remove("feudalism");
+        for (key, base) in [
+            ("custom_galley", "intermediate_galley"),
+            ("intermediate_galley", "galley"),
+        ] {
+            rules.unique_content.insert(
+                key.into(),
+                UniqueContent {
+                    constructible: false,
+                    kind: ContentKind::Unit,
+                    civilization: None,
+                    leader: None,
+                    replaces: Some(base.into()),
+                },
+            );
+        }
+        let mut units = Vec::new();
+        for _ in 0..2 {
+            units.push(game.units.insert(Unit {
+                owner: actor,
+                kind: "custom_galley".into(),
+                ..Unit::default()
+            }));
+        }
+        let player = game.players.get_mut(actor).unwrap();
+        player.units.extend(units);
+        player.technologies.insert("construction".into());
+        player.civics.insert("feudalism".into());
+
+        let mut named = game.clone();
+        let expected = TriggerPass::new(&rules).apply(&mut named, actor);
+        for key in ["shipbuilding", "stirrups", "games_and_recreation"] {
+            assert!(expected.iter().any(|boost| boost.key == key), "{key}");
+        }
+        let compiled = Compiled::new(&rules, &game);
+        let triggers = IndexedTriggers::new(&rules, compiled.domains());
+        compiled.bind_membership(&mut game);
+        assert!(triggers.replacement_bases.get().is_none());
+        assert_eq!(
+            TriggerPass::indexed(&rules, &triggers).apply(&mut game, actor),
+            expected
+        );
+        assert!(triggers.replacement_bases.get().is_some());
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&named).unwrap()
+        );
     }
 }
