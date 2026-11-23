@@ -147,6 +147,20 @@ fn improve(sim: &mut Simulator, builder: UnitId) {
 #[test]
 fn honey_build_connects_amenities_trade_and_expiry_without_accumulation() {
     let (mut sim, city, builder, _) = fixture();
+    let importer = PlayerId(1);
+    sim.game.active_player = importer;
+    let settle = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
+        .into_iter()
+        .find(|command| matches!(command, EngineCommand::FoundCity { .. }))
+        .unwrap();
+    sim.execute(importer, settle).unwrap();
+    let imported_city = sim.game.players.get(importer).unwrap().cities[0];
+    sim.game.active_player = PlayerId(0);
     assert_eq!(copies(&sim, 0, "honey"), 0);
     improve(&mut sim, builder);
     assert_eq!(copies(&sim, 0, "honey"), 1);
@@ -190,6 +204,10 @@ fn honey_build_connects_amenities_trade_and_expiry_without_accumulation() {
     accept(&mut sim, 1, id);
     assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (0, 1));
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 0);
+    assert_eq!(
+        query::luxury_amenities(&sim.rules, &sim.game, imported_city),
+        1
+    );
     assert!(
         !sim.game
             .players
@@ -215,6 +233,88 @@ fn honey_build_connects_amenities_trade_and_expiry_without_accumulation() {
     sim.game.turn += 10;
     d::on_round(&sim.rules, &mut sim.game);
     assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (1, 0));
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
+    assert_eq!(
+        query::luxury_amenities(&sim.rules, &sim.game, imported_city),
+        0
+    );
+}
+
+#[test]
+fn a_city_does_not_carry_its_luxury_awards_into_a_transfer() {
+    let (mut sim, city, _, _) = fixture();
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .resources
+        .insert("toys".into(), 2);
+    let offer = propose(&mut sim, 2, lease("toys"), Terms::default());
+    accept(&mut sim, 2, offer);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
+
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 0);
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(0)).unwrap();
+    assert_eq!(copies(&sim, 0, "toys"), 1);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 0);
+}
+
+#[test]
+fn losing_a_citys_resource_can_assign_a_luxury_award_to_the_departing_city() {
+    let (mut sim, departing, builder, _) = fixture();
+    let owner = PlayerId(0);
+    let recipient = PlayerId(1);
+    let plots: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| {
+            sim.game
+                .board
+                .get(plot)
+                .is_some_and(|tile| tile.owner.is_none())
+        })
+        .take(4)
+        .collect();
+    assert_eq!(plots.len(), 4);
+    let mut survivors = Vec::new();
+    for plot in plots {
+        let city = sim.game.cities.insert(City {
+            owner,
+            founder: owner,
+            plot,
+            population: 1,
+            loyalty: 100,
+            territory: [plot].into(),
+            ..City::default()
+        });
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.owner = Some(owner);
+        tile.city = Some(city);
+        tile.resource = None;
+        sim.game.players.get_mut(owner).unwrap().cities.push(city);
+        survivors.push(city);
+    }
+    sim.game.cities.get_mut(departing).unwrap().population = 15;
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .resources
+        .insert("diamonds".into(), 1);
+    improve(&mut sim, builder);
+    assert_eq!(copies(&sim, owner.0, "honey"), 1);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, departing), 2);
+
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, departing, recipient).unwrap();
+    assert_eq!(copies(&sim, owner.0, "honey"), 0);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, departing), 1);
+    let retained: i32 = survivors
+        .into_iter()
+        .map(|city| query::luxury_amenities(&sim.rules, &sim.game, city))
+        .sum();
+    assert_eq!(retained, 3);
 }
 #[test]
 fn overlapping_pending_offers_recheck_supply_on_acceptance_without_double_spending() {
@@ -509,6 +609,13 @@ fn city_state_amenities_require_real_connection_and_do_not_create_export_stock()
     });
     assert!(!d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0)).contains("honey"));
     tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = "camp".into();
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .envoys
+        .remove(&cs);
+    d::grant_envoys(&sim.rules, &mut sim.game, PlayerId(0), cs, 3);
     assert!(d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0)).contains("honey"));
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
     assert_eq!(

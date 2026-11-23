@@ -26,6 +26,8 @@ fn fixture() -> (Ruleset, Game, PlayerId, PlayerId) {
         },
     )
     .unwrap();
+    // These derived-value fixtures also exercise snapshots without a stored allocation.
+    game.systems.luxury_amenities = None;
     for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     game.board = Board::new(12, 12, false, Plot::default());
     game.cities = Store::default();
@@ -939,7 +941,7 @@ fn buenos_aires_supplies_one_amenity_per_distinct_bonus_resource() {
 }
 
 #[test]
-fn later_city_production_and_growth_use_live_luxury_allocation() {
+fn a_city_growing_does_not_reallocate_a_stock_luxury_during_the_city_pass() {
     use c6_sim::{
         city_economy,
         engine::{Command, Simulator},
@@ -1010,16 +1012,16 @@ fn later_city_production_and_growth_use_live_luxury_allocation() {
     }
 
     assert_eq!(sim.game.cities.get(first).unwrap().population, 3);
-    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, first), 1);
-    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, second), 0);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, first), 0);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, second), 1);
     let second_city = sim.game.cities.get(second).unwrap();
     assert_eq!(
         second_city.production_bank.invested(&production),
-        live_production
+        opening_production
     );
     assert_eq!(
         second_city.food.raw_q8(),
-        FoodBank::from_hundredths(opening.food - 200).raw_q8() * 218 / 256
+        FoodBank::from_hundredths(opening.food - 200).raw_q8()
     );
     let player = sim.game.players.get(owner).unwrap();
     assert_eq!(player.research.invested("pottery"), opening_science);

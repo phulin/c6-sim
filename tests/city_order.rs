@@ -82,6 +82,7 @@ fn raze_captured(sim: &mut Simulator, city: CityId, captor: PlayerId, previous_o
 fn founding_reuses_most_recent_vacancy_across_snapshot_replay() {
     let mut sim = fixture();
     crate::disable_domination(&mut sim.game);
+    sim.game.systems.luxury_amenities = None;
     let [capital, second, third, fourth] = [(); 4].map(|()| found(&mut sim, DONOR));
     for removed in [second, fourth] {
         engine::transfer_city(&sim.rules, &mut sim.game, removed, RECIPIENT).unwrap();

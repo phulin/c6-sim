@@ -1787,7 +1787,7 @@ fn park_amenities_refresh_at_activation_and_use_the_four_closest_cities_to_the_s
         .parks
         .push(culture::Park { city: host, plots });
     assert_eq!(culture::park_amenities(&game, host), 0);
-    assert_eq!(query::luxury_amenities(&rules, &game, host), 1);
+    assert_eq!(query::luxury_amenities(&rules, &game, host), 0);
     let mut sim = c6_sim::Simulator {
         rules: rules.into(),
         game,

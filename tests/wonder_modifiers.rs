@@ -1226,6 +1226,7 @@ fn estadio_amenities_follow_current_owner_and_stack_per_source() {
 #[test]
 fn temple_of_artemis_amenities_follow_owned_improvements_and_tile_swaps() {
     let (mut rules, mut game) = fixture();
+    game.systems.luxury_amenities = None;
     let key = "temple_of_artemis";
     let host = city(&mut game, OWNER, 8, 4);
     let friendly = city(&mut game, OWNER, 13, 4);
