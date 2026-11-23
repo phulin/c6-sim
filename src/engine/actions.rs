@@ -148,6 +148,7 @@ pub(super) enum PreparedAction<'r, C> {
     Environment(crate::environment::Plan<'r>),
     CityEconomy(city_economy::Plan),
     RockBand(rock_bands::Plan),
+    Civilization(civilization::actions::Plan),
     Configuration {
         target: ConfigurationTarget,
         gold_cost: i32,
@@ -833,6 +834,11 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             require(p.alive, "player eliminated")?;
             return rock_bands::prepare(rules, game, actor, cmd).map(PreparedAction::RockBand);
         }
+        Command::System(SystemCommand::Civilization(cmd)) => {
+            require(p.alive, "player eliminated")?;
+            return civilization::actions::prepare(rules, game, actor, cmd)
+                .map(PreparedAction::Civilization);
+        }
         Command::System(SystemCommand::Religion(religion::Command::SelectPantheon { belief })) => {
             require(p.alive, "player eliminated")?;
             return religion::PantheonPlan::prepare(rules, game, actor, belief)
@@ -1419,6 +1425,9 @@ pub(super) fn apply(
         PreparedAction::RockBand(plan) => {
             events.extend(rock_bands::apply_plan(rules, game, plan));
         }
+        PreparedAction::Civilization(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
         PreparedAction::Legacy(command) => {
             apply_legacy(rules, game, actor, command, &mut events, compiled)
         }
@@ -1583,6 +1592,9 @@ fn apply_legacy(
         }
         Command::System(SystemCommand::RockBand(_)) => {
             unreachable!("Rock Band commands carry a prepared action")
+        }
+        Command::System(SystemCommand::Civilization(_)) => {
+            unreachable!("civilization commands carry a prepared action")
         }
         Command::SetCitizenFocus { city, focus } => {
             game.cities.get_mut(city).unwrap().focus = focus;

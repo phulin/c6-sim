@@ -147,10 +147,45 @@ pub(super) fn empty(tile: &Plot) -> bool {
         && tile.wonder.is_none()
 }
 
-pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result<(), String> {
+pub(crate) struct Plan {
+    actor: PlayerId,
+    operation: Operation,
+}
+
+enum Operation {
+    Rush {
+        unit: UnitId,
+        city: CityId,
+        production: i32,
+    },
+    ConvertBarbarians {
+        unit: UnitId,
+        targets: Vec<UnitId>,
+    },
+    CreateInfrastructure {
+        unit: UnitId,
+        infrastructure: Infrastructure,
+        plot: PlotId,
+    },
+    PlantWoods {
+        unit: UnitId,
+        plot: PlotId,
+    },
+    RetireGeneral {
+        unit: UnitId,
+        target: Option<UnitId>,
+    },
+}
+
+pub(crate) fn prepare(
+    r: &Ruleset,
+    g: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<Plan, String> {
     let p = g.players.get(actor).ok_or("unknown player")?;
     let unit = |id| g.units.get(id).filter(|u| ready(actor, u));
-    match cmd {
+    let operation = match cmd {
         Command::RushDistrict { unit: id, city } | Command::RushWonder { unit: id, city } => {
             let u = unit(*id).ok_or("unit not ready")?;
             let c = g
@@ -169,7 +204,7 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
                 .as_ref()
                 .ok_or("city has no construction to rush")?;
             crate::query::can_continue_production(r, g, *city, item)?;
-            crate::query::production_cost_in_city(r, g, *city, item)
+            let cost = crate::query::production_cost_in_city(r, g, *city, item)
                 .ok_or("construction cost unavailable")?;
             let action = if matches!(cmd, Command::RushDistrict { .. }) {
                 Rush::District
@@ -179,20 +214,38 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
             if Rush::for_production(r, p, item) != Some(action) {
                 return Err("identity or current construction cannot use this rush action".into());
             }
+            let percent = match action {
+                Rush::District => 20,
+                Rush::Wonder => 15,
+            };
+            Operation::Rush {
+                unit: *id,
+                city: *city,
+                production: cost.saturating_mul(percent) / 100,
+            }
         }
         Command::ConvertBarbarians { unit: id } => {
             let u = unit(*id).ok_or("unit not ready")?;
             if !can_convert(r, p, u) {
                 return Err("Qin Unifier requires a melee unit".into());
             }
-            if !g.units.iter().any(|(_, v)| {
-                g.players
-                    .get(v.owner)
-                    .is_some_and(|p| p.kind == PlayerKind::Barbarian)
-                    && g.board.distance(u.plot, v.plot).is_some_and(|d| d <= 1)
-            }) {
+            let targets: Vec<_> = g
+                .units
+                .iter()
+                .filter(|(_, target)| {
+                    g.players
+                        .get(target.owner)
+                        .is_some_and(|p| p.kind == PlayerKind::Barbarian)
+                        && g.board
+                            .distance(u.plot, target.plot)
+                            .is_some_and(|d| d <= 1)
+                })
+                .map(|(id, _)| id)
+                .collect();
+            if targets.is_empty() {
                 return Err("no adjacent Barbarian units".into());
             }
+            Operation::ConvertBarbarians { unit: *id, targets }
         }
         Command::CreateInfrastructure {
             unit: id,
@@ -214,12 +267,12 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
             if u.charges == 0 || crate::production::wonder_site_reserved(g, *plot) || !empty(t) {
                 return Err("charged unit requires an empty tile".into());
             }
-            let valid = Infrastructure::for_unit(r, p, u)
+            let infrastructure = Infrastructure::for_unit(r, p, u)
                 .filter(|infrastructure| {
                     infrastructure.key() == kind && infrastructure.supports(t.terrain)
                 })
-                .is_some_and(|infrastructure| {
-                    infrastructure != Infrastructure::Feitoria
+                .filter(|infrastructure| {
+                    *infrastructure != Infrastructure::Feitoria
                         || feitoria_site(
                             r,
                             actor,
@@ -232,9 +285,12 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
                                 crate::diplomacy::has_open_borders(r, g, owner, actor)
                             }),
                         )
-                });
-            if !valid {
-                return Err("invalid unique infrastructure action or placement".into());
+                })
+                .ok_or("invalid unique infrastructure action or placement")?;
+            Operation::CreateInfrastructure {
+                unit: *id,
+                infrastructure,
+                plot: *plot,
             }
         }
         Command::PlantWoods { unit: id } => {
@@ -249,73 +305,81 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
                 crate::engine::workers::revealed_resource(r, g, actor, t),
                 crate::vegetation::planting_ready_site(g, actor, *id),
             )?;
-        }
-        Command::RetireGeneral { unit: id, target } => {
-            super::complete::validate_retirement(r, g, actor, *id, *target)?;
-        }
-    }
-    Ok(())
-}
-fn charge(r: &Ruleset, g: &mut Game, id: UnitId) {
-    crate::engine::workers::consume_charge(r, g, id);
-}
-
-pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
-    let mut events = Vec::new();
-    match cmd {
-        Command::RushDistrict { unit, city } | Command::RushWonder { unit, city } => {
-            let item = g.cities.get(city).unwrap().production.clone().unwrap();
-            let cost = crate::query::production_cost_in_city(r, g, city, &item)
-                .expect("validated rush production cost");
-            let percent = if matches!(item, Production::District { .. }) {
-                20
-            } else {
-                15
-            };
-            crate::production::add(r, g, city, cost.saturating_mul(percent) / 100)
-                .expect("validated rush commitment");
-            charge(r, g, unit);
-            crate::engine::complete_city_production(r, g, city, &mut events);
-        }
-        Command::ConvertBarbarians { unit } => {
-            let plot = g.units.get(unit).unwrap().plot;
-            let targets: Vec<_> = g
-                .units
-                .iter()
-                .filter(|(_, v)| {
-                    g.players
-                        .get(v.owner)
-                        .is_some_and(|p| p.kind == PlayerKind::Barbarian)
-                        && g.board.distance(plot, v.plot).is_some_and(|d| d <= 1)
-                })
-                .map(|(id, u)| (id, u.owner))
-                .collect();
-            for (id, _) in targets {
-                crate::engine::transfer_unit(r, g, id, actor)
-                    .expect("validated conversion actors and units exist");
+            Operation::PlantWoods {
+                unit: *id,
+                plot: u.plot,
             }
-            crate::lifecycle::remove_unit(r, g, unit);
-        }
-        Command::CreateInfrastructure { unit, kind, plot } => {
-            g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                kind: kind.clone(),
-                pillaged: false,
-            });
-            charge(r, g, unit);
-            crate::engine::emit_game_event(g, Event::ImprovementBuilt { actor, plot, kind });
         }
         Command::RetireGeneral { unit, target } => {
-            super::complete::retire_general(r, g, actor, unit, target)
+            super::complete::validate_retirement(r, g, actor, *unit, *target)?;
+            Operation::RetireGeneral {
+                unit: *unit,
+                target: *target,
+            }
         }
-        Command::PlantWoods { unit } => {
-            let plot = g.units.get(unit).unwrap().plot;
-            crate::vegetation::set_feature(g, plot, Some(Feature::Woods));
-            charge(r, g, unit);
-        }
-    }
-    events.push("civilization decision applied".into());
-    events
+    };
+    Ok(Plan { actor, operation })
 }
+
+pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result<(), String> {
+    prepare(r, g, actor, cmd).map(|_| ())
+}
+
+/// Apply a checked civilization command, returning its validation error on rejection.
+pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    match prepare(r, g, actor, &cmd) {
+        Ok(plan) => plan.apply(r, g),
+        Err(error) => vec![error],
+    }
+}
+
+impl Plan {
+    pub(crate) fn apply(self, r: &Ruleset, g: &mut Game) -> Vec<String> {
+        let Self { actor, operation } = self;
+        let mut events = Vec::new();
+        match operation {
+            Operation::Rush {
+                unit,
+                city,
+                production,
+            } => {
+                crate::production::add(r, g, city, production).expect("validated rush commitment");
+                crate::engine::workers::consume_charge(r, g, unit);
+                crate::engine::complete_city_production(r, g, city, &mut events);
+            }
+            Operation::ConvertBarbarians { unit, targets } => {
+                for target in targets {
+                    crate::engine::transfer_unit(r, g, target, actor)
+                        .expect("validated conversion actors and units exist");
+                }
+                crate::lifecycle::remove_unit(r, g, unit);
+            }
+            Operation::CreateInfrastructure {
+                unit,
+                infrastructure,
+                plot,
+            } => {
+                let kind = infrastructure.key().to_owned();
+                g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+                    kind: kind.clone(),
+                    pillaged: false,
+                });
+                crate::engine::workers::consume_charge(r, g, unit);
+                crate::engine::emit_game_event(g, Event::ImprovementBuilt { actor, plot, kind });
+            }
+            Operation::RetireGeneral { unit, target } => {
+                super::complete::retire_general(r, g, actor, unit, target)
+            }
+            Operation::PlantWoods { unit, plot } => {
+                crate::vegetation::set_feature(g, plot, Some(Feature::Woods));
+                crate::engine::workers::consume_charge(r, g, unit);
+            }
+        }
+        events.push("civilization decision applied".into());
+        events
+    }
+}
+
 pub fn legal_commands(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
     let Some(p) = g.players.get(actor) else {
         return Vec::new();

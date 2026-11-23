@@ -194,8 +194,10 @@ fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_
     );
 }
 #[test]
-fn unifier_conversion_updates_both_unit_lists_and_consumes_melee_unit() {
-    let (r, mut g, a, c) = fixture("china", "qin_unifier");
+fn unifier_conversion_transfers_adjacent_units_in_order_and_consumes_melee_unit() {
+    use c6_sim::{Command, engine::Error, systems::SystemCommand};
+
+    let (mut r, mut g, a, c) = fixture("china", "qin_unifier");
     let plot = g.cities.get(c).unwrap().plot;
     let barbarian = g.players.insert(Player {
         kind: PlayerKind::Barbarian,
@@ -203,16 +205,48 @@ fn unifier_conversion_updates_both_unit_lists_and_consumes_melee_unit() {
         ..Default::default()
     });
     let unit = civ::spawn(&r, &mut g, a, "warrior", plot).unwrap();
-    let next = g.board.neighbors(plot)[0];
-    let target = civ::spawn(&r, &mut g, barbarian, "warrior", next).unwrap();
+    let distant = civ::spawn(&r, &mut g, barbarian, "warrior", PlotId(0)).unwrap();
+    configuration_fixture::repair_state(&mut r, &mut g, a);
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
     let cmd = civ::Command::ConvertBarbarians { unit };
-    civ::validate(&r, &g, a, &cmd).unwrap();
-    civ::apply(&r, &mut g, a, cmd);
-    assert!(g.units.get(unit).is_none());
-    assert_eq!(g.units.get(target).unwrap().owner, a);
-    assert!(!g.players.get(barbarian).unwrap().units.contains(&target));
-    assert!(g.players.get(a).unwrap().units.contains(&target));
-    assert!(!g.players.get(a).unwrap().units.contains(&unit));
+    let order = Command::System(SystemCommand::Civilization(cmd.clone()));
+    let before = sim.snapshot_json().unwrap();
+    assert!(!civ::legal_commands(&sim.rules, &sim.game, a).contains(&cmd));
+    let Err(Error::Invalid(error)) = sim.execute(a, order.clone()) else {
+        panic!("conversion requires an adjacent Barbarian unit");
+    };
+    assert_eq!(error, "no adjacent Barbarian units");
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    assert_eq!(
+        civ::apply(&sim.rules, &mut sim.game, a, cmd.clone()),
+        [error]
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    let neighbors = sim.game.board.neighbors(plot);
+    let targets = [neighbors[1], neighbors[0]]
+        .map(|site| civ::spawn(&sim.rules, &mut sim.game, barbarian, "warrior", site).unwrap());
+    assert!(civ::legal_commands(&sim.rules, &sim.game, a).contains(&cmd));
+    sim.validate(a, &order).unwrap();
+    let rng = sim.game.rng.clone();
+    let mut direct = sim.game.clone();
+    let direct_events = civ::apply(&sim.rules, &mut direct, a, cmd);
+    let report = sim.execute(a, order).unwrap();
+    assert_eq!(direct_events, ["civilization decision applied"]);
+    assert!(report.events.starts_with(&direct_events));
+    for g in [&sim.game, &direct] {
+        assert_eq!(g.rng, rng);
+        assert!(g.units.get(unit).is_none());
+        assert_eq!(g.players.get(a).unwrap().units, targets);
+        assert_eq!(g.players.get(barbarian).unwrap().units, [distant]);
+        assert_eq!(g.units.get(distant).unwrap().owner, barbarian);
+        for target in targets {
+            assert_eq!(g.units.get(target).unwrap().owner, a);
+        }
+    }
 }
 #[test]
 fn menelik_conversion_is_post_yield_and_does_not_recurse_or_consume_rng() {
