@@ -3,8 +3,11 @@ use crate::{
     action_space::Family,
     ids::{CityId, ReligionId, UnitId},
     model::PlayerKind,
-    religion::{Choices, Command, DecisionScope},
+    religion::{
+        Choices, Command, DecisionScope, PendingReligiousUnit, unacquired_promotion_choices,
+    },
 };
+use std::collections::BTreeMap;
 
 impl PlayerView<'_> {
     /// Current majority, when the city is owned or its plot is visible.
@@ -15,6 +18,29 @@ impl PlayerView<'_> {
             return None;
         }
         Some(crate::religion::majority(city))
+    }
+
+    /// Current pressure by religion in a city owned by the active player.
+    pub fn own_city_religious_pressure(&self, city: CityId) -> Option<&BTreeMap<ReligionId, i32>> {
+        self.owned_city(city).map(|city| &city.religious_pressure)
+    }
+
+    /// Unacquired promotions in the active player's pending offer for this Apostle.
+    pub fn pending_apostle_promotion_choices(&self, apostle: UnitId) -> impl Iterator<Item = &str> {
+        self.owned_unit(apostle)
+            .filter(|unit| unit.kind == "apostle")
+            .into_iter()
+            .flat_map(move |unit| unacquired_promotion_choices(self.game, apostle, unit))
+    }
+
+    /// Religious unit grants queued for the active player.
+    pub fn pending_religious_unit_grants(&self) -> impl Iterator<Item = &PendingReligiousUnit> {
+        self.game
+            .systems
+            .religion
+            .pending_unit_grants
+            .iter()
+            .filter(|grant| grant.owner == self.actor)
     }
 
     /// Selectable Religion families for one owned unit in advertisement order.

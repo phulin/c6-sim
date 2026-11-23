@@ -161,10 +161,20 @@ fn purchase_full_removal_preserves_unit_faith_and_last_charge_lifecycle() {
     religion::unit_created(&r, &mut g, apostle, city);
     let pending = g.systems.religion.promotion_choices.clone();
     assert!(!pending.is_empty());
-    let before = religion::observe(&r, &g, OWNER).unwrap();
+    let mut sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let before = sim.player_view().unwrap();
+    assert_eq!(
+        before.own_city_religious_pressure(city).unwrap()[&f[1]],
+        8000
+    );
+    let g = &mut sim.game;
     let rng = g.rng.clone();
     let faith = g.players.get(OWNER).unwrap().faith;
-    remove(&r, &mut g, u, city);
+    remove(&sim.rules, g, u, city);
+    let g = &sim.game;
     let c = g.cities.get(city).unwrap();
     assert_eq!(c.religious_pressure, [(f[0], 1000)].into());
     assert_eq!(religion::majority(c), Some(f[0]));
@@ -174,11 +184,11 @@ fn purchase_full_removal_preserves_unit_faith_and_last_charge_lifecycle() {
         g.systems.religion.fractional_pressure[&city],
         [(f[0], 23)].into()
     );
-    assert_eq!(before.own_pressure[&city][&f[1]], 8000);
     assert_eq!(
-        religion::observe(&r, &g, OWNER).unwrap().own_pressure[&city],
-        c.religious_pressure
+        sim.player_view().unwrap().own_city_religious_pressure(city),
+        Some(&c.religious_pressure)
     );
+    let g = &mut sim.game;
     assert_eq!(g.rng, rng);
     assert_eq!(g.systems.religion.promotion_choices, pending);
     assert_eq!(g.players.get(OWNER).unwrap().faith, faith);
@@ -186,7 +196,7 @@ fn purchase_full_removal_preserves_unit_faith_and_last_charge_lifecycle() {
     assert!(g.units.get(u).unwrap().movement.is_empty());
     for remaining in [2, 1, 0] {
         g.units.get_mut(u).unwrap().movement = MovementPoints::from_whole(4);
-        remove(&r, &mut g, u, city);
+        remove(&sim.rules, g, u, city);
         if remaining > 0 {
             assert_eq!(g.units.get(u).unwrap().charges, remaining);
         }

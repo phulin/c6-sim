@@ -13,19 +13,27 @@ pub fn apostle_promotions() -> [&'static str; 9] {
     ]
 }
 pub fn promotion_choices(game: &Game, id: UnitId) -> Vec<String> {
+    game.units
+        .get(id)
+        .into_iter()
+        .flat_map(|unit| unacquired_promotion_choices(game, id, unit))
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(crate) fn unacquired_promotion_choices<'a>(
+    game: &'a Game,
+    id: UnitId,
+    unit: &'a Unit,
+) -> impl Iterator<Item = &'a str> {
     game.systems
         .religion
         .promotion_choices
         .get(&id)
-        .cloned()
-        .unwrap_or_default()
         .into_iter()
-        .filter(|key| {
-            game.units
-                .get(id)
-                .is_some_and(|u| !u.promotions.contains(key))
-        })
-        .collect()
+        .flatten()
+        .filter(|&key| !unit.promotions.contains(key))
+        .map(String::as_str)
 }
 fn grants_martyr(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
     crate::ordinary_content::wonder_effects(rules, game, actor).any(|(_, _, effect)| {

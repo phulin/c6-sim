@@ -6,7 +6,6 @@ mod effects;
 mod founding;
 mod promotions;
 mod purchase;
-mod view;
 use crate::lifecycle::remove_unit;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 pub(crate) use apostle_decisions::ApostleDecisionPlan;
@@ -20,6 +19,7 @@ pub(crate) use choices::Choices;
 pub use choices::Scope as DecisionScope;
 pub use effects::*;
 pub(crate) use founding::{FoundReligionPlan, PantheonPlan};
+pub(crate) use promotions::unacquired_promotion_choices;
 pub(crate) use promotions::{
     ApostlePromotionPlan, CondemnPlan, HeathenConversionPlan, prepare_condemn,
 };
@@ -29,7 +29,6 @@ pub(crate) use purchase::{PurchasePlan, apply_purchase, prepare_purchase};
 pub use purchase::{purchase_allowed, purchase_cost};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-pub use view::{CityReligionFacts, Observation, observe};
 /// Public-rule source facts used by conversion rewards and diplomatic consequences.
 /// Passive includes population/founding and anonymous pressure imports: no invented actor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

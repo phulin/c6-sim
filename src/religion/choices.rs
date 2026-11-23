@@ -8,7 +8,6 @@ use crate::{
 use apostle_decisions::{
     EVANGELIZE_CHARGES, city_claims_plot, evangelize_category_open, inquisition_charges,
 };
-use view::{command_family, founding_family};
 
 const ADDITIONAL_CATEGORIES: [Category; 3] =
     [Category::Founder, Category::Worship, Category::Enhancer];
@@ -702,5 +701,60 @@ impl<'a> Choices<'a> {
         }
         contacts.sort_unstable_by_key(|(id, _)| *id);
         contacts
+    }
+}
+
+fn command_family(command: Command, conditional: bool) -> crate::action_space::Family {
+    use crate::action_space::{ActionFamily, Availability, Family};
+    let availability = if conditional {
+        let reason = match command {
+            Command::Purchase { .. } => {
+                "Deployment depends on unseen terrain, ownership or occupancy"
+            }
+            _ => "Requires undiscovered occupancy, ownership, or foreign religious identity",
+        };
+        Availability::Conditional {
+            reason: reason.into(),
+        }
+    } else {
+        Availability::Known
+    };
+    Family {
+        availability,
+        resolves: Vec::new(),
+        choices: ActionFamily::Religion(vec![command]),
+    }
+}
+
+fn founding_family(
+    prophet: UnitId,
+    cities: Vec<CityId>,
+    additional_beliefs: Vec<String>,
+    followers: Vec<String>,
+    excluded: Vec<String>,
+) -> crate::action_space::Family {
+    use crate::action_space::{
+        ActionFamily, Availability, Family, NameConstraint, ReligionFoundingOptions,
+    };
+    let mut suggested_name = "Religion".to_string();
+    let mut suffix = 1;
+    while excluded.contains(&suggested_name) {
+        suffix += 1;
+        suggested_name = format!("Religion {suffix}");
+    }
+    Family {
+        availability: Availability::Known,
+        resolves: Vec::new(),
+        choices: ActionFamily::FoundReligion(ReligionFoundingOptions {
+            prophet,
+            cities,
+            additional_beliefs,
+            followers,
+            name: NameConstraint {
+                max_bytes: 80,
+                excluded,
+            },
+            suggested_name,
+        }),
     }
 }

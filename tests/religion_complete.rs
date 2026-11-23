@@ -180,7 +180,6 @@ fn apostle_promotion_offer_is_persistent_external_and_serialized() {
     assert_eq!(choices.len(), 3);
     let before = serde_json::to_string(&g).unwrap();
     let _ = religion::legal_commands(&r, &g, PlayerId(0));
-    let _ = religion::observe(&r, &g, PlayerId(0));
     assert_eq!(before, serde_json::to_string(&g).unwrap());
     let mut loaded: Game = serde_json::from_str(&before).unwrap();
     assert_eq!(choices, religion::promotion_choices(&loaded, id));
@@ -727,23 +726,51 @@ fn territorial_beliefs_apply_once_to_ranged_attack_and_defense() {
 }
 
 #[test]
-fn observations_redact_hidden_city_pressure_and_promotion_offers() {
+fn player_view_redacts_foreign_city_pressure_and_promotion_offers() {
     let (r, mut g, a, b) = fixture();
     let faith = found(&r, &mut g, a);
-    g.players
-        .get_mut(PlayerId(0))
+    let foreign_city = g.cities.get_mut(b).unwrap();
+    foreign_city.religious_pressure.insert(faith, 1000);
+    religion::recompute_followers(foreign_city);
+    let own = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    g.units
+        .get_mut(own)
         .unwrap()
-        .visible
-        .remove(&PlotId(11));
+        .promotions
+        .insert("martyr".into());
+    g.systems.religion.promotion_choices.insert(
+        own,
+        vec!["orator".into(), "martyr".into(), "debater".into()],
+    );
     let enemy = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(faith), 3);
     g.systems
         .religion
         .promotion_choices
         .insert(enemy, vec!["debater".into()]);
-    let obs = religion::observe(&r, &g, PlayerId(0)).unwrap();
-    assert!(!obs.own_pressure.contains_key(&b));
-    assert!(!obs.city_majorities.contains_key(&b));
-    assert!(!obs.pending_promotions.contains_key(&enemy));
+    let mut sim = c6_sim::Simulator {
+        rules: std::sync::Arc::new(r),
+        game: g,
+    };
+    let view = sim.player_view().unwrap();
+    assert!(view.own_city_religious_pressure(b).is_none());
+    assert_eq!(view.known_city_majority(b), Some(Some(faith)));
+    assert_eq!(
+        view.pending_apostle_promotion_choices(own)
+            .collect::<Vec<_>>(),
+        ["orator", "debater"]
+    );
+    assert!(
+        view.pending_apostle_promotion_choices(enemy)
+            .next()
+            .is_none()
+    );
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .visible
+        .remove(&PlotId(11));
+    assert_eq!(sim.player_view().unwrap().known_city_majority(b), None);
 }
 #[test]
 fn every_current_belief_category_is_selectable_through_its_actual_decision() {

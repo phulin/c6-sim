@@ -312,18 +312,24 @@ fn blocked_reward_keeps_completion_faith_and_survives_city_transfer() {
     let pending = &sim.game.systems.religion.pending_unit_grants;
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].religion, Some(faith));
-    assert_eq!(
-        religion::observe(&sim.rules, &sim.game, PlayerId(0))
-            .unwrap()
-            .pending_unit_grants
-            .len(),
-        1
-    );
+    {
+        let view = sim.player_view().unwrap();
+        let mut grants = view.pending_religious_unit_grants();
+        assert_eq!(grants.next().unwrap().religion, Some(faith));
+        assert!(grants.next().is_none());
+    }
+    let mut foreign = Simulator {
+        rules: Arc::clone(&sim.rules),
+        game: sim.game.clone(),
+    };
+    foreign.game.active_player = PlayerId(1);
     assert!(
-        religion::observe(&sim.rules, &sim.game, PlayerId(1))
+        foreign
+            .player_view()
             .unwrap()
-            .pending_unit_grants
-            .is_empty()
+            .pending_religious_unit_grants()
+            .next()
+            .is_none()
     );
     let other = sim.game.world.religions.insert(Religion {
         founder: PlayerId(0),
