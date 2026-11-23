@@ -1198,10 +1198,26 @@ fn purchased_archer_completes_the_exact_recipient_quest() {
     issue(&mut s, B, quest.clone());
     engine::grant_research(&s.rules, &mut s.game, A, "archery", false).unwrap();
     open_land_unit_deployment(&mut s, city);
+    let center = s.game.cities.get(city).unwrap().plot;
+    s.game.active_player = A;
+    let (warrior, _) = s
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == A && unit.plot == center && unit.kind == "warrior")
+        .unwrap();
+    let move_out = s
+        .game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .map(|to| Command::MoveUnit { unit: warrior, to })
+        .find(|command| s.validate(A, command).is_ok())
+        .unwrap();
+    s.execute(A, move_out).unwrap();
     let item = Production::Unit("archer".into());
     s.game.players.get_mut(A).unwrap().gold =
         query::purchase_cost(&s.rules, &s.game, A, city, &item, false).unwrap();
-    s.game.active_player = A;
     s.execute(
         A,
         Command::Purchase {
