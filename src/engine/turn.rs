@@ -307,7 +307,18 @@ fn begin_activation(
     crate::congress::refresh_stock_emergency_proposals(game, actor);
     ready_player(rules, game, actor);
     if rules.id == crate::content::STOCK_RULESET_ID && crate::npc::barbarian(game) == Some(actor) {
-        events.extend(crate::npc::on_round(rules, game));
+        events.extend(crate::npc::begin_scout_activation(rules, game));
+        settle_semantic_effects(rules, game, events);
+        if crate::npc::scout_birth_sight_pending(game) {
+            crate::visibility::refresh_visibility_for_owners(
+                rules,
+                game,
+                None,
+                &std::collections::BTreeSet::from([actor]),
+                &[],
+            );
+        }
+        crate::npc::finish_scout_activation(rules, game);
         settle_semantic_effects(rules, game, events);
     }
     true
