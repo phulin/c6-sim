@@ -1,5 +1,6 @@
 //! Borrowed construction queries over one player's disclosed facts.
 use super::*;
+use crate::civilization::ReplacementIndex;
 use crate::production::{QueueEdit, can_swap_active, check_append, check_direct_selection};
 use std::cell::{Cell, RefCell};
 
@@ -33,6 +34,7 @@ pub(crate) struct ConstructionView<'a, 'r> {
     published_sightings: bool,
     actor: &'r Player,
     catalog: Option<ConstructionCatalog<'a, 'r>>,
+    replacements: OnceCell<ReplacementIndex<'r>>,
     luxury_player: OnceCell<Player>,
     trader_capacity: OnceCell<bool>,
     district_pricing: OnceCell<Option<crate::district_pricing::Context>>,
@@ -84,6 +86,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             published_sightings: false,
             actor: game.players.get(actor)?,
             catalog: compiled.map(ConstructionCatalog::new),
+            replacements: OnceCell::new(),
             luxury_player: OnceCell::new(),
             trader_capacity: OnceCell::new(),
             district_pricing: OnceCell::new(),
@@ -364,7 +367,10 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
 
     pub(crate) fn content_for_category(&self, category: ConstructionCategory) -> ContentAccess<'_> {
         let player = self.player_with_luxuries_if(self.category_needs_luxuries(category));
-        ContentAccess::indexed(self.quotes.rules, player)
+        let replacements = self
+            .replacements
+            .get_or_init(|| ReplacementIndex::new(self.quotes.rules, self.actor));
+        ContentAccess::with_replacements(self.quotes.rules, player, replacements)
     }
 
     fn category_needs_luxuries(&self, category: ConstructionCategory) -> bool {
@@ -1574,6 +1580,54 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn construction_categories_share_identity_with_separate_luxury_projections() {
+        let (mut sim, [city, _], _) = fixture();
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get(actor).unwrap();
+        let rules = Arc::make_mut(&mut sim.rules);
+        let mut luxury = rules.resources["silk"].clone();
+        luxury.reveal_technology = None;
+        rules.resources.insert("test_luxury".into(), luxury);
+        let mut scout = rules.units["scout"].clone();
+        scout.requirements.resource = Some("test_luxury".into());
+        rules.units.insert("authored_scout".into(), scout);
+        rules.unique_content.insert(
+            "authored_scout".into(),
+            civilization::UniqueContent {
+                constructible: true,
+                kind: ContentKind::Unit,
+                civilization: Some(player.civilization.clone()),
+                leader: Some(player.leader.clone()),
+                replaces: Some("scout".into()),
+            },
+        );
+        let plot = sim.game.cities.get(city).unwrap().plot;
+        sim.game.board.get_mut(plot).unwrap().resource = Some("test_luxury".into());
+        let view = ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap();
+        assert!(view.replacements.get().is_none());
+        let plain = view.content_for_category(ConstructionCategory::Repairs);
+        assert!(view.luxury_player.get().is_none());
+        assert!(!plain.player.resources.contains_key("test_luxury"));
+        assert_eq!(
+            plain.replacement_for(ContentKind::Unit, "scout"),
+            "authored_scout"
+        );
+
+        let units = view.content_for_category(ConstructionCategory::Units);
+        assert_eq!(units.player.resources.get("test_luxury"), Some(&1));
+        assert_eq!(
+            units.replacement_for(ContentKind::Unit, "scout"),
+            "authored_scout"
+        );
+        let plain = view.content_for_category(ConstructionCategory::Repairs);
+        assert!(!plain.player.resources.contains_key("test_luxury"));
+        assert_eq!(
+            plain.replacement_for(ContentKind::Unit, "scout"),
+            "authored_scout"
+        );
     }
 
     #[test]

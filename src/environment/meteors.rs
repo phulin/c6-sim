@@ -1,6 +1,6 @@
 use super::{DisasterKind, Event, damage_improvement};
 use crate::{
-    civilization::ContentAccess,
+    civilization::{ContentAccess, ReplacementIndex},
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Player, PlayerKind, Plot},
     query,
@@ -62,7 +62,8 @@ pub(super) fn resolve(game: &mut Game, plot: PlotId, severity: u32) {
 }
 
 fn strongest_cavalry<'a>(rules: &'a Ruleset, player: &Player) -> Option<&'a str> {
-    let content = ContentAccess::indexed(rules, player);
+    let replacements = ReplacementIndex::new(rules, player);
+    let content = ContentAccess::with_replacements(rules, player, &replacements);
     rules
         .units
         .iter()

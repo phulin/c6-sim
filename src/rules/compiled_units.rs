@@ -133,7 +133,7 @@ mod tests {
     use super::*;
     use crate::rules::rule_keys::RuleKey;
     use crate::{
-        civilization::ContentAccess,
+        civilization::{ContentAccess, ReplacementIndex},
         model::{Unit, UnitStore},
         research::membership::Domains,
         resources::ResourceTypeNames,
@@ -402,7 +402,8 @@ mod tests {
                 .map(|(key, _)| key.as_str().to_owned())
                 .collect::<Vec<_>>();
             assert_eq!(observed, expected);
-            let authored = ContentAccess::indexed(&rules, player);
+            let replacements = ReplacementIndex::new(&rules, player);
+            let authored = ContentAccess::with_replacements(&rules, player, &replacements);
             assert_eq!(
                 observed,
                 rules

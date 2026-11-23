@@ -186,22 +186,11 @@ struct Replacement<'a> {
     key: &'a str,
 }
 
-pub(crate) struct ContentAccess<'a> {
-    pub(crate) rules: &'a Ruleset,
-    pub(crate) player: &'a Player,
-    replacements: Option<Vec<Replacement<'a>>>,
-}
-impl<'a> ContentAccess<'a> {
-    pub(crate) fn new(rules: &'a Ruleset, player: &'a Player) -> Self {
-        Self {
-            rules,
-            player,
-            replacements: None,
-        }
-    }
+/// Replacement entries shared by queries for one civilization and leader.
+pub(crate) struct ReplacementIndex<'a>(Vec<Replacement<'a>>);
 
-    /// Borrow the owner's replacement entries for a pass that needs repeated lookups.
-    pub(crate) fn indexed(rules: &'a Ruleset, player: &'a Player) -> Self {
+impl<'a> ReplacementIndex<'a> {
+    pub(crate) fn new(rules: &'a Ruleset, player: &Player) -> Self {
         let replacements = rules
             .unique_content
             .iter()
@@ -214,6 +203,39 @@ impl<'a> ContentAccess<'a> {
                 })
             })
             .collect();
+        Self(replacements)
+    }
+
+    fn replacement_for<'b>(&'b self, kind: ContentKind, base: &'b str) -> &'b str {
+        // Entries keep catalog key order, so the first matching replacement wins.
+        self.0
+            .iter()
+            .find(|entry| entry.kind == kind && entry.base == base)
+            .map_or(base, |entry| entry.key)
+    }
+}
+
+pub(crate) struct ContentAccess<'a> {
+    pub(crate) rules: &'a Ruleset,
+    pub(crate) player: &'a Player,
+    replacements: Option<&'a ReplacementIndex<'a>>,
+}
+
+impl<'a> ContentAccess<'a> {
+    pub(crate) fn new(rules: &'a Ruleset, player: &'a Player) -> Self {
+        Self {
+            rules,
+            player,
+            replacements: None,
+        }
+    }
+
+    /// Use an index built from these rules for the same civilization and leader.
+    pub(crate) fn with_replacements(
+        rules: &'a Ruleset,
+        player: &'a Player,
+        replacements: &'a ReplacementIndex<'a>,
+    ) -> Self {
         Self {
             rules,
             player,
@@ -239,14 +261,10 @@ impl<'a> ContentAccess<'a> {
     }
 
     pub(crate) fn replacement_for<'b>(&'b self, kind: ContentKind, base: &'b str) -> &'b str {
-        let Some(replacements) = &self.replacements else {
-            return replacement_for(self.rules, self.player, kind, base);
-        };
-        // Entries keep catalog key order, so the first matching replacement wins.
-        replacements
-            .iter()
-            .find(|entry| entry.kind == kind && entry.base == base)
-            .map_or(base, |entry| entry.key)
+        match self.replacements {
+            Some(replacements) => replacements.replacement_for(kind, base),
+            None => replacement_for(self.rules, self.player, kind, base),
+        }
     }
 }
 
@@ -447,7 +465,8 @@ mod tests {
                 },
             ),
         ]);
-        let content = ContentAccess::indexed(&rules, &player);
+        let replacements = ReplacementIndex::new(&rules, &player);
+        let content = ContentAccess::with_replacements(&rules, &player, &replacements);
         assert_eq!(
             content.replacement_for(ContentKind::Unit, "base"),
             "c_generated"
@@ -465,7 +484,8 @@ mod tests {
         assert!(content.available(ContentKind::Unit, "z_replacement"));
 
         rules.unique_content.remove("c_generated");
-        let content = ContentAccess::indexed(&rules, &player);
+        let replacements = ReplacementIndex::new(&rules, &player);
+        let content = ContentAccess::with_replacements(&rules, &player, &replacements);
         assert_eq!(
             content.replacement_for(ContentKind::Unit, "base"),
             "z_replacement"
