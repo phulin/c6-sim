@@ -55,6 +55,7 @@ pub(super) fn resolve(game: &mut Game, plot: PlotId, severity: u32) {
         epicenter: plot,
         severity,
         affected: vec![plot],
+        river: None,
     });
 }
 

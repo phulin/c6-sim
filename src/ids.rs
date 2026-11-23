@@ -24,7 +24,8 @@ ids!(
     TradeRouteId,
     ReligionId,
     DistrictId,
-    PlotId
+    PlotId,
+    RiverId
 );
 
 /// Merge two sorted, unique sequences, yielding each value once.

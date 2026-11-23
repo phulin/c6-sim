@@ -177,6 +177,26 @@ pub enum DisasterKind {
     NuclearAccident,
     MeteorShower,
 }
+
+#[derive(Clone, Copy)]
+struct DisasterOccurrence {
+    kind: DisasterKind,
+    epicenter: PlotId,
+    severity: u32,
+    river: Option<RiverId>,
+}
+
+impl DisasterOccurrence {
+    fn new(kind: DisasterKind, epicenter: PlotId, severity: u32) -> Self {
+        Self {
+            kind,
+            epicenter,
+            severity,
+            river: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     Disaster {
@@ -185,6 +205,8 @@ pub enum Event {
         epicenter: PlotId,
         severity: u32,
         affected: Vec<PlotId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        river: Option<RiverId>,
     },
     SeaRise {
         turn: u32,
@@ -225,6 +247,9 @@ pub struct State {
     /// Cumulative flood events for each Floodplains tile's first mapped river.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub river_flood_history: Option<BTreeMap<PlotId, u32>>,
+    /// Cumulative resolved flood events for each explicit river.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explicit_river_flood_history: Option<BTreeMap<RiverId, u32>>,
     /// Exclusive end turn of an ordinary volcano's active period.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub volcano_active_until: BTreeMap<PlotId, u32>,
@@ -642,16 +667,7 @@ pub(crate) fn city_yield_adjustment_with_power(
     result
 }
 fn great_bath_faith(game: &Game, plot: PlotId) -> i32 {
-    let count = game
-        .systems
-        .environment
-        .river_flood_history
-        .as_ref()
-        .and_then(|history| history.get(&plot))
-        .copied()
-        .unwrap_or(0);
-    if count > 0
-        && game.board.get(plot).is_some_and(floodplain)
+    if game.board.get(plot).is_some_and(floodplain)
         && game
             .world
             .wonders
@@ -659,6 +675,17 @@ fn great_bath_faith(game: &Game, plot: PlotId) -> i32 {
             .and_then(|&city| game.cities.get(city))
             .is_some_and(|c| c.territory.contains(&plot))
     {
+        let count = if let Some(river) = game.board.first_floodplain_river(plot) {
+            river_flood_count(game, river)
+        } else {
+            game.systems
+                .environment
+                .river_flood_history
+                .as_ref()
+                .and_then(|history| history.get(&plot))
+                .copied()
+                .unwrap_or_default()
+        };
         return i32::try_from(count).unwrap_or(i32::MAX).saturating_mul(100);
     }
     0
@@ -1055,6 +1082,11 @@ pub fn resolve_disaster(
         return;
     }
     let severity = severity.clamp(1, 3);
+    if kind == DisasterKind::Flood {
+        let river = game.board.first_floodplain_river(epicenter);
+        resolve_selected_river_flood(rules, game, epicenter, severity, river);
+        return;
+    }
     if kind == DisasterKind::NuclearAccident {
         reactors::resolve_accident(rules, game, epicenter, severity);
         return;
@@ -1071,43 +1103,75 @@ pub fn resolve_disaster(
         meteors::resolve(game, epicenter, severity);
         return;
     }
-    let (affected, flood_protection) = if kind == DisasterKind::Flood {
-        let flood = river_flood(game, epicenter, severity);
-        if flood.affected.is_empty() {
-            return;
-        }
-        record_river_flood(game, flood.floodplains);
-        (flood.affected, flood.protection)
-    } else if let Some(storm) = kind.storm_profile(severity) {
-        (storm.footprint(game, epicenter), (false, false))
+    let affected = if let Some(storm) = kind.storm_profile(severity) {
+        storm.footprint(game, epicenter)
     } else if kind == DisasterKind::Volcano {
-        (
-            volcanic_footprint(game, epicenter, severity),
-            (false, false),
-        )
+        volcanic_footprint(game, epicenter, severity)
     } else {
-        (disaster_footprint(game, kind, epicenter), (false, false))
+        disaster_footprint(game, kind, epicenter)
     };
     resolve_disaster_footprint(
         rules,
         game,
-        kind,
-        epicenter,
-        severity,
+        DisasterOccurrence::new(kind, epicenter, severity),
         affected,
-        flood_protection,
+        (false, false),
     );
+}
+
+/// Resolve a particular river's flood. Returns false if the epicenter is ineligible for that river.
+pub fn resolve_river_flood(
+    rules: &Ruleset,
+    game: &mut Game,
+    river: RiverId,
+    epicenter: PlotId,
+    severity: u32,
+) -> bool {
+    resolve_selected_river_flood(rules, game, epicenter, severity.clamp(1, 3), Some(river))
+}
+
+fn resolve_selected_river_flood(
+    rules: &Ruleset,
+    game: &mut Game,
+    epicenter: PlotId,
+    severity: u32,
+    river: Option<RiverId>,
+) -> bool {
+    let Some(flood) = river_flood(game, epicenter, severity, river) else {
+        return false;
+    };
+    if flood.affected.is_empty() {
+        return false;
+    }
+    record_river_flood(game, river, flood.floodplains);
+    resolve_disaster_footprint(
+        rules,
+        game,
+        DisasterOccurrence {
+            kind: DisasterKind::Flood,
+            epicenter,
+            severity,
+            river,
+        },
+        flood.affected,
+        flood.protection,
+    );
+    true
 }
 
 fn resolve_disaster_footprint(
     rules: &Ruleset,
     game: &mut Game,
-    kind: DisasterKind,
-    epicenter: PlotId,
-    severity: u32,
+    occurrence: DisasterOccurrence,
     affected: Vec<PlotId>,
     (dam_protected, bath_protected): (bool, bool),
 ) {
+    let DisasterOccurrence {
+        kind,
+        epicenter,
+        severity,
+        river,
+    } = occurrence;
     let climate_phase = game.systems.environment.climate_phase;
     let volcano_profile = (kind == DisasterKind::Volcano)
         .then(|| crate::geography::volcano_profile(game, epicenter))
@@ -1330,6 +1394,7 @@ fn resolve_disaster_footprint(
         epicenter,
         severity,
         affected,
+        river,
     });
 }
 fn plan_ice_melt(game: &mut Game) {
@@ -1652,8 +1717,17 @@ fn update_era_and_disasters(rules: &Ruleset, game: &mut Game, sea_level_event: b
             era,
         });
     }
-    if !sea_level_event && let Some((kind, plot, severity)) = draw_world_disaster(game) {
-        if kind == DisasterKind::Drought {
+    if !sea_level_event
+        && let Some(DisasterOccurrence {
+            kind,
+            epicenter: plot,
+            severity,
+            river,
+        }) = draw_world_disaster(game)
+    {
+        if kind == DisasterKind::Flood {
+            resolve_selected_river_flood(rules, game, plot, severity, river);
+        } else if kind == DisasterKind::Drought {
             resolve_drought(game, plot, severity, true);
         } else {
             resolve_disaster(rules, game, kind, plot, severity);
@@ -1694,6 +1768,18 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         .any(|(&plot, &count)| game.board.get(plot).is_none() || count == 0)
     {
         return Err("invalid river flood history".into());
+    }
+    if state
+        .explicit_river_flood_history
+        .iter()
+        .flatten()
+        .any(|(&river, &count)| game.board.river_floodplains(river).is_none() || count == 0)
+        || state.events.iter().any(|event| {
+            matches!(event, Event::Disaster { kind, river: Some(river), .. }
+                if *kind != DisasterKind::Flood || game.board.river_floodplains(*river).is_none())
+        })
+    {
+        return Err("invalid explicit river flood history".into());
     }
     if state
         .eras

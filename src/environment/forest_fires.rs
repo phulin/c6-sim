@@ -74,6 +74,7 @@ fn record(game: &mut Game, epicenter: PlotId, severity: u32, affected: Vec<PlotI
         epicenter,
         severity,
         affected,
+        river: None,
     });
 }
 

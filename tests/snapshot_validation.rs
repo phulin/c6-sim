@@ -59,6 +59,62 @@ fn snapshot_preserves_the_current_gameplay_stream() {
     assert_eq!(legacy.game.rng.gameplay.below(12), Some(1));
 }
 
+#[test]
+fn snapshot_preserves_explicit_river_order_and_rebuilds_the_selected_rivers_history() {
+    use c6_sim::environment::{resolve_river_flood, river_flood_count};
+
+    let mut sim = simulator();
+    let legacy: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    assert!(legacy["game"]["board"].get("rivers").is_none());
+    assert!(legacy["game"]["board"].get("river_registrations").is_none());
+    let legacy_loaded =
+        Simulator::from_snapshot_json(sim.rules.clone(), &legacy.to_string()).unwrap();
+    assert_eq!(
+        legacy_loaded.game.board.river_edges,
+        sim.game.board.river_edges
+    );
+
+    let (plot, across) = sim
+        .game
+        .board
+        .river_edges
+        .iter()
+        .flat_map(|&(a, b)| [(a, b), (b, a)])
+        .find(|&(bank, _)| {
+            sim.game.board.get(bank).unwrap().feature == Some(c6_sim::model::Feature::Floodplains)
+        })
+        .unwrap();
+    let first = RiverId(18);
+    let second = RiverId(5);
+    let board = &mut sim.game.board;
+    assert!(board.register_river(first));
+    assert!(board.set_river_id(plot, across, second));
+    assert!(board.set_river_floodplains(first, [plot]));
+    assert!(board.set_river_floodplains(second, [plot]));
+    assert!(resolve_river_flood(
+        &sim.rules,
+        &mut sim.game,
+        second,
+        plot,
+        1
+    ));
+    let saved = sim.snapshot_json().unwrap();
+    let mut without_history: Value = serde_json::from_str(&saved).unwrap();
+    assert!(
+        without_history["game"]["systems"]["environment"]
+            .as_object_mut()
+            .unwrap()
+            .remove("explicit_river_flood_history")
+            .is_some()
+    );
+    let rebuilt = Simulator::from_snapshot_json(sim.rules, &without_history.to_string()).unwrap();
+    assert_eq!(rebuilt.game.board.river_ids_at(plot), [second]);
+    assert_eq!(rebuilt.game.board.first_floodplain_river(plot), Some(first));
+    assert_eq!(river_flood_count(&rebuilt.game, first), 0);
+    assert_eq!(river_flood_count(&rebuilt.game, second), 1);
+    assert_eq!(rebuilt.snapshot_json().unwrap(), saved);
+}
+
 #[track_caller]
 fn reject(change: impl FnOnce(&mut Value)) {
     let sim = simulator();
@@ -86,6 +142,34 @@ fn malformed_board_and_identity_rejected_without_panicking() {
     reject(|v| {
         let p = &mut v["game"]["board"]["plots"][0]["river"];
         *p = (!p.as_bool().unwrap()).into();
+    });
+}
+
+#[test]
+fn malformed_explicit_river_registrations_are_rejected() {
+    reject(|v| {
+        let board = &mut v["game"]["board"];
+        board["rivers"] = serde_json::json!([[3, []], [3, []]]);
+    });
+    reject(|v| {
+        let board = &mut v["game"]["board"];
+        board["rivers"] = serde_json::json!([[3, [999999]]]);
+    });
+    reject(|v| {
+        let board = &mut v["game"]["board"];
+        let edge = board["river_edges"][0].clone();
+        board["rivers"] = serde_json::json!([[3, []]]);
+        board["river_registrations"] = serde_json::json!([[edge, 3], [edge, 3]]);
+    });
+    reject(|v| {
+        let board = &mut v["game"]["board"];
+        let edge = board["river_edges"][0].clone();
+        board["river_registrations"] = serde_json::json!([[edge, 3]]);
+    });
+    reject(|v| {
+        let board = &mut v["game"]["board"];
+        board["rivers"] = serde_json::json!([[3, []]]);
+        board["river_registrations"] = serde_json::json!([[[0, 999999], 3]]);
     });
 }
 

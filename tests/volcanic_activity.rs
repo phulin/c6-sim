@@ -61,6 +61,7 @@ fn current_eruptions(game: &Game) -> Vec<(PlotId, u32, &[PlotId])> {
                 epicenter,
                 severity,
                 affected,
+                ..
             } if *turn == game.turn => Some((*epicenter, *severity, affected.as_slice())),
             _ => None,
         })

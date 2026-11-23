@@ -70,10 +70,22 @@ fn flood_definitions() -> impl Iterator<Item = WeatherDefinition> {
     })
 }
 
-// Physical components and legacy connected corridors each get one lottery entry per severity.
-fn flood_rivers(game: &Game) -> Vec<Vec<PlotId>> {
-    let network = RiverNetwork::new(game.board.geometry(), &game.board.river_edges);
-    let mut physical = BTreeMap::<RiverEdge, Vec<PlotId>>::new();
+struct FloodSites {
+    river: Option<RiverId>,
+    epicenters: Vec<PlotId>,
+}
+
+// Each authored river, inferred component and legacy corridor gets one entry per severity.
+fn flood_rivers(game: &Game) -> Vec<FloodSites> {
+    let network = RiverNetwork::for_board(&game.board);
+    let explicit = game.board.rivers().filter_map(|(river, _)| {
+        let epicenters = river_flood_candidates(game, river);
+        (!epicenters.is_empty()).then_some(FloodSites {
+            river: Some(river),
+            epicenters,
+        })
+    });
+    let mut inferred = BTreeMap::<RiverEdge, Vec<PlotId>>::new();
     let mut legacy = Vec::new();
     let mut visited = BTreeSet::new();
     for plot in game
@@ -82,7 +94,7 @@ fn flood_rivers(game: &Game) -> Vec<Vec<PlotId>> {
         .filter(|&id| disaster_eligible(game, DisasterKind::Flood, id))
     {
         if let Some((river, _)) = network.river_at(plot) {
-            physical.entry(river).or_default().push(plot);
+            inferred.entry(river).or_default().push(plot);
         } else if !visited.contains(&plot) {
             let corridor = legacy_river_corridor(&game.board, plot);
             visited.extend(corridor.iter().copied());
@@ -91,7 +103,17 @@ fn flood_rivers(game: &Game) -> Vec<Vec<PlotId>> {
             }
         }
     }
-    physical.into_values().chain(legacy).collect()
+    explicit
+        .chain(
+            inferred
+                .into_values()
+                .chain(legacy)
+                .map(|epicenters| FloodSites {
+                    river: None,
+                    epicenters,
+                }),
+        )
+        .collect()
 }
 
 impl WeatherDefinition {
@@ -159,7 +181,7 @@ fn weighted_choice<'a, T>(
     None
 }
 
-pub(super) fn draw_world_disaster(game: &mut Game) -> Option<(DisasterKind, PlotId, u32)> {
+pub(super) fn draw_world_disaster(game: &mut Game) -> Option<DisasterOccurrence> {
     let opening = disaster_opening_turn(game);
     if game.turn <= opening {
         return None;
@@ -206,16 +228,23 @@ pub(super) fn draw_world_disaster(game: &mut Game) -> Option<(DisasterKind, Plot
     )? {
         WorldEvent::Weather(event) => {
             let plot = event.find_location(game)?;
-            Some((event.kind, plot, event.severity))
+            Some(DisasterOccurrence::new(event.kind, plot, event.severity))
         }
         WorldEvent::Flood { river, severity } => {
             let locations = &rivers[river];
-            let index = game.rng.gameplay.below(locations.len() as u32)? as usize;
-            Some((DisasterKind::Flood, locations[index], severity))
+            let index = game.rng.gameplay.below(locations.epicenters.len() as u32)? as usize;
+            Some(DisasterOccurrence {
+                kind: DisasterKind::Flood,
+                epicenter: locations.epicenters[index],
+                severity,
+                river: locations.river,
+            })
         }
-        WorldEvent::Reactor { severity, plot } => {
-            Some((DisasterKind::NuclearAccident, plot, severity))
-        }
+        WorldEvent::Reactor { severity, plot } => Some(DisasterOccurrence::new(
+            DisasterKind::NuclearAccident,
+            plot,
+            severity,
+        )),
     }
 }
 
@@ -252,6 +281,57 @@ mod tests {
         hex::Board,
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn scheduled_flood_keeps_the_selected_identity_at_a_shared_epicenter() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(84, 54, true, Plot::default());
+        game.systems.environment.hazards.clear();
+        game.turn = disaster_opening_turn(&game) + 1;
+        game.world.turn_limit = game.turn;
+        let shared = PlotId(250);
+        let banks = game.board.neighbors(shared);
+        let first = RiverId(11);
+        let second = RiverId(2);
+        assert!(game.board.set_river_id(shared, banks[0], first));
+        assert!(game.board.set_river_id(shared, banks[1], second));
+        for river in [first, second] {
+            assert!(game.board.set_river_floodplains(river, [shared]));
+        }
+        game.board.get_mut(shared).unwrap().feature = Some(Feature::Floodplains);
+        assert_eq!(
+            flood_rivers(&game)
+                .into_iter()
+                .map(|sites| (sites.river, sites.epicenters))
+                .collect::<Vec<_>>(),
+            [(Some(first), vec![shared]), (Some(second), vec![shared])]
+        );
+
+        let (seed, expected) = (0..2000)
+            .find_map(|seed| {
+                game.rng.gameplay = Rng::stock_gameplay(seed);
+                matches!(
+                    draw_world_disaster(&mut game),
+                    Some(DisasterOccurrence {
+                        kind: DisasterKind::Flood, epicenter: plot, river: Some(river), ..
+                    })
+                        if plot == shared && river == second
+                )
+                .then(|| (seed, game.rng.gameplay.clone()))
+            })
+            .expect("the second river must have its own lottery entry");
+        game.rng.gameplay = Rng::stock_gameplay(seed);
+        on_round(&rules, &mut game);
+        assert!(matches!(
+            game.systems.environment.events.last(),
+            Some(Event::Disaster { kind: DisasterKind::Flood, epicenter, river: Some(river), .. })
+                if *epicenter == shared && *river == second
+        ));
+        assert_eq!(river_flood_count(&game, first), 0);
+        assert_eq!(river_flood_count(&game, second), 1);
+        assert_eq!(game.rng.gameplay, expected);
+    }
 
     #[test]
     fn enabled_strong_weather_weights_scale_with_signed_temperature() {

@@ -3297,6 +3297,92 @@ fn great_bath_uses_only_the_first_river_at_an_overlapping_floodplain() {
 }
 
 #[test]
+fn explicit_rivers_use_their_own_floodplains_and_history_at_a_shared_bank() {
+    let (rules, mut game, actor, city, _) = fixture();
+    river_board(&mut game);
+    let shared = at(&game, 4, 9);
+    let first_bank = at(&game, 5, 8);
+    let second_bank = at(&game, 4, 8);
+    let extra_bank = at(&game, 2, 8);
+    let first = RiverId(12);
+    let second = RiverId(2);
+    assert!(game.board.register_river(first));
+    assert!(game.board.set_river_id(shared, second_bank, second));
+    assert!(game.board.set_river_id(shared, first_bank, first));
+    assert!(game.board.set_river_id(extra_bank, at(&game, 2, 7), second));
+    assert!(
+        game.board
+            .set_river_floodplains(first, [shared, first_bank])
+    );
+    assert!(
+        game.board
+            .set_river_floodplains(second, [shared, second_bank])
+    );
+    for plot in [shared, first_bank, second_bank, extra_bank] {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.feature = Some(Feature::Floodplains);
+        game.cities.get_mut(city).unwrap().territory.insert(plot);
+    }
+
+    assert_eq!(game.board.river_ids_at(shared), [second, first]);
+    assert_eq!(game.board.first_floodplain_river(shared), Some(first));
+    assert_eq!(river_flood_candidates(&game, second), [second_bank, shared]);
+    assert_eq!(
+        river_flood_footprint(&game, second, shared),
+        [second_bank, shared]
+    );
+    assert_eq!(
+        disaster_footprint(&game, DisasterKind::Flood, shared),
+        [first_bank, shared]
+    );
+    assert!(!disaster_eligible(&game, DisasterKind::Flood, extra_bank));
+    assert!(!resolve_river_flood(
+        &rules, &mut game, second, first_bank, 1
+    ));
+    assert_eq!(river_flood_count(&game, second), 0);
+
+    assert!(resolve_river_flood(&rules, &mut game, second, shared, 1));
+    assert!(matches!(
+        game.systems.environment.events.last(),
+        Some(Event::Disaster { river: Some(id), epicenter, .. })
+            if *id == second && *epicenter == shared
+    ));
+    assert_eq!(river_flood_count(&game, first), 0);
+    assert_eq!(river_flood_count(&game, second), 1);
+    game.board.get_mut(first_bank).unwrap().wonder = Some("great_bath".into());
+    game.world.wonders.insert("great_bath".into(), city);
+    assert_eq!(plot_yield_adjustment(&game, first_bank).faith, 0);
+    assert_eq!(plot_yield_adjustment(&game, shared).faith, 0);
+    assert_eq!(plot_yield_adjustment(&game, second_bank).faith, 100);
+    assert_eq!(plot_yield_adjustment(&game, extra_bank).faith, 0);
+
+    assert!(
+        game.board
+            .set_river_floodplains(second, [shared, second_bank, extra_bank])
+    );
+    assert_eq!(plot_yield_adjustment(&game, extra_bank).faith, 100);
+    let dam = add_power_test_district(&mut game, city, shared, "dam", None);
+    assert_eq!(river_flood_protection_for(&game, first), (true, false));
+    assert_eq!(river_flood_protection_for(&game, second), (true, false));
+    assert!(
+        game.board
+            .set_river_floodplains(second, [second_bank, extra_bank])
+    );
+    assert_eq!(river_flood_protection_for(&game, second), (false, false));
+    assert!(
+        game.board
+            .set_river_floodplains(second, [shared, second_bank, extra_bank])
+    );
+    assert!(resolve_river_flood(&rules, &mut game, first, shared, 1));
+    assert_eq!(river_flood_count(&game, first), 1);
+    assert_eq!(river_flood_count(&game, second), 1);
+    assert_eq!(plot_yield_adjustment(&game, shared).faith, 100);
+    game.districts.get_mut(dam).unwrap().pillaged = true;
+    assert_eq!(river_flood_protection_for(&game, first), (false, true));
+}
+
+#[test]
 fn desertification_removes_capped_credits_and_preserves_regrowth_and_great_bath_faith() {
     let (rules, mut game, actor, city, _) = fixture();
     river_board(&mut game);

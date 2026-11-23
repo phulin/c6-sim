@@ -1,5 +1,6 @@
 use super::*;
-use crate::hex::{Board, Hex, HexGeometry};
+pub(crate) use crate::hex::RiverEdge;
+use crate::hex::{Board, Hex, HexGeometry, river_edge};
 
 /// Setup level for naturally scheduled disasters. The saved representation
 /// matches the 0–4 setup scale.
@@ -490,6 +491,7 @@ pub(super) fn resolve_drought(game: &mut Game, epicenter: PlotId, severity: u32,
         epicenter,
         severity,
         affected,
+        river: None,
     });
 }
 
@@ -498,9 +500,7 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
         return false;
     };
     match kind {
-        DisasterKind::Flood => {
-            floodplain(p) || (p.river && floodable_land(p) && !has_river_edge(&game.board, id))
-        }
+        DisasterKind::Flood => flood_eligible(&game.board, id, p),
         DisasterKind::Drought => DroughtHistory::new(game).eligible(game, id),
         DisasterKind::Storm => query::is_water(p),
         DisasterKind::Hurricane => p.terrain == Terrain::Ocean,
@@ -552,7 +552,13 @@ pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
 /// resolve their later spread separately.
 pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) -> Vec<PlotId> {
     if kind == DisasterKind::Flood {
-        return river_flood(game, epicenter, 2).affected;
+        return river_flood(
+            game,
+            epicenter,
+            2,
+            game.board.first_floodplain_river(epicenter),
+        )
+        .map_or_else(Vec::new, |flood| flood.affected);
     }
     if kind == DisasterKind::Volcano {
         return volcanic_footprint(game, epicenter, 2);
@@ -607,9 +613,7 @@ pub(super) fn advance_weather(rules: &Ruleset, game: &mut Game) {
         resolve_disaster_footprint(
             rules,
             game,
-            w.kind,
-            w.plot,
-            w.severity,
+            DisasterOccurrence::new(w.kind, w.plot, w.severity),
             affected.into_iter().collect(),
             (false, false),
         );
@@ -779,12 +783,6 @@ pub(crate) fn floodplain(plot: &Plot) -> bool {
     plot.feature == Some(Feature::Floodplains) && floodable_land(plot)
 }
 
-pub(crate) type RiverEdge = (PlotId, PlotId);
-
-fn river_edge(a: PlotId, b: PlotId) -> RiverEdge {
-    (a.min(b), a.max(b))
-}
-
 fn has_river_edge(board: &Board, plot: PlotId) -> bool {
     let mut neighbors = [PlotId(0); 6];
     board
@@ -815,8 +813,7 @@ pub(crate) fn edges_sharing_river_vertex(
         })
 }
 
-/// Without river names or flow directions, a confluence is a single river
-/// system. The least edge in each component identifies that system.
+/// The least edge identifies each component of unassigned edges.
 pub(crate) struct RiverNetwork {
     rivers: BTreeMap<RiverEdge, River>,
     banks: BTreeMap<PlotId, BTreeMap<RiverEdge, usize>>,
@@ -830,7 +827,23 @@ pub(crate) struct River {
 
 impl RiverNetwork {
     pub(crate) fn new(geometry: HexGeometry, edges: &BTreeSet<RiverEdge>) -> Self {
-        let mut visited = BTreeSet::new();
+        Self::from_edges(geometry, edges, &[])
+    }
+
+    pub(super) fn for_board(board: &Board) -> Self {
+        Self::from_edges(
+            board.geometry(),
+            &board.river_edges,
+            board.river_registrations(),
+        )
+    }
+
+    fn from_edges(
+        geometry: HexGeometry,
+        edges: &BTreeSet<RiverEdge>,
+        registrations: &[(RiverEdge, RiverId)],
+    ) -> Self {
+        let mut visited: BTreeSet<_> = registrations.iter().map(|&(edge, _)| edge).collect();
         let mut rivers = BTreeMap::new();
         let mut banks = BTreeMap::<PlotId, BTreeMap<RiverEdge, usize>>::new();
         for &start in edges {
@@ -855,8 +868,7 @@ impl RiverNetwork {
         Self { rivers, banks }
     }
 
-    /// A tile with several physical rivers belongs to the river occupying the
-    /// most sides. Stable component order breaks ties.
+    /// Favor the inferred river occupying the most sides, with stable component order breaking ties.
     pub(crate) fn river_at(&self, plot: PlotId) -> Option<(RiverEdge, usize)> {
         self.banks
             .get(&plot)?
@@ -870,11 +882,6 @@ impl RiverNetwork {
             .get(&plot)
             .into_iter()
             .flat_map(|rivers| rivers.keys().copied())
-    }
-
-    /// Flood history uses the first recorded river for an overlapping Floodplains tile.
-    fn first_river_at(&self, plot: PlotId) -> Option<RiverEdge> {
-        self.rivers_at(plot).next()
     }
 
     pub(crate) fn river(&self, id: RiverEdge) -> &River {
@@ -908,6 +915,19 @@ fn legacy_river_eligible(board: &Board, plot: PlotId) -> bool {
         .get(plot)
         .is_some_and(|p| floodplain(p) || (p.river && floodable_land(p)))
         && !has_river_edge(board, plot)
+        && board.first_floodplain_river(plot).is_none()
+}
+
+fn flood_eligible(board: &Board, id: PlotId, tile: &Plot) -> bool {
+    if !floodplain(tile) {
+        return tile.river && legacy_river_eligible(board, id);
+    }
+    board.first_floodplain_river(id).is_some()
+        || board.river_ids_at(id).is_empty()
+        || board
+            .neighbors(id)
+            .into_iter()
+            .any(|other| board.is_river_crossing(id, other) && board.river_id(id, other).is_none())
 }
 
 pub(super) fn legacy_river_corridor(board: &Board, start: PlotId) -> BTreeSet<PlotId> {
@@ -926,14 +946,35 @@ pub(super) fn legacy_river_corridor(board: &Board, start: PlotId) -> BTreeSet<Pl
     found
 }
 
-/// Banks of the selected river, including stretches without Floodplains.
+/// The selected river's banks and any independently mapped Floodplains.
 pub fn river_corridor(game: &Game, start: PlotId) -> BTreeSet<PlotId> {
     let board = &game.board;
-    let network = RiverNetwork::new(board.geometry(), &board.river_edges);
-    flood_corridor(board, &network, start)
+    if let Some(river) = board
+        .first_floodplain_river(start)
+        .or_else(|| board.river_ids_at(start).first().copied())
+    {
+        return board
+            .river_registrations()
+            .iter()
+            .filter(|(_, id)| *id == river)
+            .flat_map(|&((a, b), _)| [a, b])
+            .chain(
+                board
+                    .river_floodplains(river)
+                    .into_iter()
+                    .flatten()
+                    .copied(),
+            )
+            .collect();
+    }
+    inferred_flood_corridor(board, &RiverNetwork::for_board(board), start)
 }
 
-fn flood_corridor(board: &Board, network: &RiverNetwork, start: PlotId) -> BTreeSet<PlotId> {
+fn inferred_flood_corridor(
+    board: &Board,
+    network: &RiverNetwork,
+    start: PlotId,
+) -> BTreeSet<PlotId> {
     let Some((river, _)) = network.river_at(start) else {
         return legacy_river_corridor(board, start);
     };
@@ -946,7 +987,7 @@ fn flood_corridor(board: &Board, network: &RiverNetwork, start: PlotId) -> BTree
         .collect()
 }
 
-fn mapped_floodplains(
+fn inferred_floodplains(
     board: &Board,
     network: &RiverNetwork,
     start: PlotId,
@@ -958,9 +999,27 @@ fn mapped_floodplains(
         .iter()
         .copied()
         .filter(|&plot| {
-            board.get(plot).is_some_and(floodplain) && network.first_river_at(plot) == river
+            board.get(plot).is_some_and(floodplain)
+                && board.first_floodplain_river(plot).is_none()
+                && network.rivers_at(plot).next() == river
         })
         .collect()
+}
+
+/// Currently floodable plots mapped to an explicit river, including shared members.
+pub fn river_flood_candidates(game: &Game, river: RiverId) -> Vec<PlotId> {
+    game.board
+        .river_floodplains(river)
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|&plot| game.board.get(plot).is_some_and(floodplain))
+        .collect()
+}
+
+/// Initial footprint of a particular river at ordinary severity.
+pub fn river_flood_footprint(game: &Game, river: RiverId, epicenter: PlotId) -> Vec<PlotId> {
+    river_flood(game, epicenter, 2, Some(river)).map_or_else(Vec::new, |flood| flood.affected)
 }
 
 fn add_river_flood(history: &mut BTreeMap<PlotId, u32>, floodplains: Vec<PlotId>) {
@@ -971,56 +1030,87 @@ fn add_river_flood(history: &mut BTreeMap<PlotId, u32>, floodplains: Vec<PlotId>
 }
 
 pub(crate) fn initialize_river_flood_history(game: &mut Game) {
-    if game.systems.environment.river_flood_history.is_some() {
+    let state = &mut game.systems.environment;
+    let rebuild_inferred = state.river_flood_history.is_none();
+    let rebuild_explicit = state.explicit_river_flood_history.is_none();
+    if !rebuild_inferred && !rebuild_explicit {
         return;
     }
-    let mut previous = game
-        .systems
-        .environment
-        .events
-        .iter()
-        .filter_map(|event| match event {
-            Event::Disaster {
-                kind: DisasterKind::Flood,
-                epicenter,
-                ..
-            } => Some(*epicenter),
-            _ => None,
-        })
-        .peekable();
-    if previous.peek().is_none() {
-        return;
-    }
+    let previous = state.events.iter().filter_map(|event| match event {
+        Event::Disaster {
+            kind: DisasterKind::Flood,
+            epicenter,
+            river,
+            ..
+        } if river.is_some() && rebuild_explicit || river.is_none() && rebuild_inferred => {
+            Some((*epicenter, *river))
+        }
+        _ => None,
+    });
     let board = &game.board;
-    let network = RiverNetwork::new(board.geometry(), &board.river_edges);
-    let mut history = BTreeMap::new();
-    for epicenter in previous {
-        let corridor = flood_corridor(board, &network, epicenter);
+    let network = std::cell::OnceCell::new();
+    for (epicenter, river) in previous {
+        if let Some(river) = river {
+            let count = state
+                .explicit_river_flood_history
+                .get_or_insert_with(BTreeMap::new)
+                .entry(river)
+                .or_default();
+            *count = count.saturating_add(1);
+        } else {
+            let network = network.get_or_init(|| RiverNetwork::for_board(board));
+            let corridor = inferred_flood_corridor(board, network, epicenter);
+            add_river_flood(
+                state.river_flood_history.get_or_insert_with(BTreeMap::new),
+                inferred_floodplains(board, network, epicenter, &corridor),
+            );
+        }
+    }
+}
+
+pub(super) fn record_river_flood(
+    game: &mut Game,
+    river: Option<RiverId>,
+    floodplains: Vec<PlotId>,
+) {
+    let state = &game.systems.environment;
+    if river.is_some() && state.explicit_river_flood_history.is_none()
+        || river.is_none() && state.river_flood_history.is_none()
+    {
+        initialize_river_flood_history(game);
+    }
+    let state = &mut game.systems.environment;
+    if let Some(river) = river {
+        let count = state
+            .explicit_river_flood_history
+            .get_or_insert_with(BTreeMap::new)
+            .entry(river)
+            .or_default();
+        *count = count.saturating_add(1);
+    } else {
         add_river_flood(
-            &mut history,
-            mapped_floodplains(board, &network, epicenter, &corridor),
+            state.river_flood_history.get_or_insert_with(BTreeMap::new),
+            floodplains,
         );
     }
-    game.systems.environment.river_flood_history = Some(history);
 }
 
-pub(super) fn record_river_flood(game: &mut Game, floodplains: Vec<PlotId>) {
-    initialize_river_flood_history(game);
-    let history = game
-        .systems
+/// The number of resolved floods in an explicit river's recorded history.
+pub fn river_flood_count(game: &Game, river: RiverId) -> u32 {
+    game.systems
         .environment
-        .river_flood_history
-        .get_or_insert_with(BTreeMap::new);
-    add_river_flood(history, floodplains);
+        .explicit_river_flood_history
+        .as_ref()
+        .and_then(|history| history.get(&river))
+        .copied()
+        .unwrap_or_default()
 }
 
-fn flood_protection(game: &Game, corridor: &BTreeSet<PlotId>) -> (bool, bool) {
-    let floodplains = || {
-        corridor
-            .iter()
-            .filter_map(|&id| game.board.get(id).filter(|p| floodplain(p)))
-    };
-    if floodplains().any(|p| {
+fn flood_protection<'a>(
+    game: &Game,
+    mut members: impl Iterator<Item = &'a Plot> + Clone,
+) -> (bool, bool) {
+    if members.clone().any(|p| {
         p.district
             .and_then(|id| game.districts.get(id))
             .is_some_and(|d| d.kind == "dam" && crate::production::district_operational(d))
@@ -1029,13 +1119,38 @@ fn flood_protection(game: &Game, corridor: &BTreeSet<PlotId>) -> (bool, bool) {
     }
     (
         false,
-        floodplains().any(|p| p.wonder.as_deref() == Some("great_bath")),
+        members.any(|p| p.wonder.as_deref() == Some("great_bath")),
+    )
+}
+
+fn inferred_flood_protection(game: &Game, corridor: &BTreeSet<PlotId>) -> (bool, bool) {
+    flood_protection(
+        game,
+        corridor
+            .iter()
+            .filter_map(|&id| game.board.get(id).filter(|p| floodplain(p))),
     )
 }
 
 /// The defenses actually responsible for mitigating a flood on this river.
 pub fn river_flood_protection(game: &Game, plot: PlotId) -> (bool, bool) {
-    flood_protection(game, &river_corridor(game, plot))
+    if let Some(river) = game.board.first_floodplain_river(plot) {
+        return river_flood_protection_for(game, river);
+    }
+    let network = RiverNetwork::for_board(&game.board);
+    inferred_flood_protection(game, &inferred_flood_corridor(&game.board, &network, plot))
+}
+
+/// The defenses on the Floodplains mapped to a particular river.
+pub fn river_flood_protection_for(game: &Game, river: RiverId) -> (bool, bool) {
+    flood_protection(
+        game,
+        game.board
+            .river_floodplains(river)
+            .into_iter()
+            .flatten()
+            .filter_map(|&plot| game.board.get(plot)),
+    )
 }
 
 pub(super) fn pillage_flood_building(rules: &Ruleset, district: &mut District) -> bool {
@@ -1074,23 +1189,44 @@ pub(super) struct RiverFlood {
     pub(super) floodplains: Vec<PlotId>,
 }
 
-pub(super) fn river_flood(game: &Game, start: PlotId, severity: u32) -> RiverFlood {
+pub(super) fn river_flood(
+    game: &Game,
+    start: PlotId,
+    severity: u32,
+    river: Option<RiverId>,
+) -> Option<RiverFlood> {
     let board = &game.board;
-    let network = RiverNetwork::new(board.geometry(), &board.river_edges);
-    let corridor = flood_corridor(board, &network, start);
-    let protection = flood_protection(game, &corridor);
-    let physical = has_river_edge(board, start);
-    let mut affected: Vec<_> = corridor
-        .iter()
-        .copied()
-        .filter(|&plot| !physical || board.get(plot).is_some_and(floodplain))
-        .collect();
+    let (mut affected, protection, floodplains) = if let Some(river) = river {
+        let affected = river_flood_candidates(game, river);
+        if !affected.contains(&start) {
+            return None;
+        }
+        (
+            affected,
+            river_flood_protection_for(game, river),
+            Vec::new(),
+        )
+    } else {
+        let network = RiverNetwork::for_board(board);
+        let corridor = inferred_flood_corridor(board, &network, start);
+        let physical = has_river_edge(board, start);
+        let affected = corridor
+            .iter()
+            .copied()
+            .filter(|&plot| !physical || board.get(plot).is_some_and(floodplain))
+            .collect();
+        (
+            affected,
+            inferred_flood_protection(game, &corridor),
+            inferred_floodplains(board, &network, start, &corridor),
+        )
+    };
     affected.sort_unstable_by_key(|&plot| (board.distance(start, plot), plot));
     affected.truncate(4 * severity as usize);
     affected.sort_unstable();
-    RiverFlood {
+    Some(RiverFlood {
         affected,
         protection,
-        floodplains: mapped_floodplains(board, &network, start, &corridor),
-    }
+        floodplains,
+    })
 }

@@ -116,6 +116,22 @@ fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
         river_plots.insert(a);
         river_plots.insert(z);
     }
+    let mut river_ids = BTreeSet::new();
+    for (id, members) in b.rivers() {
+        require(
+            river_ids.insert(id) && members.iter().all(|&plot| b.get(plot).is_some()),
+            "river instance must have a unique ID and valid Floodplains plots",
+        )?;
+    }
+    let mut registered_river_edges = BTreeSet::new();
+    for &(edge, id) in b.river_registrations() {
+        require(
+            b.river_edges.contains(&edge)
+                && registered_river_edges.insert(edge)
+                && river_ids.contains(&id),
+            "river registration must reference a unique river edge and an existing river",
+        )?;
+    }
     let mut placed_wonders = BTreeSet::new();
     for (i, plot) in b.plots.iter().enumerate() {
         let id = PlotId(i as u32);

@@ -184,6 +184,7 @@ fn reactor_accident_severities_apply_distinct_damage_and_fallout_without_rng() {
                 epicenter: plot,
                 severity,
                 affected: affected.clone(),
+                river: None,
             }),
         );
         for &tile in &affected {

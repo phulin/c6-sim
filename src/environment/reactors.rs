@@ -236,5 +236,6 @@ pub(super) fn resolve_accident(rules: &Ruleset, game: &mut Game, epicenter: Plot
         epicenter,
         severity,
         affected,
+        river: None,
     });
 }
