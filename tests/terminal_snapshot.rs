@@ -205,9 +205,15 @@ fn incoming_loyalty_extinction_finishes_the_game_before_policy() {
     assert_eq!(report.next_player, None);
     assert_eq!(report.round, 2);
     assert_eq!(at_limit.game.phase, Phase::Finished);
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "Turn limit reached without a winner")
+    );
     assert!(!at_limit.game.world.wonders.contains_key(wonder));
     assert_eq!(at_limit.game.cities.get(city).unwrap().owner, ACTOR);
-    assert!(at_limit.game.players.get(ACTOR).unwrap().alive);
+    assert!(!at_limit.game.players.get(ACTOR).unwrap().alive);
 
     sim.game.world.turn_limit = 3;
     let report = sim.execute(ACTOR, Command::EndTurn).unwrap();
@@ -254,7 +260,7 @@ fn terminal_import_still_checks_the_actor_and_winner() {
         .unwrap();
     invalid.active_player = city_state;
     invalid.world.winner = Some(Victory {
-        player: ACTOR,
+        player: city_state,
         kind: VictoryKind::Science,
         turn: invalid.turn,
     });

@@ -721,12 +721,22 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
     for plot in [water, other_water, approach] {
         sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
+    // The Scout can report a City Center from two tiles away. Keep the
+    // approach outside its Zone of Control so the Scout can return this turn.
     let city_plot = sim
         .game
         .board
-        .neighbors(approach)
-        .into_iter()
-        .find(|p| sim.game.board.distance(home, *p) == Some(3))
+        .ids()
+        .find(|&plot| {
+            sim.game.board.distance(home, plot) == Some(3)
+                && sim.game.board.distance(approach, plot) == Some(2)
+                && sim.game.board.distance(water, plot).is_some_and(|d| d > 1)
+                && sim
+                    .game
+                    .board
+                    .get(plot)
+                    .is_some_and(c6_sim::query::is_passable_land)
+        })
         .unwrap();
     let city = found(&mut sim, city_plot);
     // Founding claims some shores; keep camp approaches neutral for this fixture.
@@ -797,6 +807,13 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
     );
     assert!(major_view.known_npc_mission(scout).is_none());
     let mut policy = NpcPolicy::new(3);
+    assert!(
+        view.allows(&Command::MoveUnit {
+            unit: scout,
+            to: water
+        })
+        .unwrap()
+    );
     assert_eq!(
         policy.choose_view(&view).unwrap(),
         Some(Command::MoveUnit {

@@ -345,13 +345,13 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
     expected_rng.gameplay.next_u64();
     let river_names = blocked.game.systems.geography.river_names.clone();
     let rival = blocked.game.units.get(enemy).unwrap().owner;
+    let allowance = blocked.game.units.get(unit).unwrap().movement;
     let report = blocked.execute(actor, command).unwrap();
-    assert_eq!(report.movement.unwrap().result, MovementResult::Stopped);
+    let movement = report.movement.unwrap();
+    assert_eq!(movement.result, MovementResult::Stopped);
+    assert_eq!(movement.remaining, Some(allowance));
     assert_eq!(blocked.game.units.get(unit).unwrap().plot, from);
-    assert_eq!(
-        blocked.game.units.get(unit).unwrap().movement,
-        c6_sim::MovementPoints::from_whole(0)
-    );
+    assert_eq!(blocked.game.units.get(unit).unwrap().movement, allowance);
     assert!(
         blocked
             .game
