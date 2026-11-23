@@ -19,37 +19,9 @@ use std::{
     sync::Arc,
 };
 
-fn assert_opening_gameplay_matches(a: &Game, b: &Game) {
-    // Initial unit sight can consume gameplay draws for generated features.
-    let names = |game: &Game| {
-        game.systems.geography.river_names.len()
-            + game
-                .systems
-                .environment
-                .volcano_sites
-                .iter()
-                .flatten()
-                .filter(|site| site.name_ordinal.is_some())
-                .count()
-    };
-    let a_names = names(a);
-    let b_names = names(b);
-    let a_rng = &a.rng.gameplay;
-    let b_rng = &b.rng.gameplay;
-    let (earlier, later) = if a_names <= b_names {
-        (a_rng, b_rng)
-    } else {
-        (b_rng, a_rng)
-    };
-    let mut advanced = earlier.clone();
-    for _ in 0..a_names.abs_diff(b_names) {
-        advanced.next_u64();
-    }
-    assert_eq!(
-        &advanced, later,
-        "opening name draws {a_names} and {b_names}"
-    );
-}
+#[path = "support/opening_name_draws.rs"]
+mod opening_name_draws;
+use opening_name_draws::assert_opening_gameplay_matches;
 
 fn connected_components(board: &Board, eligible: impl Fn(&Plot) -> bool) -> Vec<Vec<PlotId>> {
     let mut unvisited: Vec<_> = board.plots.iter().map(eligible).collect();

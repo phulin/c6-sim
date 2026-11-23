@@ -11,6 +11,10 @@ use c6_sim::{
 };
 use std::{collections::BTreeSet, process::Command, sync::Arc};
 
+#[path = "support/opening_name_draws.rs"]
+mod opening_name_draws;
+use opening_name_draws::assert_opening_gameplay_matches;
+
 fn major_starts(game: &Game) -> Vec<PlotId> {
     game.players
         .iter()
@@ -88,7 +92,9 @@ fn seeded_start_modes_improve_major_rings_while_preserving_placement_and_geograp
             for game in [&balanced, &legendary] {
                 assert_eq!(game.board.cliff_edges, standard.board.cliff_edges);
                 assert_eq!(game.board.river_edges, standard.board.river_edges);
-                assert_eq!(game.rng, standard.rng);
+                assert_opening_gameplay_matches(game, &standard);
+                assert_eq!(game.rng.map, standard.rng.map);
+                assert_eq!(game.rng.policy, standard.rng.policy);
                 assert_eq!(game.systems.npc.villages, standard.systems.npc.villages);
                 for (city, entry) in standard.cities.iter() {
                     assert_eq!(game.cities.get(city).unwrap().plot, entry.plot);
@@ -449,7 +455,7 @@ fn authored_coast_bias_favors_viable_shores_without_changing_generated_water() {
                     assert_eq!(before.resource, after.resource);
                 }
             }
-            assert_eq!(regular.rng.gameplay, biased.rng.gameplay);
+            assert_opening_gameplay_matches(&regular, &biased);
             assert_eq!(regular.rng.policy, biased.rng.policy);
         }
         assert!(

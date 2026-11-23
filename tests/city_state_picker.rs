@@ -10,6 +10,10 @@ use c6_sim::{
 };
 use std::{collections::BTreeSet, process::Command, sync::Arc};
 
+#[path = "support/opening_name_draws.rs"]
+mod opening_name_draws;
+use opening_name_draws::{assert_opening_gameplay_matches, name_draw_count};
+
 fn keys(keys: &[&str]) -> Option<Vec<String>> {
     Some(keys.iter().map(|key| (*key).into()).collect())
 }
@@ -23,7 +27,12 @@ fn identities(game: &Game) -> Vec<&str> {
         .collect()
 }
 
-fn advance_opening_draws(expected: &mut Rng, city_states: usize, agenda_tickets: [u32; 4]) {
+fn advance_opening_draws(
+    expected: &mut Rng,
+    game: &Game,
+    city_states: usize,
+    agenda_tickets: [u32; 4],
+) {
     for _ in 0..(4 + city_states + 2) * 128 {
         expected.below(100).unwrap();
     }
@@ -32,6 +41,9 @@ fn advance_opening_draws(expected: &mut Rng, city_states: usize, agenda_tickets:
     }
     for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
         expected.below(size).unwrap();
+    }
+    for _ in 0..name_draw_count(game) {
+        expected.next_u64();
     }
 }
 
@@ -116,7 +128,7 @@ fn stock_picker_uses_the_dependent_count_permutation() {
         game.research_layout,
         layout::generate(&rules, &mut expected).unwrap()
     );
-    advance_opening_draws(&mut expected, 5, [15, 17, 11, 15]);
+    advance_opening_draws(&mut expected, &game, 5, [15, 17, 11, 15]);
     assert_eq!(game.rng.gameplay, expected);
 
     game.rng.gameplay.next_u64();
@@ -144,7 +156,7 @@ fn picker_uses_gameplay_seed_and_is_independent_of_key_order_and_map_seed() {
         game.research_layout,
         layout::generate(&rules, &mut expected).unwrap()
     );
-    advance_opening_draws(&mut expected, 3, [9, 7, 19, 9]);
+    advance_opening_draws(&mut expected, &game, 3, [9, 7, 19, 9]);
     assert_eq!(game.rng.gameplay, expected);
     let mut reordered = config.clone();
     reordered.city_state_pool.as_mut().unwrap().reverse();
@@ -173,7 +185,7 @@ fn picker_uses_gameplay_seed_and_is_independent_of_key_order_and_map_seed() {
     )
     .unwrap();
     assert_eq!(identities(&different_map_seed), identities(&game));
-    assert_eq!(different_map_seed.rng.gameplay, game.rng.gameplay);
+    assert_opening_gameplay_matches(&different_map_seed, &game);
     assert_eq!(different_map_seed.rng.policy, game.rng.policy);
     assert_ne!(different_map_seed.rng.map, game.rng.map);
 }
@@ -206,7 +218,7 @@ fn picker_caps_the_physical_roster_and_validates_keys_even_at_zero_count() {
         .unwrap();
         assert_eq!(identities(&game), expected);
         let mut expected_rng = Rng::stock_gameplay(state);
-        advance_opening_draws(&mut expected_rng, expected.len(), agenda_tickets);
+        advance_opening_draws(&mut expected_rng, &game, expected.len(), agenda_tickets);
         assert_eq!(game.rng.gameplay, expected_rng);
         assert_eq!(game.cities.len(), expected.len());
         assert_eq!(
