@@ -1354,11 +1354,13 @@ fn wall_family_requires_a_complete_building_replacement_chain() {
 
 #[test]
 fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() {
-    use c6_sim::query::{
-        can_produce,
-        construction::{PurchaseItem, observe_facts},
+    use c6_sim::{
+        player_view::ConstructionMethod,
+        query::{can_produce, purchase_cost},
     };
 
+    const DAMAGED: &str = "repair all outer defenses before upgrading walls";
+    const OBSOLETE: &str = "walls obsolete at Steel";
     let (mut s, other, c, d, _) = fixture();
     let actor = PlayerId(1);
     walls(&mut s.game, c, 1);
@@ -1367,7 +1369,7 @@ fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() 
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("castles".into());
+        .extend(["masonry".into(), "castles".into()]);
     f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 1;
     s.game.active_player = actor;
     let item = Production::Building("medieval_walls".into());
@@ -1375,15 +1377,20 @@ fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() 
         city: c,
         production: item.clone(),
     };
-    let check_walls = |s: &Simulator, expected: Result<(), &str>| {
-        let facts = observe_facts(&s.rules, &s.game, actor);
-        assert!(!facts.cities.contains_key(&other));
-        let city_facts = &facts.cities[&c];
-        let spare = &facts.cities[&siege_city(s)];
-        let spare_expected = if f::steel(&s.game, actor) {
-            expected.map_err(str::to_owned)
-        } else {
-            Ok(())
+    let check_walls = |s: &Simulator, denial: Option<&str>| {
+        let view = s.player_view().unwrap();
+        let assess = |city, item: &Production| {
+            view.assess_construction(city, item, ConstructionMethod::Select)
+        };
+        assert_eq!(
+            assess(other, &item).unwrap_err(),
+            "city is not owned by this player"
+        );
+        let spare = siege_city(s);
+        let wall_denial = |city, order: &Production| {
+            assess(city, order)
+                .err()
+                .filter(|reason| matches!(reason.as_str(), DAMAGED | OBSOLETE))
         };
         for key in [
             "ancient_walls",
@@ -1391,31 +1398,34 @@ fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() 
             "renaissance_walls",
             "tsikhe",
         ] {
+            let wall = Production::Building(key.into());
+            assert_eq!(wall_denial(c, &wall).as_deref(), denial, "{key}");
             assert_eq!(
-                city_facts.building_restrictions[key],
-                expected.map_err(str::to_owned)
+                wall_denial(spare, &wall).as_deref(),
+                denial.filter(|reason| *reason == OBSOLETE),
+                "{key} in the undamaged city"
             );
-            assert_eq!(spare.building_restrictions[key], spare_expected);
-            assert!(
-                city_facts
-                    .prices
-                    .contains_key(&PurchaseItem::Building(key.into()))
+            assert_eq!(
+                purchase_cost(&s.rules, &s.game, actor, c, &wall, false),
+                None
             );
         }
-        assert_eq!(
-            can_produce(&s.rules, &s.game, c, &item),
-            expected.map_err(str::to_owned)
-        );
+        if denial != Some(OBSOLETE) {
+            assert!(assess(spare, &Production::Building("ancient_walls".into())).is_ok());
+        }
+        let expected = denial.map_or(Ok(()), |reason| Err(reason.to_owned()));
+        assert_eq!(assess(c, &item).map(|_| ()), expected);
+        assert_eq!(can_produce(&s.rules, &s.game, c, &item), expected);
     };
-    check_walls(&s, Err("repair all outer defenses before upgrading walls"));
+    check_walls(&s, Some(DAMAGED));
     assert!(s.validate(actor, &cmd).is_err());
     s.execute(actor, repair(c)).unwrap();
     production::add(&s.rules, &mut s.game, c, 100).unwrap();
-    check_walls(&s, Ok(()));
+    check_walls(&s, None);
     assert!(s.validate(actor, &cmd).is_ok());
     c6_sim::engine::grant_research(&s.rules, &mut s.game, actor, "steel", false).unwrap();
     f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 1;
-    check_walls(&s, Err("walls obsolete at Steel"));
+    check_walls(&s, Some(OBSOLETE));
     assert!(s.validate(actor, &cmd).is_err());
 }
 #[test]
