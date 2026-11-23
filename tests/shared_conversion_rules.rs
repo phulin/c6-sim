@@ -1232,10 +1232,10 @@ fn condemnation_preserves_surviving_faith_rewards_without_fez_or_spread() {
 
 #[test]
 fn god_of_war_scales_faith_on_unit_defeat() {
-    for (speed_percent, faith_reward) in [
-        (0, 750),
-        (GameSpeed::Quick.percent(), 502),
-        (GameSpeed::Epic.percent(), 1125),
+    for (speed_percent, reward_q8) in [
+        (0, 1920),
+        (GameSpeed::Quick.percent(), 1285),
+        (GameSpeed::Epic.percent(), 2880),
     ] {
         let (r, mut g, c) = scenario();
         g.systems.environment.speed_percent = speed_percent;
@@ -1260,7 +1260,7 @@ fn god_of_war_scales_faith_on_unit_defeat() {
         let attacker = unit(&mut g, A, "archer", attacker_plot);
         let defender = unit(&mut g, C, "archer", defender_plot);
         g.units.get_mut(defender).unwrap().hp = 1;
-        let [a_faith, c_faith] = [A, C].map(|p| g.players.get(p).unwrap().faith.hundredths());
+        let [a_faith, c_faith] = [A, C].map(|p| g.players.get(p).unwrap().faith.raw_q8());
         let mut s = Simulator {
             rules: Arc::new(r),
             game: g,
@@ -1278,10 +1278,10 @@ fn god_of_war_scales_faith_on_unit_defeat() {
 
         assert!(!s.game.units.contains(defender));
         assert_eq!(
-            s.game.players.get(A).unwrap().faith.hundredths(),
-            a_faith + faith_reward
+            s.game.players.get(A).unwrap().faith.raw_q8(),
+            a_faith + reward_q8
         );
-        assert_eq!(s.game.players.get(C).unwrap().faith.hundredths(), c_faith);
+        assert_eq!(s.game.players.get(C).unwrap().faith.raw_q8(), c_faith);
     }
 }
 
