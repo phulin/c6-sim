@@ -2,7 +2,7 @@ use super::{
     events::{finish_if_no_surviving_majors, publish_decisions, settle_semantic_effects},
     *,
 };
-use crate::{city_economy::CityJobs, query, research::ResearchKind, yields::Yields};
+use crate::{city_economy::CityJobs, model::Era, query, research::ResearchKind, yields::Yields};
 pub(super) fn end_turn(
     rules: &Ruleset,
     game: &mut Game,
@@ -321,7 +321,34 @@ fn begin_activation(
         crate::npc::finish_scout_activation(rules, game);
         settle_semantic_effects(rules, game, events);
     }
+    settle_personal_era(rules, game, actor);
     true
+}
+
+fn settle_personal_era(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let player = game.players.get_mut(actor).unwrap();
+    let mut previous = player.era;
+    if player.kind == PlayerKind::Major {
+        // A late start enters its configured era with only earlier research completed.
+        previous = previous.max(game.world.start_era.era());
+    }
+    player.era = player
+        .technologies
+        .iter()
+        .filter_map(|key| rules.technologies.get(key))
+        .chain(player.civics.iter().filter_map(|key| rules.civics.get(key)))
+        .map(|definition| definition.era)
+        .fold(previous, Era::max);
+    if player.era != previous
+        && matches!(player.era, Era::Classical | Era::Industrial | Era::Modern)
+    {
+        let road = crate::RouteTier::for_era(player.era);
+        for tile in &mut game.board.plots {
+            if tile.owner == Some(actor) && tile.road.exists() {
+                tile.upgrade_route(road);
+            }
+        }
+    }
 }
 
 fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {

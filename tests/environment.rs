@@ -406,20 +406,25 @@ fn era_transitions_require_external_dedication_and_awards_once() {
 
 #[test]
 fn world_era_announces_a_countdown_when_half_the_majors_reach_the_next_individual_era() {
-    let (rules, game, first, _) = fixture();
-    let mut sim = Simulator {
-        rules: Arc::new(rules),
-        game,
-    };
+    #[path = "support/owner_activation.rs"]
+    mod owner_activation;
+
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let first = sim.game.active_player;
     let second = PlayerId(1);
+    sim.game.turn = 40;
     c6_sim::engine::grant_research(&sim.rules, &mut sim.game, first, "iron_working", false)
         .unwrap();
-    assert_eq!(sim.game.players.get(first).unwrap().era, Era::Classical);
-
-    sim.game.turn = 40;
-    on_round(&sim.rules, &mut sim.game);
-    assert_eq!(sim.game.world.era, Era::Ancient);
-
     c6_sim::engine::grant_research(
         &sim.rules,
         &mut sim.game,
@@ -428,14 +433,25 @@ fn world_era_announces_a_countdown_when_half_the_majors_reach_the_next_individua
         true,
     )
     .unwrap();
-    assert_eq!(sim.game.players.get(second).unwrap().era, Era::Classical);
-    assert_eq!(sim.game.world.era, Era::Ancient);
+    for actor in [first, second] {
+        assert_eq!(sim.game.players.get(actor).unwrap().era, Era::Ancient);
+    }
+    on_round(&sim.rules, &mut sim.game);
     assert_eq!(
         sim.player_view().unwrap().world_era_rounds_remaining(),
         None
     );
-    sim.game.turn += 1;
-    on_round(&sim.rules, &mut sim.game);
+
+    owner_activation::next_activation(&mut sim, first);
+    for actor in [first, second] {
+        assert_eq!(sim.game.players.get(actor).unwrap().era, Era::Classical);
+    }
+    assert_eq!(
+        sim.player_view().unwrap().world_era_rounds_remaining(),
+        None
+    );
+
+    owner_activation::next_activation(&mut sim, first);
     assert_eq!(sim.game.world.era, Era::Ancient);
     for viewer in [first, PlayerId(2)] {
         sim.game.active_player = viewer;
@@ -447,7 +463,7 @@ fn world_era_announces_a_countdown_when_half_the_majors_reach_the_next_individua
     }
     sim.game.active_player = first;
 
-    sim.game.turn = 50;
+    sim.game.turn += 9;
     on_round(&sim.rules, &mut sim.game);
     assert_eq!(sim.game.world.era, Era::Ancient);
     assert_eq!(

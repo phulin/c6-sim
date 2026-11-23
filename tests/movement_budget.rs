@@ -1,5 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -7,7 +9,8 @@ use c6_sim::{
     ids::{PlayerId, PlotId, UnitId},
     model::{Era, Feature, Terrain, Unit},
     query::{self, movement::Affordability},
-    setup::{GameConfig, new_game},
+    research::{self, ResearchKind},
+    setup::{GameConfig, StartEra, new_game},
     tactics::{self, PillageTarget},
     visibility,
 };
@@ -277,35 +280,139 @@ fn visible_tactical_cost_and_hidden_obstruction_spend_fractional_budget() {
 }
 
 #[test]
-fn era_upgrades_existing_owned_routes_and_preserves_railroad_ids() {
+fn matching_personal_eras_upgrade_existing_owned_routes_on_activation() {
     let mut sim = fixture();
-    for (plot, owner, road) in [
-        (FROM, Some(ACTOR), RouteTier::Ancient),
-        (TO, None, RouteTier::Ancient),
-        (PlotId(2), Some(ACTOR), RouteTier::Railroad),
+    for (plot, owner, road, pillaged) in [
+        (FROM, Some(ACTOR), RouteTier::Ancient, false),
+        (TO, None, RouteTier::Ancient, false),
+        (PlotId(2), Some(ACTOR), RouteTier::Railroad, false),
+        (PlotId(3), Some(ACTOR), RouteTier::Ancient, true),
+        (PlotId(4), Some(RIVAL), RouteTier::Ancient, false),
+        (PlotId(5), Some(ACTOR), RouteTier::None, false),
+        (PlotId(6), Some(ACTOR), RouteTier::Modern, false),
     ] {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.owner = owner;
         tile.road = road;
+        tile.route_pillaged = pillaged;
     }
-    let modern = sim
-        .rules
-        .technologies
-        .iter()
-        .find(|(_, definition)| definition.era == Era::Modern)
-        .unwrap()
-        .0
-        .clone();
-    grant_research(&sim.rules, &mut sim.game, ACTOR, &modern, false).unwrap();
-    assert_eq!(sim.game.board.get(FROM).unwrap().road, RouteTier::Modern);
-    assert_eq!(sim.game.board.get(TO).unwrap().road, RouteTier::Ancient);
-    assert_eq!(
-        sim.game.board.get(PlotId(2)).unwrap().road,
-        RouteTier::Railroad
-    );
+    let mut previous = (Era::Ancient, RouteTier::Ancient);
+    for (key, civic, era, road) in [
+        ("iron_working", false, Era::Classical, RouteTier::Classical),
+        ("nationalism", true, Era::Industrial, RouteTier::Industrial),
+        ("steel", false, Era::Modern, RouteTier::Modern),
+    ] {
+        assert!(grant_research(&sim.rules, &mut sim.game, ACTOR, key, civic).unwrap());
+        assert_eq!(sim.game.players.get(ACTOR).unwrap().era, previous.0);
+        assert_eq!(sim.game.board.get(FROM).unwrap().road, previous.1);
+
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        assert_eq!(restored.game.players.get(ACTOR).unwrap().era, previous.0);
+        assert_eq!(restored.game.board.get(FROM).unwrap().road, previous.1);
+        for resumed in [&mut sim, &mut restored] {
+            owner_activation::next_activation(resumed, ACTOR);
+            assert_eq!(resumed.game.players.get(ACTOR).unwrap().era, era);
+            for (plot, expected, pillaged) in [
+                (FROM, road, false),
+                (TO, RouteTier::Ancient, false),
+                (PlotId(2), RouteTier::Railroad, false),
+                (PlotId(3), road, true),
+                (PlotId(4), RouteTier::Ancient, false),
+                (PlotId(5), RouteTier::None, false),
+                (PlotId(6), RouteTier::Modern, false),
+            ] {
+                let tile = resumed.game.board.get(plot).unwrap();
+                assert_eq!((tile.road, tile.route_pillaged), (expected, pillaged));
+            }
+        }
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            restored.snapshot_json().unwrap()
+        );
+        previous = (era, road);
+    }
     assert_eq!(serde_json::to_string(&RouteTier::Railroad).unwrap(), "4");
     assert_eq!(serde_json::from_str::<Mp>("2").unwrap(), Mp::from_whole(2));
     assert!(serde_json::from_str::<Mp>("0.1").is_err());
+}
+
+#[test]
+fn activation_compares_both_research_tracks_before_triggering_a_road_sweep() {
+    for (technology, civic) in [
+        ("iron_working", "cold_war"),
+        ("advanced_ballistics", "political_philosophy"),
+    ] {
+        let mut sim = fixture();
+        let tile = sim.game.board.get_mut(FROM).unwrap();
+        tile.owner = Some(ACTOR);
+        tile.road = RouteTier::Ancient;
+        // Isolate the two completions from the rest of their prerequisite trees.
+        let rules = std::sync::Arc::make_mut(&mut sim.rules);
+        rules
+            .technologies
+            .get_mut(technology)
+            .unwrap()
+            .prerequisites
+            .clear();
+        rules.civics.get_mut(civic).unwrap().prerequisites.clear();
+        for (kind, key) in [
+            (ResearchKind::Technology, technology),
+            (ResearchKind::Civic, civic),
+        ] {
+            research::select(&sim.rules, &mut sim.game, ACTOR, kind, key.into()).unwrap();
+            let cost = research::full_cost(&sim.rules, &sim.game, kind, key).unwrap();
+            let player = sim.game.players.get_mut(ACTOR).unwrap();
+            match kind {
+                ResearchKind::Technology => player.research.overflow = cost,
+                ResearchKind::Civic => player.civic_research.overflow = cost,
+            }
+            assert!(!kind.completed(player, key));
+        }
+
+        owner_activation::next_activation(&mut sim, ACTOR);
+        let player = sim.game.players.get(ACTOR).unwrap();
+        assert!(player.technologies.contains(technology));
+        assert!(player.civics.contains(civic));
+        assert_eq!(player.era, Era::Atomic);
+        assert_eq!(sim.game.board.get(FROM).unwrap().road, RouteTier::Ancient);
+    }
+}
+
+#[test]
+fn configured_late_start_repairs_a_low_saved_personal_era_without_an_era_change_sweep() {
+    let rules = stock_ruleset();
+    let game = new_game(
+        &rules,
+        GameConfig {
+            start_era: StartEra::Industrial,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules.into(), game).unwrap();
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    assert_eq!(player.era, Era::Industrial);
+    player.era = Era::Ancient;
+    let plot = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| query::is_passable_land(sim.game.board.get(plot).unwrap()))
+        .unwrap();
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.owner = Some(ACTOR);
+    tile.road = RouteTier::Ancient;
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(sim.game.players.get(ACTOR).unwrap().era, Era::Ancient);
+
+    owner_activation::next_activation(&mut sim, ACTOR);
+    assert_eq!(sim.game.players.get(ACTOR).unwrap().era, Era::Industrial);
+    assert_eq!(sim.game.board.get(plot).unwrap().road, RouteTier::Ancient);
 }
 
 #[test]

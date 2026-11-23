@@ -853,14 +853,9 @@ pub(crate) fn grant_research_with_planning(
     civic: bool,
     compiled: Option<&Compiled>,
 ) -> Result<bool, String> {
-    let definition = if civic {
-        rules.civics.get(key)
-    } else {
-        rules.technologies.get(key)
-    }
-    .ok_or("unknown research")?;
-    let p = game.players.get_mut(actor).ok_or("unknown player")?;
     let kind = crate::research::ResearchKind::from_civic(civic);
+    kind.definitions(rules).get(key).ok_or("unknown research")?;
+    let p = game.players.get_mut(actor).ok_or("unknown player")?;
     let repeatable = key == kind.repeatable_key();
     let changed = kind.insert_completion(p, key);
     let track = kind.track_mut(p);
@@ -890,19 +885,9 @@ pub(crate) fn grant_research_with_planning(
             .diplomatic_victory_points
             .saturating_add(reward.diplomatic_victory_points);
     }
-    let previous_road = crate::RouteTier::for_era(p.era);
-    p.era = p.era.max(definition.era);
-    let road = crate::RouteTier::for_era(p.era);
     if repeatable && civic {
         p.governor_titles = p.governor_titles.saturating_add(1);
         crate::congress::add_favor(game, actor, 50);
-    }
-    if road > previous_road {
-        for tile in &mut game.board.plots {
-            if tile.owner == Some(actor) && tile.road.exists() {
-                tile.upgrade_route(road);
-            }
-        }
     }
     crate::research::share_completion_boost(rules, game, actor, key, kind, compiled);
     emit_game_event(

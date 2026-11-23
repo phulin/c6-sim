@@ -1357,6 +1357,8 @@ fn researched_successor_blocks_and_cancels_quests_without_strategic_stock() {
     for actor in [A, B] {
         engine::grant_research(&s.rules, &mut s.game, actor, "iron_working", false).unwrap();
     }
+    s.game.active_player = CS;
+    next_activation(&mut s, CS);
     issue(&mut s, A, swordsman.clone());
     engine::grant_research(&s.rules, &mut s.game, A, "apprenticeship", false).unwrap();
     let b = s.game.players.get_mut(B).unwrap();
