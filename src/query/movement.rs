@@ -5,7 +5,7 @@ use crate::{
     geography::NaturalWonder,
     hex::HexGeometry,
     ids::{PlayerId, PlotId, ReligionId, UnitId},
-    model::{Feature, Game, Plot, Unit},
+    model::{Feature, Game, Plot, Terrain, Unit},
     rules::{Domain, Ruleset, UnitClass, UnitDef},
     tactics,
 };
@@ -866,13 +866,21 @@ pub(crate) fn fact_member_landing<'a>(
     let Some(tile) = facts.tile(plot) else {
         return Landing::Open;
     };
-    let caps = facts.capabilities(rules, id);
+    let water = super::is_water(tile);
+    // Ordinary land entry only needs capabilities for an Archaeologist's
+    // closed-border exception.
+    let caps = (def.domain == Domain::Sea
+        || water
+        || tile.terrain == Terrain::Mountain
+        || unit.kind == "archaeologist")
+        .then(|| facts.capabilities(rules, id))
+        .flatten();
     let deck_edge =
         def.domain == Domain::Land && !unit.embarked && facts.land_edge(rules, unit.plot, plot);
     if facts.protected(tile, plot)
         || def.domain == Domain::Land
             && !unit.embarked
-            && !super::is_water(tile)
+            && !water
             && facts.deck(rules, unit.plot)
             && !deck_edge
         || def.domain == Domain::Sea && !facts.naval_edge(unit.plot, plot)
@@ -880,7 +888,7 @@ pub(crate) fn fact_member_landing<'a>(
             && caps.as_ref().is_some_and(|caps| {
                 // Naval passage only enables entry to land without a City Center.
                 let passage = caps.domain == Domain::Sea
-                    && !super::is_water(tile)
+                    && !water
                     && tile.city.is_none()
                     && facts.naval_passage(rules, plot);
                 !super::terrain_entry_allowed_with_passage(caps, tile, passage)
@@ -901,7 +909,7 @@ pub(crate) fn fact_member_landing<'a>(
     }
     let embarked = def.domain == Domain::Land
         && def.class != UnitClass::GiantDeathRobot
-        && super::is_water(tile)
+        && water
         && !deck_edge;
     let mover = super::OccupancyLayer::new(def.domain, def.class, embarked);
     let arriving_on_deck = def.domain == Domain::Land && !embarked;
@@ -928,7 +936,6 @@ pub(crate) fn fact_member_landing<'a>(
             return false;
         }
         let hostile = facts.at_war(other.owner);
-        let water = super::is_water(tile);
         let hostile_entry = hostile
             && (!unit.embarked || !water)
             && (tactics::hostile_entry_kind(rules, unit, other.kind)
