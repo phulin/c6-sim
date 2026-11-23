@@ -2,7 +2,7 @@ use c6_sim::{
     MovementPoints, Simulator,
     engine::{AttackMode, AttackTarget, Command, Obligation},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{City, PlayerKind, Plot, Production, Terrain, Unit},
+    model::{City, District, PlayerKind, Plot, Production, Terrain, Unit},
     policy::{NpcPolicy, Policy, RandomPolicy},
     research::ResearchKind,
     rules::Ruleset,
@@ -77,8 +77,16 @@ fn add_city(sim: &mut Simulator, owner: PlayerId, plot: PlotId) -> CityId {
         territory: [plot].into(),
         ..Default::default()
     });
+    let center = sim.game.insert_district(District {
+        city: id,
+        kind: "city_center".into(),
+        plot,
+        ..Default::default()
+    });
+    sim.game.cities.get_mut(id).unwrap().districts.push(center);
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.city = Some(id);
+    tile.district = Some(center);
     tile.owner = Some(owner);
     sim.game.players.get_mut(owner).unwrap().cities.push(id);
     refresh_visibility(&sim.rules, &mut sim.game);
