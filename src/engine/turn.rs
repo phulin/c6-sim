@@ -2,6 +2,8 @@ use super::{
     events::{finish_if_no_surviving_majors, publish_decisions, settle_semantic_effects},
     *,
 };
+use std::collections::BTreeSet;
+
 use crate::{
     city_economy::CityJobs,
     model::{Era, Victory},
@@ -178,7 +180,8 @@ fn advance_sequence(
             }
             voting_finished = false;
             advance_round(rules, game, events);
-            if finish_if_no_surviving_majors(game, events) || finish_after_pending_domination(game) {
+            if finish_if_no_surviving_majors(game, events) || finish_after_pending_domination(game)
+            {
                 return;
             }
             living_players(game)
@@ -335,6 +338,15 @@ fn begin_activation(
         rules, game, actor,
     ));
     crate::setup::game_difficulty::deploy_pending_builder(rules, game, actor, events);
+    let early_aircraft = if rules.id == crate::content::STOCK_RULESET_ID {
+        let can_recover = game.players.get(actor).unwrap().kind != PlayerKind::Barbarian;
+        crate::air::settle_stock_airfields(rules, game, actor, |game, id| {
+            let readiness = UnitReadiness::read(rules, game, id, 0, can_recover);
+            readiness.apply(game.units.get_mut(id).unwrap());
+        })
+    } else {
+        BTreeSet::new()
+    };
     let science_victory = settle_owner_economy(rules, game, actor, events, compiled);
     // Expire anarchy after its final economy settlement, before the next decision.
     crate::government::begin_activation(rules, game, actor);
@@ -358,7 +370,7 @@ fn begin_activation(
     events.extend(crate::espionage::settle_opening_siphons(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     crate::congress::refresh_stock_emergency_proposals(game, actor);
-    ready_player(rules, game, actor);
+    ready_player(rules, game, actor, &early_aircraft);
     if rules.id == crate::content::STOCK_RULESET_ID && crate::npc::barbarian(game) == Some(actor) {
         events.extend(crate::npc::begin_scout_activation(rules, game));
         settle_semantic_effects(rules, game, events);
@@ -404,7 +416,12 @@ fn settle_personal_era(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     }
 }
 
-fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+fn ready_player(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    early_aircraft: &BTreeSet<UnitId>,
+) {
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     if !stock {
         crate::tactics::on_player_turn(rules, game, actor);
@@ -416,7 +433,9 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let movement_bonuses = crate::unit_auras::start_movement_bonuses(rules, game, actor, &units);
     for id in units {
         let unit = game.units.get(id).unwrap();
-        if unit.kind == "trader" && crate::trade::is_active_trader(game, id) {
+        if early_aircraft.contains(&id)
+            || unit.kind == "trader" && crate::trade::is_active_trader(game, id)
+        {
             continue;
         }
         // Reciprocal escorts share a hex and both qualify for the same bonus.
@@ -430,20 +449,12 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             })
             .copied()
             .unwrap_or(0);
-        let movement = crate::readiness::movement_allowance(rules, game, id)
-            .with_whole_bonus(i32::from(support));
-        let attacks = crate::tactics::attacks_per_turn(game, id);
-        let recovery_eligible = player_can_recover
-            && (!crate::air::deployed(game, id) || crate::tactics::heals_after_attack(game, id));
+        let readiness =
+            UnitReadiness::read(rules, game, id, i32::from(support), player_can_recover);
         if game.turn > 1 && !stock {
             crate::religion::on_unit_turn(rules, game, id);
         }
-        let unit = game.units.get_mut(id).unwrap();
-        unit.activity = crate::model::UnitActivity::Idle;
-        unit.upgrade_finished_moves = false;
-        unit.recovery_eligible = Some(recovery_eligible);
-        unit.reset_movement(movement);
-        unit.attacks_remaining = attacks;
+        readiness.apply(game.units.get_mut(id).unwrap());
     }
     if stock {
         crate::unit_orders::check_starting_orders(rules, game, actor);
@@ -459,6 +470,39 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         );
         game.systems.npc.captive_influence =
             crate::npc::captive_safety::influence(rules, game, actor);
+    }
+}
+
+struct UnitReadiness {
+    movement: crate::MovementPoints,
+    attacks: u32,
+    recovery_eligible: bool,
+}
+
+impl UnitReadiness {
+    fn read(
+        rules: &Ruleset,
+        game: &Game,
+        id: UnitId,
+        movement_bonus: i32,
+        can_recover: bool,
+    ) -> Self {
+        Self {
+            movement: crate::readiness::movement_allowance(rules, game, id)
+                .with_whole_bonus(movement_bonus),
+            attacks: crate::tactics::attacks_per_turn(game, id),
+            recovery_eligible: can_recover
+                && (!crate::air::deployed(game, id)
+                    || crate::tactics::heals_after_attack(game, id)),
+        }
+    }
+
+    fn apply(self, unit: &mut Unit) {
+        unit.activity = crate::model::UnitActivity::Idle;
+        unit.upgrade_finished_moves = false;
+        unit.recovery_eligible = Some(self.recovery_eligible);
+        unit.reset_movement(self.movement);
+        unit.attacks_remaining = self.attacks;
     }
 }
 
@@ -914,7 +958,7 @@ fn settle_round_end_units(rules: &Ruleset, game: &mut Game) {
             }
         }
         if stock && let Some(unit) = game.units.get_mut(id) {
-            crate::unit_orders::release_round_hold(unit, kind == PlayerKind::Major);
+            crate::unit_orders::release_round_waiting(unit, kind == PlayerKind::Major);
         }
     }
 }

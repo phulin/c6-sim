@@ -2395,6 +2395,17 @@ fn combat(
             crate::tactics::award_experience(game, id, xp);
             crate::civilization::enkidu::share_xp(game, shared_attacker, shared_gain);
             if reduced_to_zero && !ranged && game.units.get(id).unwrap().hp > 0 {
+                if rules.id == crate::content::STOCK_RULESET_ID
+                    && matches!(target, AttackTarget::City(_))
+                {
+                    crate::fortifications::defeat_city_air_garrison(
+                        rules,
+                        game,
+                        c,
+                        &attacking_killer,
+                        events,
+                    );
+                }
                 if let AttackTarget::District(district) = target {
                     crate::fortifications::defeat_district(
                         rules,

@@ -87,6 +87,7 @@ fn airstrip(sim: &mut Simulator, plot: PlotId) {
         kind: "airstrip".into(),
         pillaged: false,
     });
+    sim.game.systems.air.airstrip_owners.insert(plot, PLAYER);
 }
 
 fn init_visibility(sim: &mut Simulator) {
@@ -330,6 +331,8 @@ fn airfield_evacuation_ends_patrol_sight() {
         .as_mut()
         .unwrap()
         .pillaged = true;
+    assert!(sees(&sim, distant));
+    air::on_player_turn(&sim.rules, &mut sim.game, PLAYER);
     init_visibility(&mut sim);
     let aircraft = &sim.game.systems.air.aircraft[&fighter];
     assert_eq!(aircraft.base, Base::City(alternate));

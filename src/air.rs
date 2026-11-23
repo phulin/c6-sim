@@ -109,12 +109,25 @@ pub fn base_info(
     game: &Game,
     base: Base,
 ) -> Option<(Option<PlayerId>, PlotId, usize)> {
+    base_details(rules, game, base, false)
+}
+
+fn base_details(
+    rules: &Ruleset,
+    game: &Game,
+    base: Base,
+    allow_pillaged: bool,
+) -> Option<(Option<PlayerId>, PlotId, usize)> {
     match base {
         Base::City(id) => game.cities.get(id).map(|c| (Some(c.owner), c.plot, 1)),
         Base::Aerodrome(id) => game
             .districts
             .get(id)
-            .filter(|d| d.kind == "aerodrome" && crate::production::district_operational(d))
+            .filter(|d| {
+                d.kind == "aerodrome"
+                    && crate::production::district_completed(d)
+                    && (allow_pillaged || !d.pillaged)
+            })
             .and_then(|d| {
                 game.cities.get(d.city).map(|c| {
                     (
@@ -134,7 +147,13 @@ pub fn base_info(
         Base::Airstrip(id) => game
             .board
             .get(id)
-            .filter(|p| intact_airstrip(p))
+            .filter(|p| {
+                if allow_pillaged {
+                    is_airstrip(p)
+                } else {
+                    intact_airstrip(p)
+                }
+            })
             .map(|p| (airstrip_owner(rules, game, id, p), id, 3)),
         Base::Carrier(id) => game
             .units
@@ -340,7 +359,7 @@ pub(crate) fn grounded_at_airfield(rules: &Ruleset, game: &Game, id: UnitId, uni
         && game.systems.air.aircraft.get(&id).is_some_and(|aircraft| {
             aircraft.patrol.is_none()
                 && fixed_airfield(aircraft.base)
-                && base_info(rules, game, aircraft.base)
+                && base_details(rules, game, aircraft.base, rebase::stock(rules))
                     .is_some_and(|(_, plot, _)| plot == unit.plot)
         })
 }
@@ -1201,32 +1220,17 @@ pub(crate) fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
 }
 
 /// Synchronizes cargo and recalls patrols that lose access to their airspace.
-/// Occupied fixed airfields evacuate their planes. City and carrier loss destroys them.
 pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let stock = rebase::stock(rules);
     game.systems
         .air
         .airstrip_owners
         .retain(|&plot, _| game.board.get(plot).is_some_and(is_airstrip));
-    let airfields: BTreeSet<_> = game
-        .systems
-        .air
-        .aircraft
-        .values()
-        .filter_map(|a| fixed_airfield(a.base).then_some(a.base))
-        .collect();
-    let mut occupied_aerodromes = BTreeSet::new();
-    for base in airfields {
-        if matches!(base, Base::Airstrip(_)) {
-            evacuate_base_overflow(rules, game, base);
-        } else if let Some((Some(owner), plot, _)) = base_info(rules, game, base)
-            && !has_base_access(rules, game, owner, base, Some(owner), plot)
-        {
-            occupied_aerodromes.insert(base);
-            // Occupation affects the based aircraft even when its fighter patrol
-            // is currently over a different tile.
-            evacuate_base(rules, game, base, Some(plot), None);
-        }
-    }
+    let occupied_aerodromes = if stock {
+        BTreeSet::new()
+    } else {
+        evacuate_authored_airfields(rules, game)
+    };
     let ids: Vec<_> = game.systems.air.aircraft.keys().copied().collect();
     let mut e = vec![];
     let mut occupied: BTreeMap<Base, usize> = BTreeMap::new();
@@ -1237,24 +1241,29 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             continue;
         };
         let owner = u.owner;
-        let accessible_base = base_info(rules, game, a.base).filter(|&(base_owner, plot, _)| {
-            if matches!(a.base, Base::Aerodrome(_)) {
-                // An Aerodrome gained during evacuation was already checked
-                // as a destination. Neither transition moves surface units.
-                owner_access(owner, base_owner) && !occupied_aerodromes.contains(&a.base)
-            } else {
-                has_base_access(rules, game, owner, a.base, base_owner, plot)
-            }
-        });
+        let accessible_base =
+            base_details(rules, game, a.base, stock).filter(|&(base_owner, plot, _)| {
+                if stock {
+                    owner_access(owner, base_owner)
+                } else if matches!(a.base, Base::Aerodrome(_)) {
+                    // An Aerodrome gained during evacuation was already checked
+                    // as a destination. Neither transition moves surface units.
+                    owner_access(owner, base_owner) && !occupied_aerodromes.contains(&a.base)
+                } else {
+                    has_base_access(rules, game, owner, a.base, base_owner, plot)
+                }
+            });
         match accessible_base {
             Some((_, p, capacity)) => {
-                let count = occupied.entry(a.base).or_default();
-                if *count >= capacity {
-                    remove_unit(rules, game, id);
-                    e.push("aircraft lost after air base capacity reduction".into());
-                    continue;
+                if !stock {
+                    let count = occupied.entry(a.base).or_default();
+                    if *count >= capacity {
+                        remove_unit(rules, game, id);
+                        e.push("aircraft lost after air base capacity reduction".into());
+                        continue;
+                    }
+                    *count += 1;
                 }
-                *count += 1;
                 if a.patrol.is_some_and(|plot| {
                     !patrol_territory_allowed(game, owner, plot)
                         || matches!(a.base, Base::Carrier(_))
@@ -1311,6 +1320,9 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 }
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let events = reconcile(rules, game);
+    if rebase::stock(rules) {
+        settle_stock_airfields(rules, game, actor, |_, _| {});
+    }
     settle_arsenal_maintenance(rules, game, actor);
     apply_fallout_damage(rules, game, actor);
     events
@@ -1378,6 +1390,12 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     reconcile(rules, game)
 }
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    let stock = rebase::stock(rules);
+    for (&plot, &owner) in &game.systems.air.airstrip_owners {
+        if !game.players.contains(owner) || !game.board.get(plot).is_some_and(is_airstrip) {
+            return Err("airstrip ownership references a missing improvement or player".into());
+        }
+    }
     for (id, u) in game.units.iter() {
         if rules
             .units
@@ -1393,10 +1411,12 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             .units
             .get(id)
             .ok_or("aircraft state references missing unit")?;
-        let (_, p, n) = base_info(rules, game, a.base).ok_or("aircraft references invalid base")?;
+        let (owner, p, n) =
+            base_details(rules, game, a.base, stock).ok_or("aircraft references invalid base")?;
         if rules.units[u.kind.as_str()].domain != Domain::Air
-            || !base_access(rules, game, u.owner, a.base)
-            || occupancy(game, a.base) > n
+            || !owner_access(u.owner, owner)
+            || (!stock
+                && (!base_access(rules, game, u.owner, a.base) || occupancy(game, a.base) > n))
             || a.patrol.unwrap_or(p) != u.plot
         {
             return Err("invalid aircraft basing or capacity".into());
@@ -1468,27 +1488,50 @@ pub(crate) fn known_airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
 }
 
 /// Record the base plots before captured infrastructure can change or disappear.
-pub(crate) fn city_transfer_bases(game: &Game, city: CityId) -> BTreeMap<Base, PlotId> {
+pub(crate) fn city_transfer_bases(
+    rules: &Ruleset,
+    game: &Game,
+    city_id: CityId,
+) -> BTreeMap<Base, PlotId> {
     if game.systems.air.aircraft.is_empty() {
         return BTreeMap::new();
     }
-    let city = game.cities.get(city).unwrap();
-    city.districts
-        .iter()
-        .filter_map(|&id| {
+    let city = game.cities.get(city_id).unwrap();
+    let stock = rebase::stock(rules);
+    stock
+        .then_some((Base::City(city_id), city.plot))
+        .into_iter()
+        .chain(city.districts.iter().filter_map(|&id| {
             game.districts
                 .get(id)
                 .filter(|district| district.kind == "aerodrome")
                 .map(|district| (Base::Aerodrome(id), district.plot))
-        })
+        }))
         .chain(
             city.territory
                 .iter()
                 .copied()
-                .filter(|&plot| game.board.get(plot).is_some_and(intact_airstrip))
+                .filter(|&plot| {
+                    game.board.get(plot).is_some_and(|tile| {
+                        if stock {
+                            is_airstrip(tile)
+                                && airstrip_owner(rules, game, plot, tile) == Some(city.owner)
+                        } else {
+                            intact_airstrip(tile)
+                        }
+                    })
+                })
                 .map(|plot| (Base::Airstrip(plot), plot)),
         )
         .collect()
+}
+
+pub(crate) fn evacuate_destroyed_stock_bases(
+    rules: &Ruleset,
+    game: &mut Game,
+    bases: &BTreeMap<Base, PlotId>,
+) {
+    evacuate_stock_bases(rules, game, bases, |_, _| {});
 }
 
 pub(crate) fn evacuate_transferred_bases(
@@ -1503,13 +1546,146 @@ pub(crate) fn evacuate_transferred_bases(
     }
 }
 
+/// Stock bases retain their aircraft until their owner starts an activation.
+/// Carrier destruction and removal of a city's infrastructure are separate.
+pub(crate) fn settle_stock_airfields(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    ready: impl FnMut(&mut Game, UnitId),
+) -> BTreeSet<UnitId> {
+    let owned_bases: BTreeSet<_> = game
+        .systems
+        .air
+        .aircraft
+        .iter()
+        .filter_map(|(&id, aircraft)| {
+            game.units
+                .get(id)
+                .is_some_and(|unit| unit.owner == actor)
+                .then_some(aircraft.base)
+        })
+        .collect();
+    let affected = owned_bases
+        .into_iter()
+        .filter_map(|base| {
+            if matches!(base, Base::Carrier(_)) {
+                return None;
+            }
+            let (owner, plot, slots) = base_details(rules, game, base, true)?;
+            (owner == Some(actor)
+                && slots > 0
+                && (base_info(rules, game, base).is_none()
+                    || rebase::stock_occupied(rules, game, actor, plot)))
+            .then_some((base, plot))
+        })
+        .collect();
+    let relocated = evacuate_stock_bases(rules, game, &affected, ready);
+
+    let captured: Vec<_> = game
+        .systems
+        .air
+        .airstrip_owners
+        .iter()
+        .filter_map(|(&plot, &owner)| {
+            if owner != actor
+                || !game.board.get(plot).is_some_and(is_airstrip)
+                || !rebase::stock_occupied(rules, game, actor, plot)
+                || game
+                    .cities
+                    .iter()
+                    .any(|(_, city)| city.territory.contains(&plot))
+            {
+                return None;
+            }
+            let occupier = game
+                .units
+                .ids_at_plot_in_entry_order(plot)
+                .into_iter()
+                .rev()
+                .find_map(|id| {
+                    let unit = game.units.get(id)?;
+                    (unit.hp > 0 && !deployed(game, id)).then_some(unit.owner)
+                })?;
+            (occupier != owner).then_some((plot, occupier))
+        })
+        .collect();
+    for (plot, occupier) in captured {
+        game.systems.air.airstrip_owners.insert(plot, occupier);
+        game.board
+            .get_mut(plot)
+            .unwrap()
+            .improvement
+            .as_mut()
+            .unwrap()
+            .pillaged = false;
+        crate::research_boosts::plot_changed(game, plot);
+    }
+    relocated
+}
+
+fn evacuate_stock_bases(
+    rules: &Ruleset,
+    game: &mut Game,
+    bases: &BTreeMap<Base, PlotId>,
+    mut ready: impl FnMut(&mut Game, UnitId),
+) -> BTreeSet<UnitId> {
+    if bases.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut aircraft: BTreeMap<Base, Vec<UnitId>> = BTreeMap::new();
+    for (&id, state) in &game.systems.air.aircraft {
+        if bases.contains_key(&state.base) {
+            aircraft.entry(state.base).or_default().push(id);
+        }
+    }
+    let mut relocated = BTreeSet::new();
+    for (&base, &origin) in bases {
+        for id in aircraft.remove(&base).into_iter().flatten() {
+            if game.units.get(id).is_none() {
+                continue;
+            }
+            ready(game, id);
+            if let Some((base, plot)) = rebase::StockRebase::forced(rules, game, id, origin, bases)
+            {
+                settle_stock_rebase(game, id, plot, Aircraft { base, patrol: None });
+                relocated.insert(id);
+            } else {
+                remove_unit(rules, game, id);
+            }
+        }
+    }
+    relocated
+}
+
 /// Pillaged bases evacuate aircraft to the nearest accessible slot within rebase
 /// range. Stable aircraft/base order resolves ties; carrier loss is separate.
 pub(crate) fn scatter_pillaged_base(rules: &Ruleset, game: &mut Game, base: Base) {
-    if !fixed_airfield(base) {
-        return;
+    if !rebase::stock(rules) && fixed_airfield(base) {
+        evacuate_base_overflow(rules, game, base);
     }
-    evacuate_base_overflow(rules, game, base);
+}
+
+fn evacuate_authored_airfields(rules: &Ruleset, game: &mut Game) -> BTreeSet<Base> {
+    let airfields: BTreeSet<_> = game
+        .systems
+        .air
+        .aircraft
+        .values()
+        .filter_map(|a| fixed_airfield(a.base).then_some(a.base))
+        .collect();
+    let mut occupied_aerodromes = BTreeSet::new();
+    for base in airfields {
+        if matches!(base, Base::Airstrip(_)) {
+            evacuate_base_overflow(rules, game, base);
+        } else if let Some((Some(owner), plot, _)) = base_info(rules, game, base)
+            && !has_base_access(rules, game, owner, base, Some(owner), plot)
+        {
+            occupied_aerodromes.insert(base);
+            evacuate_base(rules, game, base, Some(plot), None);
+        }
+    }
+    occupied_aerodromes
 }
 
 fn evacuate_base_overflow(rules: &Ruleset, game: &mut Game, base: Base) {

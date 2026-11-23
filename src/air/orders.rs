@@ -288,7 +288,7 @@ impl<'a> Orders<'a> {
             if let Some(rebase) = rebase::StockRebase::new(self.rules, self.game, self.actor, id) {
                 commands.extend(
                     rebase
-                        .options()
+                        .options(|base| self.occupied_base_count(base))
                         .map(|base| Command::Rebase { unit: id, base }),
                 );
             }
@@ -303,13 +303,6 @@ impl<'a> Orders<'a> {
             return;
         };
         let range = self.rules.units[unit.kind.as_str()].movement.max(0) as u32 * 2;
-        let occupied = self.occupied_bases.get_or_init(|| {
-            let mut occupied = BTreeMap::new();
-            for aircraft in self.game.systems.air.aircraft.values() {
-                *occupied.entry(aircraft.base).or_default() += 1;
-            }
-            occupied
-        });
         let mut bases = Vec::new();
         for &id in &self.player.cities {
             let Some(city) = self
@@ -340,11 +333,25 @@ impl<'a> Orders<'a> {
                 return None;
             }
             let (owner, plot, capacity) = base_info(self.rules, self.game, base)?;
-            (occupied.get(&base).copied().unwrap_or(0) < capacity
+            (self.occupied_base_count(base) < capacity
                 && self.base_access.allows(base, owner, plot)
                 && self.in_range(unit.plot, plot, range))
             .then_some(Command::Rebase { unit: id, base })
         }));
+    }
+
+    fn occupied_base_count(&self, base: Base) -> usize {
+        self.occupied_bases
+            .get_or_init(|| {
+                let mut occupied = BTreeMap::new();
+                for aircraft in self.game.systems.air.aircraft.values() {
+                    *occupied.entry(aircraft.base).or_default() += 1;
+                }
+                occupied
+            })
+            .get(&base)
+            .copied()
+            .unwrap_or(0)
     }
 
     fn can_recall(&self, id: UnitId) -> bool {

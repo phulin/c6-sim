@@ -6,7 +6,7 @@ pub(super) fn stock(rules: &Ruleset) -> bool {
 
 /// Range uses the aircraft's current modified maximum, not its remaining
 /// movement or the allowance recorded at the start of the activation.
-pub(super) fn stock_range(rules: &Ruleset, game: &Game, id: UnitId) -> Option<u32> {
+fn stock_range(rules: &Ruleset, game: &Game, id: UnitId) -> Option<u32> {
     let quarters = crate::query::unescorted_unit_stats(rules, game, id)?
         .movement
         .quarters();
@@ -20,6 +20,8 @@ pub(super) struct StockRebase<'a> {
     player: &'a Player,
     unit: &'a Unit,
     current: Option<&'a Aircraft>,
+    origin: PlotId,
+    excluded: Option<&'a BTreeMap<Base, PlotId>>,
     range: u32,
 }
 
@@ -30,11 +32,36 @@ impl<'a> StockRebase<'a> {
         actor: PlayerId,
         id: UnitId,
     ) -> Option<Self> {
+        let query = Self::for_aircraft(rules, game, actor, id)?;
+        (!query.unit.movement.is_empty()).then_some(query)
+    }
+
+    pub(super) fn forced(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        id: UnitId,
+        origin: PlotId,
+        excluded: &'a BTreeMap<Base, PlotId>,
+    ) -> Option<(Base, PlotId)> {
+        let actor = game.units.get(id)?.owner;
+        let mut query = Self::for_aircraft(rules, game, actor, id)?;
+        query.origin = origin;
+        query.excluded = Some(excluded);
+        let base = query.options(|base| occupancy(game, base)).next()?;
+        Some((base, base_info(rules, game, base)?.1))
+    }
+
+    fn for_aircraft(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        actor: PlayerId,
+        id: UnitId,
+    ) -> Option<Self> {
         let player = game.players.get(actor).filter(|player| player.alive)?;
         let unit = game
             .units
             .get(id)
-            .filter(|u| u.owner == actor && u.hp > 0 && !u.movement.is_empty())?;
+            .filter(|u| u.owner == actor && u.hp > 0)?;
         if rules.units.get(unit.kind.as_str())?.domain != Domain::Air {
             return None;
         }
@@ -45,6 +72,8 @@ impl<'a> StockRebase<'a> {
             player,
             unit,
             current: game.systems.air.aircraft.get(&id),
+            origin: unit.plot,
+            excluded: None,
             range: stock_range(rules, game, id)?,
         })
     }
@@ -79,22 +108,66 @@ impl<'a> StockRebase<'a> {
     }
 
     fn in_range(&self, plot: PlotId) -> bool {
-        (plot != self.unit.plot || self.current.is_some_and(|a| a.patrol.is_some()))
+        (plot != self.unit.plot || self.intercepting())
             && self
                 .game
                 .board
-                .distance(self.unit.plot, plot)
+                .distance(self.origin, plot)
                 .is_some_and(|distance| distance <= self.range)
+    }
+
+    fn intercepting(&self) -> bool {
+        self.current.is_some_and(|a| a.patrol.is_some())
+    }
+
+    fn can_pair(
+        &self,
+        base: Base,
+        info: (Option<PlayerId>, PlotId, usize),
+        plot: PlotId,
+        occupied: &impl Fn(Base) -> usize,
+    ) -> bool {
+        let (owner, base_plot, capacity) = info;
+        owner == Some(self.actor)
+            && base_plot == plot
+            && !self.excluded.is_some_and(|bases| bases.contains_key(&base))
+            && (!matches!(base, Base::Airstrip(_)) || !self.airstrip_occupation())
+            && if self.current.is_some_and(|a| a.base == base) {
+                self.intercepting()
+            } else {
+                occupied(base) < capacity
+            }
+    }
+
+    fn airstrip_occupation(&self) -> bool {
+        // The stock Rebase check uses the Airstrip type ordinal where the
+        // improvement occupation query expects a plot index.
+        const AIRSTRIP_TYPE_AS_PLOT: PlotId = PlotId(13);
+        self.game
+            .board
+            .get(AIRSTRIP_TYPE_AS_PLOT)
+            .is_some_and(|tile| {
+                tile.improvement.is_some()
+                    && if is_airstrip(tile) {
+                        airstrip_owner(self.rules, self.game, AIRSTRIP_TYPE_AS_PLOT, tile)
+                            == Some(self.actor)
+                    } else {
+                        tile.owner == Some(self.actor)
+                    }
+            })
+            && stock_occupied(self.rules, self.game, self.actor, AIRSTRIP_TYPE_AS_PLOT)
     }
 
     fn resolve(&self, plot: PlotId, occupied: &impl Fn(Base) -> usize) -> Option<Base> {
         let tile = self.game.board.get(plot)?;
         let has_room = |base| {
-            base_info(self.rules, self.game, base).is_some_and(|(owner, base_plot, capacity)| {
-                owner == Some(self.actor)
-                    && base_plot == plot
-                    && (occupied(base) < capacity || self.current.is_some_and(|a| a.base == base))
-            })
+            base_details(
+                self.rules,
+                self.game,
+                base,
+                matches!(base, Base::Airstrip(_)),
+            )
+            .is_some_and(|info| self.can_pair(base, info, plot, occupied))
         };
         let district = tile
             .city
@@ -102,7 +175,7 @@ impl<'a> StockRebase<'a> {
             .or_else(|| tile.district.map(Base::Aerodrome));
         if let Some(base) = district
             && has_room(base)
-            && !self.district_occupied(plot)
+            && !stock_occupied(self.rules, self.game, self.actor, plot)
         {
             return Some(base);
         }
@@ -121,20 +194,10 @@ impl<'a> StockRebase<'a> {
         has_room(base).then_some(base)
     }
 
-    fn district_occupied(&self, plot: PlotId) -> bool {
-        self.game.units.iter().any(|(id, unit)| {
-            unit.plot == plot
-                && hostile_occupant(self.game, self.actor, unit)
-                && !deployed(self.game, id)
-                && self
-                    .rules
-                    .units
-                    .get(unit.kind.as_str())
-                    .is_some_and(|def| def.melee > 0 || def.ranged > 0 || def.bombard > 0)
-        })
-    }
-
-    pub(super) fn options(&self) -> impl Iterator<Item = Base> + '_ {
+    pub(super) fn options<'q>(
+        &'q self,
+        occupied: impl Fn(Base) -> usize + 'q,
+    ) -> impl Iterator<Item = Base> + 'q {
         let cities = self.player.cities.iter().copied().flat_map(|id| {
             self.game
                 .cities
@@ -148,7 +211,7 @@ impl<'a> StockRebase<'a> {
         });
         let carriers = self.player.units.iter().copied().map(Base::Carrier);
         let width = self.game.board.width.max(1);
-        let row = self.unit.plot.0 / width;
+        let row = self.origin.0 / width;
         let start = row.saturating_sub(self.range).saturating_mul(width);
         let end = row
             .saturating_add(self.range)
@@ -161,17 +224,34 @@ impl<'a> StockRebase<'a> {
             .copied()
             .map(Base::Airstrip);
 
-        let mut occupied = BTreeMap::new();
-        for aircraft in self.game.systems.air.aircraft.values() {
-            *occupied.entry(aircraft.base).or_insert(0) += 1;
-        }
-        cities.chain(carriers).chain(strips).filter(move |&base| {
-            base_info(self.rules, self.game, base).is_some_and(|(owner, plot, _)| {
-                owner == Some(self.actor)
-                    && self.in_range(plot)
-                    && self.resolve(plot, &|base| occupied.get(&base).copied().unwrap_or(0))
-                        == Some(base)
+        let occupied_origin = stock_occupied(self.rules, self.game, self.actor, self.origin);
+        let mut offered = BTreeSet::new();
+        cities
+            .chain(carriers)
+            .chain(strips)
+            .filter_map(move |base| {
+                let info = base_info(self.rules, self.game, base)?;
+                let plot = info.1;
+                if !self.in_range(plot)
+                    || occupied_origin && matches!(base, Base::City(_) | Base::Aerodrome(_))
+                    || !self.can_pair(base, info, plot, &occupied)
+                {
+                    return None;
+                }
+                let resolved = self.resolve(plot, &occupied)?;
+                offered.insert(resolved).then_some(resolved)
             })
-        })
     }
+}
+
+pub(super) fn stock_occupied(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -> bool {
+    game.units.iter().any(|(id, unit)| {
+        unit.plot == plot
+            && hostile_occupant(game, actor, unit)
+            && !deployed(game, id)
+            && rules
+                .units
+                .get(unit.kind.as_str())
+                .is_some_and(|def| def.melee > 0 || def.ranged > 0 || def.bombard > 0)
+    })
 }

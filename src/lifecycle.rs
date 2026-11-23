@@ -389,7 +389,11 @@ impl CityTransfer {
                 crate::culture::settle_dominance(game);
             }
         }
-        let air_bases = crate::air::city_transfer_bases(game, city);
+        let air_bases = crate::air::city_transfer_bases(rules, game, city);
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
+        if stock {
+            crate::air::evacuate_destroyed_stock_bases(rules, game, &air_bases);
+        }
         let transfers_free_power_wonder =
             crate::environment::city_has_free_power_wonder(rules, game, city);
         let previous_slots = [old_owner, recipient].map(|actor| {
@@ -484,7 +488,9 @@ impl CityTransfer {
         } else {
             crate::environment::refresh_city_free_power(rules, game, city);
         }
-        crate::air::evacuate_transferred_bases(rules, game, air_bases);
+        if !stock {
+            crate::air::evacuate_transferred_bases(rules, game, air_bases);
+        }
         clear_ownership_decisions(game, city);
         crate::diplomacy::change_loyalty(rules, game, city, 0);
         crate::diplomacy::settle_wonder_loyalty(rules, game, city);
@@ -575,6 +581,10 @@ pub(crate) fn destroy_city_in_combat(rules: &Ruleset, game: &mut Game, plan: Cit
 /// historical until the observing player sees those plots.
 pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) {
     let CityRaze { city, owner } = plan;
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        let bases = crate::air::city_transfer_bases(rules, game, city);
+        crate::air::evacuate_destroyed_stock_bases(rules, game, &bases);
+    }
     let previous_slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
     crate::production::retire_active(rules, game, city);
     lose_city(game, owner, city);

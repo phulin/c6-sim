@@ -309,15 +309,17 @@ fn stock_rebase_keeps_same_plot_patrol_eligibility_and_resolves_district_first()
     let carrier = unit(&mut sim.game, actor.0, "aircraft_carrier", destination.0);
     let plane = unit(&mut sim.game, actor.0, "fighter", 0);
     air::reconcile(&sim.rules, &mut sim.game);
-    sim.game
-        .systems
-        .air
-        .aircraft
-        .get_mut(&plane)
-        .unwrap()
-        .patrol = Some(destination);
-    let unit = sim.game.units.relocate(plane, destination).unwrap();
+    act(
+        &sim.rules,
+        &mut sim.game,
+        Command::Patrol {
+            unit: plane,
+            plot: destination,
+        },
+    );
+    let unit = sim.game.units.get_mut(plane).unwrap();
     unit.hp = 60;
+    unit.movement = c6_sim::MovementPoints::ONE;
     unit.attacks_remaining = 0;
     unit.recovery_eligible = Some(true);
     let rebase = |base| Core::System(SystemCommand::Air(Command::Rebase { unit: plane, base }));
@@ -2443,6 +2445,9 @@ fn airstrip_capacity_and_base_pillage_destroy_unhoused_aircraft() {
         .unwrap()
         .pillaged = true;
     air::reconcile(&rules, &mut game);
+    air::validate_state(&rules, &game).unwrap();
+    assert_eq!(game.systems.air.aircraft.len(), 3);
+    air::on_player_turn(&rules, &mut game, PlayerId(0));
     assert!(game.systems.air.aircraft.is_empty());
     assert!(
         !game.units.contains(first) && !game.units.contains(second) && !game.units.contains(third)
@@ -2684,6 +2689,22 @@ fn ground_crews_preserves_recovery_after_deployment_and_rebase() {
     recover_next_activation(&mut sim);
     assert_eq!(sim.game.units.get(regular).unwrap().hp, 70);
     assert_eq!(sim.game.units.get(promoted).unwrap().hp, 95);
+    assert_eq!(
+        sim.game.units.get(promoted).unwrap().standing_order,
+        StandingOrder::Waiting {
+            activity: WaitingActivity::Heal,
+            operation: None,
+        }
+    );
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .allows(&Core::WakeUnit { unit: promoted })
+            .unwrap()
+    );
+    recover_next_activation(&mut sim);
+    assert_eq!(sim.game.units.get(promoted).unwrap().hp, 100);
+    assert!(sim.game.units.get(promoted).unwrap().needs_orders());
 }
 
 #[test]
@@ -2838,12 +2859,17 @@ fn aircraft_recovery_preserves_funding_support_and_tactical_maintenance() {
 
 fn airfield_occupation_fixture() -> (Simulator, CityId, UnitId) {
     let (rules, mut game) = fixture();
-    city(&mut game, 0, 4);
+    let attacker_city = city(&mut game, 0, 4);
     let home = city(&mut game, 1, 2);
     let raider = unit(&mut game, 0, "warrior", 0);
     for (_, p) in game.players.iter_mut() {
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
+    }
+    for city in [attacker_city, home] {
+        game.cities.get_mut(city).unwrap().loyalty = 100;
+        c6_sim::production::select(&rules, &mut game, city, Production::Unit("settler".into()))
+            .unwrap();
     }
     (
         Simulator {
@@ -2856,20 +2882,17 @@ fn airfield_occupation_fixture() -> (Simulator, CityId, UnitId) {
 }
 
 #[test]
-fn occupying_an_aerodrome_evacuates_one_plane_and_closes_arrivals() {
+fn occupied_aerodrome_closes_arrivals_and_evacuates_during_owner_activation() {
     let (mut sim, home, raider) = airfield_occupation_fixture();
     let actor = PlayerId(0);
     let owner = PlayerId(1);
     let to = PlotId(1);
     let district = aerodrome(&mut sim.game, home, to);
     let field = Base::Aerodrome(district);
-    let far = sim
-        .game
-        .board
-        .ids()
-        .find(|&plot| sim.game.board.distance(to, plot).is_some_and(|d| d > 12))
-        .unwrap();
-    city(&mut sim.game, owner.0, far.0);
+    let carrier_plot = PlotId(3);
+    sim.game.board.get_mut(carrier_plot).unwrap().terrain = Terrain::Coast;
+    let carrier = unit(&mut sim.game, owner.0, "aircraft_carrier", carrier_plot.0);
+    unit(&mut sim.game, owner.0, "biplane", carrier_plot.0);
     let first = unit(&mut sim.game, owner.0, "biplane", to.0);
     let second = unit(&mut sim.game, owner.0, "biplane", to.0);
     air::reconcile(&sim.rules, &mut sim.game);
@@ -2884,21 +2907,27 @@ fn occupying_an_aerodrome_evacuates_one_plane_and_closes_arrivals() {
     );
     assert_eq!(sim.game.units.get(raider).unwrap().experience, 0);
     assert_eq!(sim.game.rng, rng);
-    let aircraft = sim.game.units.get(first).unwrap();
-    assert_eq!(aircraft.plot, PlotId(2));
-    assert_eq!(aircraft.hp, 100);
-    assert!(aircraft.movement.is_empty());
-    assert_eq!(sim.game.systems.air.aircraft[&first].base, Base::City(home));
-    assert!(!sim.game.units.contains(second));
-    assert!(!sim.game.systems.air.aircraft.contains_key(&second));
+    assert_eq!(sim.game.systems.air.aircraft[&first].base, field);
+    assert_eq!(sim.game.systems.air.aircraft[&second].base, field);
     assert!(!sim.game.districts.get(district).unwrap().pillaged);
     assert!(!air::base_access(&sim.rules, &sim.game, owner, field));
     assert!(!air::base_access(&sim.rules, &sim.game, actor, field));
     assert_eq!(
         c6_sim::query::deployment_plot(&sim.rules, &sim.game, home, "biplane"),
-        None
+        Some(PlotId(2))
     );
     air::validate_state(&sim.rules, &sim.game).unwrap();
+    sim.execute(actor, Core::EndTurn).unwrap();
+    let aircraft = sim.game.units.get(first).unwrap();
+    assert_eq!(aircraft.plot, carrier_plot);
+    assert_eq!(aircraft.hp, 100);
+    assert!(aircraft.movement.is_empty());
+    assert_eq!(aircraft.recovery_eligible, Some(false));
+    assert_eq!(
+        sim.game.systems.air.aircraft[&first].base,
+        Base::Carrier(carrier)
+    );
+    assert!(!sim.game.units.contains(second));
 
     sim.game.units.get_mut(first).unwrap().movement = c6_sim::MovementPoints::ONE;
     let rebase = Command::Rebase {
@@ -2920,6 +2949,7 @@ fn occupying_an_aerodrome_evacuates_one_plane_and_closes_arrivals() {
     };
     assert!(!rebase_advertised(&mut sim));
 
+    sim.execute(owner, Core::EndTurn).unwrap();
     sim.execute(
         actor,
         Core::MoveUnit {
@@ -2938,7 +2968,7 @@ fn occupying_an_aerodrome_evacuates_one_plane_and_closes_arrivals() {
 
 #[test]
 fn an_airstrip_occupation_on_a_standing_route_evacuates_its_distant_patrol() {
-    let (mut sim, home, raider) = airfield_occupation_fixture();
+    let (mut sim, _, raider) = airfield_occupation_fixture();
     let owner = PlayerId(1);
     let to = PlotId(1);
     let base = Base::Airstrip(to);
@@ -2948,6 +2978,9 @@ fn an_airstrip_occupation_on_a_standing_route_evacuates_its_distant_patrol() {
         kind: "airstrip".into(),
         pillaged: false,
     });
+    let destination = PlotId(3);
+    sim.game.board.get_mut(destination).unwrap().terrain = Terrain::Coast;
+    let carrier = unit(&mut sim.game, owner.0, "aircraft_carrier", destination.0);
     let patrol = unit(&mut sim.game, owner.0, "biplane", to.0);
     air::reconcile(&sim.rules, &mut sim.game);
     let patrol_plot = sim
@@ -2978,11 +3011,16 @@ fn an_airstrip_occupation_on_a_standing_route_evacuates_its_distant_patrol() {
     .unwrap();
     assert_eq!(sim.game.units.get(raider).unwrap().plot, to);
     assert_eq!(
+        sim.game.systems.air.aircraft[&patrol].patrol,
+        Some(patrol_plot)
+    );
+    sim.execute(PlayerId(0), Core::EndTurn).unwrap();
+    assert_eq!(
         sim.game.systems.air.aircraft[&patrol].base,
-        Base::City(home)
+        Base::Carrier(carrier)
     );
     assert_eq!(sim.game.systems.air.aircraft[&patrol].patrol, None);
-    assert_eq!(sim.game.units.get(patrol).unwrap().plot, PlotId(2));
+    assert_eq!(sim.game.units.get(patrol).unwrap().plot, destination);
     assert!(!air::base_access(&sim.rules, &sim.game, owner, base));
 }
 

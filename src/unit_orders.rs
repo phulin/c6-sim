@@ -241,7 +241,11 @@ pub(crate) fn deactivate(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     }
 }
 
-pub(crate) fn release_round_hold(unit: &mut Unit, major: bool) {
+pub(crate) fn release_round_waiting(unit: &mut Unit, major: bool) {
+    if unit.waiting() == Some((WaitingActivity::Heal, None)) && (!major || unit.hp >= 100) {
+        unit.resume_attention();
+        return;
+    }
     if !major && unit.fortified_turns > 0 {
         return;
     }
@@ -271,7 +275,9 @@ pub(crate) fn wake_after_round_healing(rules: &Ruleset, unit: &mut Unit) {
 
 fn complete_waiting_operation(unit: &mut Unit, activity: WaitingActivity) {
     match activity {
-        WaitingActivity::Awake | WaitingActivity::Operation => unit.resume_attention(),
+        WaitingActivity::Awake | WaitingActivity::Operation | WaitingActivity::Heal => {
+            unit.resume_attention();
+        }
         WaitingActivity::Hold => unit.standing_order = StandingOrder::Hold,
         WaitingActivity::Sentry => {
             unit.standing_order = StandingOrder::Waiting {

@@ -370,11 +370,12 @@ fn hidden_aa_reuses_interception_rng_and_blocks_below_half_health() {
 }
 
 #[test]
-fn bombing_pillaged_airstrip_evacuates_to_nearest_slot_and_destroys_only_overflow() {
+fn bombing_pillaged_airstrip_defers_evacuation_and_uses_city_order() {
     let (r, mut g, bomber) = fixture();
     improvement(&mut g, 4, "airstrip");
     let first = unit(&mut g, 1, "bomber", 4);
     let second = unit(&mut g, 1, "bomber", 4);
+    let third = unit(&mut g, 1, "bomber", 4);
     air::reconcile(&r, &mut g);
     sync(&mut g);
     assert_eq!(
@@ -382,16 +383,24 @@ fn bombing_pillaged_airstrip_evacuates_to_nearest_slot_and_destroys_only_overflo
         Base::Airstrip(PlotId(4))
     );
     let city = g.players.get(PlayerId(1)).unwrap().cities[0];
+    let nearer = self::city(&mut g, 1, 5);
     air::apply(
         &r,
         &mut g,
         PlayerId(0),
         command(bomber, BombingTarget::Improvement(PlotId(4))),
     );
+    assert_eq!(
+        g.systems.air.aircraft[&first].base,
+        Base::Airstrip(PlotId(4))
+    );
+    air::validate_state(&r, &g).unwrap();
+    air::on_player_turn(&r, &mut g, PlayerId(1));
     assert_eq!(g.systems.air.aircraft[&first].base, Base::City(city));
     assert_eq!(g.units.get(first).unwrap().plot, PlotId(8));
     assert!(g.units.get(first).unwrap().movement.is_empty());
-    assert!(!g.units.contains(second));
+    assert_eq!(g.systems.air.aircraft[&second].base, Base::City(nearer));
+    assert!(!g.units.contains(third));
     air::validate_state(&r, &g).unwrap();
 }
 
@@ -514,6 +523,9 @@ fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrast
     assert!(!g.units.get(carrier_plane).unwrap().movement.is_empty());
     for base in [Base::Aerodrome(aerodrome), airstrip] {
         assert!(!air::base_access(&r, &g, former_owner, base));
+        assert!(air::base_access(&r, &g, recipient, base));
+    }
+    for base in [Base::Aerodrome(aerodrome), Base::Carrier(carrier)] {
         air::validate(
             &r,
             &g,
@@ -525,6 +537,18 @@ fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrast
         )
         .unwrap();
     }
+    assert!(
+        air::validate(
+            &r,
+            &g,
+            recipient,
+            &Command::Rebase {
+                unit: recipient_bomber,
+                base: airstrip,
+            }
+        )
+        .is_err()
+    );
     air::validate_state(&r, &g).unwrap();
 }
 
@@ -775,11 +799,10 @@ fn gathering_storm_aerodrome_capacity_controls_rebase_permissions() {
 }
 
 #[test]
-fn aerodrome_building_capacity_loss_evacuates_only_excess_aircraft() {
+fn aerodrome_building_capacity_loss_keeps_existing_aircraft_paired() {
     let (r, mut g, bomber) = fixture();
     let aerodrome = district(&mut g, 4, "aerodrome", &["hangar", "airport"]);
     let base = Base::Aerodrome(aerodrome);
-    let refuge = g.players.get(PlayerId(1)).unwrap().cities[0];
     let aircraft: [_; 4] = std::array::from_fn(|_| unit(&mut g, 1, "fighter", 4));
     air::reconcile(&r, &mut g);
     sync(&mut g);
@@ -806,21 +829,25 @@ fn aerodrome_building_capacity_loss_evacuates_only_excess_aircraft() {
                 .buildings
                 .is_pillaged(building)
         );
+        assert_eq!(air::base_info(&r, &g, base).unwrap().2, remaining);
         assert!(
-            aircraft[..remaining]
+            aircraft
                 .iter()
                 .all(|id| g.systems.air.aircraft[id].base == base)
         );
         assert_eq!(
-            g.systems.air.aircraft[&aircraft[3]].base,
-            Base::City(refuge)
+            g.units.get(aircraft[3]).unwrap().movement,
+            MovementPoints::from_whole(10)
         );
-        assert!(g.units.get(aircraft[3]).unwrap().movement.is_empty());
         air::validate_state(&r, &g).unwrap();
         refresh_bomber(&mut g, bomber);
     }
-    assert!(!g.units.contains(aircraft[2]));
-    assert!(!g.systems.air.aircraft.contains_key(&aircraft[2]));
+    air::on_player_turn(&r, &mut g, PlayerId(1));
+    assert!(
+        aircraft
+            .iter()
+            .all(|id| g.systems.air.aircraft[id].base == base)
+    );
 }
 
 #[test]

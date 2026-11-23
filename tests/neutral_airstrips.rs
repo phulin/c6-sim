@@ -189,6 +189,95 @@ fn stock_airstrip_rebase_uses_builder_ownership_and_hides_unknown_sites() {
 }
 
 #[test]
+fn stock_pillaged_airstrip_can_pair_aircraft_before_owner_sweep_and_capture() {
+    let (r, mut g) = fixture_with_profile(true);
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    city(&mut g, actor.0, 0);
+    city(&mut g, rival.0, 4);
+    let plane = unit(&mut g, actor.0, "fighter", 0);
+    let carrier = unit(&mut g, actor.0, "aircraft_carrier", 2);
+    let plot = PlotId(3);
+    let base = Base::Airstrip(plot);
+    engineer(&r, &mut g, actor.0, plot.0, EngineerWork::Airstrip);
+    g.board
+        .get_mut(plot)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    air::reconcile(&r, &mut g);
+    let rebase = Command::Rebase { unit: plane, base };
+    let order =
+        c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(rebase.clone()));
+    let sim = simulator(&r, &g);
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&order).unwrap());
+    assert!(
+        !view
+            .air_options(plane)
+            .iter()
+            .any(|family| family.choices.contains(&order))
+    );
+    act(&r, &mut g, rebase);
+    assert_eq!(g.systems.air.aircraft[&plane].base, base);
+    air::validate_state(&r, &g).unwrap();
+
+    unit(&mut g, rival.0, "warrior", plot.0);
+    air::on_player_turn(&r, &mut g, rival);
+    assert_eq!(g.systems.air.aircraft[&plane].base, base);
+    assert_eq!(g.systems.air.airstrip_owners[&plot], actor);
+    air::on_player_turn(&r, &mut g, actor);
+    assert_eq!(g.systems.air.aircraft[&plane].base, Base::Carrier(carrier));
+    assert_eq!(g.units.get(plane).unwrap().plot, PlotId(2));
+    assert_eq!(air::base_info(&r, &g, base), Some((Some(rival), plot, 3)));
+    assert!(g.board.get(plot).unwrap().owner.is_none());
+    air::validate_state(&r, &g).unwrap();
+}
+
+#[test]
+fn stock_airstrip_rebase_occupation_uses_the_improvement_ordinal_plot() {
+    let (r, mut g) = fixture_with_profile(true);
+    let actor = PlayerId(0);
+    city(&mut g, actor.0, 0);
+    let unit_id = unit(&mut g, actor.0, "fighter", 0);
+    let plot = PlotId(3);
+    engineer(&r, &mut g, actor.0, plot.0, EngineerWork::Airstrip);
+    air::reconcile(&r, &mut g);
+    let command = Command::Rebase {
+        unit: unit_id,
+        base: Base::Airstrip(plot),
+    };
+    let order =
+        c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(command.clone()));
+    let ordinal_plot = PlotId(13);
+    unit(&mut g, 1, "warrior", ordinal_plot.0);
+    let check = |game: &Game, allowed| {
+        assert_eq!(air::validate(&r, game, actor, &command).is_ok(), allowed);
+        let sim = simulator(&r, game);
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.allows(&order).unwrap(), allowed);
+        assert_eq!(
+            view.air_options(unit_id)
+                .iter()
+                .any(|family| family.choices.contains(&order)),
+            allowed
+        );
+    };
+    check(&g, true);
+    let tile = g.board.get_mut(ordinal_plot).unwrap();
+    tile.owner = Some(actor);
+    tile.improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    check(&g, false);
+    g.board.get_mut(ordinal_plot).unwrap().owner = Some(PlayerId(1));
+    check(&g, true);
+}
+
+#[test]
 fn neutral_and_owned_construction_foreign_rejection_and_fort_defense() {
     let (r, mut g) = fixture();
     let before = g.rng.clone();

@@ -722,9 +722,11 @@ fn defeat_occupants(
     let ids: Vec<_> = game
         .units
         .iter()
-        .filter(|(_, u)| {
+        .filter(|(id, u)| {
             u.owner == owner
                 && plots.contains(&u.plot)
+                && (rules.id != crate::content::STOCK_RULESET_ID
+                    || !crate::air::deployed(game, *id))
                 && rules.units.get(u.kind.as_str()).is_some_and(|d| {
                     !matches!(
                         d.class,
@@ -734,6 +736,54 @@ fn defeat_occupants(
         })
         .map(|(id, _)| id)
         .collect();
+    defeat_garrison(rules, game, ids, killer, events);
+}
+
+/// Grounded aircraft on captured defensive sites are defeated before their
+/// parent's destruction could trigger a forced Rebase.
+pub(crate) fn defeat_city_air_garrison(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    killer: &crate::engine::defeat::Killer,
+    events: &mut Vec<String>,
+) {
+    let state = game.cities.get(city).unwrap();
+    let mut plots = std::collections::BTreeSet::from([state.plot]);
+    plots.extend(state.districts.iter().filter_map(|&id| {
+        let district = game.districts.get(id)?;
+        (crate::production::district_operational(district)
+            && district
+                .fortification
+                .as_ref()
+                .is_some_and(|fort| fort.inner_hp > 0))
+        .then_some(district.plot)
+    }));
+    let ids: Vec<_> = game
+        .units
+        .iter()
+        .filter_map(|(id, unit)| {
+            (plots.contains(&unit.plot)
+                && unit.hp > 0
+                && crate::systems::is_at_war(game, killer.actor, unit.owner)
+                && !crate::air::deployed(game, id)
+                && rules
+                    .units
+                    .get(unit.kind.as_str())
+                    .is_some_and(|def| def.domain == crate::rules::Domain::Air))
+            .then_some(id)
+        })
+        .collect();
+    defeat_garrison(rules, game, ids, killer, events);
+}
+
+fn defeat_garrison(
+    rules: &Ruleset,
+    game: &mut Game,
+    ids: Vec<UnitId>,
+    killer: &crate::engine::defeat::Killer,
+    events: &mut Vec<String>,
+) {
     for id in ids {
         game.units.get_mut(id).unwrap().hp = 0;
         crate::engine::defeat::resolve(rules, game, id, killer, events);

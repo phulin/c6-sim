@@ -1552,7 +1552,10 @@ impl Unit {
             self.standing_order,
             StandingOrder::Hold | StandingOrder::Sleep
         ) || self.waiting().is_some_and(|(activity, _)| {
-            matches!(activity, WaitingActivity::Hold | WaitingActivity::Sentry)
+            matches!(
+                activity,
+                WaitingActivity::Hold | WaitingActivity::Sentry | WaitingActivity::Heal
+            )
         })
     }
 
