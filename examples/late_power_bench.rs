@@ -20,7 +20,8 @@ const WIDTH: u32 = 16;
 const HEIGHT: u32 = 27;
 const DEMANDS: [u32; 3] = [10, 15, 20];
 const FULL: [u32; 12] = [10, 15, 20, 10, 15, 20, 10, 15, 20, 10, 15, 20];
-const PARTIAL: [u32; 12] = [10, 15, 20, 4, 0, 0, 10, 6, 0, 10, 6, 0];
+// Within each region, the middle city hosts the plant and receives Power first.
+const PARTIAL: [u32; 12] = [10, 15, 20, 0, 4, 0, 1, 15, 0, 1, 15, 0];
 
 fn fixture(rules: &Ruleset) -> Game {
     // Setup is outside the timed probes, including authoritative research facts.
@@ -189,7 +190,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     for (case, fuel, expected, speed) in [
         ("full", [24, 12, 3], FULL, 30),
-        ("partial", [13, 4, 1], PARTIAL, 14),
+        ("partial", [13, 4, 1], PARTIAL, 16),
     ] {
         let mut game = base.clone();
         let stocks = &mut game.players.get_mut(ACTOR).unwrap().resources;
