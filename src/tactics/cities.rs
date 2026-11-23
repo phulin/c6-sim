@@ -258,22 +258,22 @@ pub(super) fn uninjured_city_ranged_strength(
     city: CityId,
     owner: PlayerId,
 ) -> i32 {
-    let current = owned_non_air_units(rules, game, owner)
-        .filter(|(_, _, d)| d.ranged > 0)
-        .map(|(id, _, d)| d.ranged + formation_base_strength(game, id))
-        .max()
+    let recorded = game
+        .systems
+        .tactics
+        .strongest_ranged
+        .get(&owner)
+        .copied()
         .unwrap_or(0);
-    let strongest = current
-        .max(
-            game.systems
-                .tactics
-                .strongest_ranged
-                .get(&owner)
-                .copied()
-                .unwrap_or(0),
-        )
-        .max(3);
-    strongest + crate::modifier::city_policy_ranged_strike_strength(rules, game, city)
+    let strongest = if rules.id == crate::content::STOCK_RULESET_ID {
+        recorded
+    } else {
+        owned_non_air_units(rules, game, owner)
+            .filter(|(_, _, d)| d.ranged > 0)
+            .map(|(id, _, d)| d.ranged + formation_base_strength(game, id))
+            .fold(recorded, i32::max)
+    };
+    strongest.max(3) + crate::modifier::city_policy_ranged_strike_strength(rules, game, city)
 }
 pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some((owner, kind, size)) = game
@@ -294,25 +294,29 @@ pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
     if !crate::formation_production::eligible(d) {
         return;
     }
-    let bonus = formation_strength(size);
-    let melee = crate::diplomacy::unit_melee_override(game, kind.as_str(), owner)
-        .unwrap_or(d.melee)
-        + bonus;
-    let ranged = if d.ranged > 0 { d.ranged + bonus } else { 0 };
+    let mut bonus = formation_strength(size);
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && d.domain == Domain::Land
+        && let Some(player) = game.players.get(owner)
+    {
+        bonus += crate::civilization::complete::formation_strength_bonus(rules, player, size);
+    }
+    let melee =
+        crate::diplomacy::unit_melee_override(game, kind.as_str(), owner).unwrap_or(d.melee);
     let entry = game
         .systems
         .tactics
         .strongest_melee
         .entry(owner)
         .or_default();
-    *entry = (*entry).max(melee);
-    if ranged > 0 {
+    *entry = (*entry).max(melee.saturating_add(bonus));
+    if d.ranged > 0 {
         let entry = game
             .systems
             .tactics
             .strongest_ranged
             .entry(owner)
             .or_default();
-        *entry = (*entry).max(ranged);
+        *entry = (*entry).max(d.ranged.saturating_add(bonus));
     }
 }
