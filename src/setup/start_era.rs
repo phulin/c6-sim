@@ -76,6 +76,15 @@ impl StartEra {
         1 + (self.profile().standard_turn - 1).saturating_mul(speed_percent) / 100
     }
 
+    pub(super) fn starting_gold(self, rules: &Ruleset, speed: GameSpeed) -> i32 {
+        let gold = self.profile().gold;
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            gold * speed.percent() as i32 / 100
+        } else {
+            gold
+        }
+    }
+
     pub(crate) fn city(self, capital: bool) -> FoundingProfile {
         let profile = self.profile();
         if capital {
@@ -369,7 +378,6 @@ pub(super) fn initialize_major(
     let profile = start.profile();
     let player = game.players.get_mut(actor).unwrap();
     player.era = player.era.max(start.era());
-    player.gold = profile.gold * 100;
     player.faith = profile.faith * 100;
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     if !stock {

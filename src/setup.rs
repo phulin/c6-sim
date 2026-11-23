@@ -768,7 +768,11 @@ pub fn new_game_with_roster(
             leader,
             kind,
             alive: true,
-            gold: 1000,
+            gold: if kind == PlayerKind::Major || rules.id == crate::content::STOCK_RULESET_ID {
+                config.start_era.starting_gold(rules, config.game_speed) * 100
+            } else {
+                1_000
+            },
             government: "chiefdom".into(),
             governor_titles_spent: (rules.id == crate::content::STOCK_RULESET_ID
                 && kind == PlayerKind::Major)

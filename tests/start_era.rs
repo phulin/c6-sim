@@ -176,6 +176,52 @@ fn every_start_era_initializes_a_valid_deterministic_opening_with_prior_civic_re
 }
 
 #[test]
+fn stock_starting_gold_scales_with_game_speed_before_opening_maintenance() {
+    let rules = Ruleset::stock();
+    for (start_era, game_speed, gold) in [
+        (StartEra::Ancient, GameSpeed::Quick, 6),
+        (StartEra::Classical, GameSpeed::Quick, 73),
+        (StartEra::Modern, GameSpeed::Epic, 727),
+        (StartEra::Information, GameSpeed::Marathon, 2_130),
+    ] {
+        let game = fixture(
+            &rules,
+            GameConfig {
+                start_era,
+                game_speed,
+                ..GameConfig::default()
+            },
+            ("rome", "trajan"),
+        )
+        .unwrap();
+        assert_eq!(
+            game.players.get(ACTOR).unwrap().gold,
+            gold * 100 - c6_sim::unit_economy::total_gold_maintenance(&rules, &game, ACTOR),
+            "{start_era:?} at {game_speed:?}",
+        );
+    }
+
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            major_players: 1,
+            city_states: 1,
+            barbarians: false,
+            tribal_villages: false,
+            start_era: StartEra::Classical,
+            game_speed: GameSpeed::Quick,
+            ..GameConfig::default()
+        },
+        &[CivilizationSelection {
+            civilization: "rome".into(),
+            leader: "trajan".into(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(game.players.get(PlayerId(1)).unwrap().gold, 7_300);
+}
+
+#[test]
 fn opening_combat_history_is_independent_of_the_units_on_the_map() {
     let rules = Ruleset::stock();
     let game = new_game_with_roster(
