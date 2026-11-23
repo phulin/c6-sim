@@ -493,17 +493,14 @@ fn winning_diplomacy_keeps_the_result_after_later_science_arrival_and_upkeep() {
 #[test]
 fn post_victory_elimination_cannot_replace_the_historical_winner_with_domination() {
     let mut sim = fixture_with_conditions(2, [VictoryKind::Diplomacy, VictoryKind::Domination]);
+    // A paid Settler triggers stock cityless defeat when bankruptcy disbands it.
     Arc::make_mut(&mut sim.rules)
         .units
-        .get_mut("warrior")
+        .get_mut("settler")
         .unwrap()
         .maintenance = 1_000;
-    for unit in sim.game.players.get(A).unwrap().units.clone() {
-        if sim.game.units.get(unit).unwrap().kind != "warrior" {
-            sim.execute(A, Command::DisbandUnit { unit }).unwrap();
-        }
-    }
     sim.game.players.get_mut(A).unwrap().gold = 0;
+    sim.game.players.get_mut(B).unwrap().gold = 10_000;
     set_points(&mut sim, A, 20);
 
     assert_eq!(end_first_turn(&mut sim, A).next_player, Some(B));
