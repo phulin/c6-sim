@@ -2858,6 +2858,7 @@ fn stock_luxury_export_persists_when_source_is_lost_and_war_waits_for_cleanup() 
     game.turn = 1;
     let exporter = PlayerId(0);
     let importer = PlayerId(1);
+    let income_city = stock_deal_income(&rules, &mut game, exporter, 300);
     game.players
         .get_mut(exporter)
         .unwrap()
@@ -2867,12 +2868,14 @@ fn stock_luxury_export_persists_when_source_is_lost_and_war_waits_for_cleanup() 
         &rules,
         &mut game,
         Terms {
+            gold_per_turn: 100,
             luxuries: [("silk".into(), 1)].into(),
             ..Terms::default()
         },
         Terms::default(),
         30,
     );
+    remove_stock_deal_income(&mut game, income_city);
     game.players
         .get_mut(exporter)
         .unwrap()
@@ -2882,10 +2885,13 @@ fn stock_luxury_export_persists_when_source_is_lost_and_war_waits_for_cleanup() 
     assert_eq!(luxury_availability(&rules, &game, importer)["silk"], 1);
     assert_eq!(luxury_export_capacity(&rules, &game, exporter)["silk"], 0);
     d::enact_war_obligation(&mut game, exporter, importer).unwrap();
+    assert_eq!(game.players.get(importer).unwrap().gold, 100_000);
     assert_eq!(luxury_availability(&rules, &game, importer)["silk"], 1);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     round_trip(&mut sim);
     super::owner_activation::next_activation(&mut sim, exporter);
+    assert_eq!(sim.game.players.get(importer).unwrap().gold, 100_100);
+    assert_eq!(sim.game.players.get(exporter).unwrap().gold, 100_000);
     assert!(sim.game.systems.diplomacy.treaties.is_empty());
     assert!(!luxury_availability(&sim.rules, &sim.game, importer).contains_key("silk"));
     assert!(!luxury_export_capacity(&sim.rules, &sim.game, exporter).contains_key("silk"));
