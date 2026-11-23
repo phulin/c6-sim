@@ -564,23 +564,32 @@ fn district_pillage_and_coastal_raid_require_disclosed_hostile_ownership() {
         pillage(building_pillager, PillageTarget::Building("library".into())),
     ];
 
-    let peace = sim.decision_frame().unwrap();
+    let availability = |sim: &Simulator, command: &EngineCommand| {
+        let unit = match command {
+            EngineCommand::System(SystemCommand::Tactics(
+                Command::CoastalRaid { unit, .. } | Command::Pillage { unit, .. },
+            )) => *unit,
+            _ => unreachable!(),
+        };
+        sim.player_view()
+            .unwrap()
+            .tactical_options(unit)
+            .into_iter()
+            .find(|family| family.choices.contains(command))
+            .map(|family| family.availability)
+    };
     for command in own_district.iter().chain(&rival_targets) {
-        assert_eq!(peace.action_space().availability(command), None);
+        assert_eq!(availability(&sim, command), None);
         assert!(sim.validate(actor, command).is_err());
     }
 
     sim.game.diplomacy.relation_mut(actor, rival).at_war = true;
-    let war = sim.decision_frame().unwrap();
     for command in &own_district {
-        assert_eq!(war.action_space().availability(command), None);
+        assert_eq!(availability(&sim, command), None);
         assert!(sim.validate(actor, command).is_err());
     }
     for command in &rival_targets {
-        assert_eq!(
-            war.action_space().availability(command),
-            Some(&Availability::Known)
-        );
+        assert_eq!(availability(&sim, command), Some(Availability::Known));
         sim.validate(actor, command).unwrap();
     }
 
@@ -588,18 +597,13 @@ fn district_pillage_and_coastal_raid_require_disclosed_hostile_ownership() {
     let remembered = &mut sim.game.players.get_mut(actor).unwrap().known_plots;
     remembered.get_mut(&empty).unwrap().owner = Some(actor);
     remembered.get_mut(&developed).unwrap().owner = None;
-    let stale = sim.decision_frame().unwrap();
-    let inventories = &stale
-        .observation()
-        .domains
-        .tactics
-        .as_ref()
-        .unwrap()
-        .local_pillage_buildings;
-    assert!(inventories[&empty].is_empty());
-    assert!(inventories[&developed].contains("library"));
+    let view = sim.player_view().unwrap();
+    assert!(view.is_visible(empty));
+    assert!(view.is_visible(developed));
+    assert_eq!(view.known_plot(empty).unwrap().owner, Some(actor));
+    assert_eq!(view.known_plot(developed).unwrap().owner, None);
     for command in &rival_targets {
-        assert_eq!(stale.action_space().availability(command), None);
+        assert_eq!(availability(&sim, command), None);
         sim.validate(actor, command).unwrap();
     }
 }
@@ -774,6 +778,7 @@ fn engine_attack_replay_and_queries_preserve_independent_rng() {
         .unwrap()
         .promotions
         .insert("volley".into());
+    refresh_visibility(&r, &mut g);
     let mut a = Simulator {
         rules: Arc::new(r),
         game: g,
@@ -783,7 +788,8 @@ fn engine_attack_replay_and_queries_preserve_independent_rng() {
         game: a.game.clone(),
     };
     let before = a.game.rng.clone();
-    let _ = a.decision();
+    let view = a.player_view().unwrap();
+    assert!(!view.attack_options(attacker).is_empty());
     assert_eq!(before, a.game.rng);
     let command = EngineCommand::Attack {
         mode: c6_sim::engine::AttackMode::Ranged,
@@ -992,8 +998,8 @@ fn siege_without_expert_crew_can_fire_before_moving() {
 }
 
 #[test]
-fn tactical_observation_families_preserve_unknown_targets_and_gate_owned_choices() {
-    use c6_sim::action_space::{ActionFamily, Availability};
+fn tactical_queries_preserve_conditional_targets_and_gate_owned_choices() {
+    use c6_sim::player_view::{TacticalAvailability, TacticalTarget};
     let (r, mut g) = fixture();
     let actor = PlayerId(0);
     g.players.get_mut(actor).unwrap().met.insert(PlayerId(1));
@@ -1007,41 +1013,35 @@ fn tactical_observation_families_preserve_unknown_targets_and_gate_owned_choices
         pillaged: true,
     });
     c6_sim::visibility::refresh_visibility(&r, &mut g);
-    let before = g.rng.clone();
-    let observed = c6_sim::visibility::observe_with_rules(&r, &g, actor).unwrap();
-    let options = tactics::action_options(&r, &observed);
-    let contains = |command: &Command| {
-        options
-            .iter()
-            .any(|f| matches!(&f.choices, ActionFamily::Tactics(cs) if cs.contains(command)))
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
     };
-    assert!(!contains(&Command::Promote {
-        unit: military,
-        promotion: "battlecry".into()
+    let before = sim.game.rng.clone();
+    let view = sim.player_view().unwrap();
+    assert!(!view.promotion_options(military).any(|p| p == "battlecry"));
+    let repair = EngineCommand::System(SystemCommand::Tactics(Command::Repair {
+        unit: repairer,
+        target: PillageTarget::Improvement,
     }));
-    assert!(
-        options
-            .iter()
-            .any(|f| matches!(f.availability, Availability::Known)
-                && matches!(&f.choices, ActionFamily::Tactics(cs) if cs.contains(&Command::Repair {
-                    unit: repairer, target: PillageTarget::Improvement
-                })))
-    );
-    assert!(options.iter().any(|f| matches!(f.availability, Availability::Conditional { .. })
-        && matches!(&f.choices, ActionFamily::Tactics(cs) if cs.contains(&Command::CaptureCivilian {
-            unit: military, target: enemy
-        }))));
+    assert!(view.tactical_options(repairer).iter().any(|family| {
+        family.availability == Availability::Known && family.choices.contains(&repair)
+    }));
     assert_eq!(
-        serde_json::to_string(&before).unwrap(),
-        serde_json::to_string(&g.rng).unwrap()
+        view.civilian_capture_options(military),
+        [TacticalTarget {
+            target: enemy,
+            availability: TacticalAvailability::Conditional,
+        }]
     );
-    tactics::grant_free_promotion(&r, &mut g, military, 1).unwrap();
-    let observed = c6_sim::visibility::observe_with_rules(&r, &g, actor).unwrap();
-    assert!(tactics::action_options(&r, &observed).iter().any(
-        |f| matches!(&f.choices, ActionFamily::Tactics(cs) if cs.contains(&Command::Promote {
-            unit: military, promotion: "battlecry".into()
-        }))
-    ));
+    assert_eq!(before, sim.game.rng);
+    tactics::grant_free_promotion(&sim.rules, &mut sim.game, military, 1).unwrap();
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .promotion_options(military)
+            .any(|p| p == "battlecry")
+    );
 }
 
 #[test]
@@ -1335,7 +1335,9 @@ fn archaeologist_with_authored_builder_capability_cannot_be_captured() {
         unit: attacker,
         target: victim,
     }));
-    assert!(!sim.decision().action_space.contains(&capture));
+    let view = sim.player_view().unwrap();
+    assert!(!view.allows(&capture).unwrap());
+    assert!(view.civilian_capture_options(attacker).is_empty());
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(actor, capture).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);

@@ -7,6 +7,7 @@ use c6_sim::{
     hex::Board,
     ids::*,
     model::*,
+    player_view::{ConstructionCategory, ConstructionMethod},
     production, query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -35,11 +36,15 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     .unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
         .unwrap();
+    let found = Command::FoundCity {
+        settler: found.settler,
+        name: found.suggested_name,
+    };
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
     // A controlled owned arena preserves entity identities but replaces geography.
@@ -176,9 +181,19 @@ fn build_selected_span_roads_snapshot_no_embark_and_observed_movement() {
     );
     visibility::refresh_visibility(&rules, &mut game);
     let sim = Simulator::new(Arc::new(rules.clone()), game.clone()).unwrap();
-    assert!(sim.decision().legal_commands.iter().any(
-        |c| matches!(c,Command::SetProduction {production,..} if production==&bridge_order(plot,0))
-    ));
+    let view = sim.player_view().unwrap();
+    let candidates = view
+        .construction_candidates(
+            city,
+            ConstructionCategory::Wonders,
+            ConstructionMethod::Select,
+        )
+        .unwrap();
+    assert!(
+        candidates
+            .iter()
+            .any(|(item, _)| item == &bridge_order(plot, 0))
+    );
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     assert!(!bridges::deck(&rules, &game, plot));
     production::select(&rules, &mut game, city, Production::Unit("builder".into())).unwrap();
@@ -206,8 +221,6 @@ fn build_selected_span_roads_snapshot_no_embark_and_observed_movement() {
         MovementPoints::from_quarters(2)
     );
     visibility::refresh_visibility(&rules, &mut game);
-    let o = visibility::observe_with_rules(&rules, &game, actor).unwrap();
-    assert!(bridges::observed_land_edge(&rules, &o, ends[0], plot));
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     assert_eq!(
         sim.player_view()
@@ -216,10 +229,10 @@ fn build_selected_span_roads_snapshot_no_embark_and_observed_movement() {
         query::movement::Affordability::Affordable
     );
     assert!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
-            .action_space()
-            .contains(&Command::MoveUnit { unit, to: plot })
+            .allows(&Command::MoveUnit { unit, to: plot })
+            .unwrap()
     );
     let json = sim.snapshot_json().unwrap();
     sim = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
@@ -525,9 +538,20 @@ fn ambiguous_axes_are_external_choices_and_retained_layout_is_immutable() {
     );
     visibility::refresh_visibility(&rules, &mut game);
     let sim = Simulator::new(Arc::new(rules.clone()), game.clone()).unwrap();
-    let commands = sim.decision().legal_commands;
+    let view = sim.player_view().unwrap();
+    let candidates = view
+        .construction_candidates(
+            city,
+            ConstructionCategory::Wonders,
+            ConstructionMethod::Select,
+        )
+        .unwrap();
     for axis in [0, 1] {
-        assert!(commands.iter().any(|c| matches!(c,Command::SetProduction{production,..} if production==&bridge_order(plot,axis))));
+        assert!(
+            candidates
+                .iter()
+                .any(|(item, _)| item == &bridge_order(plot, axis))
+        );
     }
     production::select(&rules, &mut game, city, bridge_order(plot, 1)).unwrap();
     assert!(production::select(&rules, &mut game, city, bridge_order(plot, 0)).is_err());
@@ -663,12 +687,7 @@ fn land_melee_uses_deck_without_embark_and_advances_with_escort() {
         target: engine::AttackTarget::Unit(enemy),
         mode: engine::AttackMode::Melee,
     };
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&attack)
-    );
+    assert!(sim.player_view().unwrap().allows(&attack).unwrap());
     assert!(
         sim.execute(
             actor,
@@ -774,22 +793,22 @@ fn ordinary_cliffs_leave_true_land_deck_open_but_block_disembarking_from_below()
     assert!(c6_sim::cliffs::blocked(&rules, &game, swimmer, ends[1]));
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     assert!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
-            .action_space()
-            .contains(&Command::MoveUnit {
+            .allows(&Command::MoveUnit {
                 unit: walker,
                 to: plot
             })
+            .unwrap()
     );
     assert!(
-        !sim.decision_frame()
+        !sim.player_view()
             .unwrap()
-            .action_space()
-            .contains(&Command::MoveUnit {
+            .allows(&Command::MoveUnit {
                 unit: swimmer,
                 to: ends[1]
             })
+            .unwrap()
     );
     sim.execute(
         actor,
@@ -818,13 +837,13 @@ fn ordinary_cliffs_leave_true_land_deck_open_but_block_disembarking_from_below()
         .visible
         .remove(&plot);
     assert!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
-            .action_space()
-            .contains(&Command::MoveUnit {
+            .allows(&Command::MoveUnit {
                 unit: walker,
                 to: plot
             })
+            .unwrap()
     );
     sim.execute(
         actor,
@@ -899,16 +918,16 @@ fn land_people_retain_deck_while_embarked_people_remain_below_cliff_banks() {
         MovementPoints::from_quarters(2)
     );
     assert!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
-            .action_space()
-            .contains(&person_move(walker, plot))
+            .allows(&person_move(walker, plot))
+            .unwrap()
     );
     assert!(
-        !sim.decision_frame()
+        !sim.player_view()
             .unwrap()
-            .action_space()
-            .contains(&person_move(swimmer, ends[1]))
+            .allows(&person_move(swimmer, ends[1]))
+            .unwrap()
     );
     // Changing hidden physical cliffs cannot change actor-observed surfaces.
     sim.game
@@ -917,14 +936,14 @@ fn land_people_retain_deck_while_embarked_people_remain_below_cliff_banks() {
         .unwrap()
         .visible
         .remove(&ends[1]);
-    let o1 =
-        serde_json::to_value(visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap())
-            .unwrap();
+    let person_choices = |sim: &Simulator| {
+        let view = sim.player_view().unwrap();
+        [walker, swimmer]
+            .map(|person| view.culture_options(c6_sim::culture::DecisionScope::Person(person)))
+    };
+    let before = person_choices(&sim);
     sim.game.board.set_cliff(plot, ends[1], false);
-    let o2 =
-        serde_json::to_value(visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap())
-            .unwrap();
-    assert_eq!(o1, o2);
+    assert_eq!(before, person_choices(&sim));
     sim.game.board.set_cliff(plot, ends[1], true);
     sim.game
         .players

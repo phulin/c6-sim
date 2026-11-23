@@ -1,12 +1,22 @@
 use super::PlayerView;
 use crate::{
     action_space::Family,
-    ids::{CityId, UnitId},
+    ids::{CityId, ReligionId, UnitId},
     model::PlayerKind,
     religion::{Choices, Command, DecisionScope},
 };
 
 impl PlayerView<'_> {
+    /// Current majority, when the city is owned or its plot is visible.
+    /// A disclosed city without a majority returns `Some(None)`.
+    pub fn known_city_majority(&self, city: CityId) -> Option<Option<ReligionId>> {
+        let city = self.game.cities.get(city)?;
+        if city.owner != self.actor && !self.is_visible(city.plot) {
+            return None;
+        }
+        Some(crate::religion::majority(city))
+    }
+
     /// Selectable Religion families for one owned unit in advertisement order.
     pub fn religion_unit_options(&self, unit: UnitId) -> Vec<Family> {
         self.religion_choices()

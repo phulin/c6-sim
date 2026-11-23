@@ -258,16 +258,25 @@ fn buildings_pillaged_before_district_and_persist_repair() {
         city.production = None;
         city.production_bank = Default::default();
         loop {
-            let decision = sim.decision();
-            let choice = decision.legal_commands.iter().find(|command| {
+            use c6_sim::{engine::Obligation, research::ResearchKind};
+
+            let view = sim.player_view().unwrap();
+            let choice = [
+                (ResearchKind::Technology, Obligation::Research),
+                (ResearchKind::Civic, Obligation::Civic),
+            ]
+            .into_iter()
+            .filter(|(_, need)| view.obligations().contains(need))
+            .flat_map(|(kind, _)| view.research_options(kind))
+            .find(|command| {
                 matches!(
                     command,
                     c6_sim::engine::Command::ChooseResearch { .. }
                         | c6_sim::engine::Command::ChooseCivic { .. }
-                ) && decision.is_required_command(command)
+                )
             });
             let Some(choice) = choice else { break };
-            sim.execute(actor, choice.clone()).unwrap();
+            sim.execute(actor, choice).unwrap();
         }
         let production = Production::Repair(target.clone());
         sim.execute(
@@ -473,12 +482,7 @@ fn class_promotions_are_explicit_and_conditional() {
 }
 #[test]
 fn game_speed_scales_observed_and_checked_military_promotions() {
-    use c6_sim::{
-        Simulator,
-        action_space::{ActionFamily, Availability},
-        engine::Command as EngineCommand,
-        systems::SystemCommand,
-    };
+    use c6_sim::{Simulator, engine::Command as EngineCommand, systems::SystemCommand};
 
     let actor = PlayerId(0);
     for (speed, first, second) in [
@@ -499,21 +503,16 @@ fn game_speed_scales_observed_and_checked_military_promotions() {
                 unit: veteran,
                 promotion: promotion.into(),
             };
-            let command = EngineCommand::System(SystemCommand::Tactics(tactic.clone()));
+            let command = EngineCommand::System(SystemCommand::Tactics(tactic));
             for (xp, ready) in [(threshold - 1, false), (threshold, true)] {
                 let unit = sim.game.units.get_mut(veteran).unwrap();
                 unit.movement = c6_sim::MovementPoints::ONE;
                 unit.experience = xp;
 
-                let frame = sim.decision_frame().unwrap();
-                assert_eq!(
-                    frame.observation().game_speed_percent,
-                    (speed != GameSpeed::Standard).then(|| speed.percent())
-                );
-                let offered = frame.action_space().families.iter().any(|family| {
-                    family.availability == Availability::Known
-                        && matches!(&family.choices, ActionFamily::Tactics(choices) if choices.contains(&tactic))
-                });
+                let view = sim.player_view().unwrap();
+                let offered = view
+                    .promotion_options(veteran)
+                    .any(|choice| choice == promotion);
                 assert_eq!(offered, ready, "{speed:?} {promotion} at {xp} XP");
                 assert_eq!(sim.execute(actor, command.clone()).is_ok(), ready);
             }

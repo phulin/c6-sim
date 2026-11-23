@@ -138,7 +138,7 @@ fn jong_escorts_embarked_military_and_snapshot_keeps_action_contract() {
         military: j,
         civilian: c,
     }));
-    assert!(s.decision().legal_commands.contains(&cmd));
+    assert!(s.player_view().unwrap().allows(&cmd).unwrap());
     s.execute(PlayerId(0), cmd).unwrap();
     assert_eq!(
         query::unit_stats(&s.rules, &s.game, c).unwrap().movement,
@@ -156,12 +156,12 @@ fn jong_escorts_embarked_military_and_snapshot_keeps_action_contract() {
         to: blocked,
     };
     assert!(s.validate(PlayerId(0), &cannot_disembark).is_err());
-    assert!(!s.decision().legal_commands.contains(&cannot_disembark));
+    assert!(!s.player_view().unwrap().allows(&cannot_disembark).unwrap());
     let json = s.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
     let next = s.game.board.neighbors(PlotId(0))[0];
     let cmd = Command::MoveUnit { unit: c, to: next };
-    assert!(s.decision().legal_commands.contains(&cmd));
+    assert!(s.player_view().unwrap().allows(&cmd).unwrap());
     s.execute(PlayerId(0), cmd.clone()).unwrap();
     restored.execute(PlayerId(0), cmd).unwrap();
     assert_eq!(
@@ -382,11 +382,11 @@ fn third_escort_slot_moves_only_when_all_members_can_enter() {
         military,
         civilian: ram,
     }));
-    let observation = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, actor).unwrap();
-    assert!(matches!(
-        c6_sim::action_space::from_observation(&s.rules, &observation).availability(&add_ram),
-        Some(c6_sim::action_space::Availability::Known)
-    ));
+    let view = s.player_view().unwrap();
+    assert!(view.tactical_options(military).iter().any(|family| {
+        family.availability == c6_sim::action_space::Availability::Known
+            && family.choices.contains(&add_ram)
+    }));
     s.execute(actor, add_ram).unwrap();
     let formation = vec![military, builder, ram];
     for &member in &formation {
@@ -404,12 +404,7 @@ fn third_escort_slot_moves_only_when_all_members_can_enter() {
     assert!(s.validate(actor, &step).is_err());
     assert!(s.execute(actor, step.clone()).is_err());
     assert_eq!(s.snapshot_json().unwrap(), before);
-    let observation = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, actor).unwrap();
-    assert!(
-        c6_sim::action_space::from_observation(&s.rules, &observation)
-            .availability(&step)
-            .is_none()
-    );
+    assert!(!s.player_view().unwrap().allows(&step).unwrap());
 
     s.execute(actor, Command::DisbandUnit { unit: blocker })
         .unwrap();
@@ -489,8 +484,7 @@ fn naval_escort_can_carry_embarked_combat_and_support_together() {
         unit: warrior,
         to: meeting,
     };
-    let frame = s.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&embark));
+    assert!(s.player_view().unwrap().allows(&embark).unwrap());
     assert_eq!(
         s.player_view().unwrap().plan_move_to(warrior, meeting),
         Some(vec![meeting]),
@@ -517,12 +511,7 @@ fn naval_escort_can_carry_embarked_combat_and_support_together() {
             s.validate(actor, &move_group).is_err(),
             "{kind} occupies a member's slot"
         );
-        assert!(
-            !s.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&move_group)
-        );
+        assert!(!s.player_view().unwrap().allows(&move_group).unwrap());
         s.execute(actor, Command::DisbandUnit { unit: outsider })
             .unwrap();
     }
@@ -566,7 +555,7 @@ fn city_center_admits_a_ship_and_completes_a_land_unit_beside_friendly_aircraft(
         unit: ship,
         to: center,
     };
-    assert!(s.decision_frame().unwrap().action_space().contains(&dock));
+    assert!(s.player_view().unwrap().allows(&dock).unwrap());
     s.execute(actor, dock).unwrap();
 
     let production = Production::Unit("warrior".into());
@@ -673,11 +662,14 @@ fn unlink_retains_insertion_order_without_the_military_member() {
         target: support,
     };
     let offered = Command::System(SystemCommand::Tactics(reverse.clone()));
-    let observe = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, actor).unwrap();
-    let space = c6_sim::action_space::from_observation(&s.rules, &observe);
+    let view = s.player_view().unwrap();
     assert!(s.validate(actor, &invalid).is_err());
-    assert!(!space.contains(&invalid));
-    assert!(space.contains(&offered));
+    assert!(!view.allows(&invalid).unwrap());
+    assert!(
+        view.tactical_options(builder)
+            .iter()
+            .any(|family| family.choices.contains(&offered))
+    );
     assert!(tactics::legal_commands(&s.rules, &s.game, actor).contains(&reverse));
     s.execute(actor, offered).unwrap();
     assert_eq!(

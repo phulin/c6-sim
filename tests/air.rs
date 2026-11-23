@@ -210,9 +210,9 @@ fn rebase_from_patrol_spends_movement_and_publishes_carrier_arrival() {
         .remove(&destination);
 
     let order = Core::System(SystemCommand::Air(Command::Rebase { unit: plane, base }));
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&order));
-    assert!(!frame.observation().visible.contains(&destination));
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&order).unwrap());
+    assert!(!view.is_visible(destination));
     sim.validate(actor, &order).unwrap();
     let rng = sim.game.rng.clone();
     let report = sim.execute(actor, order).unwrap();
@@ -237,13 +237,7 @@ fn rebase_from_patrol_spends_movement_and_publishes_carrier_arrival() {
     assert_eq!(aircraft.standing_order, StandingOrder::None);
     assert_eq!(aircraft.attacks_remaining, 1);
     assert_eq!(sim.game.rng, rng);
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .observation()
-            .visible
-            .contains(&destination)
-    );
+    assert!(sim.player_view().unwrap().is_visible(destination));
     air::validate_state(&sim.rules, &sim.game).unwrap();
 }
 
@@ -271,12 +265,7 @@ fn rebase_rechecks_remembered_airfields_before_committing_an_order() {
     let order = Core::System(SystemCommand::Air(rebase.clone()));
     let rejected = |sim: &mut Simulator, message: &str| {
         let before = serde_json::to_vec(&sim.game).unwrap();
-        assert!(
-            !sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&order)
-        );
+        assert!(!sim.player_view().unwrap().allows(&order).unwrap());
         assert_eq!(
             air::validate(&sim.rules, &sim.game, actor, &rebase),
             Err(message.into())
@@ -301,12 +290,7 @@ fn rebase_rechecks_remembered_airfields_before_committing_an_order() {
         .unwrap()
         .known_plots
         .insert(destination, remembered.clone());
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&order)
-    );
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
     sim.validate(actor, &order).unwrap();
 
     sim.game.board.get_mut(destination).unwrap().improvement = None;
@@ -320,12 +304,7 @@ fn rebase_rechecks_remembered_airfields_before_committing_an_order() {
     rejected(&mut sim, "rebase capacity, access or range failed");
 
     sim.game.diplomacy.relation_mut(actor, foreign).at_war = false;
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&order)
-    );
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
     for _ in 0..3 {
         let occupant = unit(&mut sim.game, foreign.0, "biplane", destination.0);
         assert!(!c6_sim::visibility::unit_visible(
@@ -430,9 +409,9 @@ fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
         unit: fighter,
         base: Base::City(destination),
     }));
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&order));
-    assert!(!frame.action_space().contains(&rebase));
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&order).unwrap());
+    assert!(!view.allows(&rebase).unwrap());
     assert!(sim.validate(actor, &rebase).is_err());
     assert!(air::legal_commands(&sim.rules, &sim.game, actor).contains(&patrol));
 
@@ -443,12 +422,7 @@ fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
         .unwrap()
         .visible
         .remove(&plot);
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&order)
-    );
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
     let before = serde_json::to_vec(&sim.game).unwrap();
     let message = "fighter patrol needs a visible owned, neutral or allied destination in range";
     let error = c6_sim::engine::Error::Invalid(message.into());
@@ -515,12 +489,7 @@ fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
     assert!(diplomacy::has_open_borders(
         &sim.rules, &sim.game, ally, actor
     ));
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&order)
-    );
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
     assert!(!air::legal_commands(&sim.rules, &sim.game, actor).contains(&patrol));
     assert!(sim.execute(actor, order).is_err());
     air::validate_state(&sim.rules, &sim.game).unwrap();
@@ -548,12 +517,7 @@ fn return_to_base_rechecks_home_access_and_preserves_remaining_movement() {
     let return_to_base = Command::ReturnToBase { unit: fighter };
     let order = Core::System(SystemCommand::Air(return_to_base.clone()));
     assert!(sim.game.units.get(fighter).unwrap().movement.is_empty());
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&order)
-    );
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
 
     let blocker = unit(&mut sim.game, 1, "warrior", home.0);
     let before = serde_json::to_vec(&sim.game).unwrap();
@@ -1111,19 +1075,33 @@ fn nuclear_launch_preserves_direct_and_defensive_peace_locks() {
         .unwrap()
         .visible
         .remove(&hidden_plot);
-    let offered = sim.decision().legal_commands;
-    assert!(offered.contains(&command));
-    let protected_unit = unit(&mut sim.game, protected_ally.0, "warrior", hidden_plot.0);
-    let observation = sim.decision_frame().unwrap();
+    let launcher = Launcher::MissileSilo(PlotId(0));
+    let launch_options = |view: &c6_sim::player_view::PlayerView<'_>| {
+        view.air_launch_options(launcher)
+            .into_iter()
+            .map(|family| {
+                let c6_sim::action_space::ActionFamily::Air(commands) = family.choices else {
+                    unreachable!();
+                };
+                (commands, family.availability)
+            })
+            .collect::<Vec<_>>()
+    };
+    let offered = launch_options(&sim.player_view().unwrap());
     assert!(
-        !observation
-            .observation()
-            .units
+        offered
             .iter()
-            .any(|(id, _)| *id == protected_unit)
+            .any(|(choices, _)| choices.contains(&silo_launch(Device::Nuclear)))
     );
-    assert_eq!(sim.decision().legal_commands, offered);
-    assert!(sim.player_view().unwrap().allows(&command).unwrap());
+    let protected_unit = unit(&mut sim.game, protected_ally.0, "warrior", hidden_plot.0);
+    let view = sim.player_view().unwrap();
+    assert!(!view.is_visible(hidden_plot));
+    assert!(
+        view.entity_knowledge()
+            .is_none_or(|knowledge| { knowledge.units.current(protected_unit).is_none() })
+    );
+    assert_eq!(launch_options(&view), offered);
+    assert!(view.allows(&command).unwrap());
     let before = sim.snapshot_json().unwrap();
     assert_eq!(
         sim.execute(actor, command.clone()).unwrap_err(),
@@ -1568,7 +1546,12 @@ fn city_production_unlocks_and_builds_device_through_engine() {
 }
 #[test]
 fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
-    use c6_sim::{engine, player_view::ConstructionMethod, production, query};
+    use c6_sim::{
+        action_space::Availability,
+        engine,
+        player_view::{ConstructionCategory, ConstructionMethod},
+        production, query,
+    };
 
     for (speed_percent, nuclear_cost, thermonuclear_cost) in [(67, 6, 13), (300, 30, 60)] {
         let (rules, mut game) = fixture();
@@ -1591,6 +1574,21 @@ fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
         };
         let nuclear = Production::Project("build_nuclear_device".into());
         let thermonuclear = Production::Project("build_thermonuclear_device".into());
+        let lists_thermonuclear = |sim: &Simulator, city| {
+            sim.player_view()
+                .unwrap()
+                .construction_candidates(
+                    city,
+                    ConstructionCategory::Projects,
+                    ConstructionMethod::Select,
+                )
+                .unwrap()
+                .iter()
+                .any(|(item, choice)| {
+                    item == &thermonuclear
+                        && !matches!(choice.availability, Availability::Unconfirmed { .. })
+                })
+        };
         sim.execute(
             actor,
             Core::SetProduction {
@@ -1605,7 +1603,7 @@ fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
             production: thermonuclear.clone(),
         };
         let before = sim.snapshot_json().unwrap();
-        assert!(!sim.decision().action_space.contains(&order));
+        assert!(!lists_thermonuclear(&sim, second));
         assert!(
             sim.player_view()
                 .unwrap()
@@ -1617,7 +1615,7 @@ fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
             city: first,
             production: thermonuclear.clone(),
         };
-        assert!(!sim.decision().action_space.contains(&replace));
+        assert!(!lists_thermonuclear(&sim, first));
         assert!(sim.execute(actor, replace).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
 
@@ -1627,7 +1625,7 @@ fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
             .unwrap()
             .resources
             .insert("uranium".into(), total);
-        assert!(sim.decision().action_space.contains(&order));
+        assert!(lists_thermonuclear(&sim, second));
         assert!(
             sim.player_view()
                 .unwrap()
@@ -2212,7 +2210,7 @@ fn occupying_an_aerodrome_evacuates_one_plane_and_closes_arrivals() {
     air::reconcile(&sim.rules, &mut sim.game);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let step = Core::MoveUnit { unit: raider, to };
-    assert!(sim.decision_frame().unwrap().action_space().contains(&step));
+    assert!(sim.player_view().unwrap().allows(&step).unwrap());
     let rng = sim.game.rng.clone();
     let report = sim.execute(actor, step).unwrap();
     assert_eq!(
@@ -2243,20 +2241,19 @@ fn occupying_an_aerodrome_evacuates_one_plane_and_closes_arrivals() {
         base: field,
     };
     assert!(air::validate(&sim.rules, &sim.game, owner, &rebase).is_err());
-    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
-    assert!(
-        !view
-            .domains
-            .air_rebase
+    let rebase_order = Core::System(SystemCommand::Air(rebase.clone()));
+    let rebase_advertised = |sim: &mut Simulator| {
+        let active = std::mem::replace(&mut sim.game.active_player, owner);
+        let advertised = sim
+            .player_view()
             .unwrap()
-            .get(&first)
-            .is_some_and(|bases| bases.contains(&field))
-    );
-    assert!(
-        view.construction.unwrap().cities[&home]
-            .air_deployment_plots
-            .is_empty()
-    );
+            .air_options(first)
+            .iter()
+            .any(|family| family.choices.contains(&rebase_order));
+        sim.game.active_player = active;
+        advertised
+    };
+    assert!(!rebase_advertised(&mut sim));
 
     sim.execute(
         actor,
@@ -2267,11 +2264,10 @@ fn occupying_an_aerodrome_evacuates_one_plane_and_closes_arrivals() {
     )
     .unwrap();
     assert!(air::validate(&sim.rules, &sim.game, owner, &rebase).is_ok());
-    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
-    assert!(view.domains.air_rebase.unwrap()[&first].contains(&field));
+    assert!(rebase_advertised(&mut sim));
     assert_eq!(
-        view.construction.unwrap().cities[&home].air_deployment_plots,
-        [to].into()
+        c6_sim::query::deployment_plot(&sim.rules, &sim.game, home, "biplane"),
+        Some(to)
     );
 }
 
@@ -2338,7 +2334,7 @@ fn an_airfield_does_not_override_patrol_carrier_or_garrison_blockers() {
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let step = Core::MoveUnit { unit: raider, to };
     let blocked = |sim: &mut Simulator| {
-        assert!(!sim.decision_frame().unwrap().action_space().contains(&step));
+        assert!(!sim.player_view().unwrap().allows(&step).unwrap());
         assert!(sim.execute(actor, step.clone()).is_err());
         assert_eq!(sim.game.units.get(raider).unwrap().plot, PlotId(0));
     };
@@ -2360,15 +2356,18 @@ fn an_airfield_does_not_override_patrol_carrier_or_garrison_blockers() {
             patrol: None,
         },
     );
-    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    let carrier_plane = &view.units.iter().find(|(id, _)| *id == plane).unwrap().1;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let view = sim.player_view().unwrap();
+    let carrier_plane = view
+        .entity_knowledge()
+        .unwrap()
+        .units
+        .current(plane)
+        .unwrap();
     assert!(!carrier_plane.patrolling);
     assert!(!carrier_plane.grounded_at_airfield);
     assert!(!c6_sim::tactics::hostile_entry_allowed(
         &sim.rules, &sim.game, raider, plane
-    ));
-    assert!(!c6_sim::tactics::hostile_entry_allowed_observed(
-        &sim.rules, &view, raider, plane
     ));
     blocked(&mut sim);
     assert!(air::base_access(&sim.rules, &sim.game, owner, field));
@@ -2419,9 +2418,7 @@ fn biplane_recruitment(home: CityId) -> (Production, Core, Core) {
 }
 
 fn recruitment_advertised(sim: &Simulator, command: &Core) -> bool {
-    let actor = sim.game.active_player;
-    let o = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    c6_sim::action_space::from_observation(&sim.rules, &o).contains(command)
+    sim.player_view().unwrap().allows(command).unwrap()
 }
 
 #[test]
@@ -2434,7 +2431,8 @@ fn aircraft_recruitment_requires_its_own_completed_operational_aerodrome() {
     let another_city = city(&mut sim.game, actor.0, 7);
     let another_aerodrome = sim.game.board.neighbors(PlotId(7))[0];
     aerodrome(&mut sim.game, another_city, another_aerodrome);
-    let check = |sim: &Simulator, expected| {
+    let check = |sim: &mut Simulator, expected| {
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         assert_eq!(
             query::can_produce(&sim.rules, &sim.game, home, &item).is_ok(),
             expected
@@ -2448,19 +2446,19 @@ fn aircraft_recruitment_requires_its_own_completed_operational_aerodrome() {
             assert_eq!(sim.validate(actor, order).is_ok(), expected, "{order:?}");
         }
     };
-    check(&sim, false);
+    check(&mut sim, false);
 
     let district = aerodrome(&mut sim.game, home, plot);
     sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Placed;
-    check(&sim, false);
+    check(&mut sim, false);
     sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Complete;
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
-    check(&sim, false);
+    check(&mut sim, false);
     sim.game.districts.get_mut(district).unwrap().pillaged = false;
     sim.game.systems.air.fallout.insert(plot, sim.game.turn + 1);
-    check(&sim, false);
+    check(&mut sim, false);
     sim.game.systems.air.fallout.remove(&plot);
-    check(&sim, true);
+    check(&mut sim, true);
 
     sim.game
         .players
@@ -2468,7 +2466,7 @@ fn aircraft_recruitment_requires_its_own_completed_operational_aerodrome() {
         .unwrap()
         .technologies
         .remove("flight");
-    check(&sim, false);
+    check(&mut sim, false);
 }
 
 #[test]
@@ -2493,6 +2491,7 @@ fn aircraft_training_uses_its_aerodrome_slots_even_when_the_city_center_is_free(
     sim.game.diplomacy.relation_mut(actor, PlayerId(1)).at_war = false;
     assert!(sim.validate(actor, &select).is_ok());
     sim.game.diplomacy.relation_mut(actor, PlayerId(1)).at_war = true;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(!recruitment_advertised(&sim, &select));
     assert!(sim.validate(actor, &select).is_err());
     sim.game.units.get_mut(blocker).unwrap().plot = sim.game.board.ids().last().unwrap();
@@ -2703,17 +2702,25 @@ fn airlift_order(unit: UnitId, airport: DistrictId, plot: u32) -> Command {
 }
 
 fn airlift_advertised(r: &Ruleset, g: &Game, order: &Command) -> bool {
-    let view = c6_sim::visibility::observe_with_rules(r, g, PlayerId(0)).unwrap();
-    let space = c6_sim::action_space::from_observation(r, &view);
-    let command =
-        c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(order.clone()));
-    space.contains(&command)
+    let Command::Airlift { unit, .. } = order else {
+        unreachable!();
+    };
+    let sim = Simulator {
+        rules: Arc::new(r.clone()),
+        game: g.clone(),
+    };
+    let command = Core::System(SystemCommand::Air(order.clone()));
+    sim.player_view()
+        .unwrap()
+        .air_options(*unit)
+        .iter()
+        .any(|family| family.choices.contains(&command))
 }
 
 #[test]
 fn airlift_covers_both_city_center_neighborhoods_without_duplicate_orders() {
     use c6_sim::{
-        action_space::{self, ActionFamily},
+        action_space::ActionFamily,
         engine::{Command as EngineCommand, Simulator},
         systems::SystemCommand,
     };
@@ -2736,20 +2743,20 @@ fn airlift_covers_both_city_center_neighborhoods_without_duplicate_orders() {
     let center = airlift_order(soldier, destination, 8);
     let overlap = airlift_order(soldier, destination, 9);
     let choices = air::legal_commands(&rules, &game, actor);
-    let observation = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
-    let space = action_space::from_observation(&rules, &observation);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let families = sim.player_view().unwrap().air_options(soldier);
     for expected in [&order, &center, &overlap] {
         assert_eq!(
             choices.iter().filter(|choice| *choice == expected).count(),
             1
         );
-        let advertised = space
-            .families
-            .iter()
-            .filter_map(|family| match &family.choices {
-                ActionFamily::Air(choices) => Some(choices),
-                _ => None,
-            });
+        let advertised = families.iter().filter_map(|family| match &family.choices {
+            ActionFamily::Air(choices) => Some(choices),
+            _ => None,
+        });
         assert_eq!(
             advertised
                 .flatten()
@@ -2757,21 +2764,16 @@ fn airlift_covers_both_city_center_neighborhoods_without_duplicate_orders() {
                 .count(),
             1
         );
-        assert!(air::validate(&rules, &game, actor, expected).is_ok());
+        assert!(air::validate(&sim.rules, &sim.game, actor, expected).is_ok());
     }
 
     let same_airport = airlift_order(soldier, source, 2);
     assert!(!choices.contains(&same_airport));
-    assert!(air::validate(&rules, &game, actor, &same_airport).is_err());
+    assert!(air::validate(&sim.rules, &sim.game, actor, &same_airport).is_err());
 
-    let mut direct = game.clone();
-    air::apply(&rules, &mut direct, actor, order.clone());
+    let mut direct = sim.game.clone();
+    air::apply(&sim.rules, &mut direct, actor, order.clone());
     assert_eq!(direct.units.get(soldier).unwrap().plot, PlotId(7));
-
-    let mut sim = Simulator {
-        rules: rules.into(),
-        game,
-    };
     sim.execute(actor, EngineCommand::System(SystemCommand::Air(order)))
         .unwrap();
     assert_eq!(sim.game.units.get(soldier).unwrap().plot, PlotId(7));
@@ -3209,19 +3211,17 @@ fn airlift_applies_great_person_stacking_to_every_landing_participant() {
     assert_eq!(sim.game.units.get(soldier).unwrap().plot, PlotId(9));
     assert_eq!(sim.game.units.get(builder).unwrap().plot, PlotId(0));
     assert_eq!(sim.game.units.get(prophet).unwrap().plot, PlotId(8));
-    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
     assert_eq!(
-        view.great_person_occupants
-            .iter()
-            .filter(|person| person.plot == PlotId(9))
-            .count(),
-        1
+        sim.game.systems.culture.people[0].location,
+        PersonLocation::Unit(prophet)
     );
-    assert!(
-        view.great_person_occupants
-            .iter()
-            .all(|person| person.plot != PlotId(8))
-    );
+    assert!(matches!(
+        sim.game.systems.culture.people[1].location,
+        PersonLocation::OnMap {
+            plot: PlotId(9),
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -3360,11 +3360,10 @@ fn airlift_stops_in_insertion_order_and_saves_a_split_formation() {
         unit: builder,
         target: soldier,
     }));
-    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(matches!(
-        action_space::from_observation(&sim.rules, &view).availability(&link),
-        Some(action_space::Availability::Known)
-    ));
+    let view = sim.player_view().unwrap();
+    assert!(view.tactical_options(builder).iter().any(|family| {
+        family.availability == action_space::Availability::Known && family.choices.contains(&link)
+    }));
     sim.execute(actor, link).unwrap();
     sim.execute(
         actor,
@@ -3433,12 +3432,7 @@ fn airlift_stops_in_insertion_order_and_saves_a_split_formation() {
             destination: PlotId(8),
         },
     ] {
-        let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        assert!(
-            action_space::from_observation(&sim.rules, &view)
-                .availability(&order)
-                .is_none()
-        );
+        assert!(!sim.player_view().unwrap().allows(&order).unwrap());
         assert!(
             sim.validate(actor, &order)
                 .unwrap_err()
@@ -3511,7 +3505,7 @@ fn embarked_land_unit_can_airlift_from_an_airport_neighborhood() {
 }
 
 #[test]
-fn borrowed_air_scopes_match_exported_orders_and_availability() {
+fn scoped_air_choices_match_complete_orders_and_availability() {
     use c6_sim::action_space::{ActionFamily, Availability};
     use c6_sim::air::{BombingTarget, DecisionScope};
 
@@ -3569,10 +3563,9 @@ fn borrowed_air_scopes_match_exported_orders_and_availability() {
         game,
     };
     let view = sim.player_view().unwrap();
-    let observation = view.export().unwrap();
     assert!(view.known_player(PlayerId(1)).is_none());
-    assert!(observation.known_players[&PlayerId(1)].at_war);
-    let space = c6_sim::action_space::from_observation(&sim.rules, &observation);
+    assert!(c6_sim::query::at_war(&sim.game, actor, PlayerId(1)));
+    let space = view.action_space().unwrap();
     let orders = |families: &[c6_sim::action_space::Family]| {
         families
             .iter()
@@ -3587,7 +3580,7 @@ fn borrowed_air_scopes_match_exported_orders_and_availability() {
             })
             .collect::<Vec<(Command, Availability)>>()
     };
-    let exported = orders(&space.families);
+    let complete = orders(&space.families);
     let scopes = view.air_scopes();
     for scope in scopes {
         let expected = |command: &Command| match (scope, command) {
@@ -3620,7 +3613,7 @@ fn borrowed_air_scopes_match_exported_orders_and_availability() {
         let actual = orders(&view.air_scope_options(scope));
         assert_eq!(
             actual,
-            exported
+            complete
                 .iter()
                 .filter(|(command, _)| expected(command))
                 .cloned()

@@ -9,7 +9,6 @@ use c6_sim::{
     rules::{Domain, Ruleset, UnitClass},
     setup::{GameConfig, new_game},
     tactics::{self, AttackMethod},
-    visibility,
 };
 use std::sync::Arc;
 
@@ -134,6 +133,7 @@ fn copy(s: &Simulator) -> Simulator {
 fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
     for kind in ["horseman", "heavy_chariot", "tagma"] {
         let (mut full, a, c, _) = fixture(kind);
+        c6_sim::visibility::refresh_visibility(&full.rules, &mut full.game);
         full.game.rng.gameplay = c6_sim::rng::Rng::new(20);
         // Pillaged fixture walls have no operational building strength bonus.
         let mut unwalled = copy(&full);
@@ -151,12 +151,7 @@ fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
         let before = full.snapshot_json().unwrap();
         let command = order(a, c);
         full.validate(PlayerId(0), &command).unwrap();
-        assert!(
-            full.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&command)
-        );
+        assert!(full.player_view().unwrap().allows(&command).unwrap());
         assert_eq!(before, full.snapshot_json().unwrap());
         for s in [&mut full, &mut unwalled, &mut ordinary, &mut wall_roll] {
             s.execute(PlayerId(0), command.clone()).unwrap();
@@ -333,32 +328,25 @@ fn all_wall_eras_and_pillaged_buildings_keep_full_damage_without_bypass() {
 }
 
 #[test]
-fn observations_redact_hidden_majority_and_queries_are_pure() {
+fn player_view_redacts_hidden_majority_and_queries_are_pure() {
     let (mut s, a, c, religion) = fixture("horseman");
     let before = s.snapshot_json().unwrap();
-    let view = visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    assert_eq!(
-        view.domains.religion.unwrap().city_majorities.get(&c),
-        Some(&Some(religion))
-    );
+    let view = s.player_view().unwrap();
+    assert_eq!(view.known_city_majority(c), Some(Some(religion)));
     assert!(civ::full_city_damage(&s.rules, &s.game, a, c));
     assert_eq!(before, s.snapshot_json().unwrap());
-    let plot = s.game.cities.get(c).unwrap().plot;
+    let city = s.game.cities.get_mut(c).unwrap();
+    let plot = city.plot;
+    let followers = std::mem::take(&mut city.religion_followers);
+    assert_eq!(s.player_view().unwrap().known_city_majority(c), Some(None));
+    s.game.cities.get_mut(c).unwrap().religion_followers = followers;
     s.game
         .players
         .get_mut(PlayerId(0))
         .unwrap()
         .visible
         .remove(&plot);
-    let hidden = visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    assert!(
-        !hidden
-            .domains
-            .religion
-            .unwrap()
-            .city_majorities
-            .contains_key(&c)
-    );
+    assert_eq!(s.player_view().unwrap().known_city_majority(c), None);
 }
 
 #[test]

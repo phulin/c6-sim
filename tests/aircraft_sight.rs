@@ -178,8 +178,12 @@ fn patrol_sight_reveals_strike_targets_beyond_terrain_and_drops_on_recall() {
         &sim.rules, &sim.game, fighter, target
     ));
     assert!(sim.validate(PLAYER, &strike).is_ok());
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&strike));
+    let view = sim.player_view().unwrap();
+    assert!(
+        view.air_options(bomber)
+            .iter()
+            .any(|family| family.choices.contains(&strike))
+    );
 
     sim.execute(
         PLAYER,
