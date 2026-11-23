@@ -331,7 +331,20 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
             .contains(&command)
     );
     blocked.validate(actor, &command).unwrap();
-    let rng = blocked.game.rng.clone();
+    let mut revealed = Simulator::new(blocked.rules.clone(), blocked.game.clone()).unwrap();
+    refresh_visibility(&revealed.rules, &mut revealed.game);
+    assert!(revealed.player_view().unwrap().is_visible(to));
+    let before = revealed.snapshot_json().unwrap();
+    assert!(revealed.validate(actor, &command).is_err());
+    assert!(revealed.execute(actor, command.clone()).is_err());
+    assert_eq!(revealed.snapshot_json().unwrap(), before);
+
+    // The relocated rival sees two unnamed Rivers when the action publishes sight.
+    let mut expected_rng = blocked.game.rng.clone();
+    expected_rng.gameplay.next_u64();
+    expected_rng.gameplay.next_u64();
+    let river_names = blocked.game.systems.geography.river_names.clone();
+    let rival = blocked.game.units.get(enemy).unwrap().owner;
     let report = blocked.execute(actor, command).unwrap();
     assert_eq!(report.movement.unwrap().result, MovementResult::Stopped);
     assert_eq!(blocked.game.units.get(unit).unwrap().plot, from);
@@ -348,6 +361,16 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
             .discovered
             .contains(&to)
     );
-    assert_eq!(blocked.game.rng, rng);
+    let discovered_rivers: Vec<_> = blocked
+        .game
+        .systems
+        .geography
+        .river_names
+        .iter()
+        .filter(|(id, _)| !river_names.contains_key(id))
+        .map(|(_, name)| name.discoverer)
+        .collect();
+    assert_eq!(discovered_rivers, [rival, rival]);
+    assert_eq!(blocked.game.rng, expected_rng);
     validate_game(&blocked.rules, &blocked.game).unwrap();
 }

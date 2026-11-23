@@ -1,4 +1,7 @@
 //! Synthetic public-rules scenarios: these establish simulator behavior, not native parity.
+#[path = "support/opening_name_draws.rs"]
+mod opening_name_draws;
+
 use c6_sim::{
     Command, Simulator,
     civilization::{self, traits},
@@ -666,7 +669,9 @@ fn kupe_ocean_rosters_preserve_map_rng_and_unrelated_starts() {
             serde_json::to_string(&game).unwrap(),
             serde_json::to_string(&repeated).unwrap()
         );
-        assert_eq!(game.rng, baseline.rng);
+        opening_name_draws::assert_opening_gameplay_matches(&game, &baseline);
+        assert_eq!(game.rng.map, baseline.rng.map);
+        assert_eq!(game.rng.policy, baseline.rng.policy);
         assert_eq!(
             serde_json::to_string(&game.board).unwrap(),
             serde_json::to_string(&baseline.board).unwrap()

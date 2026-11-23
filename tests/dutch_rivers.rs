@@ -88,10 +88,12 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
     g.units = Default::default();
     g.systems.npc.villages.clear();
     g.systems.npc.units.clear();
+    g.systems.geography.river_names.clear();
     g.systems.geography.unit_gifts.clear();
     g.systems.geography.fjord_visits.clear();
     for (_, p) in g.players.iter_mut() {
         p.units.clear();
+        p.known_cliff_edges.clear();
         p.visible.extend((0..140).map(PlotId));
     }
     let p = g.players.get_mut(DUTCH).unwrap();
