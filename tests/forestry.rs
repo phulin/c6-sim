@@ -78,8 +78,9 @@ fn plant(unit: UnitId) -> Command {
     }))
 }
 fn known(sim: &Simulator, actor: PlayerId, unit: UnitId) -> bool {
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    civ::action_options(&sim.rules, &view).iter().any(|f| {
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    view.civilization_unit_options(unit).iter().any(|f| {
         matches!(&f.choices,
         ActionFamily::Civilization(cmds) if cmds.contains(&civ::Command::PlantWoods { unit }))
     })
@@ -137,7 +138,7 @@ fn planting_admission_matches_known_choices_and_rejection_is_atomic() {
         if gate != 12 {
             visibility::refresh_visibility(&sim.rules, &mut sim.game);
         }
-        // Observation rebuilds a current owned-unit site even when caller's cached visibility is
+        // PlayerView derives a current owned-unit site even when caller's cached visibility is
         // stale; compare the remaining real permission gates, not malformed visibility fixtures.
         if gate != 12 {
             assert!(!known(&sim, actor, builder), "gate {gate}");
@@ -154,8 +155,8 @@ fn hidden_resources_use_revealed_policy_and_last_charge_uses_normal_lifecycle() 
     sim.game.board.get_mut(plot).unwrap().road = c6_sim::RouteTier::Ancient;
     sim.game.units.get_mut(builder).unwrap().charges = 1;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(view.known_tiles[&plot].resource.is_none());
+    let view = sim.player_view().unwrap();
+    assert!(view.known_plot(plot).unwrap().resource.is_none());
     assert!(known(&sim, actor, builder));
     let rng = sim.game.rng.clone();
     sim.execute(actor, plant(builder)).unwrap();
@@ -418,7 +419,9 @@ fn planting_enables_actual_park_and_updates_park_and_seaside_tourism() {
         city,
         plots,
     };
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(c6_sim::culture::validate(&sim.rules, &sim.game, actor, &park).is_err());
+    assert_eq!(sim.player_view().unwrap().culture_availability(&park), None);
     sim.game.units.get_mut(builder).unwrap().charges = 5;
     for plot in &plots[..3] {
         sim.game.units.get_mut(builder).unwrap().plot = *plot;
@@ -427,13 +430,10 @@ fn planting_enables_actual_park_and_updates_park_and_seaside_tourism() {
     }
     assert!(c6_sim::culture::validate(&sim.rules, &sim.game, actor, &park).is_ok());
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(c6_sim::culture::action_options(&sim.rules,&view).iter().any(|f| matches!(&f.choices,
-        ActionFamily::Culture(cmds) if cmds.iter().any(|cmd| matches!(cmd, c6_sim::culture::Command::FoundPark { plots: found,.. } if found.iter().all(|p| plots.contains(p)))))));
-    let mut missing = view.clone();
-    missing.domains.derived_appeal = None;
-    assert!(!c6_sim::culture::action_options(&sim.rules,&missing).iter().any(|f| matches!(&f.choices,
-        ActionFamily::Culture(cmds) if cmds.iter().any(|c| matches!(c,c6_sim::culture::Command::FoundPark { .. })))));
+    assert_eq!(
+        sim.player_view().unwrap().culture_availability(&park),
+        Some(c6_sim::action_space::Availability::Known)
+    );
     sim.execute(actor, Command::System(SystemCommand::Culture(park)))
         .unwrap();
     let park_before = c6_sim::culture::tourism_sources(&sim.rules, &sim.game, actor).secular;

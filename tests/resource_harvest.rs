@@ -1,6 +1,6 @@
 //! Independently authored approximate harvest behavior and external-policy contract.
 use c6_sim::{
-    MovementPoints, Simulator, action_space, city_economy,
+    MovementPoints, Simulator, city_economy,
     engine::{Command, Obligation},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Feature, Governor, Improvement, Production, Terrain, Unit},
@@ -470,27 +470,25 @@ fn decision_advertisement_uses_known_resource_without_neighbor_visibility_and_ro
         .visible
         .remove(&neighbor);
     let before = serde_json::to_string(&sim.game).unwrap();
-    let observation = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(action_space::from_observation(&sim.rules, &observation).contains(&action));
+    let view = sim.player_view().unwrap();
+    assert!(!view.is_visible(neighbor));
+    assert!(view.worker_options(builder).contains(&action));
     assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
-    let mut altered = observation.clone();
-    altered.known_tiles.get_mut(&plot).unwrap().resource = None;
-    assert!(!action_space::from_observation(&sim.rules, &altered).contains(&action));
-    let mut altered = observation.clone();
-    altered
-        .units
-        .iter_mut()
-        .find(|(id, _)| *id == builder)
-        .unwrap()
-        .1
-        .owned
-        .as_mut()
-        .unwrap()
-        .charges = 0;
-    assert!(!action_space::from_observation(&sim.rules, &altered).contains(&action));
-    let mut altered = observation.clone();
-    altered.harvest_work = None;
-    assert!(!action_space::from_observation(&sim.rules, &altered).contains(&action));
+
+    for (resource, charges) in [(None, 1), (Some("rice".into()), 0)] {
+        let mut altered = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+        altered.game.board.get_mut(plot).unwrap().resource = resource;
+        altered.game.units.get_mut(builder).unwrap().charges = charges;
+        visibility::refresh_visibility(&altered.rules, &mut altered.game);
+        assert!(
+            !altered
+                .player_view()
+                .unwrap()
+                .worker_options(builder)
+                .contains(&action)
+        );
+        assert_rejected(&mut altered, actor, action.clone());
+    }
 
     let json = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
@@ -502,12 +500,15 @@ fn decision_advertisement_uses_known_resource_without_neighbor_visibility_and_ro
         replay.snapshot_json().unwrap()
     );
 
-    let (mut hidden, actor, city, builder, _) = fixture("rice");
+    let (mut hidden, actor, city, builder, plot) = fixture("rice");
     let mut rules = (*hidden.rules).clone();
     rules.resources.get_mut("rice").unwrap().reveal_technology = Some("radio".into());
     hidden.rules = Arc::new(rules);
     visibility::refresh_visibility(&hidden.rules, &mut hidden.game);
     let action = command(builder, city);
+    let view = hidden.player_view().unwrap();
+    assert!(view.known_plot(plot).unwrap().resource.is_none());
+    assert!(!view.worker_options(builder).contains(&action));
     assert!(!hidden.decision().legal_commands.contains(&action));
     assert_rejected(&mut hidden, actor, action);
 }
@@ -718,26 +719,33 @@ fn removal_uses_installed_work_capability_and_known_site_facts() {
     sim.game.units.get_mut(builder).unwrap().charges = 1;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let action = remove_improvement(builder);
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(action_space::from_observation(&sim.rules, &view).contains(&action));
-    let mut missing = view.clone();
-    missing.harvest_work = None;
-    assert!(!action_space::from_observation(&sim.rules, &missing).contains(&action));
-    let mut bare = view.clone();
-    bare.known_tiles.get_mut(&plot).unwrap().improvement = None;
-    assert!(!action_space::from_observation(&sim.rules, &bare).contains(&action));
-    let mut spent = view;
-    spent
-        .units
-        .iter_mut()
-        .find(|(id, _)| *id == builder)
-        .unwrap()
-        .1
-        .owned
-        .as_mut()
-        .unwrap()
-        .movement = MovementPoints::ZERO;
-    assert!(!action_space::from_observation(&sim.rules, &spent).contains(&action));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .worker_options(builder)
+            .contains(&action)
+    );
+    let mut bare = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+    bare.game.board.get_mut(plot).unwrap().improvement = None;
+    visibility::refresh_visibility(&bare.rules, &mut bare.game);
+    assert!(
+        !bare
+            .player_view()
+            .unwrap()
+            .worker_options(builder)
+            .contains(&action)
+    );
+    assert_rejected(&mut bare, actor, action.clone());
+    let mut spent = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+    spent.game.units.get_mut(builder).unwrap().movement = MovementPoints::ZERO;
+    assert!(
+        !spent
+            .player_view()
+            .unwrap()
+            .worker_options(builder)
+            .contains(&action)
+    );
+    assert_rejected(&mut spent, actor, action.clone());
     sim.execute(actor, action).unwrap();
     assert_eq!(sim.game.units.get(builder).unwrap().charges, 1);
 }

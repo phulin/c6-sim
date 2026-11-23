@@ -1,6 +1,6 @@
 //! Military Engineer work and recruitment through the external-policy contract.
 use c6_sim::{
-    MovementPoints, Simulator, action_space, city_economy,
+    MovementPoints, Simulator, city_economy,
     civilization::{ContentKind, UniqueContent},
     engine::{Command, Currency, complete_city_production, grant_building},
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
@@ -122,8 +122,8 @@ fn engineer_credits_all_three_yield_types_and_consumes_work_activation() {
         let gold = sim.game.players.get(actor).unwrap().gold;
         let rng = serde_json::to_string(&sim.game.rng).unwrap();
         let action = command(engineer, city);
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        assert!(action_space::from_observation(&sim.rules, &view).contains(&action));
+        let view = sim.player_view().unwrap();
+        assert!(view.worker_options(engineer).contains(&action));
         assert!(sim.validate(actor, &action).is_ok());
         sim.execute(actor, action).unwrap();
         let c = sim.game.cities.get(city).unwrap();
@@ -253,9 +253,9 @@ fn engineer_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
         }
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let action = command(engineer, city);
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        let view = sim.player_view().unwrap();
         assert!(
-            !action_space::from_observation(&sim.rules, &view).contains(&action),
+            !view.worker_options(engineer).contains(&action),
             "case {case}"
         );
         assert_rejected(&mut sim, actor, action);
@@ -288,8 +288,8 @@ fn installed_capability_is_authority_without_builder_improvement_or_inheritance(
             plot,
             improvement: improvement.into(),
         };
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        assert!(!action_space::from_observation(&sim.rules, &view).contains(&action));
+        let view = sim.player_view().unwrap();
+        assert!(!view.worker_options(engineer).contains(&action));
         assert_rejected(
             &mut sim,
             actor,
@@ -316,11 +316,8 @@ fn installed_capability_is_authority_without_builder_improvement_or_inheritance(
             u.inherited_worker.clear_features = vec![Feature::Marsh];
             u.inherited_worker.survives_last_charge = true;
             let action = command(engineer, city);
-            let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-            assert_eq!(
-                action_space::from_observation(&sim.rules, &view).contains(&action),
-                enabled
-            );
+            let view = sim.player_view().unwrap();
+            assert_eq!(view.worker_options(engineer).contains(&action), enabled);
             assert_eq!(sim.validate(actor, &action).is_ok(), enabled);
             if enabled {
                 sim.execute(actor, action).unwrap();
@@ -438,8 +435,8 @@ fn recruitment_choices_and_commands_require_an_intact_local_armory() {
         .unwrap();
 
     let check = |sim: &mut Simulator, error: Option<&str>| {
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        let choices = action_space::from_observation(&sim.rules, &view);
+        let view = sim.player_view().unwrap();
+        let choices = view.action_space().unwrap();
         for result in [
             query::can_produce(&sim.rules, &sim.game, city, &engineer),
             query::can_purchase(&sim.rules, &sim.game, city, &engineer, false),

@@ -272,9 +272,11 @@ fn hidden_resource_does_not_grant_hill_exception_and_observed_orders_validate() 
     other.game.board.get_mut(plot).unwrap().resource = Some("iron".into());
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     visibility::refresh_visibility(&other.rules, &mut other.game);
-    let one = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    let two = visibility::observe_with_rules(&other.rules, &other.game, actor).unwrap();
-    assert_eq!(one.action_choices, two.action_choices);
+    let one = sim.player_view().unwrap();
+    let two = other.player_view().unwrap();
+    assert_eq!(one.player(), actor);
+    assert_eq!(one.known_plot(plot), two.known_plot(plot));
+    assert_eq!(one.worker_options(unit), two.worker_options(unit));
     let mine = Command::ImproveTile {
         builder: unit,
         plot,

@@ -1,15 +1,14 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    Command, MovementPoints, Simulator, action_space,
+    Command, MovementPoints, Simulator,
     content::stock_ruleset,
-    founding::Blocker,
     hex::{Board, Hex},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{City, Improvement, Plot, Production, Terrain, Unit},
     production::{ConstructionStatus, QueueEdit},
     setup::{GameConfig, StartEra, new_game},
-    visibility::{self, Observation},
+    visibility,
 };
 use std::collections::BTreeSet;
 
@@ -76,8 +75,15 @@ fn command(unit: UnitId) -> Command {
         name: "New city".into(),
     }
 }
-fn observe(sim: &Simulator) -> Observation {
-    visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap()
+fn founding_offered(sim: &Simulator, settler: UnitId) -> bool {
+    sim.player_view()
+        .unwrap()
+        .founding_options()
+        .any(|options| options.settler == settler)
+}
+fn assert_founding_blocker(sim: &Simulator, settler: UnitId, reason: &str) {
+    let error = sim.validate(ACTOR, &command(settler)).unwrap_err();
+    assert!(error.to_string().contains(reason), "{error}");
 }
 fn city(sim: &mut Simulator, plot: PlotId) -> c6_sim::ids::CityId {
     let id = sim.game.cities.insert(City {
@@ -95,7 +101,8 @@ fn city(sim: &mut Simulator, plot: PlotId) -> c6_sim::ids::CityId {
 }
 fn reject_atomic(sim: &mut Simulator, unit: UnitId) {
     let before = sim.snapshot_json().unwrap();
-    assert!(!action_space::from_observation(&sim.rules, &observe(sim)).contains(&command(unit)));
+    assert!(!founding_offered(sim, unit));
+    assert!(!sim.player_view().unwrap().allows(&command(unit)).unwrap());
     assert!(sim.validate(ACTOR, &command(unit)).is_err());
     assert!(sim.execute(ACTOR, command(unit)).is_err());
     assert_eq!(before, sim.snapshot_json().unwrap());
@@ -115,18 +122,23 @@ fn hidden_spacing_changes_only_bounded_permission_without_revealing_city() {
             .visible
             .contains(&NEAR)
     );
-    let mut a = observe(&clear);
-    let mut b = observe(&blocked);
-    assert_eq!(b.founding[&unit].blocker, Some(Blocker::CitySpacing));
-    assert!(a.founding[&unit].allowed_at(SITE));
-    assert!(!b.cities.iter().any(|(id, _)| *id == hidden));
-    assert!(!b.known_tiles.contains_key(&NEAR));
-    assert_eq!(a.founding.len(), 1);
-    a.founding.clear();
-    b.founding.clear();
+    visibility::refresh_visibility(&blocked.rules, &mut blocked.game);
+    let a = clear.player_view().unwrap();
+    let b = blocked.player_view().unwrap();
+    assert!(founding_offered(&clear, unit));
+    assert!(!founding_offered(&blocked, unit));
+    assert_founding_blocker(&blocked, unit, "cities must be four hexes apart");
+    assert!(
+        b.entity_knowledge()
+            .unwrap()
+            .cities
+            .last_seen(hidden)
+            .is_none()
+    );
+    assert!(b.known_plot(NEAR).is_none());
     assert_eq!(
-        serde_json::to_value(a).unwrap(),
-        serde_json::to_value(b).unwrap()
+        a.known_plots().collect::<Vec<_>>(),
+        b.known_plots().collect::<Vec<_>>()
     );
     reject_atomic(&mut blocked, unit);
 }
@@ -141,48 +153,51 @@ fn fogged_city_and_stale_memory_use_current_permission_not_live_city_views() {
         .unwrap()
         .known_plots
         .insert(NEAR, remembered);
-    assert!(observe(&sim).cities.iter().all(|(c, _)| *c != id));
+    let view = sim.player_view().unwrap();
+    assert!(!view.is_visible(NEAR));
+    assert!(
+        view.entity_knowledge()
+            .unwrap()
+            .cities
+            .current(id)
+            .is_none()
+    );
     reject_atomic(&mut sim, unit);
     sim.game.cities.remove(id);
     sim.game.players.get_mut(OWNER).unwrap().cities.clear();
     sim.game.board.get_mut(NEAR).unwrap().city = None;
     // Old city memory remains, but the current button permission is available.
-    let o = observe(&sim);
-    assert_eq!(o.known_tiles[&NEAR].city, Some(id));
-    assert!(o.founding[&unit].allowed_at(SITE));
-    assert!(action_space::from_observation(&sim.rules, &o).contains(&command(unit)));
+    assert_eq!(
+        sim.player_view().unwrap().known_plot(NEAR).unwrap().city,
+        Some(id)
+    );
+    assert!(founding_offered(&sim, unit));
     sim.execute(ACTOR, command(unit)).unwrap();
     assert!(sim.game.units.get(unit).is_none());
     assert!(sim.game.board.get(SITE).unwrap().city.is_some());
 }
 #[test]
-fn absent_permission_is_conservative_and_transport_is_pure() {
+fn founding_queries_are_pure_and_survive_game_snapshot_roundtrip() {
     let (sim, unit) = fixture();
     let before = sim.snapshot_json().unwrap();
-    let o = observe(&sim);
+    let view = sim.player_view().unwrap();
+    assert!(founding_offered(&sim, unit));
+    assert!(view.allows(&command(unit)).unwrap());
     sim.validate(ACTOR, &command(unit)).unwrap();
-    let json = serde_json::to_string(&o).unwrap();
-    let decoded: Observation = serde_json::from_str(&json).unwrap();
-    assert!(action_space::from_observation(&sim.rules, &decoded).contains(&command(unit)));
-    let mut decoded = decoded;
-    decoded.founding.get_mut(&unit).unwrap().plot = NEAR;
-    assert!(!action_space::from_observation(&sim.rules, &decoded).contains(&command(unit)));
-    decoded.founding.clear();
-    assert!(!action_space::from_observation(&sim.rules, &decoded).contains(&command(unit)));
     assert_eq!(before, sim.snapshot_json().unwrap());
+
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
+    assert!(founding_offered(&restored, unit));
     restored.execute(ACTOR, command(unit)).unwrap();
     assert!(restored.game.board.get(SITE).unwrap().city.is_some());
+    assert!(!founding_offered(&restored, unit));
 }
 #[test]
 fn local_restrictions_and_readiness_match_admission() {
     for terrain in [Terrain::Mountain, Terrain::Ocean, Terrain::Coast] {
         let (mut sim, unit) = fixture();
         sim.game.board.get_mut(SITE).unwrap().terrain = terrain;
-        assert_eq!(
-            observe(&sim).founding[&unit].blocker,
-            Some(Blocker::InvalidLocation)
-        );
+        assert_founding_blocker(&sim, unit, "invalid city location");
         reject_atomic(&mut sim, unit);
     }
     let (mut sim, unit) = fixture();
@@ -190,17 +205,11 @@ fn local_restrictions_and_readiness_match_admission() {
     reject_atomic(&mut sim, unit);
     let (mut sim, unit) = fixture();
     sim.game.systems.air.fallout.insert(SITE, sim.game.turn + 5);
-    assert_eq!(
-        observe(&sim).founding[&unit].blocker,
-        Some(Blocker::Fallout)
-    );
+    assert_founding_blocker(&sim, unit, "clean fallout before founding");
     reject_atomic(&mut sim, unit);
     let (mut sim, unit) = fixture();
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
-    assert_eq!(
-        observe(&sim).founding[&unit].blocker,
-        Some(Blocker::NoMovement)
-    );
+    assert_founding_blocker(&sim, unit, "unit cannot found a city without movement");
     reject_atomic(&mut sim, unit);
 }
 #[test]
@@ -228,7 +237,7 @@ fn invalid_names_and_foreign_units_are_rejected_without_changes() {
         .units
         .retain(|id| *id != unit);
     sim.game.players.get_mut(OWNER).unwrap().units.push(unit);
-    assert!(!observe(&sim).founding.contains_key(&unit));
+    assert!(!founding_offered(&sim, unit));
     reject_atomic(&mut sim, unit);
 }
 #[test]
@@ -237,7 +246,7 @@ fn four_hex_boundary_accepts_and_founding_preserves_rng() {
     city(&mut sim, PlotId(4));
     assert_eq!(sim.game.board.distance(SITE, PlotId(4)), Some(4));
     let rng = serde_json::to_value(&sim.game.rng).unwrap();
-    assert!(action_space::from_observation(&sim.rules, &observe(&sim)).contains(&command(unit)));
+    assert!(founding_offered(&sim, unit));
     sim.execute(ACTOR, command(unit)).unwrap();
     assert_eq!(rng, serde_json::to_value(&sim.game.rng).unwrap());
     assert!(sim.game.units.get(unit).is_none());
@@ -266,7 +275,7 @@ fn policy_wonder_and_congress_obstructions_are_shared() {
         ACTOR,
         [0, 0, 0, 1],
     );
-    assert_eq!(observe(&sim).founding[&unit].blocker, Some(Blocker::Policy));
+    assert_founding_blocker(&sim, unit, "current policy forbids founding");
     reject_atomic(&mut sim, unit);
     let (mut sim, unit) = fixture();
     sim.game.systems.geography.wonders.insert(
@@ -276,10 +285,7 @@ fn policy_wonder_and_congress_obstructions_are_shared() {
             tiles: [SITE].into(),
         },
     );
-    assert_eq!(
-        observe(&sim).founding[&unit].blocker,
-        Some(Blocker::NaturalWonder)
-    );
+    assert_founding_blocker(&sim, unit, "natural wonder cannot host a city");
     reject_atomic(&mut sim, unit);
     let (mut sim, unit) = fixture();
     sim.game.board.get_mut(SITE).unwrap().feature = Some(c6_sim::model::Feature::Woods);
@@ -293,10 +299,7 @@ fn policy_wonder_and_congress_obstructions_are_shared() {
             target: c6_sim::congress::Target::Feature(c6_sim::congress::ClearableFeature::Woods),
             expires: sim.game.turn + 10,
         });
-    assert_eq!(
-        observe(&sim).founding[&unit].blocker,
-        Some(Blocker::FeatureClearingBanned)
-    );
+    assert_founding_blocker(&sim, unit, "feature clearing banned by World Congress");
     reject_atomic(&mut sim, unit);
 }
 
@@ -308,7 +311,7 @@ fn separate_landmass_exception_uses_connectivity_not_shortest_water_crossing() {
     for next in sim.game.board.neighbors(SITE) {
         sim.game.board.get_mut(next).unwrap().terrain = Terrain::Coast;
     }
-    assert!(observe(&sim).founding[&unit].allowed_at(SITE));
+    assert!(founding_offered(&sim, unit));
     sim.validate(ACTOR, &command(unit)).unwrap();
     // A land bridge around the shortest route restores the same-landmass rule.
     let next = sim
@@ -319,10 +322,7 @@ fn separate_landmass_exception_uses_connectivity_not_shortest_water_crossing() {
         .find(|p| *p != PlotId(1))
         .unwrap();
     sim.game.board.get_mut(next).unwrap().terrain = Terrain::Mountain;
-    assert_eq!(
-        observe(&sim).founding[&unit].blocker,
-        Some(Blocker::CitySpacing)
-    );
+    assert_founding_blocker(&sim, unit, "cities must be four hexes apart");
     reject_atomic(&mut sim, unit);
 }
 
@@ -342,10 +342,7 @@ fn distance_two_is_blocked_even_on_separate_islands_and_wrap_bridge_counts() {
     }
     let west = PlotId(sim.game.board.width - 1);
     sim.game.board.get_mut(west).unwrap().terrain = Terrain::Grassland;
-    assert_eq!(
-        observe(&sim).founding[&unit].blocker,
-        Some(Blocker::CitySpacing)
-    );
+    assert_founding_blocker(&sim, unit, "cities must be four hexes apart");
     reject_atomic(&mut sim, unit);
 }
 
@@ -414,7 +411,7 @@ fn founding_moves_owned_center_and_first_ring_plots_out_of_all_donor_cities() {
 
     let before = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(sim.rules, &before).unwrap();
-    assert!(observe(&sim).founding[&settler].allowed_at(SITE));
+    assert!(founding_offered(&sim, settler));
     sim.execute(ACTOR, command(settler)).unwrap();
     let founded = sim.game.board.get(SITE).unwrap().city.unwrap();
     let new_city = sim.game.cities.get(founded).unwrap();
@@ -516,10 +513,7 @@ fn founding_leaves_placed_production_sites_and_city_specific_plots_with_the_dono
     .unwrap();
 
     sim.game.units.get_mut(settler).unwrap().plot = park[3];
-    assert_eq!(
-        observe(&sim).founding[&settler].blocker,
-        Some(Blocker::InvalidLocation)
-    );
+    assert_founding_blocker(&sim, settler, "invalid city location");
     reject_atomic(&mut sim, settler);
     sim.game.units.get_mut(settler).unwrap().plot = site;
     sim.execute(ACTOR, command(settler)).unwrap();

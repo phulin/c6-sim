@@ -10,8 +10,7 @@ use c6_sim::{
     rules::Ruleset,
     setup::new_game,
     territory::{self, Territory},
-    unit_economy,
-    visibility::{observe_with_rules, refresh_visibility},
+    visibility::refresh_visibility,
 };
 use std::sync::Arc;
 
@@ -83,9 +82,9 @@ fn place(sim: &mut Simulator, unit: UnitId, owner: PlayerId) {
 }
 fn offered(sim: &Simulator, actor: PlayerId, unit: UnitId) -> bool {
     let before = sim.snapshot_json().unwrap();
-    let view = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    let result =
-        unit_economy::observed_upgrades(&sim.rules, &view).contains(&Command::UpgradeUnit { unit });
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    let result = view.upgrade_option(unit).is_some();
     assert_eq!(
         before,
         sim.snapshot_json().unwrap(),
@@ -191,40 +190,33 @@ fn suzerainty_rechecks_threshold_tie_loss_and_virtual_envoys() {
     assert_eq!(before, sim.snapshot_json().unwrap());
 }
 #[test]
-fn observed_adapter_needs_no_foreign_private_state_or_unrelated_relationships() {
+fn upgrade_choices_use_the_current_alliance_without_exposing_foreign_units() {
     let (mut sim, a, b, _, u) = fixture();
     place(&mut sim, u, b);
     alliance(&mut sim, a, b);
-    let view = observe_with_rules(&sim.rules, &sim.game, a).unwrap();
-    assert_eq!(
-        territory::from_observation(&view, Some(b)),
-        Territory::Friendly
-    );
-    assert!(
-        view.domains
-            .diplomacy
-            .as_ref()
-            .unwrap()
-            .alliances
-            .values()
-            .all(|alliance| alliance.partner(a).is_some())
-    );
-    assert!(
-        view.units
-            .iter()
-            .filter(|(_, unit)| unit.owner != a)
-            .all(|(_, unit)| unit.owned.is_none())
-    );
-    let mut absent = view.clone();
-    absent.domains.diplomacy = None;
-    assert_eq!(
-        territory::from_observation(&absent, Some(b)),
-        Territory::Rival
-    );
-    assert!(
-        !unit_economy::observed_upgrades(&sim.rules, &absent)
-            .contains(&Command::UpgradeUnit { unit: u })
-    );
+    let foreign = sim.game.players.get(b).unwrap().units[0];
+    let plot = sim.game.units.get(u).unwrap().plot;
+    sim.game.units.get_mut(foreign).unwrap().plot = sim.game.board.neighbors(plot)[0];
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let view = sim.player_view().unwrap();
+    let public = view
+        .entity_knowledge()
+        .unwrap()
+        .units
+        .current(foreign)
+        .unwrap();
+    assert_eq!(public.owner, b);
+    assert!(view.owned_unit(foreign).is_none());
+    assert!(view.upgrade_option(u).is_some());
+
+    sim.game
+        .systems
+        .diplomacy
+        .alliances
+        .remove(&Diplomacy::key(a, b));
+    sim.game.diplomacy.relation_mut(a, b).alliance = false;
+    let view = sim.player_view().unwrap();
+    assert!(view.upgrade_option(u).is_none());
 }
 
 #[test]

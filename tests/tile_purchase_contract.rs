@@ -3,7 +3,7 @@ mod configuration_fixture;
 
 use c6_sim::{
     Command, Simulator,
-    action_space::{Availability, from_observation},
+    action_space::Availability,
     city_economy::{self as economy, Command as Purchase},
     ids::*,
     modifier::{Operation, TilePurchaseCostModifier, TilePurchaseCostRecipient, Value},
@@ -12,7 +12,6 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
-    visibility::observe_with_rules,
 };
 use std::sync::Arc;
 
@@ -88,12 +87,12 @@ fn assert_quick_purchase(
         Some(cost)
     );
     sim.game.players.get_mut(actor).unwrap().gold = cost;
-    let obs = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert_eq!(
-        obs.domains.tile_purchases.as_ref().unwrap()[&city][&plot].cost,
-        Some(cost)
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .city_economy_options(city)
+            .contains(&command(city, plot))
     );
-    assert!(from_observation(&sim.rules, &obs).contains(&command(city, plot)));
     sim.execute(actor, command(city, plot)).unwrap();
     assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
     assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(actor));
@@ -210,20 +209,18 @@ fn stale_unseen_claim_blocks_purchase_without_refreshing_knowledge_or_revealing_
         .remove(&plot);
     sim.game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
     let before = sim.snapshot_json().unwrap();
-    let obs = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert_eq!(obs.known_tiles[&plot].owner, None);
-    assert!(!obs.visible.contains(&plot));
-    assert_eq!(
-        obs.domains.tile_purchases.as_ref().unwrap()[&city][&plot].cost,
-        None
-    );
-    assert!(!from_observation(&sim.rules, &obs).contains(&command(city, plot)));
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.known_plot(plot).unwrap().owner, None);
+    assert!(!view.is_visible(plot));
+    let choices = view.city_economy_options(city);
+    assert!(!choices.contains(&command(city, plot)));
     assert!(sim.execute(actor, command(city, plot)).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
-    // Changing a hidden claimant must not disclose its identity through permissions.
+
     sim.game.board.get_mut(plot).unwrap().owner = Some(actor);
-    let other = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert_eq!(obs.domains.tile_purchases, other.domains.tile_purchases);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.known_plot(plot).unwrap().owner, None);
+    assert_eq!(view.city_economy_options(city), choices);
 }
 
 #[test]
@@ -255,31 +252,31 @@ fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng()
         );
 
         sim.game.players.get_mut(actor).unwrap().gold = cost - 1;
-        let obs = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        assert_eq!(
-            obs.domains.tile_purchases.as_ref().unwrap()[&city][&plot].cost,
-            None
+        let view = sim.player_view().unwrap();
+        assert!(
+            !view
+                .city_economy_options(city)
+                .contains(&command(city, plot))
         );
-        assert!(!from_observation(&sim.rules, &obs).contains(&command(city, plot)));
         let before = sim.snapshot_json().unwrap();
         assert!(sim.execute(actor, command(city, plot)).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
 
         sim.game.players.get_mut(actor).unwrap().gold = cost;
-        let obs = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.city_economy_state(city).unwrap().border_culture, 321);
         assert_eq!(
-            obs.domains.tile_purchases.as_ref().unwrap()[&city][&plot].cost,
-            Some(cost)
-        );
-        assert_eq!(obs.city_economy.cities[&city].border_culture, 321);
-        assert_eq!(
-            from_observation(&sim.rules, &obs).availability(&command(city, plot)),
+            view.action_space()
+                .unwrap()
+                .availability(&command(city, plot)),
             Some(&Availability::Known)
         );
         let other = sim.game.players.ids().find(|id| *id != actor).unwrap();
-        let foreign = observe_with_rules(&sim.rules, &sim.game, other).unwrap();
-        assert!(!foreign.city_economy.cities.contains_key(&city));
-        assert!(!foreign.domains.tile_purchases.unwrap().contains_key(&city));
+        let mut foreign = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+        foreign.game.active_player = other;
+        let foreign = foreign.player_view().unwrap();
+        assert!(foreign.city_economy_state(city).is_none());
+        assert!(foreign.city_economy_options(city).is_empty());
 
         let rng = serde_json::to_string(&sim.game.rng).unwrap();
         let report = sim.execute(actor, command(city, plot)).unwrap();
@@ -320,40 +317,40 @@ fn quick_plot_purchase_floors_research_before_rounding_the_gold() {
 }
 
 #[test]
-fn permissions_are_bounded_to_known_local_lots_and_missing_facts_never_guess() {
+fn purchase_choices_are_bounded_to_known_local_lots() {
     let (mut sim, actor, city, plot) = fixture(GameSpeed::Standard);
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .known_plots
-        .remove(&plot);
-    let obs = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(!obs.domains.tile_purchases.as_ref().unwrap()[&city].contains_key(&plot));
-    let c = sim.game.cities.get(city).unwrap();
-    for lots in obs.domains.tile_purchases.as_ref().unwrap().values() {
-        for p in lots.keys() {
-            assert!(obs.known_tiles.contains_key(p));
-            assert!(sim.game.board.distance(c.plot, *p).unwrap() <= 3);
-            assert!(
-                sim.game
-                    .board
-                    .neighbors(*p)
-                    .iter()
-                    .any(|n| c.territory.contains(n))
-            );
-        }
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.visible.remove(&plot);
+    player.discovered.remove(&plot);
+    player.known_plots.remove(&plot);
+    let view = sim.player_view().unwrap();
+    assert!(view.known_plot(plot).is_none());
+    let choices = view.city_economy_options(city);
+    assert!(!choices.contains(&command(city, plot)));
+    assert!(!view.allows(&command(city, plot)).unwrap());
+    let c = view.owned_city(city).unwrap();
+    let lots: Vec<_> = choices
+        .iter()
+        .filter_map(|order| match order {
+            Command::System(SystemCommand::CityEconomy(Purchase::BuyTile { plot, .. })) => {
+                Some(*plot)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!lots.is_empty());
+    for lot in lots {
+        assert!(view.known_plot(lot).is_some());
+        assert!(economy::eligible_border_tile(&sim.game, city, lot, 3));
+        assert!(sim.game.board.distance(c.plot, lot).unwrap() <= 3);
+        assert!(
+            sim.game
+                .board
+                .neighbors(lot)
+                .iter()
+                .any(|p| c.territory.contains(p))
+        );
     }
-    let mut missing = obs;
-    missing.domains.tile_purchases = None;
-    let space = from_observation(&sim.rules, &missing);
-    assert!(!space.contains(&command(city, plot)));
-    assert!(
-        space
-            .unavailable_domains
-            .iter()
-            .any(|d| d.domain == c6_sim::action_space::ActionDomain::CityEconomy)
-    );
 }
 
 #[test]

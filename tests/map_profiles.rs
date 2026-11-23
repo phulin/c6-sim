@@ -962,21 +962,17 @@ fn inland_sea_keeps_normal_sight_and_navigation_at_hard_edges_after_loading() {
     let restored = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
     assert_eq!(restored.snapshot_json().unwrap(), snapshot);
     let across_step = GameCommand::MoveUnit { unit, to: across };
-    let inland_step = GameCommand::MoveUnit { unit, to: inland };
     let mut arrived = Vec::new();
     for mut game in [sim, restored] {
-        let frame = game.decision_frame().unwrap();
-        assert_eq!(frame.player(), actor);
-        let view = frame.observation();
-        assert!(!view.wrap_x);
-        assert!(!view.known_tiles.contains_key(&across));
-        assert!(view.visible.contains(&inland));
-        assert!(!frame.action_space().contains(&across_step));
-        assert!(frame.action_space().contains(&inland_step));
-        assert_eq!(
-            game.player_view().unwrap().plan_move_to(unit, inland),
-            Some(vec![inland])
-        );
+        let view = game.player_view().unwrap();
+        assert_eq!(view.player(), actor);
+        assert!(!game.game.board.wrap_x);
+        assert!(view.known_plot(across).is_none());
+        assert!(view.is_visible(inland));
+        let destinations = view.move_unit_destinations(unit);
+        assert!(!destinations.contains(&across));
+        assert!(destinations.contains(&inland));
+        assert_eq!(view.plan_move_to(unit, inland), Some(vec![inland]));
         let error = game.execute(actor, across_step.clone()).unwrap_err();
         assert!(matches!(error, Error::Invalid(reason) if reason.contains("neither adjacent")));
         assert_eq!(game.snapshot_json().unwrap(), snapshot);

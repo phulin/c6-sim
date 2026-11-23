@@ -1169,7 +1169,7 @@ fn siege_tower_bypass_spends_only_the_two_melee_combat_draws() {
 }
 
 #[test]
-fn site_attack_modes_observation_parity_and_naval_terrain_gate() {
+fn site_attack_choices_match_execution_and_naval_terrain_gate() {
     for (kind, mode) in [
         ("warrior", AttackMode::Melee),
         ("archer", AttackMode::Ranged),
@@ -1190,10 +1190,16 @@ fn site_attack_modes_observation_parity_and_naval_terrain_gate() {
             s.game.board.get_mut(from).unwrap().terrain = c6_sim::model::Terrain::Coast;
         }
         let a = unit(&mut s, 0, kind, from);
+        c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
         let cmd = attack(a, AttackTarget::District(d), mode);
-        let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
         assert!(
-            c6_sim::action_space::from_observation(&s.rules, &o).contains(&cmd),
+            s.player_view()
+                .unwrap()
+                .attack_availability(a, mode, AttackTarget::District(d))
+                .is_some_and(|availability| matches!(
+                    availability,
+                    c6_sim::action_space::Availability::Conditional { .. }
+                )),
             "{kind}"
         );
         let mut expected = s.game.rng.clone();
@@ -1243,8 +1249,12 @@ fn air_targets_district_without_bypassing_protected_military() {
         unit: a,
         target: Target::District(d),
     }));
-    let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    assert!(c6_sim::action_space::from_observation(&s.rules, &o).contains(&cmd));
+    let options = s.player_view().unwrap().air_options(a);
+    assert!(options.iter().any(|family| family.choices.contains(&cmd)
+        && !matches!(
+            family.availability,
+            c6_sim::action_space::Availability::Unconfirmed { .. }
+        )));
     s.execute(PlayerId(0), cmd).unwrap();
     assert_eq!(s.game.units.get(defender).unwrap().hp, 100);
     assert_eq!(view(&s, S::City(c)).remaining, 100);
@@ -1773,12 +1783,19 @@ fn foreign_open_borders_still_blocked_and_generic_district_is_not_combat_target(
         )
         .is_err()
     );
+    let generic_plot = s
+        .game
+        .board
+        .neighbors(from)
+        .into_iter()
+        .find(|p| s.game.board.get(*p).unwrap().district.is_none())
+        .unwrap();
     let generic = district(
         &s.rules,
         &mut s.game,
         c,
         "industrial_zone",
-        PlotId(70),
+        generic_plot,
         true,
     );
     s.game
@@ -1792,10 +1809,24 @@ fn foreign_open_borders_still_blocked_and_generic_district_is_not_combat_target(
         )
         .is_err()
     );
-    let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    let sites = &o.domains.tactics.as_ref().unwrap().fortified_sites;
-    assert!(sites.get(&d).unwrap().owned.is_none());
-    assert!(!sites.contains_key(&generic));
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let player = s.player_view().unwrap();
+    let sightings = &player.entity_knowledge().unwrap().districts;
+    assert_eq!(sightings.current(d).unwrap().owner, PlayerId(1));
+    assert_eq!(sightings.current(generic).unwrap().owner, PlayerId(1));
+    assert!(player.owned_district(d).is_none());
+    assert!(f::site(&s.rules, &s.game, S::District(d)).is_some());
+    assert!(f::site(&s.rules, &s.game, S::District(generic)).is_none());
+    assert!(
+        player
+            .attack_availability(a, AttackMode::Melee, AttackTarget::District(d))
+            .is_some()
+    );
+    assert!(
+        player
+            .attack_availability(a, AttackMode::Melee, AttackTarget::District(generic))
+            .is_none()
+    );
 }
 #[test]
 fn recovery_uses_project_modifiers_once_without_limes_building_bonus() {

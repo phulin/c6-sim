@@ -1352,15 +1352,21 @@ fn reveal_construction_fixture(game: &mut Game, actor: PlayerId) {
     player.discovered = (*player.visible).clone();
     player.known_plots = known.into();
 }
-fn construction_commands(
-    rules: &Ruleset,
-    o: &c6_sim::visibility::Observation,
-) -> Vec<c6_sim::Command> {
-    c6_sim::query::construction::observed_production_options(rules, o)
+fn construction_commands(sim: &c6_sim::Simulator) -> Vec<c6_sim::Command> {
+    use c6_sim::Command;
+    sim.player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
-        .flat_map(|f| match f.choices {
-            c6_sim::action_space::ActionFamily::Base(commands) => commands,
-            _ => vec![],
+        .filter(|command| {
+            matches!(
+                command,
+                Command::SetProduction { .. }
+                    | Command::Purchase { .. }
+                    | Command::EditProductionQueue { .. }
+            )
         })
         .collect()
 }
@@ -1432,9 +1438,10 @@ fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
         },
     };
     assert!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .contains(&selection)
     );
     let player = sim.game.players.get_mut(actor).unwrap();
@@ -1443,9 +1450,10 @@ fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
     for has_river in [true, false] {
         assert!(sim.game.board.set_river(site, source, has_river));
         assert!(matches!(
-            sim.decision_frame()
+            sim.player_view()
                 .unwrap()
                 .action_space()
+                .unwrap()
                 .availability(&selection),
             Some(Availability::Unconfirmed { .. })
         ));
@@ -1459,9 +1467,10 @@ fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
     assert!(sim.game.board.set_river(site, source, true));
     reveal_construction_fixture(&mut sim.game, actor);
     assert!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .contains(&selection)
     );
     sim.execute(actor, selection.clone()).unwrap();
@@ -1470,9 +1479,10 @@ fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
     sim.game.cities.get_mut(city).unwrap().production = None;
     reveal_construction_fixture(&mut sim.game, actor);
     assert!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .contains(&selection)
     );
     sim.execute(actor, selection).unwrap();
@@ -1612,9 +1622,10 @@ fn entertainment_district_reservations_block_production_and_purchase_in_both_dir
         };
         for command in [&selection, &purchase] {
             assert!(
-                sim.decision_frame()
+                sim.player_view()
                     .unwrap()
                     .action_space()
+                    .unwrap()
                     .contains(command)
             );
             sim.validate(actor, command).unwrap();
@@ -1622,9 +1633,10 @@ fn entertainment_district_reservations_block_production_and_purchase_in_both_dir
         sim.execute(actor, select(active)).unwrap();
         for command in [selection, purchase] {
             assert_eq!(
-                sim.decision_frame()
+                sim.player_view()
                     .unwrap()
                     .action_space()
+                    .unwrap()
                     .availability(&command),
                 None
             );
@@ -1639,15 +1651,14 @@ fn entertainment_district_reservations_block_production_and_purchase_in_both_dir
 }
 
 #[test]
-fn observed_construction_has_spatial_production_and_unit_purchases_with_known_matching() {
+fn construction_choices_include_spatial_production_and_unit_purchases_with_known_matching() {
     use c6_sim::{Command, Simulator};
-    let (rules, mut game, actor, city) = construction_fixture();
-    let o = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
-    let commands = construction_commands(&rules, &o);
-    let sim = Simulator {
+    let (rules, game, actor, city) = construction_fixture();
+    let mut sim = Simulator {
         rules: std::sync::Arc::new(rules.clone()),
         game: game.clone(),
     };
+    let commands = construction_commands(&sim);
     assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::District{kind,..},..}if kind=="campus")));
     assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Wonder{kind,..},..}if kind=="oracle")));
     assert!(commands.iter().any(|c| matches!(
@@ -1702,7 +1713,9 @@ fn observed_construction_has_spatial_production_and_unit_purchases_with_known_ma
         for kind in rules.districts.keys() {
             let item = Production::District {
                 kind: kind.clone(),
-                plot: *plot, layout: Default::default() };
+                plot: *plot,
+                layout: Default::default(),
+            };
             let command = Command::SetProduction {
                 city,
                 production: item.clone(),
@@ -1716,7 +1729,9 @@ fn observed_construction_has_spatial_production_and_unit_purchases_with_known_ma
         for kind in rules.wonders.keys() {
             let item = Production::Wonder {
                 kind: kind.clone(),
-                plot: *plot, layout: Default::default() };
+                plot: *plot,
+                layout: Default::default(),
+            };
             let command = Command::SetProduction {
                 city,
                 production: item.clone(),
@@ -1736,14 +1751,15 @@ fn observed_construction_has_spatial_production_and_unit_purchases_with_known_ma
                 ..
             } if kind == "campus" => Some(Production::District {
                 kind: kind.clone(),
-                plot: *plot, layout: Default::default() }),
+                plot: *plot,
+                layout: Default::default(),
+            }),
             _ => None,
         })
         .unwrap();
-    game.cities.get_mut(city).unwrap().production = Some(selected.clone());
-    let observed = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    sim.game.cities.get_mut(city).unwrap().production = Some(selected.clone());
     assert!(
-        !construction_commands(&rules, &observed).contains(&Command::SetProduction {
+        !construction_commands(&sim).contains(&Command::SetProduction {
             city,
             production: selected
         })
@@ -1752,121 +1768,129 @@ fn observed_construction_has_spatial_production_and_unit_purchases_with_known_ma
 
 #[test]
 fn construction_is_hidden_state_equivalent_and_stale_placement_is_unconfirmed() {
+    use c6_sim::{Simulator, action_space::Availability, player_view::ConstructionMethod};
     let (rules, mut game, actor, city) = construction_fixture();
-    let target = *game
-        .cities
-        .get(city)
-        .unwrap()
-        .territory
-        .iter()
-        .find(|id| **id != game.cities.get(city).unwrap().plot)
-        .unwrap();
+    let target = game.board.neighbors(game.cities.get(city).unwrap().plot)[0];
     game.players.get_mut(actor).unwrap().visible.remove(&target);
-    let before = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
-    let encoded = serde_json::to_string(&before)
-        .expect("construction observations serialize typed price entries");
-    let roundtrip: c6_sim::visibility::Observation = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(
-        serde_json::to_string(&construction_commands(&rules, &before)).unwrap(),
-        serde_json::to_string(&construction_commands(&rules, &roundtrip)).unwrap()
-    );
-    let families = c6_sim::query::construction::observed_production_options(&rules, &before);
-    assert!(families.iter().any(|f|matches!(&f.availability,c6_sim::action_space::Availability::Unconfirmed{..})&&matches!(&f.choices,c6_sim::action_space::ActionFamily::Base(commands)if commands.iter().any(|c|matches!(c,c6_sim::Command::SetProduction{production:Production::District {kind,plot, .. },..}if kind=="campus"&&*plot==target)))));
-    let foreign = game.players.ids().find(|id| *id != actor).unwrap();
-    let tile = game.board.get_mut(target).unwrap();
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let campus = Production::District {
+        kind: "campus".into(),
+        plot: target,
+        layout: Default::default(),
+    };
+    let assess = |sim: &Simulator| {
+        sim.player_view()
+            .unwrap()
+            .assess_construction(city, &campus, ConstructionMethod::Select)
+    };
+    let snapshot = sim.snapshot_json().unwrap();
+    let before = assess(&sim).unwrap();
+    assert!(matches!(
+        before.availability,
+        Availability::Unconfirmed { .. }
+    ));
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+
+    let foreign = sim.game.players.ids().find(|id| *id != actor).unwrap();
+    let tile = sim.game.board.get_mut(target).unwrap();
     tile.owner = Some(foreign);
     tile.resource = Some("uranium".into());
     tile.terrain = Terrain::Mountain;
-    game.units.insert(Unit {
+    sim.game.units.insert(Unit {
         owner: foreign,
         kind: "warrior".into(),
         plot: target,
         hp: 100,
         ..Default::default()
     });
-    let after = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
-    assert_eq!(
-        serde_json::to_string(&families).unwrap(),
-        serde_json::to_string(&c6_sim::query::construction::observed_production_options(
-            &rules, &after
-        ))
-        .unwrap()
-    );
-    game.players.get_mut(actor).unwrap().visible.insert(target);
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .known_plots
-        .insert(target, game.board.get(target).unwrap().clone());
-    let current = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
-    assert!(!construction_commands(&rules,&current).iter().any(|c|matches!(c,c6_sim::Command::SetProduction{production:Production::District{plot,..}|Production::Wonder{plot,..},..}if *plot==target)));
+    assert_eq!(assess(&sim).unwrap(), before);
+
+    let tile = sim.game.board.get(target).unwrap().clone();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.visible.insert(target);
+    player.known_plots.insert(target, tile);
+    assert!(assess(&sim).is_err());
 }
 
 #[test]
 fn construction_discovery_applies_known_catalog_gates_to_unconfirmed_sites() {
-    use c6_sim::{Command, action_space::Availability};
+    use c6_sim::{
+        Simulator,
+        action_space::Availability,
+        player_view::{ConstructionCategory, ConstructionMethod},
+    };
 
-    let (rules, game, actor, city) = construction_fixture();
-    let mut observation = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    let (rules, mut game, actor, city) = construction_fixture();
     let target = game.board.neighbors(game.cities.get(city).unwrap().plot)[0];
-    observation.visible.remove(&target);
-    observation
-        .construction
-        .as_mut()
-        .unwrap()
-        .completed_wonders_known = false;
-    let campus = Command::SetProduction {
-        city,
-        production: Production::District {
-            kind: "campus".into(),
-            plot: target,
-            layout: Default::default(),
-        },
+    game.players.get_mut(actor).unwrap().visible.remove(&target);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
     };
-    let oracle = Command::SetProduction {
-        city,
-        production: Production::Wonder {
-            kind: "oracle".into(),
-            plot: target,
-            layout: Default::default(),
-        },
+    let campus = Production::District {
+        kind: "campus".into(),
+        plot: target,
+        layout: Default::default(),
     };
-    let availability = |o: &c6_sim::visibility::Observation, command: &Command| {
-        query::construction::observed_production_options(&rules, o)
+    let oracle = Production::Wonder {
+        kind: "oracle".into(),
+        plot: target,
+        layout: Default::default(),
+    };
+    let availability = |sim: &Simulator, category, item: &Production| {
+        sim.player_view()
+            .unwrap()
+            .construction_candidates(city, category, ConstructionMethod::Select)
+            .unwrap()
             .into_iter()
-            .find(|family| family.choices.contains(command))
-            .map(|family| family.availability)
+            .find(|(candidate, _)| candidate == item)
+            .map(|(_, choice)| choice.availability)
     };
+    let campus_availability =
+        |sim: &Simulator| availability(sim, ConstructionCategory::Districts, &campus);
+    let oracle_availability =
+        |sim: &Simulator| availability(sim, ConstructionCategory::Wonders, &oracle);
     assert!(matches!(
-        availability(&observation, &campus),
+        campus_availability(&sim),
         Some(Availability::Unconfirmed { .. })
     ));
-    assert_eq!(
-        availability(&observation, &oracle),
-        Some(Availability::Unconfirmed {
-            reason: "world wonder completion claims unavailable".into(),
-        })
-    );
+    assert!(matches!(
+        oracle_availability(&sim),
+        Some(Availability::Unconfirmed { .. })
+    ));
 
-    let campus_tech = rules.districts["campus"]
+    let campus_tech = sim.rules.districts["campus"]
         .requirements
         .technology
         .as_ref()
         .unwrap();
-    let oracle_civic = rules.wonders["oracle"].requirements.civic.as_ref().unwrap();
-    assert!(observation.player.technologies.remove(campus_tech));
-    assert!(observation.player.civics.remove(oracle_civic));
-    assert_eq!(availability(&observation, &campus), None);
-    assert_eq!(availability(&observation, &oracle), None);
-
-    observation.player.civics.insert(oracle_civic.clone());
-    observation
-        .construction
-        .as_mut()
+    let oracle_civic = sim.rules.wonders["oracle"]
+        .requirements
+        .civic
+        .as_ref()
         .unwrap()
-        .completed_wonders
-        .insert("oracle".into());
-    assert_eq!(availability(&observation, &oracle), None);
+        .clone();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    assert!(player.technologies.remove(campus_tech));
+    assert!(player.civics.remove(&oracle_civic));
+    assert_eq!(campus_availability(&sim), None);
+    assert_eq!(oracle_availability(&sim), None);
+
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert(oracle_civic);
+    assert!(matches!(
+        oracle_availability(&sim),
+        Some(Availability::Unconfirmed { .. })
+    ));
+    sim.game.world.wonders.insert("oracle".into(), city);
+    assert_eq!(oracle_availability(&sim), None);
 }
 
 #[test]
@@ -1904,28 +1928,22 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
         rules: Arc::new(rules),
         game,
     };
-    let frame = sim.decision_frame().unwrap();
-    let availability = frame.action_space().availability(&command).cloned();
+    let space = sim.player_view().unwrap().action_space().unwrap();
+    let availability = space.availability(&command).cloned();
     assert!(matches!(
         availability,
         Some(Availability::Unconfirmed { .. })
     ));
-    assert!(!frame.action_space().contains(&command));
-    assert!(
-        !frame
-            .action_space()
-            .representative_commands()
-            .contains(&command)
-    );
+    assert!(!space.contains(&command));
+    assert!(!space.representative_commands().contains(&command));
     let mut only_unconfirmed = ActionSpace {
-        families: frame
-            .action_space()
+        families: space
             .families
             .iter()
             .filter(|family| family.choices.contains(&command))
             .cloned()
             .collect(),
-        obligations: frame.obligations().to_vec(),
+        obligations: space.obligations.clone(),
         ..Default::default()
     };
     assert_eq!(only_unconfirmed.sample(&mut Rng::new(1)), None);
@@ -1950,9 +1968,10 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
     for hidden_resource in [None, Some("stone".into())] {
         sim.game.board.get_mut(*resource_plot).unwrap().resource = hidden_resource;
         assert_eq!(
-            sim.decision_frame()
+            sim.player_view()
                 .unwrap()
                 .action_space()
+                .unwrap()
                 .availability(&command),
             availability.as_ref()
         );
@@ -1970,13 +1989,10 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
     actor_state.visible.insert(*resource_plot);
     actor_state.discovered.insert(*resource_plot);
     actor_state.known_plots.insert(*resource_plot, plot);
-    let frame = sim.decision_frame().unwrap();
-    assert!(!frame.observation().visible.contains(still_hidden));
-    assert_eq!(
-        frame.action_space().availability(&command),
-        Some(&Availability::Known)
-    );
-    assert!(frame.action_space().contains(&command));
+    let space = sim.player_view().unwrap().action_space().unwrap();
+    assert!(!sim.player_view().unwrap().is_visible(*still_hidden));
+    assert_eq!(space.availability(&command), Some(&Availability::Known));
+    assert!(space.contains(&command));
     sim.validate(actor, &command).unwrap();
     sim.execute(actor, command.clone()).unwrap();
 
@@ -1985,9 +2001,10 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
     reveal_construction_fixture(&mut sim.game, actor);
     // A retained site resumes its admitted placement after losing adjacency.
     assert_eq!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .availability(&command),
         Some(&Availability::Known)
     );
@@ -2000,9 +2017,10 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
     c6_sim::production::wonder_site_removed(&mut sim.game, site);
     reveal_construction_fixture(&mut sim.game, actor);
     assert_eq!(
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .availability(&command),
         None
     );
@@ -2017,34 +2035,45 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
 }
 
 #[test]
-fn observed_purchases_prune_known_cost_and_deployment_blockers() {
+fn purchase_choices_prune_known_cost_and_deployment_blockers() {
+    use c6_sim::{Command, Simulator, engine::Currency};
+
     let (rules, mut game, actor, city) = construction_fixture();
     game.players.get_mut(actor).unwrap().gold = 0;
     game.players.get_mut(actor).unwrap().faith = 0;
-    let o = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
     assert!(
-        !construction_commands(&rules, &o)
+        !construction_commands(&sim)
             .iter()
-            .any(|c| matches!(c, c6_sim::Command::Purchase { .. }))
+            .any(|c| matches!(c, Command::Purchase { .. }))
     );
-    game.players.get_mut(actor).unwrap().gold = 1_000_000;
-    let c = game.cities.get(city).unwrap();
-    let slots: Vec<_> = std::iter::once(c.plot)
-        .chain(game.board.neighbors(c.plot))
+    sim.game.players.get_mut(actor).unwrap().gold = 1_000_000;
+    let kind = "spec_ops";
+    let command = Command::Purchase {
+        city,
+        item: Production::Unit(kind.into()),
+        currency: Currency::Gold,
+    };
+    assert!(construction_commands(&sim).contains(&command));
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let slots: Vec<_> = std::iter::once(center)
+        .chain(sim.game.board.neighbors(center))
         .collect();
     for plot in slots {
-        game.units.insert(Unit {
+        let unit = sim.game.units.insert(Unit {
             owner: actor,
             kind: "warrior".into(),
             plot,
             hp: 100,
             ..Default::default()
         });
+        sim.game.players.get_mut(actor).unwrap().units.push(unit);
     }
-    let o = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
-    assert!(!construction_commands(&rules, &o).iter().any(
-        |c| matches!(c,c6_sim::Command::Purchase{item:Production::Unit(kind),..}if kind.kind=="warrior")
-    ));
+    assert!(!construction_commands(&sim).contains(&command));
+    assert!(sim.validate(actor, &command).is_err());
 }
 
 fn add_deployment_district(game: &mut Game, city: CityId, plot: PlotId, kind: &str) -> DistrictId {
@@ -2153,9 +2182,10 @@ fn land_combat_purchases_follow_the_live_encampment_and_city_center_slots() {
         currency,
     };
     let availability = |sim: &Simulator, command: &Command| {
-        sim.decision_frame()
+        sim.player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .availability(command)
             .cloned()
     };
@@ -2270,16 +2300,16 @@ fn navigation_prunes_known_rough_terrain_at_low_movement() {
             .move_unit_affordability(unit, rough),
         Affordability::Unaffordable
     );
-    let frame = sim.decision_frame().unwrap();
-    assert!(!frame.action_space().contains(&move_to_rough));
-    assert!(frame.action_space().contains(&move_to_flat));
+    let space = sim.player_view().unwrap().action_space().unwrap();
+    assert!(!space.contains(&move_to_rough));
+    assert!(space.contains(&move_to_flat));
 
     let full = query::unit_stats(&sim.rules, &sim.game, unit)
         .unwrap()
         .movement;
     sim.game.units.get_mut(unit).unwrap().movement = full;
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&move_to_rough));
+    let space = sim.player_view().unwrap().action_space().unwrap();
+    assert!(space.contains(&move_to_rough));
 
     sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(1);
     sim.game
@@ -2294,6 +2324,6 @@ fn navigation_prunes_known_rough_terrain_at_low_movement() {
             .move_unit_affordability(unit, rough),
         Affordability::Unresolved
     );
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&move_to_rough));
+    let space = sim.player_view().unwrap().action_space().unwrap();
+    assert!(space.contains(&move_to_rough));
 }
