@@ -39,6 +39,9 @@ fn scenario_with_plots(plots: [PlotId; 3]) -> (Ruleset, Game, [CityId; 3]) {
     g.board = Board::new(12, 8, false, Plot::default());
     g.units = Default::default();
     g.systems.environment.hazards.clear();
+    g.systems.environment.volcano_sites = Some(Vec::new());
+    g.systems.environment.volcano_active_until.clear();
+    g.systems.environment.volcano_erupting_through.clear();
     g.systems.geography = Default::default();
     g.systems.geography.continents = g.board.ids().map(|id| (id, ContinentId(0))).collect();
     g.systems

@@ -9,6 +9,7 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
+    visibility::refresh_visibility,
     yields::Yields,
 };
 use std::sync::Arc;
@@ -1002,12 +1003,7 @@ fn actual_pillage_and_production_repair_clamp_without_restoring_removed_assignme
         ..Default::default()
     });
     sim.game.players.get_mut(attacker).unwrap().units.push(unit);
-    sim.game
-        .players
-        .get_mut(attacker)
-        .unwrap()
-        .visible
-        .insert(plot);
+    refresh_visibility(&sim.rules, &mut sim.game);
     let rng = sim.game.rng.clone();
     sim.execute(
         attacker,
@@ -1226,12 +1222,7 @@ fn actual_district_pillage_and_both_repairs_leave_assignments_empty() {
         ..Default::default()
     });
     sim.game.players.get_mut(attacker).unwrap().units.push(unit);
-    sim.game
-        .players
-        .get_mut(attacker)
-        .unwrap()
-        .visible
-        .insert(plot);
+    refresh_visibility(&sim.rules, &mut sim.game);
     let rng = sim.game.rng.clone();
     for target in [
         PillageTarget::Building("library".into()),
