@@ -23,6 +23,15 @@ fn identities(game: &Game) -> Vec<&str> {
         .collect()
 }
 
+fn advance_opening_draws(expected: &mut Rng, majors: usize, city_states: usize) {
+    for _ in 0..(majors + city_states + 2) * 128 {
+        expected.below(100).unwrap();
+    }
+    for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
+        expected.below(size).unwrap();
+    }
+}
+
 #[test]
 fn picker_creates_named_cities_with_their_catalog_abilities_and_saves_the_roster() {
     let rules = Arc::new(Ruleset::stock());
@@ -104,6 +113,7 @@ fn stock_picker_uses_the_dependent_count_permutation() {
         game.research_layout,
         layout::generate(&rules, &mut expected).unwrap()
     );
+    advance_opening_draws(&mut expected, 4, 5);
     assert_eq!(game.rng.gameplay, expected);
 
     game.rng.gameplay.next_u64();
@@ -131,6 +141,7 @@ fn picker_uses_gameplay_seed_and_is_independent_of_key_order_and_map_seed() {
         game.research_layout,
         layout::generate(&rules, &mut expected).unwrap()
     );
+    advance_opening_draws(&mut expected, config.major_players as usize, 3);
     assert_eq!(game.rng.gameplay, expected);
     let mut reordered = config.clone();
     reordered.city_state_pool.as_mut().unwrap().reverse();
@@ -185,7 +196,9 @@ fn picker_caps_the_physical_roster_and_validates_keys_even_at_zero_count() {
         )
         .unwrap();
         assert_eq!(identities(&game), expected);
-        assert_eq!(game.rng.gameplay.state, state);
+        let mut expected_rng = Rng::stock_gameplay(state);
+        advance_opening_draws(&mut expected_rng, 4, expected.len());
+        assert_eq!(game.rng.gameplay, expected_rng);
         assert_eq!(game.cities.len(), expected.len());
         assert_eq!(
             game.players

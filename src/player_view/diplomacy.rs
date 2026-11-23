@@ -12,6 +12,14 @@ use crate::{
 };
 
 impl<'g> PlayerView<'g> {
+    /// This player's current Diplomatic First Impression of a met major.
+    pub fn diplomatic_first_impression(&self, peer: PlayerId) -> Option<i8> {
+        if !self.player.met.contains(&peer) {
+            return None;
+        }
+        diplomacy::first_impressions::first_impression(self.game, self.actor, peer)
+    }
+
     /// Historical or pending offer involving the active player.
     pub fn diplomatic_offer(&self, id: u32) -> Option<&'g Offer> {
         self.game

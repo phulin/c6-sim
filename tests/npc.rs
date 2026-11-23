@@ -112,7 +112,7 @@ fn village_moments(game: &Game) -> Vec<(PlayerId, PlotId, i32)> {
 }
 
 #[test]
-fn ordinary_setup_keeps_map_objects_separate_from_research_layout_rng() {
+fn ordinary_setup_keeps_map_objects_separate_from_research_and_diplomacy_rng() {
     let rules = Ruleset::stock();
     let cfg = GameConfig {
         seed: 591_941,
@@ -140,6 +140,9 @@ fn ordinary_setup_keeps_map_objects_separate_from_research_layout_rng() {
         game.research_layout,
         c6_sim::research::layout::generate(&rules, &mut expected).unwrap()
     );
+    for _ in 0..(cfg.major_players + cfg.city_states + 2) * 128 {
+        expected.below(100).unwrap();
+    }
     for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
         expected.below(size).unwrap();
     }

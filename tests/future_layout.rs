@@ -453,11 +453,6 @@ fn setup_layout_does_not_change_geography_starts_or_map_policy_streams() {
     let mut static_rules = rules.clone();
     static_rules.future_layout = Default::default();
     let static_game = game(&static_rules, 403);
-    let mut expected_static = Rng::stock_gameplay(403);
-    for size in ANCIENT_OPENING_POOL_SIZES {
-        expected_static.below(size).unwrap();
-    }
-    assert_eq!(static_game.rng.gameplay, expected_static);
     assert_eq!(
         serde_json::to_string(&generated.board).unwrap(),
         serde_json::to_string(&static_game.board).unwrap()
@@ -473,9 +468,17 @@ fn setup_layout_does_not_change_geography_starts_or_map_policy_streams() {
         layout::generate(&rules, &mut expected).unwrap(),
         generated.research_layout
     );
+    let mut static_expected = Rng::stock_gameplay(403);
+    // Both majors and both hidden factions initialize 64 targets twice.
+    for _ in 0..4 * 128 {
+        static_expected.below(100).unwrap();
+        expected.below(100).unwrap();
+    }
     for size in ANCIENT_OPENING_POOL_SIZES {
+        static_expected.below(size).unwrap();
         expected.below(size).unwrap();
     }
+    assert_eq!(static_expected, static_game.rng.gameplay);
     assert_eq!(expected, generated.rng.gameplay);
 }
 

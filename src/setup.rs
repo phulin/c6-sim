@@ -882,6 +882,7 @@ pub fn new_game_with_roster(
             ..Player::default()
         });
     }
+    crate::diplomacy::first_impressions::initialize(&mut game);
     // Natural lake wonders can replace land with Coast, so reserve the balanced
     // center and first ring until automatic geography placement has finished.
     let mut wonder_reservations: BTreeSet<_> = starts

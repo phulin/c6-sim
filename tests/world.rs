@@ -25,6 +25,9 @@ fn seeded_setup_is_reproducible_with_map_and_research_streams() {
     let mut research_rng = Rng::stock_gameplay(2_274_957_893);
     let layout = c6_sim::research::layout::generate(&rules, &mut research_rng).unwrap();
     assert_eq!(a.research_layout, layout);
+    for _ in 0..(config.major_players + config.city_states + 2) * 128 {
+        research_rng.below(100).unwrap();
+    }
     for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
         research_rng.below(size).unwrap();
     }

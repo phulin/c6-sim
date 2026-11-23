@@ -1,5 +1,13 @@
 # Diplomacy and trade
 
+## First Impressions
+
+Setup uses the gameplay random stream to seed Diplomatic First Impressions after generating the Future Era research layout. Each seated participant gets a roll for every native seat, including its own seat and empty seats. A second pass replaces the first. Free Cities and Barbarians have reserved rows even when their behavior is disabled or they have yet to enter play. Custom setups with more than 62 ordinary participants retain their full playable roster. The first 62 ordinary participants fit in the stock seating table.
+
+First contact activates the owner's stored roll toward the other major civilization. Each direction activates once, including a zero result. The base modifier is −3 to +3. If the subject is the configured human seat, add 2 minus the owner's Game Difficulty index, from 0 at Settler to 7 at Deity. Setup without a selected Game Difficulty uses Prince and the first major seat for this effect. The simulator supports one configured human seat and a shared difficulty for this rule.
+
+Each modifier moves one point toward zero every ten owner activations at every Game Speed. `PlayerView::diplomatic_first_impression` reports the active player's modifier toward a met major. Snapshots preserve the rolls, current modifiers, and decay progress. Older snapshots without stored rolls leave this relationship component unavailable.
+
 ## Negotiated agreements
 
 Policies submit typed offers and choose whether to accept, decline or withdraw. Terms can combine immediate transfers, Gold per turn, luxury leases, cities, Great Works, captive spies, missions, Open Borders, friendship, alliances, peace and Joint War. Submission checks public constraints and the proposer's assets. Acceptance checks both sides against current assets, applying the complete deal together or resolving it as unavailable. Offers expire and reserve no assets while pending.

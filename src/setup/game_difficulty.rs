@@ -57,6 +57,19 @@ pub enum BuilderGrant {
 }
 
 impl GameDifficulty {
+    pub(crate) fn diplomacy_index(self) -> i8 {
+        match self {
+            Self::Settler => 0,
+            Self::Chieftain => 1,
+            Self::Warlord => 2,
+            Self::Prince => 3,
+            Self::King => 4,
+            Self::Emperor => 5,
+            Self::Immortal => 6,
+            Self::Deity => 7,
+        }
+    }
+
     /// Number of opponent bonus steps, starting with one at Prince.
     fn opponent_steps(self) -> i32 {
         match self {

@@ -261,6 +261,7 @@ impl FreeCityTransfer {
         let recipient = self
             .existing
             .unwrap_or_else(|| game.players.insert(Self::new_faction()));
+        crate::diplomacy::first_impressions::bind_free_cities(game, recipient);
         CityTransfer {
             city: self.city,
             old_owner: self.old_owner,

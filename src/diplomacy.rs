@@ -4,6 +4,7 @@ pub(crate) mod border_expulsion;
 mod citystates;
 mod disposition;
 pub(crate) use disposition::{DefectionResponse, prepare_defection_response};
+pub(crate) mod first_impressions;
 mod governors;
 mod loyalty;
 mod negotiation;
@@ -31,6 +32,8 @@ pub use treaties::*;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    #[serde(skip_serializing_if = "first_impressions::FirstImpressions::is_empty")]
+    pub(crate) first_impressions: first_impressions::FirstImpressions,
     pub offers: Vec<Offer>,
     pub alliances: BTreeMap<u64, Alliance>,
     pub missions: BTreeMap<u64, DiplomaticMission>,
@@ -1379,6 +1382,7 @@ fn suzerain_at(game: &Game, city_state: PlayerId, turn: u32) -> Option<PlayerId>
     leader
 }
 pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
+    first_impressions::validate(game)?;
     for (&cs, state) in &game.systems.diplomacy.city_states {
         for (&recipient, quest) in &state.quests {
             if let Quest::DestroyBarbarianOutpost(plot) = quest
