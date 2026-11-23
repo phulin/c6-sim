@@ -334,6 +334,7 @@ fn snapshots_queries_rejected_commands_and_legacy_history() {
 #[test]
 fn transfer_while_elsewhere_removal_and_recapture_reset_memory() {
     let (mut s, [home, other, _]) = fixture();
+    s.game.cities.get_mut(home).unwrap().founder = B;
     let kind = GovernorKind::Victor;
     appoint(&mut s, kind, home);
     rounds(&mut s, 3);
@@ -349,6 +350,7 @@ fn transfer_while_elsewhere_removal_and_recapture_reset_memory() {
     assert_eq!(governor(&s, kind).established_turn, s.game.turn + 3);
     rounds(&mut s, 3);
     assign(&mut s, kind, Some(other));
+    s.game.cities.get_mut(home).unwrap().owner_before_occupation = Some(B);
     s.game.systems.pending_captures.insert(
         home,
         c6_sim::systems::PendingCapture {
@@ -376,6 +378,7 @@ fn transfer_while_elsewhere_removal_and_recapture_reset_memory() {
 fn amani_foreign_envoys_war_recall_and_hidden_history() {
     let (mut s, [_, _, foreign]) = fixture();
     s.game.players.get_mut(B).unwrap().kind = PlayerKind::CityState;
+    s.game.cities.get_mut(foreign).unwrap().founder = A;
     // Rebuild the next sample for the fixture's new roster of major players.
     s.game.systems.environment.carbon = Default::default();
     let plot = s.game.cities.get(foreign).unwrap().plot;
@@ -476,6 +479,7 @@ fn amani_foreign_envoys_war_recall_and_hidden_history() {
     assert_eq!(exposed_history(&s), before_history);
     // The same invariant holds for unseen removal while the real timestamp still exists.
     let mut removed = Simulator::from_snapshot_json(s.rules.clone(), &hidden).unwrap();
+    removed.game.cities.get_mut(foreign).unwrap().owner_before_occupation = Some(A);
     removed.game.systems.pending_captures.insert(
         foreign,
         c6_sim::systems::PendingCapture {

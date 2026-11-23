@@ -1374,6 +1374,7 @@ fn stationary_units_follow_capture_claim_and_raze_owner_changes_without_reviving
     for stopped in [false, true] {
         let (rules, mut game) = fixture();
         let capital = city(&mut game, 0, 4);
+        game.cities.get_mut(capital).unwrap().founder = PlayerId(2);
         let captured = city(&mut game, 0, 2);
         city(&mut game, 0, 200);
         game.cities
@@ -1418,6 +1419,7 @@ fn stationary_units_follow_capture_claim_and_raze_owner_changes_without_reviving
             game.units.get(own).unwrap().movement_start,
             Some(MovementPoints::from_whole(3))
         );
+        game.cities.get_mut(capital).unwrap().owner_before_occupation = Some(PlayerId(2));
         game.systems.pending_captures.insert(
             capital,
             c6_sim::systems::PendingCapture {

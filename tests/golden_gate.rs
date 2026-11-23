@@ -495,25 +495,32 @@ fn raze_and_submergence_remove_physical_span_and_keep_endpoint_roads() {
             game.world.co2 = i32::MAX;
             c6_sim::environment::on_round(&rules, &mut game);
         } else {
-            // Capital protection records live separately from the city.
-            let player = game.cities.get(city).unwrap().owner;
-            game.players.get_mut(player).unwrap().capital_identity = None;
+            let founder = PlayerId(1);
+            // The developed site stands in for a captured secondary city.
+            game.players.get_mut(actor).unwrap().capital_identity = None;
+            let state = game.cities.get_mut(city).unwrap();
+            state.founder = founder;
+            state.owner_before_occupation = Some(founder);
             game.systems.pending_captures.insert(
                 city,
                 c6_sim::systems::PendingCapture {
-                    captor: player,
-                    previous_owner: player,
+                    captor: actor,
+                    previous_owner: founder,
                 },
             );
-            c6_sim::systems::apply(
-                &rules,
-                &mut game,
-                player,
-                c6_sim::systems::SystemCommand::ResolveCapturedCity {
+            let mut sim = Simulator {
+                rules: Arc::new(rules.clone()),
+                game,
+            };
+            sim.execute(
+                actor,
+                Command::System(c6_sim::systems::SystemCommand::ResolveCapturedCity {
                     city,
                     disposition: c6_sim::systems::CaptureDisposition::Raze,
-                },
-            );
+                }),
+            )
+            .unwrap();
+            game = sim.game;
         }
         assert!(!bridges::deck(&rules, &game, plot));
         assert!(game.units.get(passenger).unwrap().embarked);

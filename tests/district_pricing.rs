@@ -1028,6 +1028,8 @@ fn preserve_contributes_and_thanh_does_not_during_executed_completion() {
 #[test]
 fn city_loss_raze_and_a_new_free_owner_refresh_only_affected_history_and_preserve_lock() {
     let (rules, mut game, actor, cities) = fixture();
+    // This secondary city was founded by a rival before its latest ownership changes.
+    game.cities.get_mut(cities[1]).unwrap().founder = PlayerId(1);
     seed(&rules, &mut game, actor, cities, false);
     let target = item(&rules, &game, cities[1], "theater_square");
     production::select(&rules, &mut game, cities[1], target.clone()).unwrap();
@@ -1048,6 +1050,7 @@ fn city_loss_raze_and_a_new_free_owner_refresh_only_affected_history_and_preserv
     assert_eq!(game.districts.get(site).unwrap().construction_cost, 6_000);
     c6_sim::engine::transfer_city(&rules, &mut game, cities[1], actor).unwrap();
     assert_eq!(game.districts.get(site).unwrap().construction_cost, 6_000);
+    game.cities.get_mut(cities[1]).unwrap().owner_before_occupation = Some(free);
     game.systems.pending_captures.insert(
         cities[1],
         c6_sim::systems::PendingCapture {
