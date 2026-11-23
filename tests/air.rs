@@ -235,7 +235,14 @@ fn rebase_from_patrol_spends_movement_and_publishes_carrier_arrival() {
     assert_eq!(aircraft.plot, destination);
     assert!(aircraft.movement.is_empty());
     assert_eq!(aircraft.activity, UnitActivity::Active);
-    assert_eq!(aircraft.standing_order, StandingOrder::None);
+    assert_eq!(
+        aircraft.standing_order,
+        StandingOrder::Waiting {
+            activity: WaitingActivity::Heal,
+            operation: None,
+        }
+    );
+    assert_eq!(aircraft.recovery_eligible, Some(false));
     assert_eq!(aircraft.attacks_remaining, 1);
     assert_eq!(sim.game.rng, rng);
     assert!(sim.player_view().unwrap().is_visible(destination));
@@ -243,8 +250,109 @@ fn rebase_from_patrol_spends_movement_and_publishes_carrier_arrival() {
 }
 
 #[test]
+fn stock_rebase_uses_modified_range_and_actual_location_without_a_parent() {
+    let (mut sim, _, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    sim.game.board = c6_sim::hex::Board::new(40, 8, true, Plot::default());
+    let plane = unit(&mut sim.game, actor.0, "fighter", 2);
+    let destination = city(&mut sim.game, actor.0, 34);
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("fighter")
+        .unwrap()
+        .movement = 3;
+    let unit = sim.game.units.get_mut(plane).unwrap();
+    unit.movement = c6_sim::MovementPoints::from_quarters(1);
+    unit.movement_start = Some(c6_sim::MovementPoints::from_whole(3));
+    unit.attacks_remaining = 0;
+    let order = Core::System(SystemCommand::Air(Command::Rebase {
+        unit: plane,
+        base: Base::City(destination),
+    }));
+    assert_eq!(sim.game.board.distance(PlotId(2), PlotId(34)), Some(8));
+    assert!(sim.validate(actor, &order).is_err());
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
+    sim.game
+        .units
+        .get_mut(plane)
+        .unwrap()
+        .training_movement_bonus = 1;
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .air_options(plane)
+            .iter()
+            .any(|family| { family.choices.contains(&order) })
+    );
+    sim.execute(actor, order).unwrap();
+    let unit = sim.game.units.get(plane).unwrap();
+    assert_eq!(unit.plot, PlotId(34));
+    assert_eq!(unit.attacks_remaining, 0);
+    assert!(unit.movement.is_empty());
+    assert_eq!(
+        unit.movement_start,
+        Some(c6_sim::MovementPoints::from_whole(3))
+    );
+    assert_eq!(
+        sim.game.systems.air.aircraft[&plane].base,
+        Base::City(destination)
+    );
+}
+
+#[test]
+fn stock_rebase_keeps_same_plot_patrol_eligibility_and_resolves_district_first() {
+    let (mut sim, home, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let destination = PlotId(1);
+    let aerodrome = aerodrome(&mut sim.game, home, destination);
+    let carrier = unit(&mut sim.game, actor.0, "aircraft_carrier", destination.0);
+    let plane = unit(&mut sim.game, actor.0, "fighter", 0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    sim.game
+        .systems
+        .air
+        .aircraft
+        .get_mut(&plane)
+        .unwrap()
+        .patrol = Some(destination);
+    let unit = sim.game.units.relocate(plane, destination).unwrap();
+    unit.hp = 60;
+    unit.attacks_remaining = 0;
+    unit.recovery_eligible = Some(true);
+    let rebase = |base| Core::System(SystemCommand::Air(Command::Rebase { unit: plane, base }));
+    let wrong = rebase(Base::Carrier(carrier));
+    assert!(!sim.player_view().unwrap().allows(&wrong).unwrap());
+    assert!(sim.validate(actor, &wrong).is_err());
+    let order = rebase(Base::Aerodrome(aerodrome));
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    sim.execute(actor, order).unwrap();
+    assert_eq!(
+        sim.game.systems.air.aircraft[&plane],
+        air::Aircraft {
+            base: Base::Aerodrome(aerodrome),
+            patrol: None,
+        }
+    );
+    let unit = sim.game.units.get(plane).unwrap();
+    assert_eq!(unit.plot, destination);
+    assert_eq!(unit.recovery_eligible, Some(true));
+    assert_eq!(unit.attacks_remaining, 0);
+    assert!(unit.movement.is_empty());
+    assert_eq!(
+        unit.standing_order,
+        StandingOrder::Waiting {
+            activity: WaitingActivity::Heal,
+            operation: None,
+        }
+    );
+}
+
+#[test]
 fn rebase_rechecks_remembered_airfields_before_committing_an_order() {
     let (mut sim, _, _) = recovery_fixture();
+    Arc::make_mut(&mut sim.rules).id = "authored-shared-airfields".into();
+    sim.game.ruleset_id = sim.rules.id.clone();
     let actor = PlayerId(0);
     let foreign = PlayerId(1);
     let destination = PlotId(3);

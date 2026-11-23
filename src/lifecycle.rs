@@ -169,7 +169,7 @@ pub(crate) fn insert_city(game: &mut Game, city: City) -> CityId {
     let owner = city.owner;
     let id = game.cities.insert(city);
     gain_city(game, owner, id);
-    claim_territory(game, id, owner);
+    claim_territory(game, id, owner, false);
     id
 }
 
@@ -446,7 +446,7 @@ impl CityTransfer {
         crate::capital::city_gained(game, recipient, city);
         crate::systems::retest_domination_after_city_change(game);
         crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
-        claim_territory(game, city, recipient);
+        claim_territory(game, city, recipient, true);
         // Infrastructure remains for ordinary third-party capture. Definitions may
         // remove it for an acquiring civilization capability or Free City conversion.
         let recipient_player = game.players.get(recipient).unwrap();
@@ -717,6 +717,10 @@ fn lose_city(game: &mut Game, owner: PlayerId, city: CityId) {
 /// Set plot ownership without changing city territory membership. All callers
 /// retain their own claim/transfer rules; contextual unit grants follow the tile.
 pub(crate) fn set_plot_owner(game: &mut Game, plot: PlotId, owner: Option<PlayerId>) {
+    assign_plot_owner(game, plot, owner, false);
+}
+
+fn assign_plot_owner(game: &mut Game, plot: PlotId, owner: Option<PlayerId>, city_transfer: bool) {
     let previous = game.board.get(plot).expect("valid ownership plot").owner;
     if previous == owner {
         return;
@@ -728,11 +732,12 @@ pub(crate) fn set_plot_owner(game: &mut Game, plot: PlotId, owner: Option<Player
     }) {
         crate::production::placed_wonder_site_removed(game, plot);
     }
+    crate::air::airstrip_plot_owner_changed(game, plot, owner, city_transfer);
     game.board.get_mut(plot).unwrap().owner = owner;
     crate::research_boosts::plot_changed(game, plot);
     crate::congress::emergency_plot_owner_changed(game, plot, previous);
 }
-fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId) {
+fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId, city_transfer: bool) {
     let plots: Vec<_> = game
         .cities
         .get(city)
@@ -742,7 +747,7 @@ fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId) {
         .copied()
         .collect();
     for plot in plots {
-        set_plot_owner(game, plot, Some(owner));
+        assign_plot_owner(game, plot, Some(owner), city_transfer);
     }
 }
 

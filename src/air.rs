@@ -13,6 +13,7 @@ pub use pillage::BombingTarget;
 pub(crate) use pillage::{
     Plan as AirPillagePlan, apply_prepared as apply_pillage, prepare as prepare_pillage,
 };
+mod rebase;
 mod wmd;
 use crate::lifecycle::remove_unit;
 use crate::research_boosts::{self, Event as ResearchEvent, Historical};
@@ -55,6 +56,9 @@ pub struct Arsenal {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub aircraft: BTreeMap<UnitId, Aircraft>,
+    /// Ownership of stock Airstrips built separately from the plot's territory.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub airstrip_owners: BTreeMap<PlotId, PlayerId>,
     pub arsenals: BTreeMap<PlayerId, Arsenal>,
     pub fallout: BTreeMap<PlotId, u32>,
     pub detonations: u32,
@@ -131,7 +135,7 @@ pub fn base_info(
             .board
             .get(id)
             .filter(|p| intact_airstrip(p))
-            .map(|p| (p.owner, id, 3)),
+            .map(|p| (airstrip_owner(rules, game, id, p), id, 3)),
         Base::Carrier(id) => game
             .units
             .get(id)
@@ -153,7 +157,55 @@ pub fn base_info(
             }),
     }
 }
-/// Neutral airstrips are shared infrastructure in this approximate profile.
+
+fn airstrip_owner(rules: &Ruleset, game: &Game, plot: PlotId, tile: &Plot) -> Option<PlayerId> {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        game.systems
+            .air
+            .airstrip_owners
+            .get(&plot)
+            .copied()
+            .or(tile.owner)
+    } else {
+        tile.owner
+    }
+}
+
+pub(crate) fn record_airstrip_builder(
+    rules: &Ruleset,
+    game: &mut Game,
+    plot: PlotId,
+    actor: PlayerId,
+) {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        game.systems.air.airstrip_owners.insert(plot, actor);
+    }
+}
+pub(crate) fn airstrip_plot_owner_changed(
+    game: &mut Game,
+    plot: PlotId,
+    new_owner: Option<PlayerId>,
+    city_transfer: bool,
+) {
+    let tile = game.board.get_mut(plot).unwrap();
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID || !is_airstrip(tile) {
+        return;
+    }
+    let owners = &mut game.systems.air.airstrip_owners;
+    let prior_owner = owners.get(&plot).copied().or(tile.owner);
+    if let Some(new_owner) = new_owner {
+        if prior_owner != Some(new_owner) {
+            if !city_transfer {
+                tile.improvement.as_mut().unwrap().pillaged = false;
+            }
+            owners.insert(plot, new_owner);
+        }
+    } else if let Some(prior_owner) = prior_owner {
+        owners.insert(plot, prior_owner);
+    }
+}
+
+/// Neutral airstrips are shared infrastructure under authored rules.
 /// Capacity belongs to the base, not to each civilization. Territorial bases
 /// retain owner-only access and hostile surface units can close fixed airfields.
 pub fn base_access(rules: &Ruleset, game: &Game, actor: PlayerId, base: Base) -> bool {
@@ -451,7 +503,13 @@ pub(crate) struct FlightPlan {
     unit: UnitId,
     plot: PlotId,
     aircraft: Aircraft,
-    spend_movement: bool,
+    settlement: FlightSettlement,
+}
+
+enum FlightSettlement {
+    Flight,
+    Recall,
+    StockRebase,
 }
 
 pub(crate) fn prepare_flight(
@@ -466,6 +524,17 @@ pub(crate) fn prepare_flight(
         .filter(|p| p.alive)
         .ok_or("unknown or eliminated player")?;
     match *cmd {
+        Command::Rebase { unit, base } if rebase::stock(rules) => {
+            let rebase =
+                rebase::StockRebase::new(rules, game, actor, unit).ok_or("aircraft not ready")?;
+            let (base, plot) = rebase.prepare(base)?;
+            Ok(FlightPlan {
+                unit,
+                plot,
+                aircraft: Aircraft { base, patrol: None },
+                settlement: FlightSettlement::StockRebase,
+            })
+        }
         Command::Rebase { unit, base } => {
             let (u, current_base, _) = ready_at_base(rules, game, actor, unit)?;
             if let Base::Airstrip(plot) = base
@@ -491,7 +560,7 @@ pub(crate) fn prepare_flight(
                 unit,
                 plot,
                 aircraft: Aircraft { base, patrol: None },
-                spend_movement: true,
+                settlement: FlightSettlement::Flight,
             })
         }
         Command::Patrol { unit, plot } => {
@@ -517,7 +586,7 @@ pub(crate) fn prepare_flight(
                     base,
                     patrol: Some(plot),
                 },
-                spend_movement: true,
+                settlement: FlightSettlement::Flight,
             })
         }
         Command::ReturnToBase { unit } => {
@@ -536,7 +605,7 @@ pub(crate) fn prepare_flight(
                 unit,
                 plot,
                 aircraft: Aircraft { base, patrol: None },
-                spend_movement: false,
+                settlement: FlightSettlement::Recall,
             })
         }
         _ => unreachable!("flight preparation requires a flight command"),
@@ -544,16 +613,38 @@ pub(crate) fn prepare_flight(
 }
 
 pub(crate) fn apply_flight(rules: &Ruleset, game: &mut Game, plan: FlightPlan) -> Vec<String> {
-    let recovery_eligible =
-        plan.spend_movement && crate::tactics::heals_after_attack(game, plan.unit);
-    let u = game.units.relocate(plan.unit, plan.plot).unwrap();
-    u.recovery_eligible = Some(recovery_eligible);
-    u.mark_activity();
-    if plan.spend_movement {
-        u.movement = crate::MovementPoints::ZERO;
+    match plan.settlement {
+        FlightSettlement::StockRebase => {
+            settle_stock_rebase(game, plan.unit, plan.plot, plan.aircraft);
+        }
+        FlightSettlement::Flight | FlightSettlement::Recall => {
+            let spend_movement = matches!(plan.settlement, FlightSettlement::Flight);
+            let recovery_eligible =
+                spend_movement && crate::tactics::heals_after_attack(game, plan.unit);
+            let u = game.units.relocate(plan.unit, plan.plot).unwrap();
+            u.recovery_eligible = Some(recovery_eligible);
+            u.mark_activity();
+            if spend_movement {
+                u.movement = crate::MovementPoints::ZERO;
+            }
+            *game.systems.air.aircraft.get_mut(&plan.unit).unwrap() = plan.aircraft;
+        }
     }
-    *game.systems.air.aircraft.get_mut(&plan.unit).unwrap() = plan.aircraft;
     complete_operation(rules, game, Vec::new())
+}
+
+fn settle_stock_rebase(game: &mut Game, id: UnitId, plot: PlotId, aircraft: Aircraft) {
+    if game.units.get(id).unwrap().plot != plot {
+        crate::tactics::update_recovery_after_action(game, id);
+        game.units.relocate(id, plot).unwrap().mark_activity();
+    }
+    let unit = game.units.get_mut(id).unwrap();
+    unit.standing_order = StandingOrder::Waiting {
+        activity: WaitingActivity::Heal,
+        operation: None,
+    };
+    unit.movement = crate::MovementPoints::ZERO;
+    game.systems.air.aircraft.insert(id, aircraft);
 }
 
 pub(crate) struct StrikePlan {
@@ -1112,6 +1203,10 @@ pub(crate) fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
 /// Synchronizes cargo and recalls patrols that lose access to their airspace.
 /// Occupied fixed airfields evacuate their planes. City and carrier loss destroys them.
 pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    game.systems
+        .air
+        .airstrip_owners
+        .retain(|&plot, _| game.board.get(plot).is_some_and(is_airstrip));
     let airfields: BTreeSet<_> = game
         .systems
         .air
@@ -1360,6 +1455,12 @@ fn intact_airstrip(tile: &Plot) -> bool {
     tile.improvement
         .as_ref()
         .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
+}
+
+fn is_airstrip(tile: &Plot) -> bool {
+    tile.improvement
+        .as_ref()
+        .is_some_and(|i| i.kind == "airstrip")
 }
 
 pub(crate) fn known_airstrip_site(tile: &Plot, actor: PlayerId) -> bool {

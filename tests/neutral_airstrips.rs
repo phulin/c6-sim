@@ -13,7 +13,14 @@ use c6_sim::{
     tactics::{self, EngineerWork, PillageTarget},
 };
 fn fixture() -> (Ruleset, Game) {
+    fixture_with_profile(false)
+}
+
+fn fixture_with_profile(stock: bool) -> (Ruleset, Game) {
     let mut r = stock_ruleset();
+    if !stock {
+        r.id = "authored-shared-airstrips".into();
+    }
     air::install_rules(&mut r);
     let mut g = new_game(
         &r,
@@ -98,6 +105,89 @@ fn engineer(r: &Ruleset, g: &mut Game, owner: u32, plot: u32, work: EngineerWork
     tactics::apply(r, g, PlayerId(owner), cmd);
     id
 }
+
+#[test]
+fn stock_airstrip_rebase_uses_builder_ownership_and_hides_unknown_sites() {
+    use c6_sim::engine::Command as Core;
+
+    let (r, mut g) = fixture_with_profile(true);
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let plot = PlotId(3);
+    let base = Base::Airstrip(plot);
+    city(&mut g, actor.0, 0);
+    city(&mut g, rival.0, 4);
+    let fighter = unit(&mut g, actor.0, "fighter", 0);
+    let foreign = unit(&mut g, rival.0, "fighter", 4);
+    engineer(&r, &mut g, actor.0, plot.0, EngineerWork::Airstrip);
+    air::reconcile(&r, &mut g);
+    assert!(g.board.get(plot).unwrap().owner.is_none());
+    assert_eq!(air::base_info(&r, &g, base), Some((Some(actor), plot, 3)));
+    let command = Command::Rebase {
+        unit: fighter,
+        base,
+    };
+    let order = Core::System(c6_sim::systems::SystemCommand::Air(command.clone()));
+    assert!(air::validate(&r, &g, actor, &command).is_ok());
+    assert!(
+        air::validate(
+            &r,
+            &g,
+            rival,
+            &Command::Rebase {
+                unit: foreign,
+                base
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        simulator(&r, &g)
+            .player_view()
+            .unwrap()
+            .air_options(fighter)
+            .iter()
+            .any(|family| { family.choices.contains(&order) })
+    );
+
+    let tile = g.board.get(plot).unwrap().clone();
+    let player = g.players.get_mut(actor).unwrap();
+    player.visible.remove(&plot);
+    player.known_plots.remove(&plot);
+    assert!(
+        !simulator(&r, &g)
+            .player_view()
+            .unwrap()
+            .allows(&order)
+            .unwrap()
+    );
+    assert!(air::validate(&r, &g, actor, &command).is_err());
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(plot, tile);
+    let mut sim = simulator(&r, &g);
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&order).unwrap());
+    assert!(
+        !view
+            .air_options(fighter)
+            .iter()
+            .any(|family| family.choices.contains(&order))
+    );
+    let before = sim.game.rng.clone();
+    sim.execute(actor, order).unwrap();
+    assert_eq!(sim.game.rng, before);
+    assert_eq!(sim.game.systems.air.aircraft[&fighter].base, base);
+    assert_eq!(sim.game.units.get(fighter).unwrap().plot, plot);
+    let round: Game = serde_json::from_slice(&serde_json::to_vec(&sim.game).unwrap()).unwrap();
+    assert_eq!(
+        air::base_info(&r, &round, base),
+        Some((Some(actor), plot, 3))
+    );
+}
+
 #[test]
 fn neutral_and_owned_construction_foreign_rejection_and_fort_defense() {
     let (r, mut g) = fixture();

@@ -354,6 +354,9 @@ impl Plan {
                     kind: game.improvement_kind_for_key(kind),
                     pillaged: false,
                 });
+                if *kind == "airstrip" {
+                    crate::air::record_airstrip_builder(rules, game, plot, actor);
+                }
                 crate::movement::portals::attach(rules, game, plot);
                 crate::engine::emit_game_event(
                     game,

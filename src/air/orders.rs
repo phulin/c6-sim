@@ -113,6 +113,7 @@ impl<'a> Orders<'a> {
                     return aircraft.is_some_and(|aircraft| aircraft.patrol.is_some());
                 }
                 aircraft.is_some()
+                    || self.stock_aircraft(unit)
                     || has_arsenal && unit.kind == "nuclear_submarine" && unit.attacks_remaining > 0
                     || self.can_clean_fallout(id)
                     || has_airlift && airlift::land_unit_ready(self.rules, unit)
@@ -137,7 +138,7 @@ impl<'a> Orders<'a> {
                 plot,
             } => airlift::allows(self.rules, self.facts, unit, airport, plot),
             Command::Rebase { base, .. } => {
-                self.known_base_plot(base).is_some()
+                (rebase::stock(self.rules) || self.known_base_plot(base).is_some())
                     && prepare_flight(self.rules, self.game, self.actor, command).is_ok()
             }
             Command::Patrol { unit, plot } => {
@@ -199,8 +200,12 @@ impl<'a> Orders<'a> {
         if self.can_recall(id) {
             options.known.push(Command::ReturnToBase { unit: id });
         }
-        if self.facts.aircraft(id).is_some() && !unit.movement.is_empty() {
+        if !unit.movement.is_empty()
+            && (self.facts.aircraft(id).is_some() || self.stock_aircraft(unit))
+        {
             self.rebase_options(id, &mut options.known);
+        }
+        if self.facts.aircraft(id).is_some() && !unit.movement.is_empty() {
             if let Some((home, range)) = self.ready_patrol(id) {
                 options
                     .known
@@ -223,6 +228,15 @@ impl<'a> Orders<'a> {
         options.bombing = pillage::for_unit(self.rules, self.facts, id);
         options.airlift = airlift::for_unit(self.rules, self.facts, id);
         options
+    }
+
+    fn stock_aircraft(&self, unit: &Unit) -> bool {
+        rebase::stock(self.rules)
+            && self
+                .rules
+                .units
+                .get(unit.kind.as_str())
+                .is_some_and(|definition| definition.domain == Domain::Air)
     }
 
     pub(crate) fn launch_options(&self, launcher: Launcher) -> Vec<Family> {
@@ -270,6 +284,16 @@ impl<'a> Orders<'a> {
     }
 
     fn rebase_options(&self, id: UnitId, commands: &mut Vec<Command>) {
+        if rebase::stock(self.rules) {
+            if let Some(rebase) = rebase::StockRebase::new(self.rules, self.game, self.actor, id) {
+                commands.extend(
+                    rebase
+                        .options()
+                        .map(|base| Command::Rebase { unit: id, base }),
+                );
+            }
+            return;
+        }
         let Ok((unit, current_base, _)) =
             ready_with_access(self.rules, self.game, self.actor, id, |base| {
                 let (owner, plot, _) = base_info(self.rules, self.game, base)?;

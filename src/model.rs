@@ -1104,6 +1104,7 @@ pub enum WaitingActivity {
     Hold,
     Operation,
     Sentry,
+    Heal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
