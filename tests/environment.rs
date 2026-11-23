@@ -402,11 +402,8 @@ fn world_era_announces_a_countdown_when_half_the_majors_reach_the_next_individua
     assert_eq!(g.world.era, Era::Ancient);
     let before = serde_json::to_vec(&g).unwrap();
     for viewer in [first, PlayerId(2)] {
-        let view = c6_sim::visibility::observe_with_rules(&rules, &g, viewer).unwrap();
-        assert_eq!(
-            view.domains.environment.unwrap().world_era_rounds_remaining,
-            Some(10)
-        );
+        let view = observation(&rules, &g, viewer);
+        assert_eq!(view.world_era_rounds_remaining, Some(10));
     }
     assert_eq!(serde_json::to_vec(&g).unwrap(), before);
 

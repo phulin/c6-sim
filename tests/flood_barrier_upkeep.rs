@@ -1,5 +1,5 @@
 use c6_sim::{
-    action_space::{Knowledge, TermsBudget, from_observation},
+    action_space::{Knowledge, TermsBudget},
     diplomacy::{self, OfferOutcome, Terms},
     engine::{Command, Simulator, transfer_city},
     ids::{CityId, DistrictId, PlayerId, PlotId},
@@ -7,7 +7,6 @@ use c6_sim::{
     rules::{ProjectDef, Ruleset},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
-    visibility::observe_with_rules,
 };
 use std::sync::Arc;
 
@@ -254,11 +253,17 @@ fn check_offer_budget(owner: PlayerId, partner: PlayerId) {
         treasury - diplomacy::GOLD_PER_TURN_DURATION as i32,
         installment + 1,
     );
-    let view = observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
-    let actions = from_observation(&sim.rules, &view);
-    assert!(!actions.contains(&above_limit));
-    assert!(actions.contains(&at_limit));
-    assert!(actions.contains(&with_cash_left));
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), owner);
+    let actions = view.action_space().unwrap();
+    for (command, offered) in [
+        (&above_limit, false),
+        (&at_limit, true),
+        (&with_cash_left, true),
+    ] {
+        assert_eq!(view.allows(command).unwrap(), offered);
+        assert_eq!(actions.contains(command), offered);
+    }
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(owner, above_limit).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);

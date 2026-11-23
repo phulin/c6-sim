@@ -9,6 +9,7 @@ mod espionage;
 mod npc;
 mod religion;
 mod required_systems;
+mod space_race;
 mod tactics;
 use crate::{
     MovementPoints,

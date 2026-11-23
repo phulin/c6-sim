@@ -162,7 +162,7 @@ fn closing_ballot_qualifies_two_majors_and_the_next_eligible_activation_wins() {
         (origin, MovementPoints::ZERO)
     );
     assert_eq!(sim.game.phase, Phase::Finished);
-    assert!(matches!(sim.decision_frame(), Err(Error::GameOver)));
+    assert!(matches!(sim.player_view(), Err(Error::GameOver)));
     assert!(matches!(
         sim.execute(A, Command::EndTurn),
         Err(Error::GameOver)

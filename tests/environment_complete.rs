@@ -3790,11 +3790,7 @@ fn the_first_completed_dam_clears_competing_production_and_queued_sites() {
 #[test]
 fn dam_choices_distinguish_missing_local_edges_from_a_rival_dam_in_fog() {
     use c6_sim::{
-        action_space::{ActionFamily, Availability},
-        engine::Command,
-        production,
-        query::construction::observed_production_options,
-        visibility::observe_with_rules,
+        action_space::Availability, engine::Command, player_view::ConstructionMethod, production,
     };
     let (mut sim, city, rival, here, there) = dam_race();
     let actor = sim.game.active_player;
@@ -3802,7 +3798,7 @@ fn dam_choices_distinguish_missing_local_edges_from_a_rival_dam_in_fog() {
     let item = dam_order(here);
     let command = Command::SetProduction {
         city,
-        production: item,
+        production: item.clone(),
     };
     let set_chart = |game: &mut Game, uncharted, visible_rival: bool| {
         let known: std::collections::BTreeMap<_, _> = game
@@ -3823,21 +3819,19 @@ fn dam_choices_distinguish_missing_local_edges_from_a_rival_dam_in_fog() {
             player.known_plots.get_mut(&there).unwrap().district = None;
         }
     };
-    let choice = |game: &Game| {
-        let view = observe_with_rules(&rules, game, actor).unwrap();
-        observed_production_options(&rules, &view)
-            .into_iter()
-            .find_map(|f| {
-                matches!(f.choices, ActionFamily::Base(commands) if commands.contains(&command))
-                    .then_some(f.availability)
-            })
+    let choice = |sim: &c6_sim::Simulator| {
+        sim.player_view()
+            .unwrap()
+            .assess_construction(city, &item, ConstructionMethod::Select)
+            .ok()
+            .map(|choice| choice.availability)
     };
     set_chart(&mut sim.game, None, true);
-    assert_eq!(choice(&sim.game), Some(Availability::Known));
+    assert_eq!(choice(&sim), Some(Availability::Known));
     let hidden_local = at(&sim.game, 3, 3);
     set_chart(&mut sim.game, Some(hidden_local), false);
     assert!(matches!(
-        choice(&sim.game),
+        choice(&sim),
         Some(Availability::Unconfirmed { .. })
     ));
     assert!(
@@ -3849,7 +3843,7 @@ fn dam_choices_distinguish_missing_local_edges_from_a_rival_dam_in_fog() {
 
     set_chart(&mut sim.game, None, false);
     assert!(matches!(
-        choice(&sim.game),
+        choice(&sim),
         Some(Availability::Conditional { .. })
     ));
     sim.validate(actor, &command).unwrap();
@@ -3858,7 +3852,7 @@ fn dam_choices_distinguish_missing_local_edges_from_a_rival_dam_in_fog() {
     complete_selection(&rules, &mut sim.game, rival, &order);
     set_chart(&mut sim.game, None, false);
     assert!(matches!(
-        choice(&sim.game),
+        choice(&sim),
         Some(Availability::Conditional { .. })
     ));
     assert!(
@@ -3868,5 +3862,5 @@ fn dam_choices_distinguish_missing_local_edges_from_a_rival_dam_in_fog() {
             .contains("Dam placement unavailable")
     );
     set_chart(&mut sim.game, None, true);
-    assert_eq!(choice(&sim.game), None);
+    assert_eq!(choice(&sim), None);
 }

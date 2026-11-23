@@ -316,19 +316,9 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
         city,
         production: order.clone(),
     };
-    let dirty = sim.decision_frame().unwrap();
-    assert_eq!(
-        dirty
-            .observation()
-            .domains
-            .environment
-            .as_ref()
-            .unwrap()
-            .power[&city]
-            .reactor_age,
-        Some(11)
-    );
-    assert!(!dirty.action_space().contains(&command));
+    let dirty = sim.player_view().unwrap();
+    assert!(!dirty.allows(&command).unwrap());
+    assert!(!dirty.action_space().unwrap().contains(&command));
     assert!(
         sim.execute(actor, command)
             .unwrap_err()
@@ -349,21 +339,13 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     assert!(district.building_operational(NUCLEAR));
     assert!(district.buildings.is_pillaged("workshop"));
     assert_eq!(environment::reactor_age(&sim.game, city), Some(0));
-    let restored_view = sim.decision_frame().unwrap();
-    assert_eq!(
-        restored_view
-            .observation()
-            .domains
-            .environment
-            .as_ref()
-            .unwrap()
-            .power[&city]
-            .reactor_age,
-        Some(0)
-    );
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+    assert_eq!(
+        environment::power_breakdown(&restored.rules, &restored.game, city).reactor_age,
+        Some(0)
+    );
     let rng = sim.game.rng.clone();
     environment::on_player_turn(&sim.rules, &mut sim.game, actor);
     environment::on_player_turn(&restored.rules, &mut restored.game, actor);

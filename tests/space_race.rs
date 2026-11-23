@@ -11,7 +11,9 @@ use c6_sim::{
     research_boosts::Historical,
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
-    space_race::{EXPEDITION_DESTINATION, Expedition, SPACEPORT, SpaceProject, SpaceRacePhase},
+    space_race::{
+        self, EXPEDITION_DESTINATION, Expedition, SPACEPORT, SpaceProject, SpaceRacePhase,
+    },
     visibility,
 };
 use std::sync::Arc;
@@ -201,7 +203,12 @@ fn found_additional_city(sim: &mut Simulator, actor: PlayerId) -> CityId {
 #[test]
 fn satellite_discovers_hidden_natural_wonders_once_without_sight() {
     let (mut sim, actor, city, _) = fixture(Some(Vec::new()));
-    let before = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    let player = sim.game.players.get(actor).unwrap();
+    let visible = player.visible.clone();
+    let met = player.met.clone();
+    let continents = sim.game.systems.geography.knowledge[&actor]
+        .continents
+        .clone();
     let board = &sim.game.board;
     let open_land = |plot| {
         let tile = board.get(plot).unwrap();
@@ -241,31 +248,28 @@ fn satellite_discovers_hidden_natural_wonders_once_without_sight() {
 
     let snapshot = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    let after = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert_eq!(after.geography.wonders[&wonder].kind, kind);
-    assert_eq!(after.geography.wonders[&wonder].tiles, [plot].into());
-    assert_eq!(after.visible, before.visible);
-    assert_eq!(after.player.met, before.player.met);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    assert_eq!(view.known_plot(plot).unwrap().terrain, Terrain::Desert);
+    assert!(!view.is_visible(plot));
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.visible, visible);
+    assert_eq!(player.met, met);
+    let geography = &sim.game.systems.geography;
+    assert!(geography.knowledge[&actor].wonders.contains(&wonder));
     assert_eq!(
-        after.geography.knowledge.continents,
-        before.geography.knowledge.continents
+        geography::natural_wonder_at(&sim.game, plot),
+        Some((wonder, kind))
     );
-    assert_eq!(sim.game.systems.geography.first_discoverers[&wonder], actor);
-    assert!(
-        sim.game.systems.geography.knowledge[&other]
-            .wonders
-            .is_empty()
-    );
-    assert!(
-        after
-            .geography
-            .discoveries
-            .contains(&Discovery::NaturalWonder {
-                player: actor,
-                wonder,
-                first: true,
-            })
-    );
+    assert_eq!(geography.wonders[&wonder].tiles, [plot].into());
+    assert_eq!(geography.knowledge[&actor].continents, continents);
+    assert_eq!(geography.first_discoverers[&wonder], actor);
+    assert!(geography.knowledge[&other].wonders.is_empty());
+    assert!(geography.discoveries.contains(&Discovery::NaturalWonder {
+        player: actor,
+        wonder,
+        first: true,
+    }));
     let counters = &sim.game.systems.research_boosts.players[&actor].counters;
     let discovery_count = counters[&Historical::NaturalWonderDiscovered];
     assert_eq!(discovery_count, 1);
@@ -305,25 +309,37 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
     let laser = project_order(city, SpaceProject::TerrestrialLaser);
     assert!(!sim.decision().action_space.contains(&laser));
 
-    let before = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    let before = sim.player_view().unwrap();
     let unseen = sim
         .game
         .board
         .ids()
-        .find(|p| !before.known_tiles.contains_key(p))
+        .find(|&plot| before.known_plot(plot).is_none())
         .unwrap();
+    let player = sim.game.players.get(actor).unwrap();
+    let visible = player.visible.clone();
+    let met = before.known_players().map(|(id, _)| id).collect::<Vec<_>>();
+    let own_units = before.owned_units().map(|(id, _)| id).collect::<Vec<_>>();
+    let sightings = before.entity_knowledge().map(|facts| facts.units.clone());
     sim.game.board.get_mut(unseen).unwrap().resource = Some("aluminum".into());
     sim.execute(actor, project_order(city, SpaceProject::EarthSatellite))
         .unwrap();
     complete(&mut sim, city);
-    let after = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert_eq!(after.known_tiles.len(), sim.game.board.plots.len());
-    assert_eq!(after.visible, before.visible);
-    assert_eq!(after.player.met, before.player.met);
-    assert_eq!(after.known_tiles[&unseen].resource, None);
+    let after = sim.player_view().unwrap();
+    assert_eq!(after.known_plots().count(), sim.game.board.plots.len());
+    assert_eq!(sim.game.players.get(actor).unwrap().visible, visible);
     assert_eq!(
-        after.units.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-        before.units.iter().map(|(id, _)| *id).collect::<Vec<_>>()
+        after.known_players().map(|(id, _)| id).collect::<Vec<_>>(),
+        met
+    );
+    assert_eq!(after.known_plot(unseen).unwrap().resource, None);
+    assert_eq!(
+        after.owned_units().map(|(id, _)| id).collect::<Vec<_>>(),
+        own_units
+    );
+    assert_eq!(
+        after.entity_knowledge().map(|facts| &facts.units),
+        sightings.as_ref()
     );
     assert!(
         !sim.decision()
@@ -357,12 +373,7 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
         SpaceRacePhase::MarsColony
     );
     let other = sim.game.active_player;
-    assert_eq!(
-        visibility::observe(&sim.rules, &sim.game, other)
-            .unwrap()
-            .expedition_speed,
-        None
-    );
+    assert_eq!(sim.player_view().unwrap().expedition_speed(), None);
     end_turn(&mut sim, other);
     assert_eq!(
         sim.game.players.get(actor).unwrap().space_race,
@@ -397,26 +408,20 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
         });
         let other = sim.game.players.ids().find(|&id| id != actor).unwrap();
         launch_to_mars(&mut sim, actor, city);
-        let before = visibility::observe(&sim.rules, &sim.game, actor).unwrap();
-        assert_eq!(before.expedition_destination_hundredths, None);
+        let before = sim.player_view().unwrap();
+        assert_eq!(before.expedition_destination(), None);
+        assert_eq!(before.expedition_speed(), None);
         sim.execute(
             actor,
             project_order(city, SpaceProject::ExoplanetExpedition),
         )
         .unwrap();
         complete(&mut sim, city);
-        for observe in [visibility::observe, visibility::observe_with_rules] {
-            let view = observe(&sim.rules, &sim.game, actor).unwrap();
-            let destination = view.expedition_destination_hundredths.unwrap();
-            assert_eq!(destination.hundredths(), hundredths);
-            assert_eq!(destination.whole_light_years(), threshold);
-            assert_eq!(view.expedition_speed, Some(1));
-            let encoded = serde_json::to_value(&view).unwrap();
-            assert_eq!(encoded["expedition_destination_hundredths"], hundredths);
-            let rival = observe(&sim.rules, &sim.game, other).unwrap();
-            assert_eq!(rival.expedition_destination_hundredths, None);
-            assert_eq!(rival.player.space_race, SpaceRacePhase::BeforeLaunch);
-        }
+        let view = sim.player_view().unwrap();
+        let destination = view.expedition_destination().unwrap();
+        assert_eq!(destination.hundredths(), hundredths);
+        assert_eq!(destination.whole_light_years(), threshold);
+        assert_eq!(view.expedition_speed(), Some(1));
 
         let near_arrival = Expedition {
             light_years: threshold - 2,
@@ -426,10 +431,22 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
             SpaceRacePhase::Expedition(near_arrival);
         let serialized = sim.snapshot_json().unwrap();
         sim = Simulator::from_snapshot_json(sim.rules.clone(), &serialized).unwrap();
+        assert_eq!(
+            sim.player_view().unwrap().expedition_destination(),
+            Some(destination)
+        );
         end_turn(&mut sim, actor);
         assert_eq!(
             sim.game.players.get(actor).unwrap().space_race,
             SpaceRacePhase::Expedition(near_arrival)
+        );
+        let rival = sim.player_view().unwrap();
+        assert_eq!(rival.player(), other);
+        assert_eq!(rival.expedition_destination(), None);
+        assert_eq!(rival.expedition_speed(), None);
+        assert_eq!(
+            sim.game.players.get(other).unwrap().space_race,
+            SpaceRacePhase::BeforeLaunch
         );
         end_turn(&mut sim, other);
         assert_eq!(sim.game.phase, Phase::Decisions, "{game_speed:?}");
@@ -649,9 +666,7 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
     assert_eq!(player.reserved_resources["aluminum"], 0);
     player.resources.insert("aluminum".into(), 0);
     assert_eq!(
-        visibility::observe(&sim.rules, &sim.game, actor)
-            .unwrap()
-            .expedition_speed,
+        space_race::expedition_speed(&sim.rules, &sim.game, actor),
         Some(2)
     );
     assert!(!sim.decision().action_space.contains(&laser));
@@ -669,9 +684,7 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
         0
     );
     assert_eq!(
-        visibility::observe(&sim.rules, &sim.game, actor)
-            .unwrap()
-            .expedition_speed,
+        space_race::expedition_speed(&sim.rules, &sim.game, actor),
         Some(3)
     );
 }
@@ -695,9 +708,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
     bonus.expedition_speed = 3;
     bonus.space_production_percent = 40;
     assert_eq!(
-        visibility::observe(&sim.rules, &sim.game, actor)
-            .unwrap()
-            .expedition_speed,
+        space_race::expedition_speed(&sim.rules, &sim.game, actor),
         Some(4)
     );
     let power = environment::effective_power(&sim.rules, &sim.game, city);
@@ -749,9 +760,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
         (12, 0, 0)
     );
     assert_eq!(
-        visibility::observe(&sim.rules, &sim.game, actor)
-            .unwrap()
-            .expedition_speed,
+        space_race::expedition_speed(&sim.rules, &sim.game, actor),
         Some(6)
     );
     sim.execute(actor, order).unwrap();
@@ -776,9 +785,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
             .contains("factory")
     );
     assert_eq!(
-        visibility::observe(&sim.rules, &sim.game, actor)
-            .unwrap()
-            .expedition_speed,
+        space_race::expedition_speed(&sim.rules, &sim.game, actor),
         Some(4)
     );
 
@@ -804,9 +811,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
             .contains("factory")
     );
     assert_eq!(
-        visibility::observe(&sim.rules, &sim.game, actor)
-            .unwrap()
-            .expedition_speed,
+        space_race::expedition_speed(&sim.rules, &sim.game, actor),
         Some(6)
     );
 
@@ -816,9 +821,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
         12
     );
     assert_eq!(
-        visibility::observe(&sim.rules, &sim.game, actor)
-            .unwrap()
-            .expedition_speed,
+        space_race::expedition_speed(&sim.rules, &sim.game, actor),
         Some(6)
     );
     let laser = Production::Project(SpaceProject::TerrestrialLaser.key().into());
@@ -861,15 +864,11 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
         0
     );
     assert_eq!(
-        visibility::observe(&sim.rules, &sim.game, actor)
-            .unwrap()
-            .expedition_speed,
+        space_race::expedition_speed(&sim.rules, &sim.game, actor),
         Some(4)
     );
     assert_eq!(
-        visibility::observe(&sim.rules, &sim.game, other)
-            .unwrap()
-            .expedition_speed,
+        space_race::expedition_speed(&sim.rules, &sim.game, other),
         None
     );
 }

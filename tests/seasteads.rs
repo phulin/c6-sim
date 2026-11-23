@@ -1,6 +1,6 @@
 //! Public-reference, approximate Seastead behavior; no original-engine comparison.
 use c6_sim::{
-    MovementPoints, Simulator, action_space, city_economy, culture,
+    MovementPoints, Simulator, city_economy, culture,
     engine::Command,
     hex::Board,
     ids::*,
@@ -114,9 +114,9 @@ fn installed_definition_builds_and_consumes_one_charge_and_movement() {
     assert_eq!(d.forbidden_features, vec![Feature::Reef]);
     let before = city_economy::housing_hundredths(&sim.rules, &sim.game, city);
     let c = command(builder, plot);
-    assert!(sim.decision().legal_commands.contains(&c));
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(action_space::from_observation(&sim.rules, &view).contains(&c));
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&c).unwrap());
+    assert!(view.action_space().unwrap().contains(&c));
     sim.execute(actor, c).unwrap();
     assert_eq!(
         sim.game
@@ -185,15 +185,10 @@ fn gates_reject_without_mutation() {
         }
         reject(&mut sim, actor, command(builder, plot));
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        assert!(
-            !action_space::from_observation(&sim.rules, &view).contains(&command(builder, plot))
-        );
-        assert!(
-            !sim.decision()
-                .legal_commands
-                .contains(&command(builder, plot))
-        );
+        let view = sim.player_view().unwrap();
+        let build = command(builder, plot);
+        assert!(!view.allows(&build).unwrap());
+        assert!(!view.action_space().unwrap().contains(&build));
     }
 }
 #[test]
@@ -205,9 +200,21 @@ fn spacing_includes_foreign_pillaged_improvements_without_exposing_their_records
     t.owner = Some(PlayerId(1));
     t.improvement.as_mut().unwrap().pillaged = true;
     reject(&mut sim, actor, command(builder, plot));
-    let mut view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    view.visible.remove(&neighbor);
-    assert!(!action_space::from_observation(&sim.rules, &view).contains(&command(builder, plot)));
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&neighbor);
+    let view = sim.player_view().unwrap();
+    let build = command(builder, plot);
+    assert!(!view.is_visible(neighbor));
+    assert!(
+        view.known_plot(neighbor)
+            .is_none_or(|remembered| remembered.improvement.is_none())
+    );
+    assert!(!view.allows(&build).unwrap());
+    assert!(!view.action_space().unwrap().contains(&build));
 }
 #[test]
 fn live_effects_count_multiple_foreign_boats_and_reefs_without_flight_or_working() {
@@ -462,13 +469,13 @@ fn hidden_spacing_reports_only_bounded_constructibility_permission() {
         player.discovered.remove(&neighbor);
         player.known_plots.remove(&neighbor);
     }
-    let a = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    let b = visibility::observe_with_rules(&hidden.rules, &hidden.game, actor).unwrap();
-    let c = command(builder, plot);
-    let aa = action_space::from_observation(&sim.rules, &a);
-    let bb = action_space::from_observation(&sim.rules, &b);
-    assert!(aa.contains(&c));
-    assert!(!bb.contains(&c));
-    assert!(!a.known_tiles.contains_key(&neighbor));
-    assert!(!b.known_tiles.contains_key(&neighbor));
+    let a = sim.player_view().unwrap();
+    let b = hidden.player_view().unwrap();
+    let build = command(builder, plot);
+    assert!(a.allows(&build).unwrap());
+    assert!(!b.allows(&build).unwrap());
+    assert!(a.action_space().unwrap().contains(&build));
+    assert!(!b.action_space().unwrap().contains(&build));
+    assert!(a.known_plot(neighbor).is_none());
+    assert!(b.known_plot(neighbor).is_none());
 }

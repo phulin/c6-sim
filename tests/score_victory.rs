@@ -17,10 +17,7 @@ use c6_sim::{
     space_race::{EXPEDITION_DESTINATION, Expedition, SpaceProject, SpaceRacePhase},
     systems::{ScoreBreakdown, score_breakdown, victories},
     tactics::{self, PillageTarget},
-    visibility::{
-        Observation, observe_with_rules,
-        world_rankings::{CultureVictoryProgress, ScienceVictoryMilestone, WorldRankings},
-    },
+    visibility::world_rankings::{CultureVictoryProgress, ScienceVictoryMilestone, WorldRankings},
 };
 
 const A: PlayerId = PlayerId(0);
@@ -43,12 +40,18 @@ fn fixture() -> (Ruleset, Game) {
     (rules, game)
 }
 
+fn player_rankings(sim: &Simulator) -> WorldRankings {
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), A);
+    view.export().unwrap().domains.world_rankings.unwrap()
+}
+
 fn rankings(rules: &Ruleset, game: &Game) -> WorldRankings {
-    observe_with_rules(rules, game, A)
-        .unwrap()
-        .domains
-        .world_rankings
-        .unwrap()
+    let sim = Simulator {
+        rules: Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    player_rankings(&sim)
 }
 
 fn city(game: &mut Game, owner: PlayerId, plot: u32, population: u32) -> CityId {
@@ -426,8 +429,7 @@ fn victory_conditions_filter_each_satisfied_condition_and_score_fallback() {
     );
 
     game.players.get_mut(A).unwrap().met.insert(B);
-    let observation = observe_with_rules(&rules, &game, A).unwrap();
-    let complete = observation.domains.world_rankings.unwrap();
+    let complete = rankings(&rules, &game);
     let row = &complete.civilizations[&A];
     assert_eq!(
         row.score,
@@ -448,7 +450,9 @@ fn victory_conditions_filter_each_satisfied_condition_and_score_fallback() {
         complete.civilizations[&B].known_civilizations_converted,
         Some(0)
     );
-    for (id, domestic_tourists, visiting_tourists) in observation.domains.culture.unwrap().race {
+    for (id, domestic_tourists, visiting_tourists) in
+        c6_sim::culture::observation(&rules, &game, A).race
+    {
         assert_eq!(
             complete.civilizations[&id].culture,
             Some(CultureVictoryProgress {
@@ -535,18 +539,22 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
     let hidden_owner = sim.game.players.get_mut(B).unwrap();
     hidden_owner.diplomatic_victory_points = 13;
     hidden_owner.space_race = SpaceRacePhase::MoonLanding;
-    let unmet = rankings(&sim.rules, &sim.game);
+    let unmet = player_rankings(&sim);
     assert_eq!(unmet.civilizations.keys().copied().collect::<Vec<_>>(), [A]);
     assert_eq!(
         unmet.civilizations[&A].science_milestone,
         Some(ScienceVictoryMilestone::BeforeLaunch)
     );
     sim.game.players.get_mut(A).unwrap().met.insert(B);
-    let frame = sim.decision_frame().unwrap();
-    let observation = frame.observation();
-    assert!(!observation.cities.iter().any(|(id, _)| *id == hidden_city));
-    assert_eq!(observation.expedition_speed, None);
-    let first = observation.domains.world_rankings.as_ref().unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(!view.is_visible(hidden_plot));
+    assert!(view.owned_city(hidden_city).is_none());
+    assert!(
+        view.entity_knowledge()
+            .and_then(|facts| facts.cities.last_seen(hidden_city))
+            .is_none()
+    );
+    let first = player_rankings(&sim);
     assert_eq!(
         first.civilizations.keys().copied().collect::<Vec<_>>(),
         [A, B]
@@ -556,22 +564,15 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
         first.civilizations[&B].science_milestone,
         Some(ScienceVictoryMilestone::MoonLanding)
     );
-    let encoded = serde_json::to_value(observation).unwrap();
-    let decoded: Observation = serde_json::from_value(encoded.clone()).unwrap();
-    assert_eq!(decoded.domains.world_rankings.as_ref(), Some(first));
-    let mut older = encoded;
-    older["domains"]
-        .as_object_mut()
-        .unwrap()
-        .remove("world_rankings");
-    let decoded: Observation = serde_json::from_value(older).unwrap();
-    assert!(decoded.domains.world_rankings.is_none());
 
     sim.game.players.get_mut(B).unwrap().space_race = SpaceRacePhase::Expedition(Expedition {
         light_years: 5,
         lagrange_stations: 0,
     });
-    let before = rankings(&sim.rules, &sim.game);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.expedition_destination(), None);
+    assert_eq!(view.expedition_speed(), None);
+    let before = player_rankings(&sim);
     assert_eq!(
         before.civilizations[&B].science_milestone,
         Some(ScienceVictoryMilestone::ExoplanetExpeditionLaunched)
@@ -604,7 +605,7 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
         .find(|tile| tile.owner.is_none())
         .unwrap();
     spare_tile.owner = Some(B);
-    let unchanged = rankings(&sim.rules, &sim.game);
+    let unchanged = player_rankings(&sim);
     assert_eq!(unchanged, before);
     assert!(
         !victories(&sim.rules, &sim.game)
@@ -616,7 +617,7 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
         light_years: 25,
         lagrange_stations: 3,
     });
-    let after = rankings(&sim.rules, &sim.game);
+    let after = player_rankings(&sim);
     assert_eq!(
         after.civilizations[&B].science_milestone,
         Some(ScienceVictoryMilestone::ExoplanetExpeditionArrived)
@@ -629,7 +630,7 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
 }
 
 #[test]
-fn absent_settings_preserve_all_enabled_config_snapshot_and_observation() {
+fn absent_settings_preserve_all_enabled_in_config_and_snapshot() {
     let config_json = serde_json::to_value(match_config()).unwrap();
     assert!(config_json.get("victory_conditions").is_none());
     let config: GameConfig = serde_json::from_value(config_json).unwrap();
@@ -650,20 +651,8 @@ fn absent_settings_preserve_all_enabled_config_snapshot_and_observation() {
         loaded.game.world.victory_conditions,
         VictoryConditions::default()
     );
+    assert_eq!(loaded.game.world.finite_turn_limit().unwrap().get(), 3);
     assert_eq!(loaded.snapshot_json().unwrap(), json);
-
-    let frame = sim.decision_frame().unwrap();
-    assert_eq!(frame.observation().turn_limit, Some(3));
-    let mut observation_json = serde_json::to_value(frame.observation()).unwrap();
-    assert!(observation_json.get("victory_conditions").is_none());
-    assert_eq!(observation_json["turn_limit"], 3);
-    observation_json
-        .as_object_mut()
-        .unwrap()
-        .remove("turn_limit");
-    let observation: Observation = serde_json::from_value(observation_json).unwrap();
-    assert_eq!(observation.victory_conditions, VictoryConditions::default());
-    assert_eq!(observation.turn_limit, None);
 }
 
 #[test]
@@ -678,10 +667,7 @@ fn winnerless_turn_limit_finishes_and_resumes_with_persisted_settings() {
     let mut game = new_game(&rules, serde_json::from_str(&config_json).unwrap()).unwrap();
     game.players.get_mut(A).unwrap().diplomatic_victory_points = 20;
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
-    let frame = sim.decision_frame().unwrap();
-    let observation_json = serde_json::to_string(frame.observation()).unwrap();
-    let observation: Observation = serde_json::from_str(&observation_json).unwrap();
-    assert_eq!(observation.victory_conditions, settings);
+    assert_eq!(sim.game.world.victory_conditions, settings);
 
     assert_eq!(end_first_activation(&mut sim, A).next_player, Some(B));
     let json = sim.snapshot_json().unwrap();
@@ -701,11 +687,11 @@ fn winnerless_turn_limit_finishes_and_resumes_with_persisted_settings() {
     );
     assert_eq!(resumed.game.phase, Phase::Finished);
     assert!(resumed.game.world.winner.is_none());
-    assert!(matches!(resumed.decision_frame(), Err(Error::GameOver)));
+    assert!(matches!(resumed.player_view(), Err(Error::GameOver)));
 
     let json = resumed.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(rules.clone(), &json).unwrap();
-    assert!(matches!(restored.decision_frame(), Err(Error::GameOver)));
+    assert!(matches!(restored.player_view(), Err(Error::GameOver)));
     assert_eq!(restored.snapshot_json().unwrap(), json);
 
     resumed.game.world.winner = Some(Victory {
@@ -775,7 +761,6 @@ fn no_turn_limit_disables_score_and_keeps_other_victories_after_turn_500() {
     );
     game.turn = 500;
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
-    assert_eq!(sim.decision_frame().unwrap().observation().turn_limit, None);
     end_first_activation(&mut sim, A);
     let report = end_first_activation(&mut sim, B);
     assert_eq!((report.round, report.next_player), (501, Some(A)));
