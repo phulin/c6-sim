@@ -443,6 +443,28 @@ impl Sites {
     }
 }
 
+// Both paths visit the same intersection in plot order. Large sight sets
+// often cover many plots without units, cities or districts.
+fn visit_observed_sites<T>(
+    observed: &BTreeSet<PlotId>,
+    sites: &BTreeMap<PlotId, T>,
+    mut visit: impl FnMut(PlotId, &T),
+) {
+    if sites.len() < observed.len() {
+        for (&plot, facts) in sites {
+            if observed.contains(&plot) {
+                visit(plot, facts);
+            }
+        }
+    } else {
+        for &plot in observed {
+            if let Some(facts) = sites.get(&plot) {
+                visit(plot, facts);
+            }
+        }
+    }
+}
+
 pub(super) struct Observer<'a> {
     pub actor: PlayerId,
     pub visible: &'a BTreeSet<PlotId>,
@@ -478,8 +500,8 @@ impl Observer<'_> {
         let mut units = BTreeMap::new();
         let mut cities = BTreeMap::new();
         let mut districts = BTreeMap::new();
-        for &plot in self.observed {
-            for &id in sites.units.get(&plot).into_iter().flatten() {
+        visit_observed_sites(self.observed, &sites.units, |plot, ids| {
+            for &id in ids {
                 let Some(unit) = game
                     .units
                     .get(id)
@@ -493,8 +515,10 @@ impl Observer<'_> {
                     units.insert(id, (PublicUnit::new(rules, game, id, unit), current));
                 }
             }
+        });
+        visit_observed_sites(self.observed, &sites.cities, |plot, ids| {
             let current = self.visible.contains(&plot);
-            for &id in sites.cities.get(&plot).into_iter().flatten() {
+            for &id in ids {
                 if let Some(city) = game
                     .cities
                     .get(id)
@@ -503,7 +527,10 @@ impl Observer<'_> {
                     cities.insert(id, (PublicCity::new(rules, game, id, city), current));
                 }
             }
-            for &id in sites.districts.get(&plot).into_iter().flatten() {
+        });
+        visit_observed_sites(self.observed, &sites.districts, |plot, ids| {
+            let current = self.visible.contains(&plot);
+            for &id in ids {
                 let Some(district) = game.districts.get(id).filter(|d| d.plot == plot) else {
                     continue;
                 };
@@ -524,7 +551,7 @@ impl Observer<'_> {
                 };
                 districts.insert(id, (facts, current));
             }
-        }
+        });
         // Unit encounters precede city encounters, each in stable entity ID order.
         let mut encountered = BTreeSet::new();
         let new_contacts = units
@@ -621,4 +648,28 @@ pub(crate) fn bootstrap(rules: &Ruleset, game: &mut Game) {
         .update(rules, game, &sites, entities.for_player_mut(actor));
     }
     game.systems.entity_knowledge = entities;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observed_site_traversal_intersects_in_plot_order_from_either_side() {
+        let sites = [
+            (PlotId(7), vec![1, 0]),
+            (PlotId(2), vec![4]),
+            (PlotId(4), vec![3]),
+        ]
+        .into_iter()
+        .collect();
+        for plots in [[7, 2].as_slice(), [7, 1, 2, 3, 5, 8].as_slice()] {
+            let observed = plots.iter().copied().map(PlotId).collect();
+            let mut results = Vec::new();
+            visit_observed_sites(&observed, &sites, |plot, ids| {
+                results.push((plot, ids.clone()));
+            });
+            assert_eq!(results, [(PlotId(2), vec![4]), (PlotId(7), vec![1, 0])]);
+        }
+    }
 }
