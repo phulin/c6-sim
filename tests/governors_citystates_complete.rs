@@ -62,7 +62,8 @@ fn anshan_grants_science_to_the_city_displaying_writing_relics_and_artifacts() {
     )
     .unwrap();
     let owner = PlayerId(0);
-    let city = add_city(&mut game, owner, PlotId(0), 5);
+    let city = add_city(&mut game, owner, PlotId(0), 1);
+    game.cities.get_mut(city).unwrap().amenities_bonus = 1;
     for (kind, building) in [
         (WorkKind::Writing, "amphitheater"),
         (WorkKind::Relic, "temple"),

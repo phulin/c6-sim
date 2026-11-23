@@ -1182,6 +1182,12 @@ fn venice_grants_gold_for_each_revealed_destination_luxury_plot() {
     let unassigned = game.board.get_mut(PlotId(3)).unwrap();
     unassigned.owner = Some(foreign_owner);
     unassigned.resource = Some("diamonds".into());
+    let charted_city = game.board.get(PlotId(5)).unwrap().clone();
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .known_plots
+        .insert(PlotId(5), charted_city);
 
     let gold = |game: &Game, destination| {
         trade::preview(&rules, game, owner, trader, destination)
