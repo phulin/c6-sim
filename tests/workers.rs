@@ -159,6 +159,11 @@ fn repairs_are_free_repeated_and_require_a_remaining_charge() {
     for kind in ["legion", "toa", "nau", "builder", "military_engineer"] {
         let (mut sim, actor, _, unit, plot) = fixture(kind);
         let initial = sim.game.units.get(unit).unwrap().charges;
+        let improvement = Command::RepairTile { builder: unit };
+        let route = Command::System(SystemCommand::Tactics(Tactical::Repair {
+            unit,
+            target: PillageTarget::Route,
+        }));
         for _ in 0..2 {
             sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
                 kind: "farm".into(),
@@ -168,19 +173,18 @@ fn repairs_are_free_repeated_and_require_a_remaining_charge() {
             tile.road = c6_sim::RouteTier::Ancient;
             tile.route_pillaged = true;
             reset(&mut sim, unit);
-            let command = Command::RepairTile { builder: unit };
             assert!(
                 sim.player_view()
                     .unwrap()
                     .action_space()
                     .unwrap()
-                    .contains(&command),
+                    .contains(&improvement),
                 "{kind}"
             );
-            sim.execute(actor, command).unwrap();
+            sim.execute(actor, improvement.clone()).unwrap();
             assert_eq!(sim.game.units.get(unit).unwrap().charges, initial);
             assert!(sim.game.units.get(unit).unwrap().movement.is_empty());
-            assert!(!sim.game.board.get(plot).unwrap().route_is_pillaged());
+            assert!(sim.game.board.get(plot).unwrap().route_is_pillaged());
             assert!(
                 !sim.game
                     .board
@@ -191,11 +195,21 @@ fn repairs_are_free_repeated_and_require_a_remaining_charge() {
                     .unwrap()
                     .pillaged
             );
+
+            reset(&mut sim, unit);
+            assert!(sim.player_view().unwrap().allows(&route).unwrap());
+            sim.execute(actor, route.clone()).unwrap();
+            assert!(!sim.game.board.get(plot).unwrap().route_is_pillaged());
+            assert_eq!(sim.game.units.get(unit).unwrap().charges, initial);
+            assert!(sim.game.units.get(unit).unwrap().movement.is_empty());
         }
         sim.game.units.get_mut(unit).unwrap().charges = 0;
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.route_pillaged = true;
+        tile.improvement.as_mut().unwrap().pillaged = true;
         reset(&mut sim, unit);
-        sim.game.board.get_mut(plot).unwrap().route_pillaged = true;
-        reject(&mut sim, actor, Command::RepairTile { builder: unit });
+        reject(&mut sim, actor, improvement);
+        reject(&mut sim, actor, route);
     }
 }
 #[test]
@@ -431,7 +445,7 @@ fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
     sim.game.board.get_mut(plot).unwrap().improvement = Some(farm);
     resolve_disaster(&sim.rules, &mut sim.game, DisasterKind::Drought, plot, 2);
     let initial = sim.game.units.get(unit).unwrap().charges;
-    let compound = Command::RepairTile { builder: unit };
+    let repair_tile = Command::RepairTile { builder: unit };
     let targeted =
         |target| Command::System(SystemCommand::Tactics(Tactical::Repair { unit, target }));
     let improvement = targeted(PillageTarget::Improvement);
@@ -442,29 +456,24 @@ fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
         .action_space()
         .unwrap()
         .representative_commands();
-    for command in [&compound, &improvement] {
+    for command in [&repair_tile, &improvement] {
         assert!(!commands.contains(command));
         reject(&mut sim, actor, command.clone());
     }
 
-    for command in [compound.clone(), route.clone()] {
-        let tile = sim.game.board.get_mut(plot).unwrap();
-        tile.road = c6_sim::RouteTier::Ancient;
-        tile.route_pillaged = true;
-        reset(&mut sim, unit);
-        assert!(
-            sim.player_view()
-                .unwrap()
-                .action_space()
-                .unwrap()
-                .contains(&command)
-        );
-        sim.execute(actor, command).unwrap();
-        let tile = sim.game.board.get(plot).unwrap();
-        assert!(!tile.route_is_pillaged());
-        assert!(tile.improvement.as_ref().unwrap().pillaged);
-        assert_eq!(sim.game.units.get(unit).unwrap().charges, initial);
-    }
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.road = c6_sim::RouteTier::Ancient;
+    tile.route_pillaged = true;
+    reset(&mut sim, unit);
+    let actions = sim.player_view().unwrap().action_space().unwrap();
+    assert!(actions.contains(&route));
+    assert!(!actions.contains(&repair_tile));
+    reject(&mut sim, actor, repair_tile.clone());
+    sim.execute(actor, route).unwrap();
+    let tile = sim.game.board.get(plot).unwrap();
+    assert!(!tile.route_is_pillaged());
+    assert!(tile.improvement.as_ref().unwrap().pillaged);
+    assert_eq!(sim.game.units.get(unit).unwrap().charges, initial);
 
     sim.game
         .board
@@ -481,7 +490,7 @@ fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
         .action_space()
         .unwrap()
         .representative_commands();
-    assert!(commands.contains(&compound));
+    assert!(commands.contains(&repair_tile));
     assert!(commands.contains(&improvement));
     sim.execute(actor, improvement.clone()).unwrap();
     let repaired = sim
@@ -504,9 +513,9 @@ fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
         .action_space()
         .unwrap()
         .representative_commands();
-    assert!(commands.contains(&compound));
+    assert!(commands.contains(&repair_tile));
     assert!(commands.contains(&improvement));
-    sim.execute(actor, compound).unwrap();
+    sim.execute(actor, repair_tile).unwrap();
     assert!(
         !sim.game
             .board

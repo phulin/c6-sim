@@ -561,7 +561,10 @@ fn original_destruction_by_founding_volcano_and_sea_rise_is_durable() {
     )
     .unwrap();
     let environment = serde_json::to_value(&sim.game.systems.environment).unwrap();
-    assert!(environment["deforestation"]["observed"][observer.0.to_string()].is_null());
+    assert_eq!(
+        environment["deforestation"]["observed"][observer.0.to_string()][actor.0.to_string()],
+        serde_json::json!({"removals": 1, "woods_placements": 0})
+    );
     assert_eq!(
         sim.game.board.get(plot).unwrap().original_vegetation,
         OriginalVegetation::Removed(VegetationKind::Woods)

@@ -670,7 +670,7 @@ fn jadwiga_holy_site_adjacency_is_already_executable() {
 }
 
 #[test]
-fn jadwiga_relic_bonus_is_already_executable_and_obeys_building_state() {
+fn jadwiga_relic_bonus_persists_through_district_and_building_pillage() {
     use c6_sim::culture::{self, Slot, Work, WorkKind};
     let (mut sim, own, _, _) = fixture();
     let holy = sim.game.board.neighbors(ORIGIN)[0];
@@ -712,8 +712,11 @@ fn jadwiga_relic_bonus_is_already_executable_and_obeys_building_state() {
     );
     sim.game.players.get_mut(POLAND).unwrap().leader = "jadwiga".into();
     sim.game.districts.get_mut(temple).unwrap().pillaged = true;
-    let inactive = culture::city_yields(&sim.rules, &sim.game, own);
-    assert_eq!((inactive.gold, inactive.culture, inactive.faith), (0, 0, 0));
+    assert_eq!(culture::city_yields(&sim.rules, &sim.game, own), polish);
+    let district = sim.game.districts.get_mut(temple).unwrap();
+    district.pillaged = false;
+    district.buildings.set_pillaged("temple", true);
+    assert_eq!(culture::city_yields(&sim.rules, &sim.game, own), polish);
 }
 
 #[test]

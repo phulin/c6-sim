@@ -14,7 +14,14 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
-    let rules = Arc::new(Ruleset::stock());
+    fixture_with_rules(resource, Ruleset::stock())
+}
+
+fn fixture_with_rules(
+    resource: &str,
+    rules: Ruleset,
+) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+    let rules = Arc::new(rules);
     let game = new_game(
         &rules,
         GameConfig {
@@ -1041,17 +1048,19 @@ fn invalid_removals_reject_without_mutation() {
 }
 
 #[test]
-fn removing_an_airstrip_evacuates_to_the_capital_or_cleans_up_without_a_free_slot() {
+fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
     use c6_sim::{
         air::{self, Aircraft, Base},
         model::UnitActivity,
     };
 
-    // This profile evacuates removed airstrips to the nearest accessible base.
-    // A surviving capital provides one shared slot; filling it makes the same
-    // removal fatal to the displaced aircraft rather than overfilling the city.
-    for capital_occupied in [false, true] {
-        let (mut sim, actor, capital, builder, plot) = fixture("rice");
+    for (stock, capital_occupied) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut rules = Ruleset::stock();
+        if !stock {
+            rules.id = "authored-airfield".into();
+        }
+        let (mut sim, actor, capital, builder, plot) = fixture_with_rules("rice", rules);
+        let evacuates = !stock && !capital_occupied;
         let center = sim.game.cities.get(capital).unwrap().plot;
         sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
             kind: "airstrip".into(),
@@ -1095,7 +1104,10 @@ fn removing_an_airstrip_evacuates_to_the_capital_or_cleans_up_without_a_free_slo
         assert_eq!(sim.game.units.get(builder).unwrap().charges, 3);
         assert_eq!(sim.game.rng, before_rng);
         assert!(!air::can_deploy(&sim.rules, &sim.game, actor, plot));
-        assert!(!air::can_deploy(&sim.rules, &sim.game, actor, center));
+        assert_eq!(
+            air::can_deploy(&sim.rules, &sim.game, actor, center),
+            stock && !capital_occupied
+        );
         assert!(
             !sim.game
                 .systems
@@ -1105,24 +1117,13 @@ fn removing_an_airstrip_evacuates_to_the_capital_or_cleans_up_without_a_free_slo
                 .any(|a| a.base == Base::Airstrip(plot))
         );
 
-        if let Some(capital_aircraft) = capital_aircraft {
+        if !evacuates {
             assert!(!sim.game.units.contains(aircraft));
             assert!(!sim.game.systems.air.aircraft.contains_key(&aircraft));
             assert!(!sim.game.systems.tactics.units.contains_key(&aircraft));
             let mut expected_roster = before_roster;
             expected_roster.retain(|id| *id != aircraft);
             assert_eq!(sim.game.players.get(actor).unwrap().units, expected_roster);
-            let survivor = sim.game.units.get(capital_aircraft).unwrap();
-            assert_eq!(survivor.plot, center);
-            assert_eq!(survivor.movement, MovementPoints::from_whole(4));
-            assert_eq!(survivor.activity, UnitActivity::Idle);
-            assert_eq!(
-                sim.game.systems.air.aircraft[&capital_aircraft],
-                Aircraft {
-                    base: Base::City(capital),
-                    patrol: None
-                }
-            );
         } else {
             let evacuated = sim.game.units.get(aircraft).unwrap();
             assert_eq!(evacuated.owner, actor);
@@ -1140,6 +1141,19 @@ fn removing_an_airstrip_evacuates_to_the_capital_or_cleans_up_without_a_free_slo
                 }
             );
         }
+        if let Some(capital_aircraft) = capital_aircraft {
+            let survivor = sim.game.units.get(capital_aircraft).unwrap();
+            assert_eq!(survivor.plot, center);
+            assert_eq!(survivor.movement, MovementPoints::from_whole(4));
+            assert_eq!(survivor.activity, UnitActivity::Idle);
+            assert_eq!(
+                sim.game.systems.air.aircraft[&capital_aircraft],
+                Aircraft {
+                    base: Base::City(capital),
+                    patrol: None
+                }
+            );
+        }
         assert_eq!(
             sim.game
                 .systems
@@ -1148,14 +1162,14 @@ fn removing_an_airstrip_evacuates_to_the_capital_or_cleans_up_without_a_free_slo
                 .values()
                 .filter(|a| a.base == Base::City(capital))
                 .count(),
-            1
+            usize::from(capital_occupied || evacuates)
         );
         air::validate_state(&sim.rules, &sim.game).unwrap();
         let snapshot = sim.snapshot_json().unwrap();
         let loaded = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
         assert_eq!(loaded.snapshot_json().unwrap(), snapshot);
         assert_eq!(loaded.game.rng, before_rng);
-        assert_eq!(loaded.game.units.contains(aircraft), !capital_occupied);
+        assert_eq!(loaded.game.units.contains(aircraft), evacuates);
     }
 }
 
