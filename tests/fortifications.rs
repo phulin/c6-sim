@@ -2292,7 +2292,16 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
         });
         sim.game.diplomacy.relation_mut(actor, defender).at_war = true;
 
-        let from = sim.game.board.neighbors(plot)[0];
+        let from = sim
+            .game
+            .board
+            .neighbors(plot)
+            .into_iter()
+            .find(|p| {
+                sim.game.board.get(*p).unwrap().district.is_none()
+                    && !sim.game.systems.npc.villages.contains(p)
+            })
+            .unwrap();
         if unit_kind == "galley" {
             sim.game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
         }
