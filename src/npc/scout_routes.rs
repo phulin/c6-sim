@@ -2,26 +2,38 @@ use super::{PolicyFacts, UnitMission};
 use crate::{
     engine::Command,
     hex::HexGeometry,
-    ids::{PlotId, UnitId},
+    ids::{Id, PlotId, UnitId},
     query::{MovementCapabilities, terrain_entry_allowed},
     rules::Domain,
 };
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_CONTINUATION_STEPS: u32 = 12;
+const MAX_CONTINUATION_STEPS: u8 = 12;
+const UNREACHED: u8 = u8::MAX;
 
 #[derive(Default)]
 pub(crate) struct ScoutRoutes(BTreeMap<UnitId, BTreeSet<PlotId>>);
 
-struct Obstacles {
+struct RouteSearch<'a, 'g> {
+    facts: &'a PolicyFacts<'g>,
+    geometry: HexGeometry,
     occupied: BTreeSet<PlotId>,
     blocked: BTreeSet<PlotId>,
 }
 
-impl Obstacles {
-    fn passable(&self, facts: &PolicyFacts<'_>, caps: &MovementCapabilities, plot: PlotId) -> bool {
+impl RouteSearch<'_, '_> {
+    fn open_edge(&self, caps: &MovementCapabilities, from: PlotId, to: PlotId) -> bool {
+        match caps.domain {
+            Domain::Land => !self.facts.scout_cliff_blocks(from, to),
+            Domain::Sea => self.facts.scout_naval_edge(from, to),
+            Domain::Air => false,
+        }
+    }
+
+    fn passable(&self, caps: &MovementCapabilities, plot: PlotId) -> bool {
         !self.blocked.contains(&plot)
-            && facts
+            && self
+                .facts
                 .known_plot(plot)
                 .is_some_and(|tile| terrain_entry_allowed(caps, tile))
     }
@@ -54,31 +66,31 @@ impl ScoutRoutes {
             return Self::default();
         }
 
-        let obstacles = Obstacles {
+        let search = RouteSearch {
+            facts,
+            geometry,
             occupied: facts.scout_occupied_plots(),
             blocked: facts.scout_blocked_plots(),
         };
 
         let mut preferred = BTreeMap::new();
+        let mut reached = Vec::new();
         for ((unit, home), destinations) in offered {
             let (Some(caps), Some(origin)) =
                 (facts.scout_capabilities(unit), facts.scout_origin(unit))
             else {
                 continue;
             };
+            if reached.is_empty() {
+                reached.resize(geometry.plot_count(), UNREACHED);
+            } else {
+                reached.fill(UNREACHED);
+            }
             let best = match home {
-                Some(home) => return_steps(
-                    facts,
-                    geometry,
-                    &caps,
-                    origin,
-                    home,
-                    &destinations,
-                    &obstacles,
-                ),
-                None => {
-                    exploration_steps(facts, geometry, &caps, origin, &destinations, &obstacles)
+                Some(home) => {
+                    return_steps(&search, &caps, origin, home, &destinations, &mut reached)
                 }
+                None => exploration_steps(&search, &caps, origin, &destinations, &mut reached),
             };
             if !best.is_empty() {
                 preferred.insert(unit, best);
@@ -92,65 +104,61 @@ impl ScoutRoutes {
     }
 }
 
-fn open_edge(
-    facts: &PolicyFacts<'_>,
-    caps: &MovementCapabilities,
-    from: PlotId,
-    to: PlotId,
-) -> bool {
-    match caps.domain {
-        Domain::Land => !facts.scout_cliff_blocks(from, to),
-        Domain::Sea => facts.scout_naval_edge(from, to),
-        Domain::Air => false,
-    }
-}
-
 fn return_steps(
-    facts: &PolicyFacts<'_>,
-    geometry: HexGeometry,
+    search: &RouteSearch<'_, '_>,
     caps: &MovementCapabilities,
     origin: PlotId,
     home: PlotId,
     offered: &BTreeSet<PlotId>,
-    obstacles: &Obstacles,
+    reached: &mut [u8],
 ) -> BTreeSet<PlotId> {
+    let geometry = search.geometry;
     // Offered first steps can share a tile with a compatible unit. If an
     // occupied offered tile enters the search, that layer ends the search.
     let enterable = |plot| {
         plot != origin
-            && (!obstacles.occupied.contains(&plot) || offered.contains(&plot))
-            && obstacles.passable(facts, caps, plot)
+            && (!search.occupied.contains(&plot) || offered.contains(&plot))
+            && search.passable(caps, plot)
     };
 
     // Search back from the report ring. The first layer with an offered move
     // gives every shortest continuation. Excluding the origin avoids scoring
     // a dead end by routing back through the Scout's current tile.
-    let mut frontier: Vec<_> = std::iter::once(home)
-        .chain(geometry.neighbors(home))
-        .filter(|&plot| geometry.hex(plot).is_some() && enterable(plot))
+    let mut adjacent = [PlotId(0); 6];
+    let mut layer: Vec<_> = std::iter::once(home)
+        .chain(geometry.neighbors_into(home, &mut adjacent).iter().copied())
+        .filter(|&plot| {
+            if let Some(depth) = reached.get_mut(plot.index())
+                && enterable(plot)
+            {
+                *depth = 0;
+                return true;
+            }
+            false
+        })
         .collect();
-    let mut visited: BTreeSet<_> = frontier.iter().copied().collect();
+    let mut next_layer = Vec::new();
     let mut steps = 0;
     loop {
-        let best: BTreeSet<_> = frontier
+        let best: BTreeSet<_> = layer
             .iter()
             .copied()
             .filter(|plot| offered.contains(plot))
             .collect();
-        if !best.is_empty() || frontier.is_empty() || steps == MAX_CONTINUATION_STEPS {
+        if !best.is_empty() || layer.is_empty() || steps == MAX_CONTINUATION_STEPS {
             return best;
         }
-        frontier = frontier
-            .into_iter()
-            .flat_map(|to| {
-                geometry
-                    .neighbors(to)
-                    .into_iter()
-                    .filter(move |&from| enterable(from) && open_edge(facts, caps, from, to))
-            })
-            .filter(|&plot| visited.insert(plot))
-            .collect();
         steps += 1;
+        for to in layer.drain(..) {
+            for &from in geometry.neighbors_into(to, &mut adjacent) {
+                let depth = &mut reached[from.index()];
+                if *depth == UNREACHED && enterable(from) && search.open_edge(caps, from, to) {
+                    *depth = steps;
+                    next_layer.push(from);
+                }
+            }
+        }
+        std::mem::swap(&mut layer, &mut next_layer);
     }
 }
 
@@ -163,49 +171,60 @@ fn borders_unknown(facts: &PolicyFacts<'_>, geometry: HexGeometry, plot: PlotId)
 }
 
 fn exploration_steps(
-    facts: &PolicyFacts<'_>,
-    geometry: HexGeometry,
+    search: &RouteSearch<'_, '_>,
     caps: &MovementCapabilities,
     origin: PlotId,
     offered: &BTreeSet<PlotId>,
-    obstacles: &Obstacles,
+    reached: &mut [u8],
 ) -> BTreeSet<PlotId> {
-    // Record the shortest distance from any offer. Tunnels can offer more
-    // moves than the six adjacent plots, so the distance is independent of
-    // the number of offers. Exclude the origin from continuations.
-    let mut reached: BTreeMap<_, _> = offered.iter().map(|&plot| (plot, 0)).collect();
-    reached.entry(origin).or_insert(u32::MAX);
-    let mut layer: Vec<_> = offered.iter().copied().collect();
+    // Each offer begins at depth zero, including distant tunnel exits.
+    // Exclude the origin from continuations unless it is itself offered.
+    if let Some(depth) = reached.get_mut(origin.index()) {
+        *depth = MAX_CONTINUATION_STEPS + 1;
+    }
+    let mut layer = Vec::new();
+    for &plot in offered {
+        if let Some(depth) = reached.get_mut(plot.index()) {
+            *depth = 0;
+            layer.push(plot);
+        }
+    }
+
+    let geometry = search.geometry;
     let mut next_layer = Vec::new();
     let mut adjacent = [PlotId(0); 6];
     let mut steps = 0;
+    // for_choices has already established that none of the offers borders
+    // unknown terrain.
     loop {
-        let frontier: Vec<_> = layer
-            .iter()
-            .copied()
-            .filter(|&plot| borders_unknown(facts, geometry, plot))
-            .collect();
-        if !frontier.is_empty() {
-            layer = frontier;
-            break;
-        }
         if layer.is_empty() || steps == MAX_CONTINUATION_STEPS {
             return BTreeSet::new();
         }
         steps += 1;
         for plot in layer.drain(..) {
             for &next in geometry.neighbors_into(plot, &mut adjacent) {
-                if let Entry::Vacant(entry) = reached.entry(next)
-                    && !obstacles.occupied.contains(&next)
-                    && obstacles.passable(facts, caps, next)
-                    && open_edge(facts, caps, plot, next)
+                let depth = &mut reached[next.index()];
+                if *depth == UNREACHED
+                    && !search.occupied.contains(&next)
+                    && search.passable(caps, next)
+                    && search.open_edge(caps, plot, next)
                 {
-                    entry.insert(steps);
+                    *depth = steps;
                     next_layer.push(next);
                 }
             }
         }
         std::mem::swap(&mut layer, &mut next_layer);
+
+        let frontier: Vec<_> = layer
+            .iter()
+            .copied()
+            .filter(|&plot| borders_unknown(search.facts, geometry, plot))
+            .collect();
+        if !frontier.is_empty() {
+            layer = frontier;
+            break;
+        }
     }
 
     // Every preceding plot one step closer to an offer is part of a shortest
@@ -213,11 +232,9 @@ fn exploration_steps(
     for previous_step in (0..steps).rev() {
         for to in layer.drain(..) {
             for &from in geometry.neighbors_into(to, &mut adjacent) {
-                if let Entry::Occupied(entry) = reached.entry(from)
-                    && *entry.get() == previous_step
-                    && open_edge(facts, caps, from, to)
-                {
-                    entry.remove();
+                let depth = &mut reached[from.index()];
+                if *depth == previous_step && search.open_edge(caps, from, to) {
+                    *depth = UNREACHED;
                     next_layer.push(from);
                 }
             }

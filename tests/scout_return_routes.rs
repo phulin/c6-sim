@@ -528,3 +528,80 @@ fn searching_scout_preserves_tied_first_steps_across_the_wrap_with_many_offers()
         );
     }
 }
+#[test]
+fn searching_scout_considers_a_frontier_up_to_twelve_continuation_steps() {
+    let RouteFixture {
+        mut sim,
+        barbarian,
+        scout,
+        ..
+    } = exploration();
+    let board = &mut sim.game.board;
+    let geometry = board.geometry();
+    let origin = sim.game.units.get(scout).unwrap().plot;
+    let start = geometry.hex(origin).unwrap();
+    let at = |dq| {
+        geometry
+            .id_at(Hex {
+                q: start.q + dq,
+                ..start
+            })
+            .unwrap()
+    };
+    let corridor: BTreeSet<_> = (-1..=14).map(at).collect();
+    let player = sim.game.players.get_mut(barbarian).unwrap();
+    for (index, tile) in board.plots.iter_mut().enumerate() {
+        let id = PlotId(index as u32);
+        *tile = Plot {
+            terrain: if corridor.contains(&id) {
+                Terrain::Grassland
+            } else {
+                Terrain::Mountain
+            },
+            ..Plot::default()
+        };
+        player.known_plots.insert(id, tile.clone());
+    }
+    player.discovered = player.known_plots.keys().copied().collect();
+    player.known_plots.remove(&at(14));
+    player.discovered.remove(&at(14));
+
+    let view = sim.player_view().unwrap();
+    let towards_frontier = Command::MoveUnit {
+        unit: scout,
+        to: at(1),
+    };
+    let away_from_frontier = Command::MoveUnit {
+        unit: scout,
+        to: at(-1),
+    };
+    assert!(view.allows(&towards_frontier).unwrap());
+    assert!(view.allows(&away_from_frontier).unwrap());
+    for seed in 0..32 {
+        assert_eq!(
+            NpcPolicy::new(seed).choose_view(&view).unwrap(),
+            Some(towards_frontier.clone())
+        );
+    }
+
+    let player = sim.game.players.get_mut(barbarian).unwrap();
+    player
+        .known_plots
+        .insert(at(14), sim.game.board.get(at(14)).unwrap().clone());
+    player.discovered.insert(at(14));
+    player.known_plots.remove(&at(15));
+    player.discovered.remove(&at(15));
+
+    let view = sim.player_view().unwrap();
+    let selected: BTreeSet<_> = (0..32)
+        .map(|seed| {
+            let Some(Command::MoveUnit { to, .. }) =
+                NpcPolicy::new(seed).choose_view(&view).unwrap()
+            else {
+                panic!("expected a Scout move");
+            };
+            to
+        })
+        .collect();
+    assert_eq!(selected, BTreeSet::from([at(-1), at(1)]));
+}

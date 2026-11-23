@@ -53,6 +53,9 @@ impl HexGeometry {
             wrap_x,
         })
     }
+    pub(crate) fn plot_count(&self) -> usize {
+        self.width as usize * self.height as usize
+    }
     pub fn id_at(&self, hex: Hex) -> Option<PlotId> {
         if hex.r < 0 || hex.r >= self.height as i32 {
             return None;
