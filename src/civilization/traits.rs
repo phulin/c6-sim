@@ -491,7 +491,8 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     // Resolve the owner's civilization and leader traits once for all checks below.
     let traits = rule_traits(r, owner);
     let has = |t: Trait| traits.contains(&t);
-    let mut out = infrastructure_yields(r, g, id) + super::complete::plot_yields(r, g, id);
+    let mut out = infrastructure_yields(r, g, id)
+        + super::complete::plot_yields_for(r, g, id, p, owner, &traits);
     let improvement = p.improvement.as_ref().filter(|i| !i.pillaged);
     if has(Trait::SongsOfJeli) && improvement.is_some_and(|i| i.kind == "mine") {
         out += y(0, -1, 4, 0, 0, 0);

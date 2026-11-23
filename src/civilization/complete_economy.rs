@@ -1,5 +1,6 @@
 //! Contextual civilization economy rules.
 use super::*;
+use std::cell::LazyCell;
 
 pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     let Some(t) = g.board.get(id) else {
@@ -12,13 +13,29 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
         return Yields::ZERO;
     };
     let traits = crate::civilization::traits::rule_traits(r, p);
+    plot_yields_for(r, g, id, t, p, &traits)
+}
+
+pub(crate) fn plot_yields_for(
+    r: &Ruleset,
+    g: &Game,
+    id: PlotId,
+    t: &Plot,
+    p: &Player,
+    traits: &[Trait],
+) -> Yields {
     let has = |t: Trait| traits.contains(&t);
     let mut out = Yields::ZERO;
-    let ns = g.board.neighbors(id);
-    let neighbors: Vec<_> = ns.iter().filter_map(|id| g.board.get(*id)).collect();
+    let adjacent = LazyCell::new(|| {
+        let mut ids = [PlotId(0); 6];
+        let ids = g.board.neighbors_into(id, &mut ids);
+        let tiles: [_; 6] =
+            std::array::from_fn(|index| ids.get(index).and_then(|&id| g.board.get(id)));
+        tiles
+    });
+    let neighbors = || adjacent.iter().flatten().copied();
     let adjacent_improvement = |kind: &str| {
-        neighbors
-            .iter()
+        neighbors()
             .filter(|t| {
                 t.improvement
                     .as_ref()
@@ -27,8 +44,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             .count() as i32
     };
     let adjacent_district = |kind: &str| {
-        neighbors
-            .iter()
+        neighbors()
             .filter_map(|t| t.district)
             .filter_map(|id| g.districts.get(id))
             .filter(|d| crate::production::district_operational(d) && family(r, &d.kind) == kind)
@@ -62,8 +78,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     if let Some(i) = t.improvement.as_ref().filter(|i| !i.pillaged) {
         if has(Trait::Mayab) && i.kind == "farm" {
             out.production += 100
-                * neighbors
-                    .iter()
+                * neighbors()
                     .filter_map(|t| t.district)
                     .filter_map(|id| g.districts.get(id))
                     .filter(|d| {
@@ -94,8 +109,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
         match i.kind.as_str() {
             "terrace_farm" => {
                 out += y(
-                    neighbors
-                        .iter()
+                    neighbors()
                         .filter(|t| t.terrain == Terrain::Mountain)
                         .count() as i32,
                     0,
@@ -107,7 +121,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                 let water = if adjacent_district("aqueduct") > 0 {
                     2 * adjacent_district("aqueduct")
                 } else {
-                    i32::from(t.river || neighbors.iter().any(|t| t.terrain == Terrain::Coast))
+                    i32::from(t.river || neighbors().any(|t| t.terrain == Terrain::Coast))
                 };
                 let farms = adjacent_improvement("terrace_farm") + adjacent_improvement("farm");
                 out += y(
@@ -186,8 +200,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                 );
             }
             "mekewap" => {
-                let bonus = neighbors
-                    .iter()
+                let bonus = neighbors()
                     .filter(|t| {
                         t.resource
                             .as_deref()
@@ -195,8 +208,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                             .is_some_and(|d| d.class == ResourceClass::Bonus)
                     })
                     .count() as i32;
-                let luxury = neighbors
-                    .iter()
+                let luxury = neighbors()
                     .filter(|t| {
                         t.resource
                             .as_deref()
@@ -230,7 +242,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                     0,
                     i32::from(t.feature == Some(Feature::Floodplains))
                         + i32::from(p.civics.contains("natural_history")),
-                    2 * i32::from(neighbors.iter().any(|t| t.wonder.is_some())),
+                    2 * i32::from(neighbors().any(|t| t.wonder.is_some())),
                 );
             }
             "rock_hewn_church" => {
@@ -240,8 +252,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                     0,
                     0,
                     0,
-                    neighbors
-                        .iter()
+                    neighbors()
                         .filter(|t| t.hills || t.terrain == Terrain::Mountain)
                         .count() as i32,
                 );
@@ -252,7 +263,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                     0,
                     if t.river { 2 } else { 0 },
                     0,
-                    neighbors.iter().filter(|t| t.wonder.is_some()).count() as i32
+                    neighbors().filter(|t| t.wonder.is_some()).count() as i32
                         * (if p.technologies.contains("flight") {
                             2
                         } else {
@@ -308,7 +319,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             }
             "nubian_pyramid" => {
                 out += y(
-                    i32::from(neighbors.iter().any(|t| t.city.is_some())),
+                    i32::from(neighbors().any(|t| t.city.is_some())),
                     adjacent_district("industrial_zone"),
                     adjacent_district("commercial_hub") + adjacent_district("harbor"),
                     adjacent_district("campus"),
@@ -364,8 +375,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                 );
             }
             "ice_hockey_rink" => {
-                let n = neighbors
-                    .iter()
+                let n = neighbors()
                     .filter(|t| matches!(t.terrain, Terrain::Tundra | Terrain::Snow))
                     .count() as i32;
                 out += y(
@@ -1205,4 +1215,66 @@ pub fn validate_improvement(
     kind: &str,
 ) -> Result<(), String> {
     crate::engine::workers::placement_truth(r, g, actor, plot, kind).map_err(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        civilization::traits::contextual_plot_yields,
+        hex::Board,
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn contextual_plot_yields_apply_authored_civilization_and_leader_traits() {
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let owner = game.active_player;
+        let player = game.players.get_mut(owner).unwrap();
+        player.civilization = "rome".into();
+        player.leader = "trajan".into();
+        rules
+            .civilizations
+            .get_mut("rome")
+            .unwrap()
+            .abilities
+            .push(Ability::Rule(Trait::ArrivalHapi));
+        rules
+            .leaders
+            .get_mut("trajan")
+            .unwrap()
+            .abilities
+            .push(Ability::Rule(Trait::Magnificences));
+
+        game.board = Board::new(2, 3, true, Plot::default());
+        let tile = PlotId(0);
+        *game.board.get_mut(tile).unwrap() = Plot {
+            owner: Some(owner),
+            feature: Some(Feature::Floodplains),
+            resource: Some("wine".into()),
+            improvement: Some(Improvement {
+                kind: "farm".into(),
+                pillaged: false,
+            }),
+            ..Plot::default()
+        };
+        let other = PlotId(1);
+        game.board.get_mut(other).unwrap().improvement = Some(Improvement {
+            kind: "chateau".into(),
+            pillaged: false,
+        });
+
+        for (pillaged, expected) in [(false, y(1, 0, 0, 0, 3, 0)), (true, y(1, 0, 0, 0, 1, 0))] {
+            game.board
+                .get_mut(other)
+                .unwrap()
+                .improvement
+                .as_mut()
+                .unwrap()
+                .pillaged = pillaged;
+            assert_eq!(plot_yields(&rules, &game, tile), expected);
+            assert_eq!(contextual_plot_yields(&rules, &game, tile), expected);
+        }
+    }
 }
