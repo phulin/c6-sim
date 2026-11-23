@@ -54,7 +54,7 @@ pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Movement
         } else {
             transition_cost
         },
-        land_transition: definition.domain == Domain::Land && class != UnitClass::GiantDeathRobot,
+        land_transition: definition.domain == Domain::Land,
         affected_by_zone_of_control: !crate::tactics::ignores_zoc(game, id)
             && !matches!(
                 class,
@@ -907,10 +907,7 @@ pub(crate) fn fact_member_landing<'a>(
     {
         return Landing::Blocked;
     }
-    let embarked = def.domain == Domain::Land
-        && def.class != UnitClass::GiantDeathRobot
-        && water
-        && !deck_edge;
+    let embarked = crate::bridges::embarked_on(def.domain, water, || deck_edge);
     let mover = super::OccupancyLayer::new(def.domain, def.class, embarked);
     let arriving_on_deck = def.domain == Domain::Land && !embarked;
     let surface = facts.deck(rules, plot).then_some(arriving_on_deck);
@@ -1064,12 +1061,11 @@ pub(crate) fn route_step(
 
 fn fact_embarked_after(rules: &Ruleset, facts: Facts<'_>, unit: &Unit, to: PlotId) -> Option<bool> {
     let definition = rules.units.get(unit.kind.as_str())?;
-    Some(
-        definition.domain == crate::rules::Domain::Land
-            && definition.class != UnitClass::GiantDeathRobot
-            && super::is_water(facts.tile(to)?)
-            && (unit.embarked || !facts.land_edge(rules, unit.plot, to)),
-    )
+    Some(crate::bridges::embarked_on(
+        definition.domain,
+        super::is_water(facts.tile(to)?),
+        || !unit.embarked && facts.land_edge(rules, unit.plot, to),
+    ))
 }
 
 pub(crate) fn fact_affordability(

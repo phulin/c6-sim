@@ -550,6 +550,7 @@ impl Simulator {
         ) {
             crate::district_pricing::initialize(&rules, &mut game);
         }
+        crate::bridges::normalize_legacy_robot_embarkation(&rules, &mut game);
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
         game.bind_district_types(&rules);
         game.bind_wonder_types(&rules);

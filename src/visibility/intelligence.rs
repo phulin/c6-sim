@@ -321,6 +321,20 @@ impl EntityKnowledge {
         self.shared_for_player(actor).map(|known| &**known)
     }
 
+    pub(crate) fn correct_current_embarkation(&mut self, repaired: &[(UnitId, PlotId)]) {
+        for known in self.0.values_mut() {
+            for &(id, plot) in repaired {
+                if known
+                    .units
+                    .current(id)
+                    .is_some_and(|unit| unit.plot == plot && !unit.embarked)
+                {
+                    known.units.records.get_mut(&id).unwrap().embarked = true;
+                }
+            }
+        }
+    }
+
     pub(super) fn shared_for_player(
         &self,
         actor: PlayerId,

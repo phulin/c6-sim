@@ -433,7 +433,9 @@ impl<'a> Assessment<'a> {
             "unit does not support attack mode",
         )?;
         require(
-            !self.unit.embarked || mode == AttackMode::Melee,
+            !self.unit.embarked
+                || self.definition.can_fight_while_embarked
+                || mode == AttackMode::Melee,
             "embarked units can only attack when landing",
         )?;
         require(
@@ -559,11 +561,14 @@ impl<'a> ModeAssessment<'_, 'a> {
         }
         let ranged = self.mode != AttackMode::Melee;
         require(
-            ranged
-                || !target.embarked
-                || self.attacker.definition.domain != Domain::Land
-                || self.attacker.definition.class == UnitClass::GiantDeathRobot,
+            ranged || !target.embarked || self.attacker.definition.domain != Domain::Land,
             "land melee cannot attack embarked units",
+        )?;
+        require(
+            ranged
+                || self.attacker.definition.domain != Domain::Land
+                || target.definition.is_none_or(|d| d.domain != Domain::Sea),
+            "land melee cannot attack naval units",
         )?;
         require(
             target
@@ -773,25 +778,14 @@ fn admit_path(
     if !ranged {
         require(!path.cliff, "cliff blocks land assault")?;
         let water = path.traversal.tile.is_some_and(crate::query::is_water);
-        require(
-            !water
-                || definition.domain != Domain::Land
-                || definition.class == UnitClass::GiantDeathRobot
-                || (!unit.embarked && path.land_edge),
-            "land melee cannot attack onto water",
-        )?;
+        let deck_edge = definition.domain == Domain::Land && !unit.embarked && path.land_edge;
+        let embarked_after = crate::bridges::embarked_on(definition.domain, water, || deck_edge);
+        require(!embarked_after, "land melee cannot attack onto water")?;
         if path.target_deck
             && let Some(d) = target.definition
         {
-            // Robots never embark. Other land units reach the deck only over a
-            // land connection while already on land (the execution convention).
-            let embarked_after = definition.domain == Domain::Land
-                && definition.class != UnitClass::GiantDeathRobot
-                && water
-                && (unit.embarked || !path.land_edge);
-            let arriving_deck = definition.domain == Domain::Land && !embarked_after;
             require(
-                arriving_deck == (d.domain == Domain::Land && !target.embarked),
+                deck_edge == (d.domain == Domain::Land && !target.embarked),
                 "melee target is on the other bridge surface",
             )?;
         }
@@ -819,7 +813,7 @@ fn admit_path(
                 .tile
                 .zip(traversal.capabilities)
                 .is_none_or(|(tile, caps)| {
-                    (caps.domain == Domain::Land && !unit.embarked && path.land_edge)
+                    deck_edge
                         || crate::query::terrain_entry_allowed_with_passage(
                             caps,
                             tile,

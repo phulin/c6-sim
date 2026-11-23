@@ -381,6 +381,27 @@ fn two_side_panama_feature_resource_gates_and_explicit_choice() {
     );
     assert!(canals::naval_edge(&rules, &game, a, plot));
     assert!(!canals::naval_edge(&rules, &game, center, plot));
+
+    let robot = game.units.insert(Unit {
+        owner: actor,
+        kind: "giant_death_robot".into(),
+        plot: outer_a,
+        embarked: true,
+        hp: 100,
+        movement: MovementPoints::from_whole(5),
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(robot);
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    for to in [a, plot] {
+        let order = Command::MoveUnit { unit: robot, to };
+        assert!(sim.player_view().unwrap().allows(&order).unwrap());
+        sim.execute(actor, order).unwrap();
+        let unit = sim.game.units.get(robot).unwrap();
+        assert_eq!(unit.plot, to);
+        assert!(!unit.embarked);
+    }
 }
 
 #[test]

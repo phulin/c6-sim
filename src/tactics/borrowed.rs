@@ -193,7 +193,7 @@ impl<'a> Orders<'a> {
             self.coastal(id, plot, &mut options);
         }
         options.after_capture.extend(
-            self.jump_targets(unit)
+            self.jump_targets(id, unit)
                 .into_iter()
                 .map(|to| Command::Jump { unit: id, to }),
         );
@@ -265,7 +265,7 @@ impl<'a> Orders<'a> {
                 .is_some_and(|state| self.engineer_orders(unit, state).contains(work)),
             Command::Jump { unit, to } => self
                 .ready(unit)
-                .is_some_and(|state| self.jump_targets(state).contains(&to)),
+                .is_some_and(|state| self.jump_targets(unit, state).contains(&to)),
             Command::Paradrop { unit, to } => paradrop::borrowed_allows(
                 self.rules,
                 self.game,
@@ -485,7 +485,7 @@ impl<'a> Orders<'a> {
         work
     }
 
-    fn jump_targets(&self, unit: &Unit) -> BTreeSet<PlotId> {
+    fn jump_targets(&self, id: UnitId, unit: &Unit) -> BTreeSet<PlotId> {
         if !self.player.technologies.contains("cybernetics")
             || !self
                 .rules
@@ -495,9 +495,20 @@ impl<'a> Orders<'a> {
         {
             return BTreeSet::new();
         }
-        jump_targets(self.game.board.geometry(), unit.plot, |plot| {
+        let Some(capabilities) = crate::query::movement_capabilities(self.rules, self.game, id)
+        else {
+            return BTreeSet::new();
+        };
+        let mut targets = jump_targets(self.game.board.geometry(), unit.plot, |plot| {
             self.player.known_plots.get(&plot)
-        })
+        });
+        targets.retain(|plot| {
+            self.player
+                .known_plots
+                .get(plot)
+                .is_some_and(|tile| crate::query::terrain_entry_allowed(&capabilities, tile))
+        });
+        targets
     }
 
     fn visible(&self, plot: PlotId) -> bool {

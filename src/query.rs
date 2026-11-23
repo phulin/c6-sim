@@ -1479,17 +1479,14 @@ pub(crate) fn movement_capabilities_for_unit(
     access: bool,
 ) -> Option<MovementCapabilities> {
     let player = game.players.get(unit.owner)?;
-    let robot = definition.class == UnitClass::GiantDeathRobot;
     Some(MovementCapabilities {
         domain: definition.domain,
         archaeologist_borders: unit.kind == "archaeologist" && access,
         can_embark: definition.domain == Domain::Land
-            && (robot
-                || player.technologies.contains("shipbuilding")
+            && (player.technologies.contains("shipbuilding")
                 || crate::civilization::complete::can_embark(rules, game, id)),
         can_enter_ocean: player.technologies.contains("cartography")
             || crate::civilization::complete::can_enter_ocean(rules, game, id)
-            || definition.domain == Domain::Land && robot
             || definition.domain == Domain::Sea
                 && crate::culture::empire_bonus(
                     game,

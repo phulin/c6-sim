@@ -983,26 +983,33 @@ fn directly_targeted_aa_shares_support_and_gdr_upgrade_strength() {
     let gdr = unit(&mut g, 1, "giant_death_robot", 3);
     r.units.get_mut("bomber").unwrap().melee = 130;
     r.units.get_mut("bomber").unwrap().bombard = 100;
-    let mut upgraded = g.clone();
-    upgraded
-        .players
-        .get_mut(PlayerId(1))
-        .unwrap()
-        .technologies
-        .insert("advanced_ai".into());
-    let mut low = c6_sim::engine::Simulator {
-        rules: r.clone().into(),
-        game: g,
-    };
-    let mut high = c6_sim::engine::Simulator {
-        rules: r.into(),
-        game: upgraded,
-    };
-    low.execute(PlayerId(0), order(bomber, gdr)).unwrap();
-    high.execute(PlayerId(0), order(bomber, gdr)).unwrap();
-    assert!(high.game.units.get(gdr).unwrap().hp > low.game.units.get(gdr).unwrap().hp);
-    assert!(high.game.units.get(bomber).unwrap().hp < low.game.units.get(bomber).unwrap().hp);
-    assert_eq!(high.game.units.get(target).unwrap().hp, 100);
+    for embarked in [false, true] {
+        let mut base = g.clone();
+        if embarked {
+            base.units.get_mut(gdr).unwrap().embarked = true;
+            base.board.get_mut(PlotId(3)).unwrap().terrain = Terrain::Coast;
+        }
+        let mut upgraded = base.clone();
+        upgraded
+            .players
+            .get_mut(PlayerId(1))
+            .unwrap()
+            .technologies
+            .insert("advanced_ai".into());
+        let mut low = c6_sim::engine::Simulator {
+            rules: r.clone().into(),
+            game: base,
+        };
+        let mut high = c6_sim::engine::Simulator {
+            rules: r.clone().into(),
+            game: upgraded,
+        };
+        low.execute(PlayerId(0), order(bomber, gdr)).unwrap();
+        high.execute(PlayerId(0), order(bomber, gdr)).unwrap();
+        assert!(high.game.units.get(gdr).unwrap().hp > low.game.units.get(gdr).unwrap().hp);
+        assert!(high.game.units.get(bomber).unwrap().hp < low.game.units.get(bomber).unwrap().hp);
+        assert_eq!(high.game.units.get(target).unwrap().hp, 100);
+    }
 }
 
 #[test]

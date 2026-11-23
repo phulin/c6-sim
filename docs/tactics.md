@@ -14,7 +14,9 @@ Tactical combat distinguishes melee, ranged and bombard attacks. Units with mult
 
 A direct land melee attack destroys an exposed, unarmed Support unit and spends one damage roll. The defeat triggers applicable kill effects and awards zero combat experience. The attacker keeps its attack allowance and takes zero retaliation damage. If the tile has no other visible enemies on the same map layer and the attacker can enter it, advancing pays the ordinary movement cost.
 
-Embarked military units defend with base Combat Strength from their owner's research era. The base is 10 in the Ancient Era, 15 in the Classical and Medieval Eras, 30 in the Renaissance Era, 35 in the Industrial Era, 50 in the Modern Era and 55 from the Atomic Era onward. Wounds and applicable combat modifiers still affect defense. Ordinary embarked defenders deal no retaliation damage and skip the retaliation roll. Units that can fight while embarked, such as the Giant Death Robot, keep their ordinary base Combat Strength and retaliate in melee. The Māori Mana ability grants +2 Movement while embarked.
+Embarked military units defend with base Combat Strength from their owner's research era. The base is 10 in the Ancient Era, 15 in the Classical and Medieval Eras, 30 in the Renaissance Era, 35 in the Industrial Era, 50 in the Modern Era and 55 from the Atomic Era onward. Wounds and applicable combat modifiers still affect defense. Ordinary embarked defenders deal no retaliation damage and skip the retaliation roll. The Māori Mana ability grants +2 Movement while embarked.
+
+The Giant Death Robot uses land embarkation and follows Shipbuilding and Cartography access. While embarked, it keeps its usual Movement and Combat Strength, retaliates in melee and can fire ranged attacks and intercept with anti-air. It can make eligible melee attacks ashore without the amphibious penalty, and uses ranged attacks against naval and embarked units.
 
 Ordinary naval melee damage uses the defender's base Combat Strength before wounds and modifiers. A positive base uses the usual damage roll. A base of zero or lower takes 65 damage without an outgoing roll.
 

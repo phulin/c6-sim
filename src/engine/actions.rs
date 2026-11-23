@@ -2094,11 +2094,12 @@ fn combat(
         def.melee
     } + crate::tactics::combat_modifier(rules, game, id, &attack_ctx)
         + super::combat_context::adjacency_modifier(rules, game, id, &attack_ctx);
-    if !ranged
-        && !crate::tactics::amphibious(game, id)
-        && (game.board.is_river_crossing(attacker.plot, plot) || attacker.embarked)
-    {
-        attack -= if attacker.embarked { 10 } else { 5 };
+    if !ranged && !crate::tactics::amphibious(game, id) {
+        if attacker.embarked {
+            attack -= 10 * i32::from(!attacker_def.can_fight_while_embarked);
+        } else if game.board.is_river_crossing(attacker.plot, plot) {
+            attack -= 5;
+        }
     }
     if let Some(enemy) = opponent {
         attack += super::combat_context::class_modifier(rules, game, id, enemy);

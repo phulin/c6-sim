@@ -380,7 +380,7 @@ pub(super) fn attack_after_movement(
     if d.class != UnitClass::Siege {
         return true;
     }
-    if u.embarked || u.movement.is_empty() {
+    if (u.embarked && !d.can_fight_while_embarked) || u.movement.is_empty() {
         return false;
     }
     let base = crate::MovementPoints::from_whole(d.movement);

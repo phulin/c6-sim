@@ -354,11 +354,14 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::PlunderTradeRoute { .. } => unreachable!("trade plunder uses a prepared action"),
         Command::CoastalRaid { .. } => unreachable!("Coastal Raid uses a prepared action"),
         Command::Jump { unit, to } => {
+            let embarked =
+                crate::bridges::embarked_after(rules, game, game.units.get(unit).unwrap(), to);
             detach_unit(rules, game, unit);
             update_recovery_after_action(game, unit);
             let u = game.units.get_mut(unit).unwrap();
             u.mark_activity();
             u.plot = to;
+            u.embarked = embarked;
             u.movement = crate::MovementPoints::ZERO;
             u.fortified = false;
             u.fortified_turns = 0;

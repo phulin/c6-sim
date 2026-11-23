@@ -254,7 +254,7 @@ fn adjacent_support(
         .count() as i32
 }
 
-/// Embarked AA contributes without intercepting.
+/// Even units that cannot fight while embarked can contribute AA support.
 fn aa_support(rules: &Ruleset, game: &Game, defender: UnitId, target: PlotId) -> i32 {
     adjacent_support(game, defender, target, |_, unit| {
         aa_strength(rules, unit) > 0
@@ -273,8 +273,7 @@ pub(super) fn missile_defense(
         .iter()
         .filter(|(_, u)| {
             u.hp > 0
-                && !u.embarked
-                && aa_strength(rules, u) > 0
+                && can_intercept_with_aa(rules, u)
                 && crate::systems::is_at_war(game, actor, u.owner)
                 && game.board.distance(u.plot, target).is_some_and(|d| d <= 1)
                 && !(submarine && matches!(u.kind.as_str(), "anti_air_gun" | "battleship"))
@@ -285,17 +284,21 @@ pub(super) fn missile_defense(
 
 pub(super) fn strike_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let unit = game.units.get(id).unwrap();
-    if unit.embarked && rules.units[unit.kind.as_str()].domain == Domain::Land {
-        return crate::query::unit_defensive_strength(rules, game, id).unwrap();
+    let definition = &rules.units[unit.kind.as_str()];
+    if can_intercept_with_aa(rules, unit) {
+        return aa_base(rules, game, id) + aa_support(rules, game, id, unit.plot);
     }
-    let aa = aa_base(rules, game, id);
-    if aa > 0 {
-        aa + aa_support(rules, game, id, unit.plot)
+    let defense = crate::query::unit_defensive_strength(rules, game, id).unwrap();
+    if unit.embarked && definition.domain == Domain::Land {
+        defense
     } else {
-        crate::query::unit_defensive_strength(rules, game, id)
-            .unwrap()
-            .max(10)
+        defense.max(10)
     }
+}
+
+fn can_intercept_with_aa(rules: &Ruleset, unit: &Unit) -> bool {
+    (!unit.embarked || rules.units[unit.kind.as_str()].can_fight_while_embarked)
+        && aa_strength(rules, unit) > 0
 }
 
 pub(super) fn diplomatic_strength(game: &Game, owner: PlayerId, opponent: PlayerId) -> i32 {
@@ -563,7 +566,7 @@ pub(super) fn intercept(
             if if fighter {
                 fighter_on_patrol(rules, game, id, u)
             } else {
-                aa_strength(rules, u) > 0 && !u.embarked
+                can_intercept_with_aa(rules, u)
             } {
                 let encounter_strength =
                     strength(rules, game, id, attacker, method, true, !fighter);

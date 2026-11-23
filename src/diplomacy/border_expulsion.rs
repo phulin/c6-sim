@@ -286,9 +286,7 @@ fn legal_landing(
     {
         return None;
     }
-    let embarked = capabilities.domain == Domain::Land
-        && water
-        && definition.class != UnitClass::GiantDeathRobot;
+    let embarked = crate::bridges::embarked_on(capabilities.domain, water, || false);
     let deck = crate::bridges::deck(rules, game, to);
     let landing_on_deck = capabilities.domain == Domain::Land && !embarked;
     (!game.units.iter().any(|(other, occupant)| {

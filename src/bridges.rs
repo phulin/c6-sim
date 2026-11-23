@@ -3,7 +3,7 @@ use crate::{
     hex::HexGeometry,
     ids::*,
     model::*,
-    rules::{Domain, Ruleset, UnitClass},
+    rules::{Domain, Ruleset},
 };
 
 pub fn is_bridge(rules: &Ruleset, kind: &str) -> bool {
@@ -138,13 +138,52 @@ pub(crate) fn known_land_edge(
     })
 }
 pub fn embarked_after(rules: &Ruleset, game: &Game, unit: &Unit, to: PlotId) -> bool {
-    rules
-        .units
-        .get(unit.kind.as_str())
-        .is_some_and(|d| d.domain == Domain::Land && d.class != UnitClass::GiantDeathRobot)
-        && game.board.get(to).is_some_and(crate::query::is_water)
-        && (unit.embarked || !land_edge(rules, game, unit.plot, to))
+    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
+        return false;
+    };
+    embarked_on(
+        definition.domain,
+        game.board.get(to).is_some_and(crate::query::is_water),
+        || !unit.embarked && land_edge(rules, game, unit.plot, to),
+    )
 }
+
+/// Whether the destination surface requires a Land unit to embark.
+pub(crate) fn embarked_on(domain: Domain, water: bool, on_deck: impl FnOnce() -> bool) -> bool {
+    domain == Domain::Land && water && !on_deck()
+}
+
+/// Older saves left the Giant Death Robot unembarked on ordinary water.
+pub(crate) fn normalize_legacy_robot_embarkation(rules: &Ruleset, game: &mut Game) {
+    let Some(definition) = rules.units.get("giant_death_robot") else {
+        return;
+    };
+    let repaired: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(_, unit)| {
+            unit.kind == "giant_death_robot"
+                && !unit.embarked
+                && embarked_on(
+                    definition.domain,
+                    game.board
+                        .get(unit.plot)
+                        .is_some_and(crate::query::is_water),
+                    || deck(rules, game, unit.plot),
+                )
+        })
+        .map(|(id, unit)| (id, unit.plot))
+        .collect();
+    for &(id, _) in &repaired {
+        game.units.get_mut(id).unwrap().embarked = true;
+    }
+    if !repaired.is_empty() {
+        game.systems
+            .entity_knowledge
+            .correct_current_embarkation(&repaired);
+    }
+}
+
 pub(crate) fn complete(game: &mut Game, plot: PlotId, axis: u8) {
     for end in endpoints(game.board.geometry(), plot, axis).expect("admitted bridge axis") {
         let p = game.board.get_mut(end).unwrap();
@@ -213,7 +252,7 @@ pub(crate) fn before_removal(rules: &Ruleset, game: &mut Game, plot: PlotId) {
             && rules
                 .units
                 .get(unit.kind.as_str())
-                .is_some_and(|d| d.domain == Domain::Land && d.class != UnitClass::GiantDeathRobot)
+                .is_some_and(|d| d.domain == Domain::Land)
         {
             unit.embarked = true;
         }
