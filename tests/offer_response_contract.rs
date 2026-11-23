@@ -739,7 +739,7 @@ fn city_peace_deal_excludes_hostile_visitors_only_on_transferred_plots() {
 }
 
 #[test]
-fn city_deal_expelled_unit_uses_access_after_luxury_basket_cancellation() {
+fn stock_city_deal_keeps_its_luxury_and_access_when_the_source_transfers() {
     let (rules, mut game) = city_deal_fixture();
     let (recipient, proposer) = (PlayerId(0), PlayerId(1));
     let transferred = deal_city(&mut game, proposer, 9, &[]);
@@ -762,15 +762,15 @@ fn city_deal_expelled_unit_uses_access_after_luxury_basket_cancellation() {
         },
     );
 
-    assert!(game.systems.diplomacy.treaties.is_empty());
-    assert_eq!(game.units.get(garrison).unwrap().plot, PlotId(17));
+    assert_eq!(game.systems.diplomacy.treaties.len(), 2);
+    assert_eq!(game.units.get(garrison).unwrap().plot, PlotId(9));
     assert!(
-        events
+        !events
             .iter()
             .any(|event| event.contains("luxury source unavailable"))
     );
     assert!(
-        events
+        !events
             .iter()
             .any(|event| event.contains("expelled after a city transfer"))
     );
