@@ -4384,7 +4384,7 @@ mod tests {
                     .then_some(choice)
             })
             .collect();
-        assert_eq!(campuses, [placed.clone()]);
+        assert_eq!(campuses.as_slice(), std::slice::from_ref(&placed));
         assert_eq!(
             view.assess_construction(city, &other_campus, select_method)
                 .unwrap_err(),
