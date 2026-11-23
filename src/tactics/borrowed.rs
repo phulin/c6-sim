@@ -1,7 +1,7 @@
 //! Tactical orders derived from an owned unit and its disclosed surroundings.
-use super::*;
+use super::{local_actions::TacticalAvailability, *};
 use crate::{
-    action_space::Family,
+    action_space::{ActionFamily, Availability, Family},
     trade::{self, RouteDomain, TradeRoute},
     visibility::{self, intelligence::PlayerEntityKnowledge},
 };
@@ -18,6 +18,7 @@ pub(crate) struct Orders<'a> {
 
 #[derive(Default)]
 pub(crate) struct UnitOptions {
+    pub(crate) escort: Vec<Command>,
     pub(crate) known: Vec<Command>,
     pub(crate) paradrop: Vec<Command>,
     pub(crate) before_capture: Vec<Command>,
@@ -26,8 +27,9 @@ pub(crate) struct UnitOptions {
 
 impl UnitOptions {
     pub(crate) fn commands(self) -> impl Iterator<Item = Command> {
-        self.known
+        self.escort
             .into_iter()
+            .chain(self.known)
             .chain(self.paradrop)
             .chain(self.before_capture)
             .chain(self.after_capture)
@@ -35,18 +37,31 @@ impl UnitOptions {
 
     pub(crate) fn families(self) -> Vec<Family> {
         let Self {
+            mut escort,
             known,
             mut paradrop,
             before_capture,
             after_capture,
         } = self;
+        escort.extend(known);
         paradrop.extend(before_capture);
         paradrop.extend(after_capture);
-        [(known, true), (paradrop, false)]
-            .into_iter()
-            .filter(|(commands, _)| !commands.is_empty())
-            .map(|(commands, known)| observation::family(commands, known, Vec::new()))
-            .collect()
+        [
+            (escort, None),
+            (paradrop, Some(TacticalAvailability::Conditional)),
+        ]
+        .into_iter()
+        .filter(|(commands, _)| !commands.is_empty())
+        .map(|(commands, availability)| family(commands, availability))
+        .collect()
+    }
+}
+
+pub(crate) fn family(commands: Vec<Command>, availability: Option<TacticalAvailability>) -> Family {
+    Family {
+        availability: availability.map_or(Availability::Known, TacticalAvailability::advertised),
+        resolves: Vec::new(),
+        choices: ActionFamily::Tactics(commands),
     }
 }
 
@@ -149,7 +164,7 @@ impl<'a> Orders<'a> {
         if !self.rules.units.contains_key(unit.kind.as_str()) {
             return options;
         }
-        self.escort_options(id, unit, &mut options.known);
+        self.escort_options(id, unit, &mut options.escort);
         if unit.movement.is_empty() {
             return options;
         }

@@ -50,6 +50,31 @@ pub(crate) struct Orders<'a> {
     actor: PlayerId,
     player: &'a Player,
     facts: Facts<'a>,
+    base_access: BaseAccessIndex<'a>,
+    occupied_bases: OnceCell<BTreeMap<Base, usize>>,
+}
+
+#[derive(Default)]
+struct UnitOptions {
+    known: Vec<Command>,
+    strikes: Vec<Command>,
+    launches: Vec<Command>,
+    bombing: Vec<Command>,
+    airlift: Vec<Command>,
+}
+
+impl UnitOptions {
+    fn families(mut self) -> impl Iterator<Item = Family> {
+        self.strikes.append(&mut self.launches);
+        [
+            Offer::Known.family(self.known),
+            Offer::Combat.family(self.strikes),
+            Offer::Bombing.family(self.bombing),
+            Offer::Airlift.family(self.airlift),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 impl<'a> Orders<'a> {
@@ -66,6 +91,8 @@ impl<'a> Orders<'a> {
             actor,
             player,
             facts: Facts::borrowed(game, actor, published)?,
+            base_access: BaseAccessIndex::new(rules, game, actor),
+            occupied_bases: OnceCell::new(),
         })
     }
 
@@ -141,42 +168,61 @@ impl<'a> Orders<'a> {
     }
 
     pub(crate) fn unit_options(&self, id: UnitId) -> Vec<Family> {
+        self.unit_commands(id).families().collect()
+    }
+
+    pub(crate) fn families(&self) -> impl Iterator<Item = Family> {
+        let mut all = UnitOptions::default();
+        for scope in self.scopes() {
+            match scope {
+                DecisionScope::Unit(id) => {
+                    let unit = self.unit_commands(id);
+                    all.known.extend(unit.known);
+                    all.strikes.extend(unit.strikes);
+                    all.launches.extend(unit.launches);
+                    all.bombing.extend(unit.bombing);
+                    all.airlift.extend(unit.airlift);
+                }
+                DecisionScope::MissileSilo(plot) => {
+                    self.launch_commands(Launcher::MissileSilo(plot), &mut all.launches);
+                }
+            }
+        }
+        all.families()
+    }
+
+    fn unit_commands(&self, id: UnitId) -> UnitOptions {
+        let mut options = UnitOptions::default();
         let Some(unit) = self.facts.owned_unit(id).filter(|unit| unit.hp > 0) else {
-            return Vec::new();
+            return options;
         };
-        let mut known = Vec::new();
-        let mut combat = Vec::new();
         if self.can_recall(id) {
-            known.push(Command::ReturnToBase { unit: id });
+            options.known.push(Command::ReturnToBase { unit: id });
         }
         if self.facts.aircraft(id).is_some() && !unit.movement.is_empty() {
-            self.rebase_options(id, &mut known);
+            self.rebase_options(id, &mut options.known);
             if let Some((home, range)) = self.ready_patrol(id) {
-                known.extend(self.facts.visible_within(home, range).filter_map(|plot| {
-                    self.patrol_destination(plot)
-                        .then_some(Command::Patrol { unit: id, plot })
-                }));
+                options
+                    .known
+                    .extend(self.facts.visible_within(home, range).filter_map(|plot| {
+                        self.patrol_destination(plot)
+                            .then_some(Command::Patrol { unit: id, plot })
+                    }));
             }
             if let Some(strikes) = combat::StrikeQuery::new(self.rules, self.facts, id) {
-                combat.extend(strikes.commands(id));
+                options.strikes.extend(strikes.commands(id));
             }
-            self.launch_commands(Launcher::Bomber(id), &mut combat);
+            self.launch_commands(Launcher::Bomber(id), &mut options.launches);
         }
         if unit.kind == "nuclear_submarine" {
-            self.launch_commands(Launcher::NuclearSubmarine(id), &mut combat);
+            self.launch_commands(Launcher::NuclearSubmarine(id), &mut options.launches);
         }
         if self.can_clean_fallout(id) {
-            known.push(Command::CleanFallout { unit: id });
+            options.known.push(Command::CleanFallout { unit: id });
         }
-        [
-            Offer::Known.family(known),
-            Offer::Combat.family(combat),
-            Offer::Bombing.family(pillage::for_unit(self.rules, self.facts, id)),
-            Offer::Airlift.family(airlift::for_unit(self.rules, self.facts, id)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        options.bombing = pillage::for_unit(self.rules, self.facts, id);
+        options.airlift = airlift::for_unit(self.rules, self.facts, id);
+        options
     }
 
     pub(crate) fn launch_options(&self, launcher: Launcher) -> Vec<Family> {
@@ -224,20 +270,22 @@ impl<'a> Orders<'a> {
     }
 
     fn rebase_options(&self, id: UnitId, commands: &mut Vec<Command>) {
-        let access = BaseAccessIndex::new(self.rules, self.game, self.actor);
         let Ok((unit, current_base, _)) =
             ready_with_access(self.rules, self.game, self.actor, id, |base| {
                 let (owner, plot, _) = base_info(self.rules, self.game, base)?;
-                access.allows(base, owner, plot).then_some(plot)
+                self.base_access.allows(base, owner, plot).then_some(plot)
             })
         else {
             return;
         };
         let range = self.rules.units[unit.kind.as_str()].movement.max(0) as u32 * 2;
-        let mut occupied = BTreeMap::<Base, usize>::new();
-        for aircraft in self.game.systems.air.aircraft.values() {
-            *occupied.entry(aircraft.base).or_default() += 1;
-        }
+        let occupied = self.occupied_bases.get_or_init(|| {
+            let mut occupied = BTreeMap::new();
+            for aircraft in self.game.systems.air.aircraft.values() {
+                *occupied.entry(aircraft.base).or_default() += 1;
+            }
+            occupied
+        });
         let mut bases = Vec::new();
         for &id in &self.player.cities {
             let Some(city) = self
@@ -269,7 +317,7 @@ impl<'a> Orders<'a> {
             }
             let (owner, plot, capacity) = base_info(self.rules, self.game, base)?;
             (occupied.get(&base).copied().unwrap_or(0) < capacity
-                && access.allows(base, owner, plot)
+                && self.base_access.allows(base, owner, plot)
                 && self.in_range(unit.plot, plot, range))
             .then_some(Command::Rebase { unit: id, base })
         }));

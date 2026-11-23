@@ -947,7 +947,7 @@ pub fn observe(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Observation {
     let capacity = crate::query::trade_capacity(rules, game, viewer);
     Observation {
         capacity: Some(capacity),
-        available_orders: Some(available_orders(rules, game, viewer, capacity)),
+        available_orders: Some(available_orders(rules, game, viewer, || capacity)),
         routes: visible_routes(rules, game, viewer),
         trading_posts: game
             .systems
@@ -1087,11 +1087,11 @@ fn extend_orders(
 /// The public trade-selection menu is a bounded permission query, not a
 /// remote-city query. Only remembered endpoints and owned cities are candidates;
 /// admission's domain rules supply current permission without rewriting memory.
-fn available_orders(
+pub(crate) fn available_orders(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    capacity: usize,
+    capacity: impl FnOnce() -> usize,
 ) -> Vec<Command> {
     let Some(player) = game.players.get(actor) else {
         return Vec::new();
@@ -1111,9 +1111,8 @@ fn available_orders(
     if traders.peek().is_none() {
         return Vec::new();
     }
-    let capacity_available = player.kind == PlayerKind::Major
-        && capacity > 0
-        && active_route_count(game, actor) < capacity;
+    let capacity_available =
+        player.kind == PlayerKind::Major && active_route_count(game, actor) < capacity();
     let destinations = if capacity_available {
         known_destination_ids(player)
     } else {
