@@ -8,6 +8,7 @@ use c6_sim::{
     model::{Era, Game, Player, PlayerKind, Production, Terrain, Unit},
     npc::{self, CampKind, CampPhase, RaidTarget, RewardCategory, Role},
     policy::{NpcPolicy, Policy},
+    research::{self, ResearchKind},
     rng::{Rng, RngStreams},
     rules::{Domain, Ruleset, UnitAcquisition, UnitClass},
     setup::{DifficultySettings, GameConfig, GameDifficulty, new_game},
@@ -230,6 +231,93 @@ fn stock_outpost_placement_uses_gameplay_rng_in_the_barbarian_activation() {
     sim.execute(barbarian, Command::EndTurn).unwrap();
     assert_eq!(sim.game.turn, opening_turn + 1);
     assert_eq!(sim.game.systems.npc.camp_history, history);
+}
+
+#[test]
+fn stock_barbarian_shared_research_clears_direct_selection_and_advances_queue() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            tribal_villages: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    game.systems.npc.spawn_new_camps = false;
+    let (first, second, barbarian) = {
+        let mut roster = game.players.ids();
+        let first = roster.next().unwrap();
+        let second = roster.next().unwrap();
+        let barbarian = roster.next().unwrap();
+        assert!(roster.next().is_none());
+        (first, second, barbarian)
+    };
+    let major = game.players.get_mut(first).unwrap();
+    major.technologies.insert("animal_husbandry".into());
+    major.civics.insert("code_of_laws".into());
+    major.civics.insert("craftsmanship".into());
+    major.research.selected = Some("pottery".into());
+    major.civic_research.selected = Some("foreign_trade".into());
+    let major = game.players.get_mut(second).unwrap();
+    major.research.selected = Some("pottery".into());
+    major.civic_research.selected = Some("code_of_laws".into());
+    let player = game.players.get_mut(barbarian).unwrap();
+    assert_eq!(player.kind, PlayerKind::Barbarian);
+    player.research.selected = Some("animal_husbandry".into());
+    player
+        .research
+        .investments
+        .insert("animal_husbandry".into(), 56);
+    player.research.investments.insert("mining".into(), 37);
+    player.civic_research.selected = Some("code_of_laws".into());
+    player.civic_research.destination = Some("military_tradition".into());
+    player
+        .civic_research
+        .investments
+        .insert("code_of_laws".into(), 63);
+    let mut full = Simulator::new(rules.clone(), game.clone()).unwrap();
+    let mut managed = Simulator::new(rules.clone(), game).unwrap();
+
+    let mut session = managed.decision_session();
+    for actor in [first, second, barbarian, first, second] {
+        let expected = full.execute(actor, Command::EndTurn).unwrap();
+        let actual = session.execute(actor, Command::EndTurn).unwrap();
+        assert_eq!(
+            serde_json::to_value(actual).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        if actor == second {
+            assert_eq!(session.game().active_player, barbarian);
+            let player = session.game().players.get(barbarian).unwrap();
+            assert!(player.technologies.contains("animal_husbandry"));
+            assert!(player.civics.contains("code_of_laws"));
+            assert!(player.civics.contains("craftsmanship"));
+            assert_eq!(player.research.selected, None);
+            assert_eq!(player.research.invested("animal_husbandry"), 0);
+            assert_eq!(player.research.invested("mining"), 37);
+            assert_eq!(player.civic_research.invested("code_of_laws"), 0);
+            assert_eq!(
+                player.civic_research.selected.as_deref(),
+                Some("military_tradition")
+            );
+            assert_eq!(
+                player.civic_research.destination.as_deref(),
+                Some("military_tradition")
+            );
+            Simulator::from_snapshot_json(rules.clone(), &full.snapshot_json().unwrap()).unwrap();
+        }
+    }
+    drop(session);
+    assert_eq!(
+        managed.snapshot_json().unwrap(),
+        full.snapshot_json().unwrap()
+    );
+    research::credit_income(&rules, &mut full.game, barbarian, ResearchKind::Civic, 123).unwrap();
+    let player = full.game.players.get(barbarian).unwrap();
+    assert_eq!(player.civic_research.invested("military_tradition"), 123);
 }
 
 #[test]

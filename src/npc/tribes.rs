@@ -3,7 +3,7 @@ use crate::{
     hex::Hex,
     model::Plot,
     query::{is_navigable_water, is_passable_land, is_water},
-    research::ResearchKind,
+    research::{ResearchKind, advance_destination},
     rules::{Domain, Ruleset, UnitAcquisition, UnitClass, UnitDef},
 };
 use serde::{Deserialize, Serialize};
@@ -180,23 +180,35 @@ pub(super) fn synchronize_research(rules: &Ruleset, game: &mut Game, owner: Play
         .collect();
     let threshold = majors.len().div_ceil(2).max(1);
     let barbarian = game.players.get(owner).expect("living Barbarian player");
-    let mut discovered = Vec::new();
-    for kind in ResearchKind::ALL {
-        let keys = kind.definitions(rules).keys().filter(|key| {
-            !kind.completed(barbarian, key)
-                && ((kind == ResearchKind::Technology && FREE_TECHNOLOGIES.contains(&key.as_str()))
-                    || majors
-                        .iter()
-                        .filter(|player| kind.completed(player, key))
-                        .take(threshold)
-                        .count()
-                        == threshold)
-        });
-        discovered.extend(keys.map(|key| (kind, key)));
-    }
-    let barbarian = game.players.get_mut(owner).unwrap();
-    for (kind, key) in discovered {
-        kind.insert_completion(barbarian, key);
+    let discovered = ResearchKind::ALL.map(|kind| {
+        kind.definitions(rules)
+            .keys()
+            .filter(|key| {
+                !kind.completed(barbarian, key)
+                    && ((kind == ResearchKind::Technology
+                        && FREE_TECHNOLOGIES.contains(&key.as_str()))
+                        || majors
+                            .iter()
+                            .filter(|player| kind.completed(player, key))
+                            .take(threshold)
+                            .count()
+                            == threshold)
+            })
+            .collect::<Vec<_>>()
+    });
+    for (kind, keys) in ResearchKind::ALL.into_iter().zip(discovered) {
+        if keys.is_empty() {
+            continue;
+        }
+        let barbarian = game.players.get_mut(owner).unwrap();
+        for key in keys {
+            kind.insert_completion(barbarian, key);
+            // The first repeatable membership leaves existing work playable.
+            if key != kind.repeatable_key() {
+                kind.track_mut(barbarian).clear_completed(key);
+            }
+        }
+        advance_destination(rules, game, owner, kind, None);
     }
 }
 
@@ -588,13 +600,16 @@ mod tests {
             .insert("combined_arms".into());
         assert!(!game.systems.npc.spawn_new_camps);
         let expected_rng = game.rng.clone();
-        super::super::on_round(&rules, &mut game);
+        let expected_era = game.players.get(barbarian).unwrap().era;
+        assert!(super::super::on_round(&rules, &mut game).is_empty());
         let player = game.players.get(barbarian).unwrap();
         for technology in ["sailing", "bronze_working", "shipbuilding", "steam_power"] {
             assert!(player.technologies.contains(technology));
         }
         assert!(player.civics.contains("code_of_laws"));
         assert!(!player.technologies.contains("combined_arms"));
+        assert_eq!(player.era, expected_era);
+        assert!(game.flow.pending_events.is_empty());
         assert_eq!(game.rng, expected_rng);
         assert_eq!(
             initial_unit(
@@ -607,6 +622,51 @@ mod tests {
             .map(|(key, _)| key),
             Some("ironclad"),
         );
+    }
+
+    #[test]
+    fn shared_repeatable_membership_retains_work_and_closes_completed_destination() {
+        let (rules, mut game, barbarian) = fixture(32, 1, false);
+        for kind in ResearchKind::ALL {
+            let key = kind.repeatable_key();
+            let prerequisites = crate::research::layout::resolve(&rules, &game, kind, key)
+                .unwrap()
+                .prerequisites
+                .to_vec();
+            for (_, major) in game
+                .players
+                .iter_mut()
+                .filter(|(_, p)| p.kind == PlayerKind::Major)
+            {
+                kind.insert_completion(major, key);
+            }
+            let player = game.players.get_mut(barbarian).unwrap();
+            for prerequisite in prerequisites {
+                kind.insert_completion(player, &prerequisite);
+            }
+            let track = kind.track_mut(player);
+            track.selected = Some(key.into());
+            track.destination = kind.is_civic().then(|| key.into());
+            track.investments.insert(key.into(), 100);
+            track.overflow = 35;
+        }
+        crate::research::validate_player(&rules, &game, game.players.get(barbarian).unwrap())
+            .unwrap();
+
+        for _ in 0..2 {
+            synchronize_research(&rules, &mut game, barbarian);
+            let player = game.players.get(barbarian).unwrap();
+            for kind in ResearchKind::ALL {
+                let key = kind.repeatable_key();
+                let track = kind.track(player);
+                assert_eq!(kind.repeatable_completions(player), 1);
+                assert_eq!(track.selected.as_deref(), (!kind.is_civic()).then_some(key));
+                assert_eq!(track.destination, None);
+                assert_eq!(track.invested(key), 100);
+                assert_eq!(track.overflow, 35);
+            }
+            crate::research::validate_player(&rules, &game, player).unwrap();
+        }
     }
 
     #[test]
