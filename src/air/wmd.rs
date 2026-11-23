@@ -546,7 +546,14 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
         && crate::geography::passable(game, plot);
 
     if let Some(kind) = tile.wonder.clone() {
+        let owner_city = game.world.wonders.get(&kind).copied();
         crate::production::pillage_wonder(rules, game, kind);
+        if let Some(owner_city) = owner_city {
+            let repair = Production::Repair(crate::tactics::RepairTarget::Wonder(plot));
+            crate::production::cancel_damaged_orders(rules, game, owner_city, |item| {
+                item == &repair
+            });
+        }
     } else if game
         .world
         .wonder_sites
@@ -559,7 +566,13 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
         && let Some(district) = game.districts.get_mut(id)
     {
         let installed: BTreeSet<_> = district.buildings.installed().cloned().collect();
-        district.buildings.pillage_all();
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            for building in &installed {
+                district.buildings.set_repair_baseline(building, 0);
+            }
+        } else {
+            district.buildings.pillage_all();
+        }
         let complete = crate::production::district_completed(district);
         if complete {
             district.pillaged = true;
@@ -586,7 +599,7 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
                 .and_then(|project| project.district.as_deref())
                 .is_some_and(matches_district),
             Production::District { plot: site, .. } => *site == plot,
-            Production::Repair(target) => target.district() == id,
+            Production::Repair(target) => target.district() == Some(id),
             _ => false,
         });
         if !complete && city.is_none() {

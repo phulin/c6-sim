@@ -1264,6 +1264,12 @@ impl CityConstruction<'_, '_, '_> {
                         }
                     }
                 }
+                let game = self.view.quotes.game;
+                for plot in crate::production::pillaged_wonder_plots(game, self.id) {
+                    visit(Production::Repair(crate::tactics::RepairTarget::Wonder(
+                        plot,
+                    )));
+                }
             }
             ConstructionCategory::Districts => {
                 let eligible = |kind: &str, def: &DistrictDef| {

@@ -616,6 +616,22 @@ pub enum BuildingStatus {
     Pillaged,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum BuildingEntry {
+    Status(BuildingStatus),
+    Damaged { repair_baseline: u32 },
+}
+
+impl BuildingEntry {
+    fn status(self) -> BuildingStatus {
+        match self {
+            Self::Status(status) => status,
+            Self::Damaged { .. } => BuildingStatus::Pillaged,
+        }
+    }
+}
+
 /// The district owns all installed buildings in content-key order. The
 /// district's own pillage flag suspends operation without changing this inventory.
 #[derive(Clone, Default)]
@@ -623,10 +639,10 @@ pub struct BuildingInventory(InstalledBuildings);
 
 #[derive(Clone)]
 enum InstalledBuildings {
-    Named(BTreeMap<Key, BuildingStatus>),
+    Named(BTreeMap<Key, BuildingEntry>),
     Bound {
         names: Arc<BuildingNames>,
-        entries: Vec<(BuildingTypeId, BuildingStatus)>,
+        entries: Vec<(BuildingTypeId, BuildingEntry)>,
     },
 }
 
@@ -694,7 +710,7 @@ impl BuildingInventory {
         }
     }
 
-    pub fn status(&self, key: &str) -> Option<BuildingStatus> {
+    fn entry(&self, key: &str) -> Option<BuildingEntry> {
         match &self.0 {
             InstalledBuildings::Named(entries) => entries.get(key).copied(),
             InstalledBuildings::Bound { names, entries } => {
@@ -706,6 +722,18 @@ impl BuildingInventory {
         }
     }
 
+    pub fn status(&self, key: &str) -> Option<BuildingStatus> {
+        self.entry(key).map(BuildingEntry::status)
+    }
+
+    /// Whole Production already invested at the time of damage.
+    pub(crate) fn repair_baseline(&self, key: &str) -> Option<u32> {
+        match self.entry(key)? {
+            BuildingEntry::Status(_) => None,
+            BuildingEntry::Damaged { repair_baseline } => Some(repair_baseline),
+        }
+    }
+
     pub(crate) fn status_kind(&self, kind: &BuildingKind) -> Option<BuildingStatus> {
         if let InstalledBuildings::Bound { names, entries } = &self.0
             && let Some(id) = kind.bound_id(names)
@@ -713,7 +741,7 @@ impl BuildingInventory {
             let i = entries
                 .binary_search_by_key(&id, |(installed, _)| *installed)
                 .ok()?;
-            return Some(entries[i].1);
+            return Some(entries[i].1.status());
         }
         self.status(kind.as_str())
     }
@@ -749,7 +777,7 @@ impl BuildingInventory {
         self.with_status(BuildingStatus::Pillaged)
     }
 
-    fn entries(&self) -> impl Iterator<Item = (&Key, BuildingStatus)> {
+    fn entries(&self) -> impl Iterator<Item = (&Key, BuildingEntry)> {
         let (named, bound) = match &self.0 {
             InstalledBuildings::Named(entries) => (Some(entries), None),
             InstalledBuildings::Bound { names, entries } => (None, Some((names, entries))),
@@ -766,7 +794,7 @@ impl BuildingInventory {
 
     fn with_status(&self, wanted: BuildingStatus) -> impl Iterator<Item = &Key> {
         self.entries()
-            .filter_map(move |(key, status)| (status == wanted).then_some(key))
+            .filter_map(move |(key, entry)| (entry.status() == wanted).then_some(key))
     }
 
     pub fn install(&mut self, key: Key) {
@@ -789,16 +817,18 @@ impl BuildingInventory {
         self.install_named(kind.as_str().to_owned());
     }
 
-    fn install_id(entries: &mut Vec<(BuildingTypeId, BuildingStatus)>, id: BuildingTypeId) {
+    fn install_id(entries: &mut Vec<(BuildingTypeId, BuildingEntry)>, id: BuildingTypeId) {
         if let Err(index) = entries.binary_search_by_key(&id, |(id, _)| *id) {
-            entries.insert(index, (id, BuildingStatus::Intact));
+            entries.insert(index, (id, BuildingEntry::Status(BuildingStatus::Intact)));
         }
     }
 
     fn install_named(&mut self, key: Key) {
         self.unbind();
         if let InstalledBuildings::Named(entries) = &mut self.0 {
-            entries.entry(key).or_insert(BuildingStatus::Intact);
+            entries
+                .entry(key)
+                .or_insert(BuildingEntry::Status(BuildingStatus::Intact));
         }
     }
 
@@ -830,29 +860,43 @@ impl BuildingInventory {
         }
     }
 
-    pub fn set_pillaged(&mut self, key: &str, pillaged: bool) {
-        let entry = match &mut self.0 {
+    fn entry_mut(&mut self, key: &str) -> Option<&mut BuildingEntry> {
+        match &mut self.0 {
             InstalledBuildings::Named(entries) => entries.get_mut(key),
             InstalledBuildings::Bound { names, entries } => entries
                 .binary_search_by(|(id, _)| names.key(*id).as_str().cmp(key))
                 .ok()
                 .map(|i| &mut entries[i].1),
+        }
+    }
+
+    pub fn set_pillaged(&mut self, key: &str, pillaged: bool) {
+        let status = if pillaged {
+            BuildingStatus::Pillaged
+        } else {
+            BuildingStatus::Intact
         };
-        if let Some(status) = entry {
-            *status = if pillaged {
-                BuildingStatus::Pillaged
-            } else {
-                BuildingStatus::Intact
-            };
+        if let Some(entry) = self.entry_mut(key)
+            && entry.status() != status
+        {
+            *entry = BuildingEntry::Status(status);
+        }
+    }
+
+    pub(crate) fn set_repair_baseline(&mut self, key: &str, repair_baseline: u32) {
+        if let Some(entry) = self.entry_mut(key) {
+            *entry = BuildingEntry::Damaged { repair_baseline };
         }
     }
 
     pub fn pillage_all(&mut self) -> bool {
-        fn pillage<'a>(entries: impl Iterator<Item = &'a mut BuildingStatus>) -> bool {
+        fn pillage<'a>(entries: impl Iterator<Item = &'a mut BuildingEntry>) -> bool {
             let mut changed = false;
-            for status in entries {
-                changed |= *status == BuildingStatus::Intact;
-                *status = BuildingStatus::Pillaged;
+            for entry in entries {
+                if entry.status() == BuildingStatus::Intact {
+                    changed = true;
+                    *entry = BuildingEntry::Status(BuildingStatus::Pillaged);
+                }
             }
             changed
         }
@@ -877,7 +921,7 @@ impl FromIterator<Key> for BuildingInventory {
     fn from_iter<I: IntoIterator<Item = Key>>(iter: I) -> Self {
         Self(InstalledBuildings::Named(
             iter.into_iter()
-                .map(|key| (key, BuildingStatus::Intact))
+                .map(|key| (key, BuildingEntry::Status(BuildingStatus::Intact)))
                 .collect(),
         ))
     }

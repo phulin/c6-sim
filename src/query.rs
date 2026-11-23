@@ -2387,18 +2387,47 @@ pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> 
     let Some(c) = game.cities.get(city) else {
         return -100;
     };
-    let Some(p) = c.production.as_ref() else {
+    let Some(selected) = c.production.as_ref() else {
         return 0;
     };
     let Some(player) = game.players.get(c.owner) else {
         return -100;
     };
-    if let Production::Unit(order) = p {
+    if let Production::Unit(order) = selected {
         return crate::production_rules::adapter::unit_order_production_percent(
             rules, game, city, order,
         )
         .unwrap_or(-100);
     }
+    use crate::tactics::RepairTarget;
+
+    let installed = match selected {
+        Production::Repair(target) if rules.id == crate::content::STOCK_RULESET_ID => {
+            match target {
+                RepairTarget::Building { building, .. } => {
+                    Some(Production::Building(building.into()))
+                }
+                RepairTarget::Wonder(plot) => {
+                    crate::production::pillaged_wonder_at(game, city, *plot).map(|kind| {
+                        Production::Wonder {
+                            kind: kind.clone(),
+                            plot: *plot,
+                            layout: crate::production::wonder_layout(game, *plot)
+                                .cloned()
+                                .unwrap_or_default(),
+                        }
+                    })
+                }
+                RepairTarget::District(_) => None,
+            }
+        }
+        _ => None,
+    };
+    let p = installed.as_ref().unwrap_or(selected);
+    let construction_plot = match selected {
+        Production::District { plot, .. } | Production::Wonder { plot, .. } => Some(*plot),
+        _ => None,
+    };
     let mut context = city_context(game, c);
     if let Production::District { kind, .. } = p {
         context.district = Some(
@@ -2409,43 +2438,42 @@ pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> 
                 .unwrap_or(kind),
         );
     }
-    let mut percent =
-        crate::civilization::traits::contextual_production_percent(rules, game, city, p)
-            + crate::congress::production_percent(rules, game, p)
-            + match p {
-                Production::Project(key)
-                    if crate::space_race::SpaceProject::from_key(key).is_some() =>
-                {
-                    crate::congress::space_production_bonus(game, c.owner)
-                }
-                _ => 0,
+    let mut percent = crate::civilization::traits::contextual_production_percent_at(
+        rules,
+        game,
+        city,
+        p,
+        construction_plot,
+    ) + crate::congress::production_percent(rules, game, p)
+        + match p {
+            Production::Project(key)
+                if crate::space_race::SpaceProject::from_key(key).is_some() =>
+            {
+                crate::congress::space_production_bonus(game, c.owner)
             }
-            + civilization::production_percent(rules, player, p)
-            + crate::diplomacy::production_percent(game, city, p)
-            + crate::religion::production_bonus(rules, game, city, p)
-            + crate::culture::production_percent(rules, game, city, p)
-            + crate::ordinary_content::production_percent(rules, game, city, p)
-            + crate::government::abilities(rules, game, c.owner).map_or(0, |a| match p {
-                Production::District { .. } => a.district_production_percent,
-                Production::Wonder { .. } => a.wonder_production_percent,
-                _ => 0,
-            })
-            + match p {
-                Production::Building(_) => crate::culture::corporation_city_bonus(
-                    game,
-                    city,
-                    crate::culture::IndustryBonus::Buildings,
-                ),
-                _ => 0,
-            }
-            + crate::environment::production_percent(rules, game, c.owner, p)
-            + crate::diplomacy::citystate_production_percent(game, city, p)
-            + match p {
-                Production::District { plot, .. } | Production::Wonder { plot, .. } => {
-                    crate::geography::production_bonus(game, *plot)
-                }
-                _ => 0,
-            };
+            _ => 0,
+        }
+        + civilization::production_percent(rules, player, p)
+        + crate::diplomacy::production_percent(game, city, p)
+        + crate::religion::production_bonus(rules, game, city, p)
+        + crate::culture::production_percent(rules, game, city, p)
+        + crate::ordinary_content::production_percent(rules, game, city, p)
+        + crate::government::abilities(rules, game, c.owner).map_or(0, |a| match p {
+            Production::District { .. } => a.district_production_percent,
+            Production::Wonder { .. } => a.wonder_production_percent,
+            _ => 0,
+        })
+        + match p {
+            Production::Building(_) => crate::culture::corporation_city_bonus(
+                game,
+                city,
+                crate::culture::IndustryBonus::Buildings,
+            ),
+            _ => 0,
+        }
+        + crate::environment::production_percent(rules, game, c.owner, p)
+        + crate::diplomacy::citystate_production_percent(game, city, p)
+        + construction_plot.map_or(0, |plot| crate::geography::production_bonus(game, plot));
     for m in modifiers(rules, game, c.owner, Some(c)) {
         if m.target == Target::City
             && matches!(m.condition, crate::modifier::Condition::District(_))

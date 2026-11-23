@@ -208,7 +208,7 @@ fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
         building: "foreign_ministry".into(),
     };
     tactics::validate_repair(&sim.rules, &sim.game, city, &repair).unwrap();
-    tactics::complete_repair(&mut sim.game, repair);
+    tactics::complete_repair(&sim.rules, &mut sim.game, repair);
     assert_eq!(round_favor(&sim, OWNER), 5);
 
     engine::transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
@@ -276,7 +276,7 @@ fn diplomatic_quarter_counts_live_incoming_partners_through_mission_and_city_cha
     assert_eq!(round_favor(&damaged, OWNER), 0);
     let repair = RepairTarget::District(quarter);
     tactics::validate_repair(&damaged.rules, &damaged.game, city, &repair).unwrap();
-    tactics::complete_repair(&mut damaged.game, repair);
+    tactics::complete_repair(&damaged.rules, &mut damaged.game, repair);
     assert_eq!(round_favor(&damaged, OWNER), 1);
 
     diplomacy(

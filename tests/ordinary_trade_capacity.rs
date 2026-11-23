@@ -210,15 +210,22 @@ fn buildings_complete_purchase_and_repair_without_district_slots() {
     assert_eq!(g.rng, rng);
     assert!(!g.districts.get(d).unwrap().pillaged);
     assert_eq!(capacity(&r, &g), 1);
-    ready(
-        &r,
-        &mut g,
-        a,
-        Production::Repair(c6_sim::tactics::RepairTarget::Building {
-            district: d,
-            building: "market".into(),
-        }),
+    let repair = Production::Repair(c6_sim::tactics::RepairTarget::Building {
+        district: d,
+        building: "market".into(),
+    });
+    assert!(
+        query::can_produce(&r, &g, a, &repair)
+            .unwrap_err()
+            .contains("occupying enemy")
     );
+    g.units.remove(raider).unwrap();
+    g.players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .units
+        .retain(|&id| id != raider);
+    ready(&r, &mut g, a, repair);
     assert!(engine::complete_city_production(&r, &mut g, a, &mut vec![]));
     assert_eq!(capacity(&r, &g), 2);
     g.districts.get_mut(d).unwrap().pillaged = true;

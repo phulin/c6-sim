@@ -376,7 +376,20 @@ pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) 
     })
 }
 
-pub(crate) fn contaminated_building_repair(game: &Game, item: &Production) -> bool {
+pub(crate) fn unavailable_building_repair(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+) -> bool {
+    use crate::tactics::RepairTarget;
+
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return matches!(
+            item,
+            Production::Repair(RepairTarget::Building { .. } | RepairTarget::Wonder(_))
+        ) && crate::query::can_continue_production(rules, game, city, item).is_err();
+    }
     let Production::Repair(crate::tactics::RepairTarget::Building { district, .. }) = item else {
         return false;
     };
@@ -446,7 +459,7 @@ fn add_credit(
     let mut c = game.cities.get(city).ok_or("unknown production city")?;
     if c.production
         .as_ref()
-        .is_some_and(|item| contaminated_building_repair(game, item))
+        .is_some_and(|item| unavailable_building_repair(rules, game, city, item))
     {
         retire_active(rules, game, city);
         super::advance_queue(rules, game, city);
@@ -756,7 +769,7 @@ pub(crate) fn district_order_removed(
 ) -> bool {
     match item {
         Production::District { kind, plot, .. } => district.kind == *kind && *plot == district.plot,
-        Production::Repair(target) => target.district() == id,
+        Production::Repair(target) => target.district() == Some(id),
         Production::Building(key) => rules.buildings.get(key.as_str()).is_some_and(|d| {
             crate::civilization::infrastructure::same_family(
                 rules,
@@ -995,9 +1008,12 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     })
                 }
                 Production::Project(k) => rules.projects.contains_key(k.as_str()),
-                Production::Repair(target) => game
-                    .districts
-                    .get(target.district())
+                Production::Repair(crate::tactics::RepairTarget::Wonder(plot)) => {
+                    crate::production::pillaged_wonder_at(game, city, *plot).is_some()
+                }
+                Production::Repair(target) => target
+                    .district()
+                    .and_then(|id| game.districts.get(id))
                     .is_some_and(|d| d.city == city),
                 Production::District { kind, plot, .. } => placed_district(game, city, kind, *plot)
                     .is_some_and(|id| {

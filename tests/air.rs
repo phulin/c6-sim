@@ -1140,7 +1140,7 @@ fn nuclear_pillage_disables_palace_yields_and_preserves_its_great_work_slot() {
         3
     );
     let center = game.board.get(PlotId(3)).unwrap().district.unwrap();
-    tactics::complete_repair(&mut game, tactics::RepairTarget::District(center));
+    tactics::complete_repair(&rules, &mut game, tactics::RepairTarget::District(center));
     assert!(!capital::has_operational_palace(&game, city));
     let saved = serde_json::to_string(&game).unwrap();
     let loaded: Game = serde_json::from_str(&saved).unwrap();

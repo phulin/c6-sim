@@ -1324,10 +1324,14 @@ fn apply_disaster_footprint(
             victims.insert(owner);
         }
         if district_damage
-            && let Some(d) = p.district.and_then(|d| game.districts.get_mut(d))
-            && crate::production::district_completed(d)
+            && let Some(district) = p.district
+            && game
+                .districts
+                .get(district)
+                .is_some_and(crate::production::district_completed)
         {
-            let buildings_pillaged = storm.is_some() && pillage_buildings(d);
+            let buildings_pillaged = storm.is_some() && pillage_buildings(rules, game, district);
+            let d = game.districts.get_mut(district).unwrap();
             if (!d.pillaged || buildings_pillaged)
                 && let Some(city) = game.cities.get(d.city)
             {
@@ -1335,6 +1339,7 @@ fn apply_disaster_footprint(
             }
             d.pillaged = true;
         }
+        let p = game.board.get_mut(id).unwrap();
         let state = &mut game.systems.environment;
         if volcanic_destruction && p.feature != Some(Feature::Floodplains) {
             let owner = crate::vegetation::replace_feature(
@@ -1574,7 +1579,6 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             p.terrain = Terrain::Coast;
             p.resource = None;
             p.improvement = None;
-            p.wonder = None;
             p.road = crate::RouteTier::None;
             p.route_pillaged = false;
             if let Some(did) = p.district.take() {

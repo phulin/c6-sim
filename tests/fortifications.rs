@@ -2368,6 +2368,12 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
         .players
         .get_mut(PlayerId(1))
         .unwrap()
+        .technologies
+        .extend(["apprenticeship".into(), "industrialization".into()]);
+    s.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
         .resources
         .insert("coal".into(), 10);
     s.game.districts.get_mut(d).unwrap().kind = "oppidum".into();

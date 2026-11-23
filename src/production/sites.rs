@@ -14,6 +14,36 @@ pub fn wonder_site_reserved(game: &Game, plot: PlotId) -> bool {
     game.world.wonder_sites.contains_key(&plot)
 }
 
+pub(crate) fn pillaged_wonder_at(game: &Game, city: CityId, plot: PlotId) -> Option<&WonderKind> {
+    let state = game.cities.get(city)?;
+    let tile = game.board.get(plot)?;
+    if tile.owner != Some(state.owner) || !state.territory.contains(&plot) {
+        return None;
+    }
+    let kind = tile.wonder.as_ref()?;
+    if game.world.wonders.get(kind) != Some(&city)
+        || !game.world.pillaged_wonders.contains(kind)
+        || game.world.wonder_sites.get(&plot).is_some_and(|site| {
+            site.city != city || site.kind != *kind || site.status != ConstructionStatus::Complete
+        })
+    {
+        return None;
+    }
+    Some(kind)
+}
+
+pub(crate) fn pillaged_wonder_plots(
+    game: &Game,
+    city: CityId,
+) -> impl Iterator<Item = PlotId> + '_ {
+    game.cities
+        .get(city)
+        .filter(|_| !game.world.pillaged_wonders.is_empty())
+        .into_iter()
+        .flat_map(|state| state.territory.iter().copied())
+        .filter(move |&plot| pillaged_wonder_at(game, city, plot).is_some())
+}
+
 pub(crate) fn pillage_wonder(rules: &Ruleset, game: &mut Game, kind: WonderKind) {
     let Some(city) = game.world.operational_wonder(&kind) else {
         return;
@@ -25,6 +55,23 @@ pub(crate) fn pillage_wonder(rules: &Ruleset, game: &mut Game, kind: WonderKind)
     game.world.pillaged_wonders.insert(kind);
     crate::government::slots_changed(rules, game, owner, slots, false);
     if changes_power {
+        crate::environment::refresh_owner_free_power(rules, game, owner);
+    }
+}
+
+pub(crate) fn repair_wonder(rules: &Ruleset, game: &mut Game, plot: PlotId) {
+    let kind = game
+        .board
+        .get(plot)
+        .and_then(|tile| tile.wonder.clone())
+        .expect("validated repair Wonder");
+    let city = game.world.wonders[&kind];
+    let owner = game.cities.get(city).unwrap().owner;
+    let slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
+    crate::ordinary_content::register_wonder_policy_slot_grants(rules, game, owner, &kind);
+    game.world.pillaged_wonders.remove(&kind);
+    crate::government::slots_changed(rules, game, owner, slots);
+    if crate::environment::wonder_changes_free_power(rules, &kind) {
         crate::environment::refresh_owner_free_power(rules, game, owner);
     }
 }
@@ -116,16 +163,32 @@ pub(crate) fn complete_wonder_site(
 /// Destruction removes a physical footprint and its matching commitment. Historical
 /// completed-wonder grant claims live elsewhere and are deliberately preserved.
 pub fn wonder_site_removed(rules: &Ruleset, game: &mut Game, plot: PlotId) {
-    if let Some(site) = game.world.wonder_sites.get(&plot)
-        && site.status == ConstructionStatus::Complete
-        && game.world.operational_wonder(&site.kind).is_some()
-        && let Some(city) = game.cities.get(site.city)
+    let completed = match game.world.wonder_sites.get(&plot) {
+        Some(site) if site.status == ConstructionStatus::Complete => {
+            Some((site.kind.clone(), site.city))
+        }
+        None => game.board.get(plot).and_then(|tile| {
+            let kind = tile.wonder.as_ref()?;
+            Some((kind.clone(), *game.world.wonders.get(kind)?))
+        }),
+        _ => None,
+    };
+    if let Some((kind, city)) = &completed
+        && game.world.operational_wonder(kind).is_some()
+        && let Some(city) = game.cities.get(*city)
     {
-        let owner = city.owner;
-        let kind = site.kind.clone();
-        crate::ordinary_content::detach_wonder_policy_slot_grants(rules, game, owner, &kind);
+        crate::ordinary_content::detach_wonder_policy_slot_grants(rules, game, city.owner, kind);
     }
     remove_wonder_site(game, plot);
+    if let Some((kind, city)) = completed {
+        let repair = Production::Repair(crate::tactics::RepairTarget::Wonder(plot));
+        super::cancel_damaged_orders(rules, game, city, |item| item == &repair);
+        game.world.wonders.remove(&kind);
+        game.world.pillaged_wonders.remove(&kind);
+        if let Some(tile) = game.board.get_mut(plot) {
+            tile.wonder = None;
+        }
+    }
 }
 
 pub(crate) fn placed_wonder_site_removed(game: &mut Game, plot: PlotId) {
@@ -153,13 +216,6 @@ fn remove_wonder_site(game: &mut Game, plot: PlotId) {
         c.production_bank.queue.retain(|queued| queued != &item);
         if c.production.as_ref() == Some(&item) {
             c.production = None;
-        }
-    }
-    if site.status == ConstructionStatus::Complete {
-        game.world.wonders.remove(&site.kind);
-        game.world.pillaged_wonders.remove(&site.kind);
-        if let Some(tile) = game.board.get_mut(plot) {
-            tile.wonder = None;
         }
     }
     if let WonderLayout::Canal(plan) = &site.layout {

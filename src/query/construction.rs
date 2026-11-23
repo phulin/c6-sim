@@ -2653,10 +2653,17 @@ fn eligibility(
             &d.requirements
         }
         Production::Repair(target) => {
+            use crate::tactics::RepairTarget;
+
             if matches!(method, AcquisitionMethod::Purchase { .. }) {
                 return Err("repairs require city production".into());
             }
-            let id = target.district();
+            let stock = rules.id == crate::content::STOCK_RULESET_ID;
+            if matches!(target, RepairTarget::Wonder(_)) {
+                crate::tactics::validate_repair(rules, map.game, city, target)?;
+                return Ok(assessment);
+            }
+            let id = target.district().unwrap();
             let district = map
                 .districts
                 .get(&id)
@@ -2666,16 +2673,15 @@ fn eligibility(
                 return Err("unfinished district cannot be repaired".into());
             }
             // An existing district repair can proceed after new fallout.
-            let continuing_district_repair =
-                matches!(
-                    method,
-                    AcquisitionMethod::Production | AcquisitionMethod::QueuePromotion
-                ) && matches!(target, crate::tactics::RepairTarget::District(_));
+            let continuing_district_repair = matches!(
+                method,
+                AcquisitionMethod::Production | AcquisitionMethod::QueuePromotion
+            ) && matches!(target, RepairTarget::District(_));
             if !continuing_district_repair && map.contaminated.contains(&district.plot) {
                 return Err("repair district is contaminated by fallout".into());
             }
-            if district.kind == "city_center"
-                && matches!(target, crate::tactics::RepairTarget::District(_))
+            if (district.kind == "city_center" && matches!(target, RepairTarget::District(_))
+                || stock && matches!(target, RepairTarget::Building { .. }))
                 && map.game.units.iter().any(|(id, unit)| {
                     unit.hp > 0
                         && unit.plot == district.plot
@@ -2690,14 +2696,24 @@ fn eligibility(
                         })
                 })
             {
-                return Err("City Center repair is blocked by an occupying enemy".into());
+                let location = if district.kind == "city_center" {
+                    "City Center"
+                } else {
+                    "Building"
+                };
+                return Err(format!(
+                    "{location} repair is blocked by an occupying enemy"
+                ));
             }
             match target {
-                crate::tactics::RepairTarget::District(_) if district.pillaged => {}
-                crate::tactics::RepairTarget::District(_) => {
+                RepairTarget::District(_) if district.pillaged => {}
+                RepairTarget::District(_) => {
                     return Err("district is intact".into());
                 }
-                crate::tactics::RepairTarget::Building { building, .. } => {
+                RepairTarget::Building { building, .. } => {
+                    if building == "palace" {
+                        return Err("the Palace cannot be repaired manually".into());
+                    }
                     if district.pillaged {
                         return Err("repair district before its buildings".into());
                     }
@@ -2709,19 +2725,26 @@ fn eligibility(
                         .buildings
                         .get(building)
                         .ok_or("unknown repair building")?;
-                    if def
-                        .prerequisite_building
-                        .as_ref()
-                        .is_some_and(|key| !buildings.is_unpillaged(key))
-                        || !def.prerequisite_building_any.is_empty()
-                            && !def
-                                .prerequisite_building_any
-                                .iter()
-                                .any(|key| buildings.is_unpillaged(key))
+                    if stock
+                        && !crate::congress::production_allowed(
+                            rules,
+                            map.game,
+                            &Production::Building(building.into()),
+                        )
                     {
+                        return Err("production blocked by world congress".into());
+                    }
+                    if stock && !super::research_requirements_met(player, &def.requirements) {
+                        return Err("repair prerequisites unmet".into());
+                    }
+                    if stock && flood_at(map.game, district.plot) {
+                        return Err("Building repair plot is flooded".into());
+                    }
+                    if !crate::tactics::repair_building_prerequisites_met(rules, buildings, def) {
                         return Err("repair prerequisite building first".into());
                     }
                 }
+                RepairTarget::Wonder(_) => unreachable!("handled Wonder repair"),
             }
             return Ok(assessment);
         }

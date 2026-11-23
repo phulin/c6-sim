@@ -792,6 +792,20 @@ pub fn contextual_production_percent(
     id: CityId,
     production: &Production,
 ) -> i32 {
+    let plot = match production {
+        Production::District { plot, .. } | Production::Wonder { plot, .. } => Some(*plot),
+        _ => None,
+    };
+    contextual_production_percent_at(r, g, id, production, plot)
+}
+
+pub(crate) fn contextual_production_percent_at(
+    r: &Ruleset,
+    g: &Game,
+    id: CityId,
+    production: &Production,
+    construction_plot: Option<PlotId>,
+) -> i32 {
     if matches!(production, Production::Unit(_)) {
         return 0;
     }
@@ -804,18 +818,11 @@ pub fn contextual_production_percent(
         out -= 30;
     }
     if has(r, p, Trait::Iteru)
-        && matches!(
-            production,
-            Production::District { .. } | Production::Wonder { .. }
-        )
+        && construction_plot
+            .and_then(|plot| g.board.get(plot))
+            .is_some_and(|plot| plot.river)
     {
-        let plot = match production {
-            Production::District { plot, .. } | Production::Wonder { plot, .. } => Some(*plot),
-            _ => None,
-        };
-        if plot.and_then(|id| g.board.get(id)).is_some_and(|p| p.river) {
-            out += 15;
-        }
+        out += 15;
     }
     if has(r, p, Trait::GrandTour)
         && let Production::Wonder { kind, .. } = production

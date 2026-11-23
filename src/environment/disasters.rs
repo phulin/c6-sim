@@ -311,7 +311,8 @@ pub(super) fn damage_improvement(tile: &mut Plot, destroy: bool) -> bool {
     }
 }
 
-pub(super) fn pillage_buildings(district: &mut District) -> bool {
+pub(super) fn pillage_buildings(rules: &Ruleset, game: &mut Game, id: DistrictId) -> bool {
+    let district = game.districts.get(id).unwrap();
     let damaged: Vec<_> = district
         .buildings
         .unpillaged()
@@ -319,7 +320,7 @@ pub(super) fn pillage_buildings(district: &mut District) -> bool {
         .cloned()
         .collect();
     for kind in &damaged {
-        district.buildings.set_pillaged(kind, true);
+        crate::tactics::pillage_building(rules, game, id, kind);
     }
     !damaged.is_empty()
 }

@@ -2625,7 +2625,7 @@ pub(super) fn complete_production(
     let mut plaza_legacy_resolved = false;
     match item {
         Production::Repair(target) => {
-            crate::tactics::complete_repair(game, target);
+            crate::tactics::complete_repair(rules, game, target);
             crate::environment::refresh_city_free_power(rules, game, city);
             events.push(format!("City {} completed repair", city.0));
         }

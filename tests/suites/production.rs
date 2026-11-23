@@ -23,6 +23,8 @@ mod production_queue;
 mod production_rules;
 #[path = "../purchase_game_speed.rs"]
 mod purchase_game_speed;
+#[path = "../stock_building_wonder_repair.rs"]
+mod stock_building_wonder_repair;
 #[path = "../unit_availability.rs"]
 mod unit_availability;
 #[path = "../unit_economy_complete.rs"]

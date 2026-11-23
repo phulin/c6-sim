@@ -175,7 +175,7 @@ pub fn outer_mut(game: &mut Game, id: FortifiedSiteId) -> Option<&mut OuterDefen
         }
     }
 }
-pub(crate) fn record_attack(game: &mut Game, id: FortifiedSiteId) {
+fn record_damage(game: &mut Game, id: FortifiedSiteId) {
     let turn = game.turn;
     if let Some(f) = outer_mut(game, id) {
         f.last_damage_turn = Some(turn);
@@ -286,7 +286,7 @@ pub(crate) fn apply_site_damage(
     minimum_inner_hp: i32,
 ) -> bool {
     if outer_damage > 0 || inner > 0 {
-        record_attack(game, s.id);
+        record_damage(game, s.id);
     }
     let outer_damage = outer_damage.min(s.remaining);
     if outer_damage > 0 {
@@ -646,13 +646,12 @@ pub fn military_aftermath(rules: &Ruleset, game: &mut Game, plan: &CapturePlan) 
             .collect();
         for key in keys {
             let walls = wall_family(rules, &key);
-            let d = game.districts.get_mut(id).unwrap();
             if walls {
                 if !modern {
-                    d.buildings.remove(&key);
+                    game.districts.get_mut(id).unwrap().buildings.remove(&key);
                 }
             } else if key != "palace" {
-                d.buildings.set_pillaged(&key, true);
+                crate::tactics::pillage_building(rules, game, id, &key);
             }
         }
     }
@@ -703,9 +702,10 @@ pub(crate) fn defeat_district(
         d.pillaged = true;
         let keys: Vec<_> = d.buildings.installed().cloned().collect();
         for key in keys {
-            d.buildings.set_pillaged(&key, true);
+            crate::tactics::pillage_building(rules, game, district, &key);
         }
     }
+    let d = game.districts.get(district).unwrap();
     let plot = d.plot;
     let owner = game.cities.get(d.city).unwrap().owner;
     defeat_occupants(rules, game, &[plot], owner, killer, events);

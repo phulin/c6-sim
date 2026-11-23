@@ -988,6 +988,12 @@ fn actual_pillage_and_production_repair_clamp_without_restoring_removed_assignme
         "campus",
         &["library", "university", "research_lab"],
     );
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("chemistry".into());
     assign(&mut sim, owner, city, d, 3);
     let attacker = sim.game.players.ids().find(|p| *p != owner).unwrap();
     sim.game.active_player = attacker;
@@ -1027,6 +1033,23 @@ fn actual_pillage_and_production_repair_clamp_without_restoring_removed_assignme
         district: d,
         building: "research_lab".into(),
     };
+    assert!(
+        c6_sim::query::can_produce(
+            &sim.rules,
+            &sim.game,
+            city,
+            &Production::Repair(target.clone())
+        )
+        .unwrap_err()
+        .contains("occupying enemy")
+    );
+    sim.game.units.remove(unit).unwrap();
+    sim.game
+        .players
+        .get_mut(attacker)
+        .unwrap()
+        .units
+        .retain(|&id| id != unit);
     sim.execute(
         owner,
         Command::SetProduction {
@@ -1207,6 +1230,12 @@ fn actual_district_pillage_and_both_repairs_leave_assignments_empty() {
     use c6_sim::tactics::{Command as T, PillageTarget, RepairTarget};
     let (mut sim, owner, city) = fixture();
     let d = district(&mut sim, city, "campus", &["library"]);
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("writing".into());
     assign(&mut sim, owner, city, d, 1);
     let attacker = sim.game.players.ids().find(|p| *p != owner).unwrap();
     sim.game.active_player = attacker;
@@ -1253,6 +1282,25 @@ fn actual_district_pillage_and_both_repairs_leave_assignments_empty() {
         },
     ] {
         choose_required(&mut sim, owner);
+        if matches!(target, RepairTarget::Building { .. }) {
+            assert!(
+                c6_sim::query::can_produce(
+                    &sim.rules,
+                    &sim.game,
+                    city,
+                    &Production::Repair(target.clone())
+                )
+                .unwrap_err()
+                .contains("occupying enemy")
+            );
+            sim.game.units.remove(unit).unwrap();
+            sim.game
+                .players
+                .get_mut(attacker)
+                .unwrap()
+                .units
+                .retain(|&id| id != unit);
+        }
         sim.execute(
             owner,
             Command::SetProduction {

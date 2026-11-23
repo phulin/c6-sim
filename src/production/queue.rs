@@ -1,7 +1,7 @@
 //! Saved future orders share the city's existing placement and investment lifecycle.
 use super::{
-    SelectionPlan, apply_investment, apply_selection, contaminated_building_repair, continuous,
-    placed_district, plan_queue_activation, release_unstarted, retire_active,
+    SelectionPlan, apply_investment, apply_selection, continuous, placed_district,
+    plan_queue_activation, release_unstarted, retire_active, unavailable_building_repair,
 };
 use crate::{
     ids::CityId,
@@ -313,7 +313,7 @@ pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
                             || crate::fortifications::recovery(rules, item)
                                 && crate::fortifications::recovery_gate(rules, game, city).is_err()
                     }
-                    Some(item) => contaminated_building_repair(game, item),
+                    Some(item) => unavailable_building_repair(rules, game, city, item),
                     None => false,
                 };
                 if !reject_head {
@@ -373,17 +373,20 @@ pub(super) fn validate_queue(
             Production::Project(key) => {
                 rules.projects.contains_key(key.as_str()) && !continuous(rules, item)
             }
-            Production::Repair(target) => {
-                game.districts
-                    .get(target.district())
-                    .is_some_and(|d| d.city == city)
-                    && match target {
-                        crate::tactics::RepairTarget::District(_) => true,
-                        crate::tactics::RepairTarget::Building { building, .. } => {
-                            rules.buildings.contains_key(building)
-                        }
-                    }
-            }
+            Production::Repair(target) => match target {
+                crate::tactics::RepairTarget::District(id) => {
+                    game.districts.get(*id).is_some_and(|d| d.city == city)
+                }
+                crate::tactics::RepairTarget::Building { district, building } => {
+                    game.districts
+                        .get(*district)
+                        .is_some_and(|d| d.city == city)
+                        && rules.buildings.contains_key(building)
+                }
+                crate::tactics::RepairTarget::Wonder(plot) => {
+                    crate::production::pillaged_wonder_at(game, city, *plot).is_some()
+                }
+            },
         };
         if !valid {
             return Err("invalid production queue order".into());

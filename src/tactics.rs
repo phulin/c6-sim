@@ -603,12 +603,18 @@ fn set_infrastructure_damage(
         PillageTarget::District => {
             game.districts.get_mut(district.unwrap()).unwrap().pillaged = !repair
         }
-        PillageTarget::Building(k) => game
-            .districts
-            .get_mut(district.unwrap())
-            .unwrap()
-            .buildings
-            .set_pillaged(k, !repair),
+        PillageTarget::Building(k) => {
+            let district = district.unwrap();
+            if repair {
+                game.districts
+                    .get_mut(district)
+                    .unwrap()
+                    .buildings
+                    .set_pillaged(k, false);
+            } else {
+                pillage_building(rules, game, district, k);
+            }
+        }
     }
     if damage.district_target() {
         let city = game.districts.get(district.unwrap()).unwrap().city;
@@ -937,6 +943,7 @@ pub(crate) use pillage::{Plan as InfrastructurePlan, prepare as prepare_infrastr
 pub use pillage::{Plunder, pillage_reward, plunder, scaled_pillage_amount};
 mod repair;
 pub use repair::{RepairTarget, complete_repair, repair_candidates, repair_cost, validate_repair};
+pub(crate) use repair::{pillage_building, repair_building_prerequisites_met};
 mod coastal;
 pub(crate) use coastal::{Plan as CoastalRaidPlan, prepare as prepare_coastal_raid};
 mod civilian_actions;

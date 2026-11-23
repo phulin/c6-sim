@@ -312,8 +312,9 @@ pub(super) fn resolve_authored_accident(
                 if impact.pillage_district {
                     crate::religion::on_natural_disaster_district_pillaged(game, id);
                 }
+                let buildings_pillaged =
+                    impact.pillage_buildings && pillage_buildings(rules, game, id);
                 let d = game.districts.get_mut(id).unwrap();
-                let buildings_pillaged = impact.pillage_buildings && pillage_buildings(d);
                 if (buildings_pillaged || impact.pillage_district && !d.pillaged)
                     && let Some(city) = game.cities.get(d.city)
                 {

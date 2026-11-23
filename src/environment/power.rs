@@ -872,6 +872,30 @@ pub fn flood_barrier_cost(game: &Game, city: CityId) -> i32 {
         .saturating_mul(2 + half_meters)
         / 2
 }
+
+/// Whole Production for a stock Flood Barrier before Game Speed and Start Era.
+pub(crate) fn stock_flood_barrier_base_price(game: &Game, city: CityId) -> u64 {
+    let Some(city) = game.cities.get(city) else {
+        return 0;
+    };
+    let lowlands = city
+        .territory
+        .iter()
+        .filter(|&&plot| {
+            game.board
+                .get(plot)
+                .is_some_and(|tile| tile.owner == Some(city.owner))
+                && game
+                    .systems
+                    .environment
+                    .hazards
+                    .get(&plot)
+                    .is_some_and(|hazard| hazard.lowland.is_some())
+        })
+        .count() as u64;
+    80 * lowlands * (u64::from(game.systems.environment.climate_phase) + 1)
+}
+
 pub fn flood_barrier_maintenance_adjustment(game: &Game, city: CityId) -> i32 {
     if !buildings(game, city).any(|b| b == "flood_barrier") {
         return 0;
