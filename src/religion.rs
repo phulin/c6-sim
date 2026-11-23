@@ -73,6 +73,7 @@ pub struct State {
     /// The last majority religion persists while a city has no majority.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub last_majority: BTreeMap<CityId, ReligionId>,
+    /// Pending hundredths for authored pressure and snapshots predating stock Q8 pressure.
     #[serde(default)]
     pub fractional_pressure: BTreeMap<CityId, BTreeMap<ReligionId, i32>>,
     /// Remainders below one hundredth of pressure, with Game Speed as denominator.
@@ -1560,7 +1561,75 @@ struct PassivePressure {
     trade: i64,
 }
 
-fn settle_passive_pressure(
+pub(crate) fn restore_legacy_stock_passive_pressure(game: &mut Game) {
+    let state = &game.systems.religion;
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID
+        || (state.fractional_pressure.is_empty() && state.city_pressure_remainder.is_empty())
+    {
+        return;
+    }
+    let speed = i64::from(crate::environment::speed_percent(game));
+    let state = &mut game.systems.religion;
+    let mut carried: BTreeMap<_, BTreeMap<_, _>> = std::mem::take(&mut state.fractional_pressure)
+        .into_iter()
+        .map(|(city, pressures)| {
+            let numerators = pressures
+                .into_iter()
+                .map(|(religion, hundredths)| (religion, i64::from(hundredths) * speed))
+                .collect();
+            (city, numerators)
+        })
+        .collect();
+    for (city, remainders) in std::mem::take(&mut state.city_pressure_remainder) {
+        let pressures = carried.entry(city).or_default();
+        for (religion, remainder) in remainders {
+            *pressures.entry(religion).or_default() += i64::from(remainder);
+        }
+    }
+    for (city, pressures) in carried {
+        let mut additions = pressures
+            .into_iter()
+            .map(|(religion, numerator)| (religion, numerator * PRESSURE_SCALE / (100 * speed)))
+            .filter(|(_, raw)| *raw > 0)
+            .peekable();
+        if additions.peek().is_none() || !game.cities.contains(city) {
+            continue;
+        }
+        effects::initialize_population(game, city);
+        let secular = game.systems.religion.secular_pressure[&city];
+        let state = game.cities.get_mut(city).unwrap();
+        let before = majority(state);
+        for (religion, raw) in additions {
+            set_pressure_raw(state, religion, pressure_raw(state, religion) + raw);
+        }
+        // Reconstruct saved followers without publishing a new conversion.
+        recompute_with_secular(state, secular);
+        let current = majority(state);
+        if let Some(religion) = current {
+            state
+                .religion_status
+                .as_mut()
+                .unwrap()
+                .initiated
+                .insert(religion);
+        }
+        if let Some(religion) = current.or(before) {
+            game.systems.religion.last_majority.insert(city, religion);
+        }
+    }
+}
+
+fn settle_stock_passive_pressure(game: &mut Game, city: CityId, religion: ReligionId, raw: i64) {
+    effects::initialize_population(game, city);
+    let secular = game.systems.religion.secular_pressure[&city];
+    let state = game.cities.get_mut(city).unwrap();
+    let before = majority(state);
+    set_pressure_raw(state, religion, pressure_raw(state, religion) + raw);
+    recompute_city_followers(game, city, secular, before);
+    notify_majority_changed(game, city, before);
+}
+
+fn settle_authored_passive_pressure(
     game: &mut Game,
     city: CityId,
     religion: ReligionId,
@@ -1603,6 +1672,10 @@ fn settle_passive_pressure(
 pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> bool {
     use crate::civilization::traits::{Trait, has as has_trait};
 
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if stock {
+        restore_legacy_stock_passive_pressure(game);
+    }
     let Some(religion) = game
         .players
         .get(actor)
@@ -1631,25 +1704,30 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
         .flat_map(|(_, player)| player.cities.iter().copied())
         .collect();
     let mut trade_pressure: BTreeMap<(CityId, CityId), i64> = BTreeMap::new();
+    let mut operating_edges = BTreeSet::new();
+    let route_base = if stock { PRESSURE_SCALE } else { 100 };
     for (_, route) in game.trade_routes.iter() {
-        if !route.is_operating(game) {
+        if !route.is_operating(game)
+            || (stock && !operating_edges.insert((route.origin, route.destination)))
+        {
             continue;
         }
-        let multiplier = if game
+        let modifier = if game
             .players
             .get(route.owner)
             .is_some_and(|p| has_trait(rules, p, Trait::Dharma))
         {
-            2
+            100
         } else {
-            1
+            0
         };
         *trade_pressure
             .entry((route.origin, route.destination))
-            .or_default() += 100 * multiplier;
+            .or_default() += route_base + route_base * modifier / 100;
+        let reverse_base = route_base / 2;
         *trade_pressure
             .entry((route.destination, route.origin))
-            .or_default() += 50 * multiplier;
+            .or_default() += reverse_base + reverse_base * modifier / 100;
     }
 
     let speed = i64::from(crate::environment::speed_percent(game));
@@ -1677,32 +1755,33 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
         } else {
             0
         };
-        let has_site = city.districts.iter().any(|district| {
+        let has_district = city.districts.iter().any(|district| {
             game.districts.get(*district).is_some_and(|district| {
                 district_is(rules, &district.kind, "holy_site")
                     && crate::production::district_completed(district)
             })
         });
-        let jerusalem = has_site
+        let has_site = has_district
+            || game.world.wonders.iter().any(|(key, &city)| {
+                city == source
+                    && (stock || !game.world.pillaged_wonders.contains(key))
+                    && rules.wonders.get(key.as_str()).is_some_and(|w| {
+                        w.effects
+                            .contains(&crate::ordinary_content::WonderEffect::ProphetFoundingSite)
+                    })
+            });
+        let jerusalem = (has_district || (stock && has_site))
             && crate::diplomacy::has_suzerain_ability(
                 game,
                 source_owner,
                 crate::diplomacy::SuzerainAbility::Jerusalem,
             );
         let base = if holy_city == Some(source) || jerusalem {
-            400
-        } else if has_site
-            || game.world.operational_wonders().any(|(key, &city)| {
-                city == source
-                    && rules.wonders.get(key.as_str()).is_some_and(|w| {
-                        w.effects
-                            .contains(&crate::ordinary_content::WonderEffect::ProphetFoundingSite)
-                    })
-            })
-        {
-            200
+            4
+        } else if has_site {
+            2
         } else {
-            100
+            1
         };
         let prayers_bonus = match city.production.as_ref() {
             Some(Production::Project(key)) if key == "holy_site_prayers" => 100,
@@ -1711,7 +1790,12 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
         let percent = crate::diplomacy::religious_pressure_percent(game, source)
             + scripture_bonus
             + prayers_bonus;
-        let amount = base * percent / 100;
+        let amount = if stock {
+            let modified = base * PRESSURE_SCALE * i64::from(percent) / 100;
+            (modified * 100 / speed).clamp(0, i64::from(i32::MAX))
+        } else {
+            base * i64::from(percent)
+        };
         // Finish this source before reading any later city's majority.
         for &destination in &cities {
             if destination == source {
@@ -1722,7 +1806,7 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
                 .get(destination)
                 .is_some_and(|city| near(game, source_plot, city.plot, range));
             let addition = PassivePressure {
-                city: if nearby { i64::from(amount) } else { 0 },
+                city: if nearby { amount } else { 0 },
                 trade: trade_pressure
                     .get(&(source, destination))
                     .copied()
@@ -1740,7 +1824,23 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
                     religion,
                 )
             {
-                changed |= settle_passive_pressure(game, destination, religion, addition, speed);
+                if stock {
+                    settle_stock_passive_pressure(
+                        game,
+                        destination,
+                        religion,
+                        addition.city + addition.trade,
+                    );
+                    changed = true;
+                } else {
+                    changed |= settle_authored_passive_pressure(
+                        game,
+                        destination,
+                        religion,
+                        addition,
+                        speed,
+                    );
+                }
             }
         }
     }

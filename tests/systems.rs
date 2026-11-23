@@ -311,12 +311,8 @@ fn passive_pressure_converts_a_one_population_city_and_spreads_in_source_order()
         2
     );
     assert_eq!(
-        game.systems.religion.fractional_pressure[&target][&religion],
-        66
-    );
-    assert_eq!(
-        game.systems.religion.city_pressure_remainder[&target][&religion],
-        100
+        game.cities.get(target).unwrap().religious_pressure_subunits[&religion],
+        170
     );
     assert_eq!(
         game.cities.get(target).unwrap().religion_followers[&religion],
@@ -344,22 +340,21 @@ fn passive_pressure_converts_a_one_population_city_and_spreads_in_source_order()
         Some(religion)
     );
     assert_eq!(
-        game.cities
-            .get(relay)
-            .unwrap()
-            .religious_pressure
-            .get(&religion),
-        None
+        game.cities.get(relay).unwrap().religious_pressure[&religion],
+        0
     );
-    // The newly converted city has already spread, even though its pressure rounds down.
     assert_eq!(
-        game.systems.religion.fractional_pressure[&relay][&religion],
-        66
+        game.cities.get(relay).unwrap().religious_pressure_subunits[&religion],
+        170
     );
     religion::on_player_turn(&rules, &mut game, actor);
     assert_eq!(
         game.cities.get(relay).unwrap().religious_pressure[&religion],
         1
+    );
+    assert_eq!(
+        game.cities.get(relay).unwrap().religious_pressure_subunits[&religion],
+        84
     );
 }
 
@@ -437,7 +432,9 @@ fn empty_world() -> (c6_sim::rules::Ruleset, Game) {
         p.units.clear();
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for plot in game.board.plots.iter_mut().take(20) {
         plot.terrain = Terrain::Grassland;
         plot.hills = false;
