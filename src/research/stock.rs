@@ -1,0 +1,330 @@
+//! Prerequisite vector ordering for the ordinary Gathering Storm trees.
+
+use super::{ResearchKind, layout};
+use crate::{
+    model::{Era, Game},
+    rules::Ruleset,
+    standard_rules::definition_order,
+};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+};
+
+#[derive(Clone, Debug)]
+pub(crate) struct Graphs {
+    technologies: Option<Graph>,
+    civics: Option<Graph>,
+    config: layout::Config,
+    layout: layout::Layout,
+}
+
+impl Graphs {
+    fn new(rules: &Ruleset, game: &Game) -> Self {
+        Self {
+            technologies: Graph::new(rules, game, ResearchKind::Technology),
+            civics: Graph::new(rules, game, ResearchKind::Civic),
+            config: rules.future_layout.clone(),
+            layout: game.research_layout.clone(),
+        }
+    }
+
+    pub(super) fn get<'a>(rules: &Ruleset, game: &'a Game) -> Cow<'a, Self> {
+        match &game.systems.research_graphs {
+            Some(graphs)
+                if graphs.config == rules.future_layout
+                    && graphs.layout == game.research_layout =>
+            {
+                Cow::Borrowed(graphs)
+            }
+            _ => Cow::Owned(Self::new(rules, game)),
+        }
+    }
+
+    pub(super) fn shared(rules: &Ruleset, game: &Game) -> Arc<Self> {
+        match Self::get(rules, game) {
+            Cow::Borrowed(_) => Arc::clone(game.systems.research_graphs.as_ref().unwrap()),
+            Cow::Owned(graphs) => Arc::new(graphs),
+        }
+    }
+
+    pub(super) fn track(&self, kind: ResearchKind) -> Option<&Graph> {
+        match kind {
+            ResearchKind::Technology => self.technologies.as_ref(),
+            ResearchKind::Civic => self.civics.as_ref(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Graph {
+    ids: BTreeMap<&'static str, usize>,
+    keys: &'static [&'static str],
+    base_costs: Vec<i32>,
+    prerequisites: Vec<Vec<usize>>,
+    paths: Vec<Vec<&'static str>>,
+}
+
+impl Graph {
+    pub(super) fn new(rules: &Ruleset, game: &Game, kind: ResearchKind) -> Option<Self> {
+        if rules.id != crate::content::STOCK_RULESET_ID {
+            return None;
+        }
+        let keys = match kind {
+            ResearchKind::Technology => definition_order::TECHNOLOGIES,
+            ResearchKind::Civic => definition_order::CIVICS,
+        };
+        let ids: BTreeMap<_, _> = keys
+            .iter()
+            .enumerate()
+            .map(|(id, &key)| (key, id))
+            .collect();
+        let mut base_costs = vec![0; keys.len()];
+        let mut dependents = vec![Vec::new(); keys.len()];
+        let mut indegree = vec![0; keys.len()];
+        // Authored changes fall back per route. The global sort still sees every
+        // stock definition and each generated entry, regardless of disclosure.
+        for &(key, _, era, base_cost, parents) in crate::standard_rules::stock_tree_rows(kind) {
+            let id = ids[key];
+            let (cost, parents) = if era == Era::Future {
+                let node = game.research_layout.track(kind).get(key)?;
+                (
+                    node.cost,
+                    node.prerequisites
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                (base_cost * 100, parents.to_vec())
+            };
+            base_costs[id] = cost;
+            indegree[id] = parents.len();
+            for parent in parents {
+                dependents[*ids.get(parent)?].push(id);
+            }
+        }
+        let mut work: Vec<_> = base_costs
+            .iter()
+            .enumerate()
+            .map(|(id, &cost)| Candidate {
+                id,
+                score: if indegree[id] == 0 {
+                    i32::MAX
+                } else {
+                    cost.max(1)
+                },
+            })
+            .collect();
+
+        // The graph is traversed even through owned nodes. Guard against cycles in
+        // authored state before doing that traversal without a visited cutoff.
+        let mut ready: Vec<_> = (0..keys.len()).filter(|&id| indegree[id] == 0).collect();
+        let mut reached = 0;
+        while let Some(id) = ready.pop() {
+            reached += 1;
+            for &child in &dependents[id] {
+                indegree[child] -= 1;
+                if indegree[child] == 0 {
+                    ready.push(child);
+                }
+            }
+        }
+        if reached != keys.len() {
+            return None;
+        }
+
+        let mut prerequisites = vec![Vec::new(); keys.len()];
+        while !work.is_empty() {
+            sort_candidates(&mut work);
+            let parent = work.pop().expect("nonempty research work list");
+            for &child in &dependents[parent.id] {
+                prerequisites[child].push(parent.id);
+            }
+        }
+        let paths = (0..keys.len())
+            .map(|id| path(id, &prerequisites, keys))
+            .collect();
+        Some(Self {
+            ids,
+            keys,
+            base_costs,
+            prerequisites,
+            paths,
+        })
+    }
+
+    pub(super) fn matches_path(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        kind: ResearchKind,
+        items: &[&str],
+    ) -> bool {
+        if rules.id != crate::content::STOCK_RULESET_ID {
+            return false;
+        }
+        items.iter().all(|&key| {
+            let id = self.ids[key];
+            let parents = &self.prerequisites[id];
+            layout::resolve(rules, game, kind, key).is_some_and(|node| {
+                node.cost == self.base_costs[id]
+                    && node.prerequisites.len() == parents.len()
+                    && parents.iter().all(|&id| {
+                        node.prerequisites
+                            .iter()
+                            .any(|parent| parent == self.keys[id])
+                    })
+            })
+        })
+    }
+
+    pub(super) fn ordered_items(&self, destination: &str) -> Option<&[&'static str]> {
+        Some(&self.paths[*self.ids.get(destination)?])
+    }
+}
+
+fn path(
+    destination: usize,
+    prerequisites: &[Vec<usize>],
+    keys: &[&'static str],
+) -> Vec<&'static str> {
+    let mut pending = VecDeque::from([destination]);
+    let mut result = Vec::new();
+    while let Some(id) = pending.pop_front() {
+        pending.extend(&prerequisites[id]);
+        if let Some(previous) = result.iter().position(|&earlier| earlier == id) {
+            result.remove(previous);
+        }
+        result.push(id);
+    }
+    result.into_iter().rev().map(|id| keys[id]).collect()
+}
+
+#[derive(Clone, Copy)]
+struct Candidate {
+    id: usize,
+    score: i32,
+}
+
+// Each extraction sorts the remaining, already-permuted work list. The
+// partition swaps contribute to the order in which equal prices are removed.
+fn sort_candidates(work: &mut [Candidate]) {
+    partition_ranges(work, 2 * work.len().ilog2());
+    for i in 1..work.len() {
+        let candidate = work[i];
+        let mut j = i;
+        while j > 0 && work[j - 1].score < candidate.score {
+            work[j] = work[j - 1];
+            j -= 1;
+        }
+        work[j] = candidate;
+    }
+}
+
+fn partition_ranges(work: &mut [Candidate], depth: u32) {
+    if work.len() <= 28 {
+        return;
+    }
+    if depth == 0 {
+        work.sort_unstable_by_key(|candidate| std::cmp::Reverse(candidate.score));
+        return;
+    }
+    let last = work.len() - 1;
+    let mut scores = [work[0].score, work[work.len() / 2].score, work[last].score];
+    scores.sort_unstable();
+    let pivot = scores[1];
+    let (mut left, mut right) = (0, last);
+    loop {
+        while work[left].score > pivot {
+            left += 1;
+        }
+        while work[right].score < pivot {
+            right -= 1;
+        }
+        if left >= right {
+            break;
+        }
+        work.swap(left, right);
+        left += 1;
+        right -= 1;
+    }
+    let (first, second) = work.split_at_mut(left);
+    partition_ranges(first, depth - 1);
+    partition_ranges(second, depth - 1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        rng::Rng,
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn global_cost_sort_keeps_native_ties_even_behind_hidden_future_research() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                width: 24,
+                height: 16,
+                major_players: 2,
+                city_states: 0,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let cases = [
+            (
+                95,
+                &[][..],
+                [
+                    "code_of_laws",
+                    "foreign_trade",
+                    "craftsmanship",
+                    "early_empire",
+                    "state_workforce",
+                    "political_philosophy",
+                ],
+            ),
+            (
+                39,
+                &["cultural_hegemony"][..],
+                [
+                    "code_of_laws",
+                    "craftsmanship",
+                    "foreign_trade",
+                    "state_workforce",
+                    "early_empire",
+                    "political_philosophy",
+                ],
+            ),
+        ];
+        for (seed, second_group, expected) in cases {
+            game.research_layout =
+                layout::generate(&rules, &mut Rng::stock_gameplay(seed)).unwrap();
+            assert!(
+                game.research_layout
+                    .civics
+                    .iter()
+                    .filter(|(_, node)| node.cost == 330_000)
+                    .map(|(key, _)| key.as_str())
+                    .eq(second_group.iter().copied())
+            );
+            let graphs = Graphs::get(&rules, &game);
+            let civic = graphs.track(ResearchKind::Civic).unwrap();
+            let technology = graphs.track(ResearchKind::Technology).unwrap();
+            assert_eq!(
+                civic.ordered_items("political_philosophy"),
+                Some(expected.as_slice())
+            );
+            assert_eq!(
+                technology.ordered_items("celestial_navigation"),
+                Some(["sailing", "astrology", "celestial_navigation"].as_slice())
+            );
+        }
+    }
+}

@@ -335,6 +335,7 @@ impl<'g> PlayerView<'g> {
             Command::ChooseResearch { .. }
             | Command::ChooseCivic { .. }
             | Command::ChooseResearchDestination { .. }
+            | Command::AppendResearchDestination { .. }
             | Command::CancelResearchDestination { .. } => {
                 Ok(self.is_alive() && self.research_choices().contains(command) == Some(true))
             }
@@ -506,14 +507,43 @@ impl<'g> PlayerView<'g> {
         kind: ResearchKind,
         destination: &str,
     ) -> Option<planning::Plan> {
-        match self.research {
-            Some(compiled) => compiled.plan(self.game, self.player, kind, destination),
-            None => planning::plan(self.rules, self.game, self.player, kind, destination),
-        }
+        planning::plan(
+            self.rules,
+            self.game,
+            self.player,
+            kind,
+            destination,
+            self.research,
+        )
     }
 
-    /// Selectable research commands for one tree, in direct, destination and
-    /// cancellation order. Future Era choices follow the actor's disclosures.
+    /// The selected task followed by its scheduled successors in this tree.
+    pub fn research_queue(&self, kind: ResearchKind) -> Vec<String> {
+        crate::research::scheduled_items(self.rules, self.game, self.player, kind)
+            .into_iter()
+            .filter(|key| layout::revealed(self.rules, self.game, kind, self.player, key))
+            .map(|key| key.to_string())
+            .collect()
+    }
+
+    /// Quote the resulting schedule and total cost of appending a disclosed destination.
+    pub fn research_append_quote(
+        &self,
+        kind: ResearchKind,
+        destination: &str,
+    ) -> Option<planning::Plan> {
+        crate::research::SelectionPlan::append_quote(
+            self.rules,
+            self.game,
+            self.player,
+            kind,
+            destination,
+            self.research,
+        )
+    }
+
+    /// Selectable direct, replacement, append, and cancellation commands for one tree.
+    /// Future Era choices follow the actor's disclosures.
     pub fn research_options(&self, kind: ResearchKind) -> Vec<Command> {
         if self.game.phase == Phase::Decisions && self.is_alive() {
             self.research_choices().track(kind).collect()

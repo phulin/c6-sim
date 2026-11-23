@@ -3,13 +3,21 @@ use crate::{
     model::Era,
     rules::{ResearchCompletionReward, ResearchDef, Ruleset},
 };
-type Row = (
+pub(crate) type Row = (
     &'static str,
     &'static str,
     Era,
     i32,
     &'static [&'static str],
 );
+
+pub(crate) fn stock_tree_rows(kind: crate::research::ResearchKind) -> &'static [Row] {
+    use crate::research::ResearchKind::{Civic, Technology};
+    match kind {
+        Technology => TECHNOLOGIES,
+        Civic => CIVICS,
+    }
+}
 #[rustfmt::skip]
 const TECHNOLOGIES: &[Row] = &[
     ("animal_husbandry", "Animal Husbandry", Era::Ancient, 25, &[]),

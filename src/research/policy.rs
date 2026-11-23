@@ -56,6 +56,19 @@ impl<'a> Choices<'a> {
                     )
                 })
                 .is_some(),
+            Command::AppendResearchDestination { kind, destination } => self
+                .player
+                .and_then(|player| {
+                    SelectionPlan::append(
+                        self.rules,
+                        self.game,
+                        player,
+                        *kind,
+                        destination,
+                        self.compiled,
+                    )
+                })
+                .is_some(),
             Command::CancelResearchDestination { kind } => self
                 .player
                 .and_then(|player| SelectionPlan::cancel_destination(player, *kind))
@@ -68,24 +81,36 @@ impl<'a> Choices<'a> {
     pub(crate) fn track(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
         self.direct(kind)
             .chain(self.destinations(kind))
+            .chain(self.append_destinations(kind))
             .chain(self.cancel(kind))
     }
 
-    pub(crate) fn destinations(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
+    fn reachable_destinations(&self, kind: ResearchKind) -> Vec<&str> {
         self.player
             .map_or_else(Vec::new, |player| match self.compiled {
                 Some(graph) => graph.reachable_destinations(player, kind),
                 None => planning::reachable_destinations(self.rules, self.game, player, kind),
             })
+    }
+
+    pub(crate) fn destinations(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
+        self.reachable_destinations(kind)
             .into_iter()
-            .filter_map(move |key| {
-                self.player
-                    .filter(|player| kind.track(player).is_new_destination(key))
-                    .map(|_| Command::ChooseResearchDestination {
-                        kind,
-                        destination: key.to_owned(),
-                    })
+            .map(move |key| Command::ChooseResearchDestination {
+                kind,
+                destination: key.to_owned(),
             })
+            .filter(|command| self.contains(command) == Some(true))
+    }
+
+    pub(crate) fn append_destinations(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
+        self.reachable_destinations(kind)
+            .into_iter()
+            .map(move |key| Command::AppendResearchDestination {
+                kind,
+                destination: key.to_owned(),
+            })
+            .filter(|command| self.contains(command) == Some(true))
     }
 
     pub(crate) fn cancel(&self, kind: ResearchKind) -> Option<Command> {
@@ -211,6 +236,7 @@ mod tests {
             Command::ChooseResearch { .. } => kind == ResearchKind::Technology,
             Command::ChooseCivic { .. } => kind == ResearchKind::Civic,
             Command::ChooseResearchDestination { kind: other, .. }
+            | Command::AppendResearchDestination { kind: other, .. }
             | Command::CancelResearchDestination { kind: other } => *other == kind,
             _ => false,
         }
@@ -257,7 +283,14 @@ mod tests {
                             },
                             ResearchKind::Civic => Command::ChooseCivic { civic: key.into() },
                         };
-                        [direct, destination(kind, key)]
+                        [
+                            direct,
+                            destination(kind, key),
+                            Command::AppendResearchDestination {
+                                kind,
+                                destination: key.to_owned(),
+                            },
+                        ]
                     })
                     .chain([Command::CancelResearchDestination { kind }])
                 {

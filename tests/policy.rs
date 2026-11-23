@@ -125,6 +125,10 @@ fn mandatory_choices_precede_budget_and_end_turn() {
                     kind: ResearchKind::Technology,
                     ..
                 }
+                | Command::AppendResearchDestination {
+                    kind: ResearchKind::Technology,
+                    ..
+                }
         ));
         last = Some(choice);
     }

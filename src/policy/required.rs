@@ -324,9 +324,17 @@ mod tests {
                     | Command::ChooseResearchDestination {
                         kind: ResearchKind::Technology,
                         ..
+                    }
+                    | Command::AppendResearchDestination {
+                        kind: ResearchKind::Technology,
+                        ..
                     } => seen[4] = true,
                     Command::ChooseCivic { .. }
                     | Command::ChooseResearchDestination {
+                        kind: ResearchKind::Civic,
+                        ..
+                    }
+                    | Command::AppendResearchDestination {
                         kind: ResearchKind::Civic,
                         ..
                     } => seen[5] = true,

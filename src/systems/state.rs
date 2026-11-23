@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SystemsState {
     #[serde(skip)]
+    pub(crate) research_graphs: Option<std::sync::Arc<crate::research::StockGraphs>>,
+    #[serde(skip)]
     pub(crate) building_names:
         Option<std::sync::Arc<crate::rules::compiled_buildings::BuildingNames>>,
     #[serde(skip)]

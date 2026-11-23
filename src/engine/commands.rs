@@ -110,6 +110,10 @@ pub enum Command {
         kind: crate::research::ResearchKind,
         destination: String,
     },
+    AppendResearchDestination {
+        kind: crate::research::ResearchKind,
+        destination: String,
+    },
     CancelResearchDestination {
         kind: crate::research::ResearchKind,
     },
@@ -187,12 +191,20 @@ impl Obligation {
                 Command::ChooseResearchDestination {
                     kind: ResearchKind::Technology,
                     ..
+                }
+                | Command::AppendResearchDestination {
+                    kind: ResearchKind::Technology,
+                    ..
                 },
             )
             | (Self::Civic, Command::ChooseCivic { .. })
             | (
                 Self::Civic,
                 Command::ChooseResearchDestination {
+                    kind: ResearchKind::Civic,
+                    ..
+                }
+                | Command::AppendResearchDestination {
                     kind: ResearchKind::Civic,
                     ..
                 },

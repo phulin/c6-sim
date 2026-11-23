@@ -3,12 +3,17 @@ pub mod layout;
 pub mod membership;
 pub mod planning;
 pub(crate) mod policy;
+mod stock;
 mod track;
 
+pub(crate) use stock::Graphs as StockGraphs;
 use track::TrackDomain;
 pub use track::{ResearchInvestments, ResearchKey};
 
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use planning::Compiled;
 use serde::{Deserialize, Serialize};
@@ -18,6 +23,33 @@ use crate::{
     model::{Era, Game, Key, Player, PlayerKind},
     rules::{ResearchDef, Ruleset},
 };
+
+pub(crate) fn initialize_graphs(rules: &Ruleset, game: &mut Game) {
+    game.systems.research_graphs = Some(StockGraphs::shared(rules, game));
+}
+
+pub(crate) fn restore_legacy_queues(rules: &Ruleset, game: &mut Game) {
+    let mut restored = Vec::new();
+    for (actor, player) in game.players.iter() {
+        for kind in ResearchKind::ALL {
+            let track = kind.track(player);
+            if track.queue.is_some() {
+                continue;
+            }
+            let Some(destination) = track.destination.as_deref() else {
+                continue;
+            };
+            if planning::is_stock_destination(rules, game, kind, destination)
+                && let Some(items) = planning::legacy_items(rules, game, player, kind, destination)
+            {
+                restored.push((actor, kind, items.into_iter().skip(1).collect()));
+            }
+        }
+    }
+    for (actor, kind, tail) in restored {
+        kind.track_mut(game.players.get_mut(actor).unwrap()).queue = Some(tail);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResearchKind {
@@ -120,9 +152,12 @@ impl ResearchKind {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchTrack {
     pub selected: Option<ResearchKey>,
-    /// An external tree destination whose unfinished prerequisites determine selection.
+    /// The endpoint of the current destination order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination: Option<ResearchKey>,
+    /// Scheduled tasks after `selected`. Absent for a direct selection or an authored route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<Vec<ResearchKey>>,
     pub investments: ResearchInvestments,
     pub overflow: i32,
     /// Completions after the first discovery of this track's repeatable item.
@@ -130,6 +165,10 @@ pub struct ResearchTrack {
 }
 
 impl ResearchTrack {
+    pub fn scheduled(&self) -> impl Iterator<Item = &ResearchKey> {
+        self.selected.iter().chain(self.queue.iter().flatten())
+    }
+
     pub fn invested(&self, key: &str) -> i32 {
         self.investments.get(key).copied().unwrap_or(0)
     }
@@ -146,6 +185,7 @@ impl ResearchTrack {
         for key in [&mut self.selected, &mut self.destination]
             .into_iter()
             .flatten()
+            .chain(self.queue.iter_mut().flatten())
         {
             key.bind(domain);
         }
@@ -156,6 +196,7 @@ impl ResearchTrack {
         for key in [&mut self.selected, &mut self.destination]
             .into_iter()
             .flatten()
+            .chain(self.queue.iter_mut().flatten())
         {
             key.unbind();
         }
@@ -299,6 +340,8 @@ enum SelectionChange {
     Select {
         key: ResearchKey,
         destination: Option<ResearchKey>,
+        queue: Option<Vec<ResearchKey>>,
+        start: bool,
     },
     CancelDestination,
 }
@@ -311,7 +354,9 @@ impl SelectionPlan {
         kind: ResearchKind,
         key: &str,
     ) -> bool {
-        kind.track(player).selected.as_deref() != Some(key)
+        let track = kind.track(player);
+        (track.selected.as_deref() != Some(key)
+            || track.queue.as_ref().is_some_and(|tail| !tail.is_empty()))
             && kind.available(rules, game, player, key)
     }
 
@@ -327,6 +372,8 @@ impl SelectionPlan {
             change: SelectionChange::Select {
                 key: kind.track(player).key(key),
                 destination: None,
+                queue: None,
+                start: kind.track(player).selected.as_deref() != Some(key),
             },
         })
     }
@@ -339,18 +386,83 @@ impl SelectionPlan {
         destination: &str,
         compiled: Option<&Compiled>,
     ) -> Option<Self> {
-        if !kind.track(player).is_new_destination(destination) {
+        let track = kind.track(player);
+        let planning::Schedule { mut items, stock } =
+            planning::selection_items(rules, game, player, kind, destination, compiled)?;
+        if if stock && track.queue.is_some() {
+            track.scheduled().eq(&items)
+        } else {
+            !track.is_new_destination(destination)
+        } {
             return None;
         }
-        let destination = kind.track(player).key(destination);
-        let key = next_destination(rules, game, player, kind, &destination, compiled)?;
+        let key = items.remove(0);
         Some(Self {
             kind,
             change: SelectionChange::Select {
+                start: !stock || track.selected.as_ref() != Some(&key),
                 key,
-                destination: Some(destination),
+                destination: Some(track.key(destination)),
+                queue: stock.then_some(items),
             },
         })
+    }
+
+    pub(crate) fn append(
+        rules: &Ruleset,
+        game: &Game,
+        player: &Player,
+        kind: ResearchKind,
+        destination: &str,
+        compiled: Option<&Compiled>,
+    ) -> Option<Self> {
+        let track = kind.track(player);
+        let addition = planning::selection_items(rules, game, player, kind, destination, compiled)?;
+        let mut items = scheduled_items(rules, game, player, kind);
+        let previous_len = items.len();
+        for key in addition.items {
+            if !items.contains(&key) {
+                items.push(key);
+            }
+        }
+        if items.len() == previous_len {
+            return None;
+        }
+        let destination = items.last()?.clone();
+        let key = items.remove(0);
+        Some(Self {
+            kind,
+            change: SelectionChange::Select {
+                start: track.selected.is_none(),
+                key,
+                destination: Some(destination),
+                queue: Some(items),
+            },
+        })
+    }
+
+    pub(crate) fn append_quote(
+        rules: &Ruleset,
+        game: &Game,
+        player: &Player,
+        kind: ResearchKind,
+        destination: &str,
+        compiled: Option<&Compiled>,
+    ) -> Option<planning::Plan> {
+        let plan = Self::append(rules, game, player, kind, destination, compiled)?;
+        let SelectionChange::Select { key, queue, .. } = &plan.change else {
+            unreachable!("append always prepares selection");
+        };
+        Some(planning::quote_items(
+            rules,
+            game,
+            player,
+            kind,
+            std::iter::once(key)
+                .chain(queue.iter().flatten())
+                .filter(|key| layout::revealed(rules, game, kind, player, key))
+                .map(|key| &**key),
+        ))
     }
 
     pub(crate) fn cancel_destination(player: &Player, kind: ResearchKind) -> Option<Self> {
@@ -369,10 +481,19 @@ impl SelectionPlan {
     ) -> Result<(), String> {
         let track = self.kind.track_mut(game.players.get_mut(actor).unwrap());
         match self.change {
-            SelectionChange::Select { key, destination } => {
+            SelectionChange::Select {
+                key,
+                destination,
+                queue,
+                start,
+            } => {
                 let available = i64::from(track.overflow);
                 track.destination = destination;
                 track.selected = Some(key.clone());
+                track.queue = queue;
+                if !start {
+                    return Ok(());
+                }
                 if self.kind.is_civic()
                     && crate::congress::on_civic_selected_with_planning(
                         rules, game, actor, compiled,
@@ -384,10 +505,27 @@ impl SelectionPlan {
             }
             SelectionChange::CancelDestination => {
                 track.destination = None;
+                track.queue = None;
                 Ok(())
             }
         }
     }
+}
+
+pub(crate) fn scheduled_items(
+    rules: &Ruleset,
+    game: &Game,
+    player: &Player,
+    kind: ResearchKind,
+) -> Vec<ResearchKey> {
+    let track = kind.track(player);
+    if track.queue.is_none()
+        && let Some(destination) = track.destination.as_deref()
+        && let Some(items) = planning::legacy_items(rules, game, player, kind, destination)
+    {
+        return items;
+    }
+    track.scheduled().cloned().collect()
 }
 
 fn next_destination(
@@ -415,7 +553,23 @@ pub(crate) fn advance_destination(
     compiled: Option<&Compiled>,
 ) {
     let player = game.players.get(actor).unwrap();
-    let Some(destination) = kind.track(player).destination.as_ref() else {
+    let track = kind.track(player);
+    if let Some(queue) = &track.queue {
+        if track.selected.is_some() {
+            return;
+        }
+        let next = queue.iter().position(|key| !kind.completed(player, key));
+        let track = kind.track_mut(game.players.get_mut(actor).unwrap());
+        if let Some(next) = next {
+            let queue = track.queue.as_mut().expect("scheduled research");
+            track.selected = queue.drain(..=next).next_back();
+        } else {
+            track.queue = None;
+            track.destination = None;
+        }
+        return;
+    }
+    let Some(destination) = track.destination.as_ref() else {
         return;
     };
     let next = next_destination(rules, game, player, kind, destination, compiled);
@@ -705,7 +859,28 @@ pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> 
         {
             return Err(format!("invalid selected research: {key}"));
         }
-        if let Some(destination) = &track.destination {
+        if let Some(queue) = &track.queue {
+            let endpoint = queue.last().or(track.selected.as_ref());
+            if track.selected.is_none() || endpoint != track.destination.as_ref() {
+                return Err("invalid research queue endpoint".into());
+            }
+            let mut scheduled = BTreeSet::new();
+            for key in track.scheduled() {
+                let node = layout::resolve(rules, game, kind, key)
+                    .ok_or_else(|| format!("unknown queued research: {key}"))?;
+                if !kind.completed(player, key)
+                    && (!layout::revealed(rules, game, kind, player, key)
+                        || !node.prerequisites.iter().all(|parent| {
+                            kind.completed(player, parent) || scheduled.contains(parent.as_str())
+                        }))
+                {
+                    return Err(format!("unavailable queued research: {key}"));
+                }
+                if !scheduled.insert(&**key) {
+                    return Err(format!("duplicate queued research: {key}"));
+                }
+            }
+        } else if let Some(destination) = &track.destination {
             let next = planning::next_item(rules, game, player, kind, destination);
             if next.is_none() || next != track.selected.as_deref() {
                 return Err(format!("invalid research destination: {destination}"));

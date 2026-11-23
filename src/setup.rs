@@ -734,6 +734,7 @@ pub fn new_game_with_roster(
         rng,
         systems: Default::default(),
     };
+    crate::research::initialize_graphs(rules, &mut game);
     game.bind_district_types(rules);
     game.bind_wonder_types(rules);
     game.bind_improvement_types(rules);

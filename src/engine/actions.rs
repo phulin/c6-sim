@@ -540,6 +540,18 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             .ok_or("research destination unavailable")?;
             return Ok(PreparedAction::SelectResearch(plan));
         }
+        Command::AppendResearchDestination { kind, destination } => {
+            let plan = research::SelectionPlan::append(
+                rules,
+                game,
+                p,
+                *kind,
+                destination,
+                compiled.map(|(research, _)| research),
+            )
+            .ok_or("research queue cannot append this destination")?;
+            return Ok(PreparedAction::SelectResearch(plan));
+        }
         Command::CancelResearchDestination { kind } => {
             let plan = research::SelectionPlan::cancel_destination(p, *kind)
                 .ok_or("no research destination to cancel")?;
@@ -1626,6 +1638,7 @@ fn apply_legacy(
         Command::ChooseResearch { .. }
         | Command::ChooseCivic { .. }
         | Command::ChooseResearchDestination { .. }
+        | Command::AppendResearchDestination { .. }
         | Command::CancelResearchDestination { .. } => {
             unreachable!("research selections carry a prepared action")
         }

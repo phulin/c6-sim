@@ -55,6 +55,7 @@ impl Activation {
                 Command::ChooseResearch { .. }
                     | Command::ChooseCivic { .. }
                     | Command::ChooseResearchDestination { .. }
+                    | Command::AppendResearchDestination { .. }
                     | Command::CancelResearchDestination { .. }
                     | Command::SetProduction { .. }
                     | Command::EditProductionQueue { .. }

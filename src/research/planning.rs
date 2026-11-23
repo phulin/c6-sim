@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use super::membership::{CivicId, Domain, Domains, ResearchMembership, TechnologyId};
 use super::track::TrackDomain;
-use super::{ResearchKey, ResearchKind, full_cost, layout, price_from_base, remaining_at_price};
+use super::{ResearchKey, ResearchKind, full_cost, layout, remaining_at_price, stock};
 use crate::{
     ids::Id,
-    model::{Era, Game, Key, Player},
+    model::{Game, Key, Player},
     rules::Ruleset,
 };
 
@@ -25,7 +25,7 @@ pub struct Step {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
-    /// Ordered unfinished prerequisites followed by the destination.
+    /// Ordered tasks. A completed task already in the queue can still appear here.
     pub steps: Vec<Step>,
     /// Current total after applying the track's banked overflow once.
     pub remaining_ordinary_cost: i64,
@@ -128,6 +128,103 @@ fn ordered_items<'a>(
     )
 }
 
+pub(super) struct Schedule {
+    pub(super) items: Vec<ResearchKey>,
+    pub(super) stock: bool,
+}
+
+fn stock_path<'a>(
+    graphs: &'a stock::Graphs,
+    rules: &Ruleset,
+    game: &Game,
+    kind: ResearchKind,
+    destination: &str,
+) -> Option<&'a [&'static str]> {
+    let graph = graphs.track(kind)?;
+    let items = graph.ordered_items(destination)?;
+    graph
+        .matches_path(rules, game, kind, items)
+        .then_some(items)
+}
+
+pub(super) fn is_stock_destination(
+    rules: &Ruleset,
+    game: &Game,
+    kind: ResearchKind,
+    destination: &str,
+) -> bool {
+    stock_path(
+        &stock::Graphs::get(rules, game),
+        rules,
+        game,
+        kind,
+        destination,
+    )
+    .is_some()
+}
+
+/// Resolve the same ordered plan for selection and for its quote.
+pub(super) fn selection_items(
+    rules: &Ruleset,
+    game: &Game,
+    player: &Player,
+    kind: ResearchKind,
+    destination: &str,
+    compiled: Option<&Compiled>,
+) -> Option<Schedule> {
+    if kind.completed(player, destination) {
+        return None;
+    }
+    let fallback;
+    let graphs = match compiled {
+        Some(compiled) => &compiled.stock_graphs,
+        None => {
+            fallback = stock::Graphs::get(rules, game);
+            &*fallback
+        }
+    };
+    let track = kind.track(player);
+    if let Some(items) = stock_path(graphs, rules, game, kind, destination) {
+        let mut scheduled = Vec::new();
+        for &key in items {
+            if kind.completed(player, key) {
+                continue;
+            }
+            if !layout::revealed(rules, game, kind, player, key) {
+                return None;
+            }
+            scheduled.push(track.key(key));
+        }
+        return Some(Schedule {
+            items: scheduled,
+            stock: true,
+        });
+    }
+    let items = match compiled {
+        Some(compiled) => compiled.authored_items(player, kind, destination),
+        None => legacy_items(rules, game, player, kind, destination),
+    }?;
+    Some(Schedule {
+        items,
+        stock: false,
+    })
+}
+
+pub(super) fn legacy_items(
+    rules: &Ruleset,
+    game: &Game,
+    player: &Player,
+    kind: ResearchKind,
+    destination: &str,
+) -> Option<Vec<ResearchKey>> {
+    Some(
+        ordered_items(rules, game, player, kind, destination)?
+            .into_iter()
+            .map(|key| kind.track(player).key(key))
+            .collect(),
+    )
+}
+
 pub(super) fn next_item<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -147,15 +244,40 @@ pub(crate) fn plan(
     player: &Player,
     kind: ResearchKind,
     destination: &str,
+    compiled: Option<&Compiled>,
 ) -> Option<Plan> {
-    let items = ordered_items(rules, game, player, kind, destination)?;
-    Some(quote(
-        items.into_iter().map(|key| {
-            let cost = full_cost(rules, game, kind, key).expect("known plan item");
-            (key, remaining_at_price(player, kind, key, cost))
-        }),
-        kind.track(player).overflow,
+    let items = selection_items(rules, game, player, kind, destination, compiled)?;
+    Some(quote_items(
+        rules,
+        game,
+        player,
+        kind,
+        items.items.iter().map(|key| &**key),
     ))
+}
+
+pub(super) fn quote_items<'a>(
+    rules: &Ruleset,
+    game: &Game,
+    player: &Player,
+    kind: ResearchKind,
+    items: impl Iterator<Item = &'a str>,
+) -> Plan {
+    let track = kind.track(player);
+    quote(
+        items.enumerate().map(|(index, key)| {
+            let ordinary_cost = if kind.completed(player, key)
+                && (index != 0 || track.selected.as_deref() != Some(key))
+            {
+                0
+            } else {
+                let cost = full_cost(rules, game, kind, key).expect("known plan item");
+                remaining_at_price(player, kind, key, cost)
+            };
+            (key, ordinary_cost)
+        }),
+        track.overflow,
+    )
 }
 
 fn quote<'a>(items: impl Iterator<Item = (&'a str, i32)>, overflow: i32) -> Plan {
@@ -180,6 +302,7 @@ fn quote<'a>(items: impl Iterator<Item = (&'a str, i32)>, overflow: i32) -> Plan
 pub(crate) struct Compiled {
     technologies: IndexedTrack<TechnologyId>,
     civics: IndexedTrack<CivicId>,
+    stock_graphs: Arc<stock::Graphs>,
 }
 
 struct IndexedTrack<I> {
@@ -190,8 +313,6 @@ struct IndexedTrack<I> {
 }
 
 struct IndexedNode<I> {
-    era: Era,
-    base_cost: i32,
     future: bool,
     prerequisites: Vec<I>,
 }
@@ -215,6 +336,7 @@ impl Compiled {
                 domains.technologies,
             ),
             civics: IndexedTrack::new(rules, game, ResearchKind::Civic, domains.civics),
+            stock_graphs: stock::Graphs::shared(rules, game),
         }
     }
 
@@ -271,40 +393,42 @@ impl Compiled {
         }
     }
 
-    pub(crate) fn plan(
+    fn authored_items(
         &self,
-        game: &Game,
         player: &Player,
         kind: ResearchKind,
         destination: &str,
-    ) -> Option<Plan> {
+    ) -> Option<Vec<ResearchKey>> {
+        let mut items = Vec::new();
         match kind {
             ResearchKind::Technology => {
                 let track = &self.technologies;
-                track.plan(
-                    game,
+                track.visit_order(
                     &player.technologies,
                     &player.boosted_techs,
-                    &player.research,
                     track.domain.id(destination)?,
-                )
+                    |id| items.push(ResearchKey::technology(&track.domain, id)),
+                )?;
             }
             ResearchKind::Civic => {
                 let track = &self.civics;
-                track.plan(
-                    game,
+                track.visit_order(
                     &player.civics,
                     &player.boosted_civics,
-                    &player.civic_research,
                     track.domain.id(destination)?,
-                )
+                    |id| items.push(ResearchKey::civic(&track.domain, id)),
+                )?;
             }
         }
+        Some(items)
     }
 
     pub(super) fn direct_candidates(&self, player: &Player, kind: ResearchKind) -> Vec<&str> {
         let track = kind.track(player);
-        let selected = track.selected.as_deref();
+        let selected = track
+            .selected
+            .as_deref()
+            .filter(|_| track.queue.as_ref().is_none_or(Vec::is_empty));
         let repeatable = (track.additional_completions < u32::MAX).then_some(kind.repeatable_key());
         match kind {
             ResearchKind::Technology => {
@@ -361,8 +485,6 @@ impl<I: Id> IndexedTrack<I> {
                     })
                     .collect();
                 Some(IndexedNode {
-                    era: definition.era,
-                    base_cost: node.cost,
                     future: in_future_layout,
                     prerequisites,
                 })
@@ -549,27 +671,6 @@ impl<I: Id> IndexedTrack<I> {
             .map(|(index, _)| self.domain.keys()[index].as_str())
             .collect()
     }
-
-    fn plan(
-        &self,
-        game: &Game,
-        completed: &ResearchMembership<I>,
-        boosted: &ResearchMembership<I>,
-        track: &super::ResearchTrack,
-        destination: I,
-    ) -> Option<Plan> {
-        let mut items = Vec::new();
-        self.visit_order(completed, boosted, destination, |id| items.push(id))?;
-        Some(quote(
-            items.into_iter().map(|id| {
-                let key = self.key(id);
-                let node = self.nodes[id.index()].as_ref().expect("known plan item");
-                let price = price_from_base(game, node.era, node.base_cost);
-                (key, track.unpaid_at_price(key, price))
-            }),
-            track.overflow,
-        ))
-    }
 }
 
 pub(super) fn reachable_destinations<'a>(
@@ -678,8 +779,22 @@ mod tests {
         ] {
             for key in kind.definitions(&rules).keys() {
                 assert_eq!(
-                    compiled.plan(&bound, bound.players.get(actor).unwrap(), kind, key),
-                    plan(&rules, &named, named.players.get(actor).unwrap(), kind, key),
+                    plan(
+                        &rules,
+                        &bound,
+                        bound.players.get(actor).unwrap(),
+                        kind,
+                        key,
+                        Some(&compiled)
+                    ),
+                    plan(
+                        &rules,
+                        &named,
+                        named.players.get(actor).unwrap(),
+                        kind,
+                        key,
+                        None
+                    ),
                     "{kind:?} {key}",
                 );
             }
@@ -749,8 +864,8 @@ mod tests {
                     expected
                 );
                 assert_eq!(next_item(&rules, &game, &named, kind, key), expected);
-                let quote = compiled.plan(&game, player, kind, key);
-                assert_eq!(quote, plan(&rules, &game, &named, kind, key));
+                let quote = plan(&rules, &game, player, kind, key, Some(&compiled));
+                assert_eq!(quote, plan(&rules, &game, &named, kind, key, None));
                 assert_eq!(
                     quote
                         .and_then(|plan| plan.steps.into_iter().next())
@@ -774,13 +889,19 @@ mod tests {
         player.technologies.insert("foreign_prerequisite".into());
         check(&player, [Some("animal_husbandry"), None, None]);
         assert!(
-            compiled
-                .plan(&game, &player, Technology, "pottery")
-                .unwrap()
-                .steps
-                .iter()
-                .map(|step| step.key.as_str())
-                .eq(["animal_husbandry", "mining", "pottery"])
+            plan(
+                &rules,
+                &game,
+                &player,
+                Technology,
+                "pottery",
+                Some(&compiled)
+            )
+            .unwrap()
+            .steps
+            .iter()
+            .map(|step| step.key.as_str())
+            .eq(["animal_husbandry", "mining", "pottery"])
         );
 
         player.technologies.insert("offworld_mission".into());
@@ -819,11 +940,27 @@ mod tests {
 
         let compiled = Compiled::new(&rules, &game);
         let player = game.players.get(game.active_player).unwrap();
-        assert!(plan(&rules, &game, player, ResearchKind::Technology, "pottery").is_none());
         assert!(
-            compiled
-                .plan(&game, player, ResearchKind::Technology, "pottery")
-                .is_none()
+            plan(
+                &rules,
+                &game,
+                player,
+                ResearchKind::Technology,
+                "pottery",
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            plan(
+                &rules,
+                &game,
+                player,
+                ResearchKind::Technology,
+                "pottery",
+                Some(&compiled)
+            )
+            .is_none()
         );
         assert_eq!(
             compiled

@@ -155,9 +155,9 @@ impl NpcPolicy {
     fn optional_useful(&self, facts: &PolicyFacts<'_>, command: &Command) -> bool {
         let useful = match command {
             Command::SetProduction { city, .. } => facts.needs_production(*city),
-            Command::EditProductionQueue { .. } | Command::CancelResearchDestination { .. } => {
-                false
-            }
+            Command::EditProductionQueue { .. }
+            | Command::AppendResearchDestination { .. }
+            | Command::CancelResearchDestination { .. } => false,
             Command::ChooseResearch { .. } => facts.needs_research(ResearchKind::Technology),
             Command::ChooseCivic { .. } => facts.needs_research(ResearchKind::Civic),
             Command::ChooseResearchDestination { kind, .. } => facts.needs_research(*kind),

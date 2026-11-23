@@ -100,6 +100,10 @@ fn mandatory_selection_survives_budget_exhaustion() {
                 kind: ResearchKind::Technology,
                 ..
             }
+            | Command::AppendResearchDestination {
+                kind: ResearchKind::Technology,
+                ..
+            }
     ));
     sim.execute(ACTOR, research).unwrap();
     assert_eq!(

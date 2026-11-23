@@ -13,6 +13,7 @@ use crate::rules::Ruleset;
 
 pub(crate) use districts::adjacency_rules as district_adjacency_rules;
 pub use improvements::yield_bonus as improvement_yield_bonus;
+pub(crate) use research::stock_tree_rows;
 
 /// Install after the compact baseline and before civilization/domain supplements.
 /// Research tables replace the baseline. This module constructs ordinary units;

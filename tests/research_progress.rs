@@ -54,6 +54,13 @@ fn destination(kind: ResearchKind, key: &str) -> Command {
     }
 }
 
+fn append_destination(kind: ResearchKind, key: &str) -> Command {
+    Command::AppendResearchDestination {
+        kind,
+        destination: key.into(),
+    }
+}
+
 fn managed_research_matches_live(sim: &mut Simulator) -> [Vec<Command>; 2] {
     let live = sim.player_view().unwrap();
     let choices = ResearchKind::ALL.map(|kind| live.research_options(kind));
@@ -140,10 +147,10 @@ fn destination_preview_shares_prerequisites_and_quotes_banked_work() {
         .unwrap();
     let keys = [
         "mining",
-        "bronze_working",
-        "iron_working",
         "wheel",
+        "bronze_working",
         "engineering",
+        "iron_working",
         "machinery",
     ];
     assert!(plan.steps.iter().map(|step| step.key.as_str()).eq(keys));
@@ -157,7 +164,7 @@ fn destination_preview_shares_prerequisites_and_quotes_banked_work() {
         .sum();
     assert_eq!(plan.remaining_ordinary_cost, cost - 123);
     assert_eq!(
-        plan.steps[3].remaining_cost,
+        plan.steps[1].remaining_cost,
         sim.rules.technologies["wheel"].cost - 3100
     );
     let choose_destination = destination(Technology, "machinery");
@@ -464,7 +471,7 @@ fn replacing_cancelling_and_switching_destinations_preserves_item_work() {
 }
 
 #[test]
-fn completion_by_eureka_and_scripted_grant_updates_the_destination() {
+fn completion_by_eureka_advances_and_scripted_grants_stay_queued_until_the_head() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
     sim.execute(actor, destination(Technology, "machinery"))
@@ -480,7 +487,7 @@ fn completion_by_eureka_and_scripted_grant_updates_the_destination() {
     .unwrap();
     research::grant_boost(&sim.rules, &mut sim.game, actor, "mining", Technology).unwrap();
     let track = &sim.game.players.get(actor).unwrap().research;
-    assert_eq!(track.selected.as_deref(), Some("bronze_working"));
+    assert_eq!(track.selected.as_deref(), Some("wheel"));
 
     research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 500).unwrap();
     grant_research(&sim.rules, &mut sim.game, actor, "engineering", false).unwrap();
@@ -490,6 +497,7 @@ fn completion_by_eureka_and_scripted_grant_updates_the_destination() {
         .research_destination_quote(Technology, "machinery")
         .unwrap();
     assert!(plan.steps.iter().map(|step| step.key.as_str()).eq([
+        "wheel",
         "bronze_working",
         "iron_working",
         "machinery"
@@ -497,9 +505,195 @@ fn completion_by_eureka_and_scripted_grant_updates_the_destination() {
 
     grant_research(&sim.rules, &mut sim.game, actor, "machinery", false).unwrap();
     let track = &sim.game.players.get(actor).unwrap().research;
+    assert_eq!(track.destination.as_deref(), Some("machinery"));
+    assert_eq!(track.selected.as_deref(), Some("wheel"));
+    assert_eq!(track.invested("wheel"), 500);
+    assert_eq!(
+        sim.player_view().unwrap().research_queue(Technology),
+        [
+            "wheel",
+            "bronze_working",
+            "engineering",
+            "iron_working",
+            "machinery"
+        ]
+    );
+    let saved = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    for key in ["wheel", "bronze_working", "iron_working"] {
+        grant_research(&replay.rules, &mut replay.game, actor, key, false).unwrap();
+    }
+    let track = &replay.game.players.get(actor).unwrap().research;
     assert!(track.destination.is_none());
     assert!(track.selected.is_none());
-    assert_eq!(track.invested("bronze_working"), 500);
+    assert!(track.queue.is_none());
+}
+
+#[test]
+fn stock_tree_reverses_prerequisite_vectors_without_progress_or_boost_priority() {
+    for (kind, destination_key, parents) in [
+        (
+            Technology,
+            "military_science",
+            ["siege_tactics", "printing"],
+        ),
+        (Civic, "reformed_church", ["guilds", "divine_right"]),
+    ] {
+        let mut sim = simulator();
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        let owned = kind
+            .definitions(&sim.rules)
+            .keys()
+            .filter(|key| key.as_str() != destination_key && !parents.contains(&key.as_str()));
+        match kind {
+            Technology => {
+                player.technologies.extend(owned.cloned());
+                player.boosted_techs.insert(parents[1].into());
+                player.research.selected = Some(parents[1].into());
+                player.research.investments.insert(parents[1].into(), 500);
+            }
+            Civic => {
+                player.civics.extend(owned.cloned());
+                player.boosted_civics.insert(parents[1].into());
+                player.civic_research.selected = Some(parents[1].into());
+                player
+                    .civic_research
+                    .investments
+                    .insert(parents[1].into(), 500);
+                player.policies.insert("levee_en_masse".into());
+                player.policies.insert("public_works".into());
+            }
+        }
+        let expected = [parents[0], parents[1], destination_key];
+        let plan = sim
+            .player_view()
+            .unwrap()
+            .research_destination_quote(kind, destination_key)
+            .unwrap();
+        assert!(plan.steps.iter().map(|step| step.key.as_str()).eq(expected));
+        let mut session = sim.decision_session();
+        session
+            .execute(actor, destination(kind, destination_key))
+            .unwrap();
+        assert_eq!(
+            session.player_view().unwrap().research_queue(kind),
+            expected
+        );
+        let track = kind.track(session.game().players.get(actor).unwrap());
+        assert_eq!(track.invested(parents[1]), 500);
+    }
+}
+
+#[test]
+fn append_keeps_the_current_queue_allocations_and_deduplicates_shared_tasks() {
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    let start = append_destination(Technology, "bronze_working");
+    assert!(c6_sim::action_space::resolves(
+        &Obligation::Research,
+        &start
+    ));
+    sim.execute(actor, start).unwrap();
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 537).unwrap();
+
+    let append = append_destination(Technology, "masonry");
+    let view = sim.player_view().unwrap();
+    let quote = view.research_append_quote(Technology, "masonry").unwrap();
+    let expected = ["mining", "bronze_working", "masonry"];
+    assert!(
+        quote
+            .steps
+            .iter()
+            .map(|step| step.key.as_str())
+            .eq(expected)
+    );
+    assert_eq!(
+        quote.steps[0].remaining_cost,
+        sim.rules.technologies["mining"].cost - 537
+    );
+    assert!(view.allows(&append).unwrap());
+    assert!(view.action_space().unwrap().contains(&append));
+    assert!(
+        view.research_append_quote(Technology, "bronze_working")
+            .is_none()
+    );
+
+    let mut session = sim.decision_session();
+    assert_eq!(
+        session
+            .player_view()
+            .unwrap()
+            .research_append_quote(Technology, "masonry"),
+        Some(quote)
+    );
+    session.execute(actor, append.clone()).unwrap();
+    assert_eq!(
+        session.player_view().unwrap().research_queue(Technology),
+        expected
+    );
+    assert!(!session.player_view().unwrap().allows(&append).unwrap());
+    assert!(session.execute(actor, append).is_err());
+    drop(session);
+
+    choose_tech(&mut sim, actor, "mining");
+    assert_eq!(
+        sim.player_view().unwrap().research_queue(Technology),
+        ["mining"]
+    );
+    let track = &sim.game.players.get(actor).unwrap().research;
+    assert_eq!(track.invested("mining"), 537);
+    assert!(track.destination.is_none());
+}
+
+#[test]
+fn snapshots_restore_legacy_schedule_and_reject_invalid_persisted_tasks() {
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    sim.execute(actor, destination(Technology, "machinery"))
+        .unwrap();
+    let snapshot: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let path = format!("/game/players/slots/{}/research/queue", actor.index());
+    for invalid in [
+        serde_json::json!(["mining", "machinery"]),
+        serde_json::json!(["engineering", "machinery"]),
+        serde_json::json!(["unknown_technology", "machinery"]),
+        serde_json::json!(["wheel"]),
+    ] {
+        let mut malformed = snapshot.clone();
+        *malformed.pointer_mut(&path).unwrap() = invalid;
+        assert!(Simulator::from_snapshot_json(sim.rules.clone(), &malformed.to_string()).is_err());
+    }
+    let mut legacy = snapshot;
+    let (track, field) = path.rsplit_once('/').unwrap();
+    legacy
+        .pointer_mut(track)
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove(field);
+    let legacy = Simulator::from_snapshot_json(sim.rules.clone(), &legacy.to_string()).unwrap();
+    assert_eq!(
+        legacy.player_view().unwrap().research_queue(Technology),
+        [
+            "mining",
+            "bronze_working",
+            "iron_working",
+            "wheel",
+            "engineering",
+            "machinery"
+        ]
+    );
+    assert!(
+        legacy
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .research
+            .queue
+            .is_some()
+    );
 }
 
 #[test]

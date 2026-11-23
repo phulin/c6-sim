@@ -422,6 +422,7 @@ impl PublicationState {
             | ChooseResearch { .. }
             | ChooseCivic { .. }
             | ChooseResearchDestination { .. }
+            | AppendResearchDestination { .. }
             | CancelResearchDestination { .. } => {}
             SetProduction { city, production }
                 if !matches!(
