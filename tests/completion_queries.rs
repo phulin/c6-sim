@@ -458,6 +458,7 @@ fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
         kind: "warrior".into(),
         hp: 100,
         movement: MovementPoints::from_whole(4),
+        attacks_remaining: 1,
         ..Default::default()
     });
     game.players.get_mut(attacker).unwrap().units.push(warrior);
@@ -2618,6 +2619,7 @@ fn navigation_prunes_known_rough_terrain_at_low_movement() {
         plot: from,
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(1),
+        attacks_remaining: 1,
         ..Default::default()
     });
     game.players.get_mut(actor).unwrap().units.push(unit);

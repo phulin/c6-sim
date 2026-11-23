@@ -585,6 +585,7 @@ mod tests {
             hp: 100,
             movement: MovementPoints::from_whole(2),
             movement_start: Some(MovementPoints::from_whole(2)),
+            attacks_remaining: 1,
             ..Default::default()
         });
         game.players.get_mut(owner).unwrap().units.push(id);

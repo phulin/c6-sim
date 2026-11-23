@@ -1570,6 +1570,7 @@ mod tests {
                 plot,
                 kind: kind.into(),
                 hp: 100,
+                attacks_remaining: 1,
                 ..Unit::default()
             },
         )

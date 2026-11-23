@@ -67,6 +67,7 @@ fn fixture() -> (Simulator, UnitId) {
         hp: 100,
         movement: MovementPoints::from_whole(2),
         movement_start: Some(MovementPoints::from_whole(2)),
+        attacks_remaining: 1,
         ..Default::default()
     });
     game.players.get_mut(ACTOR).unwrap().units.push(unit);
