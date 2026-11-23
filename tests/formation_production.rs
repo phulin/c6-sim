@@ -208,7 +208,7 @@ fn formation_gates_costs_and_atomic_purchase() {
 }
 
 #[test]
-fn training_experience_follows_operating_building_families_and_unit_eligibility() {
+fn training_experience_follows_intact_building_families_and_unit_eligibility() {
     let (mut s, city, encampment) = fixture();
     check_training_experience(
         &s,
@@ -258,6 +258,13 @@ fn training_experience_follows_operating_building_families_and_unit_eligibility(
         ],
     );
     s.game.districts.get_mut(encampment).unwrap().pillaged = true;
+    check_training_experience(&s, city, &[("warrior", 50), ("keshig", 75), ("ranger", 50)]);
+    s.game
+        .districts
+        .get_mut(encampment)
+        .unwrap()
+        .buildings
+        .pillage_all();
     check_training_experience(&s, city, &[("warrior", 0), ("keshig", 0), ("ranger", 0)]);
 
     install_training_district(
