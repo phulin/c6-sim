@@ -830,7 +830,7 @@ fn fresh_suppression_uses_same_rank_and_city_resource_discount() {
             .map(|p| p.key().into())
             .collect(),
         established_turn: 0,
-        established_departures: Default::default(),
+        ..Governor::default()
     });
     assert_eq!(d::strategic_resource_requirement_percent(&s.game, city), 20);
     for (rank, cost) in [

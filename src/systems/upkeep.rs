@@ -21,6 +21,9 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         crate::espionage::on_player_turn,
         true,
     ));
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        crate::diplomacy::advance_stock_governor_activation(rules, game, actor, &mut events);
+    }
     events
 }
 

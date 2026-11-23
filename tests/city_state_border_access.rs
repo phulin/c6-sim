@@ -1,3 +1,6 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
+
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::Availability,
@@ -6,7 +9,10 @@ use c6_sim::{
     diplomacy::{self, Command as DiplomaticCommand, GovernorKind, Promotion},
     hex::Board,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{City, Diplomacy, Game, Governor, Plot, Terrain, Unit},
+    model::{
+        City, Diplomacy, Game, Governor, Plot, Production, StockGovernorEstablishment, Terrain,
+        Unit,
+    },
     setup::{GameConfig, new_game},
     systems::{SystemCommand, is_at_war},
 };
@@ -390,15 +396,23 @@ fn puppeteer_recalculates_access_when_promoted() {
 }
 
 #[test]
-fn amani_establishment_resolves_at_the_round_boundary() {
+fn amani_establishment_resolves_on_her_owners_activation() {
     let (mut sim, host) = fixture();
     let p = sim.game.players.get_mut(RIVAL).unwrap();
     p.governors.push(Governor {
         kind: "amani".into(),
         city: Some(host),
         established_turn: sim.game.turn + 1,
+        stock_establishment: Some(StockGovernorEstablishment {
+            tenure: [(host, GovernorKind::Amani.establishment() - 1)].into(),
+            ..Default::default()
+        }),
         ..Default::default()
     });
+    let former = sim.game.players.get_mut(FORMER).unwrap();
+    former.research.selected = Some("pottery".into());
+    former.civic_research.selected = Some("code_of_laws".into());
+    let former_city = former.cities[0];
     let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
     sim.game.active_player = CITY_STATE;
     let opening_turn = sim.game.turn;
@@ -408,6 +422,22 @@ fn amani_establishment_resolves_at_the_round_boundary() {
 
     assert_eq!(sim.game.turn, opening_turn + 1);
     assert_eq!(report.next_player, Some(FORMER));
+    assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(FORMER));
+    assert_eq!(sim.game.units.get(warrior).unwrap().plot, BORDER);
+
+    configuration_fixture::repair(&mut sim, FORMER);
+    sim.execute(
+        FORMER,
+        Command::SetProduction {
+            city: former_city,
+            production: Production::Unit("scout".into()),
+        },
+    )
+    .unwrap();
+    let report = sim.execute(FORMER, Command::EndTurn).unwrap();
+
+    assert_eq!(sim.game.turn, opening_turn + 1);
+    assert_eq!(report.next_player, Some(RIVAL));
     assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(RIVAL));
     assert_ne!(sim.game.units.get(warrior).unwrap().plot, BORDER);
     assert!(

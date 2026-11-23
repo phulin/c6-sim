@@ -135,8 +135,16 @@ impl Operation {
                 had_loyalty
             }
             Mission::NeutralizeGovernor => {
-                let turns = duration(7 + u32::from(rank), crate::environment::speed_percent(game));
-                crate::diplomacy::neutralize_governor(game, self.city, turns)
+                let speed = crate::environment::speed_percent(game);
+                let turns = if travel::stock(rules) {
+                    // The stored rank is zero-based. Mission bonuses affect odds only.
+                    let native_level = u64::from(rank) + 1;
+                    let speed_q8 = u64::from(speed) * 256 / 100;
+                    ((6 + native_level) * speed_q8 / 256) as u32
+                } else {
+                    duration(7 + u32::from(rank), speed)
+                };
+                crate::diplomacy::neutralize_governor(rules, game, self.city, turns)
             }
             Mission::FabricateScandal => scandal(rules, game, actor, self.owner, rank),
             Mission::GainSources | Mission::ListeningPost | Mission::Counterspy => false,

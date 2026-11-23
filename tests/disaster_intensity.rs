@@ -298,7 +298,7 @@ fn scheduled_droughts_process_all_seven_plots_and_roll_every_damage_row() {
                 city: Some(protected_city),
                 promotions: ["reinforced_materials".into()].into(),
                 established_turn: 0,
-                established_departures: Default::default(),
+                ..Governor::default()
             });
         environment::on_round(&rules, &mut game);
         let affected = game

@@ -529,7 +529,12 @@ fn casa_de_contratacion_follows_the_current_owner_and_original_capital() {
         (grant.wonder, grant.city, grant.rule_index),
         (key, host, Some(0))
     );
-    game.turn += diplomacy::GovernorKind::Reyna.establishment();
+    for _ in 0..diplomacy::GovernorKind::Reyna.establishment() {
+        game.turn += 1;
+        for owner in [OWNER, RIVAL] {
+            c6_sim::systems::on_player_turn(&rules, &mut game, owner);
+        }
+    }
     assert!(diplomacy::established_governor(&game, foreign).is_some());
     check_yields(&game, [Yields::ZERO, bonus, Yields::ZERO]);
 
@@ -2272,7 +2277,7 @@ fn wonder_points_stack_with_legacy_grants_and_follow_the_captured_city() {
         city: Some(host),
         promotions: ["grants".into()].into(),
         established_turn: 0,
-        established_departures: Default::default(),
+        ..Governor::default()
     });
     let legacy: WonderEffect =
         serde_json::from_str(r#"{"GreatPeople":{"class":"Writer","points":137}}"#).unwrap();

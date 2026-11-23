@@ -313,11 +313,23 @@ pub struct Governor {
     pub kind: Key,
     pub city: Option<CityId>,
     pub promotions: BTreeSet<Key>,
+    /// Establishment round, or the recovery deadline when unassigned. Stock gameplay uses tenure.
     pub established_turn: u32,
     /// Establishment retained at departure, keyed by city.
     #[serde(default)]
     pub established_departures: BTreeMap<CityId, GovernorDeparture>,
+    /// Owner-activation tenure for stock Governors. Older saves use the deadline and departure history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_establishment: Option<StockGovernorEstablishment>,
 }
+
+/// Establishment earned in each city and activations left after neutralization.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct StockGovernorEstablishment {
+    pub tenure: BTreeMap<CityId, u32>,
+    pub recovery_remaining: u32,
+}
+
 /// Establishment progress when a governor left a city.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]

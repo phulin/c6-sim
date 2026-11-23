@@ -477,7 +477,7 @@ fn legal_gold_purchase_of_new_or_paused_harbor_triggers_completion() {
             ]
             .into(),
             established_turn: sim.game.turn,
-            established_departures: Default::default(),
+            ..Governor::default()
         });
         sim.game.cities.get_mut(own).unwrap().governor = Some("reyna".into());
         let cmd = Command::Purchase {

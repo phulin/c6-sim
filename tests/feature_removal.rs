@@ -485,7 +485,7 @@ fn district_purchase_records_only_new_destructive_sites() {
             ]
             .into(),
             established_turn: sim.game.turn,
-            established_departures: Default::default(),
+            ..Governor::default()
         });
         sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
         let item = Production::District {

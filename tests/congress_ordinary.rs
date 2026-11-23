@@ -356,7 +356,10 @@ fn governor_appointment_and_promotion_award_favor_and_neutralization_removes_ass
             before + 30
         );
     }
-    game.turn += 5;
+    for _ in 0..5 {
+        game.turn += 1;
+        c6_sim::systems::on_player_turn(&rules, &mut game, ACTOR);
+    }
     assert!(diplomacy::established_governor(&game, id).is_some());
     enact(
         &rules,
@@ -373,7 +376,10 @@ fn governor_appointment_and_promotion_award_favor_and_neutralization_removes_ass
     };
     assert!(diplomacy::validate(&rules, &game, ACTOR, &assign).is_err());
     let mut replay: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
-    replay.turn += 6;
+    for _ in 0..6 {
+        replay.turn += 1;
+        c6_sim::systems::on_player_turn(&rules, &mut replay, ACTOR);
+    }
     diplomacy::validate(&rules, &replay, ACTOR, &assign).unwrap();
     assert!(
         replay.players.get(ACTOR).unwrap().governors[0]

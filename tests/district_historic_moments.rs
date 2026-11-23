@@ -241,7 +241,7 @@ fn purchasing_a_harbor_uses_starting_adjacency_before_harbormaster() {
                 .map(String::from)
                 .into(),
             established_turn: game.turn,
-            established_departures: Default::default(),
+            ..Governor::default()
         });
         game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
         unlock(&mut game, city, &rules.districts["harbor"].requirements);

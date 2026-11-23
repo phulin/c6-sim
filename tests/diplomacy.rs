@@ -51,6 +51,12 @@ fn act(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) {
     d::validate(rules, game, actor, &cmd).unwrap();
     d::apply(rules, game, actor, cmd);
 }
+fn advance_owner_to(rules: &Ruleset, game: &mut Game, owner: PlayerId, turn: u32) {
+    while game.turn < turn {
+        game.turn += 1;
+        c6_sim::systems::on_player_turn(rules, game, owner);
+    }
+}
 fn city(game: &mut Game, owner: PlayerId, plot: PlotId, population: u32) -> CityId {
     let id = game.cities.insert(City {
         owner,
@@ -316,7 +322,7 @@ fn governors_establish_promote_and_lose_effects_when_reassigned() {
         ..Yields::ZERO
     };
     assert_eq!(d::modify_city_yields(&rules, &game, first, base).science, 1000);
-    game.turn = 5;
+    advance_owner_to(&rules, &mut game, a, 5);
     assert_eq!(d::modify_city_yields(&rules, &game, first, base).science, 1495);
     act(
         &rules,
@@ -329,7 +335,7 @@ fn governors_establish_promote_and_lose_effects_when_reassigned() {
     );
     assert_eq!(d::modify_city_yields(&rules, &game, first, base).science, 1000);
     assert_eq!(d::modify_city_yields(&rules, &game, second, base).science, 1000);
-    game.turn = 10;
+    advance_owner_to(&rules, &mut game, a, 10);
     assert_eq!(d::modify_city_yields(&rules, &game, second, base).science, 1380);
     assert!(
         d::validate(
@@ -379,10 +385,10 @@ fn garrison_commander_loyalty_uses_current_ownership_and_wrapped_range() {
         let breakdown = d::loyalty_breakdown(&rules, game, city);
         (breakdown.governor, breakdown.governor_auras)
     };
-    game.turn = 2;
+    advance_owner_to(&rules, &mut game, owner, 2);
     assert_eq!(loyalty(&game, host), (8, 0));
     assert_eq!(loyalty(&game, wrapped), (0, 0));
-    game.turn = 3;
+    advance_owner_to(&rules, &mut game, owner, 3);
     assert_eq!(loyalty(&game, host), (8, 4));
     assert_eq!(loyalty(&game, wrapped), (0, 4));
     assert_eq!(loyalty(&game, at_limit), (0, 4));
@@ -434,9 +440,9 @@ fn emissary_loyalty_from_city_state_excludes_host_and_appointing_owner() {
         let breakdown = d::loyalty_breakdown(&rules, game, city);
         (breakdown.governor, breakdown.governor_auras)
     };
-    game.turn = 4;
+    advance_owner_to(&rules, &mut game, owner, 4);
     assert_eq!(loyalty(&game, foreign), (0, 0));
-    game.turn = 5;
+    advance_owner_to(&rules, &mut game, owner, 5);
     assert_eq!(loyalty(&game, host), (0, 0));
     assert_eq!(loyalty(&game, own), (0, 0));
     assert_eq!(loyalty(&game, foreign), (0, -2));
@@ -508,26 +514,31 @@ fn envoy_threshold_and_amani_ties_are_deterministic() {
     let state_city = game.players.get(cs).unwrap().cities[0];
     let plot = game.cities.get(state_city).unwrap().plot;
     game.players
-        .get_mut(a)
+        .get_mut(b)
         .unwrap()
         .known_plots
         .insert(plot, game.board.get(plot).unwrap().clone());
-    game.players.get_mut(a).unwrap().governor_titles = 1;
-    game.players.get_mut(a).unwrap().envoys.insert(cs, 1);
+    game.players.get_mut(b).unwrap().governor_titles = 1;
+    game.players.get_mut(b).unwrap().envoys.insert(cs, 1);
     act(
         &rules,
         &mut game,
-        a,
+        b,
         Command::AppointGovernor {
             kind: GovernorKind::Amani,
             city: state_city,
         },
     );
     assert_eq!(d::suzerain(&game, cs), None);
-    game.turn = 5;
-    assert_eq!(d::effective_envoys(&game, a, cs), 3);
-    assert_eq!(d::suzerain(&game, cs), Some(a));
-    game.players.get_mut(b).unwrap().envoys.insert(cs, 3);
+    advance_owner_to(&rules, &mut game, b, 4);
+    game.turn += 1;
+    c6_sim::systems::on_player_turn(&rules, &mut game, a);
+    assert_eq!(d::effective_envoys(&game, b, cs), 1);
+    assert_eq!(d::suzerain(&game, cs), None);
+    c6_sim::systems::on_player_turn(&rules, &mut game, b);
+    assert_eq!(d::effective_envoys(&game, b, cs), 3);
+    assert_eq!(d::suzerain(&game, cs), Some(b));
+    game.players.get_mut(a).unwrap().envoys.insert(cs, 3);
     assert_eq!(d::suzerain(&game, cs), None);
 }
 #[test]
@@ -914,7 +925,7 @@ fn training_and_harvest_hooks_follow_establishment_and_promotions() {
     );
     assert_eq!(d::harvest_percent(&game, first), 0);
     assert_eq!(d::builder_charges(&game, second), 0);
-    game.turn = 5;
+    advance_owner_to(&rules, &mut game, a, 5);
     assert_eq!(d::harvest_percent(&game, first), 50);
     assert_eq!(d::builder_charges(&game, second), 1);
     assert!(!d::settler_consumes_population(&game, first));
@@ -949,7 +960,7 @@ fn direct_citystate_war_forfeits_envoys_even_after_the_citystate_accepts_peace()
             city: state_city,
         },
     );
-    game.turn = 5;
+    advance_owner_to(&rules, &mut game, a, 5);
     assert_eq!(d::effective_envoys(&game, a, cs), 5);
     assert_eq!(d::suzerain(&game, cs), None);
     assert_eq!(d::city_yields(&rules, &game, home).science, 100);
@@ -1158,7 +1169,7 @@ fn first_suzerain_is_worldwide_per_city_state_and_obsolete_after_classical() {
         assert!(!moments(&game, a).contains(&(moment.clone(), 2)));
         let score = game.players.get(a).unwrap().era_score;
 
-        game.turn = 5;
+        advance_owner_to(&rules, &mut game, a, 5);
         d::on_round(&rules, &mut game);
         assert_eq!(d::suzerain(&game, cs), Some(a));
         assert_eq!(game.players.get(a).unwrap().envoys[&cs], 1);

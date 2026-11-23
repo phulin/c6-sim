@@ -312,6 +312,16 @@ pub(crate) fn preflight_end_turn(
 fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     settle_round_end(rules, game);
     game.turn += 1;
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        events.extend(crate::systems::settle_round_start(rules, game, false));
+    } else {
+        settle_authored_governor_round(rules, game, events);
+        events.extend(crate::systems::on_round(rules, game));
+    }
+    settle_semantic_effects(rules, game, events);
+}
+
+fn settle_authored_governor_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     crate::diplomacy::establish_city_state_governors(rules, game, events);
     let reyna_cities: Vec<_> = game
         .players
@@ -328,12 +338,6 @@ fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     for city in reyna_cities {
         crate::environment::refresh_city_free_power(rules, game, city);
     }
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        events.extend(crate::systems::settle_round_start(rules, game, false));
-    } else {
-        events.extend(crate::systems::on_round(rules, game));
-    }
-    settle_semantic_effects(rules, game, events);
 }
 
 /// Start a fresh game's first activation and publish its settled decision.
@@ -631,6 +635,13 @@ fn settle_owner_economy(
         opening_cities.queries.invalidate_amenities();
     }
     crate::congress::sample_owner_favor(game, actor);
+    if stock && crate::diplomacy::advance_stock_governor_activation(rules, game, actor, events) {
+        opening_cities.opening.clear();
+        opening_cities.queries = query::CitySettlementQueries::new(
+            actor,
+            compiled.map(|(_, improvements)| improvements),
+        );
+    }
     settle_cities(rules, game, actor, events, opening_cities);
     if !stock {
         crate::space_race::settle_expedition(rules, game, actor, speed);

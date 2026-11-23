@@ -935,7 +935,7 @@ pub fn amani_resource_access(
     game.players.get(actor).is_some_and(|p| {
         p.governors.iter().any(|g| {
             g.kind == "amani"
-                && g.established_turn <= game.turn
+                && g.is_established(game.turn)
                 && g.promotions.contains(if luxury {
                     "affluence"
                 } else {

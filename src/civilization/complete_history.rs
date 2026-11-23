@@ -867,7 +867,7 @@ pub fn unit_created(
         && g.players.get(u.owner).is_some_and(|p| {
             p.governors
                 .iter()
-                .any(|gov| gov.city == city && gov.established_turn <= g.turn)
+                .any(|gov| gov.city == city && gov.is_established(g.turn))
         })
     {
         let (ability, amount) = if c.founder == c.owner {

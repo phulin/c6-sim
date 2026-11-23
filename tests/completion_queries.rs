@@ -279,7 +279,7 @@ fn governor_district_currency_is_local_and_requires_establishment() {
         city: Some(city_id),
         promotions: ["contractor".into()].into(),
         established_turn: game.turn + 1,
-        established_departures: Default::default(),
+        ..Governor::default()
     });
     assert!(query::purchase_cost(&rules, &game, a, city_id, &item, false).is_none());
     game.turn += 1;
@@ -1660,7 +1660,7 @@ fn entertainment_district_reservations_block_production_and_purchase_in_both_dir
             ]
             .into(),
             established_turn: game.turn,
-            established_departures: Default::default(),
+            ..Governor::default()
         });
         game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
         reveal_construction_fixture(&mut game, actor);

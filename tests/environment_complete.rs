@@ -597,7 +597,7 @@ fn powered_factory_definitions_drive_local_and_regional_production_once() {
             city: Some(city),
             promotions: ["vertical_integration".into()].into(),
             established_turn: 0,
-            established_departures: Default::default(),
+            ..Governor::default()
         });
     assert_eq!(regional_yields(&rules, &game, city).production, 1425);
     assert_eq!(city_yield_adjustment(&rules, &game, city).production, 2125);
@@ -1436,7 +1436,7 @@ fn industrialist_changes_fresh_fuel_for_its_recipient_and_respects_stock() {
         city: Some(magnus_city),
         established_turn: game.turn + 1,
         promotions: ["surplus_logistics".into(), "industrialist".into()].into(),
-        established_departures: Default::default(),
+        ..Governor::default()
     });
     assert_eq!(
         preview_power(&rules, &game, actor).0[&magnus_city].supplied,
@@ -4095,7 +4095,7 @@ fn the_first_completed_dam_clears_competing_production_and_queued_sites() {
                     ]
                     .into(),
                     established_turn: sim.game.turn,
-                    established_departures: Default::default(),
+                    ..Governor::default()
                 });
                 sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
                 c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);

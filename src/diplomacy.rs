@@ -1027,7 +1027,7 @@ fn settle_suzerainty_change(
     expel_former_suzerains(rules, game, &lost, events);
 }
 
-/// Amani can become established as soon as the round counter advances.
+/// Settle authored Amani assignments whose round deadline has arrived.
 pub(crate) fn establish_city_state_governors(
     rules: &Ruleset,
     game: &mut Game,
@@ -1050,6 +1050,44 @@ pub(crate) fn establish_city_state_governors(
     }
 }
 
+/// Advance stock tenure before the owner's cities settle and report any new abilities.
+pub(crate) fn advance_stock_governor_activation(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    events: &mut Vec<String>,
+) -> bool {
+    let pending_amani_host = game.players.get(actor).and_then(|player| {
+        let amani = player
+            .governors
+            .iter()
+            .find(|g| g.kind == GovernorKind::Amani.key() && g.stock_establishment.is_some())?;
+        let city = amani.city?;
+        if amani.return_establishment_delay(city, game.turn) != Some(1) {
+            return None;
+        }
+        let host = game.cities.get(city)?.owner;
+        is_living_city_state(game, host).then_some(host)
+    });
+    let previous = peaceful_suzerains(game, pending_amani_host, game.turn);
+    let established = advance_stock_governors(game, actor);
+    if let Some(host) = pending_amani_host {
+        let newly_suzerain = previous.is_empty() && suzerain(game, host) == Some(actor);
+        settle_suzerainty_change(rules, game, previous, events);
+        if newly_suzerain {
+            align_city_state_wars(game);
+            events.extend(advance_levies(rules, game));
+        }
+        crate::environment::refresh_cardiff_power(rules, game, host);
+    }
+    for &(kind, city) in &established {
+        if kind == GovernorKind::Reyna && has_renewable_subsidizer(game, city) {
+            crate::environment::refresh_city_free_power(rules, game, city);
+        }
+    }
+    !established.is_empty()
+}
+
 pub(crate) fn neutralize_governors_of_kind(
     rules: &Ruleset,
     game: &mut Game,
@@ -1058,19 +1096,24 @@ pub(crate) fn neutralize_governors_of_kind(
     turns: u32,
     events: &mut Vec<String>,
 ) {
-    let previous = if kind == GovernorKind::Amani {
-        peaceful_suzerains(
-            game,
-            actors.iter().filter_map(|&actor| amani_host(game, actor)),
-            game.turn,
-        )
+    let hosts = if kind == GovernorKind::Amani {
+        actors
+            .iter()
+            .filter_map(|&actor| amani_host(game, actor))
+            .collect()
     } else {
         BTreeSet::new()
     };
+    let previous = peaceful_suzerains(game, hosts.iter().copied(), game.turn);
     for actor in actors {
-        neutralize_assigned_governor(game, actor, kind.key(), turns);
+        neutralize_assigned_governor(rules, game, actor, kind.key(), turns);
     }
     settle_suzerainty_change(rules, game, previous, events);
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        for host in hosts {
+            crate::environment::refresh_cardiff_power(rules, game, host);
+        }
+    }
 }
 fn owns_completed_district(rules: &Ruleset, game: &Game, actor: PlayerId, kind: &str) -> bool {
     game.districts.iter().any(|(_, d)| {
@@ -1237,7 +1280,7 @@ fn effective_envoys_at(
 ) -> u32 {
     let bonus = p.governors.iter().any(|g| {
         g.kind == "amani"
-            && g.established_turn <= turn
+            && g.is_established(turn)
             && g.city
                 .and_then(|id| game.cities.get(id))
                 .is_some_and(|c| c.owner == city_state)
@@ -1393,10 +1436,6 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                 }
             }
             for (&city, &departure) in &g.established_departures {
-                let remembered = game
-                    .cities
-                    .get(city)
-                    .ok_or("missing remembered governor city")?;
                 if departure.turn() > game.turn {
                     return Err("future governor departure".into());
                 }
@@ -1405,21 +1444,20 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                 {
                     return Err("invalid partial governor establishment".into());
                 }
-                // War does not erase prior peaceful tenure. Ownership changes do.
-                let allowed = remembered.owner == actor
-                    || (kind == GovernorKind::Amani
-                        && game
-                            .players
-                            .get(remembered.owner)
-                            .is_some_and(|p| p.kind == PlayerKind::CityState))
-                    || (kind == GovernorKind::Ibrahim
-                        && p.leader == "suleiman"
-                        && game
-                            .players
-                            .get(remembered.owner)
-                            .is_some_and(|p| p.kind == PlayerKind::Major));
-                if !allowed {
-                    return Err("invalid remembered governor city ownership".into());
+                validate_governor_memory_city(game, actor, p, kind, city)?;
+            }
+            if let Some(establishment) = &g.stock_establishment {
+                if game.ruleset_id != crate::content::STOCK_RULESET_ID
+                    || !g.established_departures.is_empty()
+                    || g.city.is_some() && establishment.recovery_remaining > 0
+                {
+                    return Err("invalid stock governor establishment".into());
+                }
+                for (&city, &progress) in &establishment.tenure {
+                    if progress == 0 || progress > kind.establishment() {
+                        return Err("invalid stock governor tenure".into());
+                    }
+                    validate_governor_memory_city(game, actor, p, kind, city)?;
                 }
             }
             for promotion in &g.promotions {

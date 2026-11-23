@@ -304,7 +304,7 @@ fn calculate_origin_yields(
             p.governors.iter().any(|g| {
                 g.city == Some(route.destination)
                     && g.kind == "magnus"
-                    && g.established_turn <= game.turn
+                    && g.is_established(game.turn)
                     && g.promotions.contains("surplus_logistics")
             })
         })

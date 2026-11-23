@@ -178,6 +178,15 @@ impl<'a> Assessment<'a> {
         {
             return Err("mission unavailable for this host".into());
         }
+        if self.stock
+            && mission == Mission::NeutralizeGovernor
+            && let Facts::Truth(game) = self.facts
+            && crate::diplomacy::neutralizable_governor(game, city).is_none()
+        {
+            return Err(
+                "Neutralize Governor requires a Governor assigned by the city's owner".into(),
+            );
+        }
         if self.stock && mission == Mission::Counterspy {
             let game = self.game();
             let host = game

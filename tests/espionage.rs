@@ -2383,7 +2383,7 @@ fn governor_recovery_keeps_promotions_and_requires_external_reassignment() {
             city: Some(away),
             promotions: ["local_informants".into()].into(),
             established_turn: 0,
-            established_departures: Default::default(),
+            ..Governor::default()
         });
     g.cities.get_mut(away).unwrap().governor = Some("amani".into());
     establish(&r, &mut g, spy, away);
@@ -2409,7 +2409,10 @@ fn governor_recovery_keeps_promotions_and_requires_external_reassignment() {
         city: Some(away),
     };
     assert!(c6_sim::diplomacy::validate(&r, &g, defender, &assign).is_err());
-    g.turn += 7;
+    for _ in 0..7 {
+        g.turn += 1;
+        c6_sim::systems::on_player_turn(&r, &mut g, defender);
+    }
     assert!(c6_sim::diplomacy::validate(&r, &g, defender, &assign).is_ok());
     assert!(c6_sim::diplomacy::established_governor(&g, away).is_none());
 }

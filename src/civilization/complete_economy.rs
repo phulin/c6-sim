@@ -560,7 +560,7 @@ pub(crate) fn city_percent_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
         && let Some(gov) = p
             .governors
             .iter()
-            .find(|gov| gov.city == Some(id) && gov.established_turn <= g.turn)
+            .find(|gov| gov.city == Some(id) && gov.is_established(g.turn))
     {
         let n = 3 * (gov.promotions.len() + 1) as i32;
         out.science += n;
@@ -579,7 +579,7 @@ pub(crate) fn city_percent_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
     if traits.has(Trait::Toqui)
         && p.governors
             .iter()
-            .any(|gov| gov.city == Some(id) && gov.established_turn <= g.turn)
+            .any(|gov| gov.city == Some(id) && gov.is_established(g.turn))
     {
         let n = if c.founder == c.owner { 5 } else { 15 };
         out.production += n;

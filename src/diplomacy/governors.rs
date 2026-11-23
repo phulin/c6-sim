@@ -32,7 +32,8 @@ impl Player {
 }
 
 impl Governor {
-    /// Remaining establishment time after applying decay to remembered progress.
+    /// Remaining owner activations to establish at this city under stock rules.
+    /// Authored and older records quote the delay using their round-based clock.
     /// Unknown governor kinds have no defined delay. Eligibility and neutralization
     /// recovery must be checked separately. This query requires authoritative history:
     /// owner observations omit fogged foreign history, whose absence is not a full-delay quote.
@@ -43,6 +44,10 @@ impl Governor {
 
     fn return_delay_for_kind(&self, city: CityId, turn: u32, kind: GovernorKind) -> u32 {
         let full_delay = kind.establishment();
+        if let Some(establishment) = &self.stock_establishment {
+            return full_delay
+                .saturating_sub(establishment.tenure.get(&city).copied().unwrap_or(0));
+        }
         if self.city == Some(city) {
             return self.established_turn.saturating_sub(turn);
         }
@@ -56,6 +61,80 @@ impl Governor {
         let time_away = turn.saturating_sub(departure.turn());
         full_delay.saturating_sub(progress.saturating_sub(time_away))
     }
+
+    pub fn is_established(&self, turn: u32) -> bool {
+        let Some(city) = self.city else {
+            return false;
+        };
+        if self.stock_establishment.is_none() {
+            return self.established_turn <= turn;
+        }
+        self.return_establishment_delay(city, turn) == Some(0)
+    }
+
+    /// Remaining time after neutralization, measured in owner activations for stock rules.
+    pub fn recovery_remaining(&self, turn: u32) -> u32 {
+        if self.city.is_some() {
+            return 0;
+        }
+        self.stock_establishment.as_ref().map_or_else(
+            || self.established_turn.saturating_sub(turn),
+            |establishment| establishment.recovery_remaining,
+        )
+    }
+
+    fn begin_tracking_stock_establishment(&mut self, kind: GovernorKind, turn: u32) {
+        if self.stock_establishment.is_some() {
+            return;
+        }
+        let threshold = kind.establishment();
+        let tenure = self
+            .established_departures
+            .keys()
+            .copied()
+            .chain(self.city)
+            .filter_map(|city| {
+                let progress =
+                    threshold.saturating_sub(self.return_delay_for_kind(city, turn, kind));
+                (progress > 0).then_some((city, progress))
+            })
+            .collect();
+        self.stock_establishment = Some(StockGovernorEstablishment {
+            tenure,
+            recovery_remaining: self.recovery_remaining(turn),
+        });
+        self.established_departures.clear();
+    }
+
+    fn advance_stock_establishment(&mut self, kind: GovernorKind, turn: u32) -> Option<CityId> {
+        let previous_turn = turn.saturating_sub(1);
+        self.begin_tracking_stock_establishment(kind, previous_turn);
+        let was_established = self.is_established(previous_turn);
+        let establishment = self.stock_establishment.as_mut().unwrap();
+        let threshold = kind.establishment();
+        let assigned = self.city;
+        establishment.tenure.retain(|&city, progress| {
+            if Some(city) != assigned {
+                *progress = progress.saturating_sub(1);
+            }
+            *progress != 0
+        });
+        if let Some(city) = assigned {
+            let progress = establishment.tenure.entry(city).or_default();
+            *progress = progress.saturating_add(1).min(threshold);
+            if !was_established {
+                self.established_turn = turn.saturating_add(threshold - *progress);
+            }
+            return (!was_established && *progress == threshold).then_some(city);
+        }
+        establishment.recovery_remaining = establishment.recovery_remaining.saturating_sub(1);
+        self.established_turn = if establishment.recovery_remaining > 0 {
+            turn.saturating_add(establishment.recovery_remaining)
+        } else {
+            0
+        };
+        None
+    }
 }
 
 /// Owner-only Governor state with departure history limited to owned and visible known cities.
@@ -65,7 +144,13 @@ pub(crate) fn observed_governor(player: &Player, kind: GovernorKind) -> Option<G
         .iter()
         .find(|governor| governor.kind == kind.key())?
         .clone();
-    if !governor.established_departures.is_empty() {
+    let has_stock_departures = governor.stock_establishment.as_ref().is_some_and(|record| {
+        record
+            .tenure
+            .keys()
+            .any(|&city| governor.city != Some(city))
+    });
+    if !governor.established_departures.is_empty() || has_stock_departures {
         let known: BTreeSet<_> = player
             .cities
             .iter()
@@ -81,13 +166,25 @@ pub(crate) fn observed_governor(player: &Player, kind: GovernorKind) -> Option<G
         governor
             .established_departures
             .retain(|city, _| known.contains(city));
+        if let Some(establishment) = &mut governor.stock_establishment {
+            establishment
+                .tenure
+                .retain(|city, _| governor.city == Some(*city) || known.contains(city));
+        }
     }
     Some(governor)
 }
 
 /// Save progress earned in the current city, including credit carried into this stay.
-fn depart_governor(governor: &mut Governor, turn: u32) -> Option<CityId> {
-    let city = governor.city.take()?;
+fn depart_governor(governor: &mut Governor, turn: u32, stock: bool) -> Option<CityId> {
+    let city = governor.city?;
+    if stock && let Some(kind) = GovernorKind::from_key(&governor.kind) {
+        governor.begin_tracking_stock_establishment(kind, turn);
+        governor.city = None;
+        governor.established_turn = 0;
+        return Some(city);
+    }
+    governor.city = None;
     let remaining = governor.established_turn.saturating_sub(turn);
     let threshold = GovernorKind::from_key(&governor.kind).map_or(0, GovernorKind::establishment);
     let progress = threshold.saturating_sub(remaining);
@@ -104,6 +201,32 @@ fn depart_governor(governor: &mut Governor, turn: u32) -> Option<CityId> {
     }
     governor.established_turn = 0;
     Some(city)
+}
+
+pub(super) fn validate_governor_memory_city(
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+    kind: GovernorKind,
+    city: CityId,
+) -> Result<(), String> {
+    let remembered = game
+        .cities
+        .get(city)
+        .ok_or("missing remembered governor city")?;
+    // War recalls a visitor. A change of city ownership clears the old city's tenure.
+    if remembered.owner == actor
+        || game.players.get(remembered.owner).is_some_and(|host| {
+            (kind == GovernorKind::Amani && host.kind == PlayerKind::CityState)
+                || (kind == GovernorKind::Ibrahim
+                    && player.leader == "suleiman"
+                    && host.kind == PlayerKind::Major)
+        })
+    {
+        Ok(())
+    } else {
+        Err("invalid remembered governor city ownership".into())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -393,7 +516,7 @@ fn loyalty_governors(
                     let kind = promotion.kind();
                     let governor = player.governors.iter().find(|governor| {
                         governor.kind == kind.key()
-                            && governor.established_turn <= game.turn
+                            && governor.is_established(game.turn)
                             && governor.promotions.contains(promotion.key())
                     })?;
                     let host = governor.city?;
@@ -490,10 +613,11 @@ pub(super) fn valid_governor_city(
 }
 
 fn unassign_city_governor(game: &mut Game, actor: PlayerId, city: CityId, except: GovernorKind) {
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     if let Some(p) = game.players.get_mut(actor) {
         for g in &mut p.governors {
             if g.city == Some(city) && g.kind != except.key() {
-                depart_governor(g, game.turn);
+                depart_governor(g, game.turn, stock);
             }
         }
     }
@@ -517,7 +641,7 @@ pub(super) fn check_assignment(
     turn: u32,
     city: Option<CityId>,
 ) -> Result<(), &'static str> {
-    if governor_recovering(governor, turn) {
+    if governor.recovery_remaining(turn) > 0 {
         return Err("governor is recovering from neutralization");
     }
     if governor.city == city {
@@ -648,12 +772,11 @@ impl GovernorPlan {
             kind,
             change,
         } = self;
+        let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
         let city_owner = |city| game.cities.get(city).map(|city| city.owner);
-        let current_host = |governor: usize| {
-            game.players.get(actor).unwrap().governors[governor]
-                .city
-                .and_then(city_owner)
-        };
+        let current_city =
+            |governor: usize| game.players.get(actor).unwrap().governors[governor].city;
+        let current_host = |governor: usize| current_city(governor).and_then(city_owner);
         let hosts = match &change {
             GovernorChange::Assign {
                 governor,
@@ -670,6 +793,26 @@ impl GovernorPlan {
             } => [current_host(*governor), None],
             _ => [None, None],
         };
+        let power_cities = if stock {
+            match &change {
+                GovernorChange::Appoint(placement) => [Some(placement.city), None],
+                GovernorChange::Assign {
+                    governor,
+                    destination,
+                } => [
+                    current_city(*governor),
+                    destination.as_ref().map(|placement| placement.city),
+                ],
+                GovernorChange::Promote {
+                    governor,
+                    promotion: Promotion::RenewableSubsidizer,
+                } => [current_city(*governor), None],
+                _ => [None, None],
+            }
+        } else {
+            [None, None]
+        }
+        .map(|city| city.map(|city| (city, has_renewable_subsidizer(game, city))));
         let previous = peaceful_suzerains(game, hosts.into_iter().flatten(), game.turn);
         match change {
             GovernorChange::Appoint(GovernorPlacement {
@@ -683,6 +826,7 @@ impl GovernorPlan {
                     kind: kind.key().into(),
                     city: Some(city),
                     established_turn,
+                    stock_establishment: stock.then(StockGovernorEstablishment::default),
                     ..Governor::default()
                 });
                 mark_owned_governor_city(game, actor, kind, city);
@@ -710,6 +854,16 @@ impl GovernorPlan {
         finish_action(rules, game, &mut events);
         let lost = lost_suzerainties(game, previous);
         expel_former_suzerains(rules, game, &lost, &mut events);
+        if stock {
+            for host in hosts.into_iter().flatten() {
+                crate::environment::refresh_cardiff_power(rules, game, host);
+            }
+            for (city, had_bonus) in power_cities.into_iter().flatten() {
+                if had_bonus != has_renewable_subsidizer(game, city) {
+                    crate::environment::refresh_city_free_power(rules, game, city);
+                }
+            }
+        }
         events
     }
 }
@@ -729,9 +883,13 @@ fn apply_assignment(
     if let Some(placement) = &destination {
         unassign_city_governor(game, actor, placement.city, kind);
     }
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     let p = game.players.get_mut(actor).unwrap();
     let g = &mut p.governors[governor];
-    if let Some(old) = depart_governor(g, game.turn).and_then(|id| game.cities.get_mut(id))
+    if stock {
+        g.begin_tracking_stock_establishment(kind, game.turn);
+    }
+    if let Some(old) = depart_governor(g, game.turn, stock).and_then(|id| game.cities.get_mut(id))
         && old.owner == actor
     {
         old.governor = None;
@@ -756,28 +914,30 @@ fn mark_owned_governor_city(game: &mut Game, actor: PlayerId, kind: GovernorKind
     }
 }
 
-fn governor_recovering(g: &Governor, turn: u32) -> bool {
-    g.city.is_none() && g.established_turn > turn
-}
-
-/// Remove an established governor from the city, retaining their promotions and
-/// preventing reassignment until the recovery clock expires.
-pub(crate) fn neutralize_governor(game: &mut Game, city: CityId, turns: u32) -> bool {
+/// Remove the city's own governor, retaining promotions and preventing reassignment during recovery.
+pub(crate) fn neutralize_governor(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    turns: u32,
+) -> bool {
     let Some(owner) = game.cities.get(city).map(|c| c.owner) else {
         return false;
     };
-    let Some(kind) = established_governor(game, city).map(|g| g.kind.clone()) else {
+    let Some(kind) = neutralizable_governor(game, city).map(|g| g.kind.clone()) else {
         return false;
     };
-    neutralize_assigned_governor(game, owner, &kind, turns)
+    neutralize_assigned_governor(rules, game, owner, &kind, turns)
 }
 
 pub(crate) fn neutralize_assigned_governor(
+    rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     kind: &str,
     turns: u32,
 ) -> bool {
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     let Some(governor) = game
         .players
         .get_mut(actor)
@@ -785,16 +945,81 @@ pub(crate) fn neutralize_assigned_governor(
     else {
         return false;
     };
-    let Some(city) = depart_governor(governor, game.turn) else {
+    let lost_renewable_bonus = stock
+        && kind == GovernorKind::Reyna.key()
+        && governor.is_established(game.turn)
+        && governor
+            .promotions
+            .contains(Promotion::RenewableSubsidizer.key());
+    let Some(city) = depart_governor(governor, game.turn, stock) else {
         return false;
     };
     governor.established_turn = game.turn.saturating_add(turns);
+    if let Some(establishment) = &mut governor.stock_establishment {
+        establishment.recovery_remaining = turns;
+    }
     if let Some(city) = game.cities.get_mut(city)
         && city.owner == actor
     {
         city.governor = None;
     }
+    if lost_renewable_bonus {
+        crate::environment::refresh_city_free_power(rules, game, city);
+    }
     true
+}
+
+pub(super) fn has_renewable_subsidizer(game: &Game, city: CityId) -> bool {
+    governor_has(
+        game,
+        city,
+        GovernorKind::Reyna,
+        Some(Promotion::RenewableSubsidizer),
+    )
+}
+
+pub(crate) fn neutralizable_governor(game: &Game, city: CityId) -> Option<&Governor> {
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
+        return established_governor(game, city);
+    }
+    let owner = game.cities.get(city)?.owner;
+    game.players
+        .get(owner)?
+        .governors
+        .iter()
+        .find(|g| g.city == Some(city))
+}
+
+/// Reconstruct the stock clock at the saved round when loading a deadline-based game.
+pub(crate) fn restore_legacy_stock_governor_establishment(game: &mut Game) {
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
+        return;
+    }
+    for (_, player) in game.players.iter_mut() {
+        for governor in &mut player.governors {
+            if let Some(kind) = GovernorKind::from_key(&governor.kind) {
+                governor.begin_tracking_stock_establishment(kind, game.turn);
+            }
+        }
+    }
+}
+
+pub(super) fn advance_stock_governors(
+    game: &mut Game,
+    actor: PlayerId,
+) -> Vec<(GovernorKind, CityId)> {
+    let Some(player) = game.players.get_mut(actor).filter(|player| player.alive) else {
+        return Vec::new();
+    };
+    player
+        .governors
+        .iter_mut()
+        .filter_map(|governor| {
+            let kind = GovernorKind::from_key(&governor.kind)?;
+            let city = governor.advance_stock_establishment(kind, game.turn)?;
+            Some((kind, city))
+        })
+        .collect()
 }
 
 pub fn established_governor(game: &Game, city: CityId) -> Option<&Governor> {
@@ -803,7 +1028,7 @@ pub fn established_governor(game: &Game, city: CityId) -> Option<&Governor> {
         .get(c.owner)?
         .governors
         .iter()
-        .find(|g| g.city == Some(city) && g.established_turn <= game.turn)
+        .find(|g| g.city == Some(city) && g.is_established(game.turn))
 }
 pub fn governor_has(
     game: &Game,
@@ -1326,7 +1551,7 @@ pub(crate) fn forestry_management_source_city(
     let owner = source.owner?;
     let reyna = game.players.get(owner)?.governors.iter().find(|governor| {
         governor.kind == GovernorKind::Reyna.key()
-            && governor.established_turn <= game.turn
+            && governor.is_established(game.turn)
             && governor
                 .promotions
                 .contains(Promotion::ForestryManagement.key())
@@ -1434,7 +1659,7 @@ fn foreign_ibrahim(game: &Game, actor: PlayerId, target: PlayerId, promotion: Pr
     game.players.get(actor).is_some_and(|p| {
         p.governors.iter().any(|g| {
             g.kind == "ibrahim"
-                && g.established_turn <= game.turn
+                && g.is_established(game.turn)
                 && g.promotions.contains(promotion.key())
                 && g.city.and_then(|id| game.cities.get(id)).is_some_and(|c| {
                     c.owner == target
@@ -1470,7 +1695,7 @@ pub fn ibrahim_combat_bonus(
     };
     p.governors
         .iter()
-        .filter(|g| g.kind == "ibrahim" && g.established_turn <= game.turn)
+        .filter(|g| g.kind == "ibrahim" && g.is_established(game.turn))
         .filter_map(|g| g.city.and_then(|id| game.cities.get(id)).map(|c| (g, c)))
         .map(|(g, c)| {
             let head = if c.territory.contains(&plot) && g.promotions.contains("head_falconer") {

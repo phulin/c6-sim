@@ -284,7 +284,7 @@ fn district_basis_survives_research_and_restore_and_keeps_purchase_and_repair_pr
         ]
         .into(),
         established_turn: sim.game.turn,
-        established_departures: Default::default(),
+        ..Governor::default()
     });
     sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
     let plot = sim

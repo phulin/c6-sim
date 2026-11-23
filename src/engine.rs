@@ -555,6 +555,7 @@ impl Simulator {
         crate::bridges::normalize_legacy_embarkation(&rules, &mut game);
         crate::espionage::restore_legacy_detached_spies(&rules, &mut game);
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
+        crate::diplomacy::restore_legacy_stock_governor_establishment(&mut game);
         crate::religion::restore_legacy_stock_passive_pressure(&mut game);
         crate::city_economy::initialize_workforces(&rules, &mut game);
         crate::research::initialize_graphs(&rules, &mut game);

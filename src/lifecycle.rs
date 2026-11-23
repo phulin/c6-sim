@@ -1065,6 +1065,9 @@ fn clear_governors(game: &mut Game, city: CityId) {
     for (_, player) in game.players.iter_mut() {
         for governor in &mut player.governors {
             governor.established_departures.remove(&city);
+            if let Some(establishment) = &mut governor.stock_establishment {
+                establishment.tenure.remove(&city);
+            }
             if governor.city == Some(city) {
                 governor.city = None;
                 governor.established_turn = 0;
