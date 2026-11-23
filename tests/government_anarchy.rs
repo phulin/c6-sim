@@ -240,8 +240,9 @@ fn check_stock_expiry(legacy: bool) {
         };
         s = Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
     }
+    let view = s.player_view().unwrap();
+    let (gold, faith) = (view.gold(), view.faith());
     let p = s.game.players.get(actor).unwrap();
-    let (gold, faith) = (p.gold, p.faith);
     let science_before = serde_json::to_string(&p.research).unwrap();
     let culture_before = p.civic_research.investments.clone();
     let border = s
@@ -288,7 +289,8 @@ fn check_stock_expiry(legacy: bool) {
         let progress = production::progress(&s.game, city);
         if s.game.turn < expiry_turn {
             let p = s.game.players.get(actor).unwrap();
-            assert_eq!((p.gold, p.faith), (gold, faith));
+            let view = s.player_view().unwrap();
+            assert_eq!((view.gold(), view.faith()), (gold, faith));
             assert_eq!(p.civic_research.investments, culture_before);
             assert_eq!(
                 s.game.systems.city_economy.cities[&city].border_culture,
@@ -301,9 +303,10 @@ fn check_stock_expiry(legacy: bool) {
         previous_progress = progress;
     }
     let p = s.game.players.get(actor).unwrap();
+    let view = s.player_view().unwrap();
     assert!(!p.in_anarchy());
-    assert_eq!(p.gold, gold);
-    assert!(p.faith > faith);
+    assert_eq!(view.gold(), gold);
+    assert!(view.faith() > faith);
     assert_ne!(p.civic_research.investments, culture_before);
     assert_eq!(serde_json::to_string(&p.research).unwrap(), science_before);
     assert_ne!(
@@ -319,8 +322,8 @@ fn check_stock_expiry(legacy: bool) {
     );
     end(&mut s);
     end(&mut s);
+    assert!(s.player_view().unwrap().gold() > gold);
     let p = s.game.players.get(actor).unwrap();
-    assert!(p.gold > gold);
     assert_ne!(serde_json::to_string(&p.research).unwrap(), science_before);
 }
 
