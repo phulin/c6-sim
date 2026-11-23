@@ -62,17 +62,13 @@ fn city(game: &mut Game, owner: PlayerId, plot: u32, population: u32) -> CityId 
 }
 fn create_work(rules: &Ruleset, game: &mut Game, city: CityId) {
     game.players.get_mut(E).unwrap().capital = Some(city);
-    for definition in culture::roster()
-        .iter()
-        .filter(|d| d.class == Class::Writer && d.id != "homer")
-    {
-        game.systems.culture.claimed.insert(definition.id.clone());
-    }
+    let writer = culture::candidate(game, Class::Writer).expect("an active Great Writer race");
+    let cost = culture::recruitment_cost(game, E, writer);
     game.players
         .get_mut(E)
         .unwrap()
         .great_people_points
-        .insert("writer".into(), 6000);
+        .insert_class(Class::Writer, cost);
     for command in [
         CultureCommand::Recruit {
             class: Class::Writer,
@@ -87,7 +83,8 @@ fn create_work(rules: &Ruleset, game: &mut Game, city: CityId) {
             }),
         },
     ] {
-        culture::validate(rules, game, E, &command).unwrap();
+        culture::validate(rules, game, E, &command)
+            .unwrap_or_else(|error| panic!("{command:?}: {error}"));
         culture::apply(rules, game, E, command);
     }
 }
