@@ -439,9 +439,66 @@ struct TheologicalCombatant {
     martyr: bool,
 }
 
+impl TheologicalCombatant {
+    fn strength(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        opponent: &Self,
+        role: TheologyRole,
+        stock: bool,
+    ) -> crate::tactics::CombatStrength {
+        let unit = game.units.get(self.unit).unwrap();
+        let debater = i32::from(unit.promotions.contains("debater")) * 20;
+        let civilization = crate::civilization::complete::religious_strength_bonus(
+            rules,
+            game,
+            unit,
+            Some(opponent.owner),
+        );
+        let aura = crate::unit_auras::strength_bonus(
+            rules,
+            game,
+            self.unit,
+            crate::unit_auras::Strength::Religious,
+        );
+        let alliance =
+            crate::diplomacy::alliance_religious_combat_bonus(game, self.owner, opponent.religion);
+        let sources = [
+            debater,
+            civilization,
+            aura,
+            alliance,
+            strength_bonus(rules, game, unit),
+            tactical_strength(rules, game, self.unit, opponent.unit, role, stock),
+        ];
+        let strength = crate::tactics::CombatStrength::from(unit.religious_strength)
+            .with_modifiers(sources.into_iter().map(i64::from).sum());
+        let wounds = 100 - unit.hp;
+        if !stock {
+            strength.with_modifiers(i64::from(-wounds / 10))
+        } else if crate::tactics::ignores_wounded_penalty(game, self.unit) {
+            strength
+        } else {
+            strength.with_injury(
+                wounds,
+                crate::query::injury_reduction_percent(rules, game, self.owner),
+            )
+        }
+    }
+
+    fn award_martyr_relic(&self, game: &mut Game) {
+        if self.martyr {
+            let city = game.players.get(self.owner).and_then(|p| p.capital);
+            crate::culture::create_relic(game, self.owner, city);
+        }
+    }
+}
+
 pub(crate) struct TheologicalCombatPlan {
     attacker: TheologicalCombatant,
     defender: TheologicalCombatant,
+    attack_price: crate::MovementPoints,
 }
 
 pub(crate) fn prepare_theological_combat(
@@ -454,6 +511,7 @@ pub(crate) fn prepare_theological_combat(
     let p = living_major(game, actor)?;
     let a = unit(game, actor, attacker, None)?;
     let b = game.units.get(defender).ok_or("unknown defender")?;
+    let attack_price = crate::query::movement::direct_terrain_price(rules, game, attacker, b.plot);
     if !theological_attacker_ready(a)
         || !p.visible.contains(&b.plot)
         || b.religion.is_none()
@@ -463,9 +521,7 @@ pub(crate) fn prepare_theological_combat(
             .board
             .get(b.plot)
             .is_some_and(|tile| theological_sanctuary(rules, game, actor, tile))
-        || !theological_engagement(a, b.owner, &b.kind, b.hp, b.embarked, || {
-            crate::query::movement::direct_terrain_price(rules, game, attacker, b.plot)
-        })
+        || !theological_engagement(a, b.owner, &b.kind, b.hp, b.embarked, || attack_price)
     {
         return Err(
             "reachable visible opposing religious unit and ready apostle or inquisitor required"
@@ -482,6 +538,7 @@ pub(crate) fn prepare_theological_combat(
     Ok(TheologicalCombatPlan {
         attacker: combatant(attacker, a),
         defender: combatant(defender, b),
+        attack_price: attack_price.unwrap(),
     })
 }
 
@@ -860,112 +917,160 @@ impl SpreadPlan {
     }
 }
 
+struct TheologicalDamage {
+    attacker: i32,
+    defender: i32,
+}
+
+impl TheologicalDamage {
+    fn roll(
+        rules: &Ruleset,
+        game: &mut Game,
+        attacker: &TheologicalCombatant,
+        defender: &TheologicalCombatant,
+        stock: bool,
+    ) -> Self {
+        use crate::tactics::{CombatDamageRoll, combat_damage, roll_damage_base};
+
+        let attack_strength =
+            attacker.strength(rules, game, defender, TheologyRole::Attacker, stock);
+        let defense_strength =
+            defender.strength(rules, game, attacker, TheologyRole::Defender, stock);
+        let attack_roll = roll_damage_base(&mut game.rng.gameplay);
+        let defense_roll = roll_damage_base(&mut game.rng.gameplay);
+        if stock {
+            Self {
+                attacker: CombatDamageRoll::from_fixed_strengths(
+                    defense_strength,
+                    attack_strength,
+                    defense_roll,
+                )
+                .against_unit(),
+                defender: CombatDamageRoll::from_fixed_strengths(
+                    attack_strength,
+                    defense_strength,
+                    attack_roll,
+                )
+                .against_unit(),
+            }
+            .resolve_mutual_defeat(
+                game.units.get(attacker.unit).unwrap().hp,
+                game.units.get(defender.unit).unwrap().hp,
+            )
+        } else {
+            let difference = attack_strength
+                .rounded()
+                .saturating_sub(defense_strength.rounded());
+            Self {
+                attacker: combat_damage(difference.saturating_neg(), defense_roll),
+                defender: combat_damage(difference, attack_roll),
+            }
+        }
+    }
+
+    fn resolve_mutual_defeat(mut self, attacker_hp: i32, defender_hp: i32) -> Self {
+        let attacker_overkill = self.attacker - attacker_hp;
+        let defender_overkill = self.defender - defender_hp;
+        if attacker_overkill >= 0 && defender_overkill >= 0 {
+            if attacker_overkill <= defender_overkill {
+                self.attacker = attacker_hp - 1;
+            } else {
+                self.defender = defender_hp - 1;
+            }
+        }
+        self
+    }
+}
+
 impl TheologicalCombatPlan {
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
         let Self {
             attacker: a,
             defender: b,
+            attack_price,
         } = self;
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
         let attacker = a.unit;
         let defender = b.unit;
-        let attacking_unit = game.units.get(attacker).unwrap();
-        let defending_unit = game.units.get(defender).unwrap();
-        let strength = |u: &Unit| {
-            u.religious_strength - (100 - u.hp) / 10
-                + if u.promotions.contains("debater") {
-                    20
+        let mut events = Vec::new();
+        let stock_may_advance = stock && Self::fewer_than_two_combatants(rules, game, b.plot);
+        let damage = TheologicalDamage::roll(rules, game, &a, &b, stock);
+        let moves_after_attack = stock && crate::tactics::moves_after_attacking(game, attacker);
+        game.units.get_mut(defender).unwrap().hp -= damage.defender;
+        let unit = game.units.get_mut(attacker).unwrap();
+        unit.hp -= damage.attacker;
+        unit.attacks_remaining -= 1;
+        unit.mark_attack();
+        let attacker_defeated = unit.hp <= 0;
+        let remaining =
+            if stock && !attacker_defeated && (unit.attacks_remaining > 0 || moves_after_attack) {
+                let budget = unit.movement;
+                let price = if crate::query::movement::theological_zone_of_control(
+                    rules, game, attacker, b.plot,
+                ) {
+                    let maximum = crate::query::unit_stats(rules, game, attacker)
+                        .unwrap()
+                        .movement;
+                    attack_price.max(maximum)
                 } else {
-                    0
-                }
-        };
-        let civ_a = crate::civilization::complete::religious_strength_bonus(
-            rules,
-            game,
-            attacking_unit,
-            Some(b.owner),
-        );
-        let civ_b = crate::civilization::complete::religious_strength_bonus(
-            rules,
-            game,
-            defending_unit,
-            Some(a.owner),
-        );
-        let aura_a = crate::unit_auras::strength_bonus(
-            rules,
-            game,
-            attacker,
-            crate::unit_auras::Strength::Religious,
-        );
-        let aura_b = crate::unit_auras::strength_bonus(
-            rules,
-            game,
-            defender,
-            crate::unit_auras::Strength::Religious,
-        );
-        let delta = strength(attacking_unit) + civ_a - civ_b + aura_a - aura_b
-            + strength_bonus(rules, game, attacking_unit)
-            + tactical_strength(rules, game, attacker, defender, TheologyRole::Attacker)
-            + crate::diplomacy::alliance_religious_combat_bonus(game, a.owner, b.religion)
-            - strength(defending_unit)
-            - crate::diplomacy::alliance_religious_combat_bonus(game, b.owner, a.religion)
-            - strength_bonus(rules, game, defending_unit)
-            - tactical_strength(rules, game, defender, attacker, TheologyRole::Defender);
-        let roll = crate::tactics::roll_damage_base(&mut game.rng.gameplay);
-        let counterroll = crate::tactics::roll_damage_base(&mut game.rng.gameplay);
-        let damage = crate::tactics::combat_damage(delta, roll);
-        let retaliation = crate::tactics::combat_damage(-delta, counterroll);
-        {
-            let u = game.units.get_mut(attacker).unwrap();
-            u.hp -= retaliation;
-            u.attacks_remaining -= 1;
-            u.mark_attack();
-            u.movement = crate::MovementPoints::ZERO;
-        }
-        game.units.get_mut(defender).unwrap().hp -= damage;
-        if game.units.get(defender).unwrap().hp <= 0 && game.units.get(attacker).unwrap().hp > 0 {
-            let embarked = crate::bridges::embarked_after(
-                rules,
-                game,
-                game.units.get(attacker).unwrap(),
-                b.plot,
-            );
-            let u = game.units.relocate(attacker, b.plot).unwrap();
-            u.mark_activity();
-            u.embarked = embarked;
-        }
-        for (loser, winner) in [(&a, &b), (&b, &a)] {
-            let id = loser.unit;
-            if game.units.get(id).is_some_and(|u| u.hp <= 0) {
-                let lost = loser.religion;
-                let won = winner.religion;
-                let cities: Vec<_> = game
-                    .cities
-                    .iter()
-                    .filter(|(_, c)| near(game, c.plot, loser.plot, 10))
-                    .map(|(id, _)| id)
-                    .collect();
-                for city in cities {
-                    if !has(game, lost, "monastic_isolation") {
-                        let c = game.cities.get_mut(city).unwrap();
-                        if let Some(p) = c.religious_pressure.get_mut(&lost) {
-                            *p = p.saturating_sub(250).max(0);
-                        }
-                    }
-                    pressure_by(
-                        game,
-                        city,
-                        won,
-                        250,
-                        0,
-                        Some(winner.owner),
-                        ConversionSource::TheologicalCombat,
-                    );
-                }
+                    attack_price
+                };
+                budget.spend(price)
+            } else {
+                crate::MovementPoints::ZERO
+            };
+        game.units.get_mut(attacker).unwrap().movement = remaining;
+        let defender_defeated = game.units.get(defender).unwrap().hp <= 0;
+        if stock {
+            let defeat = if attacker_defeated {
+                Some((&a, &b))
+            } else if defender_defeated {
+                Some((&b, &a))
+            } else {
+                None
+            };
+            if let Some((loser, _)) = defeat {
                 if loser.martyr {
-                    let city = game.players.get(loser.owner).and_then(|p| p.capital);
-                    crate::culture::create_relic(game, loser.owner, city);
+                    crate::culture::create_martyr_relic(game, loser.owner, loser.plot);
                 }
-                remove_unit(rules, game, id);
+                remove_unit(rules, game, loser.unit);
+            }
+            if !attacker_defeated
+                && stock_may_advance
+                && !Self::advance_blocked(rules, game, &a, b.plot)
+            {
+                Self::advance(rules, game, &a, b.plot);
+                events.extend(crate::tactics::on_unit_enter_without_capture(
+                    rules, game, attacker,
+                ));
+                crate::geography::unit_moved(rules, game, attacker);
+                promotions::visit_pilgrim_waypoint(game, attacker, b.plot);
+                crate::engine::emit_game_event(
+                    game,
+                    crate::engine::GameEvent::UnitMoved {
+                        actor: a.owner,
+                        unit: attacker,
+                        from: a.plot,
+                        to: b.plot,
+                    },
+                );
+            }
+            if let Some((loser, winner)) = defeat {
+                let winner_plot = game.units.get(winner.unit).unwrap().plot;
+                theological_defeat_pressure(game, winner_plot, winner, loser);
+            }
+        } else {
+            if defender_defeated && !attacker_defeated {
+                Self::advance(rules, game, &a, b.plot);
+            }
+            for (defeated, loser, winner) in
+                [(attacker_defeated, &a, &b), (defender_defeated, &b, &a)]
+            {
+                if defeated {
+                    Self::apply_authored_defeat(game, loser, winner);
+                    loser.award_martyr_relic(game);
+                    remove_unit(rules, game, loser.unit);
+                }
             }
         }
         crate::engine::emit_game_event(
@@ -979,7 +1084,98 @@ impl TheologicalCombatPlan {
                 plot: b.plot,
             },
         );
-        vec!["religion command completed".into()]
+        events.push("religion command completed".into());
+        events
+    }
+
+    fn advance(rules: &Ruleset, game: &mut Game, attacker: &TheologicalCombatant, to: PlotId) {
+        let unit = game.units.get(attacker.unit).unwrap();
+        let embarked = crate::bridges::embarked_after(rules, game, unit, to);
+        let unit = game.units.relocate(attacker.unit, to).unwrap();
+        unit.mark_activity();
+        unit.embarked = embarked;
+    }
+
+    fn fewer_than_two_combatants(rules: &Ruleset, game: &Game, to: PlotId) -> bool {
+        game.units
+            .iter()
+            .filter(|(_, unit)| {
+                unit.plot == to
+                    && unit.hp > 0
+                    && (unit.religious_strength > 0
+                        || rules
+                            .units
+                            .get(unit.kind.as_str())
+                            .is_some_and(|def| !def.attack_modes.is_empty()))
+            })
+            .nth(1)
+            .is_none()
+    }
+
+    fn advance_blocked(
+        rules: &Ruleset,
+        game: &Game,
+        attacker: &TheologicalCombatant,
+        to: PlotId,
+    ) -> bool {
+        let at_war = |owner| crate::systems::is_at_war(game, attacker.owner, owner);
+        if crate::query::movement::enemy_defensible_district(rules, game, attacker.owner, to) {
+            return true;
+        }
+
+        let unit = game.units.get(attacker.unit).unwrap();
+        let layer = crate::query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked);
+        let team = game.players.get(attacker.owner).unwrap().team;
+        game.units.iter().any(|(id, other)| {
+            other.plot == to
+                && other.hp > 0
+                && other.owner != attacker.owner
+                && crate::query::OccupancyLayer::for_unit(rules, &other.kind, other.embarked)
+                    == layer
+                && (at_war(other.owner)
+                    || unit.religious_strength > 0
+                        && other.religious_strength > 0
+                        && other
+                            .religion
+                            .is_some_and(|religion| religion != attacker.religion)
+                        && !(team.is_some()
+                            && game
+                                .players
+                                .get(other.owner)
+                                .is_some_and(|p| p.team == team)))
+                && crate::visibility::unit_visible(rules, game, attacker.owner, id)
+        })
+    }
+
+    fn apply_authored_defeat(
+        game: &mut Game,
+        loser: &TheologicalCombatant,
+        winner: &TheologicalCombatant,
+    ) {
+        let cities: Vec<_> = game
+            .cities
+            .iter()
+            .filter(|(_, city)| near(game, city.plot, loser.plot, 10))
+            .map(|(id, _)| id)
+            .collect();
+        let protected = has(game, loser.religion, "monastic_isolation");
+        for city in cities {
+            if !protected {
+                let city = game.cities.get_mut(city).unwrap();
+                if let Some(pressure) = city.religious_pressure.get_mut(&loser.religion) {
+                    *pressure = pressure.saturating_sub(250).max(0);
+                }
+            }
+            pressure_by(
+                game,
+                city,
+                winner.religion,
+                250,
+                0,
+                Some(winner.owner),
+                ConversionSource::TheologicalCombat,
+            );
+        }
     }
 }
 

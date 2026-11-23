@@ -397,6 +397,78 @@ pub(crate) fn direct_terrain_price(
         .then(|| step_cost(unit, profile, &step, false).price)
 }
 
+/// Zone of Control when a surviving stock theological attacker pays movement.
+pub(crate) fn theological_zone_of_control(
+    rules: &Ruleset,
+    game: &Game,
+    attacker: UnitId,
+    to: PlotId,
+) -> bool {
+    let Some(unit) = game.units.get(attacker) else {
+        return false;
+    };
+    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
+        return false;
+    };
+    let Some(faith) = unit.religion else {
+        return false;
+    };
+    let domain = if unit.embarked {
+        Domain::Sea
+    } else {
+        definition.domain
+    };
+    let layer = super::OccupancyLayer::for_definition(&unit.kind, definition, unit.embarked);
+    let mut buffer = [PlotId(0); 6];
+    let adjacent = game.board.neighbors_into(to, &mut buffer);
+    adjacent
+        .iter()
+        .any(|&plot| enemy_defensible_district(rules, game, unit.owner, plot))
+        || game.units.iter().any(|(id, other)| {
+            adjacent.contains(&other.plot)
+                && other.owner != unit.owner
+                && other.hp > 0
+                && religious_hostility(other.religion, faith)
+                && rules.units.get(other.kind.as_str()).is_some_and(|source| {
+                    source.domain == domain
+                        && super::OccupancyLayer::for_definition(
+                            &other.kind,
+                            source,
+                            other.embarked,
+                        ) == layer
+                })
+                && (!game.board.is_river_crossing(other.plot, to)
+                    || game
+                        .board
+                        .get(other.plot)
+                        .is_some_and(|plot| plot.city.is_some()))
+                && crate::visibility::unit_visible(rules, game, unit.owner, id)
+        })
+}
+
+pub(crate) fn enemy_defensible_district(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+) -> bool {
+    game.board.get(plot).is_some_and(|tile| {
+        tile.owner
+            .is_some_and(|owner| super::at_war(game, actor, owner))
+            && (tile.city.is_some()
+                || tile
+                    .district
+                    .and_then(|id| game.districts.get(id))
+                    .is_some_and(|district| {
+                        crate::production::district_operational(district)
+                            && rules
+                                .districts
+                                .get(district.kind.as_str())
+                                .is_some_and(|def| def.defensible)
+                    }))
+    })
+}
+
 pub(crate) struct MemberStep {
     pub id: UnitId,
     pub remaining: MovementPoints,

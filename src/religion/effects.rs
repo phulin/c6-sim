@@ -450,6 +450,68 @@ pub fn add_pressure_by(
         );
     }
 }
+
+pub(super) fn theological_defeat_pressure(
+    game: &mut Game,
+    center: PlotId,
+    winner: &TheologicalCombatant,
+    loser: &TheologicalCombatant,
+) {
+    use crate::diplomacy::{GovernorKind, Promotion, governor_has};
+
+    const PRESSURE: i32 = 250;
+    let cities: Vec<_> = game
+        .cities
+        .iter()
+        .filter(|(_, city)| near(game, city.plot, center, 6))
+        .map(|(id, _)| id)
+        .collect();
+    let suppress_loss = has(game, loser.religion, "monastic_isolation");
+    for city in cities {
+        let state = game.cities.get(city).unwrap();
+        let founded = game.players.get(state.owner).and_then(|p| p.religion);
+        let protected = governor_has(
+            game,
+            city,
+            GovernorKind::Moksha,
+            Some(Promotion::CitadelOfGod),
+        );
+        if !suppress_loss
+            && !(protected && founded == Some(loser.religion))
+            && state
+                .religious_pressure
+                .get(&loser.religion)
+                .is_some_and(|&pressure| pressure > 0)
+        {
+            initialize_population(game, city);
+            let before = game.cities.get(city).and_then(majority);
+            let secular = game.systems.religion.secular_pressure[&city];
+            let state = game.cities.get_mut(city).unwrap();
+            let pressure = state.religious_pressure.get_mut(&loser.religion).unwrap();
+            *pressure = pressure.saturating_sub(PRESSURE).max(0);
+            recompute_city_followers(game, city, secular, before);
+            notify_majority_changed_by(
+                game,
+                city,
+                before,
+                Some(winner.owner),
+                ConversionSource::TheologicalCombat,
+            );
+        }
+        if !(protected && founded.is_some_and(|faith| faith != winner.religion)) {
+            pressure_by(
+                game,
+                city,
+                winner.religion,
+                PRESSURE,
+                0,
+                None,
+                ConversionSource::TheologicalCombat,
+            );
+        }
+    }
+}
+
 pub(super) enum TheologyRole {
     Attacker,
     Defender,
@@ -461,6 +523,7 @@ pub(super) fn tactical_strength(
     id: UnitId,
     target: UnitId,
     role: TheologyRole,
+    stock: bool,
 ) -> i32 {
     let u = game.units.get(id).unwrap();
     let enemy = game.units.get(target).unwrap();
@@ -472,19 +535,33 @@ pub(super) fn tactical_strength(
         n += crate::tactics::fortification_bonus(rules, game, id)
             + holy_ground_strength(rules, game, u);
     }
+    let support_site = if defending { u.plot } else { enemy.plot };
     let adjacent = game
         .units
         .iter()
         .filter(|(i, v)| {
             *i != id
-                && v.owner == u.owner
-                && v.religion.is_some()
-                && near(game, v.plot, if defending { u.plot } else { enemy.plot }, 1)
+                && if stock {
+                    v.hp > 0
+                        && v.religion == u.religion
+                        && game.board.distance(v.plot, support_site) == Some(1)
+                } else {
+                    v.owner == u.owner
+                        && v.religion.is_some()
+                        && near(game, v.plot, support_site, 1)
+                }
         })
         .count() as i32;
-    n += adjacent
-        * 2
-        * crate::civilization::complete::player_flanking_multiplier(rules, game, u.owner);
+    let adjacency_multiplier = if !stock {
+        crate::civilization::complete::player_flanking_multiplier(rules, game, u.owner)
+    } else if defending {
+        crate::tactics::support_multiplier(game, id)
+            * crate::civilization::complete::flanking_multiplier(rules, game, id)
+    } else {
+        crate::tactics::flanking_multiplier(game, id)
+            * crate::civilization::complete::flanking_multiplier(rules, game, id)
+    };
+    n += adjacent * 2 * adjacency_multiplier;
     n += movement_bonus(rules, game, u) * 5;
     if u.kind == "inquisitor"
         && game

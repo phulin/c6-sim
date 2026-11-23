@@ -235,6 +235,7 @@ fn guru_heal_restores_nearby_friendly_units_of_its_religion_and_spends_charges()
         game.units.get_mut(id).unwrap().hp = hp;
     }
     game.systems.religion.initialized_units.insert(guru);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let rng = game.rng.clone();
     let command = Command::Heal { guru };
     let engine = EngineCommand::System(SystemCommand::Religion(command.clone()));
@@ -501,6 +502,116 @@ fn theological_combat_fixture() -> (c6_sim::rules::Ruleset, Game, UnitId, UnitId
 }
 
 #[test]
+fn stock_theological_combat_resolves_mutual_lethal_damage_by_overkill() {
+    use c6_sim::{MovementPoints, rng::Rng};
+
+    let (rules, game, attacker, defender) = theological_combat_fixture();
+    let rules = Arc::new(rules);
+    let command = c6_sim::Command::System(systems::SystemCommand::Religion(
+        Command::TheologicalCombat { attacker, defender },
+    ));
+    for (seed, next_state, winner, loser, destination, moves, attacks) in [
+        // Equal strengths with rolls 24 and 33, 30 and 28, or 32 and 32.
+        (0, 3554416254, defender, attacker, PlotId(11), 4, 1),
+        (2, 1495354192, attacker, defender, PlotId(11), 0, 0),
+        (34, 2910099568, attacker, defender, PlotId(11), 0, 0),
+    ] {
+        let mut sim = Simulator {
+            rules: Arc::clone(&rules),
+            game: game.clone(),
+        };
+        sim.game.rng.gameplay = Rng::stock_gameplay(seed);
+        let mut expected_rng = sim.game.rng.clone();
+        expected_rng.gameplay = Rng::stock_gameplay(next_state);
+        for unit in [attacker, defender] {
+            sim.game.units.get_mut(unit).unwrap().hp = 10;
+        }
+
+        sim.execute(PlayerId(0), command.clone()).unwrap();
+
+        assert_eq!(sim.game.rng, expected_rng);
+        assert!(!sim.game.units.contains(loser));
+        let survivor = sim.game.units.get(winner).unwrap();
+        assert_eq!(survivor.hp, 1);
+        assert_eq!(survivor.plot, destination);
+        assert_eq!(survivor.movement, MovementPoints::from_whole(moves));
+        assert_eq!(survivor.attacks_remaining, attacks);
+    }
+}
+
+#[test]
+fn stock_theological_combat_spends_the_edge_price_without_advancing_on_survival() {
+    use c6_sim::{MovementPoints, RouteTier, rng::Rng};
+
+    let (rules, mut game, attacker, defender) = theological_combat_fixture();
+    let from = PlotId(10);
+    let to = PlotId(11);
+    for plot in [from, to] {
+        game.board.get_mut(plot).unwrap().road = RouteTier::Industrial;
+    }
+    let unit = game.units.get_mut(attacker).unwrap();
+    unit.attacks_remaining = 2;
+    unit.hp = 94;
+    game.rng.gameplay = Rng::stock_gameplay(0);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let command = c6_sim::Command::System(systems::SystemCommand::Religion(
+        Command::TheologicalCombat { attacker, defender },
+    ));
+    sim.execute(PlayerId(0), command.clone()).unwrap();
+
+    let survivor = sim.game.units.get(attacker).unwrap();
+    assert_eq!(survivor.hp, 60);
+    assert_eq!(survivor.plot, from);
+    assert_eq!(survivor.movement, MovementPoints::from_quarters(13));
+    assert_eq!(survivor.attacks_remaining, 1);
+    assert_eq!(survivor.activity, UnitActivity::Attacked);
+    assert_eq!(sim.game.units.get(defender).unwrap().hp, 77);
+    assert!(sim.validate(PlayerId(0), &command).is_ok());
+    sim.execute(PlayerId(0), command).unwrap();
+    let attacker = sim.game.units.get(attacker).unwrap();
+    assert_eq!(attacker.attacks_remaining, 0);
+    assert_eq!(attacker.movement, MovementPoints::ZERO);
+}
+
+#[test]
+fn stock_theological_flanking_matches_carried_religion_on_adjacent_tiles() {
+    use c6_sim::rng::Rng;
+
+    let (rules, mut game, attacker, defender) = theological_combat_fixture();
+    let from = PlotId(10);
+    let to = PlotId(11);
+    let edge = game
+        .board
+        .neighbors(to)
+        .into_iter()
+        .find(|&plot| plot != from)
+        .unwrap();
+    game.board.get_mut(edge).unwrap().terrain = Terrain::Grassland;
+    let faith = game.units.get(attacker).unwrap().religion;
+    game.rng.gameplay = Rng::stock_gameplay(0);
+    let rules = Arc::new(rules);
+    let command = c6_sim::Command::System(systems::SystemCommand::Religion(
+        Command::TheologicalCombat { attacker, defender },
+    ));
+    for (owner, plot, attacker_hp, defender_hp) in
+        [(PlayerId(0), to, 67, 76), (PlayerId(1), edge, 69, 74)]
+    {
+        let mut candidate = game.clone();
+        add_unit(&mut candidate, owner, plot, "missionary", faith, 3);
+        let mut sim = Simulator {
+            rules: Arc::clone(&rules),
+            game: candidate,
+        };
+        sim.execute(PlayerId(0), command.clone()).unwrap();
+        assert_eq!(sim.game.units.get(attacker).unwrap().hp, attacker_hp);
+        assert_eq!(sim.game.units.get(defender).unwrap().hp, defender_hp);
+    }
+}
+
+#[test]
 fn checked_theological_combat_uses_live_unit_modifier_sources_once() {
     use c6_sim::{
         Simulator,
@@ -628,7 +739,7 @@ fn checked_theological_combat_uses_live_unit_modifier_sources_once() {
     check_damage(&game, 15);
     shrine_pillaged(&mut game, false);
     game.districts.get_mut(district).unwrap().pillaged = true;
-    check_damage(&game, 15);
+    check_damage(&game, 19); // The Shrine still operates when only its district is pillaged.
     game.districts.get_mut(district).unwrap().pillaged = false;
     check_damage(&game, 19);
 

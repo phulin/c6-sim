@@ -1212,27 +1212,15 @@ pub(crate) fn initialize_visiting_tourists(game: &mut Game) {
 pub fn has_culture_victory(game: &Game, actor: PlayerId) -> bool {
     TouristSettlement::new(game).has_culture_victory(game, actor)
 }
-fn relic_destination(
-    game: &Game,
-    owner: PlayerId,
-    city: Option<CityId>,
-) -> Option<(&'static str, Slot)> {
+fn unused_relic_names(game: &Game) -> impl Iterator<Item = &'static str> {
     const RELICS: [&str; 24] = [
         "Ark of the Covenant",
         "Beard of the Evangelist",
         "Blood of the Martyr",
-        "Bones of the Magi",
         "Book of Thoth",
-        "Casket of the Evangelist",
-        "Chains of the Apostle",
-        "Cincture of the Theotokos",
-        "Eight-Hand Mirror",
         "Footprint of the Apostle",
         "Grass-cutting Sword",
-        "Grapevine Cross",
-        "Gundestrup Cauldron",
         "Holy Grail",
-        "Holy Lance",
         "Philosopher's Stone",
         "Robes of the Guru",
         "Saint Aubert's Skull",
@@ -1242,16 +1230,32 @@ fn relic_destination(
         "Splinter of the True Cross",
         "Stone of Scone",
         "Tooth of the Prophet",
+        "Bones of the Magi",
+        "Chains of the Apostle",
+        "Eight-Hand Mirror",
+        "Gundestrup Cauldron",
+        "Casket of the Evangelist",
+        "Cincture of the Theotokos",
+        "Grapevine Cross",
+        "Holy Lance",
     ];
-    let p = game.players.get(owner)?;
-    let &name = RELICS.iter().find(|&&name| {
+    RELICS.into_iter().filter(move |&name| {
         !game
             .systems
             .culture
             .works
             .iter()
             .any(|w| w.kind == WorkKind::Relic && w.name == name)
-    })?;
+    })
+}
+
+fn relic_destination(
+    game: &Game,
+    owner: PlayerId,
+    city: Option<CityId>,
+) -> Option<(&'static str, Slot)> {
+    let p = game.players.get(owner)?;
+    let name = unused_relic_names(game).min()?;
     let mut cities = p.cities.clone();
     cities.sort_by_key(|&c| (Some(c) != city, c));
     let location = cities
@@ -1270,6 +1274,49 @@ pub fn create_relic(game: &mut Game, owner: PlayerId, city: Option<CityId>) -> b
     let Some((name, location)) = relic_destination(game, owner, city) else {
         return false;
     };
+    record_relic(game, owner, name, location);
+    true
+}
+
+pub(crate) fn create_martyr_relic(game: &mut Game, owner: PlayerId, death_plot: PlotId) {
+    let Some(player) = game.players.get(owner) else {
+        return;
+    };
+    let location = player
+        .cities
+        .iter()
+        .enumerate()
+        .flat_map(|(index, &city)| slots(game, city).into_iter().map(move |slot| (index, slot)))
+        .filter(|(_, slot)| accepts(slot, WorkKind::Relic) && free(game, slot))
+        .filter_map(|(index, slot)| {
+            let plot = work_slot_plot(game, &slot)?;
+            let distance = game.board.distance(death_plot, plot)?;
+            let building_order = match slot.building.as_str() {
+                "palace" => 0,
+                "temple" => 1,
+                "stave_church" => 2,
+                "mont_st_michel" => 3,
+                "national_history_museum" => 4,
+                "apadana" => 5,
+                "st_basils_cathedral" => 6,
+                "prasat" => 7,
+                _ => return None,
+            };
+            Some(((distance, building_order, index, slot.index), slot))
+        })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, slot)| slot);
+    let Some(location) = location else {
+        return;
+    };
+    let names: Vec<_> = unused_relic_names(game).collect();
+    let Some(index) = game.rng.gameplay.below(names.len() as u32) else {
+        return;
+    };
+    record_relic(game, owner, names[index as usize], location);
+}
+
+fn record_relic(game: &mut Game, owner: PlayerId, name: &str, location: Slot) {
     let era = game.players.get(owner).unwrap().era;
     game.systems.culture.works.push(Work {
         name: name.into(),
@@ -1279,7 +1326,6 @@ pub fn create_relic(game: &mut Game, owner: PlayerId, city: Option<CityId>) -> b
         origin: owner,
         location: location.into(),
     });
-    true
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CultureRivalProgress {

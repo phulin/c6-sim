@@ -146,7 +146,7 @@ fn fez(rules: &Ruleset, g: &mut Game, owner: PlayerId) -> PlayerId {
         civilization: "city_state".into(),
         government: "chiefdom".into(),
         government_history: c6_sim::government::initial_history("chiefdom"),
-            last_adopted_government_by_tier: Default::default(),
+        last_adopted_government_by_tier: Default::default(),
         ..Default::default()
     });
     g.systems.diplomacy.city_states.insert(
@@ -605,8 +605,10 @@ fn holy_city_conversions_trigger_emergencies_but_only_spread_breaks_promises() {
     }
 }
 #[test]
-fn defender_victory_credits_winners_owner_and_replays_gameplay_rng() {
-    let (r, mut g, c) = scenario();
+fn authored_defender_victory_credits_winners_owner_and_replays_gameplay_rng() {
+    let (mut r, mut g, c) = scenario();
+    r.id = "authored-theological-pressure".into();
+    g.ruleset_id = r.id.clone();
     let f = religions(&mut g);
     fez(&r, &mut g, B);
     // Fight on ordinary land adjacent to C's city, where B's faith is just below majority.
@@ -662,6 +664,337 @@ fn defender_victory_credits_winners_owner_and_replays_gameplay_rng() {
     assert_eq!(s.game.rng.policy, rng.policy);
     assert!(s.game.systems.diplomacy.conversions.is_empty());
     assert!(s.game.systems.congress.opportunities.is_empty());
+}
+
+fn stock_theological_attack(
+    g: &mut Game,
+    attacker_faith: ReligionId,
+    defender_faith: ReligionId,
+) -> (UnitId, UnitId) {
+    let attacker = unit(g, A, "apostle", PlotId(52));
+    let defender = unit(g, B, "missionary", PlotId(53));
+    let a = g.units.get_mut(attacker).unwrap();
+    a.religion = Some(attacker_faith);
+    a.religious_strength = 110;
+    let b = g.units.get_mut(defender).unwrap();
+    b.religion = Some(defender_faith);
+    b.religious_strength = 100;
+    b.hp = 1;
+    (attacker, defender)
+}
+
+#[test]
+fn stock_theological_defeat_settles_at_the_winners_plot_with_two_pressure_sources() {
+    use c6_sim::engine::{GameEvent, ResolutionPhase};
+    use religion::ConversionSource;
+
+    let boundary = PlotId(59);
+    let (r, mut g, cities) = scenario_with_plots([PlotId(49), PlotId(57), boundary]);
+    let f = religions(&mut g);
+    let [subtraction, addition, edge] = cities;
+    let c = g.cities.get_mut(subtraction).unwrap();
+    c.religious_pressure = [(f[1], 250), (f[2], 500)].into();
+    religion::recompute_followers(c);
+    assert_eq!(religion::majority(c), None);
+    faith(&mut g, addition, f[0], 300);
+    faith(&mut g, edge, f[1], 300);
+    fez(&r, &mut g, A);
+    g.systems.environment.speed_percent = GameSpeed::Online.percent();
+    let (attacker, defender) = stock_theological_attack(&mut g, f[0], f[1]);
+    assert_eq!(g.board.distance(PlotId(52), boundary), Some(7));
+    assert_eq!(g.board.distance(PlotId(53), boundary), Some(6));
+    let rules = Arc::new(r);
+    let attack = ReligionCommand::TheologicalCombat { attacker, defender };
+
+    for blocked in [false, true] {
+        let mut game = g.clone();
+        if blocked {
+            // A friendly military unit on a different layer counts for advance.
+            unit(&mut game, A, "warrior", PlotId(53));
+        }
+        let mut unpublished = game.clone();
+        let first_event = unpublished.flow.pending_events.len();
+        religion::apply(&rules, &mut unpublished, A, attack.clone());
+        let ordered: Vec<_> = unpublished
+            .flow
+            .pending_events
+            .iter()
+            .skip(first_event)
+            .collect();
+        if !blocked {
+            assert!(
+                matches!(ordered.first(), Some(GameEvent::UnitMoved { unit, from: PlotId(52), to: PlotId(53), .. }) if *unit == attacker)
+            );
+        }
+        let conversions: Vec<_> = ordered
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::ReligionConverted {
+                    actor,
+                    source: ConversionSource::TheologicalCombat,
+                    city,
+                    religion,
+                    ..
+                } => Some((*actor, *city, *religion)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            conversions,
+            [(Some(A), subtraction, f[2]), (None, addition, f[0])]
+        );
+        assert!(matches!(
+            ordered.last(),
+            Some(GameEvent::TheologicalCombat {
+                defender_killed: true,
+                ..
+            })
+        ));
+
+        let mut sim = Simulator {
+            rules: Arc::clone(&rules),
+            game,
+        };
+        let mut restored = replay(&sim);
+        let mut rng = sim.game.rng.clone();
+        rng.gameplay.below(12).unwrap();
+        rng.gameplay.below(12).unwrap();
+        execute(&mut sim, A, attack.clone());
+        execute(&mut restored, A, attack.clone());
+        assert_same(&sim, &restored);
+        assert_eq!(sim.game.rng, rng);
+        assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
+        assert!(sim.game.flow.pending_events.is_empty());
+        assert_eq!(
+            sim.game.units.get(attacker).unwrap().plot,
+            if blocked { PlotId(52) } else { PlotId(53) }
+        );
+        assert!(!sim.game.units.contains(defender));
+        assert_eq!(
+            religion::majority(sim.game.cities.get(subtraction).unwrap()),
+            None
+        );
+        assert!(
+            sim.game
+                .systems
+                .diplomacy
+                .fez_converted
+                .contains(&(A, subtraction))
+        );
+        assert!(
+            !sim.game
+                .systems
+                .diplomacy
+                .fez_converted
+                .contains(&(A, addition))
+        );
+        assert!(sim.game.systems.diplomacy.conversions.is_empty());
+        let pressure = &sim.game.cities.get(edge).unwrap().religious_pressure;
+        if blocked {
+            assert_eq!(*pressure, [(f[1], 300)].into());
+        } else {
+            assert_eq!(*pressure, [(f[0], 250), (f[1], 50)].into());
+        }
+        assert_same(&sim, &replay(&sim));
+    }
+}
+
+#[test]
+fn stock_theological_defeat_respects_monastic_isolation_and_citadel_of_god() {
+    let (r, mut g, cities) = scenario_with_plots([PlotId(49), PlotId(57), PlotId(59)]);
+    let f = religions(&mut g);
+    // The defeated Missionary belongs to B, but carries C's religion.
+    let (attacker, defender) = stock_theological_attack(&mut g, f[0], f[2]);
+    for city in cities {
+        faith(&mut g, city, f[2], 300);
+    }
+    for (owner, city) in [(B, cities[1]), (C, cities[2])] {
+        g.players.get_mut(owner).unwrap().governors.push(Governor {
+            kind: "moksha".into(),
+            city: Some(city),
+            established_turn: 0,
+            promotions: ["citadel_of_god".into()].into(),
+            ..Default::default()
+        });
+    }
+    let rules = Arc::new(r);
+    for (monastic_isolation, city_has_founded_faith) in
+        [(false, true), (true, true), (false, false)]
+    {
+        let mut game = g.clone();
+        if monastic_isolation {
+            game.world
+                .religions
+                .get_mut(f[2])
+                .unwrap()
+                .beliefs
+                .insert("monastic_isolation".into());
+        }
+        if !city_has_founded_faith {
+            game.players.get_mut(B).unwrap().religion = None;
+        }
+        let mut sim = Simulator {
+            rules: Arc::clone(&rules),
+            game,
+        };
+        execute(
+            &mut sim,
+            A,
+            ReligionCommand::TheologicalCombat { attacker, defender },
+        );
+        let loss = if monastic_isolation { 300 } else { 50 };
+        let pressure = |city| &sim.game.cities.get(city).unwrap().religious_pressure;
+        assert_eq!(*pressure(cities[0]), [(f[0], 250), (f[2], loss)].into());
+        assert_eq!(*pressure(cities[2]), [(f[2], 300)].into());
+        if city_has_founded_faith {
+            assert_eq!(*pressure(cities[1]), [(f[2], loss)].into());
+        } else {
+            assert_eq!(*pressure(cities[1]), [(f[0], 250), (f[2], loss)].into());
+        }
+    }
+}
+
+#[test]
+fn stock_theological_attack_cost_checks_visible_adjacent_religious_zone_of_control() {
+    let target = PlotId(53);
+    let center = PlotId(54);
+    let (r, mut g, _) = scenario_with_plots([PlotId(49), PlotId(57), center]);
+    let plain = g
+        .board
+        .neighbors(target)
+        .into_iter()
+        .find(|&plot| plot != PlotId(52) && plot != center)
+        .unwrap();
+    let f = religions(&mut g);
+    let (attacker, defender) = stock_theological_attack(&mut g, f[0], f[1]);
+    g.units.get_mut(attacker).unwrap().attacks_remaining = 2;
+    g.units.get_mut(defender).unwrap().hp = 100;
+    let projecting_unit = unit(&mut g, C, "missionary", plain);
+    let missionary = g.units.get_mut(projecting_unit).unwrap();
+    missionary.religion = Some(f[2]);
+    missionary.religious_strength = 100;
+    let rules = Arc::new(r);
+
+    for (source, river, visible, at_war, moves) in [
+        (plain, false, true, false, 0),
+        (plain, true, true, false, 3),
+        (plain, false, false, false, 3),
+        (plain, false, true, true, 3),
+        (center, true, true, false, 0),
+        (center, true, false, true, 0),
+    ] {
+        let mut game = g.clone();
+        assert!(game.board.set_river(target, source, river));
+        if !visible {
+            game.players.get_mut(A).unwrap().visible.remove(&source);
+        }
+        game.units.get_mut(projecting_unit).unwrap().plot = source;
+        if at_war {
+            let enemy = if source == plain { B } else { C };
+            let warrior = game.units.get_mut(projecting_unit).unwrap();
+            warrior.owner = enemy;
+            warrior.kind = "warrior".into();
+            warrior.religion = None;
+            warrior.religious_strength = 0;
+            if enemy != C {
+                game.players
+                    .get_mut(C)
+                    .unwrap()
+                    .units
+                    .retain(|&id| id != projecting_unit);
+                game.players
+                    .get_mut(enemy)
+                    .unwrap()
+                    .units
+                    .push(projecting_unit);
+            }
+            game.diplomacy.relation_mut(A, enemy).at_war = true;
+        }
+        let mut sim = Simulator {
+            rules: Arc::clone(&rules),
+            game,
+        };
+        execute(
+            &mut sim,
+            A,
+            ReligionCommand::TheologicalCombat { attacker, defender },
+        );
+        let unit = sim.game.units.get(attacker).unwrap();
+        assert_eq!(unit.plot, PlotId(52));
+        assert_eq!(unit.attacks_remaining, 1);
+        assert_eq!(unit.movement, MovementPoints::from_whole(moves));
+        assert!(sim.game.units.contains(defender));
+    }
+}
+
+#[test]
+fn stock_martyr_uses_the_death_plot_and_draws_only_for_a_free_relic_slot() {
+    use c6_sim::{
+        culture::{self, WorkKind},
+        rng::Rng,
+    };
+
+    let (r, mut g, [_, capital, _]) = scenario_with_plots([PlotId(49), PlotId(57), PlotId(59)]);
+    let f = religions(&mut g);
+    let (attacker, defender) = stock_theological_attack(&mut g, f[0], f[1]);
+    g.units
+        .get_mut(defender)
+        .unwrap()
+        .promotions
+        .insert("martyr".into());
+    let temple_plot = PlotId(54);
+    let holy_site = g.districts.insert(District {
+        city: capital,
+        kind: "holy_site".into(),
+        plot: temple_plot,
+        buildings: ["shrine".into(), "temple".into()].into(),
+        ..Default::default()
+    });
+    let city = g.cities.get_mut(capital).unwrap();
+    city.districts.push(holy_site);
+    city.territory.insert(temple_plot);
+    let plot = g.board.get_mut(temple_plot).unwrap();
+    plot.district = Some(holy_site);
+    plot.owner = Some(B);
+    g.districts
+        .get_mut(holy_site)
+        .unwrap()
+        .buildings
+        .set_pillaged("temple", true);
+    g.rng.gameplay = Rng::stock_gameplay(0);
+    let rules = Arc::new(r);
+    for full in [false, true] {
+        let mut sim = Simulator {
+            rules: Arc::clone(&rules),
+            game: g.clone(),
+        };
+        if full {
+            assert!(culture::create_relic(&mut sim.game, B, Some(capital)));
+            assert!(culture::create_relic(&mut sim.game, B, Some(capital)));
+        }
+        let mut expected_rng = sim.game.rng.clone();
+        expected_rng.gameplay = Rng::stock_gameplay(if full { 3554416254 } else { 2802067423 });
+        execute(
+            &mut sim,
+            A,
+            ReligionCommand::TheologicalCombat { attacker, defender },
+        );
+        assert_eq!(sim.game.rng, expected_rng);
+        assert!(!sim.game.units.contains(defender));
+        assert_eq!(sim.game.units.get(attacker).unwrap().plot, PlotId(53));
+        let works = &sim.game.systems.culture.works;
+        if full {
+            assert_eq!(works.len(), 2);
+        } else {
+            assert_eq!(works.len(), 1);
+            assert_eq!(works[0].kind, WorkKind::Relic);
+            assert_eq!(works[0].origin, B);
+            assert_eq!(works[0].name, "Tooth of the Prophet");
+            let slot = works[0].location.slot().unwrap();
+            assert_eq!(slot.city, capital);
+            assert_eq!(slot.building, "temple");
+        }
+    }
 }
 #[test]
 fn loss_and_regain_of_fez_cannot_replay_an_earned_conversion() {
