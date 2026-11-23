@@ -21,6 +21,7 @@ const FOUNDER: PlayerId = PlayerId(2);
 
 fn fixture(kind: PlayerKind) -> (Simulator, CityId) {
     let (mut sim, _, city, _, _) = support::fixture();
+    super::disable_domination(&mut sim.game);
     let civilization = if kind == PlayerKind::CityState {
         "geneva"
     } else {

@@ -3,6 +3,14 @@
     reason = "Case modules load fixtures through their existing paths"
 )]
 
+fn disable_domination(game: &mut c6_sim::model::Game) {
+    use c6_sim::model::{VictoryConditions, VictoryKind};
+    game.world.victory_conditions =
+        VictoryConditions::from_enabled(VictoryKind::ALL.into_iter().filter(|&kind| {
+            kind != VictoryKind::Domination && game.world.victory_conditions.is_enabled(kind)
+        }));
+}
+
 #[path = "../support/owner_activation.rs"]
 mod owner_activation;
 

@@ -334,6 +334,7 @@ fn snapshots_queries_rejected_commands_and_legacy_history() {
 #[test]
 fn transfer_while_elsewhere_removal_and_recapture_reset_memory() {
     let (mut s, [home, other, _]) = fixture();
+    super::disable_domination(&mut s.game);
     s.game.cities.get_mut(home).unwrap().founder = B;
     let kind = GovernorKind::Victor;
     appoint(&mut s, kind, home);

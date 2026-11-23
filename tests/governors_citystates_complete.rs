@@ -404,6 +404,7 @@ fn low_loyalty_thresholds_and_age_pressure() {
 #[test]
 fn ordinary_revolt_resets_loyalty_and_free_city_resistance_offsets_pressure() {
     let (rules, mut game, city) = fixture();
+    super::disable_domination(&mut game);
     let owner = PlayerId(0);
     let rival = PlayerId(1);
     let city_state = PlayerId(2);

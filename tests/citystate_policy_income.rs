@@ -246,10 +246,50 @@ fn raj_trade_route_gold_does_not_require_suzerainty() {
     let mut s = fixture(true, false);
     let target = cs(&mut s, 1);
     let origin = city(&s);
+    let plot = s
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            s.game.board.get(plot).is_some_and(|tile| {
+                tile.owner.is_none()
+                    && tile.city.is_none()
+                    && !query::is_water(tile)
+                    && tile.terrain != Terrain::Mountain
+            })
+        })
+        .unwrap();
     let destination = s.game.cities.insert(City {
         owner: target,
+        founder: target,
+        plot,
+        territory: [plot].into(),
         ..City::default()
     });
+    let center = s.game.districts.insert(District {
+        city: destination,
+        kind: "city_center".into(),
+        plot,
+        ..District::default()
+    });
+    s.game
+        .cities
+        .get_mut(destination)
+        .unwrap()
+        .districts
+        .push(center);
+    let tile = s.game.board.get_mut(plot).unwrap();
+    tile.city = Some(destination);
+    tile.owner = Some(target);
+    tile.district = Some(center);
+    s.game
+        .players
+        .get_mut(target)
+        .unwrap()
+        .cities
+        .push(destination);
+    c6_sim::fortifications::initialize_district(&s.rules, &mut s.game, center);
+    assert_eq!(diplomacy::suzerain(&s.game, target), None);
     let trader = s.game.units.insert(Unit {
         owner: A,
         kind: "trader".into(),
