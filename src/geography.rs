@@ -1,5 +1,6 @@
 //! Publicly documented geography with independent deterministic map geometry and LOS.
 mod catalog;
+pub mod river_names;
 mod water;
 use crate::{
     hex::{Board, Hex, HexGeometry},
@@ -61,6 +62,8 @@ pub struct State {
     pub foreign_airfields_built: BTreeSet<PlayerId>,
     pub continents: BTreeMap<PlotId, ContinentId>,
     pub continent_names: BTreeMap<ContinentId, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub river_names: BTreeMap<RiverId, river_names::NamedRiver>,
     pub wonders: BTreeMap<WonderId, WonderInstance>,
     pub knowledge: BTreeMap<PlayerId, Knowledge>,
     pub first_discoverers: BTreeMap<WonderId, PlayerId>,
@@ -1502,7 +1505,8 @@ pub fn turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .fjord_visits
         .retain(|id, _| game.units.get(*id).is_some());
 }
-pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
+pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    river_names::validate(rules, game)?;
     let s = &game.systems.geography;
     let mut plots = BTreeSet::new();
     let mut kinds = BTreeSet::new();

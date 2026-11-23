@@ -423,7 +423,7 @@ impl Sites {
     pub(super) fn update_units(
         &mut self,
         game: &Game,
-        moves: &BTreeSet<UnitId>,
+        moves: &[UnitId],
         changed_plots: &BTreeSet<PlotId>,
     ) -> bool {
         for &id in moves {

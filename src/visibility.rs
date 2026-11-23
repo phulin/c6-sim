@@ -1,7 +1,7 @@
 //! Publish player sight and remembered map knowledge.
 use crate::{
     environment::{CIRCUMNAVIGATION_KEY, HistoricMoment, historic_moment},
-    geography::GroundSight,
+    geography::{GroundSight, river_names},
     ids::*,
     model::*,
     space_race::SpaceRacePhase,
@@ -12,7 +12,10 @@ use std::{
 };
 
 pub mod intelligence;
+mod unit_sight_events;
 pub mod world_rankings;
+
+use unit_sight_events::{UnitSightEvents, collect_moved_unit_sight};
 
 /// Borrowed public facts about a disclosed player and the actor's access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -330,26 +333,28 @@ impl PassageSight {
 
 /// Refresh unit, city and shared sight using the simulator's terrain rules.
 pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
-    refresh_visibility_with_passage(rules, game, None);
+    refresh_visibility_with_passage(rules, game, None, &[]);
 }
 
 pub(crate) fn refresh_visibility_with_passage(
     rules: &crate::rules::Ruleset,
     game: &mut Game,
     passage: Option<&PassageSight>,
+    moved_units: &[UnitId],
 ) {
     let mut sites = intelligence::Sites::new(game);
-    refresh(rules, game, passage, None, None, &mut sites);
+    refresh(rules, game, passage, None, None, moved_units, &mut sites);
 }
 
 pub(crate) fn refresh_visibility_with_sites(
     rules: &crate::rules::Ruleset,
     game: &mut Game,
     passage: Option<&PassageSight>,
+    moved_units: &[UnitId],
     sites: &mut intelligence::Sites,
 ) {
     sites.rebuild_for_publication(game);
-    refresh(rules, game, passage, None, None, sites);
+    refresh(rules, game, passage, None, None, moved_units, sites);
 }
 
 /// Reuse published sight for observers whose sources are unaffected.
@@ -359,9 +364,18 @@ pub(crate) fn refresh_visibility_for_owners(
     game: &mut Game,
     passage: Option<&PassageSight>,
     owners: &BTreeSet<PlayerId>,
+    moved_units: &[UnitId],
 ) {
     let mut sites = intelligence::Sites::new(game);
-    refresh(rules, game, passage, Some(owners), None, &mut sites);
+    refresh(
+        rules,
+        game,
+        passage,
+        Some(owners),
+        None,
+        moved_units,
+        &mut sites,
+    );
 }
 
 /// Changed entity plots update observers whose own visibility stays fixed.
@@ -372,7 +386,7 @@ pub(crate) fn refresh_visibility_for_changes(
     passage: Option<&PassageSight>,
     owners: &BTreeSet<PlayerId>,
     changed_entities: &BTreeSet<PlotId>,
-    moved_units: &BTreeSet<UnitId>,
+    moved_units: &[UnitId],
     sites: &mut intelligence::Sites,
 ) -> bool {
     if !sites.update_units(game, moved_units, changed_entities) {
@@ -384,6 +398,7 @@ pub(crate) fn refresh_visibility_for_changes(
         passage,
         Some(owners),
         Some(changed_entities),
+        moved_units,
         sites,
     );
     true
@@ -394,6 +409,20 @@ struct PlayerSight {
     emergency_partners: Vec<PlayerId>,
     military_partners: Vec<PlayerId>,
     recalculate: bool,
+}
+
+/// Visibility membership for publication and river banks in sight-source order.
+#[derive(Clone)]
+struct PublishedSight {
+    plots: BTreeSet<PlotId>,
+    additions: Vec<UnitSightAddition>,
+}
+
+#[derive(Clone, Copy)]
+struct UnitSightAddition {
+    unit: UnitId,
+    owner: PlayerId,
+    plot: PlotId,
 }
 
 impl PlayerSight {
@@ -418,11 +447,12 @@ fn suzerain_for_sight(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
 fn collect_base_sight(
     rules: &crate::rules::Ruleset,
     game: &Game,
-    needed_bases: BTreeSet<PlayerId>,
-    ground_sight: Option<&GroundSight>,
+    needed_bases: &BTreeSet<PlayerId>,
     carrier_ranges: &BTreeMap<UnitId, u32>,
     sites: &intelligence::Sites,
-) -> BTreeMap<PlayerId, BTreeSet<PlotId>> {
+    excluded_units: &[UnitId],
+    sight_interests: Option<&river_names::PendingPlots>,
+) -> BTreeMap<PlayerId, PublishedSight> {
     if needed_bases.is_empty() {
         return BTreeMap::new();
     }
@@ -431,7 +461,11 @@ fn collect_base_sight(
         .copied()
         .map(|id| (id, SightPlots::new(game.board.plots.len())))
         .collect();
+    let ground_sight = sites.ground_sight();
     for (unit_id, unit) in sites.units_of(game, needed_bases.iter().copied()) {
+        if excluded_units.contains(&unit_id) {
+            continue;
+        }
         let visible = base_sight.get_mut(&unit.owner).expect("active sight owner");
         let Some(source) = SightSource::from_unit(rules, game, unit_id, unit) else {
             continue;
@@ -443,14 +477,7 @@ fn collect_base_sight(
             Some(carrier_ranges),
         )
         .unwrap_or(2);
-        reveal_radius(
-            ground_sight,
-            &game.board,
-            source.plot,
-            range,
-            source.line,
-            visible,
-        );
+        visible.reveal_unit(ground_sight, game, unit_id, source, range, sight_interests);
     }
     for (owner, plot) in crate::culture::all_people_sight_sources(game) {
         if let Some(visible) = base_sight.get_mut(&owner) {
@@ -461,6 +488,7 @@ fn collect_base_sight(
                 2,
                 SightLine::Ground,
                 visible,
+                false,
             );
         }
     }
@@ -473,6 +501,7 @@ fn collect_base_sight(
                 CITY_SIGHT_RANGE,
                 SightLine::Ground,
                 visible,
+                false,
             );
             for &plot in &city.territory {
                 visible.record(plot);
@@ -481,7 +510,7 @@ fn collect_base_sight(
     }
     base_sight
         .into_iter()
-        .map(|(id, sight)| (id, sight.into_ordered()))
+        .map(|(id, sight)| (id, sight.publish()))
         .collect()
 }
 
@@ -491,6 +520,7 @@ fn refresh(
     passage: Option<&PassageSight>,
     changed_owners: Option<&BTreeSet<PlayerId>>,
     changed_entities: Option<&BTreeSet<PlotId>>,
+    moved_units: &[UnitId],
     sites: &mut intelligence::Sites,
 ) {
     let mut encountered_major = false;
@@ -545,15 +575,24 @@ fn refresh(
         .flat_map(|observer| std::iter::once(observer.actor).chain(observer.partners()))
         .filter(|id| game.players.get(*id).is_some())
         .collect();
+    let pending_rivers = river_names::pending_plots(rules, game);
+    let scout_reports = game
+        .systems
+        .npc
+        .units
+        .keys()
+        .any(|&unit| crate::npc::observes_unit_sight(game, unit));
+    let sight_interests = (!pending_rivers.is_empty() || scout_reports).then_some(&pending_rivers);
     let ground_sight = sites.ground_sight();
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
     let base_sight = collect_base_sight(
         rules,
         game,
-        needed_bases,
-        ground_sight,
+        &needed_bases,
         &carrier_ranges,
         sites,
+        &[],
+        sight_interests,
     );
     let mut waypoint_sight = Vec::new();
     let mut journey_sight = BTreeSet::new();
@@ -562,21 +601,76 @@ fn refresh(
             let mut known = SightPlots::new(plot_count);
             for (index, &unit) in passage.participants.iter().enumerate() {
                 if let Some(sight) = passage.sight_at(rules, game, unit, index, waypoint) {
-                    reveal_radius(
+                    known.reveal_unit(
                         ground_sight,
-                        &game.board,
-                        sight.source.plot,
+                        game,
+                        unit,
+                        sight.source,
                         sight.range,
-                        sight.source.line,
-                        &mut known,
+                        sight_interests,
                     );
                 }
             }
-            let known = known.into_ordered();
-            journey_sight.extend(known.iter().copied());
+            let known = known.publish();
+            journey_sight.extend(known.plots.iter().copied());
             waypoint_sight.push(known);
         }
     }
+    let stationary_sight = passage
+        .filter(|p| {
+            !waypoint_sight.is_empty()
+                && (!pending_rivers.is_empty()
+                    || scout_reports
+                        && p.participants
+                            .iter()
+                            .any(|&unit| crate::npc::observes_unit_sight(game, unit)))
+        })
+        .map(|p| {
+            collect_base_sight(
+                rules,
+                game,
+                &needed_bases,
+                &carrier_ranges,
+                sites,
+                &p.participants,
+                None,
+            )
+        });
+    let sight_events = sight_interests.map(|interests| {
+        let passage_units = passage
+            .into_iter()
+            .flat_map(|p| p.participants.iter().copied());
+        let moved = collect_moved_unit_sight(
+            rules,
+            game,
+            passage_units.chain(moved_units.iter().copied()),
+            ground_sight,
+            &carrier_ranges,
+            interests,
+        );
+        UnitSightEvents::new(game, &observers, stationary_sight, moved)
+    });
+    // Suzerainty adds city-center sight outside the shareable base sight.
+    let suzerain_sight: BTreeMap<_, _> = observers
+        .iter()
+        .filter(|sight| sight.recalculate)
+        .filter_map(|sight| {
+            let centers = suzerain_sources.get(&sight.actor)?;
+            let mut shared = SightPlots::new(plot_count);
+            for &center in centers {
+                reveal_radius(
+                    ground_sight,
+                    &game.board,
+                    center,
+                    CITY_SIGHT_RANGE,
+                    SightLine::Ground,
+                    &mut shared,
+                    false,
+                );
+            }
+            Some((sight.actor, shared.into_ordered()))
+        })
+        .collect();
     let mut passage_players = BTreeSet::new();
     let refresh_all_cliffs =
         changed_entities.is_none() || sites.cliff_topology_changed(&game.board);
@@ -591,33 +685,20 @@ fn refresh(
             passage.filter(|p| id == p.actor || partners.clone().any(|partner| partner == p.actor));
         let new_visible = sight.recalculate.then(|| {
             let mut visible = base_sight[&id].clone();
-            for partner in partners {
+            for partner in partners.clone() {
                 if let Some(sight) = base_sight.get(&partner) {
-                    visible.extend(sight.iter().copied());
+                    visible.plots.extend(sight.plots.iter().copied());
                 }
             }
-            // Suzerainty adds city-center sight outside the shareable base sight.
-            if let Some(centers) = suzerain_sources.get(&id) {
-                let mut shared = SightPlots::new(plot_count);
-                for plot in visible {
-                    shared.record(plot);
-                }
-                for &center in centers {
-                    reveal_radius(
-                        sites.ground_sight(),
-                        &game.board,
-                        center,
-                        CITY_SIGHT_RANGE,
-                        SightLine::Ground,
-                        &mut shared,
-                    );
-                }
-                visible = shared.into_ordered();
+            if let Some(shared) = suzerain_sight.get(&id) {
+                visible.plots.extend(shared.iter().copied());
             }
             visible
         });
         let observer = game.players.get(id).unwrap();
-        let visible = new_visible.as_ref().unwrap_or(&observer.visible);
+        let visible = new_visible
+            .as_ref()
+            .map_or(&*observer.visible, |sight| &sight.plots);
         let glimpsed = passage_for_player.map(|_| {
             passage_players.insert(id);
             visible
@@ -627,6 +708,26 @@ fn refresh(
         });
         let observed = glimpsed.as_ref().unwrap_or(visible);
         let major_observer = observer.alive && observer.kind == PlayerKind::Major;
+        let naming_rivers = major_observer && !pending_rivers.is_empty();
+        let reporting_scouts = scout_reports && observer.kind == PlayerKind::Barbarian;
+        let unit_transitions = sight_events
+            .as_ref()
+            .filter(|_| naming_rivers || reporting_scouts)
+            .map(|events| {
+                let waypoints = if passage.is_some_and(|p| id == p.actor) {
+                    &waypoint_sight[..]
+                } else {
+                    &[]
+                };
+                events.transitions_for(
+                    id,
+                    waypoints,
+                    new_visible.as_ref(),
+                    &suzerain_sight,
+                    naming_rivers,
+                )
+            })
+            .unwrap_or_default();
         // A moved detector can change targetability on plots where sight itself
         // remains unchanged. Other observers only need new or changed locations.
         let moved_detector = changed_owners.is_some_and(|owners| {
@@ -668,14 +769,20 @@ fn refresh(
             && observed != &*observer.visible
             && completes_circumnavigation(game, id, observed.iter().copied());
         if let Some(player) = game.players.get_mut(id) {
-            let visible = new_visible.as_ref().unwrap_or(&player.visible);
+            let visible = new_visible
+                .as_ref()
+                .map_or(&*player.visible, |sight| &sight.plots);
             let observed = glimpsed.as_ref().unwrap_or(visible);
             if refresh_all_cliffs || sight.recalculate || passage_for_player.is_some() {
                 let cliff_sight = cliff_sight.get_or_insert_with(|| CliffSight::new(&game.board));
                 cliff_sight.record(&game.board, visible, &mut player.known_cliff_edges);
                 if passage_for_player.is_some() {
                     for sight in &waypoint_sight {
-                        cliff_sight.record(&game.board, sight, &mut player.known_cliff_edges);
+                        cliff_sight.record(
+                            &game.board,
+                            &sight.plots,
+                            &mut player.known_cliff_edges,
+                        );
                     }
                 }
             }
@@ -711,9 +818,23 @@ fn refresh(
                 player.known_plots.insert(plot, known);
             }
             if let Some(visible) = new_visible {
-                player.visible = visible.into();
+                player.visible = visible.plots.into();
             }
             player.met.extend(new_contacts.iter().copied());
+        }
+        if naming_rivers {
+            let new_rivers = unit_transitions
+                .iter()
+                .filter(|addition| addition.owner == id)
+                .filter_map(|addition| pending_rivers.get(&addition.plot))
+                .flat_map(|ids| ids.iter().copied())
+                .collect();
+            river_names::discover(rules, game, id, new_rivers);
+        }
+        if reporting_scouts {
+            for addition in unit_transitions {
+                crate::npc::on_unit_sight(game, addition.unit, addition.owner, addition.plot);
+            }
         }
         if !new_contacts.is_empty() {
             crate::research_boosts::mark(game, id, crate::research_boosts::Source::Contacts);
@@ -889,6 +1010,7 @@ impl CliffSight {
 struct SightPlots {
     marks: Vec<bool>,
     plots: Vec<PlotId>,
+    additions: Vec<UnitSightAddition>,
 }
 
 impl SightPlots {
@@ -896,6 +1018,7 @@ impl SightPlots {
         Self {
             marks: vec![false; plot_count],
             plots: Vec::new(),
+            additions: Vec::new(),
         }
     }
 
@@ -919,6 +1042,54 @@ impl SightPlots {
     fn into_ordered(self) -> BTreeSet<PlotId> {
         self.plots.into_iter().collect()
     }
+
+    fn reveal_unit(
+        &mut self,
+        ground: Option<&GroundSight>,
+        game: &Game,
+        unit: UnitId,
+        source: SightSource,
+        range: u32,
+        interests: Option<&river_names::PendingPlots>,
+    ) {
+        let first = self.plots.len();
+        let scout = interests.is_some() && crate::npc::observes_unit_sight(game, unit);
+        let owner = interests
+            .and_then(|_| game.units.get(unit))
+            .map(|unit| unit.owner);
+        let major = interests.is_some_and(|rivers| !rivers.is_empty())
+            && owner
+                .and_then(|owner| game.players.get(owner))
+                .is_some_and(|p| p.alive && p.kind == PlayerKind::Major);
+        reveal_radius(
+            ground,
+            &game.board,
+            source.plot,
+            range,
+            source.line,
+            self,
+            scout || major,
+        );
+        if (scout || major)
+            && let Some(owner) = owner
+        {
+            self.additions.extend(
+                self.plots[first..]
+                    .iter()
+                    .filter(|plot| {
+                        scout || interests.is_some_and(|pending| pending.contains_key(plot))
+                    })
+                    .map(|&plot| UnitSightAddition { unit, owner, plot }),
+            );
+        }
+    }
+
+    fn publish(self) -> PublishedSight {
+        PublishedSight {
+            plots: self.plots.into_iter().collect(),
+            additions: self.additions,
+        }
+    }
 }
 
 fn reveal_radius(
@@ -928,6 +1099,7 @@ fn reveal_radius(
     radius: u32,
     line: SightLine,
     visible: &mut SightPlots,
+    clockwise_rings: bool,
 ) {
     if board.get(center).is_none() {
         return;
@@ -937,25 +1109,44 @@ fn reveal_radius(
     let Some(hex) = geometry.hex(center) else {
         return;
     };
-    let offset = radius as i32;
-    for dq in -offset..=offset {
-        for dr in (-offset).max(-dq - offset)..=offset.min(-dq + offset) {
-            let target = crate::hex::Hex {
-                q: hex.q + dq,
-                r: hex.r + dr,
+    let mut visit = |target| {
+        if let Some(p) = geometry.id_at(target)
+            && !visible.contains(p)
+            && (matches!(line, SightLine::Flying)
+                || ground_sight.unobstructed_in_radius(
+                    board,
+                    (center, hex),
+                    (p, target),
+                    radius,
+                    matches!(line, SightLine::ThroughWoods),
+                ))
+        {
+            visible.record(p);
+        }
+    };
+    let radius = radius as i32;
+    if clockwise_rings {
+        // Stock unit sight applies the center, then visits each ring clockwise from NE.
+        visit(hex);
+        for distance in 1..=radius {
+            let mut target = crate::hex::Hex {
+                q: hex.q + distance,
+                r: hex.r - distance,
             };
-            if let Some(p) = geometry.id_at(target)
-                && !visible.contains(p)
-                && (matches!(line, SightLine::Flying)
-                    || ground_sight.unobstructed_in_radius(
-                        board,
-                        (center, hex),
-                        (p, target),
-                        radius,
-                        matches!(line, SightLine::ThroughWoods),
-                    ))
-            {
-                visible.record(p);
+            for direction in (0..6).rev() {
+                for _ in 0..distance {
+                    visit(target);
+                    target = target.neighbor(direction);
+                }
+            }
+        }
+    } else {
+        for dq in -radius..=radius {
+            for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
+                visit(crate::hex::Hex {
+                    q: hex.q + dq,
+                    r: hex.r + dr,
+                });
             }
         }
     }
@@ -1164,6 +1355,8 @@ mod tests {
         )
     }
 
+    mod river_discovery;
+
     #[test]
     fn player_view_borrows_owned_units_and_publishes_sight_after_movement() {
         let rules = crate::rules::Ruleset::stock();
@@ -1208,6 +1401,7 @@ mod tests {
             &mut simulator.game,
             None,
             &BTreeSet::new(),
+            &[],
         );
         simulator
             .execute(
@@ -1290,8 +1484,8 @@ mod tests {
         owners: BTreeSet<PlayerId>,
     ) {
         let mut full = game.clone();
-        refresh_visibility_with_passage(rules, &mut full, passage);
-        refresh_visibility_for_owners(rules, game, passage, &owners);
+        refresh_visibility_with_passage(rules, &mut full, passage, &[]);
+        refresh_visibility_for_owners(rules, game, passage, &owners, &[]);
         assert_eq!(
             serde_json::to_value(game).unwrap(),
             serde_json::to_value(full).unwrap()
@@ -1321,7 +1515,7 @@ mod tests {
                 None,
                 &BTreeSet::from([mover]),
                 &BTreeSet::from([from, to]),
-                &BTreeSet::from([unit]),
+                &[unit],
                 &mut sites,
             ));
             assert_eq!(game.systems.entity_knowledge, full.systems.entity_knowledge);
@@ -1364,7 +1558,7 @@ mod tests {
             },
         );
         let mut sites = intelligence::Sites::default();
-        refresh_visibility_with_sites(&rules, &mut game, None, &mut sites);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
         let move_and_compare = |game: &mut Game, sites: &mut intelligence::Sites, from, to| {
             game.units.get_mut(unit).unwrap().plot = to;
             let mut full = game.clone();
@@ -1375,7 +1569,7 @@ mod tests {
                 None,
                 &BTreeSet::from([actor]),
                 &BTreeSet::from([from, to]),
-                &BTreeSet::from([unit]),
+                &[unit],
                 sites,
             ));
             assert_eq!(
@@ -1394,7 +1588,7 @@ mod tests {
                 tiles: BTreeSet::from([middle]),
             },
         );
-        refresh_visibility_with_sites(&rules, &mut game, None, &mut sites);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
         move_and_compare(&mut game, &mut sites, destination, start);
         move_and_compare(&mut game, &mut sites, start, destination);
         assert!(game.players.get(actor).unwrap().visible.contains(&beyond));
@@ -2073,7 +2267,7 @@ mod tests {
             .extend([((west, ridge), true), ((ridge, east), false)]);
 
         let mut sites = intelligence::Sites::default();
-        refresh_visibility_with_sites(&rules, &mut game, None, &mut sites);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
         let check_scoped = |game: &mut Game, sites: &mut intelligence::Sites| {
             let mut full = game.clone();
             refresh_visibility(&rules, &mut full);
@@ -2083,7 +2277,7 @@ mod tests {
                 None,
                 &BTreeSet::new(),
                 &BTreeSet::from([ridge]),
-                &BTreeSet::new(),
+                &[],
                 sites,
             ));
             assert_eq!(

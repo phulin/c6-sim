@@ -85,6 +85,9 @@ pub struct Ruleset {
     pub future_layout: crate::research::layout::Config,
     #[serde(default)]
     pub unit_production_rules: Vec<crate::production_rules::UnitProductionRule>,
+    /// Ordered names eligible for discovery on registered Rivers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub river_names: Option<Vec<crate::geography::river_names::RiverNameDefinition>>,
     pub civilizations: BTreeMap<Key, crate::civilization::CivilizationDef>,
     pub leaders: BTreeMap<Key, crate::civilization::LeaderDef>,
     pub unique_content: BTreeMap<Key, crate::civilization::UniqueContent>,

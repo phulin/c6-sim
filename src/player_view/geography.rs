@@ -1,10 +1,20 @@
 use super::PlayerView;
 use crate::{
     geography::{self, ContinentId, NaturalWonder, WonderId},
-    ids::PlotId,
+    ids::{PlotId, RiverId},
 };
 
 impl PlayerView<'_> {
+    /// Global River names on a charted bank, including banks currently under fog.
+    pub fn known_river_names_at(&self, plot: PlotId) -> impl Iterator<Item = (RiverId, &str)> {
+        self.player
+            .discovered
+            .contains(&plot)
+            .then(|| geography::river_names::named_at(self.rules, self.game, plot))
+            .into_iter()
+            .flatten()
+    }
+
     /// Continent at a plot the actor has discovered.
     pub fn known_continent_at(&self, plot: PlotId) -> Option<ContinentId> {
         if !self.player.discovered.contains(&plot) {

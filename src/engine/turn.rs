@@ -84,13 +84,19 @@ fn settle_captive_safety(
                 }
             };
             settle_semantic_effects(rules, game, events);
+            let moved = game.units.get(unit).is_some_and(|state| state.plot == to);
             crate::visibility::refresh_visibility_for_owners(
                 rules,
                 game,
                 passage.as_ref(),
                 &sight_owners,
+                if moved {
+                    std::slice::from_ref(&unit)
+                } else {
+                    &[]
+                },
             );
-            if game.units.get(unit).is_none_or(|state| state.plot != to) {
+            if !moved {
                 break;
             }
             segment.clear();
@@ -351,6 +357,7 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             game,
             None,
             &std::collections::BTreeSet::from([actor]),
+            &[],
         );
         game.systems.npc.captive_influence =
             crate::npc::captive_safety::influence(rules, game, actor);

@@ -309,7 +309,7 @@ pub(super) struct PublicationChanges {
     followup_full: bool,
     sight: BTreeSet<PlayerId>,
     changed_entities: BTreeSet<PlotId>,
-    moved_units: BTreeSet<UnitId>,
+    moved_units: Vec<UnitId>,
     changed_plot: Option<PlotId>,
     citizens: CitizenChanges,
 }
@@ -333,18 +333,17 @@ impl PublicationChanges {
     }
 
     fn event(&mut self, game: &Game, event: &GameEvent) {
+        if let GameEvent::UnitMoved { unit, .. } = *event {
+            self.moved_units.push(unit);
+        }
         if self.full {
             return;
         }
         match *event {
             GameEvent::UnitMoved {
-                actor,
-                unit,
-                from,
-                to,
+                actor, from, to, ..
             } => {
                 self.sight.insert(actor);
-                self.moved_units.insert(unit);
                 self.changed_entities.extend([from, to]);
                 self.city_center(game, from);
                 self.city_center(game, to);
@@ -586,6 +585,7 @@ fn publish(
                 || !changes.changed_entities.is_empty()
                 || passage.is_some())
         {
+            let moved_units = std::mem::take(&mut changes.moved_units);
             if sites.as_deref_mut().is_some_and(|sites| {
                 crate::visibility::refresh_visibility_for_changes(
                     rules,
@@ -593,25 +593,33 @@ fn publish(
                     passage,
                     &std::mem::take(&mut changes.sight),
                     &std::mem::take(&mut changes.changed_entities),
-                    &std::mem::take(&mut changes.moved_units),
+                    &moved_units,
                     sites,
                 )
             }) {
                 passage = None;
             } else {
+                changes.moved_units = moved_units;
                 changes.require_full();
             }
         }
         if changes.full {
+            let moved_units = std::mem::take(&mut changes.moved_units);
             if let Some(sites) = sites.as_deref_mut() {
                 crate::visibility::refresh_visibility_with_sites(
                     rules,
                     game,
                     passage.take(),
+                    &moved_units,
                     sites,
                 );
             } else {
-                crate::visibility::refresh_visibility_with_passage(rules, game, passage.take());
+                crate::visibility::refresh_visibility_with_passage(
+                    rules,
+                    game,
+                    passage.take(),
+                    &moved_units,
+                );
             }
         }
         crate::unit_orders::reconcile(rules, game, trace);
