@@ -1471,20 +1471,15 @@ pub fn observe_with_rules(
     game: &Game,
     actor: PlayerId,
 ) -> Result<Observation, String> {
-    PlayerView::for_actor(rules, game, actor)?
-        .export_observation(crate::policy::DecisionInputMode::Full, None)
+    PlayerView::for_actor(rules, game, actor)?.export_observation(None)
 }
 
 pub(crate) fn observe_decision(
     rules: &crate::rules::Ruleset,
     game: &Game,
     actor: PlayerId,
-    mode: crate::policy::DecisionInputMode,
     indexes: Option<&crate::policy::DecisionIndexes<'_, '_>>,
 ) -> Result<Observation, String> {
-    use crate::policy::DecisionInputMode;
-
-    let full_observation = mode == DecisionInputMode::Full;
     let mut view = observe_base(
         rules,
         game,
@@ -1504,21 +1499,12 @@ pub(crate) fn observe_decision(
                 .or_insert(hazard.fallout_until);
         }
     }
-    view.construction = Some(match mode {
-        DecisionInputMode::Full => crate::query::construction::observe_facts_with_air_access(
-            rules,
-            game,
-            actor,
-            &air_access,
-        ),
-        DecisionInputMode::Managed => crate::query::construction::observe_decision_facts(
-            rules,
-            game,
-            &air_access,
-            &view,
-            indexes.map(|indexes| &indexes.construction),
-        ),
-    });
+    view.construction = Some(crate::query::construction::observe_facts_with_air_access(
+        rules,
+        game,
+        actor,
+        &air_access,
+    ));
     view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
     let environment = crate::environment::observation(rules, game, actor);
     view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
@@ -1531,12 +1517,9 @@ pub(crate) fn observe_decision(
     view.harvest_work = Some(crate::engine::observed_harvest_work(game, actor));
     view.worker = Some(crate::engine::workers::observe(rules, game, &view));
     let culture = crate::culture::observation_with_rules(rules, game, actor);
-    let world_rankings = full_observation
-        .then(|| world_rankings::observe(rules, game, actor, &culture))
-        .flatten();
+    let world_rankings = world_rankings::observe(rules, game, actor, &culture);
     view.domains = DomainViews {
-        research_layout: full_observation
-            .then(|| crate::research::layout::observe(rules, game, &view.player)),
+        research_layout: Some(crate::research::layout::observe(rules, game, &view.player)),
         research_trees: Some(match compiled {
             Some(graph) => graph.observe(game, &view.player),
             None => crate::research::planning::observe(rules, game, &view.player),
@@ -2112,19 +2095,6 @@ mod tests {
             PlayerView::new(&rules, &game).unwrap().entity_knowledge(),
             Some(&*seen)
         );
-        assert!(
-            observe_decision(
-                &rules,
-                &game,
-                observer,
-                crate::policy::DecisionInputMode::Managed,
-                None,
-            )
-            .unwrap()
-            .entity_knowledge
-            .is_some()
-        );
-
         game.units.get_mut(watcher).unwrap().plot = PlotId(12);
         refresh_visibility(&rules, &mut game);
         let before_hidden_changes = exported(&game).entity_knowledge.unwrap();

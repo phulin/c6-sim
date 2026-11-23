@@ -408,7 +408,6 @@ fn city_facts<'a>(
     quotes: &super::PurchaseQuotes<'_>,
     city: CityId,
     items: impl IntoIterator<Item = &'a Production>,
-    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Option<CityConstructionFacts> {
     quotes.game.cities.get(city)?;
     let city_quotes = quotes.for_city(city);
@@ -417,7 +416,7 @@ fn city_facts<'a>(
         city,
         city_quotes.as_ref(),
         items,
-        catalog,
+        None,
         QuoteCurrencies::Both,
         OrderChecks {
             air_training: || crate::air::check_training(quotes.rules, quotes.game, city),
@@ -732,167 +731,6 @@ pub(crate) fn observe_facts_with_air_access(
     actor: PlayerId,
     air_access: &crate::air::BaseAccessIndex<'_>,
 ) -> ConstructionFacts {
-    observe_catalog_facts(rules, game, actor, air_access, None, None)
-}
-
-pub(crate) fn observe_decision_facts(
-    rules: &Ruleset,
-    game: &Game,
-    air_access: &crate::air::BaseAccessIndex<'_>,
-    observation: &Observation,
-    catalog: Option<&ConstructionCatalog<'_, '_>>,
-) -> ConstructionFacts {
-    let content = if catalog.is_some() {
-        ContentAccess::new(rules, &observation.player)
-    } else {
-        ContentAccess::indexed(rules, &observation.player)
-    };
-    observe_catalog_facts(
-        rules,
-        game,
-        observation.player_id,
-        air_access,
-        Some(&content),
-        catalog,
-    )
-}
-
-enum CatalogDefinition<'a, 'r> {
-    Unit {
-        definition: &'r UnitDef,
-        successors: OnceCell<Vec<UnitOrder>>,
-    },
-    Building(IndexedBuilding<'a, 'r>),
-    Project(&'r ProjectDef),
-    Other,
-}
-
-/// Owner-wide prerequisites for the ordinary nonspatial choices. Full
-/// observations also disclose city restrictions and prices for locked content.
-fn non_spatial_catalog<'a, 'b>(
-    rules: &'a Ruleset,
-    content: Option<&'b ContentAccess<'a>>,
-    catalog: Option<&'b ConstructionCatalog<'_, 'a>>,
-    category: Option<player::ConstructionCategory>,
-) -> impl Iterator<Item = (Production, CatalogDefinition<'b, 'a>)> + 'b
-where
-    'a: 'b,
-{
-    let prerequisites_met = move |requirements| {
-        content.is_none_or(|content| super::requirements_met(content.player, requirements))
-    };
-    let compiled = catalog
-        .zip(content)
-        .map(|(catalog, content)| (catalog, content.player));
-    let units = category.is_none_or(|kind| kind == player::ConstructionCategory::Units);
-    let buildings = category.is_none_or(|kind| kind == player::ConstructionCategory::Buildings);
-    let projects = category.is_none_or(|kind| kind == player::ConstructionCategory::Projects);
-    let authored_units = (compiled.is_none() && units).then(|| {
-        rules.units.iter().filter_map(move |(key, def)| {
-            content
-                .is_none_or(|content| {
-                    unit_economy::can_recruit_definition(
-                        || unit_economy::unlocked(content.player, def),
-                        || unit_economy::hard_obsolete(content.player, def),
-                        || {
-                            def.requirements
-                                .resource
-                                .as_deref()
-                                .is_none_or(|key| super::has_resource(content.player, key))
-                        },
-                        || content.available(ContentKind::Unit, key),
-                    )
-                })
-                .then_some((key.as_str(), def))
-        })
-    });
-    let authored_buildings = (compiled.is_none() && buildings).then(|| {
-        rules.buildings.iter().filter_map(move |(key, def)| {
-            prerequisites_met(&def.requirements).then_some(key.as_str())
-        })
-    });
-    let authored_projects = (compiled.is_none() && projects).then(|| {
-        rules.projects.iter().filter_map(move |(key, def)| {
-            prerequisites_met(&def.requirements).then_some(key.as_str())
-        })
-    });
-    authored_units
-        .into_iter()
-        .flatten()
-        .flat_map(|(key, def)| {
-            crate::formation_production::orders(key).map(move |order| {
-                (
-                    Production::Unit(order),
-                    CatalogDefinition::Unit {
-                        definition: def,
-                        successors: OnceCell::new(),
-                    },
-                )
-            })
-        })
-        .chain(
-            compiled
-                .into_iter()
-                .filter(move |_| units)
-                .flat_map(|(catalog, player)| catalog.eligible_units(player))
-                .flat_map(|(kind, def)| {
-                    crate::formation_production::orders(kind).map(move |order| {
-                        (
-                            Production::Unit(order),
-                            CatalogDefinition::Unit {
-                                definition: def,
-                                successors: OnceCell::new(),
-                            },
-                        )
-                    })
-                }),
-        )
-        .chain(
-            authored_buildings
-                .into_iter()
-                .flatten()
-                .map(|key| (Production::Building(key.into()), CatalogDefinition::Other)),
-        )
-        .chain(
-            compiled
-                .into_iter()
-                .filter(move |_| buildings)
-                .flat_map(|(catalog, player)| catalog.eligible_buildings(player))
-                .map(|building| {
-                    (
-                        Production::Building(building.key().into()),
-                        CatalogDefinition::Building(building),
-                    )
-                }),
-        )
-        .chain(
-            authored_projects
-                .into_iter()
-                .flatten()
-                .map(|key| (Production::Project(key.into()), CatalogDefinition::Other)),
-        )
-        .chain(
-            compiled
-                .into_iter()
-                .filter(move |_| projects)
-                .flat_map(|(catalog, player)| catalog.eligible_projects(player))
-                .map(|(kind, definition)| {
-                    (
-                        Production::Project(kind),
-                        CatalogDefinition::Project(definition),
-                    )
-                }),
-        )
-}
-
-fn observe_catalog_facts(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    air_access: &crate::air::BaseAccessIndex<'_>,
-    content: Option<&ContentAccess<'_>>,
-    catalog: Option<&ConstructionCatalog<'_, '_>>,
-) -> ConstructionFacts {
     let mut facts = placement_facts(game, actor);
     facts.district_pricing = crate::district_pricing::context(rules, game, actor);
     // All ordinary unit choices share this one owner-wide fact, independent of city count.
@@ -910,27 +748,20 @@ fn observe_catalog_facts(
     let items = OnceCell::new();
     for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
         let items = items.get_or_init(|| {
-            non_spatial_catalog(rules, content, catalog, None)
-                .map(|(item, _)| item)
+            rules
+                .units
+                .keys()
+                .flat_map(|key| crate::formation_production::orders(key).map(Production::Unit))
+                .chain(rules.buildings.keys().cloned().map(Production::Building))
+                .chain(
+                    rules
+                        .projects
+                        .keys()
+                        .map(|key| Production::Project(key.as_str().into())),
+                )
                 .collect::<Vec<_>>()
         });
-        // Swap and retry inspect existing city commitments directly, even
-        // when the owner-wide catalog excludes them.
-        let existing_orders = content
-            .into_iter()
-            .flat_map(|_| c.production.iter().chain(&c.production_bank.queue))
-            .filter(|item| {
-                let known = match item {
-                    Production::Unit(order) => rules.units.contains_key(order.as_str()),
-                    Production::Building(key) => rules.buildings.contains_key(key),
-                    Production::Project(key) => project_definition(rules, catalog, key).is_some(),
-                    _ => false,
-                };
-                known && !items.contains(item)
-            });
-        if let Some(mut city) =
-            city_facts(&quotes, id, items.iter().chain(existing_orders), catalog)
-        {
+        if let Some(mut city) = city_facts(&quotes, id, items) {
             city.district_purchase = district_purchase_terms(rules, game, id);
             city.air_deployment_plots = crate::air::recruitment_slots(
                 rules,
@@ -955,6 +786,126 @@ fn observe_catalog_facts(
         .map(PurchaseItem::Building)
         .collect();
     facts
+}
+
+enum CatalogDefinition<'a, 'r> {
+    Unit {
+        definition: &'r UnitDef,
+        successors: OnceCell<Vec<UnitOrder>>,
+    },
+    Building(IndexedBuilding<'a, 'r>),
+    Project(&'r ProjectDef),
+    Other,
+}
+
+/// Apply owner-wide prerequisites before expanding nonspatial actions by city.
+fn non_spatial_catalog<'a, 'b>(
+    rules: &'a Ruleset,
+    content: &'b ContentAccess<'a>,
+    catalog: Option<&'b ConstructionCatalog<'_, 'a>>,
+    category: Option<player::ConstructionCategory>,
+) -> impl Iterator<Item = (Production, CatalogDefinition<'b, 'a>)> + 'b
+where
+    'a: 'b,
+{
+    let owner = content.player;
+    let prerequisites_met = move |requirements| super::requirements_met(owner, requirements);
+    let units = category.is_none_or(|kind| kind == player::ConstructionCategory::Units);
+    let buildings = category.is_none_or(|kind| kind == player::ConstructionCategory::Buildings);
+    let projects = category.is_none_or(|kind| kind == player::ConstructionCategory::Projects);
+    let authored_units = (catalog.is_none() && units).then(|| {
+        rules.units.iter().filter_map(move |(key, def)| {
+            unit_economy::can_recruit_definition(
+                || unit_economy::unlocked(owner, def),
+                || unit_economy::hard_obsolete(owner, def),
+                || {
+                    def.requirements
+                        .resource
+                        .as_deref()
+                        .is_none_or(|key| super::has_resource(owner, key))
+                },
+                || content.available(ContentKind::Unit, key),
+            )
+            .then_some((key.as_str(), def))
+        })
+    });
+    let authored_buildings = (catalog.is_none() && buildings).then(|| {
+        rules.buildings.iter().filter_map(move |(key, def)| {
+            prerequisites_met(&def.requirements).then_some(key.as_str())
+        })
+    });
+    let authored_projects = (catalog.is_none() && projects).then(|| {
+        rules.projects.iter().filter_map(move |(key, def)| {
+            prerequisites_met(&def.requirements).then_some(key.as_str())
+        })
+    });
+    authored_units
+        .into_iter()
+        .flatten()
+        .flat_map(|(key, def)| {
+            crate::formation_production::orders(key).map(move |order| {
+                (
+                    Production::Unit(order),
+                    CatalogDefinition::Unit {
+                        definition: def,
+                        successors: OnceCell::new(),
+                    },
+                )
+            })
+        })
+        .chain(
+            catalog
+                .into_iter()
+                .filter(move |_| units)
+                .flat_map(|catalog| catalog.eligible_units(owner))
+                .flat_map(|(kind, def)| {
+                    crate::formation_production::orders(kind).map(move |order| {
+                        (
+                            Production::Unit(order),
+                            CatalogDefinition::Unit {
+                                definition: def,
+                                successors: OnceCell::new(),
+                            },
+                        )
+                    })
+                }),
+        )
+        .chain(
+            authored_buildings
+                .into_iter()
+                .flatten()
+                .map(|key| (Production::Building(key.into()), CatalogDefinition::Other)),
+        )
+        .chain(
+            catalog
+                .into_iter()
+                .filter(move |_| buildings)
+                .flat_map(|catalog| catalog.eligible_buildings(owner))
+                .map(|building| {
+                    (
+                        Production::Building(building.key().into()),
+                        CatalogDefinition::Building(building),
+                    )
+                }),
+        )
+        .chain(
+            authored_projects
+                .into_iter()
+                .flatten()
+                .map(|key| (Production::Project(key.into()), CatalogDefinition::Other)),
+        )
+        .chain(
+            catalog
+                .into_iter()
+                .filter(move |_| projects)
+                .flat_map(|catalog| catalog.eligible_projects(owner))
+                .map(|(kind, definition)| {
+                    (
+                        Production::Project(kind),
+                        CatalogDefinition::Project(definition),
+                    )
+                }),
+        )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3198,10 +3149,7 @@ impl<'a> GreatPersonPlacement<'a> {
                 }));
             }
         } else {
-            choices.push((
-                city.plot,
-                map.check(city.plot, land_deployment_terrain),
-            ));
+            choices.push((city.plot, map.check(city.plot, land_deployment_terrain)));
             if recruitment {
                 choices.extend(
                     adjacent
@@ -3244,8 +3192,7 @@ impl<'a> GreatPersonPlacement<'a> {
     }
 
     fn candidate_availability(candidates: impl Iterator<Item = (PlotId, Check)>) -> Option<bool> {
-        let check = candidates
-            .fold(Check::No, |prior, (_, check)| prior.or(check));
+        let check = candidates.fold(Check::No, |prior, (_, check)| prior.or(check));
         match check {
             Check::Yes => Some(false),
             Check::Unknown => Some(true),
@@ -3315,7 +3262,7 @@ fn truth_acquisition_assessment(
     let successor_items: Vec<_> = successors.iter().cloned().map(Production::Unit).collect();
     let orders = std::iter::once(item).chain(&successor_items);
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let mut cf = city_facts(&quotes, city, orders.clone(), None).ok_or("unknown city")?;
+    let mut cf = city_facts(&quotes, city, orders.clone()).ok_or("unknown city")?;
     if matches!(item, Production::District { .. })
         && matches!(method, AcquisitionMethod::Purchase { .. })
     {
@@ -3403,7 +3350,7 @@ pub fn canal_wonder_plans(
         return vec![];
     };
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let Some(cf) = city_facts(&quotes, city, &[], None) else {
+    let Some(cf) = city_facts(&quotes, city, &[]) else {
         return vec![];
     };
     let facts = placement_facts(game, c.owner);
@@ -3433,7 +3380,7 @@ pub(crate) fn truth_wonder_placement(
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let cf = city_facts(&quotes, city, &[], None).ok_or("unknown city")?;
+    let cf = city_facts(&quotes, city, &[]).ok_or("unknown city")?;
     let mut facts = placement_facts(game, c.owner);
     if crate::culture::protected_plot(game, plot) {
         facts.protected_plots.insert(plot);
@@ -3694,8 +3641,7 @@ pub(crate) fn observed_production_options_with_catalog(
     let content = ContentAccess::indexed(rules, &o.player);
     // Apply the owner-wide prerequisites before expanding the catalog into
     // per-city candidates.
-    let non_spatial_items: Vec<_> =
-        non_spatial_catalog(rules, Some(&content), catalog, None).collect();
+    let non_spatial_items: Vec<_> = non_spatial_catalog(rules, &content, catalog, None).collect();
     let prerequisites_met = |requirements| super::requirements_met(&o.player, requirements);
     // These gates apply to new sites and to existing commitments. Apply them
     // once per observation before expanding each catalog key across territory.
@@ -4140,17 +4086,8 @@ mod tests {
             foreign.bind_building_types(&foreign_rules);
             for game in [&named, &bound, &foreign] {
                 assert_eq!(serde_json::to_vec(game).unwrap(), snapshot);
-                let mut observed =
-                    crate::visibility::observe_with_rules(rules, game, actor).unwrap();
-                let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
+                let observed = crate::visibility::observe_with_rules(rules, game, actor).unwrap();
                 let catalog = ConstructionCatalog::new(&compiled);
-                observed.construction = Some(observe_decision_facts(
-                    rules,
-                    game,
-                    &air_access,
-                    &observed,
-                    Some(&catalog),
-                ));
                 assert_eq!(
                     serde_json::to_vec(&observed_production_options_with_catalog(
                         rules,
@@ -4165,7 +4102,7 @@ mod tests {
     }
 
     #[test]
-    fn decision_facts_keep_local_orders_and_observed_resource_unlocks() {
+    fn production_options_preserve_local_orders_and_resource_unlocks() {
         let rules = Arc::new(Ruleset::stock());
         let game = new_game(&rules, GameConfig::default()).unwrap();
         let mut sim = Simulator::new(rules, game).unwrap();
@@ -4204,8 +4141,6 @@ mod tests {
             let full = crate::visibility::observe_with_rules(rules, game, actor).unwrap();
             assert!(full.player.resources["silk"] > 0);
             let options = observed_production_options(rules, &full);
-            let mut selective = full;
-            let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
             let compiled = DecisionRules::new(
                 rules,
                 crate::rules::compiled_districts::DistrictTypeNames::new(rules),
@@ -4216,55 +4151,33 @@ mod tests {
                 ProjectNames::new(rules),
             );
             let catalog = ConstructionCatalog::new(&compiled);
-            selective.construction = Some(observe_decision_facts(
-                rules,
-                game,
-                &air_access,
-                &selective,
-                Some(&catalog),
-            ));
             assert_eq!(
                 serde_json::to_vec(&observed_production_options_with_catalog(
                     rules,
-                    &selective,
+                    &full,
                     Some(&catalog),
                 ))
                 .unwrap(),
                 serde_json::to_vec(&options).unwrap()
             );
-            (
-                selective
-                    .construction
-                    .unwrap()
-                    .cities
-                    .remove(&city)
-                    .unwrap(),
-                options,
-            )
+            let view = crate::player_view::PlayerView::new(rules, game).unwrap();
+            for command in options
+                .iter()
+                .filter(|family| matches!(family.availability, Availability::Known))
+                .flat_map(|family| match &family.choices {
+                    ActionFamily::Base(commands) => commands.as_slice(),
+                    _ => &[],
+                })
+            {
+                assert!(view.allows(command).unwrap(), "{command:?}");
+            }
+            options
         };
-        let (facts, _) = compare(&sim.game);
-        assert!(facts.unit_recruitment.contains_key(&active));
-        assert!(
-            !facts
-                .unit_recruitment
-                .contains_key(&UnitOrder::from("swordsman"))
-        );
-        assert!(facts.building_restrictions.contains_key("shipyard"));
-        assert!(!facts.building_restrictions.contains_key("factory"));
-        assert!(
-            facts
-                .project_restrictions
-                .contains_key("launch_moon_landing")
-        );
-        assert!(
-            !facts
-                .project_restrictions
-                .contains_key("launch_mars_colony")
-        );
+        compare(&sim.game);
 
         let c = sim.game.cities.get_mut(city).unwrap();
         c.production = None;
-        let (_, options) = compare(&sim.game);
+        let options = compare(&sim.game);
         let builder = Production::Unit("builder".into());
         let available = |families: &[Family], command| {
             families.iter().any(|family| {
@@ -4287,7 +4200,7 @@ mod tests {
             }
         ));
         sim.game.cities.get_mut(city).unwrap().production_bank.queue = vec![builder];
-        let (_, options) = compare(&sim.game);
+        let options = compare(&sim.game);
         assert!(available(
             &options,
             Command::EditProductionQueue {
@@ -4367,48 +4280,34 @@ mod tests {
                 connected_silk
             );
             let expected = observed_production_options(rules, &authored);
-            let air_access = crate::air::BaseAccessIndex::new(rules, &sim.game, actor);
             let catalog = ConstructionCatalog::new(&compiled);
-            let mut managed = authored;
-            managed.construction = Some(observe_decision_facts(
-                rules,
-                &sim.game,
-                &air_access,
-                &managed,
-                Some(&catalog),
-            ));
-            let actual = observed_production_options_with_catalog(rules, &managed, Some(&catalog));
+            let actual = observed_production_options_with_catalog(rules, &authored, Some(&catalog));
             assert_eq!(
                 serde_json::to_vec(&actual).unwrap(),
                 serde_json::to_vec(&expected).unwrap()
             );
 
-            let city_facts = &managed.construction.as_ref().unwrap().cities[&city];
-            let includes = |production| {
+            let view = crate::player_view::PlayerView::new(rules, &sim.game).unwrap();
+            for (production, available) in [
+                (Production::Unit("scout".into()), connected_silk),
+                (
+                    Production::Building("monument".into()),
+                    iron.is_some_and(|stock| stock > 0),
+                ),
+                (
+                    Production::Project(project.into()),
+                    custom_stock.is_some_and(|stock| stock > 0),
+                ),
+            ] {
                 let command = Command::SetProduction { city, production };
-                actual.iter().any(|family| {
-                    matches!(&family.choices, ActionFamily::Base(commands) if commands.contains(&command))
-                })
-            };
-            assert_eq!(includes(Production::Unit("scout".into())), connected_silk);
-            assert_eq!(
-                city_facts
-                    .unit_recruitment
-                    .contains_key(&UnitOrder::from("scout")),
-                connected_silk
-            );
-            let has_iron = iron.is_some_and(|stock| stock > 0);
-            assert_eq!(includes(Production::Building("monument".into())), has_iron);
-            assert_eq!(
-                city_facts.building_restrictions.contains_key("monument"),
-                has_iron
-            );
-            let has_permit = custom_stock.is_some_and(|stock| stock > 0);
-            assert_eq!(includes(Production::Project(project.into())), has_permit);
-            assert_eq!(
-                city_facts.project_restrictions.contains_key(project),
-                has_permit
-            );
+                assert_eq!(
+                    actual
+                        .iter()
+                        .any(|family| family.choices.contains(&command)),
+                    available
+                );
+                assert_eq!(view.allows(&command).unwrap(), available);
+            }
         }
     }
 

@@ -20,9 +20,8 @@ pub(crate) mod compiled_units;
 mod rule_keys;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 
-/// Immutable installed definitions compiled for managed decisions.
+/// Immutable installed definitions compiled for decision sessions.
 pub(crate) struct DecisionRules<'r> {
-    installed: &'r Ruleset,
     pub(crate) districts: compiled_districts::CompiledDistricts<'r>,
     pub(crate) units: compiled_units::CompiledUnits<'r>,
     projects: compiled_projects::CompiledProjects<'r>,
@@ -46,7 +45,6 @@ impl<'r> DecisionRules<'r> {
             resource_names,
         );
         Self {
-            installed: rules,
             districts: compiled_districts::CompiledDistricts::new(rules, Some(district_names)),
             units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),
             projects: compiled_projects::CompiledProjects::with_names(
@@ -57,10 +55,6 @@ impl<'r> DecisionRules<'r> {
             construction,
             building_names,
         }
-    }
-
-    pub(crate) fn installed(&self) -> &'r Ruleset {
-        self.installed
     }
 }
 

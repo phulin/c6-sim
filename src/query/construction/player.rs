@@ -618,17 +618,12 @@ impl CityConstruction<'_, '_, '_> {
         {
             return Vec::new();
         }
-        non_spatial_catalog(
-            rules,
-            Some(&content),
-            self.view.catalog.as_ref(),
-            Some(category),
-        )
-        .filter_map(|(item, _)| {
-            let assessment = self.assess(&content, &item, method).ok()?;
-            Some((item, assessment))
-        })
-        .collect()
+        non_spatial_catalog(rules, &content, self.view.catalog.as_ref(), Some(category))
+            .filter_map(|(item, _)| {
+                let assessment = self.assess(&content, &item, method).ok()?;
+                Some((item, assessment))
+            })
+            .collect()
     }
 
     /// An admitted Selection can also start as an Append if the queue admits it.

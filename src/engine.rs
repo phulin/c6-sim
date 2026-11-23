@@ -24,7 +24,6 @@ mod commands;
 mod routes;
 mod turn;
 use crate::{
-    action_space::ActionSpace,
     ids::*,
     model::{City, District, Feature, Game, Improvement, Phase, PlayerKind, Unit},
     modifier::UnitAcquisitionSource,
@@ -69,13 +68,6 @@ impl DecisionSession<'_> {
             .with_research(&self.research)
             .with_decision_rules(&self.compiled_rules)
             .with_published_sightings(self.publication.counts() != (0, 0)))
-    }
-
-    pub(crate) fn self_play_inputs(
-        &self,
-        mode: crate::policy::DecisionInputMode,
-    ) -> Result<(Observation, ActionSpace), Error> {
-        crate::policy::self_play_inputs(self.game, &self.compiled_rules, &self.research, mode)
     }
 
     pub(crate) fn next_policy_seed(&mut self) -> u64 {
@@ -157,6 +149,7 @@ fn assert_publication_equivalent(actual: &Game, expected: &Game, context: &str) 
 mod publication_tests {
     use super::*;
     use crate::{
+        action_space::ActionSpace,
         content::stock_ruleset,
         research::{self, ResearchKind},
         rules::ResearchDef,
@@ -411,20 +404,21 @@ mod publication_tests {
         let mut named = Simulator::new(Arc::clone(&rules), game).unwrap();
         let mut session = managed.decision_session();
         let actions = |session: &DecisionSession<'_>, named: &Simulator| {
-            let (observation, actual) = session
-                .self_play_inputs(crate::policy::DecisionInputMode::Managed)
-                .unwrap();
+            let actual = session.decision_frame().unwrap();
             let expected = named.decision_frame().unwrap();
             assert_eq!(
-                serde_json::to_vec(&actual).unwrap(),
+                serde_json::to_vec(actual.action_space()).unwrap(),
                 serde_json::to_vec(expected.action_space()).unwrap()
             );
             assert_eq!(
-                serde_json::to_vec(&actual).unwrap(),
-                serde_json::to_vec(&crate::action_space::from_observation(&rules, &observation))
-                    .unwrap()
+                serde_json::to_vec(actual.action_space()).unwrap(),
+                serde_json::to_vec(&crate::action_space::from_observation(
+                    &rules,
+                    actual.observation()
+                ))
+                .unwrap()
             );
-            actual
+            actual.action_space().clone()
         };
         let execute =
             |session: &mut DecisionSession<'_>, named: &mut Simulator, command: Command| {

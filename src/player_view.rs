@@ -25,7 +25,7 @@ use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{City, District, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
     ordinary_content,
-    policy::{DecisionFrame, DecisionIndexes, DecisionInputMode},
+    policy::{DecisionFrame, DecisionIndexes},
     query::construction::player::ConstructionView,
     query::movement::{Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
@@ -250,8 +250,7 @@ impl<'g> PlayerView<'g> {
 
     /// Create the named, fully populated decision observation.
     pub fn export(&self) -> Result<Observation, Error> {
-        self.export_observation(DecisionInputMode::Full, None)
-            .map_err(Error::Invalid)
+        self.export_observation(None).map_err(Error::Invalid)
     }
 
     /// Create an owned observation and its structured choices at this decision.
@@ -260,8 +259,11 @@ impl<'g> PlayerView<'g> {
             .decision_rules
             .zip(self.research)
             .map(|(rules, research)| DecisionIndexes::new(rules, research));
-        let (observation, action_space) =
-            self.export_inputs(DecisionInputMode::Full, indexes.as_ref())?;
+        let observation = self
+            .export_observation(indexes.as_ref())
+            .map_err(Error::Invalid)?;
+        let action_space =
+            from_observation_with_indexes(self.rules, &observation, indexes.as_ref());
         Ok(DecisionFrame::new(observation, action_space))
     }
 
@@ -271,22 +273,9 @@ impl<'g> PlayerView<'g> {
 
     pub(crate) fn export_observation(
         &self,
-        mode: DecisionInputMode,
         indexes: Option<&DecisionIndexes<'_, '_>>,
     ) -> Result<Observation, String> {
-        observe_decision(self.rules, self.game, self.actor, mode, indexes)
-    }
-
-    pub(crate) fn export_inputs(
-        &self,
-        mode: DecisionInputMode,
-        indexes: Option<&DecisionIndexes<'_, '_>>,
-    ) -> Result<(Observation, ActionSpace), Error> {
-        let observation = self
-            .export_observation(mode, indexes)
-            .map_err(Error::Invalid)?;
-        let action_space = from_observation_with_indexes(self.rules, &observation, indexes);
-        Ok((observation, action_space))
+        observe_decision(self.rules, self.game, self.actor, indexes)
     }
 
     /// Materialize all advertised action families and their availability.

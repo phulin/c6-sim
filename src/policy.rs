@@ -6,7 +6,7 @@ mod frame;
 mod npc;
 mod required;
 pub use frame::DecisionFrame;
-pub(crate) use frame::{DecisionIndexes, DecisionInputMode, self_play_inputs};
+pub(crate) use frame::DecisionIndexes;
 pub use npc::NpcPolicy;
 
 use crate::action_space::{ActionFamily, ActionSpace};
@@ -24,7 +24,7 @@ use std::ops::ControlFlow;
 pub trait Policy {
     /// Select an action from the current actor's borrowed knowledge.
     fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
-        Ok(self.choose_frame(&DecisionFrame::from_view(view)?))
+        Ok(self.choose_frame(&view.export_frame()?))
     }
 
     /// Select from the structured action space using only actor knowledge.
@@ -225,14 +225,10 @@ impl StockPolicy {
         }
     }
 
-    fn choose_view(
-        &mut self,
-        view: &PlayerView<'_>,
-        npc_inputs: impl FnOnce() -> Result<(Observation, ActionSpace), Error>,
-    ) -> Result<Option<Command>, Error> {
+    fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
         match self {
             Self::Random(policy) => policy.choose_view(view),
-            Self::Npc(policy) => policy.choose_stock_view(view, npc_inputs),
+            Self::Npc(policy) => policy.choose_view(view),
         }
     }
 }
@@ -269,12 +265,7 @@ mod borrowed_research_tests {
             let frame = session.decision_frame().unwrap();
             let view = session.player_view().unwrap();
             assert_eq!(view.obligations().len(), remaining);
-            let command = borrowed
-                .choose_view(&view, || {
-                    panic!("research requested a compatibility export")
-                })
-                .unwrap()
-                .unwrap();
+            let command = borrowed.choose_view(&view).unwrap().unwrap();
             assert_eq!(Some(&command), legacy.choose_frame(&frame).as_ref());
             assert!(view.allows(&command).unwrap());
             let StockPolicy::Random(borrowed) = &borrowed else {
@@ -343,9 +334,7 @@ fn run_self_play_inner(
         let command = policies
             .get_mut(&player)
             .unwrap()
-            .choose_view(&view, || {
-                session.self_play_inputs(DecisionInputMode::Managed)
-            })
+            .choose_view(&view)
             .map_err(|error| error.to_string())?;
         if starts_activation {
             session.next_policy_seed();

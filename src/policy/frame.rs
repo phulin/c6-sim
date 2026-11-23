@@ -2,12 +2,10 @@ use crate::{
     action_space::ActionSpace,
     engine::{Decision, Error, Obligation, Simulator},
     ids::PlayerId,
-    model::Game,
     player_view::PlayerView,
     research::planning::Compiled,
     rules::{
-        DecisionRules, Ruleset, compiled_construction::ConstructionCatalog,
-        compiled_units::CompiledUnits,
+        DecisionRules, compiled_construction::ConstructionCatalog, compiled_units::CompiledUnits,
     },
     visibility::Observation,
 };
@@ -25,10 +23,6 @@ impl DecisionFrame {
             observation,
             action_space,
         }
-    }
-
-    pub(super) fn from_view(view: &PlayerView<'_>) -> Result<Self, Error> {
-        view.export_frame()
     }
 
     pub fn player(&self) -> PlayerId {
@@ -103,40 +97,6 @@ impl<'a, 'r> DecisionIndexes<'a, 'r> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DecisionInputMode {
-    Full,
-    Managed,
-}
-
-pub(crate) fn self_play_inputs(
-    game: &Game,
-    compiled_rules: &DecisionRules<'_>,
-    research: &Compiled,
-    mode: DecisionInputMode,
-) -> Result<(Observation, ActionSpace), Error> {
-    managed_decision_inputs(game, mode, compiled_rules, research)
-}
-
-fn managed_decision_inputs(
-    game: &Game,
-    mode: DecisionInputMode,
-    compiled_rules: &DecisionRules<'_>,
-    research: &Compiled,
-) -> Result<(Observation, ActionSpace), Error> {
-    let indexes = DecisionIndexes::new(compiled_rules, research);
-    decision_inputs(compiled_rules.installed(), game, mode, Some(&indexes))
-}
-
-fn decision_inputs(
-    rules: &Ruleset,
-    game: &Game,
-    mode: DecisionInputMode,
-    indexes: Option<&DecisionIndexes<'_, '_>>,
-) -> Result<(Observation, ActionSpace), Error> {
-    PlayerView::new(rules, game)?.export_inputs(mode, indexes)
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::{Policy, StockPolicy, run_self_play_with_action_budget};
@@ -145,6 +105,7 @@ mod tests {
         action_space::ActionFamily,
         engine::Command,
         model::{Phase, PlayerKind, Victory, VictoryKind},
+        rules::Ruleset,
         setup::{GameConfig, new_game},
         visibility::{observe, observe_with_rules},
     };
@@ -265,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn self_play_inputs_preserve_ordered_choices_and_replay_stock_policies() {
+    fn borrowed_stock_choices_match_explicit_frames_and_replay_self_play() {
         const BUDGET: u64 = 128;
         let rules = Arc::new(Ruleset::stock());
         let game = new_game(
@@ -279,25 +240,18 @@ mod tests {
         )
         .unwrap();
         let mut oracle = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
-        let mut selective = Simulator::new(Arc::clone(&rules), game).unwrap();
+        let mut replay = Simulator::new(Arc::clone(&rules), game).unwrap();
         let mut session = oracle.decision_session();
         let mut policies = None;
         let mut saw_major = false;
         let mut saw_npc = false;
         let mut saw_obligation = false;
-        let (mut borrowed, mut borrowed_optional, mut npc) = (0, 0, 0);
+        let mut saw_optional_major = false;
         for step in 0..BUDGET {
             let full = session.decision_frame().unwrap();
-            let (observation, actions) = session
-                .self_play_inputs(DecisionInputMode::Managed)
-                .unwrap();
-            assert_eq!(actions.obligations, full.obligations());
-            let encoded_actions = serde_json::to_vec(&actions).unwrap();
-            assert!(
-                encoded_actions == serde_json::to_vec(full.action_space()).unwrap(),
-                "action space changed at decision {step}"
-            );
-            let authored = crate::action_space::from_observation(&rules, &observation);
+            let actions = full.action_space();
+            let encoded_actions = serde_json::to_vec(actions).unwrap();
+            let authored = crate::action_space::from_observation(&rules, full.observation());
             assert!(
                 encoded_actions == serde_json::to_vec(&authored).unwrap(),
                 "compiled action discovery changed the authored action order at decision {step}"
@@ -342,39 +296,20 @@ mod tests {
                     serde_json::to_vec(&view.action_space().unwrap()).unwrap(),
                     encoded_actions
                 );
-                let mut projected = full.observation().clone();
-                let kind = projected.player.kind;
-                assert!(projected.domains.research_layout.take().is_some());
-                assert!(projected.domains.research_trees.is_some());
+                let kind = view.kind();
                 let is_major = kind == PlayerKind::Major;
-                assert_eq!(projected.domains.world_rankings.take().is_some(), is_major);
-                let selective = observation.construction.as_ref().unwrap();
-                for (city, facts) in &mut projected.construction.as_mut().unwrap().cities {
-                    let selected = &selective.cities[city];
-                    facts
-                        .unit_recruitment
-                        .retain(|order, _| selected.unit_recruitment.contains_key(order));
-                    facts
-                        .building_restrictions
-                        .retain(|kind, _| selected.building_restrictions.contains_key(kind));
-                    facts
-                        .project_restrictions
-                        .retain(|kind, _| selected.project_restrictions.contains_key(kind));
-                    facts
-                        .prices
-                        .retain(|item, _| selected.prices.contains_key(item));
-                }
-                assert!(
-                    serde_json::to_vec(&observation).unwrap()
-                        == serde_json::to_vec(&projected).unwrap(),
-                    "policy observation changed at activation {boundary:?}"
+                assert!(full.observation().domains.research_layout.is_some());
+                assert!(full.observation().domains.research_trees.is_some());
+                assert_eq!(
+                    full.observation().domains.world_rankings.is_some(),
+                    is_major
                 );
                 saw_major |= is_major;
                 saw_npc |= !is_major;
                 let seed = session.next_policy_seed();
                 policies = Some((boundary, StockPolicy::new(kind, seed)));
             }
-            let (_, selective_policy) = policies.as_mut().unwrap();
+            let (_, policy) = policies.as_mut().unwrap();
             let view = session.player_view().unwrap();
             let obligations = view.obligations();
             let borrowed_production = obligations
@@ -386,7 +321,7 @@ mod tests {
                         Obligation::Research | Obligation::Civic | Obligation::Production(_)
                     )
                 });
-            let expected = match selective_policy {
+            let expected = match policy {
                 StockPolicy::Random(policy)
                     if !borrowed_production
                         && (!obligations.is_empty()
@@ -408,19 +343,10 @@ mod tests {
                     Some((legacy.choose_frame(&full), legacy.rng.state))
                 }
             };
-            let actual = selective_policy
-                .choose_view(&view, || {
-                    assert_ne!(view.kind(), PlayerKind::Major);
-                    npc += 1;
-                    Ok((observation, actions))
-                })
-                .unwrap();
-            if view.kind() == PlayerKind::Major {
-                borrowed += 1;
-                borrowed_optional += usize::from(view.obligations().is_empty());
-            }
+            let actual = policy.choose_view(&view).unwrap();
+            saw_optional_major |= view.kind() == PlayerKind::Major && obligations.is_empty();
             if let Some((expected, expected_rng)) = expected {
-                let actual_rng = match selective_policy {
+                let actual_rng = match policy {
                     StockPolicy::Random(policy) => policy.rng.state,
                     StockPolicy::Npc(policy) => policy.rng.state,
                 };
@@ -438,19 +364,18 @@ mod tests {
             session.execute(full.player(), command).unwrap();
         }
         drop(session);
-        assert!(saw_major && saw_npc && saw_obligation);
-        assert!(borrowed > 0 && borrowed_optional > 0 && npc > 0);
-        eprintln!(
-            "{BUDGET} decisions: {borrowed} borrowed major ({borrowed_optional} optional), {npc} projected NPC"
-        );
-        let summary = run_self_play_with_action_budget(&mut selective, BUDGET).unwrap();
+        assert!(saw_major && saw_npc && saw_obligation && saw_optional_major);
+        let summary = run_self_play_with_action_budget(&mut replay, BUDGET).unwrap();
         assert_eq!(summary.actions, BUDGET);
-        assert_eq!(oracle.game.rng, selective.game.rng);
-        assert!(oracle.snapshot_json().unwrap() == selective.snapshot_json().unwrap());
+        assert_eq!(oracle.game.rng, replay.game.rng);
+        assert_eq!(
+            oracle.snapshot_json().unwrap(),
+            replay.snapshot_json().unwrap()
+        );
     }
 
     #[test]
-    fn stock_founding_and_budget_end_turn_skip_legacy_inputs() {
+    fn borrowed_founding_and_budget_end_turn_match_explicit_choices() {
         let rules = Arc::new(Ruleset::stock());
         let game = new_game(&rules, GameConfig::default()).unwrap();
         let mut sim = Simulator::new(rules, game).unwrap();
@@ -487,8 +412,7 @@ mod tests {
         let mut stock = StockPolicy::Random(super::super::RandomPolicy::with_budget(seed, 1));
         let expected = oracle.choose_frame(&frame);
         assert!(matches!(expected, Some(Command::FoundCity { .. })));
-        let no_export = || panic!("stock policy requested eager decision inputs");
-        assert_eq!(stock.choose_view(&view, no_export).unwrap(), expected);
+        assert_eq!(stock.choose_view(&view).unwrap(), expected);
         let StockPolicy::Random(policy) = &stock else {
             unreachable!();
         };
@@ -497,7 +421,7 @@ mod tests {
 
         let expected = oracle.choose_frame(&frame);
         assert_eq!(expected, Some(Command::EndTurn));
-        assert_eq!(stock.choose_view(&view, no_export).unwrap(), expected);
+        assert_eq!(stock.choose_view(&view).unwrap(), expected);
         let StockPolicy::Random(policy) = &stock else {
             unreachable!();
         };

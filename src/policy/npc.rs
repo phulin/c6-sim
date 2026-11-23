@@ -153,29 +153,6 @@ impl NpcPolicy {
             _ => 0,
         }
     }
-    pub(super) fn choose_stock_view(
-        &mut self,
-        view: &PlayerView<'_>,
-        _legacy_inputs: impl FnOnce() -> Result<(Observation, ActionSpace), Error>,
-    ) -> Result<Option<Command>, Error> {
-        self.choose_borrowed_view(view)
-    }
-
-    pub(super) fn choose_borrowed_view(
-        &mut self,
-        view: &PlayerView<'_>,
-    ) -> Result<Option<Command>, Error> {
-        let choices = self.borrowed_choices(view)?;
-        self.activation.begin(view.turn(), view.player());
-        if choices.commands.is_empty() {
-            return Ok(None);
-        }
-        Ok(self.choose_best(
-            &view.npc_policy_facts(),
-            choices.commands.iter(),
-            &choices.routes,
-        ))
-    }
 
     fn choose_available(
         &mut self,
@@ -251,7 +228,16 @@ impl NpcPolicy {
 }
 impl Policy for NpcPolicy {
     fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
-        self.choose_borrowed_view(view)
+        let choices = self.borrowed_choices(view)?;
+        self.activation.begin(view.turn(), view.player());
+        if choices.commands.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.choose_best(
+            &view.npc_policy_facts(),
+            choices.commands.iter(),
+            &choices.routes,
+        ))
     }
 
     fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
