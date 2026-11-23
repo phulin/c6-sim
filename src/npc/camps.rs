@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    environment::HazardMetadata,
     hex::Hex,
     model::Terrain,
     rules::{AttackMode, Domain, Ruleset, UnitAcquisition, UnitClass, UnitDef},
@@ -167,6 +168,16 @@ pub(super) fn open_land(game: &Game, plot: PlotId) -> bool {
     })
 }
 
+pub(super) fn open_outpost_site(game: &Game, plot: PlotId) -> bool {
+    open_land(game, plot)
+        && !game
+            .systems
+            .environment
+            .hazards
+            .get(&plot)
+            .is_some_and(HazardMetadata::coastal_flooded)
+}
+
 fn classify(game: &Game, plot: PlotId) -> CampKind {
     if game.board.neighbors(plot).iter().any(|p| {
         game.board
@@ -204,7 +215,7 @@ fn nearby_horses(game: &Game, plot: PlotId) -> bool {
 /// Insert the outpost. Initial defenders and scouts use the shared round spawner.
 pub fn place_camp(game: &mut Game, plot: PlotId) -> Result<(), String> {
     if barbarian(game).is_none()
-        || !open_land(game, plot)
+        || !open_outpost_site(game, plot)
         || game.units.iter().any(|(_, u)| u.plot == plot)
     {
         return Err("invalid barbarian outpost location".into());

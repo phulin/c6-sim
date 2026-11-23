@@ -1,4 +1,4 @@
-use super::{camps::open_land, *};
+use super::{camps::open_outpost_site, *};
 use crate::{
     geography::ContinentId,
     hex::{Board, Hex},
@@ -254,7 +254,7 @@ impl Candidates {
             if unavailable[plot.index()]
                 || city.blocked
                 || near_camp[plot.index()]
-                || !open_land(game, plot)
+                || !open_outpost_site(game, plot)
             {
                 continue;
             }
@@ -305,7 +305,8 @@ impl Candidates {
 mod tests {
     use super::*;
     use crate::{
-        model::{City, Player, Plot, Terrain},
+        environment::HazardMetadata,
+        model::{City, Feature, Player, Plot, Terrain},
         rules::Ruleset,
         setup::{GameConfig, new_game},
     };
@@ -444,6 +445,83 @@ mod tests {
         assert_eq!(candidates.draw(&mut rng), None);
         reveal_except(&mut game, &[PlotId(6), PlotId(12), PlotId(14)]);
         assert_eq!(Candidates::find(&game).draw(&mut rng), Some(PlotId(14)));
+    }
+
+    #[test]
+    fn outposts_admit_floodplains_and_reject_flooded_coastal_lowlands() {
+        let (_, mut game) = flat_world();
+        add_player(&mut game, PlayerKind::Barbarian);
+        for (plot, terrain) in [
+            (PlotId(2), Terrain::Desert),
+            (PlotId(3), Terrain::Grassland),
+            (PlotId(4), Terrain::Plains),
+        ] {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.terrain = terrain;
+            tile.feature = Some(Feature::Floodplains);
+            game.systems.environment.hazards.insert(
+                plot,
+                HazardMetadata {
+                    lowland: Some(1),
+                    river_floods: 2,
+                    ..Default::default()
+                },
+            );
+            crate::npc::place_camp(&mut game, plot).unwrap();
+        }
+
+        let flooded = PlotId(20);
+        game.systems.environment.hazards.insert(
+            flooded,
+            HazardMetadata {
+                lowland: Some(1),
+                flooded: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            crate::npc::place_camp(&mut game, flooded),
+            Err("invalid barbarian outpost location".into())
+        );
+        assert!(!game.world.camps.contains_key(&flooded));
+        assert!(!game.systems.npc.camp_history.contains(&flooded));
+        crate::npc::place_village(&mut game, flooded).unwrap();
+    }
+
+    #[test]
+    fn coastal_flooding_excludes_outpost_sites_before_scoring_and_drawing() {
+        let (_, mut game) = flat_world();
+        let floodplains = PlotId(3);
+        let lowland = PlotId(20);
+        game.board.get_mut(floodplains).unwrap().feature = Some(Feature::Floodplains);
+        game.systems.npc.camp_history.push(PlotId(0));
+        reveal_except(&mut game, &[floodplains, lowland]);
+
+        let mut rng = Rng::new(11);
+        let mut expected = rng.clone();
+        assert_eq!(Candidates::find(&game).draw(&mut rng), Some(lowland));
+        expected.below(1).unwrap();
+        expected.below(1).unwrap();
+        assert_eq!(rng, expected);
+
+        game.systems.environment.hazards.insert(
+            lowland,
+            HazardMetadata {
+                lowland: Some(1),
+                flooded: true,
+                ..Default::default()
+            },
+        );
+        let mut candidates = Candidates::find(&game);
+        assert_eq!(candidates.draw(&mut rng), Some(floodplains));
+        assert_eq!(candidates.draw(&mut rng), None);
+        expected.below(1).unwrap();
+        expected.below(1).unwrap();
+        assert_eq!(rng, expected);
+
+        reveal_except(&mut game, &[lowland]);
+        assert_eq!(Candidates::find(&game).draw(&mut rng), None);
+        assert_eq!(rng, expected);
     }
 
     #[test]
