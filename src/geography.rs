@@ -1142,11 +1142,23 @@ pub fn healing_bonus(game: &Game, unit: UnitId) -> i32 {
     let Some(u) = game.units.get(unit) else {
         return 0;
     };
-    if adjacent_instances(game, u.plot).any(|(_, w, _)| w.kind == NaturalWonder::DeadSea) {
+    if near_dead_sea(game, u.plot) {
         100
     } else {
         i32::from(has_gift(game, unit, Gift::WaterOfLife)) * 10
     }
+}
+
+pub(crate) fn round_healing_bonus(game: &Game, unit: UnitId, domain: crate::rules::Domain) -> i32 {
+    let Some(unit_plot) = game.units.get(unit).map(|unit| unit.plot) else {
+        return 0;
+    };
+    let dead_sea = domain == crate::rules::Domain::Land && near_dead_sea(game, unit_plot);
+    i32::from(dead_sea) * 100 + i32::from(has_gift(game, unit, Gift::WaterOfLife)) * 10
+}
+
+fn near_dead_sea(game: &Game, plot: PlotId) -> bool {
+    adjacent_instances(game, plot).any(|(_, wonder, _)| wonder.kind == NaturalWonder::DeadSea)
 }
 pub fn defense_bonus(game: &Game, plot: PlotId) -> i32 {
     natural_wonder_at(game, plot).map_or(0, |(_, k)| match k {

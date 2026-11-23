@@ -161,12 +161,15 @@ fn intact_building_faith(rules: &Ruleset, district: &District) -> i32 {
         .fold(0, i32::saturating_add)
 }
 
+fn has_god_of_healing(game: &Game, owner: PlayerId) -> bool {
+    game.players
+        .get(owner)
+        .is_some_and(|p| p.pantheon.as_deref() == Some("god_of_healing"))
+}
+
 pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
     let holy_sites = || nearby_operating_holy_sites(rules, game, unit.plot);
-    let god = game
-        .players
-        .get(unit.owner)
-        .is_some_and(|p| p.pantheon.as_deref() == Some("god_of_healing"))
+    let god = has_god_of_healing(game, unit.owner)
         && holy_sites().any(|d| {
             game.cities
                 .get(d.city)
@@ -182,13 +185,29 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
             })
     });
     let chaplain = (unit.religion.is_none() || unit.kind == "warrior_monk")
-        && game.units.iter().any(|(_, u)| {
+        && nearby_chaplains(game, unit).next().is_some();
+    i32::from(god) * 30 + i32::from(waters) * 10 + i32::from(chaplain) * 20
+}
+
+fn nearby_chaplains<'a>(game: &'a Game, unit: &'a Unit) -> impl Iterator<Item = &'a Unit> {
+    game.units
+        .iter()
+        .map(|(_, source)| source)
+        .filter(move |u| {
             u.owner == unit.owner
                 && u.promotions.contains("chaplain")
                 && near(game, u.plot, unit.plot, 1)
-        });
-    i32::from(god) * 30 + i32::from(waters) * 10 + i32::from(chaplain) * 20
+        })
 }
+
+pub(crate) fn ordinary_round_healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i64 {
+    let god = has_god_of_healing(game, unit.owner)
+        && nearby_operating_holy_sites(rules, game, unit.plot)
+            .next()
+            .is_some();
+    i64::from(god) * 30 + nearby_chaplains(game, unit).count() as i64 * 20
+}
+
 pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: &Unit) {
     if game
         .players
@@ -928,15 +947,19 @@ pub(super) fn grant_pending_units(rules: &Ruleset, game: &mut Game) {
         }
     }
 }
-fn holy_site_healing(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
-    nearby_operating_holy_sites(rules, game, unit.plot)
+fn holy_site_healing(rules: &Ruleset, game: &Game, unit: &Unit, round_close: bool) -> i32 {
+    nearby_districts(game, unit.plot)
         .filter(|district| {
-            game.cities
-                .get(district.city)
-                .is_some_and(|city| city.owner == unit.owner)
+            district_is(rules, &district.kind, "holy_site")
+                && crate::production::district_completed(district)
+                && (round_close || !district.pillaged)
+                && game
+                    .cities
+                    .get(district.city)
+                    .is_some_and(|city| city.owner == unit.owner)
         })
         .map(|district| {
-            let age = if district.building_operational("dar_e_mehr") {
+            let age = if district.buildings.is_unpillaged("dar_e_mehr") {
                 game.systems
                     .religion
                     .dar_e_mehr_since
@@ -945,13 +968,25 @@ fn holy_site_healing(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
             } else {
                 0
             };
-            crate::query::district_adjacency(rules, game, district.plot, &district.kind)
-                .faith
+            let mut faith =
+                crate::query::district_adjacency(rules, game, district.plot, &district.kind).faith;
+            if round_close && !district.pillaged {
+                faith = faith.saturating_add(
+                    rules
+                        .districts
+                        .get(district.kind.as_str())
+                        .map_or(0, |def| def.base_yields.faith),
+                );
+            }
+            let faith = faith
                 .saturating_add(intact_building_faith(rules, district))
                 .saturating_add(age)
-                .max(0)
-                .saturating_mul(3)
-                / 100
+                .max(0);
+            if round_close {
+                (faith / 100) * 3
+            } else {
+                faith.saturating_mul(3) / 100
+            }
         })
         .max()
         .unwrap_or(0)
@@ -974,12 +1009,22 @@ fn monastery_healing(game: &Game, unit: &Unit, allow_allied: bool) -> i32 {
 }
 
 pub(crate) fn rest_healing_amount(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> i64 {
-    i64::from(holy_site_healing(rules, game, unit).max(monastery_healing(game, unit, false)))
+    i64::from(holy_site_healing(rules, game, unit, false).max(monastery_healing(game, unit, false)))
         + i64::from(healing_bonus(rules, game, unit))
         + i64::from(crate::geography::healing_bonus(game, id))
 }
 
-/// Religious healing runs before the owner's movement and attack counters reset.
+pub(crate) fn religious_round_healing_amount(rules: &Ruleset, game: &Game, unit: &Unit) -> i64 {
+    let base = holy_site_healing(rules, game, unit, true).max(monastery_healing(game, unit, false));
+    let waters = nearby_operating_holy_sites(rules, game, unit.plot)
+        .filter_map(|district| majority(game.cities.get(district.city)?))
+        .filter(|&religion| has(game, religion, "holy_waters"))
+        .count() as i64
+        * 10;
+    i64::from(base) + waters
+}
+
+/// Authored religious healing runs before the owner's movement and attack counters reset.
 pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(u) = game.units.get(id) else { return };
     if !matches!(
@@ -992,7 +1037,7 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let not_attacked = u.activity != crate::model::UnitActivity::Attacked;
     let stationary = u.activity == crate::model::UnitActivity::Idle;
     let holy = if stationary && not_attacked {
-        holy_site_healing(rules, game, u)
+        holy_site_healing(rules, game, u, false)
     } else {
         0
     };

@@ -1099,7 +1099,9 @@ pub(crate) fn settle_round_relations(rules: &Ruleset, game: &mut Game) -> Vec<St
     advance_levies(rules, game);
     advance_envoy_influence(rules, game);
     align_city_state_wars(game);
-    heal_moksha_units(game);
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        heal_moksha_units(game);
+    }
     events
 }
 

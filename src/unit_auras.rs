@@ -92,11 +92,21 @@ pub fn strength_bonus(rules: &Ruleset, game: &Game, id: UnitId, effect: Strength
 
 /// Additional HP during recovery, which can include support from the recipient itself.
 pub(crate) fn healing_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
-    let [bonus] = strongest_bonuses(rules, game, id, |operation| match operation {
+    let [bonus] = strongest_bonuses(rules, game, id, healing_amount);
+    bonus
+}
+
+pub(crate) fn round_healing_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i64 {
+    support_bonuses(rules, game, id, healing_amount)
+        .map(|[amount]| i64::from(amount))
+        .sum()
+}
+
+fn healing_amount(operation: Operation) -> Option<[i32; 1]> {
+    match operation {
         Operation::Add(Value::Healing(amount)) => Some([amount]),
         _ => None,
-    });
-    bonus
+    }
 }
 
 pub(crate) fn siege_bonuses(rules: &Ruleset, game: &Game, id: UnitId) -> (u32, i32) {
@@ -115,19 +125,25 @@ fn strongest_bonuses<const N: usize>(
     id: UnitId,
     operation_amounts: impl Fn(Operation) -> Option<[i32; N]>,
 ) -> [i32; N] {
-    let Some(recipient) = UnitAuraRecipient::new(rules, game, id) else {
-        return [0; N];
-    };
-    let Some(owner) = game.players.get(recipient.location.owner) else {
-        return [0; N];
-    };
     let strongest = |left: [i32; N], right: [i32; N]| {
         std::array::from_fn(|index| left[index].max(right[index]))
     };
-    owner
-        .units
-        .iter()
-        .filter_map(|source_id| {
+    support_bonuses(rules, game, id, operation_amounts).fold([0; N], strongest)
+}
+
+fn support_bonuses<'a, const N: usize>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    id: UnitId,
+    operation_amounts: impl Fn(Operation) -> Option<[i32; N]> + 'a,
+) -> impl Iterator<Item = [i32; N]> + 'a {
+    let recipient = UnitAuraRecipient::new(rules, game, id);
+    recipient
+        .and_then(|recipient| game.players.get(recipient.location.owner))
+        .into_iter()
+        .flat_map(|owner| &owner.units)
+        .filter_map(move |source_id| {
+            let recipient = recipient?;
             let source = game.units.get(*source_id)?;
             let definition = rules.units.get(source.kind.as_str())?;
             let location = RecipientLocation {
@@ -160,9 +176,10 @@ fn strongest_bonuses<const N: usize>(
                     ],
                 )
             });
-            Some(strongest(modifier, legacy))
+            Some(std::array::from_fn(|index| {
+                modifier[index].max(legacy[index])
+            }))
         })
-        .fold([0; N], strongest)
 }
 
 /// Sample the strongest movement support at each covered hex once per activation.

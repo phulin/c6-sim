@@ -445,9 +445,11 @@ pub(crate) fn update_recovery_after_action(game: &mut Game, id: UnitId) {
 
 /// Territorial permission from a naval promotion. Activity rules apply separately.
 pub fn heals_outside_friendly_sea(game: &Game, id: UnitId) -> bool {
-    [AuxiliaryShips, SupplyFleet]
-        .into_iter()
-        .any(|k| has_id(game, id, k))
+    sea_healing_promotion_count(game, id) > 0
+}
+
+pub(crate) fn sea_healing_promotion_count(game: &Game, id: UnitId) -> i32 {
+    i32::from(has_id(game, id, AuxiliaryShips)) + i32::from(has_id(game, id, SupplyFleet))
 }
 pub fn near_support(game: &Game, id: UnitId, kinds: &[&str], radius: u32) -> bool {
     game.units.get(id).is_some_and(|u| {
@@ -461,7 +463,7 @@ pub fn near_support(game: &Game, id: UnitId, kinds: &[&str], radius: u32) -> boo
         })
     })
 }
-/// Additive HP per turn; healing eligibility remains the core turn system's responsibility.
+/// Strongest installed healing support for Rest and Repair and authored recovery.
 pub fn heal_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     crate::unit_auras::healing_bonus(rules, game, id)
 }

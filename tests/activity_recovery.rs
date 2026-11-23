@@ -464,6 +464,199 @@ fn healing_support_uses_deserialized_custom_definitions_and_caps_recovery() {
 }
 
 #[test]
+fn round_recovery_stacks_medics_supply_convoys_and_chaplain() {
+    let (mut sim, _, _, plot) = fixture();
+    let adjacent = sim.game.board.neighbors(plot)[0];
+    let recipient = unit(&mut sim, OWNER, "warrior", plot, 10);
+    unit(&mut sim, OWNER, "medic", adjacent, 100);
+    unit(&mut sim, OWNER, "supply_convoy", plot, 100);
+    let chaplain = unit(&mut sim, OWNER, "apostle", adjacent, 100);
+    let chaplain = sim.game.units.get_mut(chaplain).unwrap();
+    chaplain.religious_strength = 110;
+    chaplain.promotions.insert("chaplain".into());
+    unit(&mut sim, OTHER, "medic", adjacent, 100);
+
+    activate(&mut sim, OWNER);
+
+    assert_eq!(sim.game.units.get(recipient).unwrap().hp, 85);
+}
+
+#[test]
+fn naval_round_recovery_stacks_both_promotions_and_neutral_knarr() {
+    for (plot_owner, expected) in [(None, 70), (Some(OTHER), 50)] {
+        let (mut sim, _, _, plot) = fixture();
+        let player = sim.game.players.get_mut(OWNER).unwrap();
+        player.civilization = "norway".into();
+        player.leader = "harald_hardrada".into();
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.owner = plot_owner;
+        tile.terrain = Terrain::Coast;
+        let ship = unit(&mut sim, OWNER, "galley", plot, 40);
+        sim.game
+            .units
+            .get_mut(ship)
+            .unwrap()
+            .promotions
+            .extend(["auxiliary_ships".into(), "supply_fleet".into()]);
+
+        activate(&mut sim, OWNER);
+
+        assert_eq!(sim.game.units.get(ship).unwrap().hp, expected);
+    }
+}
+
+#[test]
+fn religious_round_recovery_uses_intact_faith_after_site_pillage_and_requires_rest() {
+    for (pillaged, expected) in [(false, 49), (true, 46)] {
+        let (mut sim, city, site, _) = fixture();
+        let rules = Arc::make_mut(&mut sim.rules);
+        let holy_site = rules.districts.get_mut("holy_site").unwrap();
+        holy_site.base_yields.faith = 140;
+        holy_site.adjacency = c6_sim::yields::Yields::ZERO;
+        rules.buildings.get_mut("shrine").unwrap().yields.faith = 250;
+        let district = sim.game.districts.get_mut(site).unwrap();
+        district.kind = "holy_site".into();
+        district.buildings = ["shrine".into()].into_iter().collect();
+        district.pillaged = pillaged;
+        let city = sim.game.cities.get(city).unwrap().plot;
+        let apostle = unit(&mut sim, OWNER, "apostle", city, 40);
+        let moved = unit(&mut sim, OWNER, "missionary", city, 40);
+        for (id, strength) in [(apostle, 110), (moved, 100)] {
+            sim.game.units.get_mut(id).unwrap().religious_strength = strength;
+        }
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let site = sim.game.districts.get(site).unwrap().plot;
+        let to = sim
+            .game
+            .board
+            .neighbors(site)
+            .into_iter()
+            .find(|&to| {
+                to != city
+                    && sim
+                        .validate(OWNER, &Command::MoveUnit { unit: moved, to })
+                        .is_ok()
+            })
+            .unwrap();
+        sim.execute(OWNER, Command::MoveUnit { unit: moved, to })
+            .unwrap();
+
+        activate(&mut sim, OWNER);
+
+        assert_eq!(sim.game.units.get(apostle).unwrap().hp, expected);
+        assert_eq!(sim.game.units.get(moved).unwrap().hp, 40);
+    }
+}
+
+#[test]
+fn foreign_holy_sites_supply_god_of_healing_and_stack_holy_waters_by_site() {
+    let (mut sim, city, _, plot) = fixture();
+    let faith = sim.game.world.religions.insert(c6_sim::model::Religion {
+        name: "Holy Waters faith".into(),
+        founder: OTHER,
+        beliefs: ["holy_waters".into()].into(),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(OTHER).unwrap().religion = Some(faith);
+    sim.game.players.get_mut(OWNER).unwrap().pantheon = Some("god_of_healing".into());
+    let sites: Vec<_> = sim
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .filter(|&candidate| {
+            let tile = sim.game.board.get(candidate).unwrap();
+            tile.city.is_none() && tile.district.is_none()
+        })
+        .take(2)
+        .collect();
+    assert_eq!(sites.len(), 2);
+    for (owner, site) in [OTHER, PlayerId(2)].into_iter().zip(sites) {
+        let other_city = sim.game.players.get(owner).unwrap().cities[0];
+        let district = sim.game.districts.insert(District {
+            city: other_city,
+            kind: "holy_site".into(),
+            plot: site,
+            ..Default::default()
+        });
+        let home = sim.game.cities.get_mut(city).unwrap();
+        home.territory.remove(&site);
+        home.worked_plots.remove(&site);
+        let foreign_city = sim.game.cities.get_mut(other_city).unwrap();
+        foreign_city.territory.insert(site);
+        foreign_city.districts.push(district);
+        let tile = sim.game.board.get_mut(site).unwrap();
+        tile.owner = Some(owner);
+        tile.district = Some(district);
+        c6_sim::religion::force_majority(&mut sim.game, other_city, faith);
+    }
+    let warrior = unit(&mut sim, OWNER, "warrior", plot, 40);
+    let apostle = unit(&mut sim, OWNER, "apostle", plot, 40);
+    sim.game.units.get_mut(apostle).unwrap().religious_strength = 110;
+
+    activate(&mut sim, OWNER);
+
+    assert_eq!(sim.game.units.get(warrior).unwrap().hp, 85);
+    assert_eq!(sim.game.units.get(apostle).unwrap().hp, 60);
+}
+
+#[test]
+fn embarked_units_skip_the_ordinary_bonus_on_nonfriendly_water() {
+    for (owner, expected) in [(None, 40), (Some(OTHER), 40), (Some(OWNER), 75)] {
+        let (mut sim, _, _, plot) = fixture();
+        let adjacent = sim.game.board.neighbors(plot)[0];
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.owner = owner;
+        tile.terrain = Terrain::Coast;
+        let warrior = unit(&mut sim, OWNER, "warrior", plot, 40);
+        sim.game.units.get_mut(warrior).unwrap().embarked = true;
+        unit(&mut sim, OWNER, "medic", adjacent, 100);
+
+        activate(&mut sim, OWNER);
+
+        assert_eq!(sim.game.units.get(warrior).unwrap().hp, expected);
+    }
+}
+
+#[test]
+fn moksha_requires_round_recovery_and_applies_to_land_and_religious_units() {
+    let (mut sim, city, dock, plot) = fixture();
+    sim.game.districts.get_mut(dock).unwrap().kind = "harbor".into();
+    sim.game.cities.get_mut(city).unwrap().governor = Some("moksha".into());
+    sim.game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .governors
+        .push(c6_sim::model::Governor {
+            kind: "moksha".into(),
+            city: Some(city),
+            promotions: ["citadel_of_god".into(), "laying_on_of_hands".into()].into(),
+            established_turn: sim.game.turn,
+            ..Default::default()
+        });
+    let sea = sim.game.districts.get(dock).unwrap().plot;
+    sim.game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
+    let galley = unit(&mut sim, OWNER, "galley", sea, 40);
+    let warrior = unit(&mut sim, OWNER, "warrior", plot, 40);
+    let missionary = unit(&mut sim, OWNER, "missionary", plot, 40);
+    sim.game
+        .units
+        .get_mut(missionary)
+        .unwrap()
+        .religious_strength = 100;
+    let active = unit(&mut sim, OWNER, "scout", plot, 40);
+    sim.game.units.get_mut(active).unwrap().recovery_eligible = Some(false);
+
+    activate(&mut sim, OWNER);
+
+    assert_eq!(sim.game.units.get(galley).unwrap().hp, 60);
+    assert_eq!(sim.game.units.get(warrior).unwrap().hp, 100);
+    assert_eq!(sim.game.units.get(missionary).unwrap().hp, 100);
+    assert_eq!(sim.game.units.get(active).unwrap().hp, 40);
+}
+
+#[test]
 fn recovery_only_applies_positive_combined_healing() {
     for (hp, bonus, expected) in [(100, -30, 100), (40, -30, 40), (40, -15, 40), (40, -5, 50)] {
         let (mut sim, _, _, plot) = fixture();

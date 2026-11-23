@@ -409,7 +409,7 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         let attacks = crate::tactics::attacks_per_turn(game, id);
         let recovery_eligible = player_can_recover
             && (!crate::air::deployed(game, id) || crate::tactics::heals_after_attack(game, id));
-        if game.turn > 1 {
+        if game.turn > 1 && rules.id != crate::content::STOCK_RULESET_ID {
             crate::religion::on_unit_turn(rules, game, id);
         }
         let unit = game.units.get_mut(id).unwrap();
@@ -884,6 +884,10 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
     let unit = game.units.get(id)?;
     let actor = unit.owner;
     let definition = rules.units.get(unit.kind.as_str())?;
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if unit.hp >= 100 {
+        return None;
+    }
     let deployed = crate::air::deployed(game, id);
     // Older snapshots could store an eligible flag for an ordinary deployed aircraft.
     if deployed && !crate::tactics::heals_after_attack(game, id) {
@@ -893,7 +897,7 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
         unit.activity == crate::model::UnitActivity::Idle
             || crate::tactics::heals_after_attack(game, id)
     });
-    if definition.class == UnitClass::Religious
+    if (!stock && definition.class == UnitClass::Religious)
         || (unit.kind == "trader" && crate::trade::is_active_trader(game, id))
         || !eligible
         || !crate::unit_economy::can_heal(rules, game, id)
@@ -910,17 +914,84 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
     {
         return None;
     }
-    let heal_base = match definition.domain {
-        Domain::Sea if city_naval_full_heal(rules, game, actor, unit.plot) => return Some(100),
-        Domain::Sea => naval_healing_base(rules, game, id, territory),
-        _ if unit.embarked && !friendly => 0,
-        _ => territory::land_healing_base(territory, plot.city.is_some()),
+    let healing = if stock {
+        stock_round_healing_amount(rules, game, id, unit, definition.domain, plot, territory)
+    } else {
+        let heal_base = match definition.domain {
+            Domain::Sea if city_naval_full_heal(rules, game, actor, unit.plot) => return Some(100),
+            Domain::Sea => naval_healing_base(rules, game, id, territory),
+            _ if unit.embarked && !friendly => 0,
+            _ => territory::land_healing_base(territory, plot.city.is_some()),
+        };
+        ordinary_healing_amount(rules, game, id, unit, heal_base)
     };
-    let healing = ordinary_healing_amount(rules, game, id, unit, heal_base);
     if healing <= 0 {
         return None;
     }
     Some((i64::from(unit.hp) + healing).min(100) as i32)
+}
+
+fn stock_round_healing_amount(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    domain: crate::rules::Domain,
+    plot: &crate::model::Plot,
+    territory: crate::territory::Territory,
+) -> i64 {
+    use crate::{rules::Domain, territory::Territory};
+
+    let purchasing_city = (territory == Territory::Home)
+        .then(|| {
+            game.players
+                .get(unit.owner)?
+                .cities
+                .iter()
+                .copied()
+                .find(|&id| {
+                    game.cities.get(id).is_some_and(|city| {
+                        city.owner == unit.owner && city.territory.contains(&unit.plot)
+                    })
+                })
+        })
+        .flatten();
+    let governor_healing = || {
+        i64::from(purchasing_city.is_some_and(|city| {
+            crate::diplomacy::governor_has(
+                game,
+                city,
+                crate::diplomacy::GovernorKind::Moksha,
+                Some(crate::diplomacy::Promotion::LayingOnOfHands),
+            )
+        })) * 100
+    };
+    if domain != Domain::Sea {
+        if unit.religious_strength > 0 {
+            return crate::religion::religious_round_healing_amount(rules, game, unit)
+                + governor_healing();
+        }
+        if unit.embarked && !territory.is_friendly() {
+            return governor_healing();
+        }
+    }
+
+    let ordinary = crate::unit_auras::round_healing_bonus(rules, game, id)
+        + crate::religion::ordinary_round_healing_bonus(rules, game, unit)
+        + i64::from(crate::geography::round_healing_bonus(game, id, domain))
+        + other_healing_bonuses(rules, game, id, unit);
+    if domain == Domain::Sea {
+        let cothon = i32::from(
+            purchasing_city.is_some_and(|city| city_has_naval_recovery(rules, game, city)),
+        ) * 100;
+        return ordinary + i64::from(naval_healing_rate(rules, game, id, territory, true) + cothon);
+    }
+    ordinary
+        + i64::from(crate::territory::land_healing_base(
+            territory,
+            plot.city.is_some(),
+        ))
+        + governor_healing()
 }
 
 pub(crate) fn naval_healing_base(
@@ -929,18 +1000,29 @@ pub(crate) fn naval_healing_base(
     id: UnitId,
     territory: crate::territory::Territory,
 ) -> i32 {
+    naval_healing_rate(rules, game, id, territory, false)
+}
+
+fn naval_healing_rate(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    territory: crate::territory::Territory,
+    round_close: bool,
+) -> i32 {
     use crate::territory::{self, Territory};
     if territory.is_friendly() {
         return 20;
     }
-    let promotion = if crate::tactics::heals_outside_friendly_sea(game, id) {
-        territory::land_healing_base(territory, false)
+    let promotions = crate::tactics::sea_healing_promotion_count(game, id);
+    let promotion_count = if round_close {
+        promotions
     } else {
-        0
+        promotions.min(1)
     };
     let knarr = territory == Territory::Neutral
         && crate::civilization::complete::heals_neutral_sea(rules, game, id);
-    promotion + i32::from(knarr) * 10
+    promotion_count * territory::land_healing_base(territory, false) + i32::from(knarr) * 10
 }
 
 pub(crate) fn ordinary_healing_amount(
@@ -954,13 +1036,19 @@ pub(crate) fn ordinary_healing_amount(
         heal_base,
         crate::tactics::heal_bonus(rules, game, id),
         crate::religion::healing_bonus(rules, game, unit),
-        crate::culture::healing_bonus(rules, game, id),
         crate::geography::healing_bonus(game, id),
-        crate::congress::emergency_healing(game, unit.owner, unit.plot),
     ]
     .into_iter()
     .map(i64::from)
-    .sum()
+    .sum::<i64>()
+        + other_healing_bonuses(rules, game, id, unit)
+}
+
+fn other_healing_bonuses(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> i64 {
+    i64::from(crate::culture::healing_bonus(rules, game, id))
+        + i64::from(crate::congress::emergency_healing(
+            game, unit.owner, unit.plot,
+        ))
 }
 
 fn city_naval_full_heal(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> bool {
@@ -970,15 +1058,21 @@ fn city_naval_full_heal(rules: &Ruleset, game: &Game, owner: PlayerId, plot: Plo
         && game.cities.iter().any(|(city_id, city)| {
             city.owner == owner
                 && city.territory.contains(&plot)
-                && city.districts.iter().any(|id| {
-                    game.districts.get(*id).is_some_and(|district| {
-                        district.city == city_id
-                            && crate::production::district_operational(district)
-                            && rules
-                                .districts
-                                .get(district.kind.as_str())
-                                .is_some_and(|definition| definition.naval_full_heal)
-                    })
-                })
+                && city_has_naval_recovery(rules, game, city_id)
         })
+}
+
+fn city_has_naval_recovery(rules: &Ruleset, game: &Game, id: CityId) -> bool {
+    game.cities.get(id).is_some_and(|city| {
+        city.districts.iter().any(|&district| {
+            game.districts.get(district).is_some_and(|district| {
+                district.city == id
+                    && crate::production::district_operational(district)
+                    && rules
+                        .districts
+                        .get(district.kind.as_str())
+                        .is_some_and(|def| def.naval_full_heal)
+            })
+        })
+    })
 }
