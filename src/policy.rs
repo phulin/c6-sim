@@ -6,9 +6,7 @@ mod frame;
 mod npc;
 mod required;
 pub use frame::DecisionFrame;
-pub(crate) use frame::{
-    DecisionIndexes, DecisionInputMode, managed_decision_frame, self_play_inputs,
-};
+pub(crate) use frame::{DecisionIndexes, DecisionInputMode, self_play_inputs};
 pub use npc::NpcPolicy;
 
 use crate::action_space::{ActionFamily, ActionSpace};

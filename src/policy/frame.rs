@@ -1,18 +1,18 @@
 use crate::{
-    action_space::{ActionSpace, from_observation_with_indexes},
+    action_space::ActionSpace,
     engine::{Decision, Error, Obligation, Simulator},
     ids::PlayerId,
-    model::{Game, Phase},
+    model::Game,
     player_view::PlayerView,
     research::planning::Compiled,
     rules::{
         DecisionRules, Ruleset, compiled_construction::ConstructionCatalog,
         compiled_units::CompiledUnits,
     },
-    visibility::{Observation, observe_decision},
+    visibility::Observation,
 };
 
-/// The active player's observation and choices at one decision boundary.
+/// An owned export of a player's observation and choices at one decision boundary.
 #[derive(Debug)]
 pub struct DecisionFrame {
     observation: Observation,
@@ -20,13 +20,15 @@ pub struct DecisionFrame {
 }
 
 impl DecisionFrame {
-    pub(super) fn from_view(view: &PlayerView<'_>) -> Result<Self, Error> {
-        let observation = view.export()?;
-        let action_space = view.action_space_for(&observation);
-        Ok(Self {
+    pub(crate) fn new(observation: Observation, action_space: ActionSpace) -> Self {
+        Self {
             observation,
             action_space,
-        })
+        }
+    }
+
+    pub(super) fn from_view(view: &PlayerView<'_>) -> Result<Self, Error> {
+        view.export_frame()
     }
 
     pub fn player(&self) -> PlayerId {
@@ -76,17 +78,12 @@ impl Simulator {
         PlayerView::new(&self.rules, &self.game)
     }
 
-    /// Build a decision for the active player from a single rules-aware observation.
+    /// Export the active player's observation and structured choices.
     ///
     /// Returns `Error::GameOver` when play has ended and `Error::Invalid`
     /// if the active player's observation cannot be constructed.
     pub fn decision_frame(&self) -> Result<DecisionFrame, Error> {
-        let (observation, action_space) =
-            decision_inputs(&self.rules, &self.game, DecisionInputMode::Full, None)?;
-        Ok(DecisionFrame {
-            observation,
-            action_space,
-        })
+        self.player_view()?.export_frame()
     }
 }
 
@@ -96,23 +93,20 @@ pub(crate) struct DecisionIndexes<'a, 'r> {
     pub(crate) construction: ConstructionCatalog<'a, 'r>,
 }
 
+impl<'a, 'r> DecisionIndexes<'a, 'r> {
+    pub(crate) fn new(rules: &'a DecisionRules<'r>, research: &'a Compiled) -> Self {
+        Self {
+            research,
+            unit_types: &rules.units,
+            construction: ConstructionCatalog::new(rules),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DecisionInputMode {
     Full,
     Managed,
-}
-
-pub(crate) fn managed_decision_frame(
-    game: &Game,
-    compiled_rules: &DecisionRules<'_>,
-    research: &Compiled,
-) -> Result<DecisionFrame, Error> {
-    let (observation, action_space) =
-        managed_decision_inputs(game, DecisionInputMode::Full, compiled_rules, research)?;
-    Ok(DecisionFrame {
-        observation,
-        action_space,
-    })
 }
 
 pub(crate) fn self_play_inputs(
@@ -130,11 +124,7 @@ fn managed_decision_inputs(
     compiled_rules: &DecisionRules<'_>,
     research: &Compiled,
 ) -> Result<(Observation, ActionSpace), Error> {
-    let indexes = DecisionIndexes {
-        research,
-        unit_types: &compiled_rules.units,
-        construction: ConstructionCatalog::new(compiled_rules),
-    };
+    let indexes = DecisionIndexes::new(compiled_rules, research);
     decision_inputs(compiled_rules.installed(), game, mode, Some(&indexes))
 }
 
@@ -144,13 +134,7 @@ fn decision_inputs(
     mode: DecisionInputMode,
     indexes: Option<&DecisionIndexes<'_, '_>>,
 ) -> Result<(Observation, ActionSpace), Error> {
-    if game.phase == Phase::Finished || game.world.winner.is_some() {
-        return Err(Error::GameOver);
-    }
-    let observation =
-        observe_decision(rules, game, game.active_player, mode, indexes).map_err(Error::Invalid)?;
-    let action_space = from_observation_with_indexes(rules, &observation, indexes);
-    Ok((observation, action_space))
+    PlayerView::new(rules, game)?.export_inputs(mode, indexes)
 }
 
 #[cfg(test)]
@@ -160,10 +144,125 @@ mod tests {
     use crate::{
         action_space::ActionFamily,
         engine::Command,
-        model::PlayerKind,
+        model::{Phase, PlayerKind, Victory, VictoryKind},
         setup::{GameConfig, new_game},
+        visibility::{observe, observe_with_rules},
     };
     use std::sync::Arc;
+
+    #[test]
+    fn explicit_player_view_exports_match_compatibility_frames() {
+        let rules = Arc::new(Ruleset::stock());
+        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let mut simulator = Simulator::new(Arc::clone(&rules), game).unwrap();
+        let view = simulator.player_view().unwrap();
+        let authored_observation =
+            observe_with_rules(&rules, &simulator.game, view.player()).unwrap();
+        let encoded_observation = serde_json::to_vec(&authored_observation).unwrap();
+        let encoded_choices = serde_json::to_vec(&crate::action_space::from_observation(
+            &rules,
+            &authored_observation,
+        ))
+        .unwrap();
+        assert!(authored_observation.domains.world_rankings.is_some());
+        assert_eq!(
+            serde_json::to_vec(&view.export().unwrap()).unwrap(),
+            encoded_observation
+        );
+        assert_eq!(
+            serde_json::to_vec(&view.action_space().unwrap()).unwrap(),
+            encoded_choices
+        );
+        let native = [
+            view.export_frame().unwrap(),
+            simulator.decision_frame().unwrap(),
+        ];
+        assert_eq!(
+            serde_json::to_vec(&simulator.decision()).unwrap(),
+            serde_json::to_vec(&native[0].to_legacy()).unwrap()
+        );
+
+        let session = simulator.decision_session();
+        let compiled = [
+            session.player_view().unwrap().export_frame().unwrap(),
+            session.decision_frame().unwrap(),
+        ];
+        for frame in native.into_iter().chain(compiled) {
+            assert_eq!(
+                serde_json::to_vec(frame.observation()).unwrap(),
+                encoded_observation
+            );
+            assert_eq!(
+                serde_json::to_vec(frame.action_space()).unwrap(),
+                encoded_choices
+            );
+        }
+    }
+
+    #[test]
+    fn compatibility_observations_allow_inactive_and_finished_actors() {
+        let rules = Arc::new(Ruleset::stock());
+        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let mut simulator = Simulator::new(Arc::clone(&rules), game).unwrap();
+        let active = simulator.game.active_player;
+        let inactive = simulator
+            .game
+            .players
+            .iter()
+            .find(|(id, _)| *id != active)
+            .unwrap()
+            .0;
+        let invalid = PlayerId(u32::MAX);
+        let full = observe_with_rules(&rules, &simulator.game, inactive).unwrap();
+        let basic = observe(&rules, &simulator.game, inactive).unwrap();
+        assert_eq!(full.player_id, inactive);
+        assert_eq!(basic.player_id, inactive);
+        assert!(full.domains.world_rankings.is_some());
+        assert!(basic.domains.world_rankings.is_none());
+        assert!(basic.action_choices.is_none());
+
+        simulator.game.active_player = invalid;
+        assert_eq!(
+            simulator.decision_frame().unwrap_err(),
+            Error::Invalid("unknown player".into())
+        );
+        simulator.game.phase = Phase::Finished;
+        assert_eq!(simulator.decision_frame().unwrap_err(), Error::GameOver);
+        assert_eq!(
+            observe(&rules, &simulator.game, invalid).unwrap_err(),
+            "unknown player"
+        );
+        assert_eq!(
+            observe_with_rules(&rules, &simulator.game, invalid).unwrap_err(),
+            "unknown player"
+        );
+        simulator.game.active_player = active;
+        assert_eq!(
+            serde_json::to_vec(&observe(&rules, &simulator.game, inactive).unwrap()).unwrap(),
+            serde_json::to_vec(&basic).unwrap()
+        );
+        let finished = observe_with_rules(&rules, &simulator.game, inactive).unwrap();
+        assert_eq!(finished.player_id, inactive);
+        assert!(finished.domains.world_rankings.is_some());
+        assert!(finished.pending_obligations.is_empty());
+        assert_eq!(finished.action_choices, Some(Vec::new()));
+
+        simulator.game.phase = Phase::Decisions;
+        simulator.game.world.winner = Some(Victory {
+            player: active,
+            kind: VictoryKind::Score,
+            turn: simulator.game.turn,
+        });
+        assert_eq!(simulator.decision_frame().unwrap_err(), Error::GameOver);
+        let legacy = simulator.decision();
+        assert_eq!((legacy.player, legacy.turn), (active, simulator.game.turn));
+        assert!(legacy.mandatory.is_empty());
+        assert!(legacy.legal_commands.is_empty());
+        assert_eq!(
+            simulator.decision_session().decision_frame().unwrap_err(),
+            Error::GameOver
+        );
+    }
 
     #[test]
     fn self_play_inputs_preserve_ordered_choices_and_replay_stock_policies() {

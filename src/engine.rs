@@ -58,8 +58,9 @@ impl DecisionSession<'_> {
         self.game
     }
 
+    /// Export the active player's observation and structured choices.
     pub fn decision_frame(&self) -> Result<crate::policy::DecisionFrame, Error> {
-        crate::policy::managed_decision_frame(self.game, &self.compiled_rules, &self.research)
+        self.player_view()?.export_frame()
     }
 
     /// Borrow the current actor's knowledge at this decision boundary.

@@ -12,7 +12,7 @@ use crate::{
     MovementPoints,
     action_space::{
         ActionSpace, Availability, Family, FoundCityOptions, NameConstraint, PolicyLoadoutOptions,
-        from_observation,
+        from_observation, from_observation_with_indexes,
     },
     city_economy::policy::Choices as CityEconomyChoices,
     engine::{
@@ -25,6 +25,7 @@ use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{City, District, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
     ordinary_content,
+    policy::{DecisionFrame, DecisionIndexes, DecisionInputMode},
     query::construction::player::ConstructionView,
     query::movement::{Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
@@ -34,7 +35,8 @@ use crate::{
     trade,
     unit_orders::policy as unit_orders,
     visibility::{
-        Observation, intelligence::PlayerEntityKnowledge, known_player, observe_with_rules,
+        Observation, intelligence::PlayerEntityKnowledge, known_player, observe_decision,
+        project_basic_observation,
     },
 };
 use std::sync::OnceLock;
@@ -46,8 +48,8 @@ pub use crate::visibility::KnownPlayer;
 
 pub use crate::tactics::local_actions::{TacticalAvailability, TacticalTarget};
 
-/// The active player's own state and observations. A view can be held until the
-/// simulator next needs mutable access. Export an `Observation` to keep a snapshot.
+/// Read-only access to the active player's own state, knowledge and choices.
+/// Export an observation or frame to keep a snapshot across decisions.
 pub struct PlayerView<'g> {
     rules: &'g Ruleset,
     game: &'g Game,
@@ -64,11 +66,16 @@ impl<'g> PlayerView<'g> {
         if game.phase == Phase::Finished || game.world.winner.is_some() {
             return Err(Error::GameOver);
         }
-        let actor = game.active_player;
-        let player = game
-            .players
-            .get(actor)
-            .ok_or_else(|| Error::Invalid("unknown player".into()))?;
+        Self::for_actor(rules, game, game.active_player).map_err(Error::Invalid)
+    }
+
+    // Compatibility observations may select any existing actor, even after play ends.
+    pub(crate) fn for_actor(
+        rules: &'g Ruleset,
+        game: &'g Game,
+        actor: PlayerId,
+    ) -> Result<Self, String> {
+        let player = game.players.get(actor).ok_or("unknown player")?;
         Ok(Self {
             rules,
             game,
@@ -251,7 +258,43 @@ impl<'g> PlayerView<'g> {
 
     /// Create the named, fully populated decision observation.
     pub fn export(&self) -> Result<Observation, Error> {
-        observe_with_rules(self.rules, self.game, self.actor).map_err(Error::Invalid)
+        self.export_observation(DecisionInputMode::Full, None)
+            .map_err(Error::Invalid)
+    }
+
+    /// Create an owned observation and its structured choices at this decision.
+    pub fn export_frame(&self) -> Result<DecisionFrame, Error> {
+        let indexes = self
+            .decision_rules
+            .zip(self.research)
+            .map(|(rules, research)| DecisionIndexes::new(rules, research));
+        let (observation, action_space) =
+            self.export_inputs(DecisionInputMode::Full, indexes.as_ref())?;
+        Ok(DecisionFrame::new(observation, action_space))
+    }
+
+    pub(crate) fn export_basic(&self) -> Result<Observation, String> {
+        project_basic_observation(self.rules, self.game, self.actor)
+    }
+
+    pub(crate) fn export_observation(
+        &self,
+        mode: DecisionInputMode,
+        indexes: Option<&DecisionIndexes<'_, '_>>,
+    ) -> Result<Observation, String> {
+        observe_decision(self.rules, self.game, self.actor, mode, indexes)
+    }
+
+    pub(crate) fn export_inputs(
+        &self,
+        mode: DecisionInputMode,
+        indexes: Option<&DecisionIndexes<'_, '_>>,
+    ) -> Result<(Observation, ActionSpace), Error> {
+        let observation = self
+            .export_observation(mode, indexes)
+            .map_err(Error::Invalid)?;
+        let action_space = from_observation_with_indexes(self.rules, &observation, indexes);
+        Ok((observation, action_space))
     }
 
     /// Materialize all advertised action families and their availability.

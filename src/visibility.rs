@@ -5,6 +5,7 @@ use crate::{
     geography::GroundSight,
     ids::*,
     model::*,
+    player_view::PlayerView,
     rules::compiled_units::CompiledUnits,
     space_race::{ExpeditionDestination, SpaceRacePhase, expedition_destination},
 };
@@ -1196,7 +1197,16 @@ enum ObservationMode {
     Decision,
 }
 
+/// Basic snapshot for an existing player, including after the game ends.
 pub fn observe(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    player_id: PlayerId,
+) -> Result<Observation, String> {
+    PlayerView::for_actor(rules, game, player_id)?.export_basic()
+}
+
+pub(crate) fn project_basic_observation(
     rules: &crate::rules::Ruleset,
     game: &Game,
     player_id: PlayerId,
@@ -1455,19 +1465,14 @@ fn populate_movement_facts(
     }
 }
 
-/// Full external-policy view, assembled only through each domain's visibility contract.
+/// Full compatibility snapshot for an existing player, including after the game ends.
 pub fn observe_with_rules(
     rules: &crate::rules::Ruleset,
     game: &Game,
     actor: PlayerId,
 ) -> Result<Observation, String> {
-    observe_decision(
-        rules,
-        game,
-        actor,
-        crate::policy::DecisionInputMode::Full,
-        None,
-    )
+    PlayerView::for_actor(rules, game, actor)?
+        .export_observation(crate::policy::DecisionInputMode::Full, None)
 }
 
 pub(crate) fn observe_decision(

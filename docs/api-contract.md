@@ -30,9 +30,11 @@ Use `new_game_with_roster` to specify civilization and leader keys. Setup publis
 
 ## Drive a policy
 
-1. Fetch `sim.decision_frame()`. The frame identifies the active player and turn and carries that player's observation, action space and pending obligations. `Error::GameOver` ends the loop.
-2. Choose a command from the frame. The `Policy::choose_frame` interface and `run_self_play` show this wiring. Give external policies the frame and immutable rules so they see only the intended actor information. `Simulator::game` is authoritative state for the trusted host.
-3. Submit `sim.execute(frame.player(), command)`. The engine checks the actor, prepares the command, applies it and publishes the next decision. The report carries events, the next actor and round, and a typed movement outcome when applicable. Fetch a fresh frame after an accepted command.
+1. Borrow `sim.player_view()` or `session.player_view()`. The view identifies the active player and turn and exposes that player's knowledge, pending obligations and choice queries. `Error::GameOver` ends the loop.
+2. Choose a command through `Policy::choose_view` using the borrowed view. `run_self_play` shows how to drive the simulator. Keep `Simulator::game`, the authoritative state, with the trusted host.
+3. Submit `sim.execute(actor, command)` using the actor from `view.player()`. The engine checks the actor, prepares the command, applies it and publishes the next decision. The report carries events, the next actor and round, and a typed movement outcome when applicable. Borrow a fresh view after an accepted command.
+
+Use `view.export()` for a standalone observation or `view.export_frame()` for an observation with its structured choices. `sim.decision_frame()` and `session.decision_frame()` also export a frame. Pass an exported frame to `Policy::choose_frame` to drive a snapshot-based policy. The compatibility functions `visibility::observe` and `visibility::observe_with_rules` export basic and full observations for a selected player, including after the game ends.
 
 Use `sim.validate(actor, &command)` to check admission without applying a command. Rejected commands preserve game state and RNG. An admitted movement order can reach a hidden obstruction and return a stopped movement outcome while updating movement and knowledge. Lower-level domain mutators and public state fields are trusted implementation and fixture interfaces. They expect the caller to establish their preconditions.
 
@@ -48,11 +50,11 @@ Use `sim.validate(actor, &command)` to check admission without applying a comman
 
 Use `ActionSpace::families` for compound choices such as policy loadouts, diplomatic terms and budgets, Congress ballots, name strings and aid amounts. Family `contains` checks view-level parameter membership, and the checked engine has final authority. `ActionSpace::sample` uses the supplied private RNG and prioritizes families that resolve obligations. The distribution samples families and then parameters. `representative_commands` and legacy `Decision.legal_commands` offer bounded examples of compound choices.
 
-Pending city dispositions block ordinary actions until resolved. Other mandatory choices, such as selecting research or answering a Congress ballot, must be resolved before `EndTurn`. Some kinds of repair, such as an invalid policy configuration, also gate other orders. Use the obligations on the current frame.
+Pending city dispositions block ordinary actions until resolved. Other mandatory choices, such as selecting research or answering a Congress ballot, must be resolved before `EndTurn`. Some kinds of repair, such as an invalid policy configuration, also gate other orders. Use `view.obligations()` at the current decision.
 
 ### World Rankings
 
-`DecisionFrame::observation().domains.world_rankings` gives victory progress for the observer and living major civilizations they have met. Enabled conditions provide Score, Diplomatic Victory points and goal, completed Space Race milestones, domestic and visiting tourists, and known totals for capitals held and civilizations converted. Capital totals can include a met, eliminated major's capital when it still counts toward victory. Conversion totals count living known majors, including the founder's own civilization if converted. Basic and movement-only observations omit World Rankings.
+The full observation exported from `PlayerView` includes `domains.world_rankings` with victory progress for the observer and living major civilizations they have met. Enabled conditions provide Score, Diplomatic Victory points and goal, completed Space Race milestones, domestic and visiting tourists, and known totals for capitals held and civilizations converted. Capital totals can include a met, eliminated major's capital when it still counts toward victory. Conversion totals count living known majors, including the founder's own civilization if converted.
 
 ## IDs and units
 
