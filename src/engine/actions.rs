@@ -156,14 +156,14 @@ pub(super) enum PreparedAction<'r, C> {
     RockBand(rock_bands::Plan),
     Civilization(civilization::actions::Plan),
     Configuration {
-        target: ConfigurationTarget,
+        target: ConfigurationTarget<'r>,
         gold_cost: i32,
     },
     Legacy(C),
 }
 
-pub(super) enum ConfigurationTarget {
-    Government(String),
+pub(super) enum ConfigurationTarget<'r> {
+    Government(crate::government::Adoption<'r>),
     Policies(crate::model::InstalledPolicies),
 }
 
@@ -563,14 +563,14 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 p.kind == PlayerKind::Major,
                 "government requires a major player",
             )?;
-            let quote =
-                crate::government::government_configuration_quote(rules, game, actor, government)?;
+            let (adoption, quote) =
+                crate::government::prepare_adoption(rules, game, actor, p, government)?;
             require(
                 quote.affordable,
                 "insufficient Gold for political configuration",
             )?;
             return Ok(PreparedAction::Configuration {
-                target: ConfigurationTarget::Government(government.clone()),
+                target: ConfigurationTarget::Government(adoption),
                 gold_cost: quote.gold_cost,
             });
         }

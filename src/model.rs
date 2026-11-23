@@ -232,15 +232,18 @@ pub struct Player {
     pub boosted_techs: ResearchMembership<TechnologyId>,
     pub boosted_civics: ResearchMembership<CivicId>,
     pub government: Key,
-    pub government_history: BTreeMap<Key, u32>,
+    pub government_history: crate::government::GovernmentHistory,
     /// Adoption order within each installed tier; counts cannot reconstruct it.
     pub last_adopted_government_by_tier: BTreeMap<u8, Key>,
     pub government_phase: crate::government::GovernmentPhase,
     /// Unconsumed political configuration opportunity; expires at own EndTurn entry.
     pub free_configuration: bool,
     /// Newly unlocked government destinations available for one free adoption this activation.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub free_government_destinations: BTreeSet<Key>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::government::FreeGovernmentDestinations::is_empty"
+    )]
+    pub free_government_destinations: crate::government::FreeGovernmentDestinations,
     /// Last confirmed policy loadout turn for paid policy pricing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_policy_change_turn: Option<u32>,
