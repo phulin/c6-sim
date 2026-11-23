@@ -340,6 +340,7 @@ fn npc_route_stops_when_capture_eliminates_the_only_major() {
             plot: APPROACH,
             hp: 100,
             movement: MovementPoints::from_whole(2),
+            attacks_remaining: 1,
             ..Default::default()
         });
         sim.game
