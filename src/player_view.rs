@@ -12,7 +12,7 @@ use crate::{
     MovementPoints,
     action_space::{
         ActionSpace, Availability, Family, FoundCityOptions, NameConstraint, PolicyLoadoutOptions,
-        from_observation, from_observation_with_indexes,
+        from_observation,
     },
     city_economy::policy::Choices as CityEconomyChoices,
     engine::{
@@ -25,7 +25,6 @@ use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{City, District, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
     ordinary_content,
-    policy::DecisionInputMode,
     query::construction::player::ConstructionView,
     query::movement::{Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
@@ -35,8 +34,7 @@ use crate::{
     trade,
     unit_orders::policy as unit_orders,
     visibility::{
-        Observation, intelligence::PlayerEntityKnowledge, known_player, observe_decision,
-        observe_with_rules,
+        Observation, intelligence::PlayerEntityKnowledge, known_player, observe_with_rules,
     },
 };
 use std::sync::OnceLock;
@@ -261,37 +259,32 @@ impl<'g> PlayerView<'g> {
         Ok(self.action_space_for(&self.export()?))
     }
 
-    pub(crate) fn stock_optional_actions(&self) -> Result<ActionSpace, Error> {
-        let mode = DecisionInputMode::StockOptional;
-        let observation = observe_decision(self.rules, self.game, self.actor, mode, None)
-            .map_err(Error::Invalid)?;
-        Ok(from_observation_with_indexes(
-            self.rules,
-            &observation,
-            None,
-            mode,
-        ))
-    }
-
     pub(crate) fn action_space_for(&self, observation: &Observation) -> ActionSpace {
         from_observation(self.rules, observation)
     }
 
     /// Check whether the player can attempt the command. Execution can reject
     /// an admitted command when it depends on facts outside the player's view.
-    /// Other commands use the exported mask.
     pub fn allows(&self, command: &Command) -> Result<bool, Error> {
-        if let Some(unit) = unit_orders::unit(command) {
-            return Ok(self.can_offer_unit_orders()
-                && unit_orders::Orders::new(self.rules, self.game, self.actor, self.player)
-                    .allows(unit, command));
-        }
-        if let Some(builder) = workers::builder(command) {
-            return Ok(self.is_alive()
-                && self.can_offer_unit_orders()
-                && self.worker_orders().allows(builder, command));
-        }
         match command {
+            Command::SkipUnit { unit }
+            | Command::FortifyUnit { unit }
+            | Command::FortifyUntilHealed { unit }
+            | Command::RestAndRepair { unit }
+            | Command::SleepUnit { unit }
+            | Command::AlertUnit { unit }
+            | Command::WakeUnit { unit }
+            | Command::DisbandUnit { unit }
+            | Command::AutomateExploration { unit } => Ok(self.can_offer_unit_orders()
+                && unit_orders::Orders::new(self.rules, self.game, self.actor, self.player)
+                    .allows(*unit, command)),
+            Command::ImproveTile { builder, .. }
+            | Command::RepairTile { builder }
+            | Command::RemoveFeature { builder }
+            | Command::HarvestResource { builder, .. }
+            | Command::RemoveImprovement { builder } => Ok(self.is_alive()
+                && self.can_offer_unit_orders()
+                && self.worker_orders().allows(*builder, command)),
             Command::FoundCity { settler, name } => Ok(self.can_offer_founding()
                 && self.owned_unit(*settler).is_some_and(|unit| {
                     self.founder_available(*settler, unit) && city_name_constraint().contains(name)
@@ -384,8 +377,9 @@ impl<'g> PlayerView<'g> {
                 Ok(self.air_orders().is_some_and(|orders| orders.allows(order)))
             }
             Command::System(SystemCommand::Religion(order)) => Ok(self.allows_religion(order)),
-            Command::System(SystemCommand::Civilization(order)) => Ok(self.allows_civilization(order)),
-            Command::System(SystemCommand::SpreadReligion { .. }) => Ok(false),
+            Command::System(SystemCommand::Civilization(order)) => {
+                Ok(self.allows_civilization(order))
+            }
             Command::System(SystemCommand::Trade(order)) => Ok(self.is_alive()
                 && self.can_offer_unit_orders()
                 && trade::allows_order(self.rules, self.game, self.actor, order)),
@@ -403,7 +397,19 @@ impl<'g> PlayerView<'g> {
                 crate::diplomacy::Command::RespondDefection { city, accept },
             )) => Ok(self.allows_defection(*city, *accept)),
             Command::System(SystemCommand::Diplomacy(order)) => Ok(self.allows_diplomacy(order)),
-            _ => Ok(self.action_space()?.contains(command)),
+            // These execution aliases have no advertised PlayerView choices.
+            Command::System(
+                SystemCommand::EstablishTradeRoute { .. }
+                | SystemCommand::DeclareWar { .. }
+                | SystemCommand::ProposeDeal { .. }
+                | SystemCommand::RespondDeal { .. }
+                | SystemCommand::SendEnvoy { .. }
+                | SystemCommand::FoundReligion { .. }
+                | SystemCommand::SpreadReligion { .. }
+                | SystemCommand::RecruitGreatPerson
+                | SystemCommand::AppointGovernor { .. }
+                | SystemCommand::CongressVote { .. },
+            ) => Ok(false),
         }
     }
 
@@ -2661,7 +2667,7 @@ mod tests {
         let actor = sim.game.active_player;
         let mut view = observe_movement(&sim.rules, &sim.game, actor).unwrap();
         view.pending_obligations = observed_obligations(&sim.rules, &sim.game, actor);
-        observed_primitive_choices(&sim.rules, &sim.game, &view, true)
+        observed_primitive_choices(&sim.rules, &sim.game, &view)
             .into_iter()
             .filter(|command| unit_orders::unit(command) == Some(id))
             .collect()

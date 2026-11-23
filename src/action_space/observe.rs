@@ -1,22 +1,17 @@
 use super::*;
-use crate::{
-    policy::{DecisionIndexes, DecisionInputMode},
-    rules::Ruleset,
-};
+use crate::{policy::DecisionIndexes, rules::Ruleset};
 
 /// Construct external choices from the supplied view. No Game, reconstructed
 /// board, hidden target lookup, validation oracle, or random draws are used.
 pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> ActionSpace {
-    from_observation_with_indexes(rules, o, None, DecisionInputMode::Full)
+    from_observation_with_indexes(rules, o, None)
 }
 
 pub(crate) fn from_observation_with_indexes(
     rules: &Ruleset,
     o: &crate::visibility::Observation,
     indexes: Option<&DecisionIndexes<'_, '_>>,
-    mode: DecisionInputMode,
 ) -> ActionSpace {
-    let include_borrowed = mode != DecisionInputMode::StockOptional;
     let mut out = ActionSpace {
         obligations: o.pending_obligations.clone(),
         ..ActionSpace::default()
@@ -45,59 +40,55 @@ pub(crate) fn from_observation_with_indexes(
             "Rules-dependent owned primitive choices were not requested",
         ),
     }
-    if include_borrowed {
-        if let Some(view) = &o.domains.ordinary_content {
-            if o.player.kind == crate::model::PlayerKind::Major
-                && !o.player.in_anarchy()
-                && let Some(quote) = &view.policy_quote
-            {
-                let options = PolicyLoadoutOptions {
-                    slots: view.slots,
-                    maximum_cards: view.maximum_cards,
-                    quote: quote.clone(),
-                    current: view.current.clone(),
-                    cards: view
-                        .cards
-                        .iter()
-                        .filter(|c| c.unavailable_reason.is_none())
-                        .map(|c| PolicyOption {
-                            key: c.key.clone(),
-                            slot: c.slot,
-                        })
-                        .collect(),
-                };
-                if let Some(options) = options.selectable() {
-                    out.families.push(options.family(&o.pending_obligations));
-                }
+    if let Some(view) = &o.domains.ordinary_content {
+        if o.player.kind == crate::model::PlayerKind::Major
+            && !o.player.in_anarchy()
+            && let Some(quote) = &view.policy_quote
+        {
+            let options = PolicyLoadoutOptions {
+                slots: view.slots,
+                maximum_cards: view.maximum_cards,
+                quote: quote.clone(),
+                current: view.current.clone(),
+                cards: view
+                    .cards
+                    .iter()
+                    .filter(|c| c.unavailable_reason.is_none())
+                    .map(|c| PolicyOption {
+                        key: c.key.clone(),
+                        slot: c.slot,
+                    })
+                    .collect(),
+            };
+            if let Some(options) = options.selectable() {
+                out.families.push(options.family(&o.pending_obligations));
             }
-        } else if o.player.kind == crate::model::PlayerKind::Major {
-            missing(
-                &mut out,
-                ActionDomain::Government,
-                "Owned policy eligibility and slot context were not requested",
-            );
         }
-        out.extend_finite(
-            crate::unit_economy::observed_upgrades(rules, o)
-                .into_iter()
-                .chain(crate::engine::observed_harvest_choices(rules, o)),
-            &o.pending_obligations,
+    } else if o.player.kind == crate::model::PlayerKind::Major {
+        missing(
+            &mut out,
+            ActionDomain::Government,
+            "Owned policy eligibility and slot context were not requested",
         );
-        super::domains::add_navigation(&mut out, rules, o);
-        super::domains::add_environment(&mut out, rules, o);
-        super::economy::add_city_economy(&mut out, rules, o);
     }
-    if include_borrowed {
-        if o.domains.tactics.is_some() {
-            out.families
-                .extend(crate::tactics::action_options(rules, o));
-        } else {
-            missing(
-                &mut out,
-                ActionDomain::Tactics,
-                "Tactical decision context was not requested",
-            );
-        }
+    out.extend_finite(
+        crate::unit_economy::observed_upgrades(rules, o)
+            .into_iter()
+            .chain(crate::engine::observed_harvest_choices(rules, o)),
+        &o.pending_obligations,
+    );
+    super::domains::add_navigation(&mut out, rules, o);
+    super::domains::add_environment(&mut out, rules, o);
+    super::economy::add_city_economy(&mut out, rules, o);
+    if o.domains.tactics.is_some() {
+        out.families
+            .extend(crate::tactics::action_options(rules, o));
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Tactics,
+            "Tactical decision context was not requested",
+        );
     }
     if o.domains.civilization.is_some() {
         out.families
@@ -109,69 +100,63 @@ pub(crate) fn from_observation_with_indexes(
             "Owned civilization action context was not requested",
         );
     }
-    if include_borrowed {
-        if o.domains.congress.is_some() {
-            out.families
-                .extend(crate::congress::action_options(rules, o));
-        } else {
-            missing(
-                &mut out,
-                ActionDomain::Congress,
-                "Public Congress decision context was not requested",
-            );
-        }
-    }
-    if include_borrowed {
-        if o.domains
-            .culture
-            .as_ref()
-            .is_some_and(|v| v.actions.is_some())
-            && o.domains.people.is_some()
-        {
-            out.families
-                .extend(crate::culture::action_options(rules, o));
-        } else {
-            missing(
-                &mut out,
-                ActionDomain::Culture,
-                "Owned culture action context was not requested",
-            );
-        }
-        if o.domains.rock_bands.is_none() {
-            missing(
-                &mut out,
-                ActionDomain::RockBand,
-                "Owned Rock Band state was not requested",
-            );
-        }
-        out.families.extend(crate::air::action_options(rules, o));
-        if o.domains.religion.is_some() {
-            out.families
-                .extend(crate::religion::action_options(rules, o));
-        } else {
-            missing(
-                &mut out,
-                ActionDomain::Religion,
-                "Owned religion action context was not requested",
-            );
-        }
-    }
-    if include_borrowed {
-        if o.domains.diplomacy.is_some() {
-            out.families
-                .extend(crate::diplomacy::action_options(rules, o));
-        } else {
-            missing(
-                &mut out,
-                ActionDomain::Diplomacy,
-                "Owned diplomacy action context was not requested",
-            );
-        }
+    if o.domains.congress.is_some() {
         out.families
-            .extend(crate::espionage::action_options(rules, o));
-        super::trade::add_trade(&mut out, rules, o);
-        add_construction(&mut out, rules, o, indexes);
+            .extend(crate::congress::action_options(rules, o));
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Congress,
+            "Public Congress decision context was not requested",
+        );
     }
+    if o.domains
+        .culture
+        .as_ref()
+        .is_some_and(|v| v.actions.is_some())
+        && o.domains.people.is_some()
+    {
+        out.families
+            .extend(crate::culture::action_options(rules, o));
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Culture,
+            "Owned culture action context was not requested",
+        );
+    }
+    if o.domains.rock_bands.is_none() {
+        missing(
+            &mut out,
+            ActionDomain::RockBand,
+            "Owned Rock Band state was not requested",
+        );
+    }
+    out.families.extend(crate::air::action_options(rules, o));
+    if o.domains.religion.is_some() {
+        out.families
+            .extend(crate::religion::action_options(rules, o));
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Religion,
+            "Owned religion action context was not requested",
+        );
+    }
+    if o.domains.diplomacy.is_some() {
+        out.families
+            .extend(crate::diplomacy::action_options(rules, o));
+    } else {
+        missing(
+            &mut out,
+            ActionDomain::Diplomacy,
+            "Owned diplomacy action context was not requested",
+        );
+    }
+    out.families
+        .extend(crate::espionage::action_options(rules, o));
+    super::trade::add_trade(&mut out, rules, o);
+    add_construction(&mut out, rules, o, indexes);
     out
 }
 

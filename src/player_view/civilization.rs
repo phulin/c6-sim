@@ -23,7 +23,7 @@ impl PlayerView<'_> {
             .is_some_and(|choices| choices.allows(command))
     }
 
-    fn civilization_choices(&self) -> Option<Choices<'_>> {
+    pub(crate) fn civilization_choices(&self) -> Option<Choices<'_>> {
         (self.is_alive() && self.can_offer_unit_orders()).then(|| {
             Choices::borrowed(
                 self.rules,

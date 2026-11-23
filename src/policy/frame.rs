@@ -100,8 +100,6 @@ pub(crate) struct DecisionIndexes<'a, 'r> {
 pub(crate) enum DecisionInputMode {
     Full,
     Managed,
-    /// Stock major-player compatibility after borrowed mandatory checks.
-    StockOptional,
 }
 
 pub(crate) fn managed_decision_frame(
@@ -151,7 +149,7 @@ fn decision_inputs(
     }
     let observation =
         observe_decision(rules, game, game.active_player, mode, indexes).map_err(Error::Invalid)?;
-    let action_space = from_observation_with_indexes(rules, &observation, indexes, mode);
+    let action_space = from_observation_with_indexes(rules, &observation, indexes);
     Ok((observation, action_space))
 }
 
@@ -188,8 +186,7 @@ mod tests {
         let mut saw_major = false;
         let mut saw_npc = false;
         let mut saw_obligation = false;
-        let (mut borrowed, mut optional_compatibility, mut obligation_compatibility, mut npc) =
-            (0, 0, 0, 0);
+        let (mut borrowed, mut borrowed_optional, mut npc) = (0, 0, 0);
         for step in 0..BUDGET {
             let full = session.decision_frame().unwrap();
             let (observation, actions) = session
@@ -312,22 +309,16 @@ mod tests {
                     Some((legacy.choose_frame(&full), legacy.rng.state))
                 }
             };
-            let mut used_compatibility = false;
             let actual = selective_policy
-                .choose_view(&view, |_| {
-                    used_compatibility = true;
+                .choose_view(&view, || {
+                    assert_ne!(view.kind(), PlayerKind::Major);
+                    npc += 1;
                     Ok((observation, actions))
                 })
                 .unwrap();
-            match (
-                view.kind(),
-                used_compatibility,
-                view.obligations().is_empty(),
-            ) {
-                (PlayerKind::Major, false, _) => borrowed += 1,
-                (PlayerKind::Major, true, true) => optional_compatibility += 1,
-                (PlayerKind::Major, true, false) => obligation_compatibility += 1,
-                _ => npc += 1,
+            if view.kind() == PlayerKind::Major {
+                borrowed += 1;
+                borrowed_optional += usize::from(view.obligations().is_empty());
             }
             if let Some((expected, expected_rng)) = expected {
                 let actual_rng = match selective_policy {
@@ -349,9 +340,9 @@ mod tests {
         }
         drop(session);
         assert!(saw_major && saw_npc && saw_obligation);
-        assert!(borrowed > 0 && optional_compatibility > 0);
+        assert!(borrowed > 0 && borrowed_optional > 0 && npc > 0);
         eprintln!(
-            "{BUDGET} decisions: {borrowed} borrowed, {optional_compatibility} optional compatibility, {obligation_compatibility} mandatory compatibility, {npc} NPC"
+            "{BUDGET} decisions: {borrowed} borrowed major ({borrowed_optional} optional), {npc} projected NPC"
         );
         let summary = run_self_play_with_action_budget(&mut selective, BUDGET).unwrap();
         assert_eq!(summary.actions, BUDGET);
@@ -397,7 +388,7 @@ mod tests {
         let mut stock = StockPolicy::Random(super::super::RandomPolicy::with_budget(seed, 1));
         let expected = oracle.choose_frame(&frame);
         assert!(matches!(expected, Some(Command::FoundCity { .. })));
-        let no_export = |_| panic!("stock policy requested eager decision inputs");
+        let no_export = || panic!("stock policy requested eager decision inputs");
         assert_eq!(stock.choose_view(&view, no_export).unwrap(), expected);
         let StockPolicy::Random(policy) = &stock else {
             unreachable!();

@@ -226,10 +226,6 @@ mod tests {
     };
     use std::sync::Arc;
 
-    fn no_export() -> Result<crate::action_space::ActionSpace, Error> {
-        panic!("ordinary mandatory choices requested a compatibility export")
-    }
-
     fn first_city() -> (Simulator, CityId) {
         let rules = Arc::new(Ruleset::stock());
         let game = new_game(
@@ -265,7 +261,7 @@ mod tests {
             assert_eq!(view.obligations().len(), remaining);
             assert!(!view.can_end_turn());
             let actor = view.player();
-            let command = policy.choose_stock_view(&view, no_export).unwrap().unwrap();
+            let command = policy.choose_stock_view(&view).unwrap().unwrap();
             assert!(
                 view.obligations()
                     .iter()
@@ -285,7 +281,7 @@ mod tests {
         assert!(view.owned_city(city).unwrap().production.is_some());
         assert!(view.obligations().is_empty());
         assert_eq!(
-            policy.choose_stock_view(&view, no_export).unwrap(),
+            policy.choose_stock_view(&view).unwrap(),
             Some(Command::EndTurn)
         );
     }
@@ -306,11 +302,8 @@ mod tests {
             let mut a = RandomPolicy::new(seed);
             let mut b = RandomPolicy::new(seed);
             for _ in 0..2 {
-                let command = a.choose_stock_view(&view, no_export).unwrap().unwrap();
-                assert_eq!(
-                    b.choose_stock_view(&view, no_export).unwrap(),
-                    Some(command.clone())
-                );
+                let command = a.choose_stock_view(&view).unwrap().unwrap();
+                assert_eq!(b.choose_stock_view(&view).unwrap(), Some(command.clone()));
                 assert_eq!(a.rng, b.rng);
                 assert!(legacy.action_space().contains(&command), "{command:?}");
                 assert!(
@@ -461,10 +454,7 @@ mod tests {
                 let mut borrowed = RandomPolicy::with_budget(seed, 0);
                 let mut exported = RandomPolicy::with_budget(seed, 0);
                 for _ in 0..2 {
-                    let order = borrowed
-                        .choose_stock_view(&view, no_export)
-                        .unwrap()
-                        .unwrap();
+                    let order = borrowed.choose_stock_view(&view).unwrap().unwrap();
                     assert_eq!(exported.choose_frame(&frame), Some(order.clone()));
                     assert_eq!(borrowed.rng, exported.rng);
                     assert_eq!(borrowed.activation.used, exported.activation.used);
@@ -522,10 +512,7 @@ mod tests {
         for seed in 0..24 {
             let mut borrowed = RandomPolicy::with_budget(seed, 0);
             let mut exported = RandomPolicy::with_budget(seed, 0);
-            let order = borrowed
-                .choose_stock_view(&view, no_export)
-                .unwrap()
-                .unwrap();
+            let order = borrowed.choose_stock_view(&view).unwrap().unwrap();
             assert!(Obligation::CapturedCity(city).resolves(&order));
             assert_eq!(exported.choose_frame(&frame), Some(order));
             assert_eq!(borrowed.rng, exported.rng);
@@ -541,7 +528,7 @@ mod tests {
         assert!(view.obligations().contains(&Obligation::PolicyLoadout));
         let mut policy = RandomPolicy::new(17);
         let initial_rng = policy.rng.clone();
-        let result = policy.choose_stock_view(&view, no_export);
+        let result = policy.choose_stock_view(&view);
         assert!(matches!(result, Err(Error::Invalid(reason)) if reason == "unknown government"));
         assert_eq!(policy.rng, initial_rng);
     }
@@ -633,10 +620,7 @@ mod tests {
         for seed in 0..48 {
             let mut borrowed = RandomPolicy::with_budget(seed, 0);
             let mut exported = RandomPolicy::with_budget(seed, 0);
-            let order = borrowed
-                .choose_stock_view(&view, no_export)
-                .unwrap()
-                .unwrap();
+            let order = borrowed.choose_stock_view(&view).unwrap().unwrap();
             assert!(view.allows(&order).unwrap());
             assert_eq!(exported.choose_frame(&frame), Some(order));
             assert_eq!(borrowed.rng, exported.rng);
@@ -773,10 +757,7 @@ mod tests {
             for seed in 0..48 {
                 let mut borrowed = RandomPolicy::with_budget(seed, 0);
                 let mut exported = RandomPolicy::with_budget(seed, 0);
-                let order = borrowed
-                    .choose_stock_view(&view, no_export)
-                    .unwrap()
-                    .unwrap();
+                let order = borrowed.choose_stock_view(&view).unwrap().unwrap();
                 saw_escape |= escape.resolves(&order);
                 saw_congress |= Obligation::Congress.resolves(&order);
                 assert!(view.allows(&order).unwrap());
@@ -869,7 +850,7 @@ mod tests {
         let mut selected = [false; 6];
         for seed in 0..64 {
             let mut policy = RandomPolicy::with_budget(seed, 0);
-            let order = policy.choose_stock_view(&view, no_export).unwrap().unwrap();
+            let order = policy.choose_stock_view(&view).unwrap().unwrap();
             assert!(view.allows(&order).unwrap());
             assert!(frame.action_space().contains(&order));
             let index = needs.iter().position(|need| need.resolves(&order)).unwrap();
@@ -893,7 +874,7 @@ mod tests {
         assert!(!view.allows(&defection(city, true)).unwrap());
         assert!(!view.allows(&dedication(Dedication::FreeInquiry)).unwrap());
         let order = RandomPolicy::new(23)
-            .choose_stock_view(&view, no_export)
+            .choose_stock_view(&view)
             .unwrap()
             .unwrap();
         assert!(Obligation::CapturedCity(captured).resolves(&order));
@@ -926,9 +907,7 @@ mod tests {
         assert!(!legacy.action_space().contains(&append));
         for seed in 0..8 {
             assert_eq!(
-                RandomPolicy::new(seed)
-                    .choose_stock_view(&view, no_export)
-                    .unwrap(),
+                RandomPolicy::new(seed).choose_stock_view(&view).unwrap(),
                 Some(select.clone())
             );
         }
@@ -963,7 +942,7 @@ mod tests {
         ));
         assert!(!legacy.action_space().contains(&order));
         let mut policy = RandomPolicy::new(17);
-        let picked = policy.choose_stock_view(&view, no_export).unwrap();
+        let picked = policy.choose_stock_view(&view).unwrap();
         assert_eq!(picked, None);
         assert!(policy.activation.used.is_empty());
 
@@ -973,7 +952,7 @@ mod tests {
         assert!(view.obligations().contains(&Obligation::Research));
         for seed in 0..8 {
             let order = RandomPolicy::new(seed)
-                .choose_stock_view(&view, no_export)
+                .choose_stock_view(&view)
                 .unwrap()
                 .unwrap();
             assert!(Obligation::Research.resolves(&order));
@@ -1062,7 +1041,7 @@ mod tests {
                     Some(Availability::Conditional { .. })
                 ));
             }
-            let order = policy.choose_stock_view(&view, no_export).unwrap().unwrap();
+            let order = policy.choose_stock_view(&view).unwrap().unwrap();
             assert!(order == select || order == append);
             assert!(matches!(sim.execute(actor, order), Err(Error::Invalid(_))));
             assert_eq!(policy.activation.count, attempt);

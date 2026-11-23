@@ -316,9 +316,25 @@ impl<'a> Choices<'a> {
     }
 
     pub(crate) fn unit_options(self, id: UnitId) -> Vec<Family> {
+        self.local_options(id).families()
+    }
+
+    /// Owned units whose type and current readiness can support a Civilization action.
+    pub(crate) fn optional_unit_ids(self) -> impl Iterator<Item = UnitId> + 'a {
+        self.facts.owned_unit_ids().into_iter().filter(move |&id| {
+            self.ready_unit(id).is_some_and(|unit| {
+                self.facts.general(id).is_some()
+                    || actions::charged_builder(unit)
+                    || actions::can_convert(self.rules, self.facts.player(), unit)
+                    || self.infrastructure(unit).is_some()
+            })
+        })
+    }
+
+    pub(crate) fn local_options(self, id: UnitId) -> Options {
         let mut options = Options::default();
         self.add_unit_options(id, &mut options);
-        options.families()
+        options
     }
 
     pub(crate) fn city_options(self, id: CityId) -> Vec<Family> {
@@ -509,31 +525,33 @@ enum Placement {
 }
 
 #[derive(Default)]
-struct Options {
+pub(crate) struct Options {
     known: Vec<Command>,
     conditional: Vec<Command>,
 }
 
 impl Options {
+    pub(crate) fn into_buckets(self) -> [Vec<Command>; 2] {
+        [self.known, self.conditional]
+    }
+
     fn families(self) -> Vec<Family> {
-        [
-            (self.known, Availability::Known),
-            (
-                self.conditional,
+        self.into_buckets()
+            .into_iter()
+            .zip([
+                Availability::Known,
                 Availability::Conditional {
                     reason: "Infrastructure depends on target facts outside current visibility"
                         .into(),
                 },
-            ),
-        ]
-        .into_iter()
-        .filter(|(commands, _)| !commands.is_empty())
-        .map(|(commands, availability)| Family {
-            availability,
-            resolves: Vec::new(),
-            choices: ActionFamily::Civilization(commands),
-        })
-        .collect()
+            ])
+            .filter(|(commands, _)| !commands.is_empty())
+            .map(|(commands, availability)| Family {
+                availability,
+                resolves: Vec::new(),
+                choices: ActionFamily::Civilization(commands),
+            })
+            .collect()
     }
 }
 

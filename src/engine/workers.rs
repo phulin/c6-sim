@@ -52,12 +52,7 @@ pub(crate) fn revealed_resource<'a>(
     (!hidden || crate::culture::resource_revealed(game, actor, key)).then_some(key)
 }
 
-pub(crate) fn observe(
-    rules: &Ruleset,
-    game: &Game,
-    view: &Observation,
-    include_placement: bool,
-) -> Facts {
+pub(crate) fn observe(rules: &Ruleset, game: &Game, view: &Observation) -> Facts {
     let actor = view.player_id;
     let mut facts = Facts {
         clear_allowed: [Feature::Woods, Feature::Rainforest, Feature::Marsh]
@@ -110,7 +105,7 @@ pub(crate) fn observe(
         if unrestricted(game, plot) {
             facts.unrestricted_sites.insert(plot);
         }
-        if !include_placement || !construction_targets.contains(&plot) {
+        if !construction_targets.contains(&plot) {
             continue;
         }
         let Some(tile) = view.known_tiles.get(&plot) else {
@@ -698,6 +693,7 @@ pub(crate) fn observed_choices(rules: &Ruleset, view: &Observation) -> Vec<Comma
     out
 }
 
+#[cfg(test)]
 pub(crate) fn builder(command: &Command) -> Option<UnitId> {
     match command {
         Command::RemoveImprovement { builder } | Command::HarvestResource { builder, .. } => {

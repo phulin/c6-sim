@@ -10,35 +10,31 @@ pub(crate) fn observed_primitive_choices(
     rules: &Ruleset,
     game: &Game,
     view: &Observation,
-    include_borrowed: bool,
 ) -> Vec<Command> {
     if game.phase == Phase::Finished {
         return Vec::new();
     }
     let actor = view.player_id;
     let mut choices = Vec::new();
-    if include_borrowed {
-        for government in rules
-            .governments
-            .keys()
-            .filter(|_| !view.player.in_anarchy())
+    for government in rules
+        .governments
+        .keys()
+        .filter(|_| !view.player.in_anarchy())
+    {
+        choices.push(Command::SetGovernment {
+            government: government.clone(),
+        });
+    }
+    for (id, unit) in &view.units {
+        if let Some(owned) = &unit.owned {
+            choices.extend(crate::unit_orders::policy::choices(*id, owned));
+        }
+    }
+    for (id, city) in &view.cities {
+        if city.owned.is_some()
+            && let Some(city) = crate::city_economy::policy::Choices::new(rules, game, actor, *id)
         {
-            choices.push(Command::SetGovernment {
-                government: government.clone(),
-            });
-        }
-        for (id, unit) in &view.units {
-            if let Some(owned) = &unit.owned {
-                choices.extend(crate::unit_orders::policy::choices(*id, owned));
-            }
-        }
-        for (id, city) in &view.cities {
-            if city.owned.is_some()
-                && let Some(city) =
-                    crate::city_economy::policy::Choices::new(rules, game, actor, *id)
-            {
-                choices.extend(city.primitive_options());
-            }
+            choices.extend(city.primitive_options());
         }
     }
     for obligation in &view.pending_obligations {
@@ -58,9 +54,6 @@ pub(crate) fn observed_primitive_choices(
     // No Move, Attack, diplomacy, ballot, policy-product or spatial-production
     // target is ever passed through a truth legality oracle for advertisement.
     actions::retain_observed_primitives(rules, game, view, &mut choices);
-    if !include_borrowed {
-        return choices;
-    }
     let research = ResearchChoices::new(rules, game, actor, &view.pending_obligations, None);
     let mut ordered: Vec<_> = ResearchKind::ALL
         .into_iter()
