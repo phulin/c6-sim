@@ -24,7 +24,7 @@ pub struct WorldRankings {
     pub culture_rivals: BTreeMap<PlayerId, CultureRivalProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diplomatic_victory_point_goal: Option<u32>,
-    /// Known majors whose capital is required, including eliminated claimants.
+    /// Extant capital claims and living never-founded majors among known civilizations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_capital_claimants: Option<u32>,
 }
@@ -40,7 +40,7 @@ pub struct VictoryProgress {
     pub science_milestone: Option<ScienceVictoryMilestone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub culture: Option<CultureVictoryProgress>,
-    /// Victory capitals of known majors currently held, including the holder's own.
+    /// Victory capitals of known majors currently held by known members of this team.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_capitals_held: Option<u32>,
     /// Living known majors following this civilization's religion, including itself.
@@ -112,7 +112,7 @@ pub(crate) fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<W
         BTreeMap::new()
     };
     let known_capital_claimants = domination.then(|| {
-        let (claimants, counts) = domination_capital_counts(game, known.iter().map(|&(_, p)| p));
+        let (claimants, counts) = domination_capital_counts(game, &known);
         for (holder, count) in counts {
             if let Some(progress) = civilizations.get_mut(&holder) {
                 progress.known_capitals_held = Some(count);

@@ -3034,6 +3034,7 @@ fn found_city(
     tile.district = Some(district);
     tile.improvement = None;
     crate::capital::city_founded(game, actor, city);
+    crate::systems::retest_domination_after_city_change(game);
     remove_unit(rules, game, settler);
     if opening_settler {
         crate::setup::start_era::deploy_founding_units(rules, game, actor, city);

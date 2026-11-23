@@ -504,13 +504,26 @@ fn domination_needs_every_original_capital_and_waits_for_living_unfounded_oppone
 }
 
 #[test]
-fn domination_in_a_duel_requires_the_survivors_own_capital() {
+fn domination_with_an_npc_still_alive_requires_the_survivor_to_have_founded() {
     let (rules, mut game) = empty_world();
     let a = PlayerId(0);
     game.players.get_mut(PlayerId(1)).unwrap().alive = false;
 
     assert!(!won(&rules, &game, a, VictoryKind::Domination));
     add_city(&mut game, a, a, PlotId(0), true);
+    assert!(won(&rules, &game, a, VictoryKind::Domination));
+}
+
+#[test]
+fn domination_accepts_acquiring_a_city_without_founding_one() {
+    let (rules, mut game) = empty_world();
+    let [a, b] = [PlayerId(0), PlayerId(1)];
+    let capital = add_city(&mut game, b, b, PlotId(4), true);
+    add_city(&mut game, b, b, PlotId(8), false);
+    c6_sim::engine::transfer_city(&rules, &mut game, capital, a).unwrap();
+
+    assert!(game.players.get(a).unwrap().capital_identity.is_none());
+    assert!(game.players.get(b).unwrap().alive);
     assert!(won(&rules, &game, a, VictoryKind::Domination));
 }
 
@@ -532,6 +545,68 @@ fn domination_still_requires_an_eliminated_rivals_original_capital() {
     assert!(!won(&rules, &game, a, VictoryKind::Domination));
     c6_sim::engine::transfer_city(&rules, &mut game, rival, a).unwrap();
     assert!(won(&rules, &game, a, VictoryKind::Domination));
+}
+
+#[test]
+fn domination_pools_capitals_held_by_teammates() {
+    let (rules, mut game) = empty_world();
+    let [representative, teammate] = [PlayerId(0), PlayerId(1)];
+    let rival = game.players.insert(Player {
+        alive: true,
+        ..Player::default()
+    });
+    let opposing_capital = add_city(&mut game, rival, rival, PlotId(8), true);
+    add_city(&mut game, rival, rival, PlotId(12), false);
+    add_city(&mut game, representative, representative, PlotId(0), true);
+    add_city(&mut game, teammate, teammate, PlotId(4), true);
+    game.players.get_mut(representative).unwrap().team = Some(teammate.0);
+    c6_sim::engine::transfer_city(&rules, &mut game, opposing_capital, teammate).unwrap();
+    assert!(game.players.get(rival).unwrap().alive);
+    assert!(!won(&rules, &game, representative, VictoryKind::Domination));
+    game.players.get_mut(teammate).unwrap().team = Some(teammate.0);
+    assert!(won(&rules, &game, representative, VictoryKind::Domination));
+    assert!(!won(&rules, &game, teammate, VictoryKind::Domination));
+}
+
+#[test]
+fn domination_ignores_missing_capitals_of_previously_founded_majors() {
+    let (rules, mut game) = empty_world();
+    let [a, b] = [PlayerId(0), PlayerId(1)];
+    add_city(&mut game, a, a, PlotId(0), true);
+    let missing = add_city(&mut game, b, b, PlotId(4), true);
+    add_city(&mut game, b, b, PlotId(8), false);
+    game.cities.remove(missing).unwrap();
+    game.board.get_mut(PlotId(4)).unwrap().city = None;
+    game.players
+        .get_mut(b)
+        .unwrap()
+        .cities
+        .retain(|&id| id != missing);
+    game.players.get_mut(b).unwrap().capital = None;
+
+    assert!(won(&rules, &game, a, VictoryKind::Domination));
+    assert!(!won(&rules, &game, b, VictoryKind::Domination));
+}
+
+#[test]
+fn domination_shortcut_requires_all_living_players_to_share_the_team() {
+    let (rules, mut game) = empty_world();
+    let [a, b] = [PlayerId(0), PlayerId(1)];
+    for id in [a, b] {
+        game.players.get_mut(id).unwrap().team = Some(19);
+    }
+    let city_state = game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::CityState)
+        .unwrap()
+        .0;
+    assert!(!won(&rules, &game, a, VictoryKind::Domination));
+    game.players.get_mut(city_state).unwrap().alive = false;
+    assert!(won(&rules, &game, a, VictoryKind::Domination));
+    assert!(!won(&rules, &game, b, VictoryKind::Domination));
+    game.world.victory_conditions = VictoryConditions::from_enabled([]);
+    assert!(systems::victories(&rules, &game).is_empty());
 }
 
 #[test]

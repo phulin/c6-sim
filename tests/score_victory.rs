@@ -515,6 +515,57 @@ fn victory_conditions_filter_each_satisfied_condition_and_score_fallback() {
 }
 
 #[test]
+fn domination_rankings_pool_only_known_claims_held_by_known_teammates() {
+    let rules = Ruleset::stock();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 4,
+            victory_conditions: VictoryConditions::from_enabled([VictoryKind::Domination]),
+            ..match_config()
+        },
+    )
+    .unwrap();
+    let [known_rival, hidden_rival] = [PlayerId(2), PlayerId(3)];
+    for (founder, holder, plot) in [
+        (A, A, 0),
+        (B, B, 4),
+        (known_rival, B, 8),
+        (hidden_rival, B, 12),
+    ] {
+        let capital = city(&mut game, holder, plot, 3);
+        game.cities.get_mut(capital).unwrap().founder = founder;
+        game.players.get_mut(founder).unwrap().capital_identity = Some(CapitalIdentity {
+            first_founded_plot: PlotId(plot),
+            domination_city: capital,
+        });
+    }
+    game.players.get_mut(A).unwrap().team = Some(19);
+    game.players.get_mut(B).unwrap().team = Some(19);
+    game.players.get_mut(A).unwrap().met = [known_rival].into();
+
+    let first = rankings(&rules, &game);
+    assert!(!first.civilizations.contains_key(&B));
+    assert_eq!(first.known_capital_claimants, Some(2));
+    assert_eq!(first.civilizations[&A].known_capitals_held, Some(1));
+
+    game.players.get_mut(A).unwrap().met.insert(B);
+    let with_teammate = rankings(&rules, &game);
+    assert!(!with_teammate.civilizations.contains_key(&hidden_rival));
+    assert_eq!(with_teammate.known_capital_claimants, Some(3));
+    for member in [A, B] {
+        assert_eq!(
+            with_teammate.civilizations[&member].known_capitals_held,
+            Some(3)
+        );
+    }
+    assert_eq!(
+        with_teammate.civilizations[&known_rival].known_capitals_held,
+        Some(0)
+    );
+}
+
+#[test]
 fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
     let (rules, game) = fixture();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();

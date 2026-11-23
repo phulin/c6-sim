@@ -201,6 +201,33 @@ fn disable_domination(sim: &mut Simulator) {
 }
 
 #[test]
+fn move_capital_updates_the_claim_before_the_next_domination_retest() {
+    let mut sim = fixture();
+    let first = found(&mut sim, DIDO, PlotId(100));
+    let destination = found(&mut sim, DIDO, PlotId(110));
+    found(&mut sim, ROME, PlotId(300));
+    cothon(&mut sim, destination);
+    assert_eq!(capital::domination_city(&sim.game, DIDO), Some(first));
+    assert!(!has_domination_claims(&sim, DIDO));
+
+    // Author an eligible team without issuing any Domination retest event.
+    for actor in [DIDO, ROME] {
+        sim.game.players.get_mut(actor).unwrap().team = Some(19);
+    }
+    assert!(has_domination_claims(&sim, DIDO));
+    relocate(&mut sim, destination);
+    assert_eq!(capital::domination_city(&sim.game, DIDO), Some(destination));
+    assert!(sim.game.world.winner.is_none());
+
+    found(&mut sim, DIDO, PlotId(210));
+    let winner = sim.game.world.winner.unwrap();
+    assert_eq!(
+        (winner.player, winner.kind),
+        (DIDO, VictoryKind::Domination)
+    );
+}
+
+#[test]
 fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace() {
     let mut sim = fixture();
     let old = found(&mut sim, DIDO, PlotId(100));

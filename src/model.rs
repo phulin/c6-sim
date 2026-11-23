@@ -1685,6 +1685,8 @@ pub struct World {
     pub climate: i32,
     pub co2: i32,
     pub winner: Option<Victory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domination: Option<crate::systems::DominationState>,
     /// First absolute round without player decisions due to the match limit.
     /// Zero represents No Turn Limit in snapshots.
     pub turn_limit: u32,

@@ -79,11 +79,15 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
         remove_unit(rules, game, unit);
     }
     let player = game.players.get_mut(owner).unwrap();
+    let was_alive = player.alive;
     player.alive = false;
     if player.kind == crate::model::PlayerKind::Major {
         crate::congress::remove_emergency_sponsor(game, owner);
         crate::congress::remove_scored_discussion_member(game, owner);
         crate::culture::settle_dominance(game);
+    }
+    if was_alive {
+        crate::systems::retest_domination_after_player_removed(game, owner);
     }
 }
 
@@ -375,6 +379,8 @@ impl CityTransfer {
             revive_recipient,
             normalization,
         } = self;
+        // The old City Center still counts for its original holder during a transfer.
+        crate::systems::retest_domination_after_city_change(game);
         if revive_recipient {
             let player = game.players.get_mut(recipient).unwrap();
             let restored_major = !player.alive && player.kind == PlayerKind::Major;
@@ -438,6 +444,7 @@ impl CityTransfer {
         state.worked_plots.clear();
         state.workforce = None;
         crate::capital::city_gained(game, recipient, city);
+        crate::systems::retest_domination_after_city_change(game);
         crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
         claim_territory(game, city, recipient);
         // Infrastructure remains for ordinary third-party capture. Definitions may
@@ -593,6 +600,7 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
         remove_district(rules, game, district);
     }
     let state = game.cities.remove(city).unwrap();
+    crate::systems::retest_domination_after_city_change(game);
     for plot in state.territory {
         if game
             .board

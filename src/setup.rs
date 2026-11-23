@@ -1006,6 +1006,7 @@ pub fn new_game_with_roster(
     crate::district_pricing::initialize(rules, &mut game);
     game.bind_resource_balances(&resource_names);
     crate::culture::initialize_stock_archaeology(rules, &mut game);
+    crate::systems::initialize_domination(&mut game);
     crate::engine::initialize_first_activation(rules, &mut game);
     Ok(game)
 }

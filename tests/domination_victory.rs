@@ -7,9 +7,11 @@ use c6_sim::action_space::resolves;
 use c6_sim::{
     Command, Simulator,
     capital::CapitalIdentity,
-    engine::{AttackMode, AttackTarget, Error},
+    engine::{AttackMode, AttackTarget, Error, Report, transfer_city},
     ids::{PlayerId, PlotId},
-    model::{OriginalVegetation, Phase, Religion, Terrain, VictoryKind},
+    model::{
+        OriginalVegetation, Phase, PlayerKind, Religion, Terrain, VictoryConditions, VictoryKind,
+    },
     religion,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -39,6 +41,158 @@ fn end_turn(sim: &mut Simulator, actor: PlayerId) {
         sim.execute(actor, command).unwrap();
     }
     panic!("mandatory choices failed to make progress");
+}
+
+fn found_capital(sim: &mut Simulator, actor: PlayerId) -> Report {
+    let settler = sim
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|&unit| sim.game.units.get(unit).unwrap().kind == "settler")
+        .unwrap();
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Capital".into(),
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn first_founding_triggers_domination_only_when_it_changes_the_requirement() {
+    let rules = Arc::new(Ruleset::stock());
+    let actor = PlayerId(0);
+    for city_states in [0, 1] {
+        let game = new_game(
+            &rules,
+            GameConfig {
+                width: 24,
+                height: 16,
+                major_players: 1,
+                city_states,
+                barbarians: false,
+                victory_conditions: VictoryConditions::from_enabled([VictoryKind::Domination]),
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+        assert_eq!(sim.game.phase, Phase::Decisions);
+        assert_eq!(
+            systems::victories(&sim.rules, &sim.game).len(),
+            usize::from(city_states == 0)
+        );
+
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut sim = Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot).unwrap();
+        let report = found_capital(&mut sim, actor);
+        assert_eq!(sim.game.turn, 1);
+        if city_states == 0 {
+            assert_eq!(report.next_player, Some(actor));
+            end_turn(&mut sim, actor);
+            assert_eq!(sim.game.phase, Phase::Decisions);
+            assert!(sim.game.world.winner.is_none());
+        } else {
+            assert!(
+                sim.game
+                    .players
+                    .iter()
+                    .any(|(_, player)| player.alive && player.kind == PlayerKind::CityState)
+            );
+            assert_eq!(report.next_player, None);
+            let winner = sim.game.world.winner.as_ref().unwrap();
+            assert_eq!(
+                (winner.player, winner.kind, winner.turn),
+                (actor, VictoryKind::Domination, 1)
+            );
+        }
+    }
+}
+
+#[test]
+fn transfer_retests_while_the_city_still_counts_for_its_previous_holder() {
+    let rules = Arc::new(Ruleset::stock());
+    let [a, b, city_state] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 24,
+            height: 16,
+            major_players: 2,
+            city_states: 1,
+            barbarians: false,
+            victory_conditions: VictoryConditions::from_enabled([VictoryKind::Domination]),
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    found_capital(&mut sim, a);
+    end_turn(&mut sim, a);
+    found_capital(&mut sim, b);
+    assert!(systems::victories(&sim.rules, &sim.game).is_empty());
+
+    // The newly authored team qualifies before the transfer. The simulator's
+    // stored requirement last ran before the team was assigned.
+    for actor in [a, b] {
+        sim.game.players.get_mut(actor).unwrap().team = Some(19);
+    }
+    assert_eq!(systems::victories(&sim.rules, &sim.game)[0].player, a);
+    let capital = sim.game.players.get(a).unwrap().capital.unwrap();
+    transfer_city(&sim.rules, &mut sim.game, capital, city_state).unwrap();
+    assert!(systems::victories(&sim.rules, &sim.game).is_empty());
+    sim.execute(
+        b,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    let winner = sim.game.world.winner.unwrap();
+    assert_eq!(
+        (winner.player, winner.kind, winner.turn),
+        (a, VictoryKind::Domination, 1)
+    );
+}
+
+#[test]
+fn removing_the_last_rival_triggers_domination_before_the_round_advances() {
+    let rules = Arc::new(Ruleset::stock());
+    let [survivor, rival] = [PlayerId(0), PlayerId(1)];
+    let game = new_game(
+        &rules,
+        GameConfig {
+            width: 24,
+            height: 16,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            victory_conditions: VictoryConditions::from_enabled([VictoryKind::Domination]),
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    end_turn(&mut sim, survivor);
+    let units = sim.game.players.get(rival).unwrap().units.clone();
+    for unit in units {
+        sim.execute(rival, Command::DisbandUnit { unit }).unwrap();
+    }
+    let winner = sim.game.world.winner.as_ref().unwrap();
+    assert_eq!(
+        (winner.player, winner.kind, winner.turn),
+        (survivor, VictoryKind::Domination, 1)
+    );
+    assert_eq!(sim.game.active_player, survivor);
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
 }
 
 #[test]

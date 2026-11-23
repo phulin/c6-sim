@@ -12,9 +12,10 @@ pub use upkeep::{on_player_turn, on_round};
 pub(crate) use upkeep::{settle_end_turn, settle_post_city_economy, settle_round_start};
 pub(crate) use victory::{
     DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_counts, religious_majority_counts,
-    victories_at_activation, victory_after_action,
+    initialize_domination, retest_domination_after_city_change, retest_domination_after_player_removed,
+    take_pending_domination, victories_at_activation, victory_after_action,
 };
-pub use victory::{ScienceVictoryMilestone, victories};
+pub use victory::{DominationState, ScienceVictoryMilestone, victories};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureDisposition {
     Keep,

@@ -4,9 +4,11 @@ New games enable all six victory conditions by default. Select specific conditio
 
 ## Domination
 
-Control every major civilization's capital claim, including your own and claims from eliminated empires. First settlement establishes the claim. A surviving major that has yet to settle blocks Domination. The match must have started with at least two majors.
+In Gathering Storm, Domination Victory goes to the team that controls every surviving original capital of a major civilization, including the capitals of defeated civilizations. Teammates pool their capitals. A living major that has never owned a city blocks this route. If every living player, including NPC factions, belongs to the same team, that team also meets the condition. The simulator records the winning team's lowest living major player ID.
 
-The claim and current seat of government can diverge. After loss of the seat, the largest remaining city receives the Palace, with stable city ID breaking a population tie. Dido's Move Capital can reassign a claim she currently holds through the eligible project. [Civilization VI manual](https://downloads.2kgames.com/civilization/vi/manuals/eu/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) · [Dido Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/civilizations/leader_dido/)
+The game initializes the requirement silently. During play, city founding, transfers, destruction and removal of a player from another team can trigger a new check. Domination Victory requires the requirement to become satisfied at one of these checks. The trusted-host `systems::victories` query reports current eligibility. World Rankings count original capitals and living majors that have never owned a city among civilizations known to the observer. A team's progress includes capital holdings only from known teammates.
+
+The claim and current seat of government can diverge. After loss of the seat, the largest remaining city receives the Palace, with stable city ID breaking a population tie. Dido's Move Capital can reassign a claim she currently holds through the eligible project. The relocated claim counts at the next Domination check. [Civilization VI manual](https://downloads.2kgames.com/civilization/vi/manuals/eu/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) · [Dido Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/civilizations/leader_dido/)
 
 ## Science
 
