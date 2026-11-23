@@ -4088,6 +4088,9 @@ mod stock_timeline_tests {
         for size in [2, 1, 3, 3, 3, 1, 4, 2] {
             expected_rng.below(size).unwrap();
         }
+        for _ in &game.systems.geography.river_names {
+            expected_rng.next_u64();
+        }
         assert_eq!(game.rng.gameplay, expected_rng);
 
         let simulator = Simulator::new(rules.clone(), game).unwrap();

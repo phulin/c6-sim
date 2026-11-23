@@ -92,6 +92,9 @@ fn ancient_setup_samples_majors_after_first_impressions() {
     for bound in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
         checkpoint.rng.gameplay.below(bound).unwrap();
     }
+    for _ in &game.systems.geography.river_names {
+        checkpoint.rng.gameplay.next_u64();
+    }
     assert_eq!(game.rng.gameplay, checkpoint.rng.gameplay);
 }
 

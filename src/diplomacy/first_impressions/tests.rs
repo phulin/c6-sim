@@ -318,6 +318,10 @@ fn authored_reclassification_preserves_historical_rows_without_duplicate_free_ci
     let rng = game.rng.clone();
 
     game.players.get_mut(SECOND).unwrap().kind = PlayerKind::FreeCities;
+    game.systems
+        .geography
+        .river_names
+        .retain(|_, name| name.discoverer != SECOND);
     game.systems.environment.carbon = Default::default();
     bind_free_cities(&mut game, SECOND);
     for _ in 0..10 {
