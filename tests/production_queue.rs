@@ -135,19 +135,22 @@ fn queue_commands_round_trip_and_validate_limits_edits_and_ownership() {
             .is_err()
     );
     let plot = current(&restored, city).plot;
-    let observer = restored.game.players.get_mut(other).unwrap();
-    observer.visible.insert(plot);
-    observer.discovered.insert(plot);
-    let foreign = visibility::observe(&restored.rules, &restored.game, other).unwrap();
+    let observer = restored.game.players.get(other).unwrap().units[0];
+    restored.game.units.get_mut(observer).unwrap().plot = plot;
+    visibility::refresh_visibility(&restored.rules, &mut restored.game);
+    let foreign = restored.player_view().unwrap();
+    let seen = foreign
+        .entity_knowledge()
+        .unwrap()
+        .cities
+        .current(city)
+        .unwrap();
+    assert_eq!((seen.owner, seen.plot), (actor, plot));
+    assert!(foreign.owned_city(city).is_none());
     assert!(
         foreign
-            .cities
-            .iter()
-            .find(|(id, _)| *id == city)
-            .unwrap()
-            .1
-            .owned
-            .is_none()
+            .assess_production_queue(city, &QueueEdit::RemoveActive)
+            .is_err()
     );
 }
 

@@ -105,12 +105,13 @@ fn plan(sim: &Simulator, actor: PlayerId, unit: UnitId) -> Result<(String, Upgra
 }
 fn admitted(sim: &Simulator, actor: PlayerId, unit: UnitId, expected: bool) {
     let command = Command::UpgradeUnit { unit };
-    let frame = sim.decision_frame().unwrap();
-    assert_eq!(frame.action_space().contains(&command), expected);
+    let view = sim.player_view().unwrap();
     assert_eq!(
-        unit_economy::observed_upgrades(&sim.rules, frame.observation()).contains(&command),
-        expected
+        view.upgrade_option(unit)
+            .map(|p| (p.target.into(), p.quote)),
+        plan(sim, actor, unit).ok()
     );
+    assert_eq!(view.allows(&command).unwrap(), expected);
     assert_eq!(sim.validate(actor, &command).is_ok(), expected);
     assert_eq!(plan(sim, actor, unit).is_ok(), expected);
 }
@@ -211,13 +212,7 @@ fn warrior_upgrade_creates_a_swordsman_and_breaks_the_escort() {
         attacker: unit,
         target: AttackTarget::Unit(target),
     };
-    assert!(
-        !restored
-            .decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&attack)
-    );
+    assert!(!restored.player_view().unwrap().allows(&attack).unwrap());
     assert!(restored.validate(actor, &attack).is_err());
     assert!(restored.execute(actor, attack.clone()).is_err());
     assert_eq!(restored.snapshot_json().unwrap(), snapshot);
@@ -228,13 +223,7 @@ fn warrior_upgrade_creates_a_swordsman_and_breaks_the_escort() {
         unit,
         promotion: "tortoise".into(),
     }));
-    assert!(
-        restored
-            .decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&promote)
-    );
+    assert!(restored.player_view().unwrap().allows(&promote).unwrap());
     restored.execute(actor, promote).unwrap();
     assert!(!restored.game.units.get(unit).unwrap().promotion_ready);
     assert_eq!(tactics::promotion_level(&restored.game, unit), 2);
@@ -280,12 +269,7 @@ fn fresh_naval_raider_cannot_use_an_inherited_attack_as_its_wolfpack_follow_up()
         attacker: unit,
         target: AttackTarget::Unit(target),
     };
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&attack)
-    );
+    assert!(!sim.player_view().unwrap().allows(&attack).unwrap());
     assert!(sim.validate(actor, &attack).is_err());
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(1);
     assert!(sim.validate(actor, &attack).is_ok());

@@ -1,10 +1,10 @@
 //! Focused approximate currency-price regressions; no native-parity claim.
 use c6_sim::{
-    action_space::ActionFamily,
     civilization::CivilizationSelection,
     engine::{Command, Currency, Simulator},
     ids::{CityId, PlayerId},
     model::{District, Production, UnitFormation, UnitOrder},
+    player_view::ConstructionMethod,
     production::ConstructionStatus,
     query,
     rules::Ruleset,
@@ -165,31 +165,23 @@ fn discovery_and_checked_execution_use_the_scaled_quote_for_both_currencies() {
                 let (mut sim, actor, city) = fixture();
                 sim.game.systems.environment.speed_percent = speed;
                 let cost = quoted(&sim, actor, city, &item, faith).unwrap();
+                let currency = if faith {
+                    Currency::Faith
+                } else {
+                    Currency::Gold
+                };
                 let command = Command::Purchase {
                     city,
                     item: item.clone(),
-                    currency: if faith {
-                        Currency::Faith
-                    } else {
-                        Currency::Gold
-                    },
+                    currency,
                 };
                 let set_balance = |sim: &mut Simulator, amount| {
                     let player = sim.game.players.get_mut(actor).unwrap();
                     player.gold = if faith { 0 } else { amount };
                     player.faith = if faith { amount } else { 0 };
                 };
-                let advertised = |sim: &Simulator| {
-                    let observation =
-                        c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor)
-                            .unwrap();
-                    query::construction::observed_production_options(&sim.rules, &observation)
-                        .into_iter()
-                        .any(|family| match family.choices {
-                            ActionFamily::Base(commands) => commands.contains(&command),
-                            _ => false,
-                        })
-                };
+                let advertised =
+                    |sim: &Simulator| sim.player_view().unwrap().allows(&command).unwrap();
                 set_balance(&mut sim, cost - 1);
                 assert!(!advertised(&sim), "{speed}/{faith}/{item:?}");
                 let before = sim.snapshot_json().unwrap();
@@ -201,6 +193,11 @@ fn discovery_and_checked_execution_use_the_scaled_quote_for_both_currencies() {
                     "{speed}/{faith}/{item:?}: {:?}",
                     sim.validate(actor, &command)
                 );
+                let view = sim.player_view().unwrap();
+                let purchase = view
+                    .assess_construction(city, &item, ConstructionMethod::Purchase(currency))
+                    .unwrap();
+                assert_eq!(purchase.purchase_cost, Some(cost));
                 sim.execute(actor, command).unwrap();
                 let player = sim.game.players.get(actor).unwrap();
                 assert_eq!(if faith { player.faith } else { player.gold }, 0);
@@ -297,13 +294,12 @@ fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
 }
 
 #[test]
-fn published_quotes_share_owner_terms_and_keep_each_city_discount() {
+fn purchase_quotes_share_owner_terms_and_keep_each_city_discount() {
     use c6_sim::{
         congress::{Enactment, Resolution, Side, Target},
         diplomacy::{CityStateIdentity, city_state_definition},
         government::GovernmentPhase,
         ordinary_content::PolicyEffect,
-        query::construction::PurchaseItem,
     };
     let (mut sim, actor, city) = fixture_with_city_states(1);
     let (settler, previous) = sim
@@ -409,7 +405,6 @@ fn published_quotes_share_owner_terms_and_keep_each_city_discount() {
     let builder = UnitOrder::from("builder");
     let cases = [
         (
-            PurchaseItem::Unit(warrior.clone()),
             Production::Unit(warrior),
             [
                 (Some(1346), Some(522)),
@@ -419,7 +414,6 @@ fn published_quotes_share_owner_terms_and_keep_each_city_discount() {
             ],
         ),
         (
-            PurchaseItem::Unit(builder.clone()),
             Production::Unit(builder),
             [
                 (Some(2090), Some(1487)),
@@ -429,7 +423,6 @@ fn published_quotes_share_owner_terms_and_keep_each_city_discount() {
             ],
         ),
         (
-            PurchaseItem::Building("market".into()),
             Production::Building("market".into()),
             [
                 (Some(5226), Some(3685)),
@@ -445,19 +438,16 @@ fn published_quotes_share_owner_terms_and_keep_each_city_discount() {
                 remaining_owner_settlements: 1,
             };
         }
-        let observation =
-            c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        let facts = observation.construction.unwrap();
         for (location, city) in [city, second].into_iter().enumerate() {
-            for (key, item, expected) in &cases {
-                let raw = &facts.cities[&city].prices[key];
+            for (item, expected) in &cases {
                 assert_eq!(
-                    (raw.gold, raw.faith),
+                    (
+                        quoted(&sim, actor, city, item, false),
+                        quoted(&sim, actor, city, item, true)
+                    ),
                     expected[phase * 2 + location],
                     "{city:?} {item:?} {anarchy}"
                 );
-                assert_eq!(raw.gold, quoted(&sim, actor, city, item, false));
-                assert_eq!(raw.faith, quoted(&sim, actor, city, item, true));
             }
         }
     }

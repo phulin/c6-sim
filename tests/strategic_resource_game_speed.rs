@@ -126,15 +126,9 @@ fn train(city: CityId, production: Production) -> Command {
 }
 
 fn offered(sim: &Simulator, actor: PlayerId, command: &Command) -> bool {
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    match command {
-        Command::UpgradeUnit { .. } => {
-            unit_economy::observed_upgrades(&sim.rules, &view).contains(command)
-        }
-        _ => query::construction::observed_production_options(&sim.rules, &view)
-            .iter()
-            .any(|family| family.choices.contains(command)),
-    }
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    view.allows(command).unwrap()
 }
 
 fn rejected_without_payment(sim: &mut Simulator, actor: PlayerId, command: &Command) {
@@ -443,9 +437,16 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
         assert!(!offered(&sim, actor, &command));
         rejected_without_payment(&mut sim, actor, &command);
         set_iron(&mut sim, actor, cost + 3);
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        let view = serde_json::from_str(&serde_json::to_string(&view).unwrap()).unwrap();
-        assert!(unit_economy::observed_upgrades(&sim.rules, &view).contains(&command));
+        let view = sim.player_view().unwrap();
+        let plan = view.upgrade_option(unit).unwrap();
+        assert_eq!(plan.target, "swordsman");
+        assert_eq!(plan.quote, quote);
+        let snapshot = sim.snapshot_json().unwrap();
+        let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        assert_eq!(
+            restored.player_view().unwrap().upgrade_option(unit),
+            Some(plan)
+        );
         let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
         assert_eq!(sim.game.units.get(unit).unwrap().kind, "swordsman");
         assert_eq!(c6_sim::tactics::formation(&sim.game, unit), formation_size);

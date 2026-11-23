@@ -484,12 +484,7 @@ fn later_starts_count_completed_research_in_plot_prices_and_block_past_wonders()
     };
     let error = sim.validate(ACTOR, &wonder).unwrap_err();
     assert!(format!("{error:?}").contains("unavailable for the selected Start Era"));
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&wonder)
-    );
+    assert!(!sim.player_view().unwrap().allows(&wonder).unwrap());
 
     let plot = sim
         .game

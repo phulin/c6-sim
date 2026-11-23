@@ -15,7 +15,7 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameSpeed, new_game_with_roster},
     unit_economy::{self, UpgradeDiscount, UpgradeFacts},
-    visibility::{observe_with_rules, refresh_visibility},
+    visibility::refresh_visibility,
 };
 use std::sync::Arc;
 
@@ -78,10 +78,9 @@ fn stock(sim: &Simulator, actor: PlayerId) -> i32 {
 }
 
 fn observed_construction(sim: &Simulator, actor: PlayerId, command: &Command) -> bool {
-    let view = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    c6_sim::query::construction::observed_production_options(&sim.rules, &view)
-        .iter()
-        .any(|family| family.choices.contains(command))
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    view.allows(command).unwrap()
 }
 
 #[test]
@@ -199,14 +198,15 @@ fn rejected_upgrade_preserves_both_balances_and_owned_choices_use_the_same_quote
         for (gold, iron) in [(gold, 0), (gold, iron - 1), (gold - 1, iron)] {
             set_funds(&mut sim, actor, gold, iron);
             let before = sim.snapshot_json().unwrap();
-            let view = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-            assert!(!unit_economy::observed_upgrades(&sim.rules, &view).contains(&command));
+            assert!(sim.player_view().unwrap().upgrade_option(id).is_none());
             assert!(sim.execute(actor, command.clone()).is_err());
             assert_eq!(sim.snapshot_json().unwrap(), before);
         }
         set_funds(&mut sim, actor, gold, iron);
-        let view = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        assert!(unit_economy::observed_upgrades(&sim.rules, &view).contains(&command));
+        let plan = sim.player_view().unwrap().upgrade_option(id).unwrap();
+        assert_eq!(plan.target, "swordsman");
+        assert_eq!(plan.quote.gold, gold);
+        assert_eq!(plan.quote.resource.unwrap().amount, iron);
         let id = upgrade_replacement::upgrade(&mut sim, actor, id);
         assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
         assert_eq!(stock(&sim, actor), 0);
@@ -1097,7 +1097,7 @@ fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
 }
 
 #[test]
-fn mixed_frame_orders_consume_their_prepared_operation_only() {
+fn mixed_orders_consume_their_prepared_operation_only() {
     let (mut sim, actor, city) = fixture();
     set_funds(&mut sim, actor, 100_000, 20);
     let player = sim.game.players.get(actor).unwrap();
@@ -1112,16 +1112,16 @@ fn mixed_frame_orders_consume_their_prepared_operation_only() {
     refresh_visibility(&sim.rules, &mut sim.game);
 
     let item = Production::Unit("swordsman".into());
-    let frame = sim.decision_frame().unwrap();
-    let step = frame
-        .action_space()
-        .representative_commands()
+    let view = sim.player_view().unwrap();
+    let destination = view
+        .move_unit_destinations(warrior)
         .into_iter()
-        .find(|command| {
-            matches!(command, Command::MoveUnit { unit, to }
-                if *unit == warrior && frame.observation().visible.contains(to))
-        })
+        .find(|&plot| view.is_visible(plot))
         .unwrap();
+    let step = Command::MoveUnit {
+        unit: warrior,
+        to: destination,
+    };
     let selection = Command::SetProduction {
         city,
         production: item.clone(),
@@ -1136,7 +1136,7 @@ fn mixed_frame_orders_consume_their_prepared_operation_only() {
     let rng = sim.game.rng.clone();
 
     for command in [step, selection, purchase, upgrade] {
-        assert!(frame.action_space().contains(&command), "{command:?}");
+        assert!(view.allows(&command).unwrap(), "{command:?}");
         sim.validate(actor, &command).unwrap();
         assert_eq!(sim.snapshot_json().unwrap(), origin);
 

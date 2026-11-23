@@ -1,4 +1,5 @@
 use c6_sim::{
+    Simulator,
     content::stock_ruleset,
     ids::*,
     model::*,
@@ -7,6 +8,7 @@ use c6_sim::{
     setup::{GameConfig, new_game},
     visibility,
 };
+use std::sync::Arc;
 
 #[test]
 fn seeded_setup_is_reproducible_with_map_and_research_streams() {
@@ -93,47 +95,45 @@ fn major_starts_are_fertile_separated_and_have_both_units() {
 }
 
 #[test]
-fn observations_preserve_last_known_information_without_hidden_truth() {
-    let rules = stock_ruleset();
-    let mut game = new_game(&rules, GameConfig::default()).unwrap();
-    let id = PlayerId(0);
-    let unit = game.players.get(id).unwrap().units[0];
-    let origin = game.units.get(unit).unwrap().plot;
-    let hidden = game
-        .board
-        .ids()
-        .find(|p| !game.players.get(id).unwrap().visible.contains(p))
-        .unwrap();
+fn player_view_preserves_last_known_information_without_hidden_truth() {
+    let rules = Arc::new(stock_ruleset());
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let mut sim = Simulator { rules, game };
+    let view = sim.player_view().unwrap();
+    let id = view.player();
+    let (_, unit) = view.owned_units().next().unwrap();
+    let origin = unit.plot;
+    let hidden = sim.game.board.ids().find(|&p| !view.is_visible(p)).unwrap();
+    assert!(view.known_plot(hidden).is_none());
+
+    sim.game.board.get_mut(origin).unwrap().resource = Some("uranium".into());
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(
-        !visibility::observe(&rules, &game, id)
+        sim.player_view()
             .unwrap()
-            .known_tiles
-            .contains_key(&hidden)
-    );
-    game.board.get_mut(origin).unwrap().resource = Some("uranium".into());
-    visibility::refresh_visibility(&rules, &mut game);
-    assert!(
-        visibility::observe(&rules, &game, id).unwrap().known_tiles[&origin]
+            .known_plot(origin)
+            .unwrap()
             .resource
             .is_none()
     );
-    let old = game.board.get(origin).unwrap().terrain;
-    for uid in game.players.get(id).unwrap().units.clone() {
-        game.units.get_mut(uid).unwrap().plot = hidden;
+    let old = sim.game.board.get(origin).unwrap().terrain;
+    for uid in sim.game.players.get(id).unwrap().units.clone() {
+        sim.game.units.get_mut(uid).unwrap().plot = hidden;
     }
-    visibility::refresh_visibility(&rules, &mut game);
-    assert!(!game.players.get(id).unwrap().visible.contains(&origin));
-    game.board.get_mut(origin).unwrap().terrain = Terrain::Desert;
-    let rng_before = game.rng.clone();
-    let observation = visibility::observe(&rules, &game, id).unwrap();
-    assert_eq!(observation.known_tiles[&origin].terrain, old);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    sim.game.board.get_mut(origin).unwrap().terrain = Terrain::Desert;
+    let rng_before = sim.game.rng.clone();
+    let view = sim.player_view().unwrap();
+    assert!(!view.is_visible(origin));
+    assert_eq!(view.known_plot(origin).unwrap().terrain, old);
     assert!(
-        observation
+        view.entity_knowledge()
+            .unwrap()
             .units
-            .iter()
-            .all(|(_, u)| u.owner == id || observation.visible.contains(&u.plot))
+            .current_entries()
+            .all(|(_, unit)| view.is_visible(unit.plot))
     );
-    assert_eq!(game.rng, rng_before);
+    assert_eq!(sim.game.rng, rng_before);
 }
 
 #[test]

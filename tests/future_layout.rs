@@ -192,12 +192,12 @@ fn revealed_graph_controls_legal_selection_boost_cost_completion_and_repeats() {
 }
 
 #[test]
-fn observation_hides_future_facts_until_discovery_or_boost_without_rng() {
+fn future_research_facts_stay_hidden_until_discovery_or_boost_without_rng() {
     let mut sim = sim(81);
     let actor = sim.game.active_player;
     let rng = sim.game.rng.clone();
-    let initial = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    let initial_layout = initial.domains.research_layout.unwrap();
+    let initial_layout =
+        layout::observe(&sim.rules, &sim.game, sim.game.players.get(actor).unwrap());
     assert!(initial_layout.technologies.is_empty());
     assert!(initial_layout.civics.is_empty());
     assert_eq!(sim.game.rng, rng);
@@ -215,34 +215,31 @@ fn observation_hides_future_facts_until_discovery_or_boost_without_rng() {
         .map(|(k, n)| (k.clone(), n.clone()))
         .unwrap();
     research::grant_boost(&sim.rules, &mut sim.game, actor, &key, Technology).unwrap();
-    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor)
-        .unwrap()
-        .domains
-        .research_layout
-        .unwrap();
-    let fact = &view.technologies[&key];
+    let known_layout = layout::observe(&sim.rules, &sim.game, sim.game.players.get(actor).unwrap());
+    let fact = &known_layout.technologies[&key];
     assert_eq!(fact.base_cost, node.cost);
     assert!(fact.prerequisites.is_empty());
     assert_eq!(fact.hidden_prerequisites, node.prerequisites.len());
     assert!(!fact.available);
+    let select = Command::ChooseResearch {
+        technology: key.clone(),
+    };
     assert!(
-        !c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor)
+        !sim.player_view()
             .unwrap()
-            .action_choices
-            .unwrap()
-            .contains(&Command::ChooseResearch {
-                technology: key.clone()
-            })
+            .research_options(Technology)
+            .contains(&select)
     );
     for p in node.prerequisites {
         c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &p, false).unwrap();
     }
-    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(view.domains.research_layout.unwrap().technologies[&key].available);
+    let known_layout = layout::observe(&sim.rules, &sim.game, sim.game.players.get(actor).unwrap());
+    assert!(known_layout.technologies[&key].available);
     assert!(
-        view.action_choices
+        sim.player_view()
             .unwrap()
-            .contains(&Command::ChooseResearch { technology: key })
+            .research_options(Technology)
+            .contains(&select)
     );
     assert_eq!(sim.game.rng, rng);
 }

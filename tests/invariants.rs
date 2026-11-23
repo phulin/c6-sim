@@ -215,50 +215,56 @@ fn every_enumerated_command_executes_from_its_origin_state() {
 }
 
 #[test]
-fn observations_and_queries_are_pure_and_hide_undiscovered_state() {
+fn player_view_and_queries_are_pure_and_hide_undiscovered_state() {
     let sim = simulator(3);
     let before = sim.snapshot_json().unwrap();
-    let actor = sim.game.active_player;
-    let observation = c6_sim::visibility::observe(&sim.rules, &sim.game, actor).unwrap();
+    let view = sim.player_view().unwrap();
+    let actor = view.player();
+    let knowledge = view.entity_knowledge().unwrap();
     assert!(
-        observation
+        knowledge
             .units
-            .iter()
-            .all(|(_, u)| u.owner == actor || observation.visible.contains(&u.plot))
+            .current_entries()
+            .all(|(_, unit)| view.is_visible(unit.plot))
     );
     assert!(
-        observation
+        knowledge
             .cities
-            .iter()
-            .all(|(_, c)| c.owner == actor || observation.visible.contains(&c.plot))
+            .current_entries()
+            .all(|(_, city)| view.is_visible(city.plot))
     );
+    let actor_state = sim.game.players.get(actor).unwrap();
     assert!(
-        observation
-            .known_tiles
-            .keys()
-            .all(|p| observation.player.discovered.contains(p))
+        view.known_plots()
+            .all(|(plot, _)| actor_state.discovered.contains(&plot))
     );
     let hidden = sim
         .game
         .board
         .ids()
-        .find(|p| !observation.player.discovered.contains(p))
+        .find(|plot| !actor_state.discovered.contains(plot))
         .unwrap();
-    let mut alternate = sim.game.clone();
-    alternate.board.get_mut(hidden).unwrap().resource = Some("secret_resource".into());
-    alternate.board.get_mut(hidden).unwrap().terrain = Terrain::Mountain;
+    let mut alternate = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    let tile = alternate.game.board.get_mut(hidden).unwrap();
+    tile.resource = Some("secret_resource".into());
+    tile.terrain = Terrain::Mountain;
     let hidden_unit = alternate
+        .game
         .units
         .iter()
-        .find(|(_, u)| u.owner != actor && !observation.visible.contains(&u.plot))
+        .find(|(_, unit)| unit.owner != actor && !view.is_visible(unit.plot))
         .map(|(id, _)| id)
         .unwrap();
-    alternate.units.get_mut(hidden_unit).unwrap().hp = 1;
-    assert_eq!(
-        serde_json::to_string(&observation).unwrap(),
-        serde_json::to_string(&c6_sim::visibility::observe(&sim.rules, &alternate, actor).unwrap())
-            .unwrap()
-    );
+    alternate.game.units.get_mut(hidden_unit).unwrap().hp = 1;
+    let alternate_view = alternate.player_view().unwrap();
+    assert!(view.known_plot(hidden).is_none());
+    assert!(alternate_view.known_plot(hidden).is_none());
+    assert!(knowledge.units.current(hidden_unit).is_none());
+    assert_eq!(view.entity_knowledge(), alternate_view.entity_knowledge());
+    assert!(view.known_plots().eq(alternate_view.known_plots()));
     for (city, _) in sim.game.cities.iter() {
         c6_sim::query::housing(&sim.rules, &sim.game, city);
         c6_sim::query::amenities(&sim.rules, &sim.game, city);
@@ -269,11 +275,11 @@ fn observations_and_queries_are_pure_and_hide_undiscovered_state() {
             Command::Attack {
                 target: c6_sim::engine::AttackTarget::Unit(id),
                 ..
-            } => assert!(observation.units.iter().any(|(known, _)| *known == id)),
+            } => assert!(view.owned_unit(id).is_some() || knowledge.units.current(id).is_some()),
             Command::Attack {
                 target: c6_sim::engine::AttackTarget::City(id),
                 ..
-            } => assert!(observation.cities.iter().any(|(known, _)| *known == id)),
+            } => assert!(view.owned_city(id).is_some() || knowledge.cities.current(id).is_some()),
             _ => {}
         }
     }

@@ -80,20 +80,20 @@ fn opening_discovery_credits_foreign_trade_before_any_command() {
     .unwrap();
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = PlayerId(0);
-    let frame = sim.decision_frame().unwrap();
-    assert_eq!((frame.turn(), frame.player()), (1, actor));
-    let opening = frame.observation();
-    assert!(opening.geography.discoveries.iter().any(|discovery| {
+    let view = sim.player_view().unwrap();
+    assert_eq!((view.turn(), view.player()), (1, actor));
+    assert!(sim.game.systems.geography.discoveries.iter().any(|discovery| {
         matches!(discovery, Discovery::Continent { player, foreign: true, .. } if *player == actor)
     }));
-    assert!(opening.player.boosted_civics.contains("foreign_trade"));
-    let credit = opening.player.civic_research.investments["foreign_trade"];
+    let player = sim.game.players.get(actor).unwrap();
+    assert!(player.boosted_civics.contains("foreign_trade"));
+    let credit = player.civic_research.investments["foreign_trade"];
     assert_eq!(credit, 1_500);
-    assert!(opening.pending_obligations.contains(&Obligation::Civic));
+    assert!(view.obligations().contains(&Obligation::Civic));
     assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
     assert!(sim.game.flow.pending_events.is_empty());
 
-    let unit = opening.player.units[0];
+    let (unit, _) = view.owned_units().next().unwrap();
     let movement = sim.game.units.get(unit).unwrap().movement;
     let discoveries = sim.game.systems.geography.discoveries.clone();
     let rng = sim.game.rng.clone();
@@ -115,7 +115,13 @@ fn opening_discovery_credits_foreign_trade_before_any_command() {
     let held = resumed.game.units.get(unit).unwrap();
     assert_eq!(held.standing_order, c6_sim::model::StandingOrder::Hold);
     assert_eq!(held.movement, movement);
-    assert!(resumed.decision().mandatory.contains(&Obligation::Civic));
+    assert!(
+        resumed
+            .player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::Civic)
+    );
 }
 
 #[test]
@@ -189,20 +195,20 @@ fn naval_raider_stays_visible_to_opponent_until_its_next_activation() {
     assert_eq!(sim.game.units.get(raider).unwrap().movement, spent_movement);
     assert_eq!(sim.game.units.get(raider).unwrap().attacks_remaining, 0);
 
-    let frame = sim.decision_frame().unwrap();
+    let view = sim.player_view().unwrap();
     assert!(
-        frame
-            .observation()
+        view.entity_knowledge()
+            .unwrap()
             .units
-            .iter()
-            .any(|(id, _)| *id == raider)
+            .current(raider)
+            .is_some()
     );
     let counterattack = Command::Attack {
         mode: c6_sim::engine::AttackMode::Ranged,
         attacker: frigate,
         target: AttackTarget::Unit(raider),
     };
-    assert!(frame.action_space().contains(&counterattack));
+    assert!(view.allows(&counterattack).unwrap());
     assert!(sim.validate(other, &counterattack).is_ok());
 
     select_research(&mut sim, other);
@@ -214,9 +220,17 @@ fn naval_raider_stays_visible_to_opponent_until_its_next_activation() {
         ready.movement,
         c6_sim::MovementPoints::from_whole(sim.rules.units["privateer"].movement)
     );
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, other).unwrap();
-    assert!(view.visible.contains(&raider_plot));
-    assert!(!view.units.iter().any(|(id, _)| *id == raider));
+    assert!(
+        sim.game
+            .players
+            .get(other)
+            .unwrap()
+            .visible
+            .contains(&raider_plot)
+    );
+    let sightings = sim.game.systems.entity_knowledge.for_player(other).unwrap();
+    assert!(sightings.units.current(raider).is_none());
+    assert!(sightings.units.last_seen(raider).is_some());
 }
 
 #[test]
@@ -346,7 +360,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     let npc_unit = npc.units[0];
     let npc_city = npc.cities[0];
     assert_eq!(npc.kind, PlayerKind::CityState);
-    let first = sim.decision_frame().unwrap();
+    let first = sim.player_view().unwrap();
     assert_eq!((first.turn(), first.player()), (1, actor));
     assert!(major_units.iter().all(|&id| {
         let unit = sim.game.units.get(id).unwrap();
@@ -393,16 +407,13 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
         .unwrap();
     let report = sim.execute(actor, Command::EndTurn).unwrap();
     assert_eq!((report.round, report.next_player), (1, Some(city_state)));
-    let npc_frame = sim.decision_frame().unwrap();
-    assert_eq!(npc_frame.player(), city_state);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), city_state);
     assert!(pending_unit_grants(&sim.game, city_state).is_empty());
-    let (_, builder) = npc_frame
-        .observation()
-        .units
-        .iter()
-        .find(|(_, unit)| unit.owner == city_state && unit.kind == "builder")
+    let (_, builder) = view
+        .owned_units()
+        .find(|(_, unit)| unit.kind == "builder")
         .unwrap();
-    let builder = builder.owned.as_ref().unwrap();
     assert_eq!(
         builder.movement,
         c6_sim::MovementPoints::from_whole(sim.rules.units["builder"].movement)
@@ -561,12 +572,7 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
         class,
         payment: Payment::Points,
     }));
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&recruit)
-    );
+    assert!(!sim.player_view().unwrap().allows(&recruit).unwrap());
     sim.execute(actor, train_warrior(city)).unwrap();
     assert_eq!(
         sim.execute(actor, Command::EndTurn).unwrap().next_player,
@@ -584,12 +590,7 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
         sim.game.players.get(actor).unwrap().great_people_points["scientist"],
         cost
     );
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&recruit)
-    );
+    assert!(sim.player_view().unwrap().allows(&recruit).unwrap());
 }
 
 #[test]
@@ -703,8 +704,8 @@ fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income(
             .contains(&format!("Completed wonder {WONDER}"))
     );
 
-    let frame = sim.decision_frame().unwrap();
-    assert_eq!((frame.turn(), frame.player()), (2, actor));
+    let view = sim.player_view().unwrap();
+    assert_eq!((view.turn(), view.player()), (2, actor));
     let (next_production, next_culture) = rates(&sim);
     assert!(next_production > production);
     assert!(next_culture > culture);
@@ -784,7 +785,7 @@ fn revolt_on_activation_selects_the_next_living_player() {
     let report = sim.execute(second, Command::EndTurn).unwrap();
     assert_eq!((report.round, report.next_player), (2, Some(second)));
     assert!(!sim.game.players.get(first).unwrap().alive);
-    assert_eq!(sim.decision_frame().unwrap().player(), second);
+    assert_eq!(sim.player_view().unwrap().player(), second);
 }
 
 fn settler(sim: &Simulator, actor: PlayerId) -> UnitId {

@@ -977,16 +977,16 @@ fn condemn_heretic_requires_an_explicit_action_on_the_same_tile() {
         unit: military,
         to: line[1],
     };
-    let frame = sim.decision_frame().unwrap();
+    let view = sim.player_view().unwrap();
     assert!(
-        frame
-            .observation()
+        view.entity_knowledge()
+            .unwrap()
             .units
-            .iter()
-            .any(|(id, _)| *id == religious)
+            .current(religious)
+            .is_some()
     );
-    assert!(frame.action_space().availability(&condemn).is_none());
-    assert!(frame.action_space().contains(&step));
+    assert!(!view.allows(&condemn).unwrap());
+    assert!(view.allows(&step).unwrap());
     assert!(!religion::legal_commands(&sim.rules, &sim.game, OWNER).contains(&command));
     let before = sim.snapshot_json().unwrap();
     let error = religion::validate(&sim.rules, &sim.game, OWNER, &command).unwrap_err();
@@ -1007,13 +1007,12 @@ fn condemn_heretic_requires_an_explicit_action_on_the_same_tile() {
     sim.execute(OWNER, step).unwrap();
     assert_eq!(sim.game.units.get(military).unwrap().plot, line[1]);
     assert_eq!(sim.game.units.get(religious).unwrap().plot, line[1]);
-    assert!(matches!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .availability(&condemn),
-        Some(Availability::Known)
-    ));
+    let families = sim.player_view().unwrap().religion_unit_options(military);
+    let family = families
+        .iter()
+        .find(|family| family.choices.contains(&condemn))
+        .unwrap();
+    assert!(matches!(family.availability, Availability::Known));
     assert!(religion::legal_commands(&sim.rules, &sim.game, OWNER).contains(&command));
     let rng = sim.game.rng.clone();
     let report = sim.execute(OWNER, condemn).unwrap();
@@ -1041,7 +1040,7 @@ fn religious_units_can_move_onto_foreign_surface_combat_units() {
             unit: religious,
             to: line[1],
         };
-        assert!(sim.decision_frame().unwrap().action_space().contains(&step));
+        assert!(sim.player_view().unwrap().allows(&step).unwrap());
         sim.execute(OWNER, step).unwrap();
         assert_eq!(sim.game.units.get(religious).unwrap().plot, line[1]);
         assert_eq!(sim.game.units.get(military).unwrap().plot, line[1]);
@@ -1926,14 +1925,10 @@ fn disband_empty_partial_and_full_carriers_removes_only_their_cargo_and_replays(
             let history = serde_json::to_string(&sim.game.systems.research_boosts).unwrap();
             let religion = serde_json::to_string(&sim.game.world.religions).unwrap();
             let command = Command::DisbandUnit { unit: carrier };
-            let frame = sim.decision_frame().unwrap();
+            let view = sim.player_view().unwrap();
             assert!(
-                frame
-                    .observation()
-                    .action_choices
-                    .as_ref()
-                    .unwrap()
-                    .contains(&command)
+                view.unit_order_options(carrier)
+                    .any(|order| order == command)
             );
             assert!(sim.decision().legal_commands.contains(&command));
             assert!(sim.validate(OWNER, &command).is_ok());
@@ -1967,7 +1962,7 @@ fn disband_empty_partial_and_full_carriers_removes_only_their_cargo_and_replays(
                     ))
                     .collect::<Vec<_>>()
             );
-            let view = sim.decision_frame().unwrap();
+            let view = sim.player_view().unwrap();
             for id in std::iter::once(&carrier).chain(cargo.iter()) {
                 assert!(!sim.game.units.contains(*id));
                 assert!(!sim.game.players.get(OWNER).unwrap().units.contains(id));
@@ -1981,13 +1976,7 @@ fn disband_empty_partial_and_full_carriers_removes_only_their_cargo_and_replays(
                         .unit_movement
                         .contains_key(id)
                 );
-                assert!(
-                    !view
-                        .observation()
-                        .units
-                        .iter()
-                        .any(|(known, _)| known == id)
-                );
+                assert!(view.owned_unit(*id).is_none());
                 assert!(
                     !sim.decision()
                         .legal_commands
@@ -2081,19 +2070,39 @@ fn move_to_fixture_with_majors(majors: u32) -> (Simulator, [PlotId; 7]) {
     (sim, line)
 }
 
+fn assert_foreign_unit_disclosure(sim: &Simulator, id: UnitId) {
+    let mut foreign = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    let rival = PlayerId(1);
+    foreign.game.active_player = rival;
+    let unit = sim.game.units.get(id).unwrap();
+    add(&mut foreign, rival, "warrior", unit.plot);
+    visibility::refresh_visibility(&foreign.rules, &mut foreign.game);
+
+    let view = foreign.player_view().unwrap();
+    let seen = view.entity_knowledge().unwrap().units.current(id).unwrap();
+    assert_eq!((seen.owner, seen.plot), (unit.owner, unit.plot));
+    assert!(view.owned_unit(id).is_none());
+}
+
 #[test]
 fn move_to_follows_the_policy_destination_across_activations_and_snapshot_replay() {
     let (mut sim, line) = move_to_fixture();
     let unit = add(&mut sim, OWNER, "warrior", line[0]);
     let destination = line[6];
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&Command::MoveTo {
-        unit,
-        destination: line[2],
-    }));
+    let view = sim.player_view().unwrap();
+    assert!(
+        view.allows(&Command::MoveTo {
+            unit,
+            destination: line[2]
+        })
+        .unwrap()
+    );
     assert_eq!(
-        sim.player_view().unwrap().plan_move_to(unit, destination),
+        view.plan_move_to(unit, destination),
         Some(line[1..].to_vec())
     );
     let rng = sim.game.rng.clone();
@@ -2114,8 +2123,7 @@ fn move_to_follows_the_policy_destination_across_activations_and_snapshot_replay
     assert_eq!(warrior.plot, line[2]);
     assert_eq!(warrior.standing_order, route);
     assert!(!warrior.needs_orders());
-    let rival = c6_sim::visibility::UnitView::from_unit(warrior, PlayerId(1));
-    assert!(rival.owned.is_none());
+    assert_foreign_unit_disclosure(&sim, unit);
     let snapshot = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     for next in [line[4], destination] {
@@ -2161,21 +2169,10 @@ fn move_to_keeps_sorted_suggestions_and_route_ties_on_a_narrow_wrapped_map() {
     }
     let mut sim = Simulator { rules, game };
     let unit = add(&mut sim, OWNER, "warrior", PlotId(0));
-    let frame = sim.decision_frame().unwrap();
-    let suggestions =
-        frame
-            .action_space()
-            .families
-            .iter()
-            .find_map(|family| match &family.choices {
-                c6_sim::action_space::ActionFamily::MoveTo(options) if options.unit == unit => {
-                    Some(options.destinations.as_slice())
-                }
-                _ => None,
-            });
-    assert_eq!(suggestions, Some([1, 2, 3, 4, 5].map(PlotId).as_slice()));
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.move_to_suggestions(unit), [1, 2, 3, 4, 5].map(PlotId));
     assert_eq!(
-        sim.player_view().unwrap().plan_move_to(unit, PlotId(4)),
+        view.plan_move_to(unit, PlotId(4)),
         Some(vec![PlotId(2), PlotId(4)])
     );
 }
@@ -2288,17 +2285,29 @@ fn move_to_commits_the_same_hidden_stop_and_escort_budgets_as_an_ordinary_step()
         game: clear.game.clone(),
     };
     add(&mut blocked, PlayerId(1), "warrior", destination);
-    let clear_frame = clear.decision_frame().unwrap();
-    let blocked_frame = blocked.decision_frame().unwrap();
+    let clear_view = clear.player_view().unwrap();
+    let blocked_view = blocked.player_view().unwrap();
     assert_eq!(
-        serde_json::to_value(clear_frame.observation()).unwrap(),
-        serde_json::to_value(blocked_frame.observation()).unwrap()
+        clear_view.entity_knowledge(),
+        blocked_view.entity_knowledge()
+    );
+    assert!(clear_view.known_plots().eq(blocked_view.known_plots()));
+    assert!(!blocked_view.is_visible(destination));
+    assert_eq!(
+        clear_view.move_unit_destinations(unit),
+        blocked_view.move_unit_destinations(unit)
     );
     assert_eq!(
-        serde_json::to_value(clear_frame.action_space()).unwrap(),
-        serde_json::to_value(blocked_frame.action_space()).unwrap()
+        clear_view.move_to_suggestions(unit),
+        blocked_view.move_to_suggestions(unit)
+    );
+    assert_eq!(
+        clear_view.plan_move_to(unit, destination),
+        blocked_view.plan_move_to(unit, destination)
     );
     let command = Command::MoveTo { unit, destination };
+    assert!(clear_view.allows(&command).unwrap());
+    assert!(blocked_view.allows(&command).unwrap());
     let rng = blocked.game.rng.clone();
     clear.execute(OWNER, command.clone()).unwrap();
     blocked.execute(OWNER, command).unwrap();
@@ -2522,11 +2531,7 @@ fn automate_exploration_persists_for_land_and_naval_units_until_the_map_is_chart
         assert_eq!(explorer.plot, line[steps]);
         assert_eq!(explorer.standing_order, StandingOrder::AutomateExploration);
         assert!(!explorer.needs_orders());
-        assert!(
-            c6_sim::visibility::UnitView::from_unit(explorer, PlayerId(1))
-                .owned
-                .is_none()
-        );
+        assert_foreign_unit_disclosure(&sim, unit);
 
         let mut replay =
             Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
@@ -2675,18 +2680,23 @@ fn automate_exploration_commits_a_hidden_stop_before_civilian_capture() {
         game: clear.game.clone(),
     };
     let civilian = add(&mut blocked, PlayerId(1), "builder", line[5]);
-    let clear_frame = clear.decision_frame().unwrap();
-    let blocked_frame = blocked.decision_frame().unwrap();
+    let clear_view = clear.player_view().unwrap();
+    let blocked_view = blocked.player_view().unwrap();
     assert_eq!(
-        serde_json::to_value(clear_frame.observation()).unwrap(),
-        serde_json::to_value(blocked_frame.observation()).unwrap()
+        clear_view.entity_knowledge(),
+        blocked_view.entity_knowledge()
     );
-    assert_eq!(
-        serde_json::to_value(clear_frame.action_space()).unwrap(),
-        serde_json::to_value(blocked_frame.action_space()).unwrap()
+    assert!(clear_view.known_plots().eq(blocked_view.known_plots()));
+    assert!(!blocked_view.is_visible(line[5]));
+    assert!(
+        clear_view
+            .unit_order_options(unit)
+            .eq(blocked_view.unit_order_options(unit))
     );
     let rng = blocked.game.rng.clone();
     let command = Command::AutomateExploration { unit };
+    assert!(clear_view.allows(&command).unwrap());
+    assert!(blocked_view.allows(&command).unwrap());
     clear.execute(OWNER, command.clone()).unwrap();
     let report = blocked.execute(OWNER, command).unwrap();
     assert_eq!(clear.game.units.get(unit).unwrap().plot, line[5]);

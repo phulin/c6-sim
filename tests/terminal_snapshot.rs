@@ -115,7 +115,7 @@ fn assert_extinction(sim: &Simulator, report: &Report, round: u32, loss_event: &
     assert_eq!(restored.snapshot_json().unwrap(), snapshot);
     assert_eq!(restored.decision().player, ACTOR);
     assert!(restored.decision().legal_commands.is_empty());
-    assert!(matches!(restored.decision_frame(), Err(Error::GameOver)));
+    assert!(matches!(restored.player_view(), Err(Error::GameOver)));
     assert!(matches!(
         restored.execute(ACTOR, Command::EndTurn),
         Err(Error::GameOver)
