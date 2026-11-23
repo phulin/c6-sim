@@ -6,7 +6,7 @@ use c6_sim::{
     engine::{Command, Simulator},
     model::Unit,
     setup::{GameConfig, new_game_with_roster},
-    visibility::{observe, observe_with_rules, refresh_visibility},
+    visibility::refresh_visibility,
 };
 use std::{hint::black_box, sync::Arc, time::Instant};
 
@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .collect();
     println!(
-        "width,height,added_units,total_units,legal_commands,decision_us,observe_us,decision_frame_us,decision_and_rules_observe_us,power_preview_us,refresh_us,snapshot_us,clean_reload_us"
+        "width,height,added_units,total_units,legal_commands,decision_us,known_plots_us,action_space_us,power_preview_us,refresh_us,snapshot_us,clean_reload_us"
     );
     for (width, height) in [(24, 16), (36, 24)] {
         for added in [0, 128] {
@@ -58,12 +58,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut sim = Simulator::new(rules.clone(), game)?;
             // A real founding command gives the queried actor city production candidates.
             let founding = sim
-                .decision()
-                .legal_commands
-                .into_iter()
-                .find(|command| matches!(command, Command::FoundCity { .. }))
+                .player_view()?
+                .founding_options()
+                .next()
                 .ok_or("setup actor has no legal founding command")?;
-            sim.execute(sim.game.active_player, founding)?;
+            sim.execute(
+                sim.game.active_player,
+                Command::FoundCity {
+                    settler: founding.settler,
+                    name: founding.suggested_name,
+                },
+            )?;
             // Reload only the genuine setup fixture, before synthetic stress mutations.
             let clean = sim.snapshot_json()?;
             let reloaded = Simulator::from_snapshot_json(rules.clone(), &clean)?;
@@ -103,16 +108,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let decision = micros(iterations, || {
                 black_box(sim.decision());
             });
-            let observation = micros(iterations, || {
-                black_box(observe(&sim.rules, &sim.game, actor).unwrap());
+            let view = sim.player_view()?;
+            let known_plots = micros(iterations, || {
+                for entry in view.known_plots() {
+                    black_box(entry);
+                }
             });
-            let frame = micros(iterations, || {
-                black_box(sim.decision_frame().unwrap());
-            });
-            let decision_and_observation = micros(iterations, || {
-                let decision = sim.decision();
-                let observation = observe_with_rules(&rules, &sim.game, decision.player).unwrap();
-                black_box((decision, observation));
+            let action_space = micros(iterations, || {
+                black_box(sim.player_view().unwrap().action_space().unwrap());
             });
             let power = micros(iterations, || {
                 black_box(c6_sim::environment::preview_power(&rules, &sim.game, actor));
@@ -125,7 +128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let refresh = micros(iterations, || refresh_visibility(&rules, &mut sim.game));
             assert_eq!(rng, sim.game.rng, "queries/visibility consumed RNG");
             println!(
-                "{width},{height},{added},{},{legal},{decision:.3},{observation:.3},{frame:.3},{decision_and_observation:.3},{power:.3},{refresh:.3},{snapshot:.3},{reload:.3}",
+                "{width},{height},{added},{},{legal},{decision:.3},{known_plots:.3},{action_space:.3},{power:.3},{refresh:.3},{snapshot:.3},{reload:.3}",
                 sim.game.units.len()
             );
         }

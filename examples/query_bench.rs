@@ -2,19 +2,20 @@
 //! cargo run --release --example query_bench -- 200
 use c6_sim::{
     MovementPoints,
-    action_space::{self, ActionFamily},
+    action_space::ActionFamily,
     content::stock_ruleset,
-    engine::{Command, Simulator},
+    engine::{Command, Currency, Obligation, Simulator},
     environment,
     hex::Board,
     ids::{PlayerId, PlotId},
     model::{City, District, Era, Improvement, PlayerKind, Plot, Production, Terrain, Unit},
-    query::{self, construction::observed_production_options},
+    player_view::{ConstructionCategory, ConstructionMethod},
+    query,
     research_boosts::{self, Event, Historical},
     rules::Ruleset,
     setup::{GameConfig, new_game},
     tactics, trade,
-    visibility::{observe, observe_with_rules, refresh_visibility},
+    visibility::{refresh_visibility, unit_visible},
 };
 use std::{
     hint::black_box,
@@ -33,7 +34,22 @@ fn micros(iterations: u32, mut operation: impl FnMut()) -> f64 {
     started.elapsed().as_secs_f64() * 1e6 / f64::from(iterations)
 }
 
-fn local_tactics_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
+fn configure_policies(sim: &mut Simulator) -> Result<(), Box<dyn std::error::Error>> {
+    let view = sim.player_view()?;
+    if view.obligations().contains(&Obligation::PolicyLoadout) {
+        let policies = view
+            .policy_loadout_options()?
+            .and_then(|options| options.first_change())
+            .ok_or("no complete stock configuration for query fixture")?;
+        sim.execute(view.player(), Command::SetPolicies { policies })?;
+    }
+    Ok(())
+}
+
+fn local_tactics_probe(
+    rules: &Arc<Ruleset>,
+    iterations: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
     use tactics::Command::{CaptureCivilian, FormFormation, LinkEscort};
 
     let actor = PlayerId(0);
@@ -42,7 +58,7 @@ fn local_tactics_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn s
         "fixture,owned_units,disclosed_units,escorts,formations,captures,ordered_checksum,tactics_us"
     );
     for (fixture, groups) in [("sparse", 2), ("medium", 12), ("dense", 84)] {
-        let mut game = new_game(
+        let game = new_game(
             rules,
             GameConfig {
                 seed: 42,
@@ -54,18 +70,28 @@ fn local_tactics_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn s
                 ..GameConfig::default()
             },
         )?;
-        game.board = Board::new(48, 32, true, Plot::default());
-        game.units = Default::default();
-        for (_, player) in game.players.iter_mut() {
-            player.units.clear();
-        }
-        game.diplomacy.relation_mut(actor, rival).at_war = true;
-        game.players.get_mut(actor).unwrap().met.insert(rival);
-        game.players
+        let mut sim = Simulator {
+            rules: Arc::clone(rules),
+            game,
+        };
+        sim.game
+            .players
             .get_mut(actor)
             .unwrap()
             .civics
             .insert("nationalism".into());
+        configure_policies(&mut sim)?;
+        let game = &mut sim.game;
+        game.board = Board::new(48, 32, true, Plot::default());
+        game.units = Default::default();
+        game.systems.geography = Default::default();
+        game.systems.entity_knowledge = Default::default();
+        for (_, player) in game.players.iter_mut() {
+            player.units.clear();
+            player.known_cliff_edges.clear();
+        }
+        game.diplomacy.relation_mut(actor, rival).at_war = true;
+        game.players.get_mut(actor).unwrap().met.insert(rival);
         for tile in &mut game.board.plots {
             tile.terrain = Terrain::Grassland;
         }
@@ -99,6 +125,8 @@ fn local_tactics_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn s
                 game.players.get_mut(owner).unwrap().units.push(unit);
             }
         }
+        // Capture queries use contacts published from actual unit sight.
+        refresh_visibility(rules, game);
         let player = game.players.get_mut(actor).unwrap();
         player.visible = game.board.ids().collect();
         player.discovered = (*player.visible).clone();
@@ -108,29 +136,52 @@ fn local_tactics_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn s
             .map(|plot| (plot, game.board.get(plot).unwrap().clone()))
             .collect();
         let rng = game.rng.clone();
-        let observation = observe_with_rules(rules, &game, actor)?;
-        let menu = || tactics::action_options(rules, &observation);
-        let families = menu();
+        let disclosed = game
+            .units
+            .ids()
+            .filter(|&unit| unit_visible(rules, game, actor, unit))
+            .count();
+        let view = sim.player_view()?;
+        let menu = || {
+            let orders = view
+                .tactical_scopes()
+                .into_iter()
+                .flat_map(|unit| view.tactical_options(unit))
+                .collect::<Vec<_>>();
+            let captures = view
+                .owned_units()
+                .flat_map(|(unit, _)| {
+                    view.civilian_capture_options(unit)
+                        .into_iter()
+                        .map(move |choice| CaptureCivilian {
+                            unit,
+                            target: choice.target,
+                        })
+                })
+                .collect::<Vec<_>>();
+            (orders, captures)
+        };
+        let (families, capture_orders) = menu();
         let mut escorts = 0;
         let mut formations = 0;
-        let mut captures = 0;
+        let captures = capture_orders.len();
         for family in &families {
             if let ActionFamily::Tactics(commands) = &family.choices {
                 for command in commands {
                     match command {
                         LinkEscort { .. } => escorts += 1,
                         FormFormation { .. } => formations += 1,
-                        CaptureCivilian { .. } => captures += 1,
                         _ => {}
                     }
                 }
             }
         }
+        let groups = groups as usize;
         assert_eq!(
             (escorts, formations, captures),
             (groups, 2 * groups, groups / 2)
         );
-        let ordered = serde_json::to_vec(&families)?;
+        let ordered = serde_json::to_vec(&(families, capture_orders))?;
         let checksum = ordered.iter().fold(0xcbf29ce484222325_u64, |hash, &byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
         });
@@ -138,22 +189,24 @@ fn local_tactics_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn s
             black_box(menu());
         });
         assert_eq!(ordered, serde_json::to_vec(&menu())?);
-        assert_eq!(game.rng, rng);
+        assert_eq!(sim.game.rng, rng);
         println!(
-            "{fixture},{},{},{escorts},{formations},{captures},{checksum:016x},{time:.3}",
-            game.players.get(actor).unwrap().units.len(),
-            observation.units.len()
+            "{fixture},{},{disclosed},{escorts},{formations},{captures},{checksum:016x},{time:.3}",
+            view.owned_units().count()
         );
     }
     Ok(())
 }
 
-fn navigation_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
+fn navigation_probe(
+    rules: &Arc<Ruleset>,
+    iterations: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
     let actor = PlayerId(0);
     let rival = PlayerId(1);
     println!("owned_units,disclosed_units,adjacent_orders,move_to_orders,ordered_checksum,menu_us");
     for (owned, foreign) in [(6, 12), (256, 384)] {
-        let mut game = new_game(
+        let game = new_game(
             rules,
             GameConfig {
                 seed: 42,
@@ -165,6 +218,12 @@ fn navigation_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std:
                 ..GameConfig::default()
             },
         )?;
+        let mut sim = Simulator {
+            rules: Arc::clone(rules),
+            game,
+        };
+        configure_policies(&mut sim)?;
+        let game = &mut sim.game;
         game.board = Board::new(48, 32, true, Plot::default());
         game.units = Default::default();
         game.systems.geography = Default::default();
@@ -203,50 +262,44 @@ fn navigation_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std:
             .map(|plot| (plot, game.board.get(plot).unwrap().clone()))
             .collect();
         let rng = game.rng.clone();
-        let mut observation = observe_with_rules(rules, &game, actor)?;
-        assert_eq!(observation.units.len(), owned + foreign);
-        // Time the public menu with unrelated domains omitted. Congress provides
-        // the context needed to resolve a visible step's movement budget.
-        observation.domains = c6_sim::visibility::DomainViews {
-            congress: observation.domains.congress.take(),
-            ..Default::default()
-        };
-        observation.action_choices = None;
-        let output = || {
-            let menu = action_space::from_observation(rules, &observation);
-            let mut adjacent = 0;
-            let mut move_to = 0;
-            let families = menu
-                .families
-                .into_iter()
-                .filter(|family| match &family.choices {
-                    ActionFamily::Navigation(options) => {
-                        adjacent += options.destinations.len();
-                        true
-                    }
-                    ActionFamily::MoveTo(options) => {
-                        move_to += options.destinations.len();
-                        true
-                    }
-                    _ => false,
+        let disclosed = game
+            .units
+            .ids()
+            .filter(|&unit| unit_visible(rules, game, actor, unit))
+            .count();
+        assert_eq!(disclosed, owned + foreign);
+        let view = sim.player_view()?;
+        let menu = || {
+            view.owned_units()
+                .map(|(unit, _)| {
+                    (
+                        unit,
+                        view.move_unit_destinations(unit),
+                        view.move_to_suggestions(unit),
+                    )
                 })
-                .collect::<Vec<_>>();
-            (adjacent, move_to, families)
+                .collect::<Vec<_>>()
         };
-        let (adjacent, move_to, families) = output();
-        let ordered = serde_json::to_vec(&families)?;
+        let options = menu();
+        let adjacent: usize = options
+            .iter()
+            .map(|(_, destinations, _)| destinations.len())
+            .sum();
+        let move_to: usize = options
+            .iter()
+            .map(|(_, _, destinations)| destinations.len())
+            .sum();
+        assert!(adjacent > 0 && move_to > 0);
+        let ordered = serde_json::to_vec(&options)?;
         let checksum = ordered.iter().fold(0xcbf29ce484222325_u64, |hash, &byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
         });
         let time = micros(iterations, || {
-            black_box(action_space::from_observation(rules, &observation));
+            black_box(menu());
         });
-        assert_eq!(ordered, serde_json::to_vec(&output().2)?);
-        assert_eq!(game.rng, rng);
-        println!(
-            "{owned},{},{adjacent},{move_to},{checksum:016x},{time:.3}",
-            observation.units.len()
-        );
+        assert_eq!(ordered, serde_json::to_vec(&menu())?);
+        assert_eq!(sim.game.rng, rng);
+        println!("{owned},{disclosed},{adjacent},{move_to},{checksum:016x},{time:.3}");
     }
     Ok(())
 }
@@ -372,7 +425,7 @@ fn construction_probe(
     rules: Arc<Ruleset>,
     iterations: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    println!("cities,territory_plots,unlocked,families,ordered_checksum,construction_us");
+    println!("cities,territory_plots,unlocked,candidates,ordered_checksum,construction_us");
     for (count, expanded, unlocked) in [(1, false, false), (4, true, false), (4, true, true)] {
         let game = new_game(
             &rules,
@@ -462,21 +515,60 @@ fn construction_probe(
             .iter()
             .map(|city| game.cities.get(*city).unwrap().territory.len())
             .sum::<usize>();
-        let observation = observe_with_rules(&rules, game, actor)?;
-        let families = observed_production_options(&rules, &observation);
-        // FNV-1a over the full serialization, so ordering and availability are
-        // checked alongside the number of families between builds.
-        let checksum = serde_json::to_vec(&families)?
+        let view = sim.player_view()?;
+        let menu = || {
+            use ConstructionCategory::{Buildings, Districts, Projects, Repairs, Units, Wonders};
+            use ConstructionMethod::{Append, Purchase, Select};
+
+            let mut candidates = Vec::new();
+            for (city, _) in view.owned_cities() {
+                for (method_index, method) in [
+                    Select,
+                    Append,
+                    Purchase(Currency::Gold),
+                    Purchase(Currency::Faith),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    for category in [Units, Buildings, Projects, Districts, Wonders, Repairs] {
+                        candidates.extend(
+                            view.construction_candidates(city, category, method)?
+                                .into_iter()
+                                .map(|(item, choice)| (city, method_index, item, choice)),
+                        );
+                    }
+                }
+            }
+            Ok::<_, String>(candidates)
+        };
+        let candidates = menu()?;
+        assert!(!candidates.is_empty());
+        // Include pricing and availability in the checksum alongside candidate order.
+        let ordered = candidates
+            .iter()
+            .map(|(city, method, item, choice)| {
+                (
+                    city,
+                    method,
+                    item,
+                    &choice.availability,
+                    choice.purchase_cost,
+                )
+            })
+            .collect::<Vec<_>>();
+        let checksum = serde_json::to_vec(&ordered)?
             .into_iter()
             .fold(0xcbf29ce484222325_u64, |hash, byte| {
                 (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
             });
         let time = micros(iterations, || {
-            black_box(observed_production_options(&rules, &observation));
+            black_box(menu().unwrap());
         });
+        assert_eq!(candidates, menu()?);
         println!(
             "{count},{territory},{unlocked},{},{checksum:016x},{time:.3}",
-            families.len()
+            candidates.len()
         );
     }
     Ok(())
@@ -887,16 +979,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return city_yield_settlement_probe(rules, iterations);
     }
     println!(
-        "width,height,added_units,total_units,known_tiles,legal_commands,decision_us,observe_us,refresh_us,snapshot_us{}",
+        "width,height,added_units,total_units,known_tiles,legal_commands,decision_us,known_plots_us,refresh_us,snapshot_us{}",
         if hostile {
-            ",attack_targets,tactics_us"
+            ",attack_targets,attack_options_us"
         } else {
             ""
         }
     );
     for (width, height) in [(24, 16), (48, 32)] {
         for added in [0, 64, 256] {
-            let mut game = new_game(
+            let game = new_game(
                 &rules,
                 GameConfig {
                     seed: 42,
@@ -909,6 +1001,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ..GameConfig::default()
                 },
             )?;
+            let mut sim = Simulator {
+                rules: rules.clone(),
+                game,
+            };
+            if hostile {
+                configure_policies(&mut sim)?;
+            }
+            let game = &mut sim.game;
             let players: Vec<_> = game.players.ids().collect();
             if hostile {
                 let actor = game.active_player;
@@ -938,7 +1038,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
                 game.players.get_mut(owner).unwrap().units.push(id);
             }
-            refresh_visibility(&rules, &mut game);
+            refresh_visibility(&rules, game);
             for (_, player) in game.players.iter_mut() {
                 player.visible = game.board.ids().collect();
                 player.known_plots = game
@@ -948,19 +1048,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .collect();
                 player.discovered = (*player.visible).clone();
             }
-            let mut sim = Simulator {
-                rules: rules.clone(),
-                game,
-            };
-            let actor = sim.game.active_player;
             let rng = sim.game.rng.clone();
             let legal = sim.decision().legal_commands.len();
             let decision = micros(iterations, || {
                 black_box(sim.decision());
             });
+            let view = sim.player_view()?;
             let attack = if hostile {
-                let o = observe_with_rules(&rules, &sim.game, actor).unwrap();
-                let targets = tactics::action_options(&rules, &o)
+                let attacks = || {
+                    view.owned_units()
+                        .flat_map(|(unit, _)| view.attack_options(unit))
+                        .collect::<Vec<_>>()
+                };
+                let targets = attacks()
                     .iter()
                     .filter_map(|f| match &f.choices {
                         ActionFamily::Attack(a) => Some(a.targets.len()),
@@ -968,14 +1068,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     })
                     .sum::<usize>();
                 let time = micros(iterations, || {
-                    black_box(tactics::action_options(&rules, &o));
+                    black_box(attacks());
                 });
                 format!(",{targets},{time:.3}")
             } else {
                 String::new()
             };
-            let observation = micros(iterations, || {
-                black_box(observe(&sim.rules, &sim.game, actor).unwrap());
+            let known_tiles = view.known_plots().count();
+            let known_plots = micros(iterations, || {
+                for entry in view.known_plots() {
+                    black_box(entry);
+                }
             });
             let snapshot = micros(iterations.min(20), || {
                 black_box(sim.snapshot_json().unwrap());
@@ -984,9 +1087,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let refresh = micros(iterations, || refresh_visibility(&rules, &mut sim.game));
             assert_eq!(rng, sim.game.rng, "queries/visibility must not consume RNG");
             println!(
-                "{width},{height},{added},{},{},{legal},{decision:.3},{observation:.3},{refresh:.3},{snapshot:.3}{attack}",
-                sim.game.units.len(),
-                sim.game.players.get(actor).unwrap().known_plots.len()
+                "{width},{height},{added},{},{known_tiles},{legal},{decision:.3},{known_plots:.3},{refresh:.3},{snapshot:.3}{attack}",
+                sim.game.units.len()
             );
         }
     }

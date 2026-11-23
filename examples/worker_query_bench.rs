@@ -14,7 +14,7 @@ use c6_sim::{
     model::{Feature, Game, OriginalVegetation, Terrain, Unit, VegetationKind},
     rules::Ruleset,
     setup::{GameConfig, new_game},
-    visibility::{observe_with_rules, refresh_visibility},
+    visibility::refresh_visibility,
 };
 use std::{collections::BTreeSet, hint::black_box, sync::Arc, time::Instant};
 
@@ -137,23 +137,11 @@ fn base_fixture(rules: Arc<Ruleset>) -> Result<(Game, Vec<PlotId>), Box<dyn std:
         player.civic_research = Default::default();
         // Complete the actor's stock political configuration before timing worker queries.
         // This deterministic external selection consumes no policy/map/gameplay RNG draw.
-        let policies = {
-            let observation = observe_with_rules(&rules, &sim.game, actor)?;
-            let space = c6_sim::action_space::from_observation(&rules, &observation);
-            space
-                .families
-                .iter()
-                .find_map(|family| {
-                    if let c6_sim::action_space::ActionFamily::PolicyLoadout(options) =
-                        &family.choices
-                    {
-                        options.first_change()
-                    } else {
-                        None
-                    }
-                })
-                .ok_or("no complete stock configuration for worker fixture")?
-        };
+        let policies = sim
+            .player_view()?
+            .policy_loadout_options()?
+            .and_then(|options| options.first_change())
+            .ok_or("no complete stock configuration for worker fixture")?;
         sim.execute(actor, Command::SetPolicies { policies })?;
         refresh_visibility(&rules, &mut sim.game);
         // Structural validation also checks the manually prepared terrain,
@@ -176,11 +164,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rules = Arc::new(stock_ruleset());
     let (base, sites) = base_fixture(rules.clone())?;
     println!(
-        "builders,total_units,builders_with_choices,legal_workchoices,iterations,frame_us,observe_us,validate_us"
+        "builders,total_units,builders_with_choices,legal_workchoices,iterations,action_space_us,worker_options_us,validate_us"
     );
     for builders in [0, 8, 24] {
         let mut game = base.clone(); // Setup only; no whole-Game clone in timing loops.
         let actor = game.active_player;
+        let mut builder_ids = Vec::with_capacity(builders);
         for &plot in sites.iter().take(builders) {
             let unit = game.units.insert(Unit {
                 owner: actor,
@@ -192,16 +181,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ..Unit::default()
             });
             game.players.get_mut(actor).unwrap().units.push(unit);
+            builder_ids.push(unit);
         }
         refresh_visibility(&rules, &mut game);
         let sim = Simulator::new(rules.clone(), game)?;
         let before_game = serde_json::to_vec(&sim.game)?;
         let before_snapshot = sim.snapshot_json()?;
         let before_rng = sim.game.rng.clone();
-        let commands = sim
-            .decision_frame()?
-            .action_space()
-            .representative_commands();
+        let view = sim.player_view()?;
+        let commands = view.action_space()?.representative_commands();
+        let worker_options = || {
+            builder_ids
+                .iter()
+                .flat_map(|&builder| view.worker_options(builder))
+                .collect::<Vec<_>>()
+        };
         let work: Vec<_> = commands
             .iter()
             .filter(|command| matches!(command, Command::ImproveTile { .. }))
@@ -221,21 +215,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for command in &work {
             sim.validate(actor, command)?;
         }
+        let local_options = worker_options();
+        let local_improvements = local_options
+            .iter()
+            .filter(|command| matches!(command, Command::ImproveTile { .. }))
+            .collect::<Vec<_>>();
+        assert_eq!(work, local_improvements);
         let commands_json = serde_json::to_vec(&commands)?;
-        assert_eq!(
-            commands_json,
-            serde_json::to_vec(
-                &sim.decision_frame()?
-                    .action_space()
-                    .representative_commands()
-            )?,
-            "legal choices must be deterministic"
-        );
-        let frame_us = micros(iterations, || {
-            black_box(sim.decision_frame().unwrap());
+        let action_space_us = micros(iterations, || {
+            black_box(sim.player_view().unwrap().action_space().unwrap());
         });
-        let observe_us = micros(iterations, || {
-            black_box(observe_with_rules(&rules, black_box(&sim.game), actor).unwrap());
+        let worker_options_us = micros(iterations, || {
+            black_box(worker_options());
         });
         let validate_us = if let Some(command) = work.first() {
             format!(
@@ -260,15 +251,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         assert_eq!(
             commands_json,
-            serde_json::to_vec(
-                &sim.decision_frame()?
-                    .action_space()
-                    .representative_commands()
-            )?,
+            serde_json::to_vec(&sim.player_view()?.action_space()?.representative_commands())?,
             "queries changed legal choices"
         );
+        assert_eq!(local_options, worker_options(), "worker options changed");
         println!(
-            "{builders},{},{},{},{iterations},{frame_us:.3},{observe_us:.3},{validate_us}",
+            "{builders},{},{},{},{iterations},{action_space_us:.3},{worker_options_us:.3},{validate_us}",
             sim.game.units.len(),
             eligible.len(),
             work.len()
