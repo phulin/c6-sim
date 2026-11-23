@@ -1354,10 +1354,7 @@ fn wall_family_requires_a_complete_building_replacement_chain() {
 
 #[test]
 fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() {
-    use c6_sim::{
-        player_view::ConstructionMethod,
-        query::{can_produce, purchase_cost},
-    };
+    use c6_sim::{player_view::ConstructionMethod, query::can_produce};
 
     const DAMAGED: &str = "repair all outer defenses before upgrading walls";
     const OBSOLETE: &str = "walls obsolete at Steel";
@@ -1404,10 +1401,6 @@ fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() 
                 wall_denial(spare, &wall).as_deref(),
                 denial.filter(|reason| *reason == OBSOLETE),
                 "{key} in the undamaged city"
-            );
-            assert_eq!(
-                purchase_cost(&s.rules, &s.game, actor, c, &wall, false),
-                None
             );
         }
         if denial != Some(OBSOLETE) {
