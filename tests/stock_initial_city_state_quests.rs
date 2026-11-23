@@ -342,8 +342,7 @@ fn the_founded_religion_must_convert_the_city_state_capital() {
     };
     diplomacy::on_citystate_event(&sim.rules, &mut sim.game, &event);
     assert_eq!(quest(&sim), Some(&Quest::ConvertCityStateReligion(faith)));
-    let state = sim.game.cities.get_mut(city).unwrap();
-    state.religion_followers.insert(faith, state.population);
+    religion::force_majority(&mut sim.game, city, faith);
     diplomacy::on_citystate_event(&sim.rules, &mut sim.game, &event);
     assert_eq!(quest(&sim), None);
     assert_eq!(envoys(&sim), 2);
