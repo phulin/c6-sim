@@ -688,6 +688,16 @@ fn a_legacy_arrival_is_silent_and_keeps_its_team_requirement_satisfied() {
     requirements.retain(|requirement| requirement.pointer("/Roster/Science").is_none());
     assert_eq!(requirements.len() + 1, registered);
     let mut sim = Simulator::from_snapshot_json(sim.rules, &legacy.to_string()).unwrap();
+    let migrated: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let requirements = migrated["game"]["world"]["stock_activation_victory"]["requirements"]
+        .as_array()
+        .unwrap();
+    assert!(requirements.iter().any(|requirement| {
+        requirement
+            .pointer("/Roster/Science/satisfied")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    }));
 
     end_turn(&mut sim, representative);
     assert_eq!(sim.game.active_player, teammate);
