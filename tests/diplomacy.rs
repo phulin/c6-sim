@@ -1653,6 +1653,11 @@ fn geneva_recurring_science_credits_the_preview_once_on_actual_turn_and_resume()
             city_states: 1,
             barbarians: false,
             tribal_villages: false,
+            victory_conditions: VictoryConditions::from_enabled(
+                VictoryKind::ALL
+                    .into_iter()
+                    .filter(|&kind| kind != VictoryKind::Domination),
+            ),
             ..Default::default()
         },
     )

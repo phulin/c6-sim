@@ -8,7 +8,7 @@ use c6_sim::{
     civilization::CivilizationSelection,
     engine::{Currency, complete_city_production},
     ids::{CityId, PlayerId},
-    model::Production,
+    model::{Production, VictoryConditions, VictoryKind},
     modifier::{Operation, UpgradeCostChannel, UpgradeCostModifier, UpgradeCostRecipient, Value},
     ordinary_content::PolicyEffect,
     production,
@@ -33,6 +33,11 @@ fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
             major_players: 1,
             city_states,
             barbarians: false,
+            victory_conditions: VictoryConditions::from_enabled(
+                VictoryKind::ALL
+                    .into_iter()
+                    .filter(|&kind| kind != VictoryKind::Domination),
+            ),
             ..Default::default()
         },
         &[CivilizationSelection {

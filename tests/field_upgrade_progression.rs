@@ -11,7 +11,7 @@ use c6_sim::{
     ids::{PlayerId, PlotId, UnitId},
     model::{
         OriginalVegetation, PermanentUnitAbility, PlayerKind, StandingOrder, Terrain, Unit,
-        UnitActivity, WaitingActivity, WaitingOperation,
+        UnitActivity, VictoryConditions, VictoryKind, WaitingActivity, WaitingOperation,
     },
     rules::Ruleset,
     setup::new_game_with_roster,
@@ -33,6 +33,11 @@ fn fixture() -> (Simulator, PlayerId, UnitId) {
             city_states: 2,
             barbarians: false,
             tribal_villages: false,
+            victory_conditions: VictoryConditions::from_enabled(
+                VictoryKind::ALL
+                    .into_iter()
+                    .filter(|&kind| kind != VictoryKind::Domination),
+            ),
             ..Default::default()
         },
         &[CivilizationSelection {

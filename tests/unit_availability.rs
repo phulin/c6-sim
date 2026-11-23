@@ -10,7 +10,10 @@ use c6_sim::{
     diplomacy::{self as d, Quest},
     engine::{self, Currency, GameEvent},
     ids::{CityId, PlayerId},
-    model::{City, District, Era, Governor, Production, Terrain, UnitFormation, UnitOrder},
+    model::{
+        City, District, Era, Governor, Production, Terrain, UnitFormation, UnitOrder,
+        VictoryConditions, VictoryKind,
+    },
     player_view::ConstructionMethod,
     production::{self, QueueEdit},
     query,
@@ -33,6 +36,11 @@ fn fixture() -> (Simulator, PlayerId, CityId, PlayerId) {
             city_states: 1,
             barbarians: false,
             tribal_villages: false,
+            victory_conditions: VictoryConditions::from_enabled(
+                VictoryKind::ALL
+                    .into_iter()
+                    .filter(|&kind| kind != VictoryKind::Domination),
+            ),
             ..Default::default()
         },
         &[CivilizationSelection {

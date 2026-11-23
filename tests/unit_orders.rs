@@ -9,7 +9,7 @@ use c6_sim::{
     ids::{PlayerId, PlotId, UnitId},
     model::{
         CitizenFocus, Improvement, Production, StandingOrder, Terrain, Unit, UnitActivity,
-        WaitingActivity, WaitingOperation,
+        VictoryConditions, VictoryKind, WaitingActivity, WaitingOperation,
     },
     query,
     rules::Ruleset,
@@ -1870,6 +1870,11 @@ fn last_unfounded_settler_disband_eliminates_without_dead_actor_upkeep() {
                 city_states: 0,
                 barbarians: false,
                 tribal_villages: false,
+                victory_conditions: VictoryConditions::from_enabled(
+                    VictoryKind::ALL
+                        .into_iter()
+                        .filter(|&kind| kind != VictoryKind::Domination),
+                ),
                 ..Default::default()
             },
         )
