@@ -1944,7 +1944,6 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
             .cloned()
             .collect(),
         obligations: space.obligations.clone(),
-        ..Default::default()
     };
     assert_eq!(only_unconfirmed.sample(&mut Rng::new(1)), None);
     let mut confirmed_family = only_unconfirmed.families[0].clone();
