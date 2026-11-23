@@ -464,18 +464,20 @@ fn storm_plot_units<'a>(
     game: &'a Game,
     plot: PlotId,
 ) -> impl Iterator<Item = (UnitId, &'a Unit, &'a UnitDef)> {
-    // Stable ID order until movement records authoritatively preserve plot-entry order.
-    game.units.iter().filter_map(move |(id, unit)| {
-        if unit.plot != plot
-            || unit.hp <= 0
-            || crate::espionage::is_covert_unit(game, id)
-            || crate::trade::is_trader(&unit.kind)
-        {
-            return None;
-        }
-        let definition = rules.units.get(unit.kind.as_str())?;
-        (definition.class != UnitClass::Religious).then_some((id, unit, definition))
-    })
+    game.units
+        .ids_at_plot_in_entry_order(plot)
+        .into_iter()
+        .filter_map(move |id| {
+            let unit = game.units.get(id)?;
+            if unit.hp <= 0
+                || crate::espionage::is_covert_unit(game, id)
+                || crate::trade::is_trader(&unit.kind)
+            {
+                return None;
+            }
+            let definition = rules.units.get(unit.kind.as_str())?;
+            (definition.class != UnitClass::Religious).then_some((id, unit, definition))
+        })
 }
 
 fn apply_fertility(

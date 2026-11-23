@@ -163,6 +163,40 @@ fn embarked_land_and_immune_units_roll_before_the_naval_row_and_wake() {
 }
 
 #[test]
+fn land_damage_rolls_follow_plot_reentry_order_after_reload() {
+    let rules = Ruleset::stock();
+    let mut game = fixture(&rules, 0);
+    let owner = game.active_player;
+    let returning = add_unit(&mut game, owner, "warrior", false);
+    let resident = add_unit(&mut game, owner, "battering_ram", false);
+    assert!(returning < resident);
+    for plot in [CENTER, OUTLYING] {
+        crate::tactics::place_moving_unit(
+            &mut game,
+            returning,
+            plot,
+            crate::MovementPoints::ZERO,
+            false,
+        );
+    }
+    let mut game: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+
+    apply_at(
+        &rules,
+        &mut game,
+        DisasterKind::Blizzard,
+        3,
+        StormStrength::Full,
+        &[OUTLYING],
+    );
+
+    // Seed 0 rolls 56 damage for the resident and 53 for the returning unit.
+    assert_eq!(game.units.get(resident).unwrap().hp, 44);
+    assert_eq!(game.units.get(returning).unwrap().hp, 47);
+    assert_eq!(game.rng.gameplay.state, 2_951_033_815);
+}
+
+#[test]
 fn hurricane_uses_hojo_wartime_territory_and_the_larger_naval_magnitude() {
     let rules = Ruleset::stock();
     let mut game = fixture(&rules, 3);
