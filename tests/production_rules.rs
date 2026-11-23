@@ -53,6 +53,17 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
     .unwrap();
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     let actor = sim.game.active_player;
+    if let Some(command) = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
+        .into_iter()
+        .find(|c| matches!(c, Command::SetPolicies { .. }))
+    {
+        sim.execute(actor, command).unwrap();
+    }
     let command = sim
         .player_view()
         .unwrap()
@@ -73,6 +84,11 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
         },
     )
     .unwrap();
+    // The opening loadout lets the fixture found its city. Each test starts
+    // its own policy decisions from this unconfigured city.
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.policies.clear();
+    player.last_policy_change_turn = None;
     (rules, sim.game, city)
 }
 
