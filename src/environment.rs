@@ -199,6 +199,8 @@ impl DisasterOccurrence {
     }
 }
 
+const STORM_LIFETIME: u32 = 3;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     Disaster {
@@ -209,6 +211,13 @@ pub enum Event {
         affected: Vec<PlotId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         river: Option<RiverId>,
+    },
+    /// A scheduled moving storm that could find no eligible origin.
+    StormWithoutOrigin {
+        turn: u32,
+        end_turn: u32,
+        kind: DisasterKind,
+        severity: u32,
     },
     SeaRise {
         turn: u32,
@@ -1749,6 +1758,17 @@ pub(crate) fn settle_round_random_events(rules: &Ruleset, game: &mut Game, sea_l
         Some(SelectedEvent::Disaster(occurrence)) => {
             apply_scheduled_disaster(rules, game, occurrence)
         }
+        Some(SelectedEvent::StormWithoutOrigin { kind, severity }) => {
+            game.systems
+                .environment
+                .events
+                .push(Event::StormWithoutOrigin {
+                    turn: game.turn,
+                    end_turn: game.turn.saturating_add(STORM_LIFETIME),
+                    kind,
+                    severity,
+                });
+        }
         None => {}
     }
     reactors::advance_reactors(game);
@@ -1773,7 +1793,7 @@ fn apply_scheduled_disaster(rules: &Ruleset, game: &mut Game, occurrence: Disast
             kind,
             plot,
             severity,
-            remaining: 2,
+            remaining: STORM_LIFETIME - 1,
             direction: storm_direction(game, plot),
         });
     }
@@ -1814,6 +1834,15 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     {
         return Err("invalid explicit river flood history".into());
     }
+    if state.events.iter().any(|event| {
+        matches!(*event, Event::StormWithoutOrigin { turn, end_turn, kind, severity }
+            if turn > game.turn
+                || end_turn != turn.saturating_add(STORM_LIFETIME)
+                || !matches!(severity, 1 | 3)
+                || kind.storm_profile(severity).is_none())
+    }) {
+        return Err("invalid storm history without origin".into());
+    }
     if state
         .eras
         .values()
@@ -1846,7 +1875,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         || state.co2_per_point < 0
         || state.weather.iter().any(|w| {
             game.board.get(w.plot).is_none()
-                || w.remaining > 2
+                || w.remaining >= STORM_LIFETIME
                 || w.direction >= 6
                 || !(1..=3).contains(&w.severity)
                 || w.kind == DisasterKind::MeteorShower

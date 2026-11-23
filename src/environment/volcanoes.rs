@@ -216,6 +216,7 @@ fn current_eruptions(game: &Game) -> impl Iterator<Item = PlotId> + '_ {
         .rev()
         .take_while(|event| match event {
             Event::Disaster { turn, .. }
+            | Event::StormWithoutOrigin { turn, .. }
             | Event::SeaRise { turn, .. }
             | Event::EraChanged { turn, .. } => *turn >= game.turn,
             Event::HistoricMoment { .. } | Event::EraScore { .. } => true,

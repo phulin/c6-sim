@@ -1,6 +1,6 @@
 //! Weighted round-boundary disaster selection and placement.
-use super::carbon::temperature_change;
 use super::*;
+use super::{carbon::temperature_change, disasters::stock_storm_origin_eligible};
 use crate::{rng::Rng, setup::GameSpeed};
 
 #[derive(Clone, Copy)]
@@ -115,23 +115,25 @@ impl WeatherDefinition {
     }
 
     fn find_location(self, game: &mut Game) -> Option<PlotId> {
-        let drought = (self.kind == DisasterKind::Drought).then(|| DroughtHistory::new(game));
+        if self.kind != DisasterKind::Drought {
+            let locations: Vec<_> = game
+                .board
+                .ids()
+                .filter(|&plot| stock_storm_origin_eligible(game, self.kind, self.severity, plot))
+                .collect();
+            if locations.is_empty() {
+                return None;
+            }
+            let index = game.rng.gameplay.native_below(locations.len() as u16) as usize;
+            return Some(locations[index]);
+        }
+
+        let drought = DroughtHistory::new(game);
         let locations: Vec<_> = game
             .board
             .ids()
-            .filter_map(|plot| {
-                let weight = if let Some(drought) = &drought {
-                    if !drought.eligible(game, plot) {
-                        return None;
-                    }
-                    drought.weight(game, plot)
-                } else if disaster_eligible(game, self.kind, plot) {
-                    1
-                } else {
-                    return None;
-                };
-                Some((plot, i64::from(weight)))
-            })
+            .filter(|&plot| drought.eligible(game, plot))
+            .map(|plot| (plot, i64::from(drought.weight(game, plot))))
             .collect();
         weighted_choice(&mut game.rng.gameplay, &locations, 0).copied()
     }
@@ -148,6 +150,7 @@ enum WorldEvent {
 
 pub(super) enum SelectedEvent {
     Disaster(DisasterOccurrence),
+    StormWithoutOrigin { kind: DisasterKind, severity: u32 },
     SeaLevel(u8),
 }
 
@@ -264,7 +267,14 @@ pub(super) fn draw_world_event(game: &mut Game, sea_level: Option<u8>) -> Option
     };
     let occurrence = match *draw_world_ticket(&mut game.rng.gameplay, &entries, total_floor)? {
         WorldEvent::Weather(event) => {
-            let plot = event.find_location(game)?;
+            let Some(plot) = event.find_location(game) else {
+                return (event.kind != DisasterKind::Drought).then_some(
+                    SelectedEvent::StormWithoutOrigin {
+                        kind: event.kind,
+                        severity: event.severity,
+                    },
+                );
+            };
             DisasterOccurrence::new(event.kind, plot, event.severity)
         }
         WorldEvent::Flood { river, severity } => {
@@ -334,6 +344,48 @@ mod tests {
             Some(WorldEvent::SeaLevel(2))
         ));
         assert_eq!(rng.state, 0x3039);
+    }
+
+    #[test]
+    fn large_storm_origins_require_a_complete_first_ring_and_matching_terrain() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let origin = PlotId(5);
+        let edge = PlotId(4);
+        for (kind, terrain, adjacent_terrain, feature) in [
+            (DisasterKind::Blizzard, Terrain::Snow, Terrain::Tundra, None),
+            (
+                DisasterKind::Hurricane,
+                Terrain::Ocean,
+                Terrain::Ocean,
+                Some(Feature::Ice),
+            ),
+        ] {
+            for wrap in [false, true] {
+                game.board = Board::new(4, 4, wrap, Plot::default());
+                let tile = game.board.get_mut(origin).unwrap();
+                tile.terrain = terrain;
+                tile.feature = feature;
+                assert!(stock_storm_origin_eligible(&game, kind, 1, origin));
+                assert!(!stock_storm_origin_eligible(&game, kind, 3, origin));
+
+                let tile = game.board.get_mut(edge).unwrap();
+                tile.terrain = adjacent_terrain;
+                tile.hills = kind == DisasterKind::Blizzard;
+                tile.feature = feature;
+                assert!(stock_storm_origin_eligible(&game, kind, 3, origin));
+                assert!(stock_storm_origin_eligible(&game, kind, 1, edge));
+                assert_eq!(stock_storm_origin_eligible(&game, kind, 3, edge), wrap);
+            }
+
+            game.board = Board::new(1, 3, true, Plot::default());
+            let origin = PlotId(1);
+            let tile = game.board.get_mut(origin).unwrap();
+            tile.terrain = terrain;
+            tile.feature = feature;
+            assert_eq!(game.board.neighbors(origin).len(), 2);
+            assert!(stock_storm_origin_eligible(&game, kind, 3, origin));
+        }
     }
 
     #[test]

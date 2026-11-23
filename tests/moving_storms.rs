@@ -62,6 +62,106 @@ fn no_new_storm(game: &mut Game) {
     game.rng.gameplay = Rng::new(0);
 }
 
+fn scheduled_storm_fixture(rules: &Ruleset, terrain: Terrain) -> Game {
+    let mut game = fixture(rules, terrain, false);
+    game.systems.geography.wonders.clear();
+    game.systems.environment.events.clear();
+    game.systems.environment.volcano_sites = Some(Vec::new());
+    game.turn += 1;
+    game.world.turn_limit = 21;
+    game
+}
+
+#[test]
+fn a_world_ticket_without_a_storm_origin_records_history_without_a_location_draw() {
+    let rules = Ruleset::stock();
+    for (seed, ticket, kind) in [
+        (0, 0, DisasterKind::Blizzard),
+        (8, 11, DisasterKind::Tornado),
+    ] {
+        let mut game = scheduled_storm_fixture(&rules, Terrain::Grassland);
+        let plot = plot(7, 7);
+        game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+            kind: "farm".into(),
+            pillaged: false,
+        });
+        game.rng.gameplay = Rng::stock_gameplay(seed);
+        let mut expected = game.rng.clone();
+        assert_eq!(expected.gameplay.below(200), Some(ticket));
+
+        environment::on_round(&rules, &mut game);
+
+        let history = [Event::StormWithoutOrigin {
+            turn: game.turn,
+            end_turn: game.turn + 3,
+            kind,
+            severity: 1,
+        }];
+        assert_eq!(game.systems.environment.events, history);
+        assert!(game.systems.environment.weather.is_empty());
+        assert!(game.systems.environment.hazards.is_empty());
+        assert!(
+            !game
+                .board
+                .get(plot)
+                .unwrap()
+                .improvement
+                .as_ref()
+                .unwrap()
+                .pillaged
+        );
+        assert_eq!(game.rng, expected);
+
+        let mut restored: Game =
+            serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        assert_eq!(restored.systems.environment.events, history);
+        assert!(environment::validate_state(&rules, &restored).is_ok());
+        restored.systems.environment.events[0] = Event::StormWithoutOrigin {
+            turn: game.turn,
+            end_turn: game.turn + 2,
+            kind,
+            severity: 1,
+        };
+        assert_eq!(
+            environment::validate_state(&rules, &restored),
+            Err("invalid storm history without origin".into())
+        );
+    }
+}
+
+#[test]
+fn a_hurricane_uses_one_location_draw_in_plot_order_including_ice() {
+    let rules = Ruleset::stock();
+    // The world tickets all select Category 4 Hurricane at this board size.
+    for (seed, ticket, index, locations) in [
+        (16, 22, 0, vec![plot(6, 4)]),
+        (16, 22, 2, vec![plot(11, 1), plot(1, 3), plot(6, 4)]),
+        (51, 20, 1, vec![plot(11, 1), plot(1, 3), plot(6, 4)]),
+        (86, 19, 0, vec![plot(11, 1), plot(1, 3), plot(6, 4)]),
+    ] {
+        let mut game = scheduled_storm_fixture(&rules, Terrain::Coast);
+        for &id in locations.iter().rev() {
+            let tile = game.board.get_mut(id).unwrap();
+            tile.terrain = Terrain::Ocean;
+            tile.feature = Some(c6_sim::model::Feature::Ice);
+        }
+        game.rng.gameplay = Rng::stock_gameplay(seed);
+        let mut expected = game.rng.clone();
+        assert_eq!(expected.gameplay.below(200), Some(ticket));
+        assert_eq!(expected.gameplay.below(locations.len() as u32), Some(index));
+
+        environment::on_round(&rules, &mut game);
+
+        let (kind, center, severity, _) = last_disaster(&game);
+        assert_eq!(
+            (kind, center, severity),
+            (DisasterKind::Hurricane, locations[index as usize], 1)
+        );
+        assert_eq!(game.systems.environment.weather[0].plot, center);
+        assert_eq!(game.rng, expected);
+    }
+}
+
 #[test]
 fn storm_genesis_follows_terrain_even_when_the_tile_has_hills() {
     let rules = Ruleset::stock();

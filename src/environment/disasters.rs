@@ -117,6 +117,32 @@ pub(super) fn storm_direction(game: &Game, origin: PlotId) -> usize {
     (storm_step_seed(game, origin) % 6) as usize
 }
 
+pub(super) fn stock_storm_origin_eligible(
+    game: &Game,
+    kind: DisasterKind,
+    severity: u32,
+    plot: PlotId,
+) -> bool {
+    if (kind == DisasterKind::Tornado && severity == 1) || !disaster_eligible(game, kind, plot) {
+        return false;
+    }
+    if severity != 3 || !matches!(kind, DisasterKind::Blizzard | DisasterKind::Hurricane) {
+        return true;
+    }
+    let Some(center) = game.board.hex(plot) else {
+        return false;
+    };
+    // Check all six coordinate slots before collapsing any wrapped aliases.
+    let mut eligible_neighbor = false;
+    for direction in 0..Hex::DIRECTIONS.len() {
+        let Some(neighbor) = game.board.id_at(center.neighbor(direction)) else {
+            return false;
+        };
+        eligible_neighbor |= disaster_eligible(game, kind, neighbor);
+    }
+    eligible_neighbor
+}
+
 impl StormProfile {
     fn add_footprint(
         self,
