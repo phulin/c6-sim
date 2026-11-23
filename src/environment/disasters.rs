@@ -79,23 +79,6 @@ pub(super) struct StormProfile {
     pub(super) severe: bool,
 }
 
-#[derive(Clone, Copy)]
-#[repr(u8)]
-pub(super) enum StormStrength {
-    Full = 100,
-    Half = 50,
-}
-
-impl StormStrength {
-    fn hits(self, roll: u8, odds: u8) -> bool {
-        let denominator = match self {
-            Self::Full => 8,
-            Self::Half => 16,
-        };
-        roll % denominator < odds
-    }
-}
-
 impl DisasterKind {
     /// The player-facing name of this moving storm at the given simulator severity.
     pub fn storm_name(self, severity: u32) -> Option<&'static str> {
@@ -256,13 +239,12 @@ impl StormProfile {
         }
     }
 
-    pub(super) fn impact(
+    pub(super) fn authored_impact(
         self,
         kind: DisasterKind,
         tile: &Plot,
         seed: u64,
         id: PlotId,
-        strength: StormStrength,
     ) -> StormImpact {
         // Per-plot effects remain stable regardless of visitation and consume no RNG draws.
         let [improvement, destruction, district, food, production, ..] =
@@ -289,15 +271,11 @@ impl StormProfile {
             _ => (0, 0),
         };
         StormImpact {
-            pillage_improvement: strength.hits(improvement, if self.severe { 8 } else { 5 }),
-            destroy_improvement: self.severe && strength.hits(destruction, 3),
-            pillage_district: strength.hits(district, if self.severe { 5 } else { 2 }),
-            food: if strength.hits(food, food_odds) {
-                100
-            } else {
-                0
-            },
-            production: if strength.hits(production, production_odds) {
+            pillage_improvement: improvement % 8 < if self.severe { 8 } else { 5 },
+            destroy_improvement: self.severe && destruction % 8 < 3,
+            pillage_district: district % 8 < if self.severe { 5 } else { 2 },
+            food: if food % 8 < food_odds { 100 } else { 0 },
+            production: if production % 8 < production_odds {
                 100
             } else {
                 0

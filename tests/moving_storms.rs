@@ -155,6 +155,9 @@ fn a_hurricane_uses_one_location_draw_in_plot_order_including_ice() {
         assert_eq!(expected.gameplay.below(200), Some(ticket));
         assert_eq!(expected.gameplay.below(locations.len() as u32), Some(index));
         expected.gameplay.below(5);
+        for _ in 0..35 {
+            expected.gameplay.below(100);
+        }
 
         environment::on_round(&rules, &mut game);
 
@@ -282,7 +285,7 @@ fn a_scheduled_storm_records_endpoints_and_spends_the_draw_that_rejects_a_step()
     environment::on_round(&rules, &mut game);
     let (kind, center, level, _) = last_disaster(&game);
     assert_eq!((kind, center, level), (DisasterKind::Hurricane, origin, 1));
-    assert_eq!(game.rng.gameplay.state, 3_066_891_580);
+    assert_eq!(game.rng.gameplay.state, 3_144_913_707);
     let started = &game.systems.environment.storm_tracks[0];
     assert!(started.is_active());
     assert_eq!(started.preview_direction, 2);
@@ -304,12 +307,12 @@ fn a_scheduled_storm_records_endpoints_and_spends_the_draw_that_rejects_a_step()
     assert_eq!(game.systems.environment.citizen_name_usage[&actor][28], 1);
     assert!(started.affected.is_empty());
 
-    // The first continuation pays 1, 2, 2 and 2 points, then rejects (8, 2).
+    // The first continuation pays 1, 2, 2 and 2 points, then rejects (3, 7).
     // The ship lies in two of the accepted footprints and takes damage once.
     for id in [plot(7, 6), plot(7, 5)] {
         game.board.get_mut(id).unwrap().terrain = Terrain::Ocean;
     }
-    let later_ship_plot = plot(7, 3);
+    let later_ship_plot = plot(4, 7);
     game.board.get_mut(later_ship_plot).unwrap().terrain = Terrain::Coast;
     let first_ship = game.units.insert(Unit {
         owner: actor,
@@ -321,17 +324,18 @@ fn a_scheduled_storm_records_endpoints_and_spends_the_draw_that_rejects_a_step()
     game.world.turn_limit = 100_001;
     game.turn += 1;
     environment::on_round(&rules, &mut game);
-    assert_eq!(game.rng.gameplay.state, 1_566_906_663);
+    // The world draw still consumes a no-event ticket after the preview.
+    assert_eq!(game.rng.gameplay.state, 361_008_211);
     assert_eq!(game.units.get(first_ship).unwrap().hp, 60);
     let first = &game.systems.environment.storm_tracks[0];
     assert_eq!(
         first.endpoints[1],
         StormEndpoint {
             turn: start_turn + 1,
-            plot: plot(7, 3)
+            plot: plot(4, 7)
         }
     );
-    assert_eq!(first.preview_direction, 5);
+    assert_eq!(first.preview_direction, 2);
     assert_eq!(first.affected[0], plot(7, 6));
     assert!(first.affected.contains(&origin));
 
@@ -352,7 +356,7 @@ fn a_scheduled_storm_records_endpoints_and_spends_the_draw_that_rejects_a_step()
         serde_json::to_vec(&game).unwrap(),
         serde_json::to_vec(&restored).unwrap()
     );
-    assert_eq!(game.rng.gameplay.state, 3_078_935_673);
+    assert_eq!(game.rng.gameplay.state, 1_652_125_769);
     assert_eq!(game.units.get(later_ship).unwrap().hp, 100);
     let finished = &game.systems.environment.storm_tracks[0];
     assert!(!finished.is_active());
@@ -360,10 +364,10 @@ fn a_scheduled_storm_records_endpoints_and_spends_the_draw_that_rejects_a_step()
         finished.endpoints[2],
         StormEndpoint {
             turn: start_turn + 2,
-            plot: plot(5, 3)
+            plot: plot(1, 7)
         }
     );
-    assert_eq!(finished.preview_direction, 0);
+    assert_eq!(finished.preview_direction, 3);
     assert_eq!(finished.end_turn, start_turn + 3);
     assert_eq!(game.systems.environment.events.len(), 3);
 }

@@ -26,6 +26,7 @@ mod meteors;
 mod power;
 mod reactors;
 mod scheduler;
+mod storm_effects;
 mod storm_tracks;
 mod volcano_names;
 mod volcanoes;
@@ -1187,14 +1188,7 @@ fn resolve_disaster_footprint(
     affected: Vec<PlotId>,
     protection: (bool, bool),
 ) {
-    apply_disaster_footprint(
-        rules,
-        game,
-        occurrence,
-        &affected,
-        protection,
-        StormStrength::Full,
-    );
+    apply_disaster_footprint(rules, game, occurrence, &affected, protection);
     occurrence.record(game, affected);
 }
 
@@ -1204,7 +1198,6 @@ fn apply_disaster_footprint(
     occurrence: DisasterOccurrence,
     affected: &[PlotId],
     (dam_protected, bath_protected): (bool, bool),
-    storm_strength: StormStrength,
 ) {
     let DisasterOccurrence {
         kind,
@@ -1247,7 +1240,7 @@ fn apply_disaster_footprint(
             .flatten();
         let storm_impact = storm
             .zip(storm_seed)
-            .map(|(storm, seed)| storm.impact(kind, tile, seed, id, storm_strength));
+            .map(|(storm, seed)| storm.authored_impact(kind, tile, seed, id));
         let volcanic_destruction =
             !infrastructure_immune && kind == DisasterKind::Volcano && severity == 3;
         let ruin_improvement = volcanic_destruction

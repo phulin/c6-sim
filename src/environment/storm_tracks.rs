@@ -1,6 +1,6 @@
 use super::{
-    DisasterOccurrence, STORM_LIFETIME, StormProfile, StormStrength, apply_disaster_footprint,
-    disaster_eligible,
+    DisasterOccurrence, STORM_LIFETIME, StormProfile, disaster_eligible,
+    storm_effects::{self, StormStrength},
 };
 use crate::{
     ids::{PlayerId, PlotId},
@@ -203,14 +203,7 @@ pub(super) fn begin(
     let affected = profile.stock_footprint(game, plot);
     let mut history = affected.clone();
     history.sort_unstable();
-    apply_disaster_footprint(
-        rules,
-        game,
-        occurrence,
-        &affected,
-        (false, false),
-        StormStrength::Full,
-    );
+    storm_effects::apply(rules, game, occurrence, &affected, StormStrength::Full);
     occurrence.record(game, history);
 }
 
@@ -255,14 +248,7 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game) {
             if !footprint.is_empty() {
                 affected.extend(&footprint);
                 let occurrence = DisasterOccurrence::new(kind, plot, severity);
-                apply_disaster_footprint(
-                    rules,
-                    game,
-                    occurrence,
-                    &footprint,
-                    (false, false),
-                    strength,
-                );
+                storm_effects::apply(rules, game, occurrence, &footprint, strength);
             }
         }
         let preview_direction = preview(game, plot);
@@ -399,6 +385,9 @@ mod tests {
                 kind.storm_profile(1).unwrap(),
             );
             assert_eq!(expected.native_below(5), 0);
+            for _ in 0..5 {
+                expected.native_below(100);
+            }
             assert_eq!(game.rng.gameplay, expected);
             assert_eq!(
                 game.systems.environment.storm_tracks[0].preview_direction,
@@ -414,8 +403,15 @@ mod tests {
             for round in 1..=2 {
                 game.turn += 1;
                 advance(&rules, &mut game);
-                for _ in 0..expected_movement_draws {
+                for step in 0..expected_movement_draws {
                     expected.native_below(2);
+                    if round == 1 && step == 0 {
+                        for _ in 0..4 {
+                            expected.native_below(100);
+                        }
+                        assert_eq!(expected.native_below(100), 41);
+                        assert_eq!(expected.native_below(20), 11);
+                    }
                 }
                 expected.native_below(5);
                 assert_eq!(game.rng.gameplay, expected);
@@ -425,7 +421,7 @@ mod tests {
                 assert_eq!(track.affected, if wrap { vec![plot] } else { vec![] });
                 assert_eq!(
                     game.units.get(ship).unwrap().hp,
-                    if wrap { 60 } else { 100 }
+                    if wrap { 49 } else { 100 }
                 );
             }
         }
