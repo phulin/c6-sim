@@ -203,6 +203,7 @@ fn deity_roles_drive_starting_rosters_walls_combat_and_xp() {
     let context = Experience::CityAttack {
         reduced_to_zero: true,
         already_zero: false,
+        opponent: PlayerKind::Major,
     };
     for (actor, hard_combat, easy_combat, hard_xp, easy_xp) in [
         (FIRST, 4, -1, 15, 10),

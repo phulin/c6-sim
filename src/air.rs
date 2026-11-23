@@ -654,8 +654,42 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             from: u.plot,
             to: plot,
         };
-        let city_was_zero =
-            matches!(target,Target::City(id) if game.cities.get(id).is_some_and(|c|c.hp<=0));
+        let target_site = match target {
+            Target::City(id) => Some(FortifiedSiteId::City(id)),
+            Target::District(id) => Some(FortifiedSiteId::District(id)),
+            Target::Unit(_) => None,
+        }
+        .map(|site| fortifications::site(rules, game, site).unwrap());
+        let unit_experience = match target {
+            Target::Unit(id) => {
+                use crate::tactics::{AttackMethod, unit_experience_strength};
+                let attacker_definition = &rules.units[u.kind.as_str()];
+                let defender = game.units.get(id).unwrap();
+                let defender_definition = &rules.units[defender.kind.as_str()];
+                let method = if defender_definition.domain == Domain::Air {
+                    AttackMethod::Melee
+                } else if attacker_definition.ranged > attacker_definition.bombard {
+                    AttackMethod::Ranged
+                } else if attacker_definition.bombard > attacker_definition.ranged {
+                    AttackMethod::Bombard
+                } else {
+                    AttackMethod::Melee
+                };
+                Some((
+                    id,
+                    unit_experience_strength(game, unit, u, attacker_definition, method),
+                    unit_experience_strength(
+                        game,
+                        id,
+                        defender,
+                        defender_definition,
+                        AttackMethod::Melee,
+                    ),
+                    method != AttackMethod::Melee,
+                ))
+            }
+            _ => None,
+        };
         let opponent_kind = game.players.get(defender_owner).unwrap().kind;
         let stats = crate::query::unit_stats(rules, game, unit).unwrap();
         let diplomacy = match target {
@@ -737,14 +771,8 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                 }
             }
             Target::City(_) | Target::District(_) => {
-                let site = match target {
-                    Target::City(id) => FortifiedSiteId::City(id),
-                    Target::District(id) => FortifiedSiteId::District(id),
-                    _ => unreachable!(),
-                };
-                let outer_defenses_remaining =
-                    fortifications::site(rules, game, site).unwrap().remaining;
-                let wall_amount = if outer_defenses_remaining > 0 {
+                let site = target_site.as_ref().unwrap();
+                let wall_amount = if site.remaining > 0 {
                     let roll = roll_damage_base(&mut game.rng.gameplay);
                     Some(CombatDamageRoll::from_fixed_strengths(
                         attack.into(),
@@ -757,7 +785,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                 fortifications::damage_rolled(
                     rules,
                     game,
-                    site,
+                    site.id,
                     Some(attacker_owner),
                     fortifications::Damage {
                         inner_amount: Some(rolled_damage),
@@ -770,44 +798,48 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                 );
             }
         }
-        let context = match target {
-            Target::Unit(id) => crate::tactics::Experience::Unit {
-                own_strength: attack,
-                enemy_strength: defense.rounded(),
-                ranged: true,
-                initiated: true,
-                defeated_enemy: !game.units.contains(id),
-                opponent: opponent_kind,
-            },
-            Target::District(_) => crate::tactics::Experience::CityAttack {
-                reduced_to_zero: false,
-                already_zero: false,
-            },
-            Target::City(id) => crate::tactics::Experience::CityAttack {
-                reduced_to_zero: game.cities.get(id).is_some_and(|c| c.hp <= 0),
-                already_zero: city_was_zero,
-            },
-        };
-        let gain = crate::tactics::experience_gain(rules, game, unit, context);
-        if let Target::Unit(id) = target
-            && game.units.contains(id)
-        {
+        if let Some((id, attack_strength, defense_strength, ranged)) = unit_experience {
+            let gain = crate::tactics::experience_gain(
+                rules,
+                game,
+                unit,
+                crate::tactics::Experience::Unit {
+                    own_strength: attack_strength,
+                    enemy_strength: defense_strength,
+                    ranged,
+                    initiated: true,
+                    defeated_enemy: defender_lost,
+                    opponent: opponent_kind,
+                },
+            );
             let defensive_gain = crate::tactics::experience_gain(
                 rules,
                 game,
                 id,
                 crate::tactics::Experience::Unit {
-                    own_strength: defense.rounded(),
-                    enemy_strength: attack,
-                    ranged: true,
+                    own_strength: defense_strength,
+                    enemy_strength: attack_strength,
+                    ranged,
                     initiated: false,
                     defeated_enemy: false,
                     opponent: game.players.get(actor).unwrap().kind,
                 },
             );
             crate::tactics::award_experience(game, id, defensive_gain);
+            crate::tactics::award_experience(game, unit, gain);
+        } else {
+            let gain = crate::tactics::experience_gain(
+                rules,
+                game,
+                unit,
+                crate::tactics::Experience::CityAttack {
+                    reduced_to_zero: false,
+                    already_zero: target_site.unwrap().inner_hp <= 0,
+                    opponent: opponent_kind,
+                },
+            );
+            crate::tactics::award_experience(game, unit, gain);
         }
-        crate::tactics::award_experience(game, unit, gain);
     }
     complete_operation(rules, game, combat_events)
 }

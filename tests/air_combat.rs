@@ -977,20 +977,27 @@ fn aa_support_is_same_owner_adjacent_and_embarked_units_only_support() {
 #[test]
 fn strongest_selection_includes_only_each_owners_legitimate_support() {
     let (r, mut g, bomber, target, main) = aa_fixture();
-    // Owner2's90-strength naval unit plus three adjacent embarked AA beats
-    // Owner1's unsupported100-strength SAM. Its XP identifies the selection.
+    // The 90-strength Destroyer and its three adjacent AA supporters beat the
+    // other owner's unsupported 100-strength Mobile SAM.
     let naval = unit(&mut g, 2, "destroyer", 3);
     let adjacent: Vec<_> = g.board.neighbors(PlotId(3)).into_iter().take(3).collect();
     for plot in adjacent {
         let helper = unit(&mut g, 2, "anti_air_gun", plot.0);
         g.units.get_mut(helper).unwrap().embarked = true;
     }
+    let mut naval_only = g.clone();
+    naval_only.units.get_mut(main).unwrap().embarked = true;
+    let naval_result = bomber_hp_after(&r, naval_only, bomber, target);
+    let mut sam_only = g.clone();
+    sam_only.units.get_mut(naval).unwrap().embarked = true;
+    assert!(naval_result < bomber_hp_after(&r, sam_only, bomber, target));
     let mut sim = c6_sim::engine::Simulator {
         rules: r.into(),
         game: g,
     };
     sim.execute(PlayerId(0), order(bomber, target)).unwrap();
-    assert!(sim.game.units.get(naval).unwrap().experience > 0);
+    assert_eq!(sim.game.units.get(bomber).unwrap().hp, naval_result);
+    assert_eq!(sim.game.units.get(naval).unwrap().experience, 0);
     assert_eq!(sim.game.units.get(main).unwrap().experience, 0);
 }
 #[test]

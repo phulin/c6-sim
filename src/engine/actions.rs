@@ -2236,40 +2236,50 @@ fn combat(
     let shared_defender = opponent.and_then(|other| {
         crate::civilization::enkidu::recipient(rules, game, other, attacker.owner)
     });
-    let attacker_context = crate::tactics::Experience::Unit {
-        own_strength: attack,
-        enemy_strength: defense.rounded(),
-        ranged,
-        initiated: true,
-        defeated_enemy: victim_lost,
-        opponent: game.players.get(owner).unwrap().kind,
-    };
-    let defender_context = crate::tactics::Experience::Unit {
-        own_strength: defense.rounded(),
-        enemy_strength: attack,
-        ranged,
-        initiated: false,
-        defeated_enemy: attacker.hp <= retaliation,
-        opponent: game.players.get(attacker.owner).unwrap().kind,
-    };
-    let attacker_xp = if opponent.is_some() {
-        crate::tactics::experience_gain(rules, game, id, attacker_context)
+    let (attacker_xp, defender_xp) = if let Some((other, defender)) =
+        opponent.zip(defender.as_ref())
+    {
+        let attack_strength =
+            crate::tactics::unit_experience_strength(game, id, &attacker, attacker_def, method);
+        let defense_strength = crate::tactics::unit_experience_strength(
+            game,
+            other,
+            defender,
+            &rules.units[defender.kind.as_str()],
+            crate::tactics::AttackMethod::Melee,
+        );
+        let attacker_context = crate::tactics::Experience::Unit {
+            own_strength: attack_strength,
+            enemy_strength: defense_strength,
+            ranged,
+            initiated: true,
+            defeated_enemy: victim_lost,
+            opponent: game.players.get(owner).unwrap().kind,
+        };
+        let defender_context = crate::tactics::Experience::Unit {
+            own_strength: defense_strength,
+            enemy_strength: attack_strength,
+            ranged,
+            initiated: false,
+            defeated_enemy: false,
+            opponent: game.players.get(attacker.owner).unwrap().kind,
+        };
+        let attacker_xp = crate::tactics::experience_gain(rules, game, id, attacker_context);
+        let defender_xp = crate::tactics::experience_gain(rules, game, other, defender_context);
+        for (recipient, context) in [
+            (shared_attacker, attacker_context),
+            (shared_defender, defender_context),
+        ] {
+            if let Some(recipient) = recipient {
+                let gain =
+                    crate::tactics::shared_experience_gain(rules, game, recipient.unit, context);
+                crate::civilization::enkidu::share_xp(game, Some(recipient), gain);
+            }
+        }
+        (attacker_xp, defender_xp)
     } else {
-        0
+        (0, 0)
     };
-    let defender_xp = opponent.map_or(0, |other| {
-        crate::tactics::experience_gain(rules, game, other, defender_context)
-    });
-    if opponent.is_some() {
-        let gain = shared_attacker.map_or(0, |r| {
-            crate::tactics::shared_experience_gain(rules, game, r.unit, attacker_context)
-        });
-        crate::civilization::enkidu::share_xp(game, shared_attacker, gain);
-    }
-    let gain = shared_defender.map_or(0, |r| {
-        crate::tactics::shared_experience_gain(rules, game, r.unit, defender_context)
-    });
-    crate::civilization::enkidu::share_xp(game, shared_defender, gain);
     crate::tactics::update_recovery_after_action(game, id);
     let u = game.units.get_mut(id).unwrap();
     u.hp -= retaliation;
@@ -2348,25 +2358,14 @@ fn combat(
                     melee: can_defeat_district,
                 },
             );
-            let xp = crate::tactics::experience_gain(
-                rules,
-                game,
-                id,
-                crate::tactics::Experience::CityAttack {
-                    reduced_to_zero,
-                    already_zero,
-                },
-            );
+            let context = crate::tactics::Experience::CityAttack {
+                reduced_to_zero: !ranged && reduced_to_zero,
+                already_zero: ranged && already_zero,
+                opponent: game.players.get(owner).unwrap().kind,
+            };
+            let xp = crate::tactics::experience_gain(rules, game, id, context);
             let shared_gain = shared_attacker.map_or(0, |r| {
-                crate::tactics::shared_experience_gain(
-                    rules,
-                    game,
-                    r.unit,
-                    crate::tactics::Experience::CityAttack {
-                        reduced_to_zero,
-                        already_zero,
-                    },
-                )
+                crate::tactics::shared_experience_gain(rules, game, r.unit, context)
             });
             crate::tactics::award_experience(game, id, xp);
             crate::civilization::enkidu::share_xp(game, shared_attacker, shared_gain);

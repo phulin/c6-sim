@@ -875,7 +875,8 @@ fn oligarchy_class_strength_installed_xp_and_real_attack() {
             attacker,
             c6_sim::tactics::Experience::CityAttack {
                 reduced_to_zero: true,
-                already_zero: false
+                already_zero: false,
+                opponent: c6_sim::model::PlayerKind::Major,
             }
         ),
         12
@@ -903,7 +904,8 @@ fn oligarchy_class_strength_installed_xp_and_real_attack() {
             attacker,
             c6_sim::tactics::Experience::CityAttack {
                 reduced_to_zero: true,
-                already_zero: false
+                already_zero: false,
+                opponent: c6_sim::model::PlayerKind::Major,
             }
         ),
         10

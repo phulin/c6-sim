@@ -418,34 +418,52 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
         killed_a,
         killed_d,
     );
-    xp(
-        rules,
-        game,
-        attacker,
-        shared_a,
-        Experience::Unit {
-            own_strength: attack,
-            enemy_strength: defense,
-            ranged: !fighter,
-            initiated,
-            defeated_enemy: killed_d,
-            opponent: game.players.get(d.owner).unwrap().kind,
-        },
-    );
-    xp(
-        rules,
-        game,
-        defender,
-        shared_d,
-        Experience::Unit {
-            own_strength: defense,
-            enemy_strength: attack,
-            ranged: !fighter,
-            initiated: !initiated,
-            defeated_enemy: killed_a,
-            opponent: game.players.get(a.owner).unwrap().kind,
-        },
-    );
+    if fighter {
+        let attack_strength = crate::tactics::unit_experience_strength(
+            game,
+            attacker,
+            &a,
+            &rules.units[a.kind.as_str()],
+            AttackMethod::Melee,
+        );
+        let defense_strength = crate::tactics::unit_experience_strength(
+            game,
+            defender,
+            &d,
+            &rules.units[d.kind.as_str()],
+            AttackMethod::Melee,
+        );
+        xp(
+            rules,
+            game,
+            attacker,
+            shared_a,
+            Experience::Unit {
+                own_strength: attack_strength,
+                enemy_strength: defense_strength,
+                ranged: false,
+                initiated,
+                defeated_enemy: initiated && killed_d,
+                opponent: game.players.get(d.owner).unwrap().kind,
+            },
+        );
+        if initiated {
+            xp(
+                rules,
+                game,
+                defender,
+                shared_d,
+                Experience::Unit {
+                    own_strength: defense_strength,
+                    enemy_strength: attack_strength,
+                    ranged: false,
+                    initiated: false,
+                    defeated_enemy: false,
+                    opponent: game.players.get(a.owner).unwrap().kind,
+                },
+            );
+        }
+    }
     if let Some((attacker, defender)) = main_combatants {
         crate::npc::on_unit_combat(game, attacker, defender);
     }

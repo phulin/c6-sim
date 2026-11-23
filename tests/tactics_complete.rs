@@ -1287,6 +1287,7 @@ fn experience_uses_strength_ratio_training_and_city_and_barbarian_boundaries() {
             tactics::Experience::CityAttack {
                 reduced_to_zero: true,
                 already_zero: false,
+                opponent: PlayerKind::Major,
             }
         ),
         15
@@ -1299,6 +1300,7 @@ fn experience_uses_strength_ratio_training_and_city_and_barbarian_boundaries() {
             tactics::Experience::CityAttack {
                 reduced_to_zero: false,
                 already_zero: true,
+                opponent: PlayerKind::Major,
             }
         ),
         0

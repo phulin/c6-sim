@@ -1,4 +1,4 @@
-//! Independent simulator XP profile; no native parity claim.
+//! Combat experience through the query and combat command paths.
 use c6_sim::{
     air::{self, Command as AirCommand, Target},
     content::stock_ruleset,
@@ -71,6 +71,7 @@ fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId, hp: i32) -> UnitId {
         plot,
         hp,
         movement: c6_sim::MovementPoints::from_whole(10),
+        movement_start: Some(c6_sim::MovementPoints::from_whole(10)),
         attacks_remaining: 1,
         experience: 15,
         training_experience_percent: 50,
@@ -85,7 +86,7 @@ fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId, hp: i32) -> UnitId {
         .insert(id, 50);
     id
 }
-fn city(g: &mut Game, owner: u32, plot: u32) {
+fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
     let id = g.cities.insert(City {
         owner: PlayerId(owner),
         founder: PlayerId(owner),
@@ -97,6 +98,7 @@ fn city(g: &mut Game, owner: u32, plot: u32) {
     g.players.get_mut(PlayerId(owner)).unwrap().cities.push(id);
     g.board.get_mut(PlotId(plot)).unwrap().city = Some(id);
     g.board.get_mut(PlotId(plot)).unwrap().owner = Some(PlayerId(owner));
+    id
 }
 fn encounter(opponent: PlayerKind, ranged: bool, initiated: bool, kill: bool) -> Experience {
     Experience::Unit {
@@ -107,6 +109,202 @@ fn encounter(opponent: PlayerKind, ranged: bool, initiated: bool, kill: bool) ->
         defeated_enemy: kill,
         opponent,
     }
+}
+
+#[test]
+fn unit_experience_ceilings_use_fixed_point_strength_and_separate_effects() {
+    let (r, mut g) = fixture(false, PlayerKind::Major);
+    let id = unit(&mut g, 0, "warrior", PlotId(0), 100);
+    let u = g.units.get_mut(id).unwrap();
+    u.training_experience_percent = 1;
+    g.systems
+        .culture
+        .people_effects
+        .unit_experience_percent
+        .insert(id, 46);
+    let gain = |own_strength, enemy_strength| {
+        tactics::experience_gain(
+            &r,
+            &g,
+            id,
+            Experience::Unit {
+                own_strength,
+                enemy_strength,
+                ranged: true,
+                initiated: false,
+                defeated_enemy: false,
+                opponent: PlayerKind::Major,
+            },
+        )
+    };
+    assert_eq!(gain(0, 1), 0);
+    assert_eq!(gain(1, -2), 0);
+    // A ratio smaller than one fixed-point step contributes zero.
+    assert_eq!(gain(400, 1), 2);
+    assert_eq!(gain(256, 1), 4);
+    // Aggregating the percentages before quantizing would award six here.
+    assert_eq!(gain(20, 21), 5);
+    assert_eq!(gain(1, 30), 8);
+
+    assert_eq!(
+        tactics::experience_gain(
+            &r,
+            &g,
+            id,
+            Experience::Unit {
+                own_strength: 20,
+                enemy_strength: 0,
+                ranged: true,
+                initiated: false,
+                defeated_enemy: false,
+                opponent: PlayerKind::FreeCities,
+            }
+        ),
+        1
+    );
+}
+
+#[test]
+fn ordinary_unit_combat_experience_uses_the_selected_uninjured_strengths() {
+    for (kind, mode, defender_kind, attacker_hp, defender_formation, expected) in [
+        ("warrior", AttackMode::Melee, "warrior", 75, 1, (4, 3)),
+        ("archer", AttackMode::Ranged, "swordsman", 100, 1, (4, 2)),
+        ("archer", AttackMode::Ranged, "warrior", 100, 2, (4, 2)),
+        ("catapult", AttackMode::Bombard, "swordsman", 100, 1, (3, 2)),
+    ] {
+        let (r, mut g) = fixture(false, PlayerKind::Major);
+        let from = PlotId(0);
+        let to = g.board.neighbors(from)[0];
+        g.board.get_mut(to).unwrap().hills = true;
+        let attacker = unit(&mut g, 0, kind, from, attacker_hp);
+        let defender = unit(&mut g, 1, defender_kind, to, 100);
+        g.systems
+            .tactics
+            .units
+            .entry(defender)
+            .or_default()
+            .formation = defender_formation;
+        for (owner, id) in [(PlayerId(0), attacker), (PlayerId(1), defender)] {
+            g.players.get_mut(owner).unwrap().government = "chiefdom".into();
+            g.units.get_mut(id).unwrap().training_experience_percent = 0;
+            g.systems
+                .culture
+                .people_effects
+                .unit_experience_percent
+                .remove(&id);
+        }
+        let mut sim = Simulator {
+            rules: Arc::new(r),
+            game: g,
+        };
+        sim.execute(
+            PlayerId(0),
+            Command::Attack {
+                mode,
+                attacker,
+                target: AttackTarget::Unit(defender),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                sim.game.units.get(attacker).unwrap().experience - 15,
+                sim.game.units.get(defender).unwrap().experience - 15
+            ),
+            expected,
+            "{kind} against {defender_kind} in formation {defender_formation}"
+        );
+    }
+}
+
+#[test]
+fn city_center_experience_distinguishes_ranged_depletion_from_melee_capture() {
+    for (kind, mode) in [
+        ("archer", AttackMode::Ranged),
+        ("catapult", AttackMode::Bombard),
+    ] {
+        let (r, mut g) = fixture(false, PlayerKind::Major);
+        let plot = PlotId(0);
+        let city = city(&mut g, 1, plot.0);
+        g.cities.get_mut(city).unwrap().hp = 1;
+        g.cities.get_mut(city).unwrap().territory.insert(plot);
+        let neighbors = g.board.neighbors(plot);
+        let ranged = unit(&mut g, 0, kind, neighbors[0], 100);
+        let melee = unit(&mut g, 0, "warrior", neighbors[1], 100);
+        let mut sim = Simulator {
+            rules: Arc::new(r),
+            game: g,
+        };
+        let attack = Command::Attack {
+            mode,
+            attacker: ranged,
+            target: AttackTarget::City(city),
+        };
+        sim.execute(PlayerId(0), attack.clone()).unwrap();
+        assert_eq!(sim.game.cities.get(city).unwrap().hp, 0);
+        assert_eq!(sim.game.units.get(ranged).unwrap().experience, 22);
+        let u = sim.game.units.get_mut(ranged).unwrap();
+        u.attacks_remaining = 1;
+        u.movement = u.movement_start.unwrap();
+        sim.execute(PlayerId(0), attack).unwrap();
+        assert_eq!(sim.game.units.get(ranged).unwrap().experience, 22);
+
+        sim.execute(
+            PlayerId(0),
+            Command::Attack {
+                mode: AttackMode::Melee,
+                attacker: melee,
+                target: AttackTarget::City(city),
+            },
+        )
+        .unwrap();
+        assert_eq!(sim.game.cities.get(city).unwrap().owner, PlayerId(0));
+        assert_eq!(sim.game.units.get(melee).unwrap().experience, 37);
+    }
+}
+
+#[test]
+fn free_city_attacks_scale_reduced_base_experience_and_city_strikes_award_two() {
+    let (r, mut g) = fixture(false, PlayerKind::FreeCities);
+    let plot = PlotId(0);
+    let city = city(&mut g, 1, plot.0);
+    let center = g.districts.insert(District {
+        city,
+        kind: "city_center".into(),
+        plot,
+        ..Default::default()
+    });
+    g.cities.get_mut(city).unwrap().districts.push(center);
+    g.board.get_mut(plot).unwrap().district = Some(center);
+    g.districts
+        .get_mut(center)
+        .unwrap()
+        .buildings
+        .install("ancient_walls".into());
+    let from = g.board.neighbors(plot)[0];
+    let attacker = unit(&mut g, 0, "archer", from, 100);
+    let mut sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    sim.execute(
+        PlayerId(0),
+        Command::Attack {
+            mode: AttackMode::Ranged,
+            attacker,
+            target: AttackTarget::City(city),
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(attacker).unwrap().experience, 18);
+
+    let strike = tactics::Command::CityRangedAttack {
+        city,
+        target: attacker,
+    };
+    tactics::validate(&sim.rules, &sim.game, PlayerId(1), &strike).unwrap();
+    tactics::apply(&sim.rules, &mut sim.game, PlayerId(1), strike);
+    assert_eq!(sim.game.units.get(attacker).unwrap().experience, 20);
 }
 #[test]
 fn first_promotion_boundary_distinguishes_barbarians_free_cities_and_major_players() {
@@ -123,7 +321,7 @@ fn first_promotion_boundary_distinguishes_barbarians_free_cities_and_major_playe
                 PlayerKind::Major,
                 PlayerKind::CityState,
             ] {
-                let limited = (xp >= 15 || level > 0)
+                let limited = level > 0
                     && (opponent == PlayerKind::FreeCities
                         || opponent == PlayerKind::Barbarian && !caesar);
                 for ranged in [false, true] {
@@ -141,10 +339,10 @@ fn first_promotion_boundary_distinguishes_barbarians_free_cities_and_major_playe
                                     1
                                 } else {
                                     // 100% base + 50 training + 50 retired person + 20 oligarchy.
-                                    let base: f64 = if kill { 2.0 } else { 1.0 }
-                                        + if ranged { 1.0 } else { 2.0 }
-                                        + if initiated { 1.0 } else { 0.0 };
-                                    (base * 2.2).round().min(8.0) as u32
+                                    let base: u32 = if kill { 2 } else { 1 }
+                                        + if ranged { 1 } else { 2 }
+                                        + u32::from(initiated);
+                                    (base * (256 + 128 + 128 + 51)).div_ceil(256).min(8)
                                 }
                                 .min(room),
                                 "{caesar} {opponent:?} {xp} {level} {ranged} {initiated} {kill}"
@@ -296,14 +494,12 @@ fn ordinary_kills_and_retaliation_keep_the_actual_opposing_kind() {
             )
             .unwrap();
             let xp = s.game.units.get(survivor).unwrap().experience - 15;
-            if kind == PlayerKind::FreeCities {
-                assert_eq!(xp, 1);
-            } else {
-                assert!(
-                    (2..=8).contains(&xp),
-                    "{kind:?}, retaliation={retaliation}, xp={xp}"
-                );
-            }
+            let expected_xp = match (kind, retaliation) {
+                (PlayerKind::FreeCities, _) => 1,
+                (_, true) => 7,
+                _ => 8,
+            };
+            assert_eq!(xp, expected_xp, "{kind:?}, retaliation={retaliation}");
             assert!(!s.game.units.contains(if retaliation { a } else { b }));
             assert_eq!(s.game.rng, expected);
             let snapshot = serde_json::to_vec(&s.game).unwrap();
@@ -347,7 +543,7 @@ fn air_kills_and_fighter_interception_preserve_opponent_kind() {
         air::apply(&sim.rules, &mut sim.game, PlayerId(0), c);
         assert!(!sim.game.units.contains(victim));
         let gain = sim.game.units.get(plane).unwrap().experience - 15;
-        assert_eq!(gain, if kind == PlayerKind::FreeCities { 1 } else { 5 });
+        assert_eq!(gain, if kind == PlayerKind::FreeCities { 1 } else { 7 });
 
         // Caesar's defending fighter kills a hostile delivery bomber: identity
         // must survive both the interception branch and defeat cleanup.
@@ -372,7 +568,7 @@ fn air_kills_and_fighter_interception_preserve_opponent_kind() {
         air::apply(&r, &mut g, PlayerId(1), strike);
         assert!(!g.units.contains(bomber));
         let gain = g.units.get(fighter).unwrap().experience - 15;
-        assert_eq!(gain, if kind == PlayerKind::FreeCities { 1 } else { 8 });
+        assert_eq!(gain, if kind == PlayerKind::FreeCities { 1 } else { 7 });
         assert_eq!(g.units.get(target).unwrap().hp, 100);
     }
 }
@@ -390,7 +586,7 @@ fn defensive_air_xp_and_anti_air_xp_keep_the_opposing_kind() {
             let bomber = unit(
                 &mut g,
                 1,
-                "bomber",
+                if anti_air { "fighter" } else { "bomber" },
                 PlotId(0),
                 if anti_air { 1 } else { 100 },
             );
@@ -408,14 +604,12 @@ fn defensive_air_xp_and_anti_air_xp_keep_the_opposing_kind() {
             air::validate(&r, &g, PlayerId(1), &strike).unwrap();
             air::apply(&r, &mut g, PlayerId(1), strike);
             let gain = g.units.get(recipient).unwrap().experience - 15;
-            if kind == PlayerKind::FreeCities {
-                assert_eq!(gain, 1);
-            } else {
-                assert!(
-                    (2..=8).contains(&gain),
-                    "{kind:?}, anti_air={anti_air}, gain={gain}"
-                );
-            }
+            let expected = match (kind, anti_air) {
+                (_, true) => 0,
+                (PlayerKind::FreeCities, false) => 1,
+                _ => 7,
+            };
+            assert_eq!(gain, expected, "{kind:?}, anti_air={anti_air}");
             assert_eq!(g.units.contains(bomber), !anti_air);
         }
     }

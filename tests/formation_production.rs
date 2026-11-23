@@ -457,7 +457,23 @@ fn training_percentage_admission_and_extreme_combat_gain() {
         s.game.units.get(unit).unwrap().training_experience_bonus(),
         i32::MAX
     );
-    assert!(tactics::experience_gain(&s.rules, &s.game, unit, Experience::CityDefense) > 2);
+    assert_eq!(
+        tactics::experience_gain(
+            &s.rules,
+            &s.game,
+            unit,
+            Experience::CityAttack {
+                reduced_to_zero: false,
+                already_zero: false,
+                opponent: PlayerKind::Major,
+            },
+        ),
+        tactics::experience_required(0)
+    );
+    assert_eq!(
+        tactics::experience_gain(&s.rules, &s.game, unit, Experience::CityDefense),
+        2
+    );
 }
 #[test]
 fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {

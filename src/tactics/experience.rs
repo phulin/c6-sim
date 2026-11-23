@@ -3,21 +3,45 @@ use super::*;
 #[derive(Clone, Copy, Debug)]
 pub enum Experience {
     Unit {
+        /// Pre-encounter strength for the selected attack method or melee defense.
         own_strength: i32,
         enemy_strength: i32,
         /// XP encounter category, independent of promotion damage-method matching.
         ranged: bool,
         initiated: bool,
         defeated_enemy: bool,
-        /// Actual opposing player category; Free Cities are not Barbarians.
+        /// The opposing unit's player category.
         opponent: PlayerKind,
     },
     CityAttack {
+        /// The melee attack ended with no Garrison Health.
         reduced_to_zero: bool,
+        /// A non-melee attack started with no Garrison Health.
         already_zero: bool,
+        opponent: PlayerKind,
     },
     CityDefense,
 }
+
+pub(crate) fn unit_experience_strength(
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    definition: &crate::rules::UnitDef,
+    method: AttackMethod,
+) -> i32 {
+    let base = match method {
+        AttackMethod::Melee => crate::query::unit_base_melee_defense(game, unit, definition),
+        AttackMethod::Ranged => definition.ranged,
+        AttackMethod::Bombard => definition.bombard,
+        _ => unreachable!("ordinary combat experience uses a unit attack method"),
+    };
+    if base <= 0 {
+        return base;
+    }
+    base.saturating_add(formation_base_strength(game, id))
+}
+
 fn experience_room(game: &Game, id: UnitId, unit: &Unit) -> u32 {
     if unit.promotion_ready || free_promotion_count(game, id) > 0 {
         return 0;
@@ -32,10 +56,7 @@ fn experience_room(game: &Game, id: UnitId, unit: &Unit) -> u32 {
 /// Award ordinary XP up to the next promotion and return the amount earned.
 /// Legacy totals above that threshold remain intact.
 pub(crate) fn award_experience(game: &mut Game, id: UnitId, amount: u32) -> u32 {
-    if amount == 0 {
-        return 0;
-    }
-    let Some(unit) = game.units.get(id) else {
+    let Some(unit) = game.units.get(id).filter(|unit| unit.hp > 0 && amount > 0) else {
         return 0;
     };
     let gain = amount.min(experience_room(game, id, unit));
@@ -71,12 +92,42 @@ fn experience_gain_inner(
     if room == 0 {
         return 0;
     }
-    let Some(_) = game.players.get(u.owner) else {
+    if u.hp <= 0
+        || game
+            .players
+            .get(u.owner)
+            .is_none_or(|player| player.kind == PlayerKind::Barbarian)
+    {
         return 0;
-    };
+    }
     let Some(d) = rules.units.get(u.kind.as_str()) else {
         return 0;
     };
+    if matches!(
+        d.class,
+        UnitClass::Civilian
+            | UnitClass::Religious
+            | UnitClass::Support
+            | UnitClass::GiantDeathRobot
+    ) {
+        return 0;
+    }
+    if matches!(
+        context,
+        Experience::Unit {
+            initiated: false,
+            ..
+        } | Experience::CityDefense
+    ) && ![
+        AttackMethod::Melee,
+        AttackMethod::Ranged,
+        AttackMethod::Bombard,
+    ]
+    .into_iter()
+    .any(|method| unit_experience_strength(game, id, u, d, method) > 0)
+    {
+        return 0;
+    }
     let initiated = !shared
         && matches!(
             context,
@@ -85,20 +136,6 @@ fn experience_gain_inner(
                 ..
             } | Experience::CityAttack { .. }
         );
-    if let Experience::Unit { opponent, .. } = context {
-        let limited = match opponent {
-            PlayerKind::Barbarian => {
-                !crate::civilization::complete::full_barbarian_experience(rules, game, u.owner)
-            }
-            PlayerKind::FreeCities => true,
-            PlayerKind::Major | PlayerKind::CityState => false,
-        };
-        let first_threshold =
-            experience_required_at_speed(0, crate::environment::speed_percent(game));
-        if limited && (u.experience >= first_threshold || promotion_level(game, id) > 0) {
-            return 1;
-        }
-    }
     let (base, capped) = match context {
         Experience::Unit {
             own_strength,
@@ -106,58 +143,76 @@ fn experience_gain_inner(
             ranged,
             initiated,
             defeated_enemy,
-            ..
+            opponent,
         } => {
-            let ratio = f64::from(enemy_strength.max(1)) / f64::from(own_strength.max(1));
+            let limited = match opponent {
+                PlayerKind::Barbarian => {
+                    !crate::civilization::complete::full_barbarian_experience(rules, game, u.owner)
+                }
+                PlayerKind::FreeCities => true,
+                PlayerKind::Major | PlayerKind::CityState => false,
+            };
+            if limited && promotion_level(game, id) > 0 {
+                return 1;
+            }
+            if own_strength <= 0 || enemy_strength <= 0 {
+                return 0;
+            }
+            let ratio =
+                (1 + u64::from(defeated_enemy)) * enemy_strength as u64 * 256 / own_strength as u64;
             (
-                ratio * if defeated_enemy { 2.0 } else { 1.0 }
-                    + if ranged { 1.0 } else { 2.0 }
-                    + if initiated { 1.0 } else { 0.0 },
+                ratio.div_ceil(256) + if ranged { 1 } else { 2 } + u64::from(initiated),
                 true,
             )
         }
         Experience::CityAttack {
             already_zero: true, ..
-        } => (0.0, false),
+        } => (0, false),
+        Experience::CityAttack {
+            opponent: PlayerKind::FreeCities,
+            ..
+        } if promotion_level(game, id) > 0 => (1, false),
         Experience::CityAttack {
             reduced_to_zero: true,
             ..
-        } => (10.0, false),
-        Experience::CityAttack { .. } => (3.0, false),
-        Experience::CityDefense => (2.0, false),
+        } => (10, false),
+        Experience::CityAttack { .. } => (3, false),
+        Experience::CityDefense => return 2.min(room),
     };
-    let mut percent = 100
-        + i64::from(crate::setup::game_difficulty::modifiers(game, u.owner).experience)
-        + i64::from(inherited_experience_percent(rules, game, id))
-        + crate::government::abilities(rules, game, u.owner)
-            .map_or(0, |a| i64::from(a.experience_percent))
+    // General effects, government and attacker-only bonuses contribute
+    // independently rounded increments to the fixed-point multiplier.
+    let quantize = |percent: i32| (percent as f32 * (0.01 * 256.0)).floor() as i128;
+    let mut multiplier = 256
+        + quantize(crate::setup::game_difficulty::modifiers(game, u.owner).experience)
+        + quantize(u.training_experience_bonus())
+        + quantize(crate::civilization::complete::experience_percent(
+            rules, game, id,
+        ))
+        + quantize(crate::culture::unit_retirement_bonuses(rules, game, id).2)
+        + quantize(
+            crate::government::abilities(rules, game, u.owner).map_or(0, |a| a.experience_percent),
+        )
         + crate::ordinary_content::active_policy_effects(rules, game, u.owner)
             .filter_map(|e| {
                 if let crate::ordinary_content::PolicyEffect::Experience { class, percent } = e {
-                    (class.is_none() || *class == Some(d.class)).then_some(i64::from(*percent))
+                    (class.is_none() || *class == Some(d.class)).then_some(quantize(*percent))
                 } else {
                     None
                 }
             })
-            .sum::<i64>()
-        + 50 * i64::from(crate::environment::golden_dedication(
-            game,
-            u.owner,
-            crate::environment::Dedication::ToArms,
-        ));
+            .sum::<i128>();
     if initiated {
-        percent += i64::from(crate::diplomacy::citystate_attack_experience_percent(
+        multiplier += quantize(crate::diplomacy::citystate_attack_experience_percent(
             game, u.owner,
         ));
     }
     if d.domain == Domain::Air {
-        percent += i64::from(crate::environment::air_experience_percent(game, u.owner)) - 100;
+        multiplier +=
+            quantize(crate::environment::air_experience_percent(game, u.owner) as i32 - 100);
     }
-    let gain = (base * percent.max(0) as f64 / 100.0)
-        .round()
-        .clamp(0.0, f64::from(u32::MAX)) as u32;
-    let gain = if capped { gain.min(8) } else { gain };
-    gain.min(room)
+    let gain = (u128::from(base) * multiplier.max(0) as u128).div_ceil(256);
+    let limit = if capped { room.min(8) } else { room };
+    gain.min(u128::from(limit)) as u32
 }
 
 #[derive(Clone, Copy)]
