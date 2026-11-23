@@ -2,10 +2,15 @@ use crate::{
     culture,
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Unit},
-    query,
+    query::{
+        self,
+        movement::observed::{Facts, Occupant},
+    },
     rules::{Domain, FormationClass, Ruleset, UnitDef},
     tactics,
 };
+
+const PLOT_UNIT_LIMIT: usize = 1;
 
 // Native plot membership is independent of the movement occupancy layers.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,18 +54,71 @@ pub(super) fn overstacked_with<'g, I: Iterator<Item = &'g Unit>>(
 ) -> bool {
     tactics::movement_participants(game, id)
         .filter_map(|member| game.units.get(member).filter(|unit| unit.hp > 0))
-        .any(|unit| member_overstacked(rules, game, unit, units_at(unit.plot), &includes_person))
+        .any(|unit| {
+            // Skip Turn's roster includes the subject itself.
+            let candidates = units_at(unit.plot)
+                .filter(|candidate| candidate.plot == unit.plot && candidate.hp > 0);
+            member_has_placement_count(
+                rules,
+                game,
+                unit,
+                unit.plot,
+                candidates,
+                &includes_person,
+                PLOT_UNIT_LIMIT + 1,
+            )
+        })
 }
 
-fn member_overstacked<'g>(
+pub(super) fn route_plot_full(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    members: &[(UnitId, Unit)],
+    plot: PlotId,
+    occupants: &[Occupant<'_>],
+) -> bool {
+    members
+        .iter()
+        .filter(|(_, unit)| unit.hp > 0)
+        .any(|(_, unit)| {
+            let candidates = occupants.iter().filter_map(|occupant| {
+                if facts
+                    .game
+                    .systems
+                    .air
+                    .aircraft
+                    .get(&occupant.id)
+                    .is_some_and(|aircraft| matches!(aircraft.base, crate::air::Base::Carrier(_)))
+                {
+                    return None;
+                }
+                let other = rules.units.get(occupant.kind)?;
+                if other.can_trade {
+                    return None;
+                }
+                facts.game.units.get(occupant.id)
+            });
+            member_has_placement_count(
+                rules,
+                facts.game,
+                unit,
+                plot,
+                candidates,
+                |owner, plot| owner == facts.actor() || facts.visible(plot),
+                PLOT_UNIT_LIMIT,
+            )
+        })
+}
+
+fn member_has_placement_count<'g>(
     rules: &Ruleset,
     game: &Game,
     unit: &Unit,
+    plot: PlotId,
     units: impl Iterator<Item = &'g Unit>,
     includes_person: impl Fn(PlayerId, PlotId) -> bool,
+    count: usize,
 ) -> bool {
-    const LIMIT: usize = 1;
-
     let layer = PlotLayer::for_kind(&unit.kind);
     if matches!(layer, PlotLayer::Trader | PlotLayer::Spy) {
         return false;
@@ -69,11 +127,8 @@ fn member_overstacked<'g>(
         return false;
     };
 
-    // The subject is in the candidate list and must pass the same checks.
     let units = units.filter_map(|candidate| {
-        if candidate.plot != unit.plot
-            || candidate.hp <= 0
-            || PlotLayer::for_kind(&candidate.kind) != layer
+        if PlotLayer::for_kind(&candidate.kind) != layer
             || query::at_war(game, unit.owner, candidate.owner)
         {
             return None;
@@ -90,9 +145,9 @@ fn member_overstacked<'g>(
 
     let people = game.systems.culture.people.iter().filter_map(|person| {
         // Linked Prophets are already in the unit store.
-        let (plot, _) = person.on_map()?;
+        let (at, _) = person.on_map()?;
         if layer != PlotLayer::Default
-            || plot != unit.plot
+            || at != plot
             || person.charges == 0
             || !includes_person(person.owner, plot)
             || query::at_war(game, unit.owner, person.owner)
@@ -112,10 +167,14 @@ fn member_overstacked<'g>(
         counts.then_some(())
     });
 
-    units.chain(people).nth(LIMIT).is_some()
+    units.chain(people).nth(count - 1).is_some()
 }
 
-fn shares_formation_type(definition: &UnitDef, domain: Domain, class: FormationClass) -> bool {
+pub(crate) fn shares_formation_type(
+    definition: &UnitDef,
+    domain: Domain,
+    class: FormationClass,
+) -> bool {
     domain != Domain::Air
         && definition.domain == domain
         && !definition.can_trade

@@ -5,7 +5,7 @@ use super::{
     control_member, cost_profile, fact_formation_transition_cap, fact_step_cost,
     fact_zone_of_control, formation_affordability, formation_ignores_zone_of_control,
     member_affordability, member_can_attack, member_cost_for, movement_start, stock_control_domain,
-    stock_fact_zone_of_control, stock_truth_zone_of_control, truth_formation_transition_cap,
+    stock_route_controlled, stock_truth_zone_of_control, truth_formation_transition_cap,
 };
 use crate::{
     MovementPoints,
@@ -245,37 +245,19 @@ pub(crate) fn route_transit_edge(
         cost = cost.combine(peer?);
     }
     let mut cost = cost.with_tunnel()?;
-    if stock && !formation_ignores_zone_of_control(rules, facts.game, members[0].0) {
-        let first = control_member(facts.game, members[0].0);
-        let (_, mover) = members.iter().find(|(id, _)| *id == first)?;
-        let before =
-            stock_control_domain(rules, members.iter().map(|(_, unit)| (unit, unit.embarked)))?;
-        if passing_through {
-            let after = stock_control_domain(
-                rules,
-                members
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (_, unit))| (unit, embarked & (1 << index) != 0)),
-            )?;
-            if stock_fact_zone_of_control(
-                rules,
-                facts,
-                published,
-                (first, mover),
-                (to, None),
-                after,
-            ) {
-                return None;
-            }
+    if stock {
+        if passing_through
+            && stock_route_controlled(rules, facts, published, members, (to, None), Some(embarked))
+        {
+            return None;
         }
-        cost.stop = stock_fact_zone_of_control(
+        cost.stop = stock_route_controlled(
             rules,
             facts,
             published,
-            (first, mover),
+            members,
             (to, destination_plot),
-            before,
+            None,
         );
     }
     let can_attack = members

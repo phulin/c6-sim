@@ -2054,6 +2054,77 @@ pub(crate) fn route_price(
     Some(cost.price)
 }
 
+pub(crate) fn stock_route_has_moved(rules: &Ruleset, facts: Facts<'_>, id: UnitId) -> bool {
+    if let Some(group) = tactics::active_escort(rules, facts.game, id) {
+        return group.has_moved(rules, facts.game);
+    }
+    facts.owned_unit(id).is_some_and(|unit| {
+        tactics::escort_movement_marked(facts.game, id)
+            || movement_start(rules, facts.game, id, unit).is_some_and(|full| unit.movement < full)
+    })
+}
+
+/// Formation pace on a disclosed surface when a path advances to the next turn.
+pub(crate) fn stock_route_allowance(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    members: &[(UnitId, Unit)],
+    plot: PlotId,
+    embarked: u8,
+) -> Option<MovementPoints> {
+    let tile = facts.tile(plot)?;
+    let individual = |member| {
+        let (index, (_, unit)) = members
+            .iter()
+            .enumerate()
+            .find(|(_, (id, _))| *id == member)?;
+        super::personal_movement_on_surface(
+            rules,
+            facts.game,
+            member,
+            unit,
+            (plot, tile, facts.movement_bonus(unit.owner, tile)),
+            embarked & (1 << index) != 0,
+        )
+    };
+    let id = members.first()?.0;
+    if let Some(group) = tactics::active_escort(rules, facts.game, id) {
+        Some(group.movement_allowance(rules, facts.game, |member| {
+            individual(member).unwrap_or_default()
+        }))
+    } else {
+        individual(id)
+    }
+}
+
+pub(crate) fn stock_route_controlled(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    published: bool,
+    members: &[(UnitId, Unit)],
+    target: (PlotId, Option<PlotId>),
+    arrival: Option<u8>,
+) -> bool {
+    let id = members[0].0;
+    if formation_ignores_zone_of_control(rules, facts.game, id) {
+        return false;
+    }
+    let first = control_member(facts.game, id);
+    let Some((_, mover)) = members.iter().find(|(id, _)| *id == first) else {
+        return false;
+    };
+    stock_control_domain(
+        rules,
+        members.iter().enumerate().map(|(index, (_, unit))| {
+            let embarked = arrival.map_or(unit.embarked, |bits| bits & (1 << index) != 0);
+            (unit, embarked)
+        }),
+    )
+    .is_some_and(|domain| {
+        stock_fact_zone_of_control(rules, facts, published, (first, mover), target, domain)
+    })
+}
+
 fn fact_embarked_after(rules: &Ruleset, facts: Facts<'_>, unit: &Unit, to: PlotId) -> Option<bool> {
     let definition = rules.units.get(unit.kind.as_str())?;
     let water = super::is_water(facts.tile(to)?);

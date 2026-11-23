@@ -9,10 +9,12 @@ use crate::{
     visibility,
 };
 
-mod hold_placement;
+pub(crate) mod hold_placement;
 pub(crate) mod policy;
 mod routes;
-pub(crate) use routes::{plan_exploration_route, plan_move_to_route, validate_move_to_endpoint};
+pub(crate) use routes::{
+    PlannedRoute, plan_exploration_route, plan_move_to_route, validate_move_to_endpoint,
+};
 
 pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {
     route_definition(rules, unit).is_some()

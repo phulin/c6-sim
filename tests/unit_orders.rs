@@ -2989,7 +2989,7 @@ fn move_to_keeps_sorted_suggestions_and_route_ties_on_a_narrow_wrapped_map() {
     assert_eq!(view.move_to_suggestions(unit), [1, 2, 3, 4, 5].map(PlotId));
     assert_eq!(
         view.plan_move_to(unit, PlotId(4)),
-        Some(vec![PlotId(2), PlotId(4)])
+        Some(vec![PlotId(3), PlotId(4)])
     );
 
     let player = sim.game.players.get_mut(OWNER).unwrap();
@@ -2997,6 +2997,107 @@ fn move_to_keeps_sorted_suggestions_and_route_ties_on_a_narrow_wrapped_map() {
     player.known_plots.remove(&PlotId(3));
     let view = sim.player_view().unwrap();
     assert_eq!(view.move_to_suggestions(unit), [2, 4, 5].map(PlotId));
+}
+
+fn equal_move_to_routes(watch_destination: bool) -> (Simulator, UnitId, [PlotId; 4]) {
+    use c6_sim::hex::Hex;
+
+    let (mut sim, _) = move_to_fixture();
+    let board = &mut sim.game.board;
+    let (origin, stem, northwest, west, destination) = board
+        .ids()
+        .filter_map(|origin| {
+            let Hex { q, r } = board.hex(origin)?;
+            let stem = board.id_at(Hex { q, r: r - 1 })?;
+            let northwest = board.id_at(Hex { q, r: r - 2 })?;
+            let west = board.id_at(Hex { q: q - 1, r: r - 1 })?;
+            let destination = board.id_at(Hex { q: q - 1, r: r - 2 })?;
+            [origin, stem, northwest, west, destination]
+                .into_iter()
+                .flat_map(|plot| std::iter::once(plot).chain(board.neighbors(plot)))
+                .all(|plot| board.get(plot).is_some_and(|tile| tile.owner.is_none()))
+                .then_some((origin, stem, northwest, west, destination))
+        })
+        .next()
+        .unwrap();
+    let corridor = [origin, stem, northwest, west, destination];
+    for plot in corridor {
+        for neighbor in board.neighbors(plot) {
+            if !corridor.contains(&neighbor) {
+                board.get_mut(neighbor).unwrap().terrain = Terrain::Mountain;
+            }
+        }
+    }
+    let viewer = sim.game.players.get_mut(OWNER).unwrap();
+    for plot in corridor {
+        viewer
+            .known_plots
+            .insert(plot, board.get(plot).unwrap().clone());
+    }
+    let unit = add(&mut sim, OWNER, "warrior", origin);
+    if watch_destination {
+        add(&mut sim, OWNER, "builder", destination);
+    }
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    (sim, unit, [stem, northwest, west, destination])
+}
+
+#[test]
+fn move_to_retains_an_equal_cost_route_until_the_destination_is_revealed() {
+    for watch_destination in [true, false] {
+        let (mut sim, unit, [stem, northwest, west, destination]) =
+            equal_move_to_routes(watch_destination);
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.is_visible(destination), watch_destination);
+        assert_eq!(
+            view.plan_move_to(unit, destination),
+            Some(vec![stem, northwest, destination]),
+        );
+
+        let mut replanned = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        replanned
+            .execute(OWNER, Command::MoveUnit { unit, to: stem })
+            .unwrap();
+        let view = replanned.player_view().unwrap();
+        assert!(view.is_visible(destination));
+        assert_eq!(
+            view.plan_move_to(unit, destination),
+            Some(vec![west, destination]),
+        );
+
+        let report = sim
+            .execute(OWNER, Command::MoveTo { unit, destination })
+            .unwrap();
+        let moves: Vec<_> = report
+            .events
+            .iter()
+            .filter(|event| event.contains("moved to"))
+            .cloned()
+            .collect();
+        let branch = if watch_destination { northwest } else { west };
+        assert_eq!(
+            moves,
+            [stem, branch].map(|plot| format!("Unit {} moved to {}", unit.0, plot.0))
+        );
+        assert_eq!(
+            sim.game.units.get(unit).unwrap().standing_order,
+            StandingOrder::MoveTo { destination }
+        );
+
+        let mut replay =
+            Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+                .unwrap();
+        activate(&mut sim);
+        activate(&mut replay);
+        assert_eq!(sim.game.units.get(unit).unwrap().plot, destination);
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            replay.snapshot_json().unwrap()
+        );
+    }
 }
 
 #[test]
@@ -3049,8 +3150,23 @@ fn move_to_uses_weighted_terrain_and_stops_when_a_remembered_route_is_disconnect
     tile.hills = true;
     tile.feature = Some(c6_sim::model::Feature::Woods);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let view = sim.player_view().unwrap();
-    let route = view.plan_move_to(unit, line[2]).unwrap();
+    let stock = sim
+        .player_view()
+        .unwrap()
+        .plan_move_to(unit, line[2])
+        .unwrap();
+    assert_eq!(stock, [line[1], line[2]]);
+    let mut authored = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    Arc::make_mut(&mut authored.rules).id = "authored-move-to-cost".into();
+    authored.game.ruleset_id = authored.rules.id.clone();
+    let route = authored
+        .player_view()
+        .unwrap()
+        .plan_move_to(unit, line[2])
+        .unwrap();
     assert_eq!(route.len(), 3);
     assert!(!route.contains(&line[1]));
 

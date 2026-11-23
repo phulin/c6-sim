@@ -4,6 +4,7 @@ use super::{
     events::PublicationState,
 };
 use crate::{
+    content::STOCK_RULESET_ID,
     engine::Command,
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Phase, StandingOrder},
@@ -11,12 +12,20 @@ use crate::{
     query::movement::{self, Affordability, StepPlan},
     rules::{Domain, Ruleset},
     unit_orders::{
-        exploration_stop_reason, has_route_domain, plan_exploration_route, plan_move_to_route,
+        PlannedRoute, exploration_stop_reason, has_route_domain, plan_exploration_route,
+        plan_move_to_route,
     },
 };
 use std::collections::BTreeSet;
 
 const MAX_SEGMENTS_PER_ACTIVATION: usize = 64;
+
+struct RetainedRoute {
+    route: PlannedRoute,
+    offset: usize,
+    first_hidden: Option<usize>,
+    destination_was_hidden: bool,
+}
 
 fn blocked(rules: &Ruleset, game: &Game) -> bool {
     game.phase != Phase::Decisions
@@ -75,6 +84,7 @@ pub(super) fn advance(
     publication: &mut PublicationState,
 ) {
     let actor = game.active_player;
+    let mut retained: Option<RetainedRoute> = None;
     for step_index in 0..MAX_SEGMENTS_PER_ACTIVATION {
         let Some(unit) = game.units.get(id).filter(|u| u.owner == actor) else {
             return;
@@ -120,24 +130,73 @@ pub(super) fn advance(
         let view = view.with_published_sightings(publication.has_published_sightings());
         let facts = view.movement_facts();
         let published = view.has_published_sightings();
-        let route = match order {
+        let stock_move = rules.id == STOCK_RULESET_ID && !exploring;
+        let cached = retained.take();
+        let mut was_cached = false;
+        let next = match order {
             StandingOrder::MoveTo { destination } => {
-                plan_move_to_route(rules, facts, published, id, destination)
+                let mut intermediary = None;
+                let mut next = None;
+                if let Some(cached) = cached
+                    && let Some(segment) = cached.route.segment_from(cached.offset)
+                {
+                    let end = cached.offset + segment.len();
+                    if !cached.route.ready_through(end) {
+                        return;
+                    }
+                    if !(cached.destination_was_hidden && facts.visible(destination)) {
+                        let flagged = cached.first_hidden.is_some_and(|index| index < end)
+                            || cached.destination_was_hidden && segment.contains(&destination);
+                        if flagged {
+                            intermediary =
+                                cached.route.first_turn_end().filter(|&plot| plot != from);
+                        } else {
+                            was_cached = true;
+                            next = Some(cached);
+                        }
+                    }
+                }
+                next.or_else(|| {
+                    let route = intermediary
+                        .filter(|&plot| plot != destination)
+                        .and_then(|plot| plan_move_to_route(rules, facts, published, id, plot))
+                        .or_else(|| plan_move_to_route(rules, facts, published, id, destination))?;
+                    let first_hidden = stock_move
+                        .then(|| route.first_hidden(|plot| facts.visible(plot)))
+                        .flatten();
+                    Some(RetainedRoute {
+                        route,
+                        offset: 0,
+                        first_hidden,
+                        destination_was_hidden: stock_move && !facts.visible(destination),
+                    })
+                })
             }
             StandingOrder::AutomateExploration => {
-                plan_exploration_route(rules, facts, published, id)
+                plan_exploration_route(rules, facts, published, id).map(|route| RetainedRoute {
+                    route,
+                    offset: 0,
+                    first_hidden: None,
+                    destination_was_hidden: false,
+                })
             }
             _ => unreachable!(),
         };
-        let Some(route) = route else {
+        let Some(mut next) = next else {
             stop(game, id, "no reachable frontier was found", events);
             return;
         };
-        if !route.first_ready() {
-            // The route can clear the stack when the formation refreshes.
+        if next.offset == 0 && !next.route.first_ready() {
             return;
         }
-        let segment = route.first_segment();
+        let segment = if next.offset == 0 {
+            next.route.first_segment()
+        } else {
+            next.route
+                .segment_from(next.offset)
+                .expect("route contains a step")
+        };
+        let end = next.offset + segment.len();
         let to = *segment.last().expect("route has a step");
         let destination = match order {
             StandingOrder::MoveTo { destination } => destination,
@@ -165,6 +224,9 @@ pub(super) fn advance(
             // The destination is fixed by the observation. Any undisclosed
             // obstruction now settles as an attempted step.
             let Ok(mut plan) = movement::prepare_placement(rules, game, id, to, destination) else {
+                if was_cached {
+                    continue;
+                }
                 stop(game, id, "the plotted step is obstructed", events);
                 return;
             };
@@ -191,6 +253,7 @@ pub(super) fn advance(
                     ));
                     (true, false)
                 }
+                Err(_) if was_cached => continue,
                 blocked => {
                     let attempted = blocked.err().unwrap_or(to);
                     let attempt = MovementAttempt::new(id, from, attempted);
@@ -236,6 +299,13 @@ pub(super) fn advance(
             .is_none_or(|unit| unit.standing_order != order)
         {
             return;
+        }
+        if stock_move {
+            if next.first_hidden.is_some_and(|index| index < end) {
+                next.first_hidden = None;
+            }
+            next.offset = end;
+            retained = Some(next);
         }
         if exploring
             && let Some(passage) = &passage

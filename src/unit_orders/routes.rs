@@ -1,8 +1,10 @@
 //! Rebuild a route from disclosed map and unit facts.
 use crate::{
+    MovementPoints,
+    content::STOCK_RULESET_ID,
     hex::HexGeometry,
     ids::{PlotId, UnitId},
-    model::Terrain,
+    model::{Terrain, Unit},
     query::{
         Landing,
         movement::{
@@ -21,6 +23,8 @@ use std::{
 const MAX_EXPANDED_STATES: usize = 4_096;
 const MAX_TUNNEL_TILE_READS: usize = 16_384;
 
+mod stock;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Position {
     plot: PlotId,
@@ -33,6 +37,12 @@ struct Transit {
     current: Option<TransitBudget>,
 }
 
+struct Passage {
+    transit: Option<Transit>,
+    price: MovementPoints,
+    ready: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Node {
     position: Position,
@@ -41,13 +51,33 @@ struct Node {
 
 pub(crate) struct PlannedRoute {
     plots: Vec<PlotId>,
-    first_stop: usize,
+    stops: Vec<usize>,
     first_ready: bool,
+    first_turn_stop: Option<usize>,
 }
 
 impl PlannedRoute {
     pub(crate) fn first_segment(&self) -> &[PlotId] {
-        &self.plots[..self.first_stop]
+        self.segment_from(0).expect("route contains a segment")
+    }
+
+    pub(crate) fn segment_from(&self, offset: usize) -> Option<&[PlotId]> {
+        let stop = *self
+            .stops
+            .get(self.stops.partition_point(|&end| end <= offset))?;
+        self.plots.get(offset..stop)
+    }
+
+    pub(crate) fn first_turn_end(&self) -> Option<PlotId> {
+        self.first_turn_stop.map(|stop| self.plots[stop - 1])
+    }
+
+    pub(crate) fn ready_through(&self, end: usize) -> bool {
+        self.first_turn_stop.is_none_or(|stop| end <= stop)
+    }
+
+    pub(crate) fn first_hidden(&self, mut visible: impl FnMut(PlotId) -> bool) -> Option<usize> {
+        self.plots.iter().position(|&plot| !visible(plot))
     }
 
     pub(crate) fn first_ready(&self) -> bool {
@@ -90,6 +120,15 @@ pub(crate) fn plan_move_to_route(
     let geometry = facts.geometry()?;
     geometry.hex(destination)?;
     facts.tile(destination)?;
+    let goal = Goal::Destination(destination);
+    if rules.id == STOCK_RULESET_ID {
+        return stock::plan(
+            RouteSearch::new(rules, facts, published, id, goal)?,
+            geometry,
+            id,
+            destination,
+        );
+    }
     plan_route(
         rules,
         facts,
@@ -110,6 +149,241 @@ pub(crate) fn plan_exploration_route(
     plan_route(rules, facts, published, geometry, id, Goal::Frontier)
 }
 
+struct RouteSearch<'a, 'r> {
+    rules: &'r Ruleset,
+    facts: Facts<'a>,
+    published: bool,
+    goal: Goal,
+    members: Vec<(UnitId, Unit)>,
+    origin: Position,
+    occupants: BTreeMap<PlotId, Vec<Occupant<'a>>>,
+    can_use_tunnels: bool,
+    tunnel_reads: Cell<usize>,
+}
+
+impl<'a, 'r> RouteSearch<'a, 'r> {
+    fn new(
+        rules: &'r Ruleset,
+        facts: Facts<'a>,
+        published: bool,
+        id: UnitId,
+        goal: Goal,
+    ) -> Option<Self> {
+        let unit = facts.owned_unit(id)?;
+        if unit.hp <= 0
+            || matches!(goal, Goal::Destination(destination) if unit.plot == destination)
+            || !super::has_route_domain(rules, unit)
+        {
+            return None;
+        }
+        let group = facts.escort(id).ok()?;
+        // Index zero is the anchor when the route moves a formation.
+        let members = if let Some(group) = group {
+            group
+                .members()
+                .map(|member| {
+                    let unit = facts.owned_unit(member)?;
+                    super::has_route_domain(rules, unit).then(|| (member, unit.clone()))
+                })
+                .collect::<Option<Vec<_>>>()?
+        } else {
+            vec![(id, unit.clone())]
+        };
+        if members.iter().any(|(_, member)| member.plot != unit.plot) {
+            return None;
+        }
+        let can_use_tunnels = members
+            .iter()
+            .all(|(_, member)| rules.units[member.kind.as_str()].domain == Domain::Land);
+        let origin = Position {
+            plot: unit.plot,
+            embarked: members
+                .iter()
+                .enumerate()
+                .fold(0, |bits, (index, (_, unit))| {
+                    bits | (u8::from(unit.embarked) << index)
+                }),
+        };
+        Some(Self {
+            rules,
+            facts,
+            published,
+            goal,
+            members,
+            origin,
+            occupants: BTreeMap::new(),
+            can_use_tunnels,
+            tunnel_reads: Cell::new(MAX_TUNNEL_TILE_READS),
+        })
+    }
+
+    fn set_position(&mut self, position: Position) {
+        for (index, (_, member)) in self.members.iter_mut().enumerate() {
+            member.plot = position.plot;
+            member.embarked = position.embarked & (1 << index) != 0;
+        }
+    }
+
+    fn tunnel_exits(&self, plot: PlotId) -> Vec<PlotId> {
+        if !self.can_use_tunnels {
+            return Vec::new();
+        }
+        crate::movement::portals::known_exits(
+            self.rules,
+            self.facts.game,
+            self.facts.actor(),
+            plot,
+            |plot| {
+                let tile = self.facts.tile(plot)?;
+                if tile.terrain == Terrain::Mountain {
+                    let remaining = self.tunnel_reads.get().checked_sub(1)?;
+                    self.tunnel_reads.set(remaining);
+                }
+                Some(tile)
+            },
+        )
+    }
+
+    fn quote_passage(
+        &self,
+        (transit, at_origin): (Option<Transit>, bool),
+        edge: movement::RouteEdge,
+        embarked: u8,
+        passing_through: bool,
+    ) -> Option<Passage> {
+        let Self {
+            rules,
+            facts,
+            published,
+            members,
+            origin,
+            goal,
+            ..
+        } = self;
+        let (rules, facts, published) = (*rules, *facts, *published);
+        let refreshed = transit
+            .map(|progress| progress.refreshed)
+            .or_else(|| movement::route_transit_budget(rules, facts, members, origin.plot, true))?;
+        let current = if at_origin {
+            movement::route_transit_budget(rules, facts, members, origin.plot, false)
+        } else {
+            transit.and_then(|progress| progress.current)
+        };
+        let quote = |budget| {
+            movement::route_transit_edge(
+                rules,
+                facts,
+                published,
+                members,
+                edge,
+                (
+                    embarked,
+                    passing_through,
+                    match goal {
+                        Goal::Destination(destination) => Some(*destination),
+                        Goal::Frontier => None,
+                    },
+                ),
+                budget,
+            )
+        };
+        let (refreshed, price) = quote(refreshed)?;
+        let current = current.and_then(quote);
+        Some(Passage {
+            transit: passing_through.then_some(Transit {
+                refreshed,
+                current: current.map(|(budget, _)| budget),
+            }),
+            price,
+            ready: current.is_some(),
+        })
+    }
+
+    fn quote(
+        &mut self,
+        edge: movement::RouteEdge,
+    ) -> Option<(Position, Landing, movement::StepCost)> {
+        let Self {
+            rules,
+            facts,
+            published,
+            goal,
+            members,
+            ..
+        } = self;
+        let (rules, facts, published) = (*rules, *facts, *published);
+        let to = edge.to;
+        let tile = facts.tile(to)?;
+        let occupants = self.occupants.entry(to).or_insert_with(|| {
+            let mut at = Vec::new();
+            facts.units_at_with_publication(rules, to, published, |other| {
+                if !members.iter().any(|(member, _)| *member == other.id) {
+                    at.push(other);
+                }
+                false
+            });
+            at
+        });
+        if matches!(goal, Goal::Frontier)
+            && (tile.city.is_some() && tile.owner != Some(facts.actor())
+                || occupants.iter().any(|other| facts.at_war(other.owner)))
+        {
+            return None;
+        }
+        let mut landing = Landing::Open;
+        let mut cost: Option<movement::StepCost> = None;
+        let mut embarked = 0;
+        for (index, (id, member)) in members.iter().enumerate() {
+            let member_landing =
+                movement::fact_member_landing(rules, facts, *id, member, to, published, |test| {
+                    occupants.iter().copied().any(test)
+                });
+            landing = landing.combine(member_landing);
+            if landing == Landing::Blocked {
+                return None;
+            }
+            let (edge_cost, state) = movement::route_step(rules, facts, *id, member, edge)?;
+            cost = Some(cost.map_or(edge_cost, |cost| cost.combine(edge_cost)));
+            embarked |= u8::from(state) << index;
+        }
+        if members.len() > 1
+            && !crate::tactics::compatible_escort_members(
+                rules,
+                &members[0].1,
+                embarked & 1 != 0,
+                members
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .map(|(index, (_, member))| (member, embarked & (1 << index) != 0)),
+            )
+        {
+            return None;
+        }
+        Some((Position { plot: to, embarked }, landing, cost?))
+    }
+}
+
+fn route_edges<'a>(
+    adjacent: &'a [PlotId],
+    tunnel_exits: &'a [PlotId],
+) -> impl Iterator<Item = movement::RouteEdge> + 'a {
+    adjacent
+        .iter()
+        .copied()
+        .chain(
+            tunnel_exits
+                .iter()
+                .copied()
+                .filter(|to| !adjacent.contains(to)),
+        )
+        .map(|to| movement::RouteEdge {
+            to,
+            adjacent: adjacent.contains(&to),
+            tunnel: tunnel_exits.contains(&to),
+        })
+}
+
 fn plan_route(
     rules: &Ruleset,
     facts: Facts<'_>,
@@ -118,50 +392,14 @@ fn plan_route(
     id: UnitId,
     goal: Goal,
 ) -> Option<PlannedRoute> {
-    let unit = facts.owned_unit(id)?;
-    if unit.hp <= 0
-        || matches!(goal, Goal::Destination(destination) if unit.plot == destination)
-        || !super::has_route_domain(rules, unit)
-    {
-        return None;
-    }
-    let group = facts.escort(id).ok()?;
-    // Index zero is the anchor when the route moves a formation.
-    let mut members = if let Some(group) = group {
-        group
-            .members()
-            .map(|member| {
-                let unit = facts.owned_unit(member)?;
-                super::has_route_domain(rules, unit).then(|| (member, unit.clone()))
-            })
-            .collect::<Option<Vec<_>>>()?
-    } else {
-        vec![(id, unit.clone())]
-    };
-    if members.iter().any(|(_, member)| member.plot != unit.plot) {
-        return None;
-    }
-    let mut occupants = BTreeMap::<PlotId, Vec<Occupant<'_>>>::new();
-    let can_use_tunnels = members
-        .iter()
-        .all(|(_, member)| rules.units[member.kind.as_str()].domain == Domain::Land);
-    let origin_position = Position {
-        plot: unit.plot,
-        embarked: members
-            .iter()
-            .enumerate()
-            .fold(0, |bits, (index, (_, unit))| {
-                bits | (u8::from(unit.embarked) << index)
-            }),
-    };
+    let mut search = RouteSearch::new(rules, facts, published, id, goal)?;
     let origin = Node {
-        position: origin_position,
+        position: search.origin,
         transit: None,
     };
     let origin_cost = (0u64, 0u32);
     let mut paths = BTreeMap::from([(origin, (origin_cost, origin, true))]);
     let mut open = BinaryHeap::from([Reverse((origin_cost, origin))]);
-    let tunnel_reads = Cell::new(MAX_TUNNEL_TILE_READS);
     let mut expanded = 0;
     let mut adjacent_buffer = [PlotId(0); 6];
     while let Some(Reverse((distance, node))) = open.pop() {
@@ -169,10 +407,7 @@ fn plan_route(
             continue;
         }
         let position = node.position;
-        for (index, (_, member)) in members.iter_mut().enumerate() {
-            member.plot = position.plot;
-            member.embarked = position.embarked & (1 << index) != 0;
-        }
+        search.set_position(position);
         let adjacent = geometry.neighbors_into(position.plot, &mut adjacent_buffer);
         let reached_goal = node.transit.is_none()
             && match goal {
@@ -183,7 +418,8 @@ fn plan_route(
                         .copied()
                         .filter(|plot| {
                             facts.tile(*plot).is_none()
-                                && members
+                                && search
+                                    .members
                                     .iter()
                                     .all(|(_, member)| !facts.cliff(rules, member, *plot))
                         })
@@ -193,8 +429,9 @@ fn plan_route(
                     {
                         return Some(PlannedRoute {
                             plots: vec![to],
-                            first_stop: 1,
+                            stops: vec![1],
                             first_ready: true,
+                            first_turn_stop: None,
                         });
                     }
                     uncharted.is_some()
@@ -203,189 +440,60 @@ fn plan_route(
         if reached_goal {
             let mut cursor = node;
             let mut reverse_plots = Vec::new();
-            let mut after_first_stop = 0;
+            let mut reverse_stops = Vec::new();
             let mut first_ready = true;
             while cursor != origin {
                 if cursor.transit.is_none() {
-                    after_first_stop = reverse_plots.len();
+                    reverse_stops.push(reverse_plots.len());
                     first_ready = paths[&cursor].2;
                 }
                 reverse_plots.push(cursor.position.plot);
                 cursor = paths[&cursor].1;
             }
-            let first_stop = reverse_plots.len() - after_first_stop;
+            let stops = reverse_stops
+                .into_iter()
+                .rev()
+                .map(|after_stop| reverse_plots.len() - after_stop)
+                .collect();
             reverse_plots.reverse();
             return Some(PlannedRoute {
                 plots: reverse_plots,
-                first_stop,
+                stops,
                 first_ready,
+                first_turn_stop: None,
             });
         }
         if expanded == MAX_EXPANDED_STATES {
             break;
         }
         expanded += 1;
-        let tunnel_exits = if can_use_tunnels {
-            crate::movement::portals::known_exits(
-                rules,
-                facts.game,
-                facts.actor(),
-                position.plot,
-                |plot| {
-                    let tile = facts.tile(plot)?;
-                    if tile.terrain == Terrain::Mountain {
-                        let remaining = tunnel_reads.get().checked_sub(1)?;
-                        tunnel_reads.set(remaining);
-                    }
-                    Some(tile)
-                },
-            )
-        } else {
-            Vec::new()
-        };
-        for to in adjacent.iter().copied().chain(
-            tunnel_exits
-                .iter()
-                .copied()
-                .filter(|to| !adjacent.contains(to)),
-        ) {
-            let Some(tile) = facts.tile(to) else {
+        let tunnel_exits = search.tunnel_exits(position.plot);
+        for edge in route_edges(adjacent, &tunnel_exits) {
+            let Some((position, landing, cost)) = search.quote(edge) else {
                 continue;
             };
-            let occupants = occupants.entry(to).or_insert_with(|| {
-                let mut at = Vec::new();
-                if facts.visible(to) {
-                    facts.units_at_with_publication(rules, to, published, |other| {
-                        if !members.iter().any(|(member, _)| *member == other.id) {
-                            at.push(other);
-                        }
-                        false
-                    });
-                }
-                at
-            });
-            if matches!(goal, Goal::Frontier)
-                && (tile.city.is_some() && tile.owner != Some(facts.actor())
-                    || occupants.iter().any(|other| facts.at_war(other.owner)))
-            {
-                continue;
-            }
-            let edge = movement::RouteEdge {
-                to,
-                adjacent: adjacent.contains(&to),
-                tunnel: tunnel_exits.contains(&to),
-            };
-            let mut landing = Landing::Open;
-            let mut cost: Option<movement::StepCost> = None;
-            let mut embarked = 0;
-            for (index, (id, member)) in members.iter().enumerate() {
-                let member_landing = movement::fact_member_landing(
-                    rules,
-                    facts,
-                    *id,
-                    member,
-                    to,
-                    published,
-                    |test| occupants.iter().copied().any(test),
-                );
-                landing = landing.combine(member_landing);
-                if landing == Landing::Blocked {
-                    break;
-                }
-                let Some((edge_cost, state)) =
-                    movement::route_step(rules, facts, *id, member, edge)
-                else {
-                    landing = Landing::Blocked;
-                    break;
-                };
-                cost = Some(cost.map_or(edge_cost, |cost| cost.combine(edge_cost)));
-                embarked |= u8::from(state) << index;
-            }
-            if landing == Landing::Blocked {
-                continue;
-            }
-            if group.is_some()
-                && !crate::tactics::compatible_escort_members(
-                    rules,
-                    &members[0].1,
-                    embarked & 1 != 0,
-                    members
-                        .iter()
-                        .enumerate()
-                        .skip(1)
-                        .map(|(index, (_, member))| (member, embarked & (1 << index) != 0)),
-                )
-            {
-                continue;
-            }
-            let Some(mut price) =
-                cost.and_then(|cost| movement::route_price(rules, facts, &members, cost))
-            else {
+            let members = &search.members;
+            let embarked = position.embarked;
+            let Some(mut price) = movement::route_price(rules, facts, members, cost) else {
                 continue;
             };
             let passing_through = landing == Landing::PassThrough;
             let mut transit = None;
             let mut ready = true;
             if passing_through || node.transit.is_some() {
-                let Some(refreshed) =
-                    node.transit.map(|progress| progress.refreshed).or_else(|| {
-                        movement::route_transit_budget(
-                            rules,
-                            facts,
-                            &members,
-                            origin.position.plot,
-                            true,
-                        )
-                    })
-                else {
+                let Some(passage) = search.quote_passage(
+                    (node.transit, node == origin),
+                    edge,
+                    embarked,
+                    passing_through,
+                ) else {
                     continue;
                 };
-                let current = if node == origin {
-                    movement::route_transit_budget(
-                        rules,
-                        facts,
-                        &members,
-                        origin.position.plot,
-                        false,
-                    )
-                } else {
-                    node.transit.and_then(|progress| progress.current)
-                };
-                let quote = |budget| {
-                    movement::route_transit_edge(
-                        rules,
-                        facts,
-                        published,
-                        &members,
-                        edge,
-                        (
-                            embarked,
-                            passing_through,
-                            match goal {
-                                Goal::Destination(destination) => Some(destination),
-                                Goal::Frontier => None,
-                            },
-                        ),
-                        budget,
-                    )
-                };
-                let Some((refreshed, passage_price)) = quote(refreshed) else {
-                    continue;
-                };
-                let current = current.and_then(quote);
-                ready = current.is_some();
-                price = passage_price;
-                if passing_through {
-                    transit = Some(Transit {
-                        refreshed,
-                        current: current.map(|(budget, _)| budget),
-                    });
-                }
+                price = passage.price;
+                transit = passage.transit;
+                ready = passage.ready;
             }
-            let next = Node {
-                position: Position { plot: to, embarked },
-                transit,
-            };
+            let next = Node { position, transit };
             // Break ties on step count so zero-price edges cannot form cycles.
             let new_distance = (distance.0 + price.quarters(), distance.1 + 1);
             if paths.get(&next).is_none_or(|&(old, _, old_ready)| {
@@ -485,6 +593,26 @@ mod tests {
                 assert_eq!(view.plan_move_to(mover, destination), Some(route.plots));
             }
         }
+    }
+
+    #[test]
+    fn stock_move_to_penalizes_exhausting_movement_on_an_occupied_plot() {
+        let (rules, mut game, mover, _) = line();
+        game.board = Board::new(7, 2, false, Plot::default());
+        visibility::refresh_visibility(&rules, &mut game);
+        let destination = PlotId(2);
+        let view = PlayerView::new(&rules, &game).unwrap();
+        assert_eq!(
+            view.plan_move_to(mover, destination),
+            Some(vec![PlotId(1), destination])
+        );
+
+        game.units.get_mut(mover).unwrap().movement = MovementPoints::ONE;
+        let view = PlayerView::new(&rules, &game).unwrap();
+        assert_eq!(
+            view.plan_move_to(mover, destination),
+            Some(vec![PlotId(7), PlotId(8), destination])
+        );
     }
 
     #[test]
