@@ -689,14 +689,21 @@ fn kupe_ocean_rosters_preserve_map_rng_and_unrelated_starts() {
                 );
                 assert_eq!(unit.movement, c6_sim::MovementPoints::from_whole(4));
             }
-            for (other, unit) in baseline.units.iter().filter(|(_, u)| u.owner != player) {
-                if unit.owner != PlayerId(0) && unit.owner != PlayerId(2) {
-                    assert!(game.board.distance(start, unit.plot).unwrap() >= 4);
-                    assert_eq!(
-                        serde_json::to_string(game.units.get(other).unwrap()).unwrap(),
-                        serde_json::to_string(unit).unwrap()
-                    );
+            // Barbarian Outpost defenders are seeded after the opening sight is established.
+            for (other, unit) in baseline.units.iter() {
+                if [PlayerId(0), PlayerId(2)].contains(&unit.owner)
+                    || !matches!(
+                        baseline.players.get(unit.owner).unwrap().kind,
+                        PlayerKind::Major | PlayerKind::CityState
+                    )
+                {
+                    continue;
                 }
+                assert!(game.board.distance(start, unit.plot).unwrap() >= 4);
+                assert_eq!(
+                    serde_json::to_string(game.units.get(other).unwrap()).unwrap(),
+                    serde_json::to_string(unit).unwrap()
+                );
             }
         }
         assert!(game.board.distance(oceans[0], oceans[1]).unwrap() >= 4);
