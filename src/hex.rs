@@ -96,18 +96,44 @@ impl HexGeometry {
         self.neighbors_into(id, &mut out).to_vec()
     }
     pub(crate) fn neighbors_into<'a>(&self, id: PlotId, out: &'a mut [PlotId; 6]) -> &'a [PlotId] {
-        let Some(h) = self.hex(id) else {
+        if id.0 >= self.width * self.height {
             return &[];
-        };
+        }
+        let width = self.width as i32;
+        let height = self.height as i32;
+        let column = (id.0 % self.width) as i32;
+        let row = (id.0 / self.width) as i32;
+        let east_diagonal = row & 1;
+        let west_diagonal = east_diagonal - 1;
+        let aliases = self.wrap_x && self.width <= 2;
         let mut len = 0;
-        for direction in 0..6 {
-            if let Some(next) = self.id_at(h.neighbor(direction))
-                && next != id
-                && !out[..len].contains(&next)
-            {
-                out[len] = next;
-                len += 1;
+
+        // Match Hex::DIRECTIONS in odd-row offset coordinates.
+        for (dx, dy) in [
+            (1, 0),
+            (east_diagonal, -1),
+            (west_diagonal, -1),
+            (-1, 0),
+            (west_diagonal, 1),
+            (east_diagonal, 1),
+        ] {
+            let y = row + dy;
+            if !(0..height).contains(&y) {
+                continue;
             }
+            let mut x = column + dx;
+            if !(0..width).contains(&x) {
+                if !self.wrap_x {
+                    continue;
+                }
+                x = if x < 0 { width - 1 } else { 0 };
+            }
+            let next = PlotId(y as u32 * self.width + x as u32);
+            if aliases && (next == id || out[..len].contains(&next)) {
+                continue;
+            }
+            out[len] = next;
+            len += 1;
         }
         &out[..len]
     }
@@ -593,6 +619,45 @@ mod tests {
             assert!(geometry.neighbors(invalid).is_empty());
             assert_eq!(geometry.distance(PlotId(0), invalid), None);
             assert_eq!(geometry.id_at(Hex { q: 0, r: -1 }), None);
+        }
+    }
+
+    #[test]
+    fn offset_neighbors_match_axial_direction_order() {
+        let check_neighbors = |geometry: HexGeometry, id: PlotId| {
+            let mut expected = Vec::new();
+            if let Some(hex) = geometry.hex(id) {
+                for direction in 0..6 {
+                    if let Some(next) = geometry.id_at(hex.neighbor(direction))
+                        && next != id
+                        && !expected.contains(&next)
+                    {
+                        expected.push(next);
+                    }
+                }
+            }
+            assert_eq!(geometry.neighbors(id), expected, "{geometry:?} at {id:?}");
+        };
+
+        for wrap in [false, true] {
+            for width in 1..=8 {
+                for height in 1..=7 {
+                    let geometry = HexGeometry::new(width, height, wrap).unwrap();
+                    for id in 0..=width * height {
+                        check_neighbors(geometry, PlotId(id));
+                    }
+                }
+            }
+
+            let max = i32::MAX as u32;
+            let wide = HexGeometry::new(max, 2, wrap).unwrap();
+            for id in [0, max - 2, max - 1, max, 2 * max - 1, 2 * max, u32::MAX] {
+                check_neighbors(wide, PlotId(id));
+            }
+            let tall = HexGeometry::new(1, max, wrap).unwrap();
+            for id in [0, 1, max - 2, max - 1, max, u32::MAX] {
+                check_neighbors(tall, PlotId(id));
+            }
         }
     }
 
