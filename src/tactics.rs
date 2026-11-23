@@ -905,9 +905,7 @@ mod engineer_scopes;
 pub(crate) mod local_actions;
 mod observation;
 pub use observation::{action_options, concealed, reveals_concealed};
-pub(crate) use observation::{
-    action_options_with_borrowed_orders, attack_availability, attack_options, attack_sight,
-};
+pub(crate) use observation::{attack_availability, attack_options, attack_sight};
 mod cities;
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
 pub(crate) use cities::{garrisoned_district_base_strength, historical_district_base_strength};
@@ -1320,23 +1318,13 @@ pub(crate) fn observe_movement(rules: &Ruleset, game: &Game, actor: PlayerId) ->
 }
 
 pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
-    observe_with_borrowed_orders(rules, game, actor, true)
-}
-
-pub(crate) fn observe_with_borrowed_orders(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    include_borrowed: bool,
-) -> Observation {
     let Some(player) = game.players.get(actor) else {
         return Observation::default();
     };
     Observation {
-        outer_recovery: include_borrowed
-            .then_some(&player.cities)
-            .into_iter()
-            .flatten()
+        outer_recovery: player
+            .cities
+            .iter()
             .copied()
             .map(|city| {
                 (
@@ -1345,17 +1333,15 @@ pub(crate) fn observe_with_borrowed_orders(
                 )
             })
             .collect(),
-        promotion_levels: include_borrowed
-            .then(|| game.units.iter())
-            .into_iter()
-            .flatten()
+        promotion_levels: game
+            .units
+            .iter()
             .filter(|(_, u)| u.owner == actor)
             .map(|(id, _)| (id, promotion_level(game, id)))
             .collect(),
-        city_attacks_remaining: include_borrowed
-            .then(|| game.cities.iter())
-            .into_iter()
-            .flatten()
+        city_attacks_remaining: game
+            .cities
+            .iter()
             .filter(|(_, c)| c.owner == actor)
             .map(|(id, _)| {
                 (
@@ -1398,17 +1384,17 @@ pub(crate) fn observe_with_borrowed_orders(
             .filter(|plot| player.visible.contains(plot))
             .copied()
             .collect(),
-        free_promotions: include_borrowed
-            .then_some(&game.systems.tactics.free_promotions)
-            .into_iter()
-            .flatten()
+        free_promotions: game
+            .systems
+            .tactics
+            .free_promotions
+            .iter()
             .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
             .map(|(id, n)| (*id, *n))
             .collect(),
-        promotion_choices: include_borrowed
-            .then(|| game.units.iter())
-            .into_iter()
-            .flatten()
+        promotion_choices: game
+            .units
+            .iter()
             .filter(|(_, u)| u.owner == actor)
             .map(|(id, u)| {
                 (
@@ -1420,10 +1406,11 @@ pub(crate) fn observe_with_borrowed_orders(
                 )
             })
             .collect(),
-        city_attacks: include_borrowed
-            .then_some(&game.systems.tactics.city_attacks)
-            .into_iter()
-            .flatten()
+        city_attacks: game
+            .systems
+            .tactics
+            .city_attacks
+            .iter()
             .filter(|id| game.cities.get(**id).is_some_and(|c| c.owner == actor))
             .copied()
             .collect(),

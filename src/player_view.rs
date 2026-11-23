@@ -1872,6 +1872,25 @@ mod tests {
                 }
             ]
         );
+        sim.game
+            .systems
+            .environment
+            .hazards
+            .entry(work)
+            .or_default()
+            .drought_until = sim.game.turn + 1;
+        assert_eq!(
+            assert_residual_tactics(&sim, builder),
+            [TacticalCommand::Repair {
+                unit: builder,
+                target: Route
+            }]
+        );
+        let drought_blocked = tactical(TacticalCommand::Repair {
+            unit: builder,
+            target: Improvement,
+        });
+        assert!(!sim.player_view().unwrap().allows(&drought_blocked).unwrap());
         let foreign = tactical(TacticalCommand::Repair {
             unit: warrior,
             target: Improvement,

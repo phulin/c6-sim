@@ -25,6 +25,14 @@ pub(crate) struct UnitOptions {
 }
 
 impl UnitOptions {
+    pub(crate) fn commands(self) -> impl Iterator<Item = Command> {
+        self.known
+            .into_iter()
+            .chain(self.paradrop)
+            .chain(self.before_capture)
+            .chain(self.after_capture)
+    }
+
     pub(crate) fn families(self) -> Vec<Family> {
         let Self {
             known,

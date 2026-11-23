@@ -1585,12 +1585,8 @@ pub(crate) fn observe_decision(
         },
     });
     view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
-    let environment = if include_borrowed {
-        crate::environment::observation(rules, game, actor)
-    } else {
-        crate::environment::observe_drought(game, actor)
-    };
-    if include_borrowed {
+    let environment = include_borrowed.then(|| crate::environment::observation(rules, game, actor));
+    if let Some(environment) = &environment {
         view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
         view.expedition_speed =
             crate::space_race::expedition_speed_with_power(game, actor, |city| {
@@ -1656,34 +1652,18 @@ pub(crate) fn observe_decision(
         },
         civilization: Some(crate::civilization::complete::observe(game, actor)),
         congress: include_borrowed.then(|| crate::congress::observe(rules, game, actor)),
-        trade: Some(if include_borrowed {
-            crate::trade::observe(rules, game, actor)
-        } else {
-            crate::trade::observe_routes(rules, game, actor)
-        }),
+        trade: include_borrowed.then(|| crate::trade::observe(rules, game, actor)),
         religion: include_borrowed
             .then(|| crate::religion::observe(rules, game, actor))
             .flatten(),
-        tactics: Some(crate::tactics::observe_with_borrowed_orders(
-            rules,
-            game,
-            actor,
-            include_borrowed,
-        )),
-        npc: Some(if include_borrowed {
-            crate::npc::observe(game, actor)
-        } else {
-            crate::npc::observe_movement(game, actor)
-        }),
+        tactics: include_borrowed.then(|| crate::tactics::observe(rules, game, actor)),
+        npc: include_borrowed.then(|| crate::npc::observe(game, actor)),
         culture,
         world_rankings,
         people: include_borrowed.then(|| crate::culture::observe_people(game, actor)),
-        diplomacy: if include_borrowed {
-            Some(crate::diplomacy::observe_with_rules(rules, game, actor))
-        } else {
-            crate::diplomacy::observe_paradrop_territory(rules, game, &view)
-        },
-        environment: Some(environment),
+        diplomacy: include_borrowed
+            .then(|| crate::diplomacy::observe_with_rules(rules, game, actor)),
+        environment,
         rock_bands: include_borrowed.then(|| crate::rock_bands::observation(rules, game, actor)),
     };
     view.action_choices = Some(crate::engine::observed_primitive_choices(

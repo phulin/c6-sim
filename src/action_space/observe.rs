@@ -87,19 +87,17 @@ pub(crate) fn from_observation_with_indexes(
         super::domains::add_environment(&mut out, rules, o);
         super::economy::add_city_economy(&mut out, rules, o);
     }
-    if o.domains.tactics.is_some() {
-        out.families
-            .extend(crate::tactics::action_options_with_borrowed_orders(
-                rules,
-                o,
-                include_borrowed,
-            ));
-    } else {
-        missing(
-            &mut out,
-            ActionDomain::Tactics,
-            "Tactical decision context was not requested",
-        );
+    if include_borrowed {
+        if o.domains.tactics.is_some() {
+            out.families
+                .extend(crate::tactics::action_options(rules, o));
+        } else {
+            missing(
+                &mut out,
+                ActionDomain::Tactics,
+                "Tactical decision context was not requested",
+            );
+        }
     }
     if o.domains.civilization.is_some() {
         out.families

@@ -36,6 +36,7 @@ enum OptionalKind {
     Government,
     Congress,
     UnitReward,
+    Tactics,
     Compatibility,
 }
 
@@ -102,7 +103,11 @@ impl RandomPolicy {
         let mut diplomacy_scopes = view.diplomatic_scopes().peekable();
         let culture_scopes = view.culture_scopes();
         let mut rock_band_scopes = view.rock_band_scopes();
-        let mut kinds = Vec::with_capacity(21);
+        let tactics = view.tactical_orders();
+        let tactical_scopes = tactics
+            .as_ref()
+            .map_or_else(Vec::new, |orders| orders.scopes());
+        let mut kinds = Vec::with_capacity(22);
         if units.iter().any(|unit| unit.movable) {
             kinds.push(OptionalKind::Navigation);
         }
@@ -162,6 +167,9 @@ impl RandomPolicy {
         }
         if view.has_unit_reward() {
             kinds.push(OptionalKind::UnitReward);
+        }
+        if !tactical_scopes.is_empty() {
+            kinds.push(OptionalKind::Tactics);
         }
         kinds.push(OptionalKind::Compatibility);
         let mut legacy_actions = Some(legacy_actions);
@@ -303,6 +311,11 @@ impl RandomPolicy {
                 OptionalKind::UnitReward => {
                     self.choose_scoped_families(view.unit_reward_options().iter())
                 }
+                OptionalKind::Tactics => tactics.as_ref().and_then(|orders| {
+                    self.choose_owned_order(tactical_scopes.iter().copied(), |unit| {
+                        orders.options(unit).commands().map(tactical_order)
+                    })
+                }),
                 OptionalKind::Compatibility => {
                     let actions = legacy_actions.take().expect("one compatibility draw")()?;
                     self.choose_compatibility(&actions)
@@ -456,9 +469,7 @@ impl RandomPolicy {
                 | ActionFamily::RockBand(_)
                 | ActionFamily::RockBandName(_)
                 | ActionFamily::RockBandPurchase(_) => false,
-                ActionFamily::Tactics(commands) => {
-                    commands.iter().any(|command| !borrowed_tactics(command))
-                }
+                ActionFamily::Tactics(_) => false,
                 ActionFamily::Base(commands) => commands
                     .iter()
                     .any(|command| compatibility_allows(&self.activation, command)),
@@ -584,20 +595,10 @@ fn compatibility_allows(activation: &Activation, command: &Command) -> bool {
                         | SystemCommand::RockBand(_)
                 )
         )
-        && !matches!(command, Command::System(SystemCommand::Tactics(order)) if borrowed_tactics(order))
+        && !matches!(command, Command::System(SystemCommand::Tactics(_)))
         && !is_city_economy(command)
         && workers::builder(command).is_none()
         && unit_orders::unit(command).is_none()
-}
-
-fn borrowed_tactics(command: &TacticalCommand) -> bool {
-    matches!(
-        command,
-        TacticalCommand::Promote { .. }
-            | TacticalCommand::CityRangedAttack { .. }
-            | TacticalCommand::DistrictRangedAttack { .. }
-            | TacticalCommand::CaptureCivilian { .. }
-    )
 }
 
 fn is_city_economy(command: &Command) -> bool {
@@ -694,6 +695,12 @@ mod tests {
             .unwrap()
     }
 
+    fn seed_for_previous_kind(view: &PlayerView<'_>, kind: u32, count: u32) -> u64 {
+        let tactics = u32::from(!view.tactical_scopes().is_empty());
+        let compatibility = u32::from(kind == count - 1);
+        seed_for_kind(kind + tactics * compatibility, count + tactics)
+    }
+
     #[test]
     fn stock_optional_diplomacy_samples_a_received_offer_without_compatibility() {
         use crate::{
@@ -742,7 +749,7 @@ mod tests {
             .unwrap();
         assert!(facts.domains.diplomacy.is_none());
         assert!(!residual.contains(&decline));
-        let seed = seed_for_kind(3, 5);
+        let seed = seed_for_previous_kind(&view, 3, 5);
         let mut first = RandomPolicy::new(seed);
         let mut second = RandomPolicy::new(seed);
         let choose = |policy: &mut RandomPolicy| {
@@ -859,7 +866,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_samples_borrowed_reward_and_keeps_visible_drought() {
+    fn stock_optional_samples_borrowed_reward_without_environment_projection() {
         use crate::{
             environment::{AUTOMATON_WARFARE_REWARD, Command as EnvironmentCommand},
             policy::DecisionInputMode,
@@ -897,11 +904,7 @@ mod tests {
             .self_play_inputs(DecisionInputMode::StockOptional)
             .unwrap();
         assert!(!residual.contains(&claim));
-        let environment = facts.domains.environment.unwrap();
-        assert!(environment.pending_unit_rewards.is_empty());
-        assert!(environment.power.is_empty());
-        assert_eq!(environment.known_hazards[&capital].drought_until, turn + 1);
-        assert_eq!(environment.known_hazards[&capital].fallout_until, 0);
+        assert!(facts.domains.environment.is_none());
         assert_eq!(session.game().rng, before);
     }
 
@@ -957,7 +960,7 @@ mod tests {
         assert!(facts.espionage.prisoners.is_empty());
         assert!(facts.espionage.travel_quotes.is_empty());
         assert!(!residual.contains(&release));
-        let seed = seed_for_kind(3, 5);
+        let seed = seed_for_previous_kind(&view, 3, 5);
         let mut first = RandomPolicy::new(seed);
         let mut second = RandomPolicy::new(seed);
         for policy in [&mut first, &mut second] {
@@ -1038,7 +1041,7 @@ mod tests {
                 .iter()
                 .all(|family| !matches!(family.choices, ActionFamily::Air(_)))
         );
-        let seed = seed_for_kind(3, 5);
+        let seed = seed_for_previous_kind(&view, 3, 5);
         let mut first = RandomPolicy::new(seed);
         let mut second = RandomPolicy::new(seed);
         let selected = first
@@ -1069,7 +1072,8 @@ mod tests {
         let sim = optional_sim(0, false);
         let view = sim.player_view().unwrap();
         for kind in [0, 1] {
-            let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(kind, 4)));
+            let mut stock =
+                StockPolicy::Random(RandomPolicy::new(seed_for_previous_kind(&view, kind, 4)));
             let command = stock
                 .choose_view(&view, |_| panic!("borrowed kind requested compatibility"))
                 .unwrap()
@@ -1091,7 +1095,7 @@ mod tests {
     fn stock_optional_retries_when_a_borrowed_kind_has_no_unused_order() {
         let sim = optional_sim(0, false);
         let view = sim.player_view().unwrap();
-        let mut policy = RandomPolicy::new(seed_for_kind(1, 4));
+        let mut policy = RandomPolicy::new(seed_for_previous_kind(&view, 1, 4));
         policy.activation.begin(view.turn(), view.player());
         policy.activation.used = view
             .owned_units()
@@ -1102,7 +1106,10 @@ mod tests {
             .choose_stock_view(&view, || Ok(ActionSpace::default()))
             .unwrap()
             .unwrap();
-        assert!(matches!(command, Command::MoveUnit { .. }));
+        assert!(matches!(
+            command,
+            Command::MoveUnit { .. } | Command::System(SystemCommand::Tactics(_))
+        ));
     }
 
     #[test]
@@ -1110,7 +1117,7 @@ mod tests {
         let sim = optional_sim(128, false);
         let view = sim.player_view().unwrap();
         assert!(view.owned_units().count() > 128);
-        let mut policy = RandomPolicy::new(seed_for_kind(3, 4));
+        let mut policy = RandomPolicy::new(seed_for_previous_kind(&view, 3, 4));
         policy.activation.begin(view.turn(), view.player());
         let spent = tactical_order(TacticalCommand::UnlinkEscort { unit: UnitId(0) });
         policy.activation.record(&spent);
@@ -1228,7 +1235,7 @@ mod tests {
                 .iter()
                 .all(|command| actions.contains(command))
         );
-        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 6)));
+        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_previous_kind(&view, 2, 6)));
         let command = stock
             .choose_view(&view, |_| panic!("purchase requested compatibility"))
             .unwrap()
@@ -1391,7 +1398,8 @@ mod tests {
         let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
         let replay = restored.player_view().unwrap();
         for (kind, options) in [(4, worker_options), (5, city_options)] {
-            let make_policy = || StockPolicy::Random(RandomPolicy::new(seed_for_kind(kind, 7)));
+            let make_policy =
+                || StockPolicy::Random(RandomPolicy::new(seed_for_previous_kind(&view, kind, 7)));
             let draw = |policy: &mut StockPolicy, view: &PlayerView<'_>| {
                 policy
                     .choose_view(view, |_| panic!("migrated kind requested compatibility"))
@@ -1546,14 +1554,17 @@ mod tests {
         let (facts, projected) = session
             .self_play_inputs(DecisionInputMode::StockOptional)
             .unwrap();
-        assert!(projected.contains(&retained_repair));
-        assert!(projected.contains(&raid));
-        assert!(projected.contains(&plunder));
+        assert!(!projected.contains(&retained_repair));
+        assert!(!projected.contains(&raid));
+        assert!(!projected.contains(&plunder));
         assert!(projected.contains(&Command::EndTurn));
-        let trade = facts.domains.trade.as_ref().unwrap();
-        assert_eq!(trade.routes.len(), 1);
-        assert_eq!(trade.routes[0].id, route);
-        assert!(trade.available_orders.is_none());
+        assert!(facts.domains.trade.is_none());
+        assert!(facts.domains.tactics.is_none());
+        assert!(facts.domains.npc.is_none());
+        let allowed = [&retained_repair, &raid, &plunder];
+        let sampled = sample_optional_scope(&view, |order| allowed.contains(&order));
+        assert!(view.allows(&sampled).unwrap());
+        assert!(full.contains(&sampled));
         assert!(facts.construction.as_ref().unwrap().cities.is_empty());
         assert!(facts.worker.as_ref().unwrap().ready_units.contains(&worker));
         assert!(facts.worker.as_ref().unwrap().placement.is_empty());
@@ -1575,7 +1586,8 @@ mod tests {
                 | ActionFamily::Culture(_)
                 | ActionFamily::RockBand(_)
                 | ActionFamily::RockBandName(_)
-                | ActionFamily::RockBandPurchase(_) => false,
+                | ActionFamily::RockBandPurchase(_)
+                | ActionFamily::Tactics(_) => false,
                 ActionFamily::Base(commands) => {
                     commands.retain(|command| compatibility_allows(&activation, command));
                     !commands.is_empty()
@@ -1603,7 +1615,7 @@ mod tests {
             assert_eq!(legacy.rng, residual.rng);
         }
 
-        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(7, 8)));
+        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_previous_kind(&view, 7, 8)));
         let command = stock
             .choose_view(&view, |mode| {
                 assert_eq!(mode, DecisionInputMode::StockOptional);
@@ -1616,7 +1628,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_projection_keeps_paradrop_from_allied_and_suzerain_territory() {
+    fn borrowed_paradrop_from_allied_and_suzerain_territory_matches_export() {
         use crate::{
             diplomacy::{self, Alliance, AllianceKind},
             ids::PlayerId,
@@ -1691,15 +1703,17 @@ mod tests {
                 .self_play_inputs(DecisionInputMode::StockOptional)
                 .unwrap();
             assert!(full.contains(&order), "city-state = {city_state}");
-            assert_eq!(stock.availability(&order), full.availability(&order));
-            let diplomacy = facts.domains.diplomacy.unwrap();
-            assert!(diplomacy.eligibility.peers.is_empty());
-            assert!(diplomacy.offers.is_empty());
-            assert_eq!(diplomacy.alliances.len(), usize::from(!city_state));
-            assert_eq!(
-                diplomacy.governors_citystates.city_states.len(),
-                usize::from(city_state)
-            );
+            let view = session.player_view().unwrap();
+            let borrowed = view.tactical_options(unit).into_iter().find_map(|family| {
+                family
+                    .choices
+                    .contains(&order)
+                    .then_some(family.availability)
+            });
+            assert_eq!(borrowed.as_ref(), full.availability(&order));
+            assert!(view.allows(&order).unwrap());
+            assert!(facts.domains.diplomacy.is_none());
+            assert!(!stock.contains(&order));
             assert!(stock.families.iter().all(|family| !matches!(
                 family.choices,
                 ActionFamily::Diplomacy(_) | ActionFamily::NegotiatedDeal(_)
@@ -1937,7 +1951,7 @@ mod tests {
 
         // The empty roster leaves Purchase, City Economy and the two new kinds before compatibility.
         for (kind, expected) in [(2, naturalist), (3, suggested)] {
-            let seed = seed_for_kind(kind, 5);
+            let seed = seed_for_previous_kind(&view, kind, 5);
             let mut first = RandomPolicy::new(seed);
             let mut second = RandomPolicy::new(seed);
             for policy in [&mut first, &mut second] {
@@ -2014,7 +2028,7 @@ mod tests {
         }
 
         // Navigation and Unit Orders precede the Band draw with this roster.
-        let mut policy = RandomPolicy::new(seed_for_kind(2, 4));
+        let mut policy = RandomPolicy::new(seed_for_previous_kind(&view, 2, 4));
         policy.activation.begin(view.turn(), view.player());
         policy.activation.record(&rename);
         policy.activation.record(&used_promotion);
@@ -2045,7 +2059,7 @@ mod tests {
         assert!(view.obligations().is_empty());
         assert_eq!(view.religion_scopes().len(), 1);
 
-        let seed = seed_for_kind(0, 2);
+        let seed = seed_for_previous_kind(&view, 0, 2);
         let mut first = RandomPolicy::new(seed);
         let mut second = RandomPolicy::new(seed);
         let choose = |policy: &mut RandomPolicy| {
@@ -2090,7 +2104,7 @@ mod tests {
         let (attacker, target) = adjacent_enemy(&mut sim);
 
         let view = sim.player_view().unwrap();
-        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 5)));
+        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_previous_kind(&view, 2, 5)));
         let command = stock
             .choose_view(&view, |_| panic!("attack requested compatibility"))
             .unwrap()
@@ -2249,11 +2263,11 @@ mod tests {
     }
 
     fn is_migrated_order(command: &Command) -> bool {
-        match command {
-            Command::UpgradeUnit { .. } | Command::System(SystemCommand::Trade(_)) => true,
-            Command::System(SystemCommand::Tactics(order)) => borrowed_tactics(order),
-            _ => false,
-        }
+        matches!(
+            command,
+            Command::UpgradeUnit { .. }
+                | Command::System(SystemCommand::Trade(_) | SystemCommand::Tactics(_))
+        )
     }
 
     #[test]
@@ -2311,7 +2325,15 @@ mod tests {
         assert_eq!(upgrades.len(), 2);
 
         let kinds = [trade, promotions, upgrades, strikes, captures];
-        let candidates: Vec<_> = kinds.iter().flatten().collect();
+        let tactics: Vec<_> = view
+            .owned_units()
+            .flat_map(|(id, _)| {
+                view.tactical_orders()
+                    .into_iter()
+                    .flat_map(move |orders| orders.options(id).commands().map(tactical_order))
+            })
+            .collect();
+        let candidates: Vec<_> = kinds.iter().flatten().chain(&tactics).collect();
         let exported: Vec<_> = named
             .representative_commands()
             .into_iter()
@@ -2323,7 +2345,7 @@ mod tests {
             assert!(view.allows(order).unwrap(), "{order:?}");
         }
         let draw = |offset, view: &PlayerView<'_>| {
-            let seed = seed_for_kind(5 + offset, 12);
+            let seed = seed_for_previous_kind(view, 5 + offset, 12);
             let mut stock = StockPolicy::Random(RandomPolicy::new(seed));
             stock
                 .choose_view(view, |_| panic!("migrated kind requested compatibility"))
@@ -2336,19 +2358,8 @@ mod tests {
             .self_play_inputs(crate::policy::DecisionInputMode::StockOptional)
             .unwrap();
         assert!(facts.upgrade_facts.is_empty());
-        assert!(
-            facts
-                .domains
-                .trade
-                .as_ref()
-                .unwrap()
-                .available_orders
-                .is_none()
-        );
-        let tactics = facts.domains.tactics.as_ref().unwrap();
-        assert!(tactics.promotion_choices.is_empty());
-        assert!(tactics.city_attacks_remaining.is_empty());
-        assert!(!tactics.fortified_sites.is_empty());
+        assert!(facts.domains.trade.is_none());
+        assert!(facts.domains.tactics.is_none());
         assert!(
             !projected
                 .representative_commands()
