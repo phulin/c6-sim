@@ -3,6 +3,7 @@ mod configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     engine::{self, GameEvent, ProductionSource},
+    geography::ContinentId,
     hex::Board,
     ids::*,
     model::*,
