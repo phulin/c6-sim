@@ -121,19 +121,10 @@ fn ordinary_setup_keeps_map_objects_separate_from_research_and_diplomacy_rng() {
     let game = new_game(&rules, cfg.clone()).unwrap();
     let replay = new_game(&rules, cfg.clone()).unwrap();
     assert!(!game.systems.npc.villages.is_empty());
-    assert!(!game.world.camps.is_empty());
+    assert!(game.world.camps.is_empty());
+    assert!(game.systems.npc.camp_history.is_empty());
+    assert!(game.systems.npc.spawn_new_camps);
     assert_eq!(game.systems.npc.villages, replay.systems.npc.villages);
-    assert_eq!(game.world.camps, replay.world.camps);
-    assert_eq!(
-        game.systems.npc.camp_history,
-        replay.systems.npc.camp_history
-    );
-    assert_eq!(game.systems.npc.camp_history.len(), game.world.camps.len());
-    for &plot in &game.systems.npc.camp_history {
-        assert!(game.players.iter().all(|(_, player)| {
-            player.kind == PlayerKind::Barbarian || !player.visible.contains(&plot)
-        }));
-    }
     assert_eq!(game.rng, replay.rng);
     let mut expected = Rng::stock_gameplay(1_201_474_121);
     assert_eq!(
@@ -151,17 +142,6 @@ fn ordinary_setup_keeps_map_objects_separate_from_research_and_diplomacy_rng() {
     }
     assert_eq!(game.rng.gameplay, expected);
     assert_eq!(game.rng.policy, RngStreams::new(cfg.seed).policy);
-    for plot in game.world.camps.keys() {
-        assert!(game.board.get(*plot).unwrap().improvement.is_none());
-        assert!(!game.systems.npc.villages.contains(plot));
-        assert!(
-            game.systems
-                .npc
-                .units
-                .values()
-                .any(|m| m.home == *plot && m.role == Role::Guardian)
-        );
-    }
 
     let without = new_game(
         &rules,
@@ -172,7 +152,77 @@ fn ordinary_setup_keeps_map_objects_separate_from_research_and_diplomacy_rng() {
     )
     .unwrap();
     assert!(without.systems.npc.villages.is_empty());
-    assert!(!without.world.camps.is_empty());
+    assert!(without.world.camps.is_empty());
+    assert!(without.systems.npc.spawn_new_camps);
+}
+
+#[test]
+fn stock_outpost_placement_uses_gameplay_rng_in_the_barbarian_activation() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    let opening_turn = game.turn;
+    let opening_rng = game.rng.clone();
+    let barbarian = game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::Barbarian)
+        .unwrap()
+        .0;
+    let before_barbarian = game
+        .players
+        .ids()
+        .filter(|&id| id < barbarian)
+        .last()
+        .unwrap();
+    for (_, player) in game.players.iter_mut() {
+        if player.kind == PlayerKind::Major {
+            player.research.selected = Some("pottery".into());
+            player.civic_research.selected = Some("code_of_laws".into());
+        }
+    }
+    let mut sim = Simulator { rules, game };
+    while sim.game.active_player != before_barbarian {
+        sim.execute(sim.game.active_player, Command::EndTurn)
+            .unwrap();
+        assert!(sim.game.world.camps.is_empty());
+        assert_eq!(sim.game.turn, opening_turn);
+        assert_eq!(sim.game.rng, opening_rng);
+    }
+    let mut expected = sim.game.clone();
+    npc::on_round(&sim.rules, &mut expected);
+    sim.execute(before_barbarian, Command::EndTurn).unwrap();
+    let game = &sim.game;
+    assert_eq!(game.active_player, barbarian);
+    assert_eq!(game.turn, opening_turn);
+    assert!(!game.world.camps.is_empty());
+    assert_eq!(game.world.camps, expected.world.camps);
+    assert_eq!(game.rng, expected.rng);
+    assert_ne!(game.rng.gameplay, opening_rng.gameplay);
+    assert_eq!(game.rng.map, opening_rng.map);
+    assert_eq!(game.rng.policy, opening_rng.policy);
+    assert_eq!(game.systems.npc.camp_history.len(), game.world.camps.len());
+    for &unit in game.systems.npc.units.keys() {
+        let spawned = game.units.get(unit).unwrap();
+        assert_eq!(spawned.movement, expected.units.get(unit).unwrap().movement);
+    }
+    for plot in game.world.camps.keys() {
+        assert!(game.board.get(*plot).unwrap().improvement.is_none());
+        assert!(!game.systems.npc.villages.contains(plot));
+        assert!(game.players.iter().all(|(_, player)| {
+            player.kind == PlayerKind::Barbarian || !player.visible.contains(plot)
+        }));
+        assert!(
+            game.systems
+                .npc
+                .units
+                .values()
+                .any(|m| m.home == *plot && m.role == Role::Guardian)
+        );
+    }
+    let history = game.systems.npc.camp_history.clone();
+    sim.execute(barbarian, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.turn, opening_turn + 1);
+    assert_eq!(sim.game.systems.npc.camp_history, history);
 }
 
 #[test]
@@ -918,9 +968,11 @@ fn ordinary_raid_rosters_and_spacing_follow_difficulty_and_outpost_kind() {
     }
 }
 
-fn end_round(sim: &mut Simulator) {
+fn next_round_barbarian_activation(sim: &mut Simulator) {
     let turn = sim.game.turn;
-    while sim.game.turn == turn {
+    while sim.game.turn == turn
+        || sim.game.players.get(sim.game.active_player).unwrap().kind != PlayerKind::Barbarian
+    {
         sim.execute(sim.game.active_player, Command::EndTurn)
             .unwrap();
     }
@@ -945,10 +997,10 @@ fn saved_raid_keeps_due_round_and_consumes_a_blocked_slot() {
     )
     .unwrap();
     let report_turn = sim.game.turn;
-    end_round(&mut sim);
+    next_round_barbarian_activation(&mut sim);
     assert_eq!(sim.game.turn, report_turn + 1);
     assert!(raid_kinds(&sim, target).is_empty());
-    end_round(&mut sim);
+    next_round_barbarian_activation(&mut sim);
     assert_eq!(sim.game.turn, report_turn + 2);
     assert_eq!(raid_kinds(&sim, target), ["galley"]);
     assert_eq!(
@@ -960,8 +1012,8 @@ fn saved_raid_keeps_due_round_and_consumes_a_blocked_slot() {
     let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     let coast = sim.game.board.neighbors(RAID_HOME)[2];
     for run in [&mut sim, &mut resumed] {
-        end_round(run);
-        end_round(run); // No free Coast on the next primary attempt.
+        next_round_barbarian_activation(run);
+        next_round_barbarian_activation(run); // No free Coast on the next primary attempt.
         assert_eq!(run.game.turn, report_turn + 4);
         assert_eq!(raid_kinds(run, target), ["galley"]);
         let camp = &run.game.world.camps[&RAID_HOME];
@@ -975,8 +1027,8 @@ fn saved_raid_keeps_due_round_and_consumes_a_blocked_slot() {
         );
 
         run.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
-        end_round(run);
-        end_round(run);
+        next_round_barbarian_activation(run);
+        next_round_barbarian_activation(run);
         assert_eq!(raid_kinds(run, target), ["galley", "quadrireme"]);
         let camp = &run.game.world.camps[&RAID_HOME];
         assert_eq!(

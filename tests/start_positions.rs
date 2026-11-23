@@ -156,8 +156,8 @@ fn seeded_start_modes_improve_major_rings_while_preserving_placement_and_geograp
 }
 
 #[test]
-fn seeded_start_modes_place_outposts_on_eligible_unseen_tiles() {
-    let rules = Ruleset::stock();
+fn seeded_start_modes_place_outposts_on_eligible_unseen_tiles_during_activation() {
+    let rules = Arc::new(Ruleset::stock());
     for map_profile in [
         MapProfile::Continents,
         MapProfile::Pangaea,
@@ -173,9 +173,32 @@ fn seeded_start_modes_place_outposts_on_eligible_unseen_tiles() {
                 start_position,
                 ..GameConfig::default()
             };
-            let game = new_game(&rules, config.clone()).unwrap();
-            let replay = new_game(&rules, config).unwrap();
             let context = format!("{map_profile:?}, {start_position:?}");
+            let after_barbarian_activation = || {
+                let mut game = new_game(&rules, config.clone()).unwrap();
+                let opening = game.turn;
+                for (_, player) in game.players.iter_mut() {
+                    if player.kind == PlayerKind::Major {
+                        player.research.selected = Some("pottery".into());
+                        player.civic_research.selected = Some("code_of_laws".into());
+                    }
+                }
+                let mut sim = Simulator {
+                    rules: rules.clone(),
+                    game,
+                };
+                while sim.game.players.get(sim.game.active_player).unwrap().kind
+                    != PlayerKind::Barbarian
+                {
+                    assert!(sim.game.world.camps.is_empty(), "{context}");
+                    sim.execute(sim.game.active_player, c6_sim::Command::EndTurn)
+                        .unwrap();
+                    assert_eq!(sim.game.turn, opening, "{context}");
+                }
+                sim.game
+            };
+            let game = after_barbarian_activation();
+            let replay = after_barbarian_activation();
             assert!(!game.world.camps.is_empty(), "{context}");
             assert_eq!(game.world.camps, replay.world.camps, "{context}");
             assert_eq!(game.rng.map, replay.rng.map, "{context}");

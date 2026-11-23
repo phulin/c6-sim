@@ -5,7 +5,7 @@ use c6_sim::{
     fortifications,
     geography::Discovery,
     ids::{CityId, PlayerId},
-    model::{DistrictLayout, Game, Production},
+    model::{DistrictLayout, Game, PlayerKind, Production},
     production, query,
     rules::{AttackMode, Ruleset},
     setup::{BuilderGrant, GameSpeed, StartEra, new_game_with_roster},
@@ -552,13 +552,27 @@ fn later_era_opening_roster_uses_its_era_package() {
 
 #[test]
 fn camp_reward_follows_the_human_seat_and_game_speed() {
-    let rules = Ruleset::stock();
+    let rules = Arc::new(Ruleset::stock());
     let chosen = GameConfig {
         barbarians: true,
         game_speed: GameSpeed::Quick,
         ..config(Some(GameDifficulty::Settler))
     };
-    let starting_game = game(&rules, chosen);
+    let mut sim = Simulator {
+        game: game(&rules, chosen),
+        rules: rules.clone(),
+    };
+    for (_, player) in sim.game.players.iter_mut() {
+        if player.kind == PlayerKind::Major {
+            player.research.selected = Some("pottery".into());
+            player.civic_research.selected = Some("code_of_laws".into());
+        }
+    }
+    while sim.game.players.get(sim.game.active_player).unwrap().kind != PlayerKind::Barbarian {
+        sim.execute(sim.game.active_player, Command::EndTurn)
+            .unwrap();
+    }
+    let starting_game = sim.game;
     let plot = *starting_game.world.camps.keys().next().unwrap();
     for (actor, base) in [(FIRST, 65), (SECOND, 50)] {
         let mut game = starting_game.clone();

@@ -948,7 +948,12 @@ pub fn new_game_with_roster(
         crate::environment::init_game(&mut game);
     }
     crate::diplomacy::ensure_city_states(&mut game);
-    crate::npc::seed_outposts(rules, &mut game);
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        // The first stock outposts are placed during the Barbarians' activation.
+        game.systems.npc.spawn_new_camps = crate::npc::barbarian(&game).is_some();
+    } else {
+        crate::npc::seed_outposts(rules, &mut game);
+    }
     crate::district_pricing::initialize(rules, &mut game);
     game.bind_resource_balances(&resource_names);
     crate::engine::initialize_first_activation(rules, &mut game);

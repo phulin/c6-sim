@@ -101,7 +101,8 @@ fn major_starts_are_fertile_separated_and_have_both_units() {
         }
         assert_eq!(starts.len(), 4);
         assert_eq!(game.cities.len(), 3);
-        assert!(!game.world.camps.is_empty());
+        assert!(game.world.camps.is_empty());
+        assert!(game.systems.npc.spawn_new_camps);
     }
 }
 

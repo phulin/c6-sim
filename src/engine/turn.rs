@@ -239,7 +239,11 @@ fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     for city in reyna_cities {
         crate::environment::refresh_city_free_power(rules, game, city);
     }
-    events.extend(crate::systems::on_round(rules, game));
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        events.extend(crate::systems::settle_round_start(rules, game, false));
+    } else {
+        events.extend(crate::systems::on_round(rules, game));
+    }
     settle_semantic_effects(rules, game, events);
 }
 
@@ -296,6 +300,10 @@ fn begin_activation(
     settle_semantic_effects(rules, game, events);
     crate::congress::refresh_stock_emergency_proposals(game, actor);
     ready_player(rules, game, actor);
+    if rules.id == crate::content::STOCK_RULESET_ID && crate::npc::barbarian(game) == Some(actor) {
+        events.extend(crate::npc::on_round(rules, game));
+        settle_semantic_effects(rules, game, events);
+    }
     true
 }
 
