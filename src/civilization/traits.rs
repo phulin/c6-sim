@@ -505,11 +505,23 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     let Some(p) = g.board.get(id) else {
         return Yields::ZERO;
     };
+    contextual_plot_yields_with_wonder(r, g, id, p, || {
+        crate::geography::natural_wonder_at(g, id).map(|(_, kind)| kind)
+    })
+}
+
+pub(crate) fn contextual_plot_yields_with_wonder(
+    r: &Ruleset,
+    g: &Game,
+    id: PlotId,
+    p: &Plot,
+    wonder: impl FnOnce() -> Option<crate::geography::NaturalWonder>,
+) -> Yields {
     let Some(owner) = p.owner.and_then(|o| g.players.get(o)) else {
         return Yields::ZERO;
     };
     let traits = rule_traits(r, owner);
-    contextual_plot_yields_for(r, g, id, p, owner, &traits)
+    contextual_plot_yields_for(r, g, id, p, owner, &traits, wonder())
 }
 
 pub(crate) fn contextual_plot_yields_for(
@@ -519,9 +531,10 @@ pub(crate) fn contextual_plot_yields_for(
     p: &Plot,
     owner: &Player,
     traits: &[Trait],
+    wonder: Option<crate::geography::NaturalWonder>,
 ) -> Yields {
     let has = |t: Trait| traits.contains(&t);
-    let mut out = infrastructure_yields(r, g, id)
+    let mut out = infrastructure_yields(r, g, id, p, wonder)
         + super::complete::plot_yields_for(r, g, id, p, owner, traits);
     let improvement = p.improvement.as_ref().filter(|i| !i.pillaged);
     if has(Trait::SongsOfJeli) && improvement.is_some_and(|i| i.kind == "mine") {
@@ -1005,12 +1018,6 @@ pub(crate) fn city_yield_percent_by_type_with_traits(traits: &CityYieldTraits<'_
     out
 }
 
-fn plot_city(g: &Game, id: PlotId) -> Option<(CityId, &City)> {
-    let owner = g.board.get(id)?.owner?;
-    g.cities
-        .iter()
-        .find(|(_, c)| c.owner == owner && c.territory.contains(&id))
-}
 fn terrain_diversity(g: &Game, owner: PlayerId) -> i32 {
     if let Some(history) = g
         .systems
@@ -1039,10 +1046,13 @@ fn terrain_diversity(g: &Game, owner: PlayerId) -> i32 {
     }
     seen.len() as i32
 }
-fn infrastructure_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
-    let Some(p) = g.board.get(id) else {
-        return Yields::ZERO;
-    };
+fn infrastructure_yields(
+    r: &Ruleset,
+    g: &Game,
+    id: PlotId,
+    p: &Plot,
+    wonder: Option<crate::geography::NaturalWonder>,
+) -> Yields {
     let mut out = Yields::ZERO;
     if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
         match i.kind.as_str() {
@@ -1058,9 +1068,12 @@ fn infrastructure_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             _ => {}
         }
     }
-    if let Some((city, _)) = plot_city(g, id) {
-        out += crate::ordinary_content::building_feature_plot_yields(r, g, city, id);
-    }
+    out += crate::ordinary_content::building_feature_yields_with(r, g, id, p, wonder, || {
+        let owner = p.owner?;
+        g.cities
+            .iter()
+            .find_map(|(city, c)| (c.owner == owner && c.territory.contains(&id)).then_some(city))
+    });
     out
 }
 /// Improvement tourism includes owned unworked tiles, in hundredths.

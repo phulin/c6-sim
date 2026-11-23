@@ -479,6 +479,10 @@ fn tile_yields_after_hazards(
     if p.feature == Some(Feature::Ice) {
         return Yields::ZERO;
     }
+    let wonder = match context.wonders {
+        Some(wonders) => wonders.kind_at(plot),
+        None => crate::geography::natural_wonder_at(game, plot).map(|(_, kind)| kind),
+    };
     let contextual = || match context.owner {
         Some(owner) => civilization::traits::contextual_plot_yields_for(
             rules,
@@ -487,12 +491,13 @@ fn tile_yields_after_hazards(
             p,
             owner.player,
             &owner.traits,
+            wonder,
         ),
-        None => civilization::traits::contextual_plot_yields(rules, game, plot),
-    };
-    let wonder = match context.wonders {
-        Some(wonders) => wonders.kind_at(plot),
-        None => crate::geography::natural_wonder_at(game, plot).map(|(_, kind)| kind),
+        None => {
+            civilization::traits::contextual_plot_yields_with_wonder(rules, game, plot, p, || {
+                wonder
+            })
+        }
     };
     let wonder_yields = |wonder| match context.wonders {
         Some(wonders) => wonders.tile_yields(game, plot, wonder),

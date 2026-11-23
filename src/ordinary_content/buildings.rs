@@ -550,26 +550,39 @@ pub fn building_feature_plot_yields(
     city: CityId,
     plot: PlotId,
 ) -> Yields {
-    let Some(c) = game.cities.get(city) else {
+    let Some(tile) = game.board.get(plot) else {
         return Yields::ZERO;
     };
-    let Some(p) = game.board.get(plot) else {
-        return Yields::ZERO;
+    let wonder = crate::geography::natural_wonder_at(game, plot).map(|(_, kind)| kind);
+    building_feature_yields_with(rules, game, plot, tile, wonder, || {
+        let c = game.cities.get(city)?;
+        (tile.owner == Some(c.owner) && c.territory.contains(&plot)).then_some(city)
+    })
+}
+
+pub(crate) fn building_feature_yields_with(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    tile: &Plot,
+    wonder: Option<crate::geography::NaturalWonder>,
+    city: impl FnOnce() -> Option<CityId>,
+) -> Yields {
+    let passable = if let Some(wonder) = wonder {
+        crate::geography::definition(wonder).passable
+    } else if tile.terrain == Terrain::Mountain {
+        false
+    } else {
+        let hazard = game.systems.environment.hazards.get(&plot);
+        (tile.feature.is_some() || hazard.is_some_and(|h| h.volcanic_soil))
+            && !hazard.is_some_and(|h| h.volcano)
     };
-    let hazard = game.systems.environment.hazards.get(&plot);
-    if p.owner != Some(c.owner)
-        || !c.territory.contains(&plot)
-        || !crate::geography::natural_wonder_at(game, plot).map_or_else(
-            || {
-                (p.feature.is_some() || hazard.is_some_and(|h| h.volcanic_soil))
-                    && !hazard.is_some_and(|h| h.volcano)
-                    && p.terrain != Terrain::Mountain
-            },
-            |(_, kind)| crate::geography::definition(kind).passable,
-        )
-    {
+    if !passable {
         return Yields::ZERO;
     }
+    let Some(city) = city() else {
+        return Yields::ZERO;
+    };
     let mut out = Yields::ZERO;
     for effect in building_effects(rules, game, city) {
         if let PassableFeatureYields(yields) = effect {
