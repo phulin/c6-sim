@@ -131,10 +131,11 @@ impl MountainPortals {
     }
 
     fn exits(&self, plot: PlotId) -> &[PlotId] {
-        self.records
-            .iter()
-            .find(|entry| entry.plot == plot)
-            .map_or(&[], |entry| &entry.exits)
+        self.entrance(plot).map_or(&[], |entry| &entry.exits)
+    }
+
+    fn entrance(&self, plot: PlotId) -> Option<&Entrance> {
+        self.records.iter().find(|entry| entry.plot == plot)
     }
 }
 
@@ -382,9 +383,12 @@ pub(crate) fn refresh_knowledge(rules: &Ruleset, game: &mut Game, actor: PlayerI
         }
         let remembered = previous.and_then(|entries| entries.get(&from));
         let old = remembered.map_or(&[][..], |entry| &entry.exits[..]);
-        let live = portals.exits(from);
+        let registration = portals.entrance(from);
+        let live = registration.map_or(&[][..], |entry| &entry.exits[..]);
         let from_current = can_inspect_entrance(geometry, player, from);
-        let inspected = |to| from_current && can_inspect_entrance(geometry, player, to);
+        let inspected = |to| {
+            from_current && (registration.is_none() || can_inspect_entrance(geometry, player, to))
+        };
         let mut absent = remembered.map_or_else(BTreeSet::new, |entry| entry.absent.clone());
         let mut exits = if old.iter().copied().all(inspected) {
             Vec::new()
@@ -639,6 +643,11 @@ mod tests {
 
         observe(&rules, &mut game, actor, &[source]);
         assert_eq!(known(&game), before);
+        observe(&rules, &mut game, actor, &[origin]);
+        let from_exclusive = known_exits(&rules, &game, actor, exclusive, |plot| {
+            game.players.get(actor).unwrap().known_plots.get(&plot)
+        });
+        assert!(!from_exclusive.contains(&origin));
         observe(&rules, &mut game, actor, &[]);
         assert_eq!(known(&game), live);
 
