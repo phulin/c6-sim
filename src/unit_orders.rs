@@ -22,7 +22,7 @@ pub(crate) fn route_definition<'r>(rules: &'r Ruleset, unit: &Unit) -> Option<&'
     }
     rules
         .units
-        .get(unit.kind.as_str())
+        .get_kind(&unit.kind)
         .filter(|def| matches!(def.domain, Domain::Land | Domain::Sea))
 }
 
@@ -195,7 +195,7 @@ fn prepare_attention(
 ) -> Result<OrderEffect, String> {
     let definition = rules
         .units
-        .get(unit.kind.as_str())
+        .get_kind(&unit.kind)
         .ok_or("missing unit definition")?;
     if matches!(command, Command::WakeUnit { .. }) {
         return if unit.needs_orders() {
@@ -300,7 +300,7 @@ fn spots_hostile(
 fn alert_spots_hostile(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
     let aircraft = rules
         .units
-        .get(unit.kind.as_str())
+        .get_kind(&unit.kind)
         .is_some_and(|definition| definition.domain == Domain::Air);
     let sight = if aircraft {
         visibility::based_aircraft_alert_sight(rules, game, id)
@@ -358,5 +358,60 @@ pub(crate) fn reconcile(rules: &Ruleset, game: &mut Game, events: &mut Vec<Strin
                 id.0
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::UnitStore;
+
+    #[test]
+    fn routes_use_the_installed_definition_for_named_and_foreign_kinds() {
+        let mut authored = Ruleset::default();
+        authored
+            .units
+            .insert("scout_boat".into(), UnitDef::default());
+        let mut units = UnitStore::new();
+        units.bind_types(&authored);
+        let unit = Unit {
+            kind: "scout_boat".into(),
+            ..Unit::default()
+        };
+        let id = units.insert(unit.clone());
+        let bound = units.get(id).unwrap();
+        assert_eq!(
+            route_definition(&authored, bound).unwrap().domain,
+            Domain::Land
+        );
+
+        let mut installed = Ruleset::default();
+        installed.units.insert(
+            "decoy".into(),
+            UnitDef {
+                domain: Domain::Air,
+                ..UnitDef::default()
+            },
+        );
+        installed.units.insert(
+            "scout_boat".into(),
+            UnitDef {
+                domain: Domain::Sea,
+                ..UnitDef::default()
+            },
+        );
+        assert_eq!(
+            route_definition(&installed, &unit).unwrap().domain,
+            Domain::Sea
+        );
+        assert_eq!(
+            route_definition(&installed, bound).unwrap().domain,
+            Domain::Sea
+        );
+
+        installed.units.get_mut("scout_boat").unwrap().domain = Domain::Air;
+        assert!(!has_route_domain(&installed, bound));
+        installed.units.remove("scout_boat");
+        assert!(!has_route_domain(&installed, bound));
     }
 }

@@ -65,7 +65,7 @@ fn member_overstacked<'g>(
     if matches!(layer, PlotLayer::Trader | PlotLayer::Spy) {
         return false;
     }
-    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
+    let Some(definition) = rules.units.get_kind(&unit.kind) else {
         return false;
     };
 
@@ -78,7 +78,7 @@ fn member_overstacked<'g>(
         {
             return None;
         }
-        let other = rules.units.get(candidate.kind.as_str())?;
+        let other = rules.units.get_kind(&candidate.kind)?;
         let counts = if unit.owner == candidate.owner {
             !other.can_trade
                 && shares_formation_type(definition, other.domain, other.formation_class())

@@ -1306,7 +1306,7 @@ pub(crate) fn based_aircraft_alert_sight<'a>(
     use crate::rules::Domain;
 
     let unit = game.units.get(observer)?;
-    let definition = rules.units.get(unit.kind.as_str())?;
+    let definition = rules.units.get_kind(&unit.kind)?;
     let aircraft = game.systems.air.aircraft.get(&observer)?;
     if definition.domain != Domain::Air
         || !definition.can_alert
