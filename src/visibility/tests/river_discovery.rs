@@ -188,6 +188,16 @@ fn river_names_prefer_discoverers_and_reserve_other_major_names() {
         view.known_river_names_at(PlotId(1)).next(),
         Some((RiverId(1), "Nile"))
     );
+
+    game.units.get_mut(observer_unit).unwrap().plot = PlotId(3);
+    refresh_visibility(&rules, &mut game);
+    let named = &game.systems.geography.river_names[&RiverId(4)];
+    assert_eq!(
+        (named.discoverer, named.name_key.as_str()),
+        (observer, "Thames")
+    );
+    expected_rng.below(1).unwrap();
+    assert_eq!(game.rng.gameplay, expected_rng);
 }
 
 #[test]
