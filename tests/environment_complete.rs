@@ -3898,8 +3898,307 @@ fn the_first_completed_dam_clears_competing_production_and_queued_sites() {
         assert!(losing_city.production_bank.investment(&second).is_none());
         assert!(!losing_city.production_bank.queue.contains(&second));
         sim.game.districts.get_mut(winning_site).unwrap().pillaged = true;
-        assert!(query::can_produce(&rules, &sim.game, rival, &second).is_err());
+        assert!(query::can_produce(&rules, &sim.game, rival, &second).is_ok());
     }
+}
+
+fn register_dam_bend(game: &mut Game, plot: PlotId, river: RiverId) {
+    let hex = game.board.geometry().hex(plot).unwrap();
+    for other in [hex.neighbor(1), hex.neighbor(2)] {
+        let other = game.board.id_at(other).unwrap();
+        assert!(game.board.set_river_id(plot, other, river));
+    }
+}
+
+#[test]
+fn dam_placement_selects_first_membership_before_checking_its_edges() {
+    use c6_sim::query::can_place_district;
+
+    let (mut sim, city, rival, here, there) = dam_race();
+    let first = RiverId(90);
+    let second = RiverId(2);
+    let board = &mut sim.game.board;
+    assert!(board.register_river(first));
+    assert!(board.register_river(second));
+    register_dam_bend(&mut sim.game, here, second);
+    let hex = sim.game.board.geometry().hex(here).unwrap();
+    let third_bank = sim.game.board.id_at(hex.neighbor(0)).unwrap();
+    let board = &mut sim.game.board;
+    assert!(board.set_river_id(here, third_bank, first));
+    assert!(board.set_river_floodplains(first, [here]));
+    assert!(board.set_river_floodplains(second, [here]));
+    assert_eq!(board.river_ids_at(here), &[second, first]);
+
+    let placement =
+        |game: &Game, city, plot| can_place_district(&sim.rules, game, city, plot, "dam");
+    assert!(
+        placement(&sim.game, city, here)
+            .unwrap_err()
+            .contains("two sides")
+    );
+    assert!(placement(&sim.game, rival, there).is_ok());
+
+    assert!(sim.game.board.set_river_floodplains(first, [there]));
+    assert!(placement(&sim.game, city, here).is_ok());
+    // The earlier membership now overrides the eligible unassigned bend.
+    assert!(placement(&sim.game, rival, there).is_err());
+
+    assert!(sim.game.board.set_river_floodplains(first, []));
+    register_dam_bend(&mut sim.game, there, first);
+    // Explicit edges without a Floodplains membership cannot supply the legacy fallback.
+    assert!(placement(&sim.game, rival, there).is_err());
+}
+
+#[test]
+fn dam_placement_checks_every_selected_river_member_and_owner() {
+    use c6_sim::{production, query};
+
+    let (mut sim, city, rival, here, shared) = dam_race();
+    let foreign_river = RiverId(50);
+    let local_river = RiverId(7);
+    register_dam_bend(&mut sim.game, shared, foreign_river);
+    register_dam_bend(&mut sim.game, here, local_river);
+    assert!(
+        sim.game
+            .board
+            .set_river_floodplains(foreign_river, [shared])
+    );
+    assert!(
+        sim.game
+            .board
+            .set_river_floodplains(local_river, [here, shared])
+    );
+    let foreign = dam_order(shared);
+    let local = dam_order(here);
+    let rules = sim.rules.clone();
+    production::select(&rules, &mut sim.game, rival, foreign.clone()).unwrap();
+    let dam = sim.game.board.get(shared).unwrap().district.unwrap();
+
+    assert!(query::can_produce(&rules, &sim.game, city, &local).is_ok());
+    assert!(query::can_place_district(&rules, &sim.game, rival, shared, "dam").is_ok());
+    complete_selection(&rules, &mut sim.game, rival, &foreign);
+    assert!(query::can_produce(&rules, &sim.game, city, &local).is_err());
+
+    sim.game.districts.get_mut(dam).unwrap().pillaged = true;
+    assert!(query::can_produce(&rules, &sim.game, city, &local).is_ok());
+    let actor = sim.game.active_player;
+    let other = sim.game.cities.get(rival).unwrap().owner;
+    sim.game.cities.get_mut(rival).unwrap().owner = actor;
+    sim.game.board.get_mut(shared).unwrap().owner = Some(actor);
+    sim.game.players.get_mut(other).unwrap().cities.clear();
+    sim.game.players.get_mut(actor).unwrap().cities.push(rival);
+    assert!(query::can_produce(&rules, &sim.game, city, &local).is_err());
+    sim.game.districts.get_mut(dam).unwrap().construction = production::ConstructionStatus::Placed;
+    assert!(query::can_produce(&rules, &sim.game, city, &local).is_err());
+    assert!(query::can_place_district(&rules, &sim.game, rival, shared, "dam").is_ok());
+}
+
+#[test]
+fn dam_completion_removes_only_matching_selected_rivers_in_other_cities() {
+    use c6_sim::production;
+
+    let (mut sim, city, rival, here, shared) = dam_race();
+    let competing = at(&sim.game, 6, 4);
+    let same_city = at(&sim.game, 4, 4);
+    let operational = at(&sim.game, 5, 4);
+    for (site, city) in [(competing, rival), (same_city, city)] {
+        let city = sim.game.cities.get_mut(city).unwrap();
+        city.territory.insert(site);
+        sim.game.board.get_mut(site).unwrap().owner = Some(city.owner);
+    }
+    let foreign_river = RiverId(90);
+    let river = RiverId(4);
+    let alternate = RiverId(40);
+    register_dam_bend(&mut sim.game, shared, foreign_river);
+    register_dam_bend(&mut sim.game, here, river);
+    register_dam_bend(&mut sim.game, competing, river);
+    register_dam_bend(&mut sim.game, same_city, alternate);
+    assert!(
+        sim.game
+            .board
+            .set_river_floodplains(foreign_river, [shared])
+    );
+    assert!(
+        sim.game
+            .board
+            .set_river_floodplains(river, [here, competing])
+    );
+    assert!(sim.game.board.set_river_floodplains(alternate, [same_city]));
+
+    let rules = sim.rules.clone();
+    for (city, plot) in [
+        (rival, shared),
+        (rival, competing),
+        (city, same_city),
+        (city, here),
+    ] {
+        production::select(&rules, &mut sim.game, city, dam_order(plot)).unwrap();
+        production::add(&rules, &mut sim.game, city, 2).unwrap();
+    }
+    let losing_id = sim.game.board.get(competing).unwrap().district.unwrap();
+
+    // These sites now belong to the same member list. An exact recheck
+    // admits the existing site despite the other same-owner commitment.
+    assert!(
+        sim.game
+            .board
+            .set_river_floodplains(river, [here, competing, shared, same_city, operational])
+    );
+    register_dam_bend(&mut sim.game, same_city, river);
+    assert!(c6_sim::query::can_produce(&rules, &sim.game, city, &dam_order(here)).is_ok());
+
+    // A completed operational member vetoes rechecking placement, while
+    // ready production finishes the previously committed Dam.
+    let installed = add_power_test_district(&mut sim.game, rival, operational, "dam", None);
+    assert!(c6_sim::query::can_produce(&rules, &sim.game, city, &dam_order(here)).is_err());
+    complete_selection(&rules, &mut sim.game, city, &dam_order(here));
+    assert!(production::district_operational(
+        sim.game.districts.get(installed).unwrap()
+    ));
+    assert!(!sim.game.districts.contains(losing_id));
+    assert_eq!(sim.game.board.get(competing).unwrap().district, None);
+    let state = sim.game.cities.get(rival).unwrap();
+    assert!(state.production.is_none());
+    assert!(
+        state
+            .production_bank
+            .investment(&dam_order(competing))
+            .is_none()
+    );
+    for (city, plot) in [(rival, shared), (city, same_city)] {
+        let district = sim.game.board.get(plot).unwrap().district.unwrap();
+        assert!(!production::district_completed(
+            sim.game.districts.get(district).unwrap()
+        ));
+        assert_eq!(
+            sim.game
+                .cities
+                .get(city)
+                .unwrap()
+                .production_bank
+                .invested(&dam_order(plot)),
+            2
+        );
+    }
+}
+
+#[test]
+fn dam_repair_keeps_other_cities_unfinished_dams_on_that_river() {
+    use c6_sim::{production, tactics::RepairTarget};
+
+    let (mut sim, city, rival, here, there) = dam_race();
+    let river = RiverId(17);
+    register_dam_bend(&mut sim.game, here, river);
+    register_dam_bend(&mut sim.game, there, river);
+    assert!(sim.game.board.set_river_floodplains(river, [here, there]));
+
+    let rules = sim.rules.clone();
+    let first = dam_order(here);
+    production::select(&rules, &mut sim.game, city, first.clone()).unwrap();
+    complete_selection(&rules, &mut sim.game, city, &first);
+    let id = sim.game.board.get(here).unwrap().district.unwrap();
+    sim.game.districts.get_mut(id).unwrap().pillaged = true;
+
+    let competing = dam_order(there);
+    production::select(&rules, &mut sim.game, rival, competing.clone()).unwrap();
+    production::add(&rules, &mut sim.game, rival, 2).unwrap();
+    let rival_id = sim.game.board.get(there).unwrap().district.unwrap();
+
+    let repair = Production::Repair(RepairTarget::District(id));
+    production::select(&rules, &mut sim.game, city, repair.clone()).unwrap();
+    complete_selection(&rules, &mut sim.game, city, &repair);
+    assert!(production::district_operational(
+        sim.game.districts.get(id).unwrap()
+    ));
+    assert!(!production::district_completed(
+        sim.game.districts.get(rival_id).unwrap()
+    ));
+    let rival = sim.game.cities.get(rival).unwrap();
+    assert_eq!(rival.production, Some(competing.clone()));
+    assert_eq!(rival.production_bank.invested(&competing), 2);
+}
+
+#[test]
+fn explicit_dam_offers_are_identical_under_hidden_river_memberships_and_blockers() {
+    use c6_sim::{action_space::Availability, engine::Command, player_view::ConstructionMethod};
+
+    let (mut sim, city, rival, here, there) = dam_race();
+    let hidden = RiverId(70);
+    let river = RiverId(6);
+    assert!(sim.game.board.register_river(hidden));
+    register_dam_bend(&mut sim.game, here, river);
+    assert!(sim.game.board.set_river_floodplains(river, [here, there]));
+    let actor = sim.game.active_player;
+    let mut concealed = sim.game.board.neighbors(there);
+    concealed.push(there);
+    let chart = |game: &mut Game, show_all: bool| {
+        let known: std::collections::BTreeMap<_, _> = game
+            .board
+            .ids()
+            .filter(|p| show_all || !concealed.contains(p))
+            .map(|p| (p, game.board.get(p).unwrap().clone()))
+            .collect();
+        let player = game.players.get_mut(actor).unwrap();
+        player.discovered = known.keys().copied().collect();
+        player.visible = known.keys().copied().collect();
+        player.known_plots = known.into();
+    };
+    chart(&mut sim.game, false);
+    let item = dam_order(here);
+    let command = Command::SetProduction {
+        city,
+        production: item.clone(),
+    };
+    let offered = |sim: &Simulator| {
+        let view = sim.player_view().unwrap();
+        let choice = view.assess_construction(city, &item, ConstructionMethod::Select);
+        let offer = view.action_space().unwrap().availability(&command).cloned();
+        (choice, offer)
+    };
+    let baseline = offered(&sim);
+    assert!(matches!(baseline.1, Some(Availability::Conditional { .. })));
+    sim.validate(actor, &command).unwrap();
+
+    register_dam_bend(&mut sim.game, there, hidden);
+    assert!(sim.game.board.set_river_floodplains(hidden, [here, there]));
+    assert_eq!(offered(&sim), baseline);
+    assert!(
+        sim.validate(actor, &command)
+            .unwrap_err()
+            .to_string()
+            .contains("two sides")
+    );
+
+    assert!(sim.game.board.set_river_floodplains(hidden, [there]));
+    chart(&mut sim.game, true);
+    let hide_bank = |game: &mut Game| {
+        game.players.get_mut(actor).unwrap().visible.remove(&there);
+    };
+    hide_bank(&mut sim.game);
+    let fogged_baseline = offered(&sim);
+    assert!(matches!(
+        fogged_baseline.1,
+        Some(Availability::Conditional { .. })
+    ));
+    sim.validate(actor, &command).unwrap();
+    let blocker = add_power_test_district(&mut sim.game, rival, there, "dam", None);
+    assert_eq!(offered(&sim), fogged_baseline);
+    assert!(
+        sim.validate(actor, &command)
+            .unwrap_err()
+            .to_string()
+            .contains("Dam placement unavailable")
+    );
+
+    chart(&mut sim.game, true);
+    assert!(offered(&sim).1.is_none());
+    hide_bank(&mut sim.game);
+    assert_eq!(offered(&sim), fogged_baseline);
+    sim.game.districts.get_mut(blocker).unwrap().pillaged = true;
+    assert_eq!(offered(&sim), fogged_baseline);
+    sim.validate(actor, &command).unwrap();
+    chart(&mut sim.game, true);
+    assert_eq!(offered(&sim).1, Some(Availability::Known));
 }
 
 #[test]

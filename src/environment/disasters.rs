@@ -830,7 +830,7 @@ impl RiverNetwork {
         Self::from_edges(geometry, edges, &[])
     }
 
-    pub(super) fn for_board(board: &Board) -> Self {
+    pub(crate) fn for_board(board: &Board) -> Self {
         Self::from_edges(
             board.geometry(),
             &board.river_edges,
@@ -889,24 +889,32 @@ impl RiverNetwork {
     }
 }
 
-pub(crate) fn on_dam_completed(rules: &Ruleset, game: &mut Game, plot: PlotId) {
+pub(crate) fn on_dam_completed(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) {
+    let board = &game.board;
+    let explicit = board.first_floodplain_river(plot);
+    let legacy = std::cell::OnceCell::new();
     let competing: Vec<_> = game
         .districts
         .iter()
-        .filter(|(_, d)| d.kind == "dam" && !crate::production::district_completed(d))
-        .map(|(id, d)| (id, d.plot))
+        .filter(|(_, d)| {
+            d.city != city && d.kind == "dam" && !crate::production::district_completed(d)
+        })
+        .filter(
+            |(_, d)| match (explicit, board.first_floodplain_river(d.plot)) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => {
+                    let network = legacy.get_or_init(|| RiverNetwork::for_board(board));
+                    network.river_at(plot).is_some_and(|(river, _)| {
+                        network.river_at(d.plot).is_some_and(|(id, _)| id == river)
+                    })
+                }
+                _ => false,
+            },
+        )
+        .map(|(id, _)| id)
         .collect();
-    if competing.is_empty() {
-        return;
-    }
-    let network = RiverNetwork::new(game.board.geometry(), &game.board.river_edges);
-    let Some((river, _)) = network.river_at(plot) else {
-        return;
-    };
-    for (id, other) in competing {
-        if network.river_at(other).is_some_and(|(id, _)| id == river) {
-            crate::lifecycle::remove_district(rules, game, id);
-        }
+    for id in competing {
+        crate::lifecycle::remove_district(rules, game, id);
     }
 }
 

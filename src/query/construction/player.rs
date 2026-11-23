@@ -281,8 +281,6 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 continents: &game.systems.geography.continents,
                 contaminated,
                 game,
-                river_edges: Cow::Borrowed(&game.board.river_edges),
-                rivers: OnceCell::new(),
             },
         })
     }
@@ -1107,26 +1105,11 @@ impl CityConstruction<'_, '_, '_> {
                 }
             }
         }
-        let mut river_edges = Cow::Borrowed(self.map.river_edges.as_ref());
         if let Production::District { kind, .. } = item {
             if crate::ordinary_content::government_plaza_district(rules, kind)
                 || crate::ordinary_content::diplomatic_quarter_district(rules, kind)
             {
                 districts.extend(self.view.empire_districts().iter().copied());
-            }
-            if kind == "dam" {
-                let mut edges = BTreeSet::new();
-                self.chart_river_from(plot, &mut edges);
-                let banks: BTreeSet<_> = edges.iter().flat_map(|&(a, b)| [a, b]).collect();
-                for bank in banks {
-                    if let Some((id, district)) = self.visible_district_at(bank).filter(|(_, d)| {
-                        d.kind == "dam" && d.construction == ConstructionStatus::Complete
-                    }) {
-                        districts.entry(id).or_insert(district);
-                        self.chart_river_from(bank, &mut edges);
-                    }
-                }
-                river_edges = Cow::Owned(edges);
             }
             if currency.is_some() {
                 let terms = district_purchase_terms(rules, game, self.id);
@@ -1149,8 +1132,6 @@ impl CityConstruction<'_, '_, '_> {
             continents: self.map.continents,
             contaminated,
             game,
-            river_edges,
-            rivers: OnceCell::new(),
         }
     }
 
@@ -1164,25 +1145,6 @@ impl CityConstruction<'_, '_, '_> {
             .get(id)
             .filter(|d| d.plot == plot)?;
         Some((id, DistrictFacts::from_district(district, false)))
-    }
-
-    fn chart_river_from(&self, plot: PlotId, edges: &mut BTreeSet<RiverEdge>) {
-        let geometry = self.map.geometry;
-        let charted = |&(a, b): &RiverEdge| self.map.river_edge(a, b) == Check::Yes;
-        let mut queue: Vec<_> = geometry
-            .neighbors(plot)
-            .into_iter()
-            .map(|other| (plot.min(other), plot.max(other)))
-            .filter(charted)
-            .filter(|edge| edges.insert(*edge))
-            .collect();
-        while let Some(edge) = queue.pop() {
-            queue.extend(
-                edges_sharing_river_vertex(geometry, edge)
-                    .filter(charted)
-                    .filter(|edge| edges.insert(*edge)),
-            );
-        }
     }
 
     fn visit_spatial_items(

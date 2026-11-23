@@ -18,7 +18,6 @@ use crate::rules::{
 use crate::space_race::{ExpeditionDestination, SpaceProject, expedition_destination};
 use crate::unit_economy::{self, ResourcePayment};
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -943,8 +942,6 @@ struct PlacementMap<'a> {
     continents: &'a BTreeMap<PlotId, ContinentId>,
     contaminated: BTreeSet<PlotId>,
     game: &'a Game,
-    river_edges: Cow<'a, BTreeSet<RiverEdge>>,
-    rivers: OnceCell<RiverNetwork>,
 }
 impl<'a> PlacementMap<'a> {
     fn resource_definition<'r>(
@@ -988,10 +985,11 @@ impl<'a> PlacementMap<'a> {
         {
             return Check::Unknown;
         }
-        Check::from(self.river_edges.contains(&(a.min(b), a.max(b))))
+        Check::from(self.game.board.is_river_crossing(a, b))
     }
     fn dam(
         &self,
+        owner: PlayerId,
         plot: PlotId,
         placed: bool,
         uncertain: &mut Option<String>,
@@ -1003,64 +1001,173 @@ impl<'a> PlacementMap<'a> {
                 uncertain,
             )?;
         }
-        let network = self
-            .rivers
-            .get_or_init(|| RiverNetwork::new(self.geometry, &self.river_edges));
+        let board = &self.game.board;
+        let (charted, fully_charted, fully_visible) = match self.tiles {
+            Tiles::Truth(_) => (None, true, true),
+            Tiles::Known { plots, visible, .. } => (
+                Some(plots),
+                plots.len() == board.plots.len(),
+                visible.len() == board.plots.len(),
+            ),
+        };
+        let known = |p| charted.is_none_or(|plots| plots.contains_key(&p));
+        let own_sites = OnceCell::new();
+        let blocks = |bank| {
+            bank != plot
+                && match self.tile(bank) {
+                    Some(tile) => tile
+                        .district
+                        .and_then(|id| self.game.districts.get(id))
+                        .is_some_and(|d| {
+                            d.plot == bank
+                                && d.kind == "dam"
+                                && (crate::production::district_operational(d)
+                                    || (!placed
+                                        && self
+                                            .game
+                                            .cities
+                                            .get(d.city)
+                                            .is_some_and(|c| c.owner == owner)))
+                        }),
+                    None => own_sites
+                        .get_or_init(|| self.owned_blocking_dam_sites(owner, placed))
+                        .contains(&bank),
+                }
+        };
+
+        let mut sides = BTreeMap::new();
+        let mut unknown_sides = 0;
+        for other in self.geometry.neighbors(plot) {
+            if !known(plot) || !known(other) {
+                unknown_sides += 1;
+            } else if let Some(river) = board.river_id(plot, other) {
+                *sides.entry(river).or_insert(0) += 1;
+            }
+        }
+        let explicit = if fully_charted {
+            board
+                .first_floodplain_river(plot)
+                .and_then(|id| Some((id, board.river_floodplains(id)?)))
+        } else {
+            // A charted edge discloses its identity and its river's membership
+            // at this site. A hidden earlier member may still take precedence.
+            board
+                .rivers()
+                .find(|(id, members)| sides.contains_key(id) && members.contains(&plot))
+        };
+        if let Some((river, members)) = explicit {
+            let sides = sides.get(&river).copied().unwrap_or_default();
+            if sides < 2 {
+                if sides + unknown_sides < 2 {
+                    return Err("Dam requires the same river on at least two sides".into());
+                }
+                uncertain.get_or_insert("Dam river sides unconfirmed".into());
+            }
+            // An earlier uncharted member can only rescue a blocked placement
+            // if at least two of its edges at this site are uncharted.
+            if unknown_sides < 2 && members.iter().copied().filter(|&p| known(p)).any(blocks) {
+                return Err("Dam placement unavailable on this river".into());
+            }
+            return Ok(!fully_charted || !fully_visible);
+        }
+
+        let mut edges = BTreeSet::new();
+        let network = if charted.is_some() {
+            self.chart_legacy_river_from(plot, &mut edges);
+            let blocking_banks: BTreeSet<_> = edges
+                .iter()
+                .flat_map(|&(a, b)| [a, b])
+                .filter(|&bank| blocks(bank))
+                .collect();
+            for bank in blocking_banks {
+                self.chart_legacy_river_from(bank, &mut edges);
+            }
+            RiverNetwork::new(self.geometry, &edges)
+        } else {
+            RiverNetwork::for_board(board)
+        };
         let river = network.river_at(plot);
         let incomplete_topology = |site| {
-            let Tiles::Known { plots, .. } = self.tiles else {
-                return false;
-            };
-            let undiscovered = |plot| !plots.contains_key(&plot);
-            if undiscovered(site) || self.geometry.neighbors(site).into_iter().any(undiscovered) {
-                return true;
-            }
-            network.rivers_at(site).any(|id| {
-                network.river(id).edges.iter().any(|&edge| {
-                    edges_sharing_river_vertex(self.geometry, edge)
-                        .any(|(a, b)| undiscovered(a) || undiscovered(b))
-                })
-            })
+            !fully_charted
+                && (!known(site)
+                    || self.geometry.neighbors(site).into_iter().any(|p| !known(p))
+                    || network.rivers_at(site).any(|id| {
+                        network.river(id).edges.iter().any(|&edge| {
+                            edges_sharing_river_vertex(self.geometry, edge)
+                                .any(|(a, b)| !known(a) || !known(b))
+                        })
+                    }))
         };
         let incomplete = incomplete_topology(plot);
         if !placed && river.is_none_or(|(_, sides)| sides < 2) {
-            let potentially_two_sides = matches!(self.tiles, Tiles::Known { plots, .. } if {
-                self.geometry.neighbors(plot).into_iter().filter(|&other| {
-                    !plots.contains_key(&other)
-                        || self.river_edges.contains(&(plot.min(other), plot.max(other)))
-                }).take(2).count() == 2
-            });
-            if !incomplete || !potentially_two_sides {
+            let charted_sides = self
+                .geometry
+                .neighbors(plot)
+                .into_iter()
+                .filter(|&p| edges.contains(&(plot.min(p), plot.max(p))))
+                .count();
+            if !incomplete || charted_sides + unknown_sides < 2 {
                 return Err("Dam requires the same river on at least two sides".into());
             }
             uncertain.get_or_insert("Dam river sides unconfirmed".into());
         }
         if let Some((river, _)) = river {
-            for dam in self.districts.values().filter(|d| {
-                d.kind == "dam" && d.construction == ConstructionStatus::Complete && d.plot != plot
-            }) {
-                if !incomplete
-                    && !incomplete_topology(dam.plot)
-                    && network
-                        .river_at(dam.plot)
-                        .is_some_and(|(id, _)| id == river)
-                {
-                    return Err("Dam placement unavailable on this river".into());
-                }
+            let banks = &network.river(river).banks;
+            if !incomplete
+                && banks.iter().copied().any(|bank| {
+                    blocks(bank)
+                        && !incomplete_topology(bank)
+                        && network.river_at(bank).is_some_and(|(id, _)| id == river)
+                })
+            {
+                return Err("Dam placement unavailable on this river".into());
             }
+            // Uncharted memberships may override the inferred river, even when
+            // this component's local geometry is fully charted.
+            return Ok(!fully_charted || banks.iter().any(|&bank| self.tile(bank).is_none()));
         }
-        // Charted edges can establish local geometry while a bank in fog may
-        // still contain a Dam. Authoritative admission checks that reservation.
-        Ok(incomplete
-            || matches!(self.tiles, Tiles::Known { .. })
-                && river.is_some_and(|(id, _)| {
-                    network
-                        .river(id)
-                        .banks
-                        .iter()
-                        .any(|&bank| self.tile(bank).is_none())
-                }))
+        Ok(incomplete)
     }
+
+    fn owned_blocking_dam_sites(&self, owner: PlayerId, placed: bool) -> BTreeSet<PlotId> {
+        self.game
+            .players
+            .get(owner)
+            .into_iter()
+            .flat_map(|player| player.cities.iter().copied())
+            .filter_map(|id| self.game.cities.get(id).filter(|city| city.owner == owner))
+            .flat_map(|city| city.districts.iter().copied())
+            .filter_map(|id| {
+                let district = self.game.districts.get(id)?;
+                (district.kind == "dam"
+                    && (!placed || crate::production::district_operational(district)))
+                .then_some(district.plot)
+            })
+            .collect()
+    }
+
+    fn chart_legacy_river_from(&self, plot: PlotId, edges: &mut BTreeSet<RiverEdge>) {
+        let board = &self.game.board;
+        let charted = |&(a, b): &RiverEdge| {
+            self.river_edge(a, b) == Check::Yes && board.river_id(a, b).is_none()
+        };
+        let mut queue: Vec<_> = self
+            .geometry
+            .neighbors(plot)
+            .into_iter()
+            .map(|other| (plot.min(other), plot.max(other)))
+            .filter(charted)
+            .filter(|edge| edges.insert(*edge))
+            .collect();
+        while let Some(edge) = queue.pop() {
+            queue.extend(
+                edges_sharing_river_vertex(self.geometry, edge)
+                    .filter(charted)
+                    .filter(|edge| edges.insert(*edge)),
+            );
+        }
+    }
+
     fn any(
         &self,
         ids: impl IntoIterator<Item = PlotId>,
@@ -1171,8 +1278,6 @@ fn truth_map(game: &Game) -> PlacementMap<'_> {
         continents: &game.systems.geography.continents,
         contaminated: active_fallout(game).collect(),
         game,
-        river_edges: Cow::Borrowed(&game.board.river_edges),
-        rivers: OnceCell::new(),
     }
 }
 
@@ -1240,30 +1345,6 @@ pub(crate) fn confirm_spatial_acquisition(
             }
         }
     }
-    let confirming_dam = matches!(item, Production::District { kind, .. } if kind == "dam");
-    let river_edges = if confirming_dam {
-        for (id, d) in game.districts.iter().filter(|(_, d)| {
-            d.kind == "dam"
-                && d.construction == ConstructionStatus::Complete
-                && (player.cities.contains(&d.city) || player.visible.contains(&d.plot))
-        }) {
-            districts
-                .entry(id)
-                .or_insert_with(|| DistrictFacts::from_district(d, false));
-        }
-        Cow::Owned(
-            game.board
-                .river_edges
-                .iter()
-                .filter(|(a, b)| {
-                    player.known_plots.contains_key(a) && player.known_plots.contains_key(b)
-                })
-                .copied()
-                .collect(),
-        )
-    } else {
-        Cow::Borrowed(&game.board.river_edges)
-    };
     let mut natural_wonders = BTreeSet::new();
     let geography = &game.systems.geography;
     if player.discovered.contains(&site)
@@ -1288,8 +1369,6 @@ pub(crate) fn confirm_spatial_acquisition(
             .filter(|p| *p == site && player.visible.contains(p))
             .collect(),
         game,
-        river_edges,
-        rivers: OnceCell::new(),
     };
     let mut facts = placement_facts(game, c.owner);
     if matches!(item, Production::District { .. }) {
@@ -2372,8 +2451,13 @@ fn eligibility(
         }
         Production::District { kind, plot, layout } => {
             let (placed, def) = district_placement(context, *plot, kind, unknown, None, false)?;
-            if kind == "dam" {
-                assessment.dam_river_unconfirmed = map.dam(*plot, placed.is_some(), unknown)?;
+            // Completing a placed Dam resolves the race without rechecking
+            // the river's placement veto. Selection and purchase still recheck.
+            if kind == "dam"
+                && !(placed.is_some() && matches!(method, AcquisitionMethod::Production))
+            {
+                assessment.dam_river_unconfirmed =
+                    map.dam(c.owner, *plot, placed.is_some(), unknown)?;
             }
             if let DistrictLayout::NavalPassage { ports } = layout
                 && !crate::canals::ports_valid(map.geometry, *plot, *ports)
@@ -3143,7 +3227,7 @@ pub(super) fn truth_can_place_district(
             plot,
             layout: Default::default(),
         },
-        AcquisitionMethod::Production,
+        AcquisitionMethod::Selection,
     )
 }
 pub(crate) struct UnitDeployment {

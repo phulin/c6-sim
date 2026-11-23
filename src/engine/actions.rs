@@ -2637,7 +2637,7 @@ pub(super) fn complete_production(
                 }
             };
             if kind == "dam" {
-                crate::environment::on_dam_completed(rules, game, plot);
+                crate::environment::on_dam_completed(rules, game, city, plot);
             }
             crate::environment::refresh_city_free_power(rules, game, city);
             crate::fortifications::completed_district(rules, game, id);
