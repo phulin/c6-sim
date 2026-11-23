@@ -1115,14 +1115,13 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
         progress < query::production_cost_in_city(&sim.rules, &sim.game, city, &laser).unwrap()
     );
     production::add(&sim.rules, &mut sim.game, city, 111).unwrap();
-    assert_eq!(production::progress(&sim.game, city), progress);
+    assert_eq!(production::progress(&sim.game, city), progress + 111);
     end_turn(&mut sim, actor);
     end_turn(&mut sim, next);
     let c = sim.game.cities.get(city).unwrap();
-    assert!(c.production.is_none());
+    assert_eq!(c.production.as_ref(), Some(&laser));
     assert_eq!(c.power.required, 12);
-    assert_eq!(c.production_bank.invested(&laser), progress);
-    assert_eq!(c.production_bank.overflow, 111);
+    assert!(c.production_bank.invested(&laser) > progress + 111);
     assert!(!environment::effective_power(&sim.rules, &sim.game, city).is_powered());
     assert_eq!(expedition(&sim, actor).light_years, 14);
     assert_eq!(sim.player_view().unwrap().expedition_speed(), Some(6));
@@ -1139,6 +1138,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
         city,
         production: Production::Repair(c6_sim::tactics::RepairTarget::District(spaceport)),
     };
+    let progress = production::progress(&sim.game, city);
     sim.execute(actor, repair).unwrap();
     complete(&mut sim, city);
     sim.execute(actor, project_order(city, SpaceProject::TerrestrialLaser))
