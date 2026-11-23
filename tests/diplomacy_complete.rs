@@ -2672,8 +2672,8 @@ mod government_fixture;
 fn stock_installment_receipts_are_suspended_during_the_recipients_anarchy() {
     let (r, mut g) = fixture();
     g.turn = 1;
-    let income_city = stock_deal_income(&r, &mut g, PlayerId(0), 300);
     government_fixture::enter(&r, &mut g, PlayerId(1));
+    let income_city = stock_deal_income(&r, &mut g, PlayerId(0), 300);
     let before_a = g.players.get(PlayerId(0)).unwrap().gold;
     let before_b = g.players.get(PlayerId(1)).unwrap().gold;
     deal(
@@ -2748,7 +2748,11 @@ fn remove_stock_deal_income(game: &mut Game, source: CityId) {
     tile.city = None;
     tile.district = None;
     tile.owner = None;
-    game.players.get_mut(city.owner).unwrap().cities.retain(|&id| id != source);
+    game.players
+        .get_mut(city.owner)
+        .unwrap()
+        .cities
+        .retain(|&id| id != source);
 }
 
 #[test]
