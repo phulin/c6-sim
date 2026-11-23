@@ -1,5 +1,6 @@
 use super::{
-    FoodBalance, Workforce, city_state, focus_score, specialist_slots_for_district, specialists,
+    FoodBalance, Workforce, authored_focus_score, city_state, specialist_slots_for_district,
+    specialists,
 };
 use crate::{
     hex::{Board, Hex},
@@ -13,6 +14,7 @@ use crate::{
     yields::Yields,
 };
 use std::{
+    cell::LazyCell,
     cmp::{Ordering, Reverse},
     collections::{BTreeMap, BTreeSet},
 };
@@ -191,7 +193,7 @@ impl CityJobs {
             self.unemployed.min(remaining)
         };
         *total += specialist_yields;
-        *total += unemployed_yields(idle);
+        *total += unemployed_yields(idle, stock);
     }
 }
 
@@ -279,7 +281,7 @@ pub(crate) fn add_citizen_yields(
             *total += worked_plot_yields_with(rules, game, city, plot, inputs.improvements);
         }
         *total += district_yields(rules, game, city, jobs.specialists());
-        *total += unemployed_yields(jobs.workforce.unassigned);
+        *total += unemployed_yields(jobs.workforce.unassigned, true);
         return capture_jobs.then(|| jobs.snapshot());
     }
     let jobs = projected_jobs(rules, game, city, Some(inputs));
@@ -288,9 +290,9 @@ pub(crate) fn add_citizen_yields(
     capture_jobs.then_some(jobs)
 }
 
-fn unemployed_yields(count: u32) -> Yields {
+fn unemployed_yields(count: u32, stock: bool) -> Yields {
     Yields {
-        gold: (i64::from(count) * 100).min(i64::from(i32::MAX)) as i32,
+        gold: (i64::from(count) * if stock { 50 } else { 100 }).min(i64::from(i32::MAX)) as i32,
         ..Yields::ZERO
     }
 }
@@ -358,7 +360,11 @@ fn assess(
                 .map(|plot| {
                     let yields = plot_yields(plot);
                     RankedJob {
-                        score: focus_score(c.focus, yields),
+                        score: if stock {
+                            0
+                        } else {
+                            authored_focus_score(c.focus, yields)
+                        },
                         plot_order: plot_order(plot),
                         job: Job::Tile(plot),
                         yields,
@@ -384,7 +390,11 @@ fn assess(
                         yields = specialists::stock_worker_yields(rules, district);
                     }
                     ranked.push(RankedJob {
-                        score: focus_score(c.focus, yields),
+                        score: if stock {
+                            0
+                        } else {
+                            authored_focus_score(c.focus, yields)
+                        },
                         plot_order: plot_order(district.plot),
                         job: Job::District { id, slots },
                         yields,
@@ -392,9 +402,38 @@ fn assess(
                 }
             }
         }
-        ranked.sort_unstable_by_key(|work| (Reverse(work.score), work.plot_order, work.job));
     }
 
+    if stock {
+        ranked.sort_unstable_by_key(|work| (work.plot_order, work.job));
+        if ranked.is_empty() {
+            jobs.unemployed = remaining;
+        } else {
+            let food_needed = LazyCell::new(|| {
+                let standalone_inputs;
+                let inputs = match inputs {
+                    Some(inputs) => inputs,
+                    None => {
+                        standalone_inputs = CityYieldInputs::for_food(rules, game, city, c);
+                        &standalone_inputs
+                    }
+                };
+                let initial = fixed_food_output(rules, game, city, &jobs, inputs);
+                let food = initial.project(&mut inputs.food_projection(rules, game, city));
+                FoodBalance::new(c.population, food).whole_food_needed()
+            });
+            let (picks, unemployed) = best_stock_jobs(&ranked, remaining, c.focus, || *food_needed);
+            jobs.jobs.extend(
+                picks
+                    .into_iter()
+                    .map(|(index, Reverse(count))| (ranked[index].job, count)),
+            );
+            jobs.unemployed = unemployed;
+        }
+        return jobs;
+    }
+
+    ranked.sort_unstable_by_key(|work| (Reverse(work.score), work.plot_order, work.job));
     // The existing score ordering supplies the best unconstrained assignment.
     let mut picks = Vec::new();
     let mut unemployed = remaining;
@@ -424,21 +463,10 @@ fn assess(
                 &standalone_inputs
             }
         };
-        let locked_yields = jobs.plots().fold(inputs.initial, |total, plot| {
-            total + worked_plot_yields_with(rules, game, city, plot, inputs.improvements)
-        });
-        let specialist_yields = jobs.specialists().fold(Yields::ZERO, |total, (id, count)| {
-            total + district_output(rules, game, city, id, count)
-        });
         let uses_production = inputs.converts_production_to_food();
-        let initial = FoodOutput::new(locked_yields, specialist_yields, uses_production);
+        let initial = fixed_food_output(rules, game, city, &jobs, inputs);
         let mut project_food = inputs.food_projection(rules, game, city);
-        let mut food = |output: FoodOutput| {
-            project_food(
-                output.tiles[0].saturating_add(output.specialists[0]),
-                output.tiles[1].saturating_add(output.specialists[1]),
-            )
-        };
+        let mut food = |output: FoodOutput| output.project(&mut project_food);
         let meets_consumption = |food| !FoodBalance::new(c.population, food).is_starving();
         let output = picks
             .iter()
@@ -446,10 +474,6 @@ fn assess(
                 output.add(&ranked[index], count, uses_production)
             });
         if !meets_consumption(food(output)) {
-            if stock {
-                // Equal portfolios compare the candidates in city-plot order.
-                ranked.sort_unstable_by_key(|work| (work.plot_order, work.job));
-            }
             picks = best_food_jobs(
                 &ranked,
                 remaining,
@@ -468,6 +492,26 @@ fn assess(
     );
     jobs.unemployed = unemployed;
     jobs
+}
+
+fn fixed_food_output(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    jobs: &CityJobs,
+    inputs: &CityYieldInputs<'_>,
+) -> FoodOutput {
+    let locked_yields = jobs.plots().fold(inputs.initial, |total, plot| {
+        total + worked_plot_yields_with(rules, game, city, plot, inputs.improvements)
+    });
+    let specialist_yields = jobs.specialists().fold(Yields::ZERO, |total, (id, count)| {
+        total + district_output(rules, game, city, id, count)
+    });
+    FoodOutput::new(
+        locked_yields,
+        specialist_yields,
+        inputs.converts_production_to_food(),
+    )
 }
 
 // Tile outputs accumulate on top of the City Center and locked plots. District
@@ -507,6 +551,13 @@ impl FoodOutput {
         }
         self
     }
+
+    fn project(self, food: &mut impl FnMut(i32, i32) -> i32) -> i32 {
+        food(
+            self.tiles[0].saturating_add(self.specialists[0]),
+            self.tiles[1].saturating_add(self.specialists[1]),
+        )
+    }
 }
 
 #[derive(Clone, Default)]
@@ -517,6 +568,104 @@ struct JobPlan {
 }
 
 type JobPick = (usize, Reverse<u32>);
+
+#[derive(Clone, Copy, Default)]
+struct StockJobValue {
+    food: i64,
+    // An emphasis outranks the combined score of neutral yields.
+    score: [i64; 2],
+}
+
+impl StockJobValue {
+    fn from_yields(focus: CitizenFocus, yields: Yields) -> Self {
+        let whole = |value: i32| i64::from(value.div_euclid(100));
+        let food = whole(yields.food);
+        let mut score = [0, 0];
+        for (kind, weighted_yield) in [
+            (CitizenFocus::Food, food * 2),
+            (CitizenFocus::Production, whole(yields.production) * 2),
+            (CitizenFocus::Gold, whole(yields.gold)),
+            (CitizenFocus::Science, whole(yields.science) * 2),
+            (CitizenFocus::Culture, whole(yields.culture) * 2),
+            (CitizenFocus::Faith, whole(yields.faith) * 2),
+        ] {
+            score[usize::from(kind != focus)] += weighted_yield;
+        }
+        Self { food, score }
+    }
+
+    fn add(self, work: Self) -> Self {
+        Self {
+            food: self.food.saturating_add(work.food),
+            score: [
+                self.score[0].saturating_add(work.score[0]),
+                self.score[1].saturating_add(work.score[1]),
+            ],
+        }
+    }
+
+    fn takes_precedence(self, skipped: Self, food_needed: &impl Fn() -> i64) -> bool {
+        self.score > skipped.score
+            || (self.food > skipped.food && {
+                let needed = food_needed();
+                self.food >= needed && skipped.food < needed
+            })
+    }
+}
+
+fn best_stock_jobs(
+    ranked: &[RankedJob],
+    workers: u32,
+    focus: CitizenFocus,
+    food_needed: impl Fn() -> i64,
+) -> (Vec<JobPick>, u32) {
+    let capacity = ranked
+        .iter()
+        .map(|work| u64::from(work.job.slots()))
+        .sum::<u64>();
+    let workers_to_place = capacity.min(u64::from(workers)) as usize;
+    if workers_to_place == 0 {
+        return (Vec::new(), workers);
+    }
+
+    // Each position records the chosen portfolio for at most that many workers.
+    // Process one slot at a time so each take competes with the preceding skip.
+    let mut plans = vec![StockJobValue::default(); workers_to_place + 1];
+    let mut choices = Vec::new();
+    for work in ranked {
+        let weight = StockJobValue::from_yields(focus, work.yields);
+        for _ in 0..(work.job.slots() as usize).min(workers_to_place) {
+            let offset = choices.len();
+            choices.resize(offset + workers_to_place, false);
+            for count in (1..=workers_to_place).rev() {
+                let taken = plans[count - 1].add(weight);
+                if taken.takes_precedence(plans[count], &food_needed) {
+                    plans[count] = taken;
+                    choices[offset + count - 1] = true;
+                }
+            }
+        }
+    }
+
+    let mut picks = Vec::new();
+    let mut left = workers_to_place;
+    let mut decisions = choices.rchunks_exact(workers_to_place);
+    for (index, work) in ranked.iter().enumerate().rev() {
+        let mut picked = 0;
+        for _ in 0..(work.job.slots() as usize).min(workers_to_place) {
+            let row = decisions.next().expect("each job slot has a decision row");
+            if left > 0 && row[left - 1] {
+                left -= 1;
+                picked += 1;
+            }
+        }
+        if picked > 0 {
+            picks.push((index, Reverse(picked)));
+        }
+    }
+    picks.reverse();
+    (picks, workers - (workers_to_place - left) as u32)
+}
 
 impl JobPlan {
     fn rank(&self) -> (i128, Reverse<&[JobPick]>) {

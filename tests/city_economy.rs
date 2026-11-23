@@ -1451,6 +1451,7 @@ fn legacy_citizen_preview_and_assignment_keep_valid_locks_and_use_city_plot_orde
     rules.resources.get_mut("cattle").unwrap().yields.food = i32::MAX;
     game.board.get_mut(locked).unwrap().resource = Some("cattle".into());
     rules.resources.get_mut("wheat").unwrap().yields.food = -600;
+    rules.resources.get_mut("wheat").unwrap().yields.production = 100;
     for plot in [first, second] {
         game.board.get_mut(plot).unwrap().resource = Some("wheat".into());
     }
@@ -1462,7 +1463,7 @@ fn legacy_citizen_preview_and_assignment_keep_valid_locks_and_use_city_plot_orde
     game.board.get_mut(foreign).unwrap().owner = Some(other);
     let c = game.cities.get_mut(city).unwrap();
     c.population = 2;
-    c.focus = CitizenFocus::Food;
+    c.focus = CitizenFocus::Production;
     c.workforce = None;
     c.territory = BTreeSet::from([center, first, second, locked, nazca, foreign]);
     game.systems

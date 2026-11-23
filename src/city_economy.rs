@@ -725,7 +725,7 @@ pub(crate) fn population_yields(population: u32) -> Yields {
     }
 }
 
-fn focus_score(focus: CitizenFocus, y: Yields) -> i64 {
+fn authored_focus_score(focus: CitizenFocus, y: Yields) -> i64 {
     let food = i64::from(y.food);
     let production = i64::from(y.production);
     match focus {
@@ -925,6 +925,10 @@ impl FoodBalance {
 
     pub(crate) fn is_starving(&self) -> bool {
         self.0 < 0
+    }
+
+    fn whole_food_needed(self) -> i64 {
+        i64::from(-self.0.div_euclid(FoodBank::UNITS_PER_FOOD)).max(0)
     }
 }
 

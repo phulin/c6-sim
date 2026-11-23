@@ -225,7 +225,7 @@ fn automatic_jobs_follow_focus_and_locks_and_resume_when_override_is_cleared() {
     assign(&mut sim, actor, city, campus, 0);
     assert!(sim.validate(actor, &command).is_err());
     let explicit = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
-    assert_eq!(explicit - automatic, y(0, 0, 200, -400, 0, 0));
+    assert_eq!(explicit - automatic, y(0, 0, 100, -400, 0, 0));
 
     let snapshot = sim.snapshot_json().unwrap();
     sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
@@ -483,7 +483,7 @@ fn worship_alternatives_plants_and_unique_replacements_execute() {
         let workers = 1 + economy::specialist_slots(&sim.rules, &sim.game, d).saturating_sub(2);
         assert_eq!(
             c6_sim::query::city_yields(&sim.rules, &sim.game, city) - before,
-            (expected - y(0, 0, 100, 0, 0, 0)).scale_percent(workers as i32 * 100),
+            (expected - y(0, 0, 50, 0, 0, 0)).scale_percent(workers as i32 * 100),
             "replacement city output {kind} {buildings:?}"
         );
         assert_eq!(
@@ -849,7 +849,7 @@ fn all_yields_reach_actual_turn_sinks_once_and_assignments_add_no_great_person_p
     assert_eq!(
         c6_sim::query::city_yields(&sim.rules, &sim.game, city)
             - c6_sim::query::city_yields(&paired.rules, &paired.game, city),
-        y(100, 200, 200, 400, 500, 600)
+        y(100, 200, 250, 400, 500, 600)
     );
     let tech = sim
         .game
@@ -873,7 +873,7 @@ fn all_yields_reach_actual_turn_sinks_once_and_assignments_add_no_great_person_p
     next_activation(&mut paired, actor);
     let a = sim.game.players.get(actor).unwrap();
     let b = paired.game.players.get(actor).unwrap();
-    assert_eq!(a.gold - b.gold, 200);
+    assert_eq!(a.gold - b.gold, 250);
     assert_eq!(a.faith - b.faith, 600);
     assert_eq!(a.research.invested(&tech) - b.research.invested(&tech), 400);
     assert_eq!(
@@ -1510,8 +1510,164 @@ fn lock_plot(sim: &mut Simulator, actor: PlayerId, city: CityId, plot: PlotId, l
     .unwrap();
 }
 
+fn job_plots_in_spiral<const N: usize>(
+    sim: &Simulator,
+    city: CityId,
+    plots: [PlotId; N],
+) -> [PlotId; N] {
+    let center = sim
+        .game
+        .board
+        .hex(sim.game.cities.get(city).unwrap().plot)
+        .unwrap();
+    [5, 0, 1, 2, 3, 4]
+        .into_iter()
+        .filter_map(|direction| sim.game.board.id_at(center.neighbor(direction)))
+        .filter(|plot| plots.contains(plot))
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap()
+}
+
+fn set_job_yields(sim: &mut Simulator, jobs: [(PlotId, Yields); 3]) {
+    let rules = Arc::make_mut(&mut sim.rules);
+    for (plot, yields) in jobs {
+        let key = sim.game.board.get(plot).unwrap().resource.as_ref().unwrap();
+        rules.resources.get_mut(key.as_str()).unwrap().yields = yields;
+    }
+}
+
 #[test]
-fn balanced_maximizes_feasible_score_after_fixed_food_loyalty_and_tile_locks() {
+fn stock_named_focuses_prioritize_their_yield_before_neutral_yields() {
+    let (mut sim, actor, city, [food, production, gold, science, culture, faith]) =
+        balanced_fixture(
+            1,
+            [
+                y(300, 0, 0, 0, 0, 0),
+                y(0, 700, 0, 0, 0, 0),
+                y(0, 0, 1_600, 0, 0, 0),
+                y(0, 0, 0, 300, 0, 0),
+                y(0, 0, 0, 0, 300, 0),
+                y(0, 0, 0, 0, 0, 300),
+            ],
+        );
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().focus,
+        CitizenFocus::Balanced
+    );
+    assert_eq!(economy::citizen_tiles(&sim.rules, &sim.game, city), [gold]);
+    for (focus, plot) in [
+        (CitizenFocus::Food, food),
+        (CitizenFocus::Production, production),
+        (CitizenFocus::Gold, gold),
+        (CitizenFocus::Science, science),
+        (CitizenFocus::Culture, culture),
+        (CitizenFocus::Faith, faith),
+    ] {
+        sim.execute(actor, Command::SetCitizenFocus { city, focus })
+            .unwrap();
+        assert_eq!(
+            economy::citizen_tiles(&sim.rules, &sim.game, city),
+            [plot],
+            "{focus:?}"
+        );
+    }
+
+    // With equal favored Faith, 2 Production outranks 3 neutral Gold.
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.resources.get_mut("test_job_2").unwrap().yields = y(0, 0, 300, 0, 0, 300);
+    rules.resources.get_mut("test_job_1").unwrap().yields = y(0, 200, 0, 0, 0, 300);
+    economy::assign_citizens(rules, &mut sim.game, city);
+    assert_eq!(economy::citizen_tiles(rules, &sim.game, city), [production]);
+}
+
+#[test]
+fn stock_portfolios_compare_food_crossings_and_scores_in_city_plot_order() {
+    let (sim, actor, city, plots) = balanced_fixture(2, [Yields::ZERO; 3]);
+    let [earlier, later, locked] = job_plots_in_spiral(&sim, city, plots);
+    let job = |food, production| y(food, production, 0, 0, 0, 0);
+    for (label, first, second, fixed, winner) in [
+        (
+            "later score replaces sufficient Food",
+            job(200, 0),
+            job(100, 300),
+            0,
+            later,
+        ),
+        (
+            "later Food replaces a higher score",
+            job(100, 300),
+            job(200, 0),
+            0,
+            later,
+        ),
+        (
+            "two deficits compare score",
+            job(100, 0),
+            job(0, 300),
+            0,
+            later,
+        ),
+        (
+            "two surpluses compare score",
+            job(400, 0),
+            job(300, 300),
+            0,
+            later,
+        ),
+        (
+            "exact score tie retains spiral order",
+            job(300, 0),
+            job(200, 100),
+            0,
+            earlier,
+        ),
+        (
+            "fractional yields tie in whole plot units",
+            job(100, 300),
+            job(199, 300),
+            0,
+            earlier,
+        ),
+        (
+            "fractional city deficit needs another whole Food",
+            job(100, 300),
+            job(200, 0),
+            50,
+            later,
+        ),
+    ] {
+        let mut sim = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        set_job_yields(
+            &mut sim,
+            [(earlier, first), (later, second), (locked, job(fixed, 100))],
+        );
+        lock_plot(&mut sim, actor, city, locked, true);
+        assert_eq!(
+            economy::citizen_tiles(&sim.rules, &sim.game, city),
+            [locked, winner],
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn stock_zero_value_work_leaves_an_unassigned_citizen_with_half_a_gold() {
+    let (mut sim, actor, city, [plot]) = balanced_fixture(1, [Yields::ZERO]);
+    let c = sim.game.cities.get(city).unwrap();
+    assert!(c.worked_plots.is_empty());
+    assert_eq!(c.workforce.as_ref().unwrap().unassigned, 1);
+    let unassigned = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+    lock_plot(&mut sim, actor, city, plot, true);
+    let assigned = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+    assert_eq!(unassigned - assigned, y(0, 0, 50, 0, 0, 0));
+}
+
+#[test]
+fn authored_balanced_maximizes_feasible_score_after_fixed_food_loyalty_and_tile_locks() {
     let (mut sim, actor, city, [gold, silver, bronze, grain, second_grain, surplus]) =
         balanced_fixture(
             3,
@@ -1524,10 +1680,14 @@ fn balanced_maximizes_feasible_score_after_fixed_food_loyalty_and_tile_locks() {
                 y(320, 0, 2_240, 0, 0, 0),
             ],
         );
-    let tiles = |sim: &Simulator| economy::citizen_tiles(&sim.rules, &sim.game, city);
+    let authored_id = "authored city assignment".to_string();
+    Arc::make_mut(&mut sim.rules).id = authored_id.clone();
+    sim.game.ruleset_id = authored_id;
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    let tiles = |sim: &Simulator| sim.game.cities.get(city).unwrap().worked_plots.clone();
     let food = |sim: &Simulator| c6_sim::query::city_yields(&sim.rules, &sim.game, city).food;
 
-    assert_eq!(tiles(&sim), [gold, grain, second_grain]);
+    assert_eq!(tiles(&sim), [gold, grain, second_grain].into());
     assert_eq!(food(&sim), 600);
 
     let center = sim.game.cities.get(city).unwrap().plot;
@@ -1540,31 +1700,30 @@ fn balanced_maximizes_feasible_score_after_fixed_food_loyalty_and_tile_locks() {
         .buildings;
     buildings.install("granary".into());
     buildings.install("water_mill".into());
-    assert_eq!(tiles(&sim), [gold, grain, second_grain]);
     economy::assign_citizens(&sim.rules, &mut sim.game, city);
-    assert_eq!(tiles(&sim), [gold, silver, bronze]);
+    assert_eq!(tiles(&sim), [gold, silver, bronze].into());
     assert_eq!(food(&sim), 600);
 
     sim.game.cities.get_mut(city).unwrap().loyalty = 75;
     economy::assign_citizens(&sim.rules, &mut sim.game, city);
-    assert_eq!(tiles(&sim), [gold, grain, second_grain]);
+    assert_eq!(tiles(&sim), [gold, grain, second_grain].into());
     assert_eq!(food(&sim), 600);
 
     lock_plot(&mut sim, actor, city, bronze, true);
     // The two best feasible choices tie at a score of 9,200; the earlier
     // ranked Gold job wins even though the other choice yields more Food.
-    assert_eq!(tiles(&sim), [bronze, gold, surplus]);
+    assert_eq!(tiles(&sim), [bronze, gold, surplus].into());
     lock_plot(&mut sim, actor, city, bronze, false);
 
     sim.game.cities.get_mut(city).unwrap().loyalty = 50;
     economy::assign_citizens(&sim.rules, &mut sim.game, city);
-    assert_eq!(tiles(&sim), [grain, second_grain, surplus]);
+    assert_eq!(tiles(&sim), [grain, second_grain, surplus].into());
     assert_eq!(food(&sim), 560);
 }
 
 #[test]
 fn balanced_keeps_explicit_specialist_counts_and_accounts_for_their_food() {
-    let (mut sim, actor, city, [reserved, gold, silver, grain, surplus]) = balanced_fixture(
+    let (mut sim, actor, city, [reserved, gold, silver, _, surplus]) = balanced_fixture(
         3,
         [
             Yields::ZERO,
@@ -1586,9 +1745,9 @@ fn balanced_keeps_explicit_specialist_counts_and_accounts_for_their_food() {
     let specialist_food =
         |sim: &Simulator| economy::specialist_yields(&sim.rules, &sim.game, city).food;
     let food = |sim: &Simulator| c6_sim::query::city_yields(&sim.rules, &sim.game, city).food;
-    assert_eq!(tiles(&sim), [grain]);
+    assert_eq!(tiles(&sim), [surplus]);
     assert_eq!(specialist_food(&sim), 200);
-    assert_eq!(food(&sim), 600);
+    assert_eq!(food(&sim), 700);
 
     lock_plot(&mut sim, actor, city, gold, true);
     assert_eq!(tiles(&sim), [gold, surplus]);
@@ -1601,8 +1760,8 @@ fn balanced_keeps_explicit_specialist_counts_and_accounts_for_their_food() {
     assert_eq!(food(&sim), 400);
 
     lock_plot(&mut sim, actor, city, gold, false);
-    assert_eq!(tiles(&sim), [grain]);
-    assert_eq!(food(&sim), 600);
+    assert_eq!(tiles(&sim), [surplus]);
+    assert_eq!(food(&sim), 700);
 
     assign(&mut sim, actor, city, campus, 0);
     assert_eq!(tiles(&sim), [gold, silver, surplus]);
@@ -1612,18 +1771,20 @@ fn balanced_keeps_explicit_specialist_counts_and_accounts_for_their_food() {
 
 #[test]
 fn balanced_counts_food_from_a_production_conversion() {
-    let (mut sim, actor, city, [gold, _, production, grain]) = balanced_fixture(
-        2,
+    let (mut sim, actor, city, plots) = balanced_fixture(2, [Yields::ZERO; 3]);
+    let [production, grain, locked] = job_plots_in_spiral(&sim, city, plots);
+    set_job_yields(
+        &mut sim,
         [
-            y(0, 0, 5_000, 0, 0, 0),
-            y(0, 0, 4_000, 0, 0, 0),
-            y(0, 200, 2_700, 0, 0, 0),
-            y(200, 0, 1_500, 0, 0, 0),
+            (production, y(0, 200, 0, 0, 0, 0)),
+            (grain, y(100, 0, 0, 0, 0, 0)),
+            (locked, Yields::ZERO),
         ],
     );
+    lock_plot(&mut sim, actor, city, locked, true);
     assert_eq!(
         economy::citizen_tiles(&sim.rules, &sim.game, city),
-        [gold, grain]
+        [locked, production]
     );
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civilization = "china".into();
@@ -1638,16 +1799,16 @@ fn balanced_counts_food_from_a_production_conversion() {
     .unwrap();
     assert_eq!(
         sim.game.cities.get(city).unwrap().worked_plots,
-        [gold, grain].into()
+        [locked, production].into()
     );
     economy::assign_citizens(&sim.rules, &mut sim.game, city);
     assert_eq!(
         sim.game.cities.get(city).unwrap().worked_plots,
-        [gold, production].into()
+        [locked, grain].into()
     );
     assert_eq!(
         economy::citizen_tiles(&sim.rules, &sim.game, city),
-        [gold, production]
+        [locked, grain]
     );
     let yields = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
     assert_eq!(yields.food, 450);
