@@ -2244,6 +2244,19 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
         model::{Player, PlayerKind, Terrain},
     };
 
+    let add_nonmajor = |game: &mut Game, kind| {
+        let mut player = Player {
+            alive: true,
+            kind,
+            ..Default::default()
+        };
+        if kind == PlayerKind::CityState {
+            player.government = "chiefdom".into();
+            player.government_history = c6_sim::government::initial_history(&player.government);
+        }
+        game.players.insert(player)
+    };
+
     for (attacker_kind, defender_kind, unit_kind) in [
         (PlayerKind::CityState, PlayerKind::Major, "warrior"),
         (PlayerKind::FreeCities, PlayerKind::CityState, "warrior"),
@@ -2252,12 +2265,7 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
     ] {
         let (mut sim, _, target, _, _) = fixture();
         let major = PlayerId(1);
-        let actor = sim.game.players.insert(Player {
-            alive: true,
-            kind: attacker_kind,
-            government: "chiefdom".into(),
-            ..Default::default()
-        });
+        let actor = add_nonmajor(&mut sim.game, attacker_kind);
         let site = S::City(target);
         let plot = view(&sim, site).plot;
         let (defender, original_city) = if defender_kind == PlayerKind::Major {
@@ -2266,12 +2274,7 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
             transfer_city(&sim.rules, &mut sim.game, original_city, PlayerId(0)).unwrap();
             (major, original_city)
         } else {
-            let defender = sim.game.players.insert(Player {
-                alive: true,
-                kind: defender_kind,
-                government: "chiefdom".into(),
-                ..Default::default()
-            });
+            let defender = add_nonmajor(&mut sim.game, defender_kind);
             transfer_city(&sim.rules, &mut sim.game, target, defender).unwrap();
             sim.game.cities.get_mut(target).unwrap().founder = defender;
             (defender, target)
