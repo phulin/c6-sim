@@ -1669,6 +1669,15 @@ mod tests {
             ..Default::default()
         };
         refresh_visibility(&sim.rules, &mut sim.game);
+        let loadout = sim
+            .player_view()
+            .unwrap()
+            .policy_loadout_options()
+            .unwrap()
+            .unwrap();
+        let policies = loadout.sample(&mut Rng::new(0)).unwrap();
+        sim.execute(actor, Command::SetPolicies { policies })
+            .unwrap();
         sim.game.players.get_mut(actor).unwrap().met.clear();
 
         let naturalist = Command::System(SystemCommand::Culture(
@@ -1684,7 +1693,8 @@ mod tests {
         let custom = purchase("The Comets");
         let invalid = purchase("\n");
         for command in [&naturalist, &suggested, &custom] {
-            assert!(sim.validate(actor, command).is_ok(), "{command:?}");
+            sim.validate(actor, command)
+                .unwrap_or_else(|error| panic!("{command:?}: {error}"));
         }
         assert!(sim.validate(actor, &invalid).is_err());
 
