@@ -238,6 +238,8 @@ mod tests {
         let city = sim.game.players.get(actor).unwrap().cities[0];
 
         let militia = Production::Unit(custom.into());
+        let militia_corps = Production::Unit(UnitOrder::new(custom, UnitFormation::CorpsOrFleet));
+        assert_ne!(militia, militia_corps);
         let warrior = Production::Unit("warrior".into());
         let mut named = Simulator {
             rules: Arc::clone(&rules),
@@ -283,14 +285,10 @@ mod tests {
             };
             let city = game.cities.get(city).unwrap();
             let investment = city.production_bank.investment(&militia).unwrap();
-            assert!(
-                city.production_bank
-                    .investment(&Production::Unit(UnitOrder::new(
-                        custom,
-                        UnitFormation::CorpsOrFleet
-                    )))
-                    .is_none()
-            );
+            assert!(std::ptr::eq(
+                investment,
+                city.production_bank.investment(&militia_corps).unwrap()
+            ));
             for (item, key) in [
                 (city.production.as_ref().unwrap(), custom),
                 (&investment.item, custom),
