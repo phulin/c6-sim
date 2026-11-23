@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     engine::{AttackTarget, Command},
     hex::HexGeometry,
-    ids::{CityId, PlayerId},
+    ids::{CityId, Id, PlayerId},
     model::{Game, Player, PlayerKind, Plot, Unit},
     research::ResearchKind,
     rules::Ruleset,
@@ -162,6 +162,17 @@ impl<'a> PolicyFacts<'a> {
                     .chain(entities.cities.current_entries().map(|(_, city)| city.plot))
             })
             .filter(|plot| self.player.visible.contains(plot))
+    }
+
+    pub(super) fn scout_has_charted_board(&self, geometry: HexGeometry) -> bool {
+        let known = &self.player.known_plots;
+        let plot_count = geometry.plot_count();
+        // Distinct keys starting at zero cover the board when there are as
+        // many keys as plots and all keys are inside the board.
+        known.len() == plot_count
+            && known
+                .last_key_value()
+                .is_some_and(|(&last, _)| last.index() < plot_count)
     }
 
     pub(super) fn scout_origin(&self, id: UnitId) -> Option<PlotId> {

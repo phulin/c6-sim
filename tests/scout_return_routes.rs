@@ -254,6 +254,51 @@ fn exploration() -> RouteFixture {
 }
 
 #[test]
+fn a_charted_map_retains_return_routes_and_ties_exploration_moves() {
+    let RouteFixture {
+        mut sim,
+        barbarian,
+        scout,
+        dead_end,
+        path,
+        target,
+        ..
+    } = exploration();
+    let player = sim.game.players.get_mut(barbarian).unwrap();
+    let last_unknown = path[4];
+    player.known_plots.insert(
+        last_unknown,
+        sim.game.board.get(last_unknown).unwrap().clone(),
+    );
+    player.discovered.insert(last_unknown);
+
+    let view = sim.player_view().unwrap();
+    let choices: BTreeSet<_> = (0..32)
+        .map(|seed| {
+            let selected = NpcPolicy::new(seed).choose_view(&view).unwrap();
+            let Some(Command::MoveUnit { unit, to }) = selected else {
+                panic!("expected a Scout move");
+            };
+            assert_eq!(unit, scout);
+            to
+        })
+        .collect();
+    assert_eq!(choices, BTreeSet::from([dead_end, path[0]]));
+
+    sim.game.systems.npc.units.get_mut(&scout).unwrap().role = Role::Scout {
+        report: Some(target),
+    };
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        NpcPolicy::new(19).choose_view(&view).unwrap(),
+        Some(Command::MoveUnit {
+            unit: scout,
+            to: path[0],
+        })
+    );
+}
+
+#[test]
 fn searching_scout_crosses_explored_terrain_to_reach_the_frontier() {
     let RouteFixture {
         mut sim,

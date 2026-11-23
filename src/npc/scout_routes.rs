@@ -84,10 +84,12 @@ impl ScoutRoutes {
         let Some(geometry) = facts.geometry() else {
             return Self::default();
         };
+        let charted = facts.scout_has_charted_board(geometry);
         let mut offered = BTreeMap::<_, BTreeSet<_>>::new();
         for command in choices {
             if let Command::MoveUnit { unit, to } = command
                 && let Some(UnitMission::Scout { return_to }) = facts.mission(*unit)
+                && (return_to.is_some() || !charted)
             {
                 offered.entry((*unit, return_to)).or_default().insert(*to);
             }
