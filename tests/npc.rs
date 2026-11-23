@@ -140,6 +140,9 @@ fn ordinary_setup_keeps_map_objects_separate_from_research_layout_rng() {
         game.research_layout,
         c6_sim::research::layout::generate(&rules, &mut expected).unwrap()
     );
+    for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
+        expected.below(size).unwrap();
+    }
     assert_eq!(game.rng.gameplay, expected);
     assert_eq!(game.rng.policy, RngStreams::new(cfg.seed).policy);
     for plot in game.world.camps.keys() {

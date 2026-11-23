@@ -447,12 +447,17 @@ fn explicit_custom_membership_removals_and_static_profiles_remain_authoritative(
 
 #[test]
 fn setup_layout_does_not_change_geography_starts_or_map_policy_streams() {
+    const ANCIENT_OPENING_POOL_SIZES: [u32; 9] = [3, 3, 3, 3, 6, 3, 4, 4, 5];
     let rules = Ruleset::stock();
     let generated = game(&rules, 403);
     let mut static_rules = rules.clone();
     static_rules.future_layout = Default::default();
     let static_game = game(&static_rules, 403);
-    assert_eq!(static_game.rng.gameplay, Rng::stock_gameplay(403));
+    let mut expected_static = Rng::stock_gameplay(403);
+    for size in ANCIENT_OPENING_POOL_SIZES {
+        expected_static.below(size).unwrap();
+    }
+    assert_eq!(static_game.rng.gameplay, expected_static);
     assert_eq!(
         serde_json::to_string(&generated.board).unwrap(),
         serde_json::to_string(&static_game.board).unwrap()
@@ -463,11 +468,14 @@ fn setup_layout_does_not_change_geography_starts_or_map_policy_streams() {
     );
     assert_eq!(generated.rng.map, static_game.rng.map);
     assert_eq!(generated.rng.policy, static_game.rng.policy);
-    let mut expected = static_game.rng.gameplay;
+    let mut expected = Rng::stock_gameplay(403);
     assert_eq!(
         layout::generate(&rules, &mut expected).unwrap(),
         generated.research_layout
     );
+    for size in ANCIENT_OPENING_POOL_SIZES {
+        expected.below(size).unwrap();
+    }
     assert_eq!(expected, generated.rng.gameplay);
 }
 

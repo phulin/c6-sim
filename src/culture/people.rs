@@ -141,6 +141,9 @@ pub struct PeopleState {
     pub revealed_resources: BTreeMap<PlayerId, BTreeSet<String>>,
     #[serde(default)]
     pub races: BTreeMap<Class, Race>,
+    /// The opening stock draw has run, including for classes with no eligible individual.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stock_timeline_initialized: bool,
     #[serde(default)]
     pub pass_discounts: BTreeMap<String, i32>,
     /// Recurring and one-time earnings since this owner's last Faith settlement.
@@ -257,11 +260,20 @@ fn active_race_candidate(game: &Game, class: Class) -> Option<&'static PersonDef
         .iter()
         .find(|d| d.id == race.definition && unclaimed_person(game, d))
 }
+fn uses_legacy_candidate_fallback(game: &Game, class: Class) -> bool {
+    let state = &game.systems.culture.people_effects;
+    // A saved race may be overridden by authored history. Only an absent opening class
+    // with no successor stream is closed outright.
+    !state.stock_timeline_initialized
+        || state.races.contains_key(&class)
+        || state.race_rng.contains_key(&class)
+}
 /// An active candidate can outlast its era; the fallback pool observes the era cutoff.
 pub(crate) fn race_is_open(game: &Game, class: Class) -> bool {
     race_has_capacity(game, class)
         && (active_race_candidate(game, class).is_some()
-            || future_race_candidates(game, class).next().is_some())
+            || (uses_legacy_candidate_fallback(game, class)
+                && future_race_candidates(game, class).next().is_some()))
 }
 pub(super) fn race_candidate(game: &Game, class: Class) -> Option<&'static PersonDef> {
     if !race_has_capacity(game, class) {
@@ -269,6 +281,9 @@ pub(super) fn race_candidate(game: &Game, class: Class) -> Option<&'static Perso
     }
     if let Some(d) = active_race_candidate(game, class) {
         return Some(d);
+    }
+    if !uses_legacy_candidate_fallback(game, class) {
+        return None;
     }
     let pool = race_pool(game, class);
     let mut rng = game
@@ -320,10 +335,49 @@ pub(super) fn has_received_prophet(game: &Game, actor: PlayerId) -> bool {
 }
 
 pub fn initialize_people_races(game: &mut Game) {
+    if game
+        .systems
+        .culture
+        .people_effects
+        .stock_timeline_initialized
+    {
+        return;
+    }
     for class in Class::ALL {
         prepare_race(game, class);
     }
 }
+
+pub(crate) fn initialize_stock_people_timeline(game: &mut Game) {
+    if game
+        .systems
+        .culture
+        .people_effects
+        .stock_timeline_initialized
+    {
+        return;
+    }
+    let start = game.world.start_era.era();
+    for class in Class::ALL {
+        if !race_has_capacity(game, class) {
+            continue;
+        }
+        let mut available = super::roster::stock_timeline_definitions(class)
+            .filter(|d| d.era >= start && unclaimed_person(game, d));
+        let Some(first) = available.next() else {
+            continue;
+        };
+        let mut pool = vec![first];
+        pool.extend(available.take_while(|d| d.era == first.era));
+        let index = game.rng.gameplay.below(pool.len() as u32).unwrap() as usize;
+        store_race(game, pool[index]);
+    }
+    game.systems
+        .culture
+        .people_effects
+        .stock_timeline_initialized = true;
+}
+
 fn prepare_race(game: &mut Game, class: Class) {
     let pool = race_pool(game, class);
     if pool.is_empty() {
@@ -338,6 +392,10 @@ fn prepare_race(game: &mut Game, class: Class) {
         .entry(class)
         .or_insert_with(|| crate::rng::Rng::new(game.seed ^ class as u64));
     let d = pool[rng.below(pool.len() as u32).unwrap() as usize];
+    store_race(game, d);
+}
+
+fn store_race(game: &mut Game, d: &PersonDef) {
     let race = Race {
         definition: d.id.clone(),
         cost: race_base_cost(game, d),
@@ -347,26 +405,25 @@ fn prepare_race(game: &mut Game, class: Class) {
         .culture
         .people_effects
         .races
-        .insert(class, race);
+        .insert(d.class, race);
 }
 pub(super) fn advance_race(game: &mut Game, class: Class) {
-    if !game
+    let state = &mut game.systems.culture.people_effects;
+    let had_candidate = state.races.remove(&class).is_some();
+    if had_candidate && !state.stock_timeline_initialized {
+        return;
+    }
+    let count = (!had_candidate).then(|| race_pool(game, class).len());
+    let rng = game
         .systems
         .culture
         .people_effects
-        .races
-        .contains_key(&class)
-    {
-        let count = race_pool(game, class).len();
-        game.systems
-            .culture
-            .people_effects
-            .race_rng
-            .entry(class)
-            .or_insert_with(|| crate::rng::Rng::new(game.seed ^ class as u64))
-            .below(count as u32);
+        .race_rng
+        .entry(class)
+        .or_insert_with(|| crate::rng::Rng::new(game.seed ^ class as u64));
+    if let Some(count) = count {
+        rng.below(count as u32);
     }
-    game.systems.culture.people_effects.races.remove(&class);
 }
 pub fn recruitment_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
     let cost = game
@@ -3555,4 +3612,126 @@ pub fn great_people_points_per_turn(
         *n = n.saturating_mul(class_percent.max(0)) / 100;
     }
     points
+}
+
+#[cfg(test)]
+mod stock_timeline_tests {
+    use super::*;
+    use crate::{
+        Simulator,
+        rng::Rng,
+        setup::{GameConfig, StartEra, new_game},
+    };
+    use std::sync::Arc;
+
+    fn config(start_era: StartEra) -> GameConfig {
+        GameConfig {
+            start_era,
+            major_players: 1,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..GameConfig::default()
+        }
+    }
+
+    fn opening_candidates(game: &Game) -> [Option<&'static str>; 9] {
+        Class::ALL.map(|class| race_candidate(game, class).map(|d| d.id.as_str()))
+    }
+
+    #[test]
+    fn stock_ancient_timeline_matches_native_choices_and_draws_once() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, config(StartEra::Ancient)).unwrap();
+        game.world.era = Era::Atomic;
+        game.systems.culture.people_effects = PeopleState::default();
+        game.rng.gameplay = Rng::stock_gameplay(798_475_381);
+        let map = game.rng.map.clone();
+        let policy = game.rng.policy.clone();
+
+        initialize_stock_people_timeline(&mut game);
+
+        let expected = [
+            "boudica",
+            "gaius_duilius",
+            "bi_sheng",
+            "zhang_qian",
+            "john_the_baptist",
+            "hypatia",
+            "qu_yuan",
+            "hieronymus_bosch",
+            "wolfgang_amadeus_mozart",
+        ]
+        .map(Some);
+        assert_eq!(opening_candidates(&game), expected);
+        assert_eq!(game.rng.gameplay, Rng::stock_gameplay(3_017_048_674));
+        assert_eq!(game.rng.map, map);
+        assert_eq!(game.rng.policy, policy);
+
+        let initial = serde_json::to_string(&game).unwrap();
+        initialize_stock_people_timeline(&mut game);
+        assert_eq!(opening_candidates(&game), expected);
+        assert_eq!(serde_json::to_string(&game).unwrap(), initial);
+    }
+
+    #[test]
+    fn stock_timeline_advances_past_an_era_with_no_eligible_individuals() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, config(StartEra::Ancient)).unwrap();
+        game.systems.culture.people_effects = PeopleState::default();
+        game.systems
+            .culture
+            .claimed
+            .extend(["aryabhata".into(), "euclid".into()]);
+        game.systems.culture.skipped.insert("hypatia".into());
+        let mut expected = game.rng.gameplay.clone();
+        for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
+            expected.below(size).unwrap();
+        }
+
+        initialize_stock_people_timeline(&mut game);
+
+        assert_eq!(game.rng.gameplay, expected);
+        assert_eq!(
+            race_candidate(&game, Class::Scientist).unwrap().era,
+            Era::Medieval
+        );
+    }
+
+    #[test]
+    fn stock_information_timeline_draws_singletons_and_preserves_empty_classes_on_save() {
+        let rules = Arc::new(Ruleset::stock());
+        let game = new_game(&rules, config(StartEra::Information)).unwrap();
+        let people = &game.systems.culture.people_effects;
+        assert!(people.stock_timeline_initialized);
+        assert!(people.race_rng.is_empty());
+        assert_eq!(people.races.len(), 8);
+        assert_eq!(race_candidate(&game, Class::Prophet).map(|d| d.era), None);
+        assert!(!race_is_open(&game, Class::Prophet));
+        assert_eq!(people.races[&Class::Admiral].definition, "clancy_fernando");
+        assert_eq!(people.races[&Class::Writer].definition, "karel_capek");
+        assert!(Class::ALL.into_iter().all(|class| {
+            race_candidate(&game, class).is_none_or(|d| d.era == Era::Information)
+        }));
+
+        let mut expected_rng = Rng::stock_gameplay(game.seed);
+        crate::research::layout::generate(&rules, &mut expected_rng).unwrap();
+        for size in [2, 1, 3, 3, 3, 1, 4, 2] {
+            expected_rng.below(size).unwrap();
+        }
+        assert_eq!(game.rng.gameplay, expected_rng);
+
+        let simulator = Simulator::new(rules.clone(), game).unwrap();
+        let expected = opening_candidates(&simulator.game);
+        let saved = simulator.snapshot_json().unwrap();
+        let mut loaded = Simulator::from_snapshot_json(rules, &saved).unwrap();
+        initialize_stock_people_timeline(&mut loaded.game);
+        assert_eq!(opening_candidates(&loaded.game), expected);
+        assert_eq!(loaded.snapshot_json().unwrap(), saved);
+
+        loaded.game.world.era = Era::Renaissance;
+        assert!(race_candidate(&loaded.game, Class::Prophet).is_none());
+        assert!(!race_is_open(&loaded.game, Class::Prophet));
+        assert_eq!(loaded.game.rng.gameplay, expected_rng);
+    }
 }

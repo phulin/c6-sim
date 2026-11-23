@@ -25,6 +25,9 @@ fn seeded_setup_is_reproducible_with_map_and_research_streams() {
     let mut research_rng = Rng::stock_gameplay(2_274_957_893);
     let layout = c6_sim::research::layout::generate(&rules, &mut research_rng).unwrap();
     assert_eq!(a.research_layout, layout);
+    for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
+        research_rng.below(size).unwrap();
+    }
     assert_eq!(a.rng.gameplay, research_rng);
     assert_eq!(a.rng.policy, streams.policy);
     assert_ne!(a.rng.map, streams.map);

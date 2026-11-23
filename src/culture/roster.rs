@@ -1,7 +1,279 @@
-//! Public Civilopedia Gathering Storm roster; deterministic era/name order, not native draw order.
+//! Typed Gathering Storm Great People and the stock timeline draw order.
 use super::*;
+use std::sync::OnceLock;
+
+/// Eligible stock individuals in era order and in definition order within each era.
+/// Optional pack definitions remain available in the typed roster.
+pub(super) fn stock_timeline_definitions(class: Class) -> impl Iterator<Item = &'static PersonDef> {
+    static TIMELINE: OnceLock<[Vec<&'static PersonDef>; Class::ALL.len()]> = OnceLock::new();
+    let timeline = TIMELINE.get_or_init(|| {
+        let definitions: BTreeMap<_, _> = roster().iter().map(|d| (d.id.as_str(), d)).collect();
+        Class::ALL.map(|class| {
+            stock_timeline_keys(class)
+                .iter()
+                .map(|key| definitions[key])
+                .collect()
+        })
+    });
+    timeline[class as usize].iter().copied()
+}
+
+fn stock_timeline_keys(class: Class) -> &'static [&'static str] {
+    match class {
+        Class::General => &[
+            // Classical
+            "boudica",
+            "hannibal_barca",
+            "sun_tzu",
+            // Medieval
+            "aethelflaed",
+            "el_cid",
+            "timur",
+            // Renaissance
+            "gustavus_adolphus",
+            "joan_of_arc",
+            "ana_nzinga",
+            // Industrial
+            "napoleon_bonaparte",
+            "rani_lakshmibai",
+            "simon_bolivar",
+            // Modern
+            "john_monash",
+            "marina_raskova",
+            "samori_ture",
+            // Atomic
+            "dwight_eisenhower",
+            "georgy_zhukov",
+            "douglas_macarthur",
+            "sudirman",
+            // Information
+            "ahmad_shah_massoud",
+            "vijaya_wimalaratne",
+        ],
+        Class::Admiral => &[
+            // Classical
+            "artemisia",
+            "gaius_duilius",
+            "themistocles",
+            // Medieval
+            "leif_erikson",
+            "rajendra_chola",
+            "zheng_he",
+            // Renaissance
+            "francis_drake",
+            "santa_cruz",
+            "yi_sun_sin",
+            "ferdinand_magellan",
+            // Industrial
+            "ching_shih",
+            "horatio_nelson",
+            "laskarina_bouboulina",
+            // Modern
+            "franz_von_hipper",
+            "joaquim_marques_lisboa",
+            "togo_heihachiro",
+            // Atomic
+            "chester_nimitz",
+            "grace_hopper",
+            "sergey_gorshkov",
+            // Information
+            "clancy_fernando",
+        ],
+        Class::Engineer => &[
+            // Medieval
+            "bi_sheng",
+            "isidore_of_miletus",
+            "james_of_st_george",
+            // Renaissance
+            "filippo_brunelleschi",
+            "leonardo_da_vinci",
+            "mimar_sinan",
+            // Industrial
+            "ada_lovelace",
+            "gustave_eiffel",
+            "james_watt",
+            // Modern
+            "alvar_aalto",
+            "nikola_tesla",
+            "robert_goddard",
+            // Atomic
+            "john_a_roebling",
+            "jane_drew",
+            "sergei_korolev",
+            // Information
+            "charles_correa",
+            "joseph_paxton",
+            "wernher_von_braun",
+        ],
+        Class::Merchant => &[
+            // Classical
+            "colaeus",
+            "marcus_licinius_crassus",
+            "zhang_qian",
+            // Medieval
+            "marco_polo",
+            "piero_de_bardi",
+            "irene_of_athens",
+            // Renaissance
+            "giovanni_de_medici",
+            "jakob_fugger",
+            "raja_todar_mal",
+            // Industrial
+            "adam_smith",
+            "john_spilsbury",
+            "john_jacob_astor",
+            // Modern
+            "mary_katherine_goddard",
+            "john_rockefeller",
+            "sarah_breedlove",
+            // Atomic
+            "helena_rubinstein",
+            "melitta_bentz",
+            "levi_strauss",
+            // Information
+            "estee_lauder",
+            "masaru_ibuka",
+            "jamsetji_tata",
+        ],
+        Class::Prophet => &[
+            // Classical
+            "john_the_baptist",
+            "confucius",
+            "zoroaster",
+            "siddhartha_gautama",
+            "laozi",
+            "simon_peter",
+            // Medieval
+            "bodhidharma",
+            "adi_shankara",
+            "songtsan_gampo",
+            "o_no_yasumaro",
+            "irenaeus",
+            // Renaissance
+            "martin_luther",
+            "francis_of_assisi",
+            "madhva_acharya",
+            "thomas_aquinas",
+            "haji_huud",
+        ],
+        Class::Scientist => &[
+            // Classical
+            "aryabhata",
+            "euclid",
+            "hypatia",
+            // Medieval
+            "abu_al_qasim_al_zahrawi",
+            "hildegard_of_bingen",
+            "omar_khayyam",
+            // Renaissance
+            "galileo_galilei",
+            "isaac_newton",
+            "emilie_du_chatelet",
+            // Industrial
+            "james_young",
+            "charles_darwin",
+            "dmitri_mendeleev",
+            // Modern
+            "alan_turing",
+            "albert_einstein",
+            "alfred_nobel",
+            // Atomic
+            "janaki_ammal",
+            "mary_leakey",
+            "erwin_schrodinger",
+            // Information
+            "abdus_salam",
+            "carl_sagan",
+            "stephanie_kwolek",
+        ],
+        Class::Writer => &[
+            // Classical
+            "bhasa",
+            "homer",
+            "ovid",
+            "qu_yuan",
+            // Medieval
+            "geoffrey_chaucer",
+            "li_bai",
+            "murasaki_shikibu",
+            // Renaissance
+            "margaret_cavendish",
+            "miguel_de_cervantes",
+            "niccolo_machiavelli",
+            "william_shakespeare",
+            "marie_catherine_d_aulnoy",
+            // Industrial
+            "alexander_pushkin",
+            "edgar_allen_poe",
+            "jane_austen",
+            "johann_wolfgang_von_goethe",
+            "mary_shelley",
+            // Modern
+            "james_joyce",
+            "emily_dickinson",
+            "leo_tolstoy",
+            "mark_twain",
+            "f_scott_fitzgerald",
+            // Atomic
+            "hg_wells",
+            "rabindranath_tagore",
+            // Information
+            "karel_capek",
+        ],
+        Class::Artist => &[
+            // Renaissance
+            "andrey_rublev",
+            "hieronymus_bosch",
+            "donatello",
+            "michelangelo",
+            // Industrial
+            "qiu_ying",
+            "titian",
+            "el_greco",
+            "rembrandt_van_rijn",
+            // Modern
+            "sofonisba_anguissola",
+            "angelica_kauffman",
+            "jang_seung_eop",
+            "katsushika_hokusai",
+            // Atomic
+            "vincent_van_gogh",
+            "edmonia_lewis",
+            "marie_anne_collot",
+            "claude_monet",
+            // Information
+            "boris_orlovsky",
+            "gustav_klimt",
+            "amrita_sher_gil",
+            "mary_cassatt",
+        ],
+        Class::Musician => &[
+            // Industrial
+            "antonio_vivaldi",
+            "johann_sebastian_bach",
+            "ludwig_van_beethoven",
+            "wolfgang_amadeus_mozart",
+            "yatsuhashi_kengyo",
+            // Modern
+            "antonio_carlos_gomez",
+            "franz_liszt",
+            "frederic_chopin",
+            "peter_ilyich_tchaikovsky",
+            "liu_tianhua",
+            // Atomic
+            "antonin_dvorak",
+            "clara_schumann",
+            "juventino_rosas",
+            "liliuokalani",
+            // Information
+            "gauhar_jaan",
+            "mykola_leontovych",
+        ],
+    }
+}
+
 pub fn roster() -> &'static [PersonDef] {
-    static ROSTER: std::sync::OnceLock<Vec<PersonDef>> = std::sync::OnceLock::new();
+    static ROSTER: OnceLock<Vec<PersonDef>> = OnceLock::new();
     ROSTER.get_or_init(|| {
         let mut definitions = vec![
             PersonDef {

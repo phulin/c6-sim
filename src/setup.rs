@@ -929,7 +929,6 @@ pub fn new_game_with_roster(
     }
     game.systems.culture.initial_major_count = Some(config.major_players);
     game.systems.culture.visiting_tourists_by_origin = Some(BTreeMap::new());
-    crate::culture::initialize_people_races(&mut game);
     crate::vegetation::initialize(&mut game);
     if config.map_profile == MapProfile::Primordial {
         crate::environment::init_game_with_hazard_density(

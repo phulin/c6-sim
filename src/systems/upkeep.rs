@@ -79,7 +79,13 @@ fn active_major(game: &Game, actor: PlayerId) -> bool {
 pub(crate) fn settle_round_start(rules: &Ruleset, game: &mut Game, initial: bool) -> Vec<String> {
     crate::environment::sample_carbon_round(game);
     let mut events = Vec::new();
-    if !initial {
+    if initial {
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            crate::culture::initialize_stock_people_timeline(game);
+        } else {
+            crate::culture::initialize_people_races(game);
+        }
+    } else {
         events.extend(crate::environment::on_round(rules, game));
         events.extend(crate::diplomacy::settle_round_relations(rules, game));
     }
