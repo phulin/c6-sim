@@ -1328,6 +1328,8 @@ fn mixed_orders_consume_their_prepared_operation_only() {
         })
         .unwrap();
     add_district(&mut sim, city, site, "encampment", "barracks");
+    let district = sim.game.board.get(site).unwrap().district.unwrap();
+    sim.game.districts.get_mut(district).unwrap().fortification = Some(Default::default());
     refresh_visibility(&sim.rules, &mut sim.game);
 
     let item = Production::Unit("swordsman".into());
