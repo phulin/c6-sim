@@ -1525,6 +1525,27 @@ pub fn terrain_entry_allowed_with_passage(
     }
 }
 
+pub(crate) fn step_terrain_entry_allowed(
+    capabilities: &MovementCapabilities,
+    plot: &Plot,
+    passage: bool,
+    bridge: crate::bridges::Step,
+    embarked: bool,
+) -> bool {
+    if capabilities.domain == Domain::Land {
+        if !is_water(plot) && !bridge.dry_exit_allowed(capabilities.can_embark, embarked) {
+            return false;
+        }
+        if bridge.directional_connection(embarked) {
+            return true;
+        }
+        if bridge.water_approach_to_stock() {
+            return is_navigable_water(plot);
+        }
+    }
+    terrain_entry_allowed_with_passage(capabilities, plot, passage)
+}
+
 /// Class grouping independent of domain and embarkation. Gameplay placement
 /// also accounts for the unit's domain and destination embarkation state.
 pub fn stacking_layer(class: UnitClass) -> u8 {
@@ -1802,11 +1823,6 @@ fn assess_entry_for(
     };
     let capabilities = movement_capabilities(rules, game, id);
     if crate::cliffs::blocked_for(rules, game, u, to)
-        || d.domain == Domain::Land
-            && !u.embarked
-            && crate::bridges::deck(rules, game, u.plot)
-            && !is_water(p)
-            && !crate::bridges::land_edge(rules, game, u.plot, to)
         || d.domain == Domain::Sea && !crate::canals::naval_edge(rules, game, u.plot, to)
         || !crate::geography::passable(game, to)
         || crate::fortifications::blocks_entry(game, u.owner, to)
@@ -1814,14 +1830,13 @@ fn assess_entry_for(
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)
         || !capabilities.is_some_and(|capabilities| {
-            (capabilities.domain == Domain::Land
-                && !u.embarked
-                && crate::bridges::land_edge(rules, game, u.plot, to))
-                || terrain_entry_allowed_with_passage(
-                    &capabilities,
-                    p,
-                    crate::canals::naval_passage(rules, game, to),
-                )
+            step_terrain_entry_allowed(
+                &capabilities,
+                p,
+                crate::canals::naval_passage(rules, game, to),
+                crate::bridges::step(rules, game, u.plot, to),
+                u.embarked,
+            )
         })
         || !movement::border_permission(
             p.owner.is_none_or(|owner| owner == u.owner),

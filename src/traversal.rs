@@ -1,23 +1,6 @@
 //! Local traversal facts. Providers retain authority and knowledge policy;
 //! evaluators only combine the supplied topology and surfaces.
-use crate::{
-    ids::PlotId,
-    model::{Plot, Terrain},
-};
-
-/// Missing terrain or connection facts cannot establish a land deck edge.
-pub(crate) struct LandConnection<'a> {
-    pub center: Option<&'a Plot>,
-    pub end: Option<&'a Plot>,
-    pub endpoints: Option<[PlotId; 2]>,
-}
-impl LandConnection<'_> {
-    pub fn connects(&self, end: PlotId) -> bool {
-        self.center.is_some_and(|p| p.terrain == Terrain::Coast)
-            && self.end.is_some_and(crate::query::is_passable_land)
-            && self.endpoints.is_some_and(|ends| ends.contains(&end))
-    }
-}
+use crate::ids::PlotId;
 
 /// Unknown port topology remains conditional, rather than asserting that a
 /// foreign tile has no passage. Both currently admit traversal in this profile.
@@ -50,37 +33,6 @@ impl CliffEdge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn equivalent_borrowed_connections_evaluate_identically() {
-        let coast = Plot {
-            terrain: Terrain::Coast,
-            ..Default::default()
-        };
-        let land = Plot::default();
-        let ends = [PlotId(1), PlotId(2)];
-        let a = LandConnection {
-            center: Some(&coast),
-            end: Some(&land),
-            endpoints: Some(ends),
-        };
-        let b = LandConnection {
-            center: Some(&coast),
-            end: Some(&land),
-            endpoints: Some(ends),
-        };
-        for end in [PlotId(1), PlotId(2), PlotId(3)] {
-            assert_eq!(a.connects(end), b.connects(end));
-        }
-        assert!(a.connects(PlotId(1)));
-        assert!(
-            !LandConnection {
-                endpoints: None,
-                ..a
-            }
-            .connects(PlotId(1))
-        );
-        assert!(!LandConnection { end: None, ..b }.connects(PlotId(1)));
-    }
     #[test]
     fn unknown_topology_does_not_invent_a_restriction() {
         let ends = [PlotId(1), PlotId(2)];

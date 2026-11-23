@@ -86,8 +86,7 @@ pub(crate) fn known_surface_blocked(
     })
 }
 
-/// Only changing between land surface and embarked water crosses a cliff.
-/// Naval attacks/raids and the bridge's true land deck do not disembark.
+/// Check whether a Land unit can cross a physical shore edge.
 pub fn blocked(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
     let Some(u) = game.units.get(id) else {
         return true;
@@ -96,41 +95,49 @@ pub fn blocked(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
 }
 
 pub(crate) fn blocked_for(rules: &Ruleset, game: &Game, u: &Unit, to: PlotId) -> bool {
-    if !rules
-        .units
-        .get(u.kind.as_str())
-        .is_some_and(|d| d.domain == Domain::Land)
-        || can_scale(rules, u)
-        || !game.board.has_cliff(u.plot, to)
-    {
+    if !game.board.has_cliff(u.plot, to) || !land_shore_checks(rules, u) {
         return false;
     }
-    let from_water = game.board.get(u.plot).is_some_and(crate::query::is_water)
-        && (u.embarked || !crate::bridges::deck(rules, game, u.plot));
-    let to_water = crate::bridges::embarked_after(rules, game, u, to);
-    surface_blocked(game, u.owner, u.plot, to, from_water, to_water)
+    shore_blocked(
+        game,
+        u.owner,
+        (u.plot, to),
+        (game.board.get(u.plot), game.board.get(to)),
+        crate::bridges::step(rules, game, u.plot, to),
+        u.embarked,
+    )
 }
 
-pub(crate) fn disclosed_assault_surfaces(
-    rules: &Ruleset,
-    unit: &Unit,
-    from: Option<&Plot>,
-    to: Option<&Plot>,
-    source_deck: impl FnOnce() -> bool,
-    land_edge: impl FnOnce() -> bool,
-) -> Option<(bool, bool)> {
-    if !rules
+pub(crate) fn land_shore_checks(rules: &Ruleset, unit: &Unit) -> bool {
+    rules
         .units
         .get(unit.kind.as_str())
         .is_some_and(|d| d.domain == Domain::Land)
-        || can_scale(rules, unit)
-    {
-        return None;
+        && !can_scale(rules, unit)
+}
+
+/// Evaluate a cliff already confirmed by the caller's knowledge source.
+pub(crate) fn shore_blocked(
+    game: &Game,
+    owner: PlayerId,
+    (from_id, to_id): (PlotId, PlotId),
+    (from, to): (Option<&Plot>, Option<&Plot>),
+    bridge: crate::bridges::Step,
+    embarked: bool,
+) -> bool {
+    let (from_water, to_water) = bridge.cliff_surfaces(
+        embarked,
+        from.is_some_and(crate::query::is_water),
+        to.is_some_and(crate::query::is_water),
+    );
+    crate::traversal::CliffEdge {
+        present: Some(true),
     }
-    Some((
-        from.is_some_and(crate::query::is_water) && (unit.embarked || !source_deck()),
-        to.is_some_and(crate::query::is_water) && (unit.embarked || !land_edge()),
-    ))
+    .blocks(from_water, to_water, || {
+        bridge
+            .cliff_bypass(from, to)
+            .unwrap_or_else(|| harbor(game, owner, from_id) || harbor(game, owner, to_id))
+    })
 }
 
 /// Fog submission uses local remembered cliff and terrain facts.
@@ -141,28 +148,12 @@ pub(crate) fn known_blocked(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId
     let Some(player) = game.players.get(u.owner) else {
         return true;
     };
-    if player.known_cliff_edges.get(&edge(u.plot, to)) != Some(&true)
-        || !rules
-            .units
-            .get(u.kind.as_str())
-            .is_some_and(|d| d.domain == Domain::Land)
-        || can_scale(rules, u)
-    {
-        return false;
+    crate::query::movement::observed::Facts {
+        game,
+        actor: u.owner,
+        player,
     }
-    let land_edge =
-        !u.embarked && crate::bridges::known_land_edge(rules, game, u.owner, u.plot, to);
-    let from_water = player
-        .known_plots
-        .get(&u.plot)
-        .is_some_and(crate::query::is_water)
-        && !land_edge;
-    let to_water = player
-        .known_plots
-        .get(&to)
-        .is_some_and(crate::query::is_water)
-        && !land_edge;
-    known_surface_blocked(game, u.owner, u.plot, to, from_water, to_water)
+    .cliff(rules, u, to)
 }
 
 /// Remove impossible physical edges after terrain edits. Ownership, razing and

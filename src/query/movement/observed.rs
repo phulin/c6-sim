@@ -3,7 +3,6 @@ use super::*;
 use crate::{
     model::{District, DistrictLayout, Player, PlayerKind, Terrain, WonderLayout, WonderSite},
     query::{self, GreatPersonOccupant, MovementCapabilities},
-    traversal::CliffEdge,
 };
 
 #[derive(Clone, Copy)]
@@ -100,9 +99,11 @@ impl<'a> Facts<'a> {
     }
 
     pub fn land_edge(self, rules: &Ruleset, from: PlotId, to: PlotId) -> bool {
-        let Self { game, actor, .. } = self;
+        self.bridge_step(rules, from, to).land_edge()
+    }
 
-        crate::bridges::known_land_edge(rules, game, actor, from, to)
+    pub fn bridge_step(self, rules: &Ruleset, from: PlotId, to: PlotId) -> crate::bridges::Step {
+        crate::bridges::known_step(rules, self.game, self.actor, from, to)
     }
 
     pub fn naval_passage(self, rules: &Ruleset, plot: PlotId) -> bool {
@@ -146,27 +147,16 @@ impl<'a> Facts<'a> {
     pub fn cliff(self, rules: &Ruleset, unit: &Unit, to: PlotId) -> bool {
         let Self { game, player, .. } = self;
         let from = unit.plot;
-        let present = player
-            .known_cliff_edges
-            .get(&crate::cliffs::edge(from, to))
-            .copied();
-        if present != Some(true)
-            || !rules
-                .units
-                .get(unit.kind.as_str())
-                .is_some_and(|definition| definition.domain == Domain::Land)
-            || crate::cliffs::can_scale(rules, unit)
-        {
-            return false;
-        }
-        let from_water = self.tile(from).is_some_and(query::is_water)
-            && (unit.embarked || !self.deck(rules, from));
-        let to_water = self.tile(to).is_some_and(query::is_water)
-            && (unit.embarked || !self.land_edge(rules, from, to));
-        CliffEdge { present }.blocks(from_water, to_water, || {
-            crate::cliffs::harbor(game, unit.owner, from)
-                || crate::cliffs::harbor(game, unit.owner, to)
-        })
+        player.known_cliff_edges.get(&crate::cliffs::edge(from, to)) == Some(&true)
+            && crate::cliffs::land_shore_checks(rules, unit)
+            && crate::cliffs::shore_blocked(
+                game,
+                unit.owner,
+                (from, to),
+                (self.tile(from), self.tile(to)),
+                self.bridge_step(rules, from, to),
+                unit.embarked,
+            )
     }
 
     pub fn embark_facility(self, plot: PlotId) -> bool {

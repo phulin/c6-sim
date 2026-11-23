@@ -75,16 +75,24 @@ struct StepTerrain<'a> {
     river_crossing: bool,
     natural_wonder: Option<NaturalWonder>,
     embark_facility: bool,
-    deck_edge: bool,
-    from_deck: bool,
+    bridge: crate::bridges::Step,
 }
 
 impl StepTerrain<'_> {
-    fn direct_entry_allowed(&self, capabilities: &super::MovementCapabilities) -> bool {
+    fn direct_entry_allowed(
+        &self,
+        capabilities: &super::MovementCapabilities,
+        unit: &Unit,
+    ) -> bool {
         self.natural_wonder
             .is_none_or(|wonder| crate::geography::definition(wonder).passable)
-            && !(self.from_deck && !super::is_water(self.to) && !self.deck_edge)
-            && (self.deck_edge || super::terrain_entry_allowed(capabilities, self.to))
+            && super::step_terrain_entry_allowed(
+                capabilities,
+                self.to,
+                false,
+                self.bridge,
+                unit.embarked,
+            )
     }
 }
 
@@ -232,6 +240,21 @@ pub(crate) fn route_edge_cost(from: &Plot, to: &Plot, river: bool) -> Option<Mov
     from.edge_cost(to, river)
 }
 
+/// The bridge's route is usable by Land units approaching or departing on land.
+pub(crate) fn golden_gate_route_cost(
+    from: &Plot,
+    to: &Plot,
+    bridge: crate::bridges::Step,
+) -> Option<MovementPoints> {
+    if super::is_water(from) && !bridge.stock_source()
+        || super::is_water(to) && !bridge.stock_destination()
+    {
+        return None;
+    }
+    from.operational_route()
+        .edge_cost(to.operational_route(), false)
+}
+
 #[derive(Clone, Copy)]
 struct StepCost {
     price: MovementPoints,
@@ -265,12 +288,17 @@ fn step_cost(
     step: &StepTerrain<'_>,
     zone_of_control: bool,
 ) -> StepCost {
-    let from_water = super::is_water(step.from) && !step.from_deck;
-    let to_water = super::is_water(step.to) && !step.deck_edge;
-    let transition = profile.land_transition && from_water != to_water;
+    let (from_water, to_water) = step.bridge.cliff_surfaces(
+        unit.embarked,
+        super::is_water(step.from),
+        super::is_water(step.to),
+    );
+    let stock_bridge = step.bridge.stock();
+    let river = step.river_crossing && !stock_bridge;
+    let transition = profile.land_transition && !stock_bridge && from_water != to_water;
     let price = if profile.naval {
         MovementPoints::ONE
-    } else if step.deck_edge {
+    } else if step.bridge.directional_connection(unit.embarked) {
         let route = |p: &Plot| {
             if super::is_water(p) {
                 crate::RouteTier::Modern
@@ -279,7 +307,7 @@ fn step_cost(
             }
         };
         route(step.from)
-            .edge_cost(route(step.to), step.river_crossing)
+            .edge_cost(route(step.to), river)
             .unwrap_or(MovementPoints::ONE)
     } else if transition {
         let directional_cost = if to_water {
@@ -289,9 +317,13 @@ fn step_cost(
         };
         directional_cost
             .unwrap_or_else(|| MovementPoints::from_whole(if step.embark_facility { 1 } else { 3 }))
-    } else if from_water || to_water {
+    } else if !stock_bridge && (from_water || to_water) {
         MovementPoints::ONE
-    } else if let Some(cost) = route_edge_cost(step.from, step.to, step.river_crossing) {
+    } else if let Some(cost) = if stock_bridge {
+        golden_gate_route_cost(step.from, step.to, step.bridge)
+    } else {
+        route_edge_cost(step.from, step.to, river)
+    } {
         cost
     } else if profile.ignores_terrain
         || unique_terrain_discount(unit, step.to)
@@ -299,7 +331,7 @@ fn step_cost(
     {
         MovementPoints::ONE
     } else {
-        let base = if step.river_crossing { 3 } else { 1 };
+        let base = if river { 3 } else { 1 };
         MovementPoints::from_whole(
             base + i32::from(step.to.hills && !profile.ignores_hills)
                 + wonder_surcharge(step.natural_wonder)
@@ -361,7 +393,7 @@ pub(crate) fn direct_terrain_price(
     let capabilities = super::movement_capabilities(rules, game, id)?;
     let profile = cost_profile(rules, game, id)?;
     let step = truth_step_terrain(rules, game, unit, to, capabilities.domain).ok()?;
-    step.direct_entry_allowed(&capabilities)
+    step.direct_entry_allowed(&capabilities, unit)
         .then(|| step_cost(unit, profile, &step, false).price)
 }
 
@@ -435,25 +467,17 @@ pub(crate) fn prepare_step(
             if let Some(tile) = player.known_plots.get(&to) {
                 let capabilities = super::movement_capabilities(rules, game, member)
                     .ok_or("unknown movement capabilities")?;
-                if !(capabilities.domain == Domain::Land
-                    && !member_unit.embarked
-                    && crate::bridges::known_land_edge(
-                        rules,
-                        game,
-                        unit.owner,
-                        member_unit.plot,
-                        to,
-                    ))
-                    && !super::terrain_entry_allowed_with_passage(
-                        &capabilities,
-                        tile,
-                        tile.district.is_some()
-                            || tile
-                                .wonder
-                                .as_ref()
-                                .is_some_and(|k| crate::canals::is_panama(rules, k)),
-                    )
-                {
+                if !super::step_terrain_entry_allowed(
+                    &capabilities,
+                    tile,
+                    tile.district.is_some()
+                        || tile
+                            .wonder
+                            .as_ref()
+                            .is_some_and(|k| crate::canals::is_panama(rules, k)),
+                    crate::bridges::known_step(rules, game, unit.owner, member_unit.plot, to),
+                    member_unit.embarked,
+                ) {
                     return Err("known terrain is impassable".into());
                 }
             }
@@ -656,7 +680,9 @@ fn member_cost_for(
         && ZoneOfControlTarget::target(
             definition,
             unit,
-            super::is_water(step.to) && !step.deck_edge,
+            super::is_water(step.to)
+                && (definition.domain != Domain::Land
+                    || step.bridge.land_arrives_embarked(unit.embarked, true)),
         )
         .is_some_and(|target| truth_zone_of_control(rules, game, unit.owner, to, target, |_| true));
     Ok((
@@ -698,12 +724,11 @@ fn truth_step_terrain<'a>(
         river_crossing: game.board.is_river_crossing(unit.plot, to),
         natural_wonder: crate::geography::natural_wonder_at(game, to).map(|(_, kind)| kind),
         embark_facility: embark_facility(game, from) || embark_facility(game, destination),
-        deck_edge: domain == Domain::Land
-            && !unit.embarked
-            && crate::bridges::land_edge(rules, game, unit.plot, to),
-        from_deck: domain == Domain::Land
-            && !unit.embarked
-            && crate::bridges::deck(rules, game, unit.plot),
+        bridge: if domain == Domain::Land {
+            crate::bridges::step(rules, game, unit.plot, to)
+        } else {
+            crate::bridges::Step::default()
+        },
     })
 }
 
@@ -867,32 +892,29 @@ pub(crate) fn fact_member_landing<'a>(
         return Landing::Open;
     };
     let water = super::is_water(tile);
+    let bridge = facts.bridge_step(rules, unit.plot, plot);
     // Ordinary land entry only needs capabilities for an Archaeologist's
     // closed-border exception.
     let caps = (def.domain == Domain::Sea
         || water
+        || bridge.stock_source()
         || tile.terrain == Terrain::Mountain
         || unit.kind == "archaeologist")
         .then(|| facts.capabilities(rules, id))
         .flatten();
-    let deck_edge =
-        def.domain == Domain::Land && !unit.embarked && facts.land_edge(rules, unit.plot, plot);
     if facts.protected(tile, plot)
         || def.domain == Domain::Land
-            && !unit.embarked
             && !water
-            && facts.deck(rules, unit.plot)
-            && !deck_edge
+            && !bridge.dry_exit_allowed(caps.is_some_and(|caps| caps.can_embark), unit.embarked)
         || def.domain == Domain::Sea && !facts.naval_edge(unit.plot, plot)
-        || !deck_edge
-            && caps.as_ref().is_some_and(|caps| {
-                // Naval passage only enables entry to land without a City Center.
-                let passage = caps.domain == Domain::Sea
-                    && !water
-                    && tile.city.is_none()
-                    && facts.naval_passage(rules, plot);
-                !super::terrain_entry_allowed_with_passage(caps, tile, passage)
-            })
+        || caps.as_ref().is_some_and(|caps| {
+            // Naval passage only enables entry to land without a City Center.
+            let passage = caps.domain == Domain::Sea
+                && !water
+                && tile.city.is_none()
+                && facts.naval_passage(rules, plot);
+            !super::step_terrain_entry_allowed(caps, tile, passage, bridge, unit.embarked)
+        })
     {
         return Landing::Blocked;
     }
@@ -907,7 +929,7 @@ pub(crate) fn fact_member_landing<'a>(
     {
         return Landing::Blocked;
     }
-    let embarked = crate::bridges::embarked_on(def.domain, water, || deck_edge);
+    let embarked = def.domain == Domain::Land && bridge.land_arrives_embarked(unit.embarked, water);
     let mover = super::OccupancyLayer::new(def.domain, def.class, embarked);
     let arriving_on_deck = def.domain == Domain::Land && !embarked;
     let surface = facts.deck(rules, plot).then_some(arriving_on_deck);
@@ -934,7 +956,7 @@ pub(crate) fn fact_member_landing<'a>(
         }
         let hostile = facts.at_war(other.owner);
         let hostile_entry = hostile
-            && (!unit.embarked || !water)
+            && (!unit.embarked || !embarked)
             && (tactics::hostile_entry_kind(rules, unit, other.kind)
                 || other.grounded_at_airfield
                     && !water
@@ -1002,7 +1024,7 @@ pub(crate) fn borrowed_direct_terrain_price(
     let capabilities = super::movement_capabilities(rules, game, id)?;
     let profile = cost_profile(rules, game, id)?;
     let step = fact_step_terrain(rules, facts, unit, to, profile)?;
-    step.direct_entry_allowed(&capabilities)
+    step.direct_entry_allowed(&capabilities, unit)
         .then(|| step_cost(unit, profile, &step, false).price)
 }
 
@@ -1019,8 +1041,11 @@ fn fact_step_terrain<'a>(
         river_crossing: facts.river(unit.plot, to),
         natural_wonder: facts.wonder(to),
         embark_facility: facts.embark_facility(unit.plot) || facts.embark_facility(to),
-        deck_edge: !profile.naval && !unit.embarked && facts.land_edge(rules, unit.plot, to),
-        from_deck: !profile.naval && !unit.embarked && facts.deck(rules, unit.plot),
+        bridge: if profile.land_transition {
+            facts.bridge_step(rules, unit.plot, to)
+        } else {
+            crate::bridges::Step::default()
+        },
     })
 }
 
@@ -1061,11 +1086,13 @@ pub(crate) fn route_step(
 
 fn fact_embarked_after(rules: &Ruleset, facts: Facts<'_>, unit: &Unit, to: PlotId) -> Option<bool> {
     let definition = rules.units.get(unit.kind.as_str())?;
-    Some(crate::bridges::embarked_on(
-        definition.domain,
-        super::is_water(facts.tile(to)?),
-        || !unit.embarked && facts.land_edge(rules, unit.plot, to),
-    ))
+    let water = super::is_water(facts.tile(to)?);
+    Some(
+        definition.domain == Domain::Land
+            && facts
+                .bridge_step(rules, unit.plot, to)
+                .land_arrives_embarked(unit.embarked, water),
+    )
 }
 
 pub(crate) fn fact_affordability(
@@ -1289,13 +1316,13 @@ impl<'a> StepQuery<'a, '_> {
                     .tile(to)
                     .and_then(|tile| {
                         let definition = self.rules.units.get(unit.kind.as_str())?;
-                        let deck = !profile.naval
-                            && !unit.embarked
-                            && self.facts.land_edge(self.rules, unit.plot, to);
+                        let bridge = self.facts.bridge_step(self.rules, unit.plot, to);
                         ZoneOfControlTarget::target(
                             definition,
                             unit,
-                            super::is_water(tile) && !deck,
+                            super::is_water(tile)
+                                && (!profile.land_transition
+                                    || bridge.land_arrives_embarked(unit.embarked, true)),
                         )
                     })
                     .is_some_and(|target| {

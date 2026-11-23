@@ -656,7 +656,7 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
 }
 
 #[test]
-fn robot_bridge_assault_uses_the_shared_land_connection() {
+fn robot_bridge_assault_uses_any_passable_land_bank() {
     let (mut s, a, b) = arena("giant_death_robot", 1);
     let center = PlotId(s.game.board.width * 3 + 3);
     let from = s
@@ -698,14 +698,17 @@ fn robot_bridge_assault_uses_the_shared_land_connection() {
     }
     visibility::refresh_visibility(&s.rules, &mut s.game);
     assert!(c6_sim::bridges::deck(&s.rules, &s.game, center));
-    assert!(!c6_sim::bridges::land_edge(&s.rules, &s.game, from, center));
+    assert!(c6_sim::bridges::land_edge(&s.rules, &s.game, from, center));
     let c = command(a, b, AttackMode::Melee);
     assert!(!attacks(&s).iter().any(|(_, offered)| offered == &c));
     assert!(s.validate(PlayerId(0), &c).is_err());
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
 
-    let bank = c6_sim::bridges::endpoints(s.game.board.geometry(), center, 0).unwrap()[0];
-    s.game.units.get_mut(a).unwrap().plot = bank;
-    visibility::refresh_visibility(&s.rules, &mut s.game);
     assert!(attacks(&s).iter().any(|(availability, offered)| {
         offered == &c && !matches!(availability, Availability::Unconfirmed { .. })
     }));

@@ -577,7 +577,7 @@ pub(crate) fn person_is_admiral(person: &Person) -> bool {
 pub(super) struct PersonStepSurface {
     pub(super) admiral: bool,
     pub(super) embarked: bool,
-    pub(super) deck_edge: bool,
+    pub(super) bridge: crate::bridges::Step,
 }
 
 impl PersonStepSurface {
@@ -587,7 +587,7 @@ impl PersonStepSurface {
         Self {
             admiral,
             embarked,
-            deck_edge: !admiral && !embarked && crate::bridges::land_edge(rules, game, from, to),
+            bridge: crate::bridges::step(rules, game, from, to),
         }
     }
 
@@ -599,12 +599,17 @@ impl PersonStepSurface {
         facility: bool,
         shore_discount: bool,
     ) -> MovementPoints {
-        let from_water = query::is_water(from) && self.embarked;
-        let to_water = query::is_water(to) && !self.deck_edge;
         if self.admiral {
             return MovementPoints::ONE;
         }
-        if self.deck_edge {
+        if self.bridge.stock() {
+            return query::movement::golden_gate_route_cost(from, to, self.bridge)
+                .unwrap_or_else(|| person_step_cost(from, to, false));
+        }
+        let from_water = query::is_water(from) && self.embarked;
+        let deck_edge = self.bridge.directional_connection(self.embarked);
+        let to_water = query::is_water(to) && !deck_edge;
+        if deck_edge {
             let route = |p: &Plot| {
                 if query::is_water(p) {
                     crate::RouteTier::Modern
@@ -650,8 +655,46 @@ impl PersonStepSurface {
         ))
     }
 
-    fn arrival_embarked(self, to: &Plot) -> bool {
-        !self.admiral && query::is_water(to) && !self.deck_edge
+    pub(super) fn arrival_embarked(self, to: &Plot) -> bool {
+        !self.admiral
+            && self
+                .bridge
+                .land_arrives_embarked(self.embarked, query::is_water(to))
+    }
+
+    pub(super) fn terrain_allowed(
+        self,
+        game: &Game,
+        actor: PlayerId,
+        player: &Player,
+        tile: &Plot,
+    ) -> bool {
+        if tile.terrain == Terrain::Mountain || tile.feature == Some(Feature::Ice) {
+            return false;
+        }
+        if self.admiral {
+            return person_terrain_access(game, actor, player, true, tile);
+        }
+        if !query::is_water(tile) {
+            return self
+                .bridge
+                .dry_exit_allowed(player.technologies.contains("shipbuilding"), self.embarked);
+        }
+        self.bridge.directional_connection(self.embarked)
+            || self.bridge.water_approach_to_stock()
+            || person_terrain_access(game, actor, player, false, tile)
+    }
+
+    pub(super) fn cliff_surfaces(self, from: Option<&Plot>, to: &Plot) -> (bool, bool) {
+        if self.bridge.stock() {
+            self.bridge.cliff_surfaces(
+                self.embarked,
+                from.is_some_and(query::is_water),
+                query::is_water(to),
+            )
+        } else {
+            (self.embarked, self.arrival_embarked(to))
+        }
     }
 
     pub(super) fn remaining_movement(
@@ -661,7 +704,8 @@ impl PersonStepSurface {
         allowance: Option<&MovementPoints>,
         cost: MovementPoints,
     ) -> Option<MovementPoints> {
-        let transition = !self.admiral && self.embarked != self.arrival_embarked(to);
+        let transition =
+            !self.admiral && !self.bridge.stock() && self.embarked != self.arrival_embarked(to);
         ((transition && !movement.is_empty())
             || movement.can_step(cost, allowance.copied().unwrap_or(PERSON_BASE_MOVEMENT)))
         .then_some(movement.spend(cost))
@@ -777,18 +821,27 @@ impl PersonMove {
             {
                 return None;
             }
-        } else if crate::cliffs::surface_blocked(game, actor, from, to, step.embarked, embarked)
-            || (!step.embarked
-                && crate::bridges::deck(rules, game, from)
-                && !query::is_water(tile)
-                && !step.deck_edge)
-        {
-            return None;
+        } else {
+            let before = game.board.get(from);
+            let (from_sea, to_sea) = step.cliff_surfaces(before, tile);
+            if step.bridge.stock() {
+                if game.board.has_cliff(from, to)
+                    && crate::cliffs::shore_blocked(
+                        game,
+                        actor,
+                        (from, to),
+                        (before, Some(tile)),
+                        step.bridge,
+                        step.embarked,
+                    )
+                {
+                    return None;
+                }
+            } else if crate::cliffs::surface_blocked(game, actor, from, to, from_sea, to_sea) {
+                return None;
+            }
         }
-        if tile.terrain == Terrain::Mountain
-            || tile.feature == Some(Feature::Ice)
-            || (!step.deck_edge
-                && !person_terrain_access(game, p.owner, player, step.admiral, tile))
+        if !step.terrain_allowed(game, actor, player, tile)
             || !tile.owner.is_none_or(|owner| {
                 owner == actor
                     || matches!(p.definition.as_str(), "matthew_perry" | "zhou_daguan")
@@ -798,7 +851,8 @@ impl PersonMove {
         {
             return None;
         }
-        let bridge_surface = crate::bridges::deck(rules, game, to).then_some(step.deck_edge);
+        let bridge_surface =
+            crate::bridges::deck(rules, game, to).then_some(!step.admiral && !embarked);
         if query::great_person_occupants(game, |plot| plot == to)
             .any(|other| other.blocks(OccupancyLayer::Civilian, actor, bridge_surface))
             || unit_blocks_person_destination(rules, game, actor, to, bridge_surface, true)
@@ -848,14 +902,22 @@ impl PersonMove {
 
 /// Forced loss of a land surface follows the existing bridge unit evacuation profile.
 pub(crate) fn embark_people_at(game: &mut Game, plot: PlotId) {
-    for p in &mut game.systems.culture.people {
-        if !person_is_admiral(p)
+    set_land_person_embarkation(game, plot, true);
+}
+
+pub(crate) fn clear_land_person_embarkation(game: &mut Game, plot: PlotId) {
+    set_land_person_embarkation(game, plot, false);
+}
+
+fn set_land_person_embarkation(game: &mut Game, plot: PlotId, value: bool) {
+    for person in &mut game.systems.culture.people {
+        if !person_is_admiral(person)
             && let PersonLocation::OnMap {
                 plot: at, embarked, ..
-            } = &mut p.location
+            } = &mut person.location
             && *at == plot
         {
-            *embarked = true;
+            *embarked = value;
         }
     }
 }
@@ -993,7 +1055,10 @@ fn city_artifacts(game: &Game, actor: PlayerId, city: CityId) -> usize {
                     .culture
                     .destroyed_works
                     .contains(&(*index as u32))
-                && work.location.slot().is_some_and(|slot| available_slots.contains(slot) && accepts(slot, work.kind))
+                && work
+                    .location
+                    .slot()
+                    .is_some_and(|slot| available_slots.contains(slot) && accepts(slot, work.kind))
         })
         .count()
 }

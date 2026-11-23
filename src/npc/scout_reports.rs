@@ -489,7 +489,8 @@ fn has_return_route(
             return false;
         }
         projected.plot = plot;
-        projected.embarked = game.board.get(plot).is_some_and(crate::query::is_water);
+        projected.embarked = game.board.get(plot).is_some_and(crate::query::is_water)
+            && !crate::bridges::stock_deck(rules, game, plot);
         crate::query::movement::quote_homeland_step(rules, game, scout, &projected, home, &guards)
             .is_some_and(|(_, landing)| landing.can_stop())
     })

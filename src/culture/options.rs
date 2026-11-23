@@ -325,7 +325,6 @@ pub(super) fn person_step_allowed(
         actor,
     } = facts;
     let admiral = definition.class == Class::Admiral;
-    let naval_ocean_access = admiral && empire_bonus(game, actor, EmpireBonusKind::NavalOcean) > 0;
     let Some(tile) = facts.tile(to).filter(|_| facts.visible(to)) else {
         return false;
     };
@@ -333,21 +332,36 @@ pub(super) fn person_step_allowed(
         person.location,
         PersonLocation::OnMap { embarked: true, .. }
     );
-    let deck_edge = !admiral && !embarked && facts.land_edge(rules, current, to);
-    let water = query::is_water(tile) && !deck_edge;
+    let bridge = facts.bridge_step(rules, current, to);
+    let step = PersonStepSurface {
+        admiral,
+        embarked,
+        bridge,
+    };
+    let from = facts.tile(current);
     if !admiral {
-        let cliff = crate::cliffs::known_surface_blocked(game, actor, current, to, embarked, water);
-        if cliff || !embarked && facts.deck(rules, current) && !query::is_water(tile) && !deck_edge
-        {
+        let (from_sea, to_sea) = step.cliff_surfaces(from, tile);
+        let cliff = if bridge.stock() {
+            player
+                .known_cliff_edges
+                .get(&crate::cliffs::edge(current, to))
+                == Some(&true)
+                && crate::cliffs::shore_blocked(
+                    game,
+                    actor,
+                    (current, to),
+                    (from, Some(tile)),
+                    bridge,
+                    embarked,
+                )
+        } else {
+            crate::cliffs::known_surface_blocked(game, actor, current, to, from_sea, to_sea)
+        };
+        if cliff {
             return false;
         }
     }
-    if let Some(from) = facts.tile(current) {
-        let step = PersonStepSurface {
-            admiral,
-            embarked,
-            deck_edge,
-        };
+    if let Some(from) = from {
         let cost = step.cost(
             from,
             tile,
@@ -366,19 +380,16 @@ pub(super) fn person_step_allowed(
             return false;
         }
     }
-    if tile.terrain == Terrain::Mountain
-        || tile.feature == Some(Feature::Ice)
-        || water && !admiral && !player.technologies.contains("shipbuilding")
-        || tile.terrain == Terrain::Ocean
-            && !player.technologies.contains("cartography")
-            && !(admiral && naval_ocean_access)
+    if !step.terrain_allowed(game, actor, player, tile)
         || admiral
             && (!facts.naval_edge(current, to)
-                || !water && tile.city.is_none() && !facts.naval_passage(rules, to))
+                || !query::is_water(tile) && tile.city.is_none() && !facts.naval_passage(rules, to))
     {
         return false;
     }
-    let surface = facts.deck(rules, to).then_some(!admiral && deck_edge);
+    let surface = facts
+        .deck(rules, to)
+        .then_some(!admiral && !step.arrival_embarked(tile));
     if facts.people_at(to, |person| {
         person.blocks(OccupancyLayer::Civilian, actor, surface)
     }) || facts.units_at_with_publication(rules, to, published_sightings, |unit| {

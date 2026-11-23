@@ -1,4 +1,4 @@
-//! Independent public-reference profile, without native parity claims.
+//! Golden Gate Bridge traversal and lifecycle regressions.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -54,7 +54,6 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     sim.game.cities.get_mut(city).unwrap().plot = center;
     sim.game.board.clear_rivers();
     sim.game.systems.geography.river_names.clear();
-    sim.game.board.cliff_edges.clear();
     sim.game.board.cliff_edges.clear();
     for (_, player) in sim.game.players.iter_mut() {
         player.known_cliff_edges.clear();
@@ -163,7 +162,7 @@ fn add_unit(game: &mut Game, actor: PlayerId, kind: &str, plot: PlotId, embarked
     id
 }
 #[test]
-fn build_selected_span_roads_snapshot_no_embark_and_observed_movement() {
+fn completed_bridge_grants_roads_and_shore_technology_controls_dry_approach() {
     let (rules, mut game, actor, city, plot, ends) = bridge_arena();
     game.board.get_mut(ends[0]).unwrap().road = c6_sim::RouteTier::Railroad;
     assert!(production::select(&rules, &mut game, city, bridge_order(plot, 1)).is_err());
@@ -216,6 +215,12 @@ fn build_selected_span_roads_snapshot_no_embark_and_observed_movement() {
             .unwrap()
             .can_embark
     );
+    assert!(!query::can_enter(&rules, &game, unit, plot));
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
     assert!(query::can_enter(&rules, &game, unit, plot));
     assert_eq!(
         query::movement_cost(&rules, &game, unit, plot).unwrap(),
@@ -245,7 +250,7 @@ fn build_selected_span_roads_snapshot_no_embark_and_observed_movement() {
         MovementPoints::from_quarters(30)
     );
     let off = at(&sim.game, plot, 1);
-    assert!(!query::can_enter(&rules, &sim.game, unit, off));
+    assert!(query::can_enter(&rules, &sim.game, unit, off));
     sim.execute(actor, Command::MoveUnit { unit, to: ends[1] })
         .unwrap();
     assert!(!sim.game.units.get(unit).unwrap().embarked);
@@ -255,7 +260,7 @@ fn build_selected_span_roads_snapshot_no_embark_and_observed_movement() {
     );
 }
 #[test]
-fn water_channel_and_embarked_arrival_stay_water_and_capture_keeps_axis() {
+fn naval_arrival_uses_water_and_land_arrival_from_water_clears_embarkation() {
     let (rules, mut game, actor, city, plot, ends) = bridge_arena();
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
@@ -268,11 +273,20 @@ fn water_channel_and_embarked_arrival_stay_water_and_capture_keeps_axis() {
     for unit in [ship, passenger] {
         sim.execute(actor, Command::MoveUnit { unit, to: plot })
             .unwrap();
+        assert!(!sim.game.units.get(unit).unwrap().embarked);
+        assert_eq!(
+            sim.game.units.get(unit).unwrap().movement,
+            MovementPoints::from_whole(7)
+        );
+        sim.execute(actor, Command::MoveUnit { unit, to }).unwrap();
         assert_eq!(
             sim.game.units.get(unit).unwrap().embarked,
             unit == passenger
         );
-        sim.execute(actor, Command::MoveUnit { unit, to }).unwrap();
+        assert_eq!(
+            sim.game.units.get(unit).unwrap().movement,
+            MovementPoints::from_whole(6)
+        );
     }
     let recipient = sim
         .game
@@ -290,7 +304,9 @@ fn water_channel_and_embarked_arrival_stay_water_and_capture_keeps_axis() {
 }
 #[test]
 fn definition_driven_custom_bridge_and_removed_capability() {
-    let (mut rules, mut game, _, city, plot, _) = bridge_arena();
+    let (mut rules, mut game, actor, city, plot, ends) = bridge_arena();
+    let off = at(&game, plot, 1);
+    game.board.get_mut(off).unwrap().terrain = Terrain::Grassland;
     let def = rules.wonders.remove("golden_gate_bridge").unwrap();
     rules.wonders.insert("custom_bridge".into(), def);
     let order = Production::Wonder {
@@ -301,6 +317,30 @@ fn definition_driven_custom_bridge_and_removed_capability() {
     production::select(&rules, &mut game, city, order).unwrap();
     finish(&rules, &mut game, city);
     assert!(bridges::deck(&rules, &game, plot));
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .remove("shipbuilding");
+    let walker = add_unit(&mut game, actor, "warrior", ends[0], false);
+    visibility::refresh_visibility(&rules, &mut game);
+    assert!(query::can_enter(&rules, &game, walker, plot));
+    let mut sim = Simulator {
+        rules: Arc::new(rules.clone()),
+        game,
+    };
+    sim.execute(
+        actor,
+        Command::MoveUnit {
+            unit: walker,
+            to: plot,
+        },
+    )
+    .unwrap();
+    assert!(!sim.game.units.get(walker).unwrap().embarked);
+    assert!(!query::can_enter(&rules, &sim.game, walker, off));
+    assert!(query::can_enter(&rules, &sim.game, walker, ends[1]));
+    let game = sim.game;
     rules
         .wonders
         .get_mut("custom_bridge")
@@ -413,6 +453,83 @@ fn trade_arena(length: u32) -> (Ruleset, Game, PlayerId, CityId, CityId, UnitId,
     p.met.insert(other);
     p.known_plots = known;
     (rules, game, actor, cities[0], cities[1], trader, line)
+}
+
+fn complete_trade_bridge(game: &mut Game, city: CityId, plot: PlotId, axis: u8) {
+    game.board.get_mut(plot).unwrap().wonder = Some("golden_gate_bridge".into());
+    game.world.wonders.insert("golden_gate_bridge".into(), city);
+    game.world.wonder_sites.insert(
+        plot,
+        WonderSite {
+            city,
+            kind: "golden_gate_bridge".into(),
+            layout: WonderLayout::Bridge { axis },
+            status: production::ConstructionStatus::Complete,
+            admitted_feature: None,
+        },
+    );
+}
+
+#[test]
+fn a_bridge_connects_dry_trade_and_maritime_trade_without_a_port() {
+    use c6_sim::trade::{self, RouteDomain};
+    let (rules, mut game, actor, from, to, trader, line) = trade_arena(7);
+    for at in &line[3..6] {
+        game.board.get_mut(*at).unwrap().terrain = Terrain::Grassland;
+    }
+    assert!(trade::find_itinerary(&rules, &game, actor, from, to).is_none());
+    let bridge = line[2];
+    complete_trade_bridge(&mut game, from, bridge, 1);
+    let itinerary = trade::find_itinerary(&rules, &game, actor, from, to).unwrap();
+    assert_eq!(itinerary.path, line);
+    assert_eq!(itinerary.domains[1], RouteDomain::Sea);
+    assert_eq!(itinerary.domains[3], RouteDomain::Land);
+    trade::apply(
+        &rules,
+        &mut game,
+        actor,
+        trade::Command::Establish {
+            trader,
+            destination: to,
+        },
+    );
+    for expected in line[2..].iter().chain(line[..6].iter().rev()) {
+        trade::on_player_turn(&rules, &mut game, actor);
+        let trader = game.units.get(trader).unwrap();
+        assert_eq!(trader.plot, *expected);
+        assert_eq!(trader.embarked, *expected == line[1]);
+    }
+}
+
+#[test]
+fn only_an_eligible_port_before_a_bridge_refills_trade_range() {
+    use c6_sim::trade;
+    let (rules, mut game, actor, from, to, _, line) = trade_arena(20);
+    for &at in &line {
+        game.board.get_mut(at).unwrap().terrain = Terrain::Grassland;
+    }
+    for key in ["celestial_navigation", "shipbuilding"] {
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .remove(key);
+    }
+    let bridge = line[7];
+    water(&mut game, bridge);
+    complete_trade_bridge(&mut game, from, bridge, 1);
+    assert!(trade::find_itinerary(&rules, &game, actor, from, to).is_none());
+    production::wonder_site_removed(&rules, &mut game, bridge);
+    game.board.get_mut(bridge).unwrap().terrain = Terrain::Grassland;
+    let adjacent = line[1];
+    water(&mut game, adjacent);
+    complete_trade_bridge(&mut game, from, adjacent, 1);
+    assert_eq!(
+        trade::find_itinerary(&rules, &game, actor, from, to)
+            .unwrap()
+            .path,
+        line
+    );
 }
 
 #[test]
@@ -620,7 +737,7 @@ fn escort_stays_on_deck_while_ship_passes_below_occupied_span() {
 }
 
 #[test]
-fn maritime_trade_passes_beneath_bridge_on_nonspan_edges() {
+fn maritime_trade_crosses_bridge_without_a_port_and_reembarks_afterward() {
     use c6_sim::trade::{self, RouteDomain};
     let (rules, mut game, actor, from, to, trader, line) = trade_arena(7);
     let plot = line[3];
@@ -656,11 +773,14 @@ fn maritime_trade_passes_beneath_bridge_on_nonspan_edges() {
         trade::on_player_turn(&rules, &mut game, actor);
     }
     assert_eq!(game.units.get(trader).unwrap().plot, plot);
+    assert!(!game.units.get(trader).unwrap().embarked);
+    trade::on_player_turn(&rules, &mut game, actor);
+    assert_eq!(game.units.get(trader).unwrap().plot, line[4]);
     assert!(game.units.get(trader).unwrap().embarked);
 }
 
 #[test]
-fn land_melee_uses_deck_without_embark_and_advances_with_escort() {
+fn land_melee_advances_onto_the_bridge_with_escort() {
     let (rules, mut game, actor, city, plot, ends) = bridge_arena();
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
@@ -670,14 +790,12 @@ fn land_melee_uses_deck_without_embark_and_advances_with_escort() {
         .entry(Diplomacy::key(actor, other))
         .or_default()
         .at_war = true;
-    game.players.get_mut(actor).unwrap().technologies.clear();
     let attacker = add_unit(&mut game, actor, "warrior", ends[0], false);
     let civilian = add_unit(&mut game, actor, "builder", ends[0], false);
     game.units.get_mut(attacker).unwrap().attacks_remaining = 1;
     let enemy = add_unit(&mut game, other, "warrior", plot, false);
     game.units.get_mut(enemy).unwrap().hp = 1;
     let ship = add_unit(&mut game, other, "galley", plot, false);
-    let passenger = add_unit(&mut game, other, "builder", plot, true);
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     sim.execute(
@@ -710,7 +828,6 @@ fn land_melee_uses_deck_without_embark_and_advances_with_escort() {
     sim.execute(actor, attack).unwrap();
     assert!(!sim.game.units.contains(enemy));
     assert!(sim.game.units.contains(ship));
-    assert_eq!(sim.game.units.get(passenger).unwrap().owner, other);
     for unit in [attacker, civilian] {
         assert_eq!(sim.game.units.get(unit).unwrap().plot, plot);
         assert!(!sim.game.units.get(unit).unwrap().embarked);
@@ -718,38 +835,51 @@ fn land_melee_uses_deck_without_embark_and_advances_with_escort() {
 }
 
 #[test]
-fn explicit_civilian_capture_uses_bridge_deck_and_ignores_underpass_guard() {
-    let (rules, mut game, actor, city, plot, ends) = bridge_arena();
-    production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
-    finish(&rules, &mut game, city);
-    let other = game.players.iter().find(|(p, _)| *p != actor).unwrap().0;
-    game.diplomacy
-        .relations
-        .entry(Diplomacy::key(actor, other))
-        .or_default()
-        .at_war = true;
-    let soldier = add_unit(&mut game, actor, "warrior", ends[0], false);
-    let target = add_unit(&mut game, other, "builder", plot, false);
-    let ship = add_unit(&mut game, other, "galley", plot, false);
-    visibility::refresh_visibility(&rules, &mut game);
-    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    sim.execute(
-        actor,
-        Command::System(c6_sim::systems::SystemCommand::Tactics(
+fn civilian_capture_checks_the_stock_shore_and_uses_the_landing_surface() {
+    for from_water in [false, true] {
+        let (rules, mut game, actor, city, plot, ends) = bridge_arena();
+        let coast = at(&game, plot, 1);
+        production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
+        finish(&rules, &mut game, city);
+        let other = game.players.iter().find(|(p, _)| *p != actor).unwrap().0;
+        game.diplomacy.relation_mut(actor, other).at_war = true;
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .remove("shipbuilding");
+        let origin = if from_water { coast } else { ends[0] };
+        let soldier = add_unit(&mut game, actor, "warrior", origin, from_water);
+        let target = add_unit(&mut game, other, "builder", plot, false);
+        let ship = add_unit(&mut game, other, "galley", plot, false);
+        visibility::refresh_visibility(&rules, &mut game);
+        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        let capture = Command::System(c6_sim::systems::SystemCommand::Tactics(
             c6_sim::tactics::Command::CaptureCivilian {
                 unit: soldier,
                 target,
             },
-        )),
-    )
-    .unwrap();
-    assert!(!sim.game.units.contains(target));
-    assert!(sim.game.units.iter().any(|(_, unit)| {
-        unit.owner == actor && unit.kind == "builder" && unit.plot == plot && !unit.embarked
-    }));
-    assert!(sim.game.units.contains(ship));
-    assert_eq!(sim.game.units.get(soldier).unwrap().plot, plot);
-    assert!(!sim.game.units.get(soldier).unwrap().embarked);
+        ));
+        if !from_water {
+            assert!(!sim.player_view().unwrap().allows(&capture).unwrap());
+            assert!(sim.execute(actor, capture.clone()).is_err());
+            sim.game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .technologies
+                .insert("shipbuilding".into());
+        }
+        assert!(sim.player_view().unwrap().allows(&capture).unwrap());
+        sim.execute(actor, capture).unwrap();
+        assert!(!sim.game.units.contains(target));
+        assert!(sim.game.units.iter().any(|(_, unit)| {
+            unit.owner == actor && unit.kind == "builder" && unit.plot == plot && !unit.embarked
+        }));
+        assert!(sim.game.units.contains(ship));
+        assert_eq!(sim.game.units.get(soldier).unwrap().plot, plot);
+        assert!(!sim.game.units.get(soldier).unwrap().embarked);
+    }
 }
 
 #[test]
@@ -783,86 +913,27 @@ fn hidden_foreign_layout_does_not_admit_a_guessed_nonembarking_move() {
 }
 
 #[test]
-fn ordinary_cliffs_leave_true_land_deck_open_but_block_disembarking_from_below() {
+fn shore_cliffs_block_both_directions_and_city_centers_bypass_them() {
     let (rules, mut game, actor, city, plot, ends) = bridge_arena();
-    for end in ends {
-        game.board.get_mut(end).unwrap().hills = true;
-    }
+    let off_axis = at(&game, plot, 1);
+    let land = game.board.get_mut(off_axis).unwrap();
+    land.terrain = Terrain::Grassland;
+    land.hills = true;
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
-    for end in ends {
-        assert!(game.board.set_cliff(end, plot, true));
-    }
-    let walker = add_unit(&mut game, actor, "warrior", ends[0], false);
-    let swimmer = add_unit(&mut game, actor, "builder", plot, true);
+    assert!(game.board.set_cliff(off_axis, plot, true));
+    let walker = add_unit(&mut game, actor, "warrior", off_axis, false);
+    let rider = add_unit(&mut game, actor, "builder", plot, false);
     let ship = add_unit(&mut game, actor, "galley", plot, false);
     visibility::refresh_visibility(&rules, &mut game);
-    assert!(!c6_sim::cliffs::blocked(&rules, &game, walker, plot));
-    assert!(c6_sim::cliffs::blocked(&rules, &game, swimmer, ends[1]));
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    assert!(
-        sim.player_view()
-            .unwrap()
-            .allows(&Command::MoveUnit {
-                unit: walker,
-                to: plot
-            })
-            .unwrap()
-    );
-    assert!(
-        !sim.player_view()
-            .unwrap()
-            .allows(&Command::MoveUnit {
-                unit: swimmer,
-                to: ends[1]
-            })
-            .unwrap()
-    );
-    sim.execute(
-        actor,
-        Command::MoveUnit {
-            unit: walker,
-            to: plot,
-        },
-    )
-    .unwrap();
-    assert!(!sim.game.units.get(walker).unwrap().embarked);
-    sim.execute(
-        actor,
-        Command::MoveUnit {
-            unit: walker,
-            to: ends[1],
-        },
-    )
-    .unwrap();
-    assert!(!sim.game.units.get(walker).unwrap().embarked);
-    // Remembered cliff knowledge must not turn a true deck edge into a fog
-    // disembarkation when the bridge tile itself is temporarily unseen.
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .visible
-        .remove(&plot);
-    assert!(
-        sim.player_view()
-            .unwrap()
-            .allows(&Command::MoveUnit {
-                unit: walker,
-                to: plot
-            })
-            .unwrap()
-    );
-    sim.execute(
-        actor,
-        Command::MoveUnit {
-            unit: walker,
-            to: plot,
-        },
-    )
-    .unwrap();
-    assert!(!sim.game.units.get(walker).unwrap().embarked);
-    let water_exit = at(&sim.game, plot, 1);
+    for (unit, to) in [(walker, plot), (rider, off_axis)] {
+        let command = Command::MoveUnit { unit, to };
+        assert!(c6_sim::cliffs::blocked(&sim.rules, &sim.game, unit, to));
+        assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+        assert!(sim.execute(actor, command).is_err());
+    }
+    let water_exit = at(&sim.game, plot, 4);
     sim.execute(
         actor,
         Command::MoveUnit {
@@ -871,8 +942,111 @@ fn ordinary_cliffs_leave_true_land_deck_open_but_block_disembarking_from_below()
         },
     )
     .unwrap();
-    assert_eq!(sim.game.board.get(plot).unwrap().terrain, Terrain::Coast);
-    assert!(sim.game.units.get(swimmer).unwrap().embarked);
+    assert!(!sim.game.units.get(ship).unwrap().embarked);
+    sim.game.board.get_mut(off_axis).unwrap().city = Some(city);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    for (unit, to) in [(walker, plot), (rider, off_axis)] {
+        let command = Command::MoveUnit { unit, to };
+        assert!(!c6_sim::cliffs::blocked(&sim.rules, &sim.game, unit, to));
+        assert!(sim.player_view().unwrap().allows(&command).unwrap());
+        sim.execute(actor, command).unwrap();
+        assert!(!sim.game.units.get(unit).unwrap().embarked);
+    }
+    assert!(bridges::land_edge(&sim.rules, &sim.game, ends[0], plot));
+}
+
+#[test]
+fn stock_bridge_uses_all_land_banks_and_quotes_actual_routes_without_shore_surcharges() {
+    let (rules, mut game, actor, city, plot, _) = bridge_arena();
+    let bank = at(&game, plot, 1);
+    let other_bank = at(&game, plot, 4);
+    for at in [bank, other_bank] {
+        let tile = game.board.get_mut(at).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.hills = true;
+        tile.feature = Some(Feature::Woods);
+    }
+    production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
+    finish(&rules, &mut game, city);
+    for at in [plot, bank, other_bank] {
+        assert_eq!(game.board.get(at).unwrap().road, c6_sim::RouteTier::Modern);
+    }
+    let unit = add_unit(&mut game, actor, "warrior", bank, false);
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    assert_eq!(
+        sim.player_view().unwrap().plan_move_to(unit, other_bank),
+        Some(vec![plot, other_bank])
+    );
+    let before = sim.game.units.get(unit).unwrap().movement;
+    for to in [plot, other_bank] {
+        let remaining = sim
+            .game
+            .units
+            .get(unit)
+            .unwrap()
+            .movement
+            .spend(MovementPoints::from_quarters(2));
+        assert_eq!(
+            sim.player_view().unwrap().move_unit_remaining(unit, to),
+            Some(remaining)
+        );
+        assert_eq!(
+            query::movement_cost(&sim.rules, &sim.game, unit, to),
+            Ok(MovementPoints::from_quarters(2))
+        );
+        sim.execute(actor, Command::MoveUnit { unit, to }).unwrap();
+        assert_eq!(sim.game.units.get(unit).unwrap().movement, remaining);
+        assert!(!sim.game.units.get(unit).unwrap().embarked);
+    }
+    assert_eq!(
+        sim.game.units.get(unit).unwrap().movement,
+        before.spend(MovementPoints::ONE)
+    );
+    sim.game.board.get_mut(plot).unwrap().route_pillaged = true;
+    assert!(sim.game.board.set_river(plot, other_bank, true));
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    for (to, cost) in [
+        (plot, MovementPoints::ONE),
+        (other_bank, MovementPoints::from_whole(3)),
+    ] {
+        let remaining = sim.game.units.get(unit).unwrap().movement.spend(cost);
+        assert_eq!(
+            sim.player_view().unwrap().move_unit_remaining(unit, to),
+            Some(remaining)
+        );
+        assert_eq!(
+            query::movement_cost(&sim.rules, &sim.game, unit, to),
+            Ok(cost)
+        );
+        sim.execute(actor, Command::MoveUnit { unit, to }).unwrap();
+        assert_eq!(sim.game.units.get(unit).unwrap().movement, remaining);
+    }
+}
+
+#[test]
+fn stock_bridge_is_land_for_a_forced_embarked_unit_even_without_shipbuilding() {
+    let (rules, mut game, actor, city, plot, ends) = bridge_arena();
+    production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
+    finish(&rules, &mut game, city);
+    let coast = at(&game, plot, 1);
+    let unit = add_unit(&mut game, actor, "builder", coast, true);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .remove("shipbuilding");
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let arrive = Command::MoveUnit { unit, to: plot };
+    assert!(sim.player_view().unwrap().allows(&arrive).unwrap());
+    sim.execute(actor, arrive).unwrap();
+    assert!(!sim.game.units.get(unit).unwrap().embarked);
+    for to in [ends[0], coast] {
+        let command = Command::MoveUnit { unit, to };
+        assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+        assert!(sim.execute(actor, command).is_err());
+    }
 }
 
 fn add_person(game: &mut Game, owner: PlayerId, key: &str, plot: PlotId, embarked: bool) -> u32 {
@@ -901,102 +1075,84 @@ fn person_move(person: u32, to: PlotId) -> Command {
     ))
 }
 #[test]
-fn land_people_retain_deck_while_embarked_people_remain_below_cliff_banks() {
+fn great_people_match_stock_bridge_shore_admission_and_embarkation() {
     let (rules, mut game, actor, city, plot, ends) = bridge_arena();
-    for end in ends {
-        game.board.get_mut(end).unwrap().hills = true;
-    }
+    let coast = at(&game, plot, 1);
+    let bank = ends[1];
+    game.board.get_mut(bank).unwrap().hills = true;
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
-    for end in ends {
-        assert!(game.board.set_cliff(end, plot, true));
-    }
-    let walker = add_person(&mut game, actor, "euclid", ends[0], false);
-    let swimmer = add_person(&mut game, actor, "zhang_qian", plot, true);
+    assert!(game.board.set_cliff(bank, plot, true));
+    let person = add_person(&mut game, actor, "euclid", coast, true);
     game.players
         .get_mut(actor)
         .unwrap()
         .technologies
         .remove("shipbuilding");
     visibility::refresh_visibility(&rules, &mut game);
-    // Owned city territory makes these bridge tiles currently visible.
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     assert_eq!(
-        c6_sim::culture::person_move_cost(&sim.rules, &sim.game, walker, plot),
-        MovementPoints::from_quarters(2)
+        c6_sim::culture::person_move_cost(&sim.rules, &sim.game, person, plot),
+        MovementPoints::ONE
     );
     assert!(
         sim.player_view()
             .unwrap()
-            .allows(&person_move(walker, plot))
+            .allows(&person_move(person, plot))
             .unwrap()
     );
-    assert!(
-        !sim.player_view()
-            .unwrap()
-            .allows(&person_move(swimmer, ends[1]))
-            .unwrap()
-    );
-    // Changing hidden physical cliffs cannot change actor-observed surfaces.
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .visible
-        .remove(&ends[1]);
-    let person_choices = |sim: &Simulator| {
-        let view = sim.player_view().unwrap();
-        [walker, swimmer]
-            .map(|person| view.culture_options(c6_sim::culture::DecisionScope::Person(person)))
-    };
-    let before = person_choices(&sim);
-    sim.game.board.set_cliff(plot, ends[1], false);
-    assert_eq!(before, person_choices(&sim));
-    sim.game.board.set_cliff(plot, ends[1], true);
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .visible
-        .insert(ends[1]);
-    let rng = sim.game.rng.clone();
-    sim.execute(actor, person_move(walker, plot)).unwrap();
-    assert!(!sim.game.systems.culture.people[walker as usize].embarked(&sim.game));
-    assert!(sim.game.systems.culture.people[swimmer as usize].embarked(&sim.game));
-    let saved = sim.snapshot_json().unwrap();
-    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
-    sim.execute(actor, person_move(walker, ends[1])).unwrap();
-    assert!(!sim.game.systems.culture.people[walker as usize].embarked(&sim.game));
-    assert!(sim.execute(actor, person_move(swimmer, ends[1])).is_err());
-    assert_eq!(sim.game.rng, rng);
-    // Ordinary open landing disembarks and teleportation chooses underlying water.
-    let exit = at(&sim.game, plot, 1);
-    let island = at(&sim.game, exit, 1);
-    sim.game.board.get_mut(island).unwrap().terrain = Terrain::Grassland;
+    sim.execute(actor, person_move(person, plot)).unwrap();
+    assert!(!sim.game.systems.culture.people[person as usize].embarked(&sim.game));
+    let leave = person_move(person, bank);
+    assert!(!sim.player_view().unwrap().allows(&leave).unwrap());
     sim.game
         .players
         .get_mut(actor)
         .unwrap()
         .technologies
         .insert("shipbuilding".into());
-    c6_sim::culture::move_person_to(&mut sim.game, swimmer, exit, MovementPoints::from_whole(4));
-    assert!(sim.game.systems.culture.people[swimmer as usize].embarked(&sim.game));
+    assert!(!sim.player_view().unwrap().allows(&leave).unwrap());
+    sim.game.board.set_cliff(bank, plot, false);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    // Explicit visibility setup for this owned synthetic arena.
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .visible
-        .insert(island);
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .known_plots
-        .insert(island, sim.game.board.get(island).unwrap().clone());
-    sim.execute(actor, person_move(swimmer, island)).unwrap();
-    assert!(!sim.game.systems.culture.people[swimmer as usize].embarked(&sim.game));
+    assert_eq!(
+        c6_sim::culture::person_move_cost(&sim.rules, &sim.game, person, bank),
+        MovementPoints::from_quarters(2)
+    );
+    assert!(sim.player_view().unwrap().allows(&leave).unwrap());
+    let rng = sim.game.rng.clone();
+    sim.execute(actor, leave).unwrap();
+    assert!(!sim.game.systems.culture.people[person as usize].embarked(&sim.game));
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn snapshot_load_clears_legacy_land_embarkation_and_preserves_other_state() {
+    let (rules, mut game, actor, city, plot, _) = bridge_arena();
+    production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
+    finish(&rules, &mut game, city);
+    let unit = add_unit(&mut game, actor, "builder", plot, true);
+    let ship = add_unit(&mut game, actor, "galley", plot, false);
+    let person = add_person(&mut game, actor, "euclid", plot, true);
+    visibility::refresh_visibility(&rules, &mut game);
+    let legacy = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let restored =
+        Simulator::from_snapshot_json(legacy.rules.clone(), &legacy.snapshot_json().unwrap())
+            .unwrap();
+    assert!(!restored.game.units.get(unit).unwrap().embarked);
+    assert!(!restored.game.units.get(ship).unwrap().embarked);
+    assert!(!restored.game.systems.culture.people[person as usize].embarked(&restored.game));
+    assert_eq!(
+        restored.game.units.get(unit).unwrap().movement,
+        legacy.game.units.get(unit).unwrap().movement
+    );
+    assert_eq!(
+        restored.game.players.get(actor).unwrap().visible,
+        legacy.game.players.get(actor).unwrap().visible
+    );
+    assert_eq!(restored.game.rng, legacy.game.rng);
 }
 
 #[test]
@@ -1007,7 +1163,7 @@ fn bridge_people_callbacks_target_only_the_entering_surface_and_loss_embarks_dec
     let rival = game.players.ids().find(|&p| p != actor).unwrap();
     game.diplomacy.relation_mut(actor, rival).at_war = true;
     let land = add_person(&mut game, rival, "euclid", plot, false);
-    let water = add_person(&mut game, rival, "zhang_qian", plot, true);
+    let water = add_person(&mut game, rival, "artemisia", plot, false);
     // No rival city: retreat resolves as retirement, only on the matching surface.
     let events = c6_sim::culture::on_hostile_person_entry_on_surface(
         &rules,
@@ -1021,7 +1177,13 @@ fn bridge_people_callbacks_target_only_the_entering_surface_and_loss_embarks_dec
         game.systems.culture.people[land as usize].location,
         c6_sim::culture::PersonLocation::Retired
     );
-    assert!(game.systems.culture.people[water as usize].embarked(&game));
+    assert_eq!(
+        game.systems.culture.people[water as usize]
+            .on_map()
+            .unwrap()
+            .0,
+        plot
+    );
     let refuge = game.cities.insert(City {
         owner: rival,
         founder: rival,

@@ -39,6 +39,7 @@ impl CapturePlan {
 
         let victim = game.units.get(target)?;
         let plot = victim.plot;
+        let bridge = crate::bridges::step(rules, game, attacker.plot, plot);
         if !capturable_civilian(rules, game, target)
             || !crate::visibility::unit_visible(rules, game, actor, target)
             || !crate::systems::is_at_war(game, actor, victim.owner)
@@ -47,7 +48,7 @@ impl CapturePlan {
                 .distance(attacker.plot, plot)
                 .is_none_or(|d| d > 1)
             || crate::cliffs::blocked_for(rules, game, attacker, plot)
-            || !capture_approach(rules, game, attacker, plot)
+            || !capture_approach(rules, game, unit, attacker, plot, bridge)
         {
             return None;
         }
@@ -57,7 +58,13 @@ impl CapturePlan {
         let same_surface = |u: &Unit| {
             !deck || crate::bridges::deck_unit(rules, &u.kind, u.embarked) == victim_on_deck
         };
-        if !same_surface(attacker)
+        let attacker_on_deck = deck
+            && crate::bridges::deck_unit(
+                rules,
+                &attacker.kind,
+                attacker.embarked && !bridge.stock_destination(),
+            );
+        if (deck && attacker_on_deck != victim_on_deck)
             || game.units.iter().any(|(id, occupant)| {
                 id != unit
                     && occupant.plot == plot
@@ -100,7 +107,14 @@ impl CapturePlan {
     }
 }
 
-fn capture_approach(rules: &Ruleset, game: &Game, attacker: &Unit, plot: PlotId) -> bool {
+fn capture_approach(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    attacker: &Unit,
+    plot: PlotId,
+    bridge: crate::bridges::Step,
+) -> bool {
     let Some(tile) = game.board.get(plot) else {
         return false;
     };
@@ -115,11 +129,35 @@ fn capture_approach(rules: &Ruleset, game: &Game, attacker: &Unit, plot: PlotId)
             (water || crate::canals::naval_passage(rules, game, plot))
                 && crate::canals::naval_edge(rules, game, from, plot)
         }
-        Domain::Land => {
-            let land_edge = crate::bridges::land_edge(rules, game, from, plot);
-            (!crate::bridges::deck(rules, game, from) || from == plot || land_edge)
-                && (!water || land_edge || from == plot && crate::bridges::deck(rules, game, plot))
-        }
+        Domain::Land => land_capture_approach(
+            tile,
+            bridge,
+            attacker.embarked,
+            from == plot,
+            || crate::bridges::deck(rules, game, from),
+            || crate::query::movement_capabilities(rules, game, id),
+        ),
         Domain::Air => false,
     }
+}
+
+/// Shared direct capture admission for Land attackers.
+pub(super) fn land_capture_approach(
+    tile: &Plot,
+    bridge: crate::bridges::Step,
+    embarked: bool,
+    same_tile: bool,
+    source_deck: impl FnOnce() -> bool,
+    capabilities: impl FnOnce() -> Option<crate::query::MovementCapabilities>,
+) -> bool {
+    let water = crate::query::is_water(tile);
+    if bridge.stock() {
+        return !bridge.land_arrives_embarked(embarked, water)
+            && capabilities().is_some_and(|caps| {
+                crate::query::step_terrain_entry_allowed(&caps, tile, false, bridge, embarked)
+            });
+    }
+    let source_deck = source_deck();
+    let land_edge = bridge.land_edge();
+    (!source_deck || same_tile || land_edge) && (!water || land_edge || same_tile && source_deck)
 }

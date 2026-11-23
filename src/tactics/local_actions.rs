@@ -90,18 +90,8 @@ impl<'a> Knowledge<'a> {
         self.disclosed.deck(rules, plot)
     }
 
-    fn land_edge(self, rules: &Ruleset, from: PlotId, to: PlotId) -> bool {
-        self.disclosed.land_edge(rules, from, to)
-    }
-
     fn cliff(self, rules: &Ruleset, unit: &Unit, to: PlotId) -> bool {
-        self.disclosed.cliff(
-            rules,
-            unit,
-            to,
-            || self.disclosed.deck(rules, unit.plot),
-            || self.disclosed.land_edge(rules, unit.plot, to),
-        )
+        self.disclosed.cliff(rules, unit, to)
     }
 
     fn naval_passage(self, rules: &Ruleset, plot: PlotId) -> bool {
@@ -233,10 +223,11 @@ impl<'a> Capture<'a> {
             domain,
         } = self;
         let plot = enemy.plot;
+        let bridge = knowledge.disclosed.bridge_step(rules, unit.plot, plot);
         if !knowledge.at_war(enemy.owner)
             || !capturable_civilian_kind(rules, enemy.kind)
             || !knowledge.distance(unit.plot, plot).is_some_and(|n| n <= 1)
-            || !self.reaches(plot, domain)
+            || !self.reaches(plot, domain, bridge)
         {
             return false;
         }
@@ -246,7 +237,7 @@ impl<'a> Capture<'a> {
                 || crate::bridges::deck_unit(rules, kind, embarked)
                     == crate::bridges::deck_unit(rules, enemy.kind, enemy.embarked)
         };
-        same_surface(&unit.kind, unit.embarked)
+        same_surface(&unit.kind, unit.embarked && !bridge.stock_destination())
             && !knowledge.cliff(rules, unit, plot)
             && !knowledge.any_occupant(plot, |other, owner, kind, embarked| {
                 other != id
@@ -260,10 +251,11 @@ impl<'a> Capture<'a> {
             })
     }
 
-    fn reaches(self, plot: PlotId, domain: Domain) -> bool {
+    fn reaches(self, plot: PlotId, domain: Domain, bridge: crate::bridges::Step) -> bool {
         let Self {
             rules,
             knowledge,
+            id,
             unit,
             ..
         } = self;
@@ -279,12 +271,14 @@ impl<'a> Capture<'a> {
                 (water || knowledge.naval_passage(rules, plot))
                     && knowledge.naval_edge(unit.plot, plot)
             }
-            Domain::Land => {
-                let from = unit.plot;
-                let land_edge = || knowledge.land_edge(rules, from, plot);
-                (!knowledge.deck(rules, from) || from == plot || land_edge())
-                    && (!water || land_edge() || from == plot && knowledge.deck(rules, plot))
-            }
+            Domain::Land => super::civilian_actions::land_capture_approach(
+                tile,
+                bridge,
+                unit.embarked,
+                unit.plot == plot,
+                || knowledge.deck(rules, unit.plot),
+                || query::movement_capabilities(rules, knowledge.game, id),
+            ),
             _ => false,
         }
     }

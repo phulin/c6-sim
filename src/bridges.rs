@@ -1,10 +1,121 @@
-//! Directional deck over unchanged water. Definition placement declares capability.
+//! Completed bridges retain raw Coast terrain. Custom bridges have directional decks.
 use crate::{
     hex::HexGeometry,
     ids::*,
     model::*,
     rules::{Domain, Ruleset},
 };
+
+const GOLDEN_GATE: &str = "golden_gate_bridge";
+
+#[derive(Clone, Copy, Default)]
+enum Deck {
+    #[default]
+    None,
+    GoldenGate,
+    Directional([PlotId; 2]),
+}
+
+impl Deck {
+    fn new(rules: &Ruleset, geometry: HexGeometry, plot: PlotId, site: &WonderSite) -> Self {
+        if let Some(ends) = site_endpoints(rules, geometry, plot, site) {
+            if site.kind == GOLDEN_GATE {
+                Self::GoldenGate
+            } else {
+                Self::Directional(ends)
+            }
+        } else {
+            Self::None
+        }
+    }
+
+    fn connects(
+        self,
+        geometry: HexGeometry,
+        from: PlotId,
+        to: PlotId,
+        tile: Option<&Plot>,
+    ) -> bool {
+        tile.is_some_and(crate::query::is_passable_land)
+            && match self {
+                Self::None => false,
+                Self::GoldenGate => geometry.distance(from, to) == Some(1),
+                Self::Directional(ends) => ends.contains(&to),
+            }
+    }
+}
+
+/// The bridge properties of a local step, before unit capability and occupancy checks.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Step {
+    from: Deck,
+    to: Deck,
+    from_water: bool,
+    land_edge: bool,
+}
+
+impl Step {
+    pub(crate) fn land_edge(self) -> bool {
+        self.land_edge
+    }
+
+    pub(crate) fn stock(self) -> bool {
+        self.stock_source() || self.stock_destination()
+    }
+
+    pub(crate) fn stock_source(self) -> bool {
+        matches!(self.from, Deck::GoldenGate)
+    }
+
+    pub(crate) fn stock_destination(self) -> bool {
+        matches!(self.to, Deck::GoldenGate)
+    }
+
+    pub(crate) fn water_approach_to_stock(self) -> bool {
+        self.from_water && self.stock_destination()
+    }
+
+    pub(crate) fn directional_source(self, embarked: bool) -> bool {
+        !embarked && !self.stock() && matches!(self.from, Deck::Directional(_))
+    }
+
+    pub(crate) fn directional_connection(self, embarked: bool) -> bool {
+        !embarked && !self.stock() && self.land_edge
+    }
+
+    pub(crate) fn dry_exit_allowed(self, can_embark: bool, embarked: bool) -> bool {
+        if self.stock_source() {
+            can_embark
+        } else {
+            !self.directional_source(embarked) || self.directional_connection(embarked)
+        }
+    }
+
+    pub(crate) fn land_arrives_embarked(self, embarked: bool, to_water: bool) -> bool {
+        to_water && !self.stock_destination() && !self.directional_connection(embarked)
+    }
+
+    pub(crate) fn cliff_surfaces(
+        self,
+        embarked: bool,
+        from_water: bool,
+        to_water: bool,
+    ) -> (bool, bool) {
+        (
+            from_water && !self.directional_source(embarked),
+            to_water && !self.directional_connection(embarked),
+        )
+    }
+
+    pub(crate) fn cliff_bypass(self, from: Option<&Plot>, to: Option<&Plot>) -> Option<bool> {
+        self.stock().then(|| {
+            [from, to]
+                .into_iter()
+                .flatten()
+                .any(|tile| tile.city.is_some())
+        })
+    }
+}
 
 pub fn is_bridge(rules: &Ruleset, kind: &str) -> bool {
     rules
@@ -76,76 +187,95 @@ pub fn deck(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
             && game.world.wonders.get(&site.kind) == Some(&site.city)
     })
 }
-pub fn land_edge(rules: &Ruleset, game: &Game, from: PlotId, to: PlotId) -> bool {
-    [(from, to), (to, from)].into_iter().any(|(center, end)| {
-        crate::traversal::LandConnection {
-            center: game.board.get(center),
-            end: game.board.get(end),
-            endpoints: game
-                .world
-                .wonder_sites
-                .get(&center)
-                .filter(|_| deck(rules, game, center))
-                .and_then(|s| site_endpoints(rules, game.board.geometry(), center, s)),
-        }
-        .connects(end)
-    })
+pub(crate) fn stock_deck(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
+    game.board
+        .get(plot)
+        .is_some_and(|tile| tile.wonder.as_deref() == Some(GOLDEN_GATE))
+        && deck(rules, game, plot)
 }
 
-pub(crate) fn disclosed_land_edge<'a>(
+pub fn land_edge(rules: &Ruleset, game: &Game, from: PlotId, to: PlotId) -> bool {
+    step(rules, game, from, to).land_edge
+}
+
+pub(crate) fn step(rules: &Ruleset, game: &Game, from: PlotId, to: PlotId) -> Step {
+    disclosed_step(
+        rules,
+        game.board.geometry(),
+        from,
+        to,
+        |plot| game.board.get(plot),
+        |plot| {
+            game.world
+                .wonder_sites
+                .get(&plot)
+                .filter(|site| game.world.wonders.get(&site.kind) == Some(&site.city))
+        },
+    )
+}
+
+pub(crate) fn disclosed_step<'a>(
     rules: &Ruleset,
     geometry: HexGeometry,
     from: PlotId,
     to: PlotId,
     tile: impl Fn(PlotId) -> Option<&'a Plot>,
     site: impl Fn(PlotId) -> Option<&'a WonderSite>,
-) -> bool {
-    [(from, to), (to, from)].into_iter().any(|(center, end)| {
-        crate::traversal::LandConnection {
-            center: tile(center).filter(|p| p.wonder.as_ref().is_some_and(|k| is_bridge(rules, k))),
-            end: tile(end),
-            endpoints: site(center).and_then(|s| site_endpoints(rules, geometry, center, s)),
-        }
-        .connects(end)
-    })
+) -> Step {
+    let deck_at = |plot| {
+        site(plot)
+            .filter(|site| {
+                tile(plot).is_some_and(|tile| {
+                    tile.terrain == Terrain::Coast && tile.wonder.as_ref() == Some(&site.kind)
+                })
+            })
+            .map_or(Deck::None, |site| Deck::new(rules, geometry, plot, site))
+    };
+    let from_deck = deck_at(from);
+    let to_deck = deck_at(to);
+    Step {
+        from: from_deck,
+        to: to_deck,
+        from_water: tile(from).is_some_and(crate::query::is_water),
+        land_edge: from_deck.connects(geometry, from, to, tile(to))
+            || to_deck.connects(geometry, to, from, tile(from)),
+    }
 }
 /// Fog admission consumes remembered tiles and only owned/currently visible
 /// physical layouts. Resolution rechecks the actual connection afterward.
-pub(crate) fn known_land_edge(
+pub(crate) fn known_step(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     from: PlotId,
     to: PlotId,
-) -> bool {
+) -> Step {
     let Some(player) = game.players.get(actor) else {
-        return false;
+        return Step::default();
     };
-    [(from, to), (to, from)].into_iter().any(|(center, end)| {
-        let site = game.world.wonder_sites.get(&center).filter(|site| {
-            player.visible.contains(&center)
-                || game.cities.get(site.city).is_some_and(|c| c.owner == actor)
-        });
-        crate::traversal::LandConnection {
-            center: player
-                .known_plots
-                .get(&center)
-                .filter(|p| site.is_some_and(|s| p.wonder.as_ref() == Some(&s.kind))),
-            end: player.known_plots.get(&end),
-            endpoints: site.and_then(|s| site_endpoints(rules, game.board.geometry(), center, s)),
-        }
-        .connects(end)
-    })
+    disclosed_step(
+        rules,
+        game.board.geometry(),
+        from,
+        to,
+        |plot| player.known_plots.get(&plot),
+        |plot| {
+            game.world.wonder_sites.get(&plot).filter(|site| {
+                player.visible.contains(&plot)
+                    || game.cities.get(site.city).is_some_and(|c| c.owner == actor)
+            })
+        },
+    )
 }
 pub fn embarked_after(rules: &Ruleset, game: &Game, unit: &Unit, to: PlotId) -> bool {
     let Some(definition) = rules.units.get(unit.kind.as_str()) else {
         return false;
     };
-    embarked_on(
-        definition.domain,
-        game.board.get(to).is_some_and(crate::query::is_water),
-        || !unit.embarked && land_edge(rules, game, unit.plot, to),
-    )
+    definition.domain == Domain::Land
+        && step(rules, game, unit.plot, to).land_arrives_embarked(
+            unit.embarked,
+            game.board.get(to).is_some_and(crate::query::is_water),
+        )
 }
 
 /// Whether the destination surface requires a Land unit to embark.
@@ -153,34 +283,44 @@ pub(crate) fn embarked_on(domain: Domain, water: bool, on_deck: impl FnOnce() ->
     domain == Domain::Land && water && !on_deck()
 }
 
-/// Older saves left the Giant Death Robot unembarked on ordinary water.
-pub(crate) fn normalize_legacy_robot_embarkation(rules: &Ruleset, game: &mut Game) {
-    let Some(definition) = rules.units.get("giant_death_robot") else {
-        return;
-    };
+/// Normalize legacy movement states while preserving historical sightings.
+pub(crate) fn normalize_legacy_embarkation(rules: &Ruleset, game: &mut Game) {
+    let golden_gate = game
+        .world
+        .wonder_sites
+        .keys()
+        .copied()
+        .find(|&plot| stock_deck(rules, game, plot));
     let repaired: Vec<_> = game
         .units
         .iter()
-        .filter(|(_, unit)| {
-            unit.kind == "giant_death_robot"
-                && !unit.embarked
-                && embarked_on(
-                    definition.domain,
-                    game.board
-                        .get(unit.plot)
-                        .is_some_and(crate::query::is_water),
-                    || deck(rules, game, unit.plot),
-                )
+        .filter_map(|(id, unit)| {
+            if rules.units.get(unit.kind.as_str())?.domain != Domain::Land {
+                return None;
+            }
+            let embarked = if Some(unit.plot) == golden_gate {
+                false
+            } else if unit.kind == "giant_death_robot" && !unit.embarked {
+                game.board
+                    .get(unit.plot)
+                    .is_some_and(crate::query::is_water)
+                    && !deck(rules, game, unit.plot)
+            } else {
+                return None;
+            };
+            (embarked != unit.embarked).then_some((id, unit.plot, embarked))
         })
-        .map(|(id, unit)| (id, unit.plot))
         .collect();
-    for &(id, _) in &repaired {
-        game.units.get_mut(id).unwrap().embarked = true;
+    for &(id, _, embarked) in &repaired {
+        game.units.get_mut(id).unwrap().embarked = embarked;
     }
     if !repaired.is_empty() {
         game.systems
             .entity_knowledge
             .correct_current_embarkation(&repaired);
+    }
+    if let Some(plot) = golden_gate {
+        crate::culture::clear_land_person_embarkation(game, plot);
     }
 }
 
@@ -339,19 +479,52 @@ mod traversal_tests {
         };
         for end in ends {
             assert!(land_edge(&rules, &game, center, end));
-            assert!(known_land_edge(&rules, &game, actor, center, end));
+            assert!(known_step(&rules, &game, actor, center, end).land_edge());
         }
         assert!(deck_disclosed(&game));
+        // The NPC homeland quote and checked movement consume the same stock placement.
+        let sea = game
+            .board
+            .neighbors(center)
+            .into_iter()
+            .find(|plot| !ends.contains(plot))
+            .unwrap();
+        game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
+        let scout = game.units.insert(Unit {
+            owner: actor,
+            kind: "scout".into(),
+            plot: sea,
+            embarked: true,
+            hp: 100,
+            movement: crate::MovementPoints::from_whole(3),
+            ..Default::default()
+        });
+        let (quote, landing) = crate::query::movement::quote_homeland_step(
+            &rules,
+            &game,
+            scout,
+            game.units.get(scout).unwrap(),
+            center,
+            &[],
+        )
+        .unwrap();
+        assert!(landing.can_stop());
+        assert_eq!(
+            crate::query::movement_cost(&rules, &game, scout, center).unwrap(),
+            crate::MovementPoints::ONE
+        );
+        assert_eq!(quote.remaining, crate::MovementPoints::from_whole(2));
+        assert!(!quote.embarked);
         // Admission does not require the authoritative completion registry.
         game.world.wonders.clear();
         assert!(!land_edge(&rules, &game, center, ends[0]));
-        assert!(known_land_edge(&rules, &game, actor, center, ends[0]));
+        assert!(known_step(&rules, &game, actor, center, ends[0]).land_edge());
         assert!(deck_disclosed(&game));
         game.players.get_mut(actor).unwrap().visible.remove(&center);
         for axis in [0, 1, 2] {
             game.world.wonder_sites.get_mut(&center).unwrap().layout =
                 WonderLayout::Bridge { axis };
-            assert!(!known_land_edge(&rules, &game, actor, center, ends[0]));
+            assert!(!known_step(&rules, &game, actor, center, ends[0]).land_edge());
             assert!(!deck_disclosed(&game));
         }
     }

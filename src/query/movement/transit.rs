@@ -92,9 +92,11 @@ pub(crate) fn route_transit_edge(
         profile.ignores_hills = budgets.0[index].ignores_hills;
         let mut cost = fact_step_cost(rules, facts, unit, to, adjacent, || tunnel, profile)?;
         if passing_through && profile.affected_by_zone_of_control {
-            let deck_edge =
-                !profile.naval && !unit.embarked && facts.land_edge(rules, unit.plot, to);
-            let in_water = super::super::is_water(destination) && !deck_edge;
+            let in_water = super::super::is_water(destination)
+                && (!profile.land_transition
+                    || facts
+                        .bridge_step(rules, unit.plot, to)
+                        .land_arrives_embarked(unit.embarked, true));
             let definition = rules.units.get(unit.kind.as_str())?;
             cost.stop =
                 ZoneOfControlTarget::target(definition, unit, in_water).is_some_and(|target| {

@@ -1417,11 +1417,7 @@ pub(crate) fn hostile_entry_allowed_for(
     v: &Unit,
 ) -> bool {
     crate::systems::is_at_war(game, u.owner, v.owner)
-        && (!u.embarked
-            || game
-                .board
-                .get(v.plot)
-                .is_some_and(|p| !crate::query::is_water(p)))
+        && (!u.embarked || !crate::bridges::embarked_after(rules, game, u, v.plot))
         && !crate::cliffs::blocked_for(rules, game, u, v.plot)
         && (hostile_entry_kind(rules, u, &v.kind)
             || crate::air::blocking_surface_unit(rules, &u.kind)

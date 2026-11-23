@@ -513,11 +513,13 @@ fn ranged_and_bombard_attacks_ignore_support() {
 #[test]
 fn support_ignores_bridge_and_canal_connections() {
     for connects in [false, true] {
-        let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", true);
+        let (mut r, mut g, a, b, helper) = arena(false, "horseman", "archer", true);
         let plot = g.units.get(helper).unwrap().plot;
         let target = g.units.get(b).unwrap().plot;
         let city = fortified_sites::city(&mut g, 1, PlotId(0));
-        let kind = "golden_gate_bridge".to_owned();
+        let kind = "directional_bridge".to_owned();
+        let definition = r.wonders["golden_gate_bridge"].clone();
+        r.wonders.insert((&kind).into(), definition);
         g.world.wonders.insert((&kind).into(), city);
         g.world.wonder_sites.insert(
             plot,

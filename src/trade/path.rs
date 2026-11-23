@@ -85,6 +85,10 @@ fn step_access(
     {
         return None;
     }
+    let current_stock = crate::bridges::stock_deck(rules, game, current);
+    let next_stock = crate::bridges::stock_deck(rules, game, next);
+    let switching = current_sea != sea;
+    let hard_switch = switching && !(current_stock || next_stock);
     if !current_sea
         && !sea
         && (water(game, current) || water(game, next))
@@ -92,8 +96,8 @@ fn step_access(
     {
         return None;
     }
-    // The deck is not an embarkation port for a route.
-    if current_sea != sea
+    // Custom bridge decks keep their existing directional connections and port requirements.
+    if hard_switch
         && (crate::bridges::deck(rules, game, current) || crate::bridges::deck(rules, game, next))
         && game.board.get(current).is_none_or(|p| p.city.is_none())
         && game.board.get(next).is_none_or(|p| p.city.is_none())
@@ -106,6 +110,7 @@ fn step_access(
         return None;
     }
     if sea
+        && !next_stock
         && player.civilization != "portugal"
         && !player.technologies.contains("celestial_navigation")
         && !player.technologies.contains("shipbuilding")
@@ -115,10 +120,13 @@ fn step_access(
     if tile.terrain == Terrain::Ocean && !player.technologies.contains("cartography") {
         return None;
     }
-    if current_sea && sea && !crate::canals::naval_edge(rules, game, current, next) {
+    if (current_sea || current_stock)
+        && (sea || next_stock)
+        && !crate::canals::naval_edge(rules, game, current, next)
+    {
         return None;
     }
-    if current_sea != sea {
+    if hard_switch {
         if (crate::canals::naval_passage(rules, game, current)
             || crate::canals::naval_passage(rules, game, next))
             && game.board.get(current).is_none_or(|p| p.city.is_none())
@@ -164,18 +172,63 @@ fn range_capacity(rules: &Ruleset, game: &Game, actor: PlayerId, player: &Player
         .clamp(0, 100) as u8;
     [15 + extra, if portuguese { 45 + extra } else { 30 + extra }]
 }
-fn remaining_range(
+struct TradeRange<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    origin: CityId,
+    capacities: [u8; 2],
+}
+
+impl TradeRange<'_> {
+    fn remaining(
+        &self,
+        (current, current_sea): (PlotId, bool),
+        (next, sea): (PlotId, bool),
+        remaining: u8,
+    ) -> Option<u8> {
+        let capacity = self.capacities[usize::from(sea)];
+        let bridge = crate::bridges::step(self.rules, self.game, current, next);
+        let available = if bridge.stock_destination()
+            && port_city(self.rules, self.game, current)
+                .is_some_and(|port| port == self.origin || has_post(self.game, port, self.actor))
+        {
+            self.capacities[0].max(self.capacities[1])
+        } else if !bridge.stock() && current_sea != sea {
+            capacity
+        } else {
+            remaining
+        };
+        let spent = available.checked_sub(1)?;
+        let post = self
+            .game
+            .board
+            .get(next)?
+            .city
+            .is_some_and(|city| has_post(self.game, city, self.actor));
+        Some(if post { capacity } else { spent })
+    }
+}
+
+pub(super) fn cliff_blocked(
+    rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    tile: &Plot,
-    remaining: u8,
-    switching: bool,
-    capacity: u8,
-) -> Option<u8> {
-    let available = if switching { capacity } else { remaining };
-    let spent = available.checked_sub(1)?;
-    let post = tile.city.is_some_and(|city| has_post(game, city, actor));
-    Some(if post { capacity } else { spent })
+    (current, current_sea): (PlotId, bool),
+    (next, sea): (PlotId, bool),
+    known: bool,
+) -> bool {
+    if crate::bridges::stock_deck(rules, game, current)
+        || crate::bridges::stock_deck(rules, game, next)
+    {
+        return false;
+    }
+    let check = if known {
+        crate::cliffs::known_surface_blocked
+    } else {
+        crate::cliffs::surface_blocked
+    };
+    check(game, actor, current, next, current_sea, sea)
 }
 /// Shortest deterministic path, with domain-specific range reset at owned trading posts.
 /// Range state is part of pathfinding; reaching a tile by a shorter exhausted leg
@@ -193,6 +246,13 @@ pub fn find_itinerary(
     let goal = destination.plot;
     let foreign = destination.owner != actor;
     let capacities = range_capacity(rules, game, actor, player);
+    let range = TradeRange {
+        rules,
+        game,
+        actor,
+        origin: from,
+        capacities,
+    };
     type Node = (PlotId, bool, u8);
     let first = (start, false, capacities[0]);
     let mut queue = BinaryHeap::from([Reverse((0_u32, first))]);
@@ -227,20 +287,13 @@ pub fn find_itinerary(
             }
             let tunnel = crate::movement::tunnel_portal(tile);
             for &next_sea in modes(rules, game, next) {
-                if crate::cliffs::known_surface_blocked(game, actor, plot, next, sea, next_sea) {
+                if cliff_blocked(rules, game, actor, (plot, sea), (next, next_sea), true) {
                     continue;
                 }
                 if !step_allowed(rules, game, actor, from, to, (plot, sea), (next, next_sea)) {
                     continue;
                 }
-                let Some(budget) = remaining_range(
-                    game,
-                    actor,
-                    tile,
-                    remaining,
-                    sea != next_sea,
-                    capacities[usize::from(next_sea)],
-                ) else {
+                let Some(budget) = range.remaining((plot, sea), (next, next_sea), remaining) else {
                     continue;
                 };
                 let state = (next, next_sea, budget);
@@ -301,6 +354,13 @@ pub(super) fn reachable_destinations(
             .collect();
     }
     let capacities = range_capacity(rules, game, actor, player);
+    let range = TradeRange {
+        rules,
+        game,
+        actor,
+        origin: from,
+        capacities,
+    };
     let mut goals: BTreeMap<PlotId, Vec<CityId>> = BTreeMap::new();
     for &to in destinations {
         if let Some(city) = game.cities.get(to) {
@@ -329,22 +389,14 @@ pub(super) fn reachable_destinations(
             if !discovered && next_goals.is_none() {
                 continue;
             }
-            let tile = &game.board.plots[next.0 as usize];
             for &next_sea in modes(rules, game, next) {
                 let domain = usize::from(next_sea);
-                let Some(budget) = remaining_range(
-                    game,
-                    actor,
-                    tile,
-                    remaining,
-                    sea != next_sea,
-                    capacities[domain],
-                ) else {
+                let Some(budget) = range.remaining((plot, sea), (next, next_sea), remaining) else {
                     continue;
                 };
                 let prior = &mut best[next.0 as usize][domain];
                 if *prior >= Some(budget)
-                    || crate::cliffs::known_surface_blocked(game, actor, plot, next, sea, next_sea)
+                    || cliff_blocked(rules, game, actor, (plot, sea), (next, next_sea), true)
                 {
                     continue;
                 }

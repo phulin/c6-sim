@@ -155,8 +155,13 @@ impl<'a> Disclosed<'a> {
         crate::bridges::disclosed_deck(rules, self.tile(plot), self.wonder_site(plot))
     }
 
-    pub(super) fn land_edge(self, rules: &Ruleset, from: PlotId, to: PlotId) -> bool {
-        crate::bridges::disclosed_land_edge(
+    pub(super) fn bridge_step(
+        self,
+        rules: &Ruleset,
+        from: PlotId,
+        to: PlotId,
+    ) -> crate::bridges::Step {
+        crate::bridges::disclosed_step(
             rules,
             self.game.board.geometry(),
             from,
@@ -166,32 +171,21 @@ impl<'a> Disclosed<'a> {
         )
     }
 
-    pub(super) fn cliff(
-        self,
-        rules: &Ruleset,
-        unit: &Unit,
-        to: PlotId,
-        source_deck: impl FnOnce() -> bool,
-        land_edge: impl FnOnce() -> bool,
-    ) -> bool {
+    pub(super) fn cliff(self, rules: &Ruleset, unit: &Unit, to: PlotId) -> bool {
         let from = unit.plot;
         self.player
             .known_cliff_edges
             .get(&crate::cliffs::edge(from, to))
             == Some(&true)
-            && crate::cliffs::disclosed_assault_surfaces(
-                rules,
-                unit,
-                self.tile(from),
-                self.tile(to),
-                source_deck,
-                land_edge,
+            && crate::cliffs::land_shore_checks(rules, unit)
+            && crate::cliffs::shore_blocked(
+                self.game,
+                self.actor,
+                (from, to),
+                (self.tile(from), self.tile(to)),
+                self.bridge_step(rules, from, to),
+                unit.embarked,
             )
-            .is_some_and(|(from_sea, to_sea)| {
-                crate::cliffs::known_surface_blocked(
-                    self.game, self.actor, from, to, from_sea, to_sea,
-                )
-            })
     }
 
     pub(super) fn naval_edge(self, from: PlotId, to: PlotId) -> bool {
@@ -257,8 +251,7 @@ struct Approach<'a> {
     sight: Sight,
     cliff: bool,
     target_deck: bool,
-    source_deck: bool,
-    land_edge: bool,
+    bridge: crate::bridges::Step,
     naval_edge: bool,
     naval_passage: bool,
     traversal: Traversal<'a>,
@@ -719,8 +712,11 @@ impl<'a> ModeAssessment<'_, 'a> {
                 },
                 cliff: !ranged && crate::cliffs::blocked(a.rules, game, a.id, plot),
                 target_deck: !ranged && crate::bridges::deck(a.rules, game, plot),
-                source_deck: !ranged && crate::bridges::deck(a.rules, game, a.unit.plot),
-                land_edge: !ranged && crate::bridges::land_edge(a.rules, game, a.unit.plot, plot),
+                bridge: if ranged {
+                    Default::default()
+                } else {
+                    crate::bridges::step(a.rules, game, a.unit.plot, plot)
+                },
                 naval_edge: ranged || crate::canals::naval_edge(a.rules, game, a.unit.plot, plot),
                 naval_passage: !ranged && crate::canals::naval_passage(a.rules, game, plot),
                 traversal: if ranged {
@@ -732,10 +728,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             Knowledge::Borrowed(disclosed) => {
                 let from = a.unit.plot;
                 let tile = disclosed.tile(plot);
-                let source_deck = !ranged && disclosed.deck(a.rules, from);
-                let land_edge = !ranged && disclosed.land_edge(a.rules, from, plot);
-                let cliff =
-                    !ranged && disclosed.cliff(a.rules, a.unit, plot, || source_deck, || land_edge);
+                let cliff = !ranged && disclosed.cliff(a.rules, a.unit, plot);
                 Approach {
                     sight: if ranged && a.stats.range <= 2 {
                         crate::geography::actor_line_of_sight_from(
@@ -750,8 +743,11 @@ impl<'a> ModeAssessment<'_, 'a> {
                     },
                     cliff,
                     target_deck: !ranged && disclosed.deck(a.rules, plot),
-                    source_deck,
-                    land_edge,
+                    bridge: if ranged {
+                        Default::default()
+                    } else {
+                        disclosed.bridge_step(a.rules, from, plot)
+                    },
                     naval_edge: ranged || disclosed.naval_edge(from, plot),
                     naval_passage: !ranged && disclosed.naval_passage(a.rules, plot),
                     traversal: Traversal::disclosed(tile, a.capabilities.as_ref()),
@@ -778,30 +774,18 @@ fn admit_path(
     if !ranged {
         require(!path.cliff, "cliff blocks land assault")?;
         let water = path.traversal.tile.is_some_and(crate::query::is_water);
-        let deck_edge = definition.domain == Domain::Land && !unit.embarked && path.land_edge;
-        let embarked_after = crate::bridges::embarked_on(definition.domain, water, || deck_edge);
+        let land = definition.domain == Domain::Land;
+        let embarked_after = land && path.bridge.land_arrives_embarked(unit.embarked, water);
         require(!embarked_after, "land melee cannot attack onto water")?;
         if path.target_deck
             && let Some(d) = target.definition
         {
             require(
-                deck_edge == (d.domain == Domain::Land && !target.embarked),
+                land == (d.domain == Domain::Land && !target.embarked),
                 "melee target is on the other bridge surface",
             )?;
         }
         let traversal = &path.traversal;
-        require(
-            traversal.capabilities.is_none_or(|caps| {
-                caps.domain != Domain::Land
-                    || unit.embarked
-                    || !path.source_deck
-                    || !traversal
-                        .tile
-                        .is_some_and(|tile| !crate::query::is_water(tile))
-                    || path.land_edge
-            }),
-            "land attack does not follow the bridge connection",
-        )?;
         require(
             traversal
                 .capabilities
@@ -813,12 +797,13 @@ fn admit_path(
                 .tile
                 .zip(traversal.capabilities)
                 .is_none_or(|(tile, caps)| {
-                    deck_edge
-                        || crate::query::terrain_entry_allowed_with_passage(
-                            caps,
-                            tile,
-                            path.naval_passage,
-                        )
+                    crate::query::step_terrain_entry_allowed(
+                        caps,
+                        tile,
+                        path.naval_passage,
+                        path.bridge,
+                        unit.embarked,
+                    )
                 }),
             "melee target terrain is impassable",
         )?;

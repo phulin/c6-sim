@@ -476,28 +476,17 @@ fn advance_route(rules: &Ruleset, game: &mut Game, id: TradeRouteId) -> Option<S
     } else {
         r.path_index + 1
     };
-    if crate::cliffs::surface_blocked(
-        game,
-        actor,
+    let current = (
         r.path[r.path_index],
-        r.path[next_index],
         r.domain_at(game, r.path_index) == RouteDomain::Sea,
+    );
+    let next = (
+        r.path[next_index],
         r.domain_at(game, next_index) == RouteDomain::Sea,
-    ) || !path::step_allowed(
-        rules,
-        game,
-        actor,
-        r.origin,
-        r.destination,
-        (
-            r.path[r.path_index],
-            r.domain_at(game, r.path_index) == RouteDomain::Sea,
-        ),
-        (
-            r.path[next_index],
-            r.domain_at(game, next_index) == RouteDomain::Sea,
-        ),
-    ) {
+    );
+    if path::cliff_blocked(rules, game, actor, current, next, false)
+        || !path::step_allowed(rules, game, actor, r.origin, r.destination, current, next)
+    {
         cancel(game, id);
         return Some("Trade route interrupted by an impassable route segment".into());
     }
@@ -506,9 +495,10 @@ fn advance_route(rules: &Ruleset, game: &mut Game, id: TradeRouteId) -> Option<S
     let previous = game.units.get(r.trader).unwrap().plot;
     let plot = r.path[r.path_index];
     let water = r.domain_at(game, r.path_index) == RouteDomain::Sea;
+    let embarked = water && !crate::bridges::stock_deck(rules, game, plot);
     let u = game.units.relocate(r.trader, plot).unwrap();
     u.mark_activity();
-    u.embarked = water;
+    u.embarked = embarked;
     u.movement = crate::MovementPoints::ZERO;
     if crate::civilization::traits::has(
         rules,

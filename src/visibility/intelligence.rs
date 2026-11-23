@@ -321,15 +321,15 @@ impl EntityKnowledge {
         self.shared_for_player(actor).map(|known| &**known)
     }
 
-    pub(crate) fn correct_current_embarkation(&mut self, repaired: &[(UnitId, PlotId)]) {
+    pub(crate) fn correct_current_embarkation(&mut self, repaired: &[(UnitId, PlotId, bool)]) {
         for known in self.0.values_mut() {
-            for &(id, plot) in repaired {
+            for &(id, plot, embarked) in repaired {
                 if known
                     .units
                     .current(id)
-                    .is_some_and(|unit| unit.plot == plot && !unit.embarked)
+                    .is_some_and(|unit| unit.plot == plot && unit.embarked != embarked)
                 {
-                    known.units.records.get_mut(&id).unwrap().embarked = true;
+                    known.units.records.get_mut(&id).unwrap().embarked = embarked;
                 }
             }
         }
@@ -684,6 +684,41 @@ pub(crate) fn bootstrap(rules: &Ruleset, game: &mut Game) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrected_embarkation_changes_only_matching_current_sightings() {
+        let mut knowledge = EntityKnowledge::default();
+        let actor = PlayerId(0);
+        let plot = PlotId(2);
+        let current = UnitId(0);
+        let historical = UnitId(1);
+        let different_plot = UnitId(2);
+        let public = |plot| PublicUnit {
+            owner: PlayerId(1),
+            kind: "builder".into(),
+            plot,
+            embarked: true,
+            hp: 100,
+            patrolling: false,
+            grounded_at_airfield: false,
+        };
+        let units = &mut knowledge.for_player_mut(actor).units;
+        units.current.extend([current, different_plot]);
+        units.records.extend([
+            (current, public(plot)),
+            (historical, public(plot)),
+            (different_plot, public(PlotId(3))),
+        ]);
+        knowledge.correct_current_embarkation(&[
+            (current, plot, false),
+            (historical, plot, false),
+            (different_plot, plot, false),
+        ]);
+        let units = &knowledge.for_player(actor).unwrap().units;
+        assert!(!units.current(current).unwrap().embarked);
+        assert!(units.last_seen(historical).unwrap().embarked);
+        assert!(units.current(different_plot).unwrap().embarked);
+    }
 
     #[test]
     fn observed_site_traversal_intersects_in_plot_order_from_either_side() {
