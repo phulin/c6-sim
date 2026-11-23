@@ -978,6 +978,42 @@ pub(super) fn truth_cost(
     Ok(cost.price)
 }
 
+/// Price the formation's melee step based on terrain. Combat admission checks
+/// the approach and can target an occupied plot.
+pub(crate) fn melee_entry_cost(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+) -> Option<MovementPoints> {
+    let cost = |id| {
+        let unit = game.units.get(id)?;
+        let definition = rules.units.get(unit.kind.as_str())?;
+        let profile = cost_profile(rules, game, id)?;
+        let step = truth_step_terrain(rules, game, unit, to, definition.domain).ok()?;
+        Some(step_cost(
+            unit,
+            profile,
+            &step,
+            StepPricing::for_unit(rules, game, id),
+            false,
+        ))
+    };
+    let combined = tactics::movement_participants(game, id)
+        .skip(1)
+        .try_fold(cost(id)?, |combined, peer| {
+            Some(combined.combine(cost(peer)?))
+        })?;
+    let price = if stock_step_zoc(rules, game, id, to, to) {
+        combined
+            .price
+            .max(crate::readiness::movement_allowance(rules, game, id))
+    } else {
+        combined.price
+    };
+    Some(price)
+}
+
 /// Nominal price of a passable adjacent terrain edge, before occupancy and borders.
 pub(crate) fn direct_terrain_price(
     rules: &Ruleset,
@@ -1636,7 +1672,13 @@ fn formation_movement<'a>(
 ) -> MovementPoints {
     group.movement_allowance(rules, game, |id| {
         let unit = member(id);
-        super::effective_personal_movement(game, id, unit, unit.movement.with_whole_bonus(delta))
+        super::effective_personal_movement(
+            rules,
+            game,
+            id,
+            unit,
+            unit.movement.with_whole_bonus(delta),
+        )
     })
 }
 
@@ -2467,6 +2509,7 @@ impl<'a> StepQuery<'a, '_> {
                         );
                         let budget = unit.movement.with_whole_bonus(delta);
                         super::effective_personal_movement(
+                            self.rules,
                             self.facts.game,
                             id,
                             unit,

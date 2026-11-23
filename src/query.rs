@@ -1382,28 +1382,46 @@ pub(crate) fn remaining_movement(
     {
         return group.movement_allowance(rules, game, |member| {
             let unit = game.units.get(member).unwrap();
-            effective_personal_movement(game, member, unit, unit.movement)
+            effective_personal_movement(rules, game, member, unit, unit.movement)
         });
     }
-    unit.movement
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        effective_personal_movement(rules, game, id, unit, unit.movement)
+    } else {
+        unit.movement
+    }
 }
 
 fn effective_personal_movement(
+    rules: &Ruleset,
     game: &Game,
     id: UnitId,
     unit: &Unit,
     movement: crate::MovementPoints,
 ) -> crate::MovementPoints {
-    if attack_ended_movement(game, id, unit) {
+    if attack_ended_movement(rules, game, id, unit) {
         crate::MovementPoints::ZERO
     } else {
         movement
     }
 }
 
-fn attack_ended_movement(game: &Game, id: UnitId, unit: &Unit) -> bool {
-    unit.activity == crate::model::UnitActivity::Attacked
-        && !crate::tactics::moves_after_attacking(game, id)
+fn attack_ended_movement(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
+    let stock_military = rules.id == crate::content::STOCK_RULESET_ID
+        && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+            definition.domain != Domain::Air
+                && !definition.attack_modes.is_empty()
+                && !matches!(
+                    definition.class,
+                    UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+                )
+        });
+    let attacked = if stock_military {
+        unit.attacks_remaining < crate::tactics::attacks_per_turn(game, id)
+    } else {
+        unit.activity == crate::model::UnitActivity::Attacked
+    };
+    attacked && !crate::tactics::moves_after_attacking(game, id)
 }
 
 /// Capture only the participants affected by a formation-changing operation.

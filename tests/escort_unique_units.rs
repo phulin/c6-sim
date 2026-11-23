@@ -156,6 +156,7 @@ fn formation_mobility_uses_the_providers_effective_movement_after_an_attack() {
 
     let unit = s.game.units.get_mut(provider).unwrap();
     unit.activity = UnitActivity::Attacked;
+    unit.attacks_remaining = 0;
     assert!(s.validate(actor, &command).is_err());
     assert!(!s.player_view().unwrap().allows(&command).unwrap());
     assert_eq!(

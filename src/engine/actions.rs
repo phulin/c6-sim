@@ -2116,6 +2116,13 @@ fn combat(
     let def = query::unit_stats(rules, game, id).unwrap();
     let ranged = method != crate::tactics::AttackMethod::Melee;
     let (_, plot, _) = target_data(game, &target).unwrap();
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let melee_cost = if stock && !ranged {
+        query::movement::melee_entry_cost(rules, game, id, plot)
+            .expect("checked melee attack has a terrain entry cost")
+    } else {
+        crate::MovementPoints::ZERO
+    };
     let opponent = match target {
         AttackTarget::Unit(t) => Some(t),
         _ => None,
@@ -2250,9 +2257,10 @@ fn combat(
         crate::tactics::Knockback::Blocked(extra) => extra,
         _ => 0,
     });
-    let expert_extra = crate::tactics::has(game, id, "expert_marksman")
+    let expert_extra = !stock
+        && crate::tactics::has(game, id, "expert_marksman")
         && attacker.attacks_remaining > 1
-        && attacker.has_full_movement(crate::query::unit_stats(rules, game, id).unwrap().movement);
+        && attacker.has_full_movement(def.movement);
     let moves_after = crate::tactics::moves_after_attacking(game, id);
 
     let victim_lost = match target {
@@ -2327,16 +2335,26 @@ fn combat(
     let u = game.units.get_mut(id).unwrap();
     u.hp -= retaliation;
     u.mark_attack();
-    u.movement = if expert_extra {
+    u.attacks_remaining -= 1;
+    u.movement = if stock {
+        attacker.movement.spend(melee_cost)
+    } else if expert_extra {
         attacker.movement
     } else if moves_after {
         attacker.movement.spend(crate::MovementPoints::ONE)
     } else {
         crate::MovementPoints::ZERO
     };
-    u.attacks_remaining -= 1;
     u.fortified = false;
     u.fortified_turns = 0;
+    let unit_target = matches!(target, AttackTarget::Unit(_));
+    if stock && !ranged && !unit_target {
+        // A melee attack on a fortified site charges the formation even if it stays put.
+        for &(peer, _) in &advancing_escort {
+            let unit = game.units.get_mut(peer).unwrap();
+            unit.movement = unit.movement.spend(melee_cost);
+        }
+    }
     crate::tactics::award_experience(game, id, attacker_xp);
     let mut advance = false;
     let mut defender_killed = false;
@@ -2359,7 +2377,7 @@ fn combat(
                 defender_killed = super::defeat::resolve(rules, game, t, &attacking_killer, events);
                 advance = true;
             } else if let crate::tactics::Knockback::Retreat(to) = knockback {
-                combat_displace(rules, game, t, to, &[], events);
+                combat_displace(rules, game, t, to, &[], None, events);
                 advance = true;
                 events.push(format!("Unit {} retreated to {}", t.0, to.0));
             }
@@ -2540,7 +2558,28 @@ fn combat(
     } else {
         if advance && !ranged && advance_slot_open(rules, game, id, &attacker, plot) {
             // A successful military capture can fill the defeated unit's slot.
-            combat_displace(rules, game, id, plot, &advancing_escort, events);
+            let follower_cost = stock.then_some(if unit_target {
+                melee_cost
+            } else {
+                crate::MovementPoints::ZERO
+            });
+            combat_displace(
+                rules,
+                game,
+                id,
+                plot,
+                &advancing_escort,
+                follower_cost,
+                events,
+            );
+        }
+        if stock && crate::tactics::attack_finishes_movement(game, id) {
+            let members: Vec<_> = crate::tactics::movement_participants(game, id).collect();
+            for member in members {
+                if let Some(unit) = game.units.get_mut(member) {
+                    unit.movement = crate::MovementPoints::ZERO;
+                }
+            }
         }
         false
     };
@@ -2611,12 +2650,13 @@ fn combat_displace(
     id: UnitId,
     to: PlotId,
     advancing_escort: &[(UnitId, crate::MovementPoints)],
+    follower_cost: Option<crate::MovementPoints>,
     events: &mut Vec<String>,
 ) {
     let from = game.units.get(id).unwrap().plot;
     let actor = game.units.get(id).unwrap().owner;
     let following = (!advancing_escort.is_empty())
-        .then(|| combat_followers(rules, game, id, to, advancing_escort))
+        .then(|| combat_followers(rules, game, id, to, advancing_escort, follower_cost))
         .flatten();
     if following.is_none() {
         crate::tactics::detach_unit(rules, game, id);
@@ -2652,6 +2692,7 @@ fn combat_followers(
     id: UnitId,
     to: PlotId,
     original: &[(UnitId, crate::MovementPoints)],
+    follower_cost: Option<crate::MovementPoints>,
 ) -> Option<Vec<(UnitId, crate::MovementPoints)>> {
     let group = crate::tactics::active_escort(rules, game, id)?;
     if !group
@@ -2678,7 +2719,7 @@ fn combat_followers(
         return None;
     }
     // Automatic advance can exhaust a companion; it never restores movement.
-    let cost = query::movement_cost(rules, game, id, to).ok()?;
+    let cost = follower_cost.or_else(|| query::movement_cost(rules, game, id, to).ok())?;
     original
         .iter()
         .map(|&(peer, original_budget)| {

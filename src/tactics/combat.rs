@@ -339,6 +339,10 @@ pub fn ignores_zoc(game: &Game, id: UnitId) -> bool {
     false
 }
 pub fn moves_after_attacking(game: &Game, id: UnitId) -> bool {
+    game.units.get(id).is_some_and(allows_movement_after_attack)
+}
+
+fn allows_movement_after_attack(unit: &Unit) -> bool {
     [
         Guerrilla,
         EliteGuard,
@@ -347,34 +351,55 @@ pub fn moves_after_attacking(game: &Game, id: UnitId) -> bool {
         SweepingWind,
     ]
     .into_iter()
-    .any(|k| has_id(game, id, k))
+    .any(|promotion| unit.promotions.contains_id(promotion))
 }
 
-/// A Wolfpack follow-up uses the remaining attack allowance even after the
-/// unit spends its movement on the first attack.
-pub(super) fn attack_ready(unit: &Unit, definition: &crate::rules::UnitDef) -> bool {
-    unit.attacks_remaining > 0
-        && (!unit.movement.is_empty()
-            || (!unit.upgrade_finished_moves
-                && definition.class == UnitClass::NavalRaider
-                && unit.activity == crate::model::UnitActivity::Attacked
-                && unit.attacks_remaining == 1
-                && unit.promotions.contains_id(Wolfpack)
-                && !unit.promotions.contains_id(SilentRunning)))
+/// Assessed after deducting the attack just made.
+pub(crate) fn attack_finishes_movement(game: &Game, id: UnitId) -> bool {
+    game.units
+        .get(id)
+        .is_some_and(|unit| unit.attacks_remaining == 0 && !allows_movement_after_attack(unit))
+}
+
+pub(super) fn attack_ready(
+    rules: &Ruleset,
+    unit: &Unit,
+    definition: &crate::rules::UnitDef,
+) -> bool {
+    if unit.attacks_remaining == 0 {
+        return false;
+    }
+    if rules.id == crate::content::STOCK_RULESET_ID || !unit.movement.is_empty() {
+        return true;
+    }
+    // Authored Wolfpack follow-ups retain their allowance when movement ends.
+    !unit.upgrade_finished_moves
+        && definition.class == UnitClass::NavalRaider
+        && unit.activity == crate::model::UnitActivity::Attacked
+        && unit.attacks_remaining == 1
+        && unit.promotions.contains_id(Wolfpack)
+        && !unit.promotions.contains_id(SilentRunning)
 }
 
 pub fn attacks_per_turn(game: &Game, id: UnitId) -> u32 {
-    1 + u32::from(
-        [
-            EliteGuard,
-            Breakthrough,
-            Wolfpack,
-            ExpertMarksman,
-            SweepingWind,
-        ]
-        .into_iter()
-        .any(|k| has_id(game, id, k)),
-    )
+    let Some(unit) = game.units.get(id) else {
+        return 1;
+    };
+    let mut bonuses = [
+        EliteGuard,
+        Breakthrough,
+        Wolfpack,
+        ExpertMarksman,
+        SweepingWind,
+    ]
+    .into_iter()
+    .filter(|promotion| unit.promotions.contains_id(*promotion));
+    let extra = if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        bonuses.count() as u32
+    } else {
+        u32::from(bonuses.next().is_some())
+    };
+    1 + extra
 }
 pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     let Some(u) = game.units.get(id) else {
@@ -384,13 +409,22 @@ pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool
         return false;
     };
     attack_after_movement(
+        rules,
         d,
         u,
-        || crate::query::unit_stats(rules, game, id).map(|s| s.movement),
+        || {
+            let stats = if rules.id == crate::content::STOCK_RULESET_ID {
+                crate::query::unescorted_unit_stats(rules, game, id)
+            } else {
+                crate::query::unit_stats(rules, game, id)
+            };
+            stats.map(|s| s.movement)
+        },
         || near_support(game, id, &["supply_convoy"], 1),
     )
 }
 pub(super) fn attack_after_movement(
+    rules: &Ruleset,
     d: &crate::rules::UnitDef,
     u: &Unit,
     allowance: impl FnOnce() -> Option<crate::MovementPoints>,
@@ -399,10 +433,20 @@ pub(super) fn attack_after_movement(
     if d.class != UnitClass::Siege {
         return true;
     }
+    let base = crate::MovementPoints::from_whole(d.movement);
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        let maximum = allowance()
+            .unwrap_or(base)
+            .with_whole_bonus(i32::from(convoy()));
+        return (!u.embarked || d.can_fight_while_embarked)
+            && (d.move_and_fire
+                || u.promotions.contains_id(ExpertCrew)
+                || u.movement >= maximum
+                || maximum > base);
+    }
     if (u.embarked && !d.can_fight_while_embarked) || u.movement.is_empty() {
         return false;
     }
-    let base = crate::MovementPoints::from_whole(d.movement);
     if d.move_and_fire
         || u.promotions.contains_id(ExpertCrew)
         || (u.movement_start.is_some() && u.has_full_movement(base))

@@ -485,7 +485,7 @@ fn warrior_upgrade_creates_a_swordsman_and_breaks_the_escort() {
 }
 
 #[test]
-fn fresh_naval_raider_cannot_use_an_inherited_attack_as_its_wolfpack_follow_up() {
+fn freshly_upgraded_naval_raider_can_fire_without_moving() {
     let (mut sim, actor, old) = fixture();
     let capital = sim.game.units.get(old).unwrap().plot;
     let neighbors = sim.game.board.neighbors(capital);
@@ -515,6 +515,7 @@ fn fresh_naval_raider_cannot_use_an_inherited_attack_as_its_wolfpack_follow_up()
     let unit = upgrade_replacement::upgrade(&mut sim, actor, old);
     let replacement = sim.game.units.get(unit).unwrap();
     assert_eq!(replacement.kind, "submarine");
+    assert_eq!(replacement.movement, MovementPoints::ZERO);
     assert_eq!(replacement.attacks_remaining, 1);
     assert!(!replacement.promotion_ready);
     assert_eq!(tactics::free_promotion_count(&sim.game, unit), 0);
@@ -524,10 +525,15 @@ fn fresh_naval_raider_cannot_use_an_inherited_attack_as_its_wolfpack_follow_up()
         attacker: unit,
         target: AttackTarget::Unit(target),
     };
-    assert!(!sim.player_view().unwrap().allows(&attack).unwrap());
+    assert!(sim.player_view().unwrap().allows(&attack).unwrap());
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .move_unit_destinations(unit)
+            .is_empty()
+    );
+    sim.execute(actor, attack.clone()).unwrap();
     assert!(sim.validate(actor, &attack).is_err());
-    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(1);
-    assert!(sim.validate(actor, &attack).is_ok());
 }
 
 #[test]

@@ -246,16 +246,45 @@ fn catapult_move_and_fire_follows_the_live_great_general_aura() {
 }
 
 #[test]
-fn domrey_capability_needs_remaining_movement_and_an_attack() {
+fn domrey_can_bombard_without_movement_if_an_attack_remains() {
     let (mut sim, id, attack) = battle("domrey");
     sim.game.units.get_mut(id).unwrap().plot = PlotId(1);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
     for (movement, attacks) in [(Mp::ZERO, 1), (Mp::ONE, 0)] {
         let u = sim.game.units.get_mut(id).unwrap();
         u.movement = movement;
         u.attacks_remaining = attacks;
-        assert!(!offers_order(&sim, &attack));
-        assert!(sim.validate(ACTOR, &attack).is_err());
+        assert_eq!(offers_order(&sim, &attack), attacks > 0);
+        assert_eq!(sim.validate(ACTOR, &attack).is_ok(), attacks > 0);
     }
+}
+
+#[test]
+fn stock_siege_readiness_uses_the_live_convoy_maximum() {
+    let (mut sim, id, attack) = battle("trebuchet");
+    let start = PlotId(1);
+    let convoy = unit(&mut sim, "supply_convoy", 0, ACTOR);
+    let far = PlotId(5);
+    let siege = sim.game.units.get_mut(id).unwrap();
+    siege.plot = start;
+    siege.movement = Mp::ZERO;
+    siege.movement_start = Some(Mp::from_whole(3));
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(offers_order(&sim, &attack));
+    assert!(sim.validate(ACTOR, &attack).is_ok());
+
+    sim.game.units.get_mut(convoy).unwrap().plot = far;
+    assert!(!offers_order(&sim, &attack));
+    assert!(sim.validate(ACTOR, &attack).is_err());
+
+    sim.game.units.get_mut(id).unwrap().movement = Mp::from_whole(2);
+    assert!(offers_order(&sim, &attack));
+    assert!(sim.validate(ACTOR, &attack).is_ok());
+
+    // Leaving the aura can reduce the live maximum below a retained allowance.
+    sim.game.units.get_mut(id).unwrap().movement = Mp::from_whole(3);
+    assert!(offers_order(&sim, &attack));
+    assert!(sim.validate(ACTOR, &attack).is_ok());
 }
 
 #[test]

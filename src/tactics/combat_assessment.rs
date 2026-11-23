@@ -222,6 +222,7 @@ pub(crate) struct Assessment<'a> {
     definition: &'a crate::rules::UnitDef,
     stats: UnitStats,
     capabilities: Option<MovementCapabilities>,
+    melee_movement: bool,
     after_moving: bool,
     elevated_source: bool,
     knowledge: Knowledge<'a>,
@@ -286,14 +287,18 @@ fn require(ok: bool, error: &'static str) -> Result<(), &'static str> {
 }
 
 /// Cheap shared actor rejection precedes stat, support and target work.
-fn ready(unit: &Unit, definition: &crate::rules::UnitDef) -> Result<(), &'static str> {
+fn ready(
+    rules: &Ruleset,
+    unit: &Unit,
+    definition: &crate::rules::UnitDef,
+) -> Result<(), &'static str> {
     require(unit.kind != "spy", "use Espionage commands for spies")?;
     require(
         definition.domain != Domain::Air,
         "use Air commands for aircraft",
     )?;
     require(
-        super::combat::attack_ready(unit, definition),
+        super::combat::attack_ready(rules, unit, definition),
         "unit cannot attack",
     )?;
     require(
@@ -374,7 +379,7 @@ impl<'a> Assessment<'a> {
             .units
             .get(unit.kind.as_str())
             .ok_or("unknown attacker kind")?;
-        ready(unit, definition)?;
+        ready(rules, unit, definition)?;
         if matches!(knowledge, Knowledge::Borrowed(_)) {
             require(
                 unit.hp > 0 && !definition.attack_modes.is_empty(),
@@ -382,10 +387,18 @@ impl<'a> Assessment<'a> {
             )?;
         }
         let stats = crate::query::unit_stats(rules, game, id).ok_or("unknown attacker kind")?;
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
         let after_moving = super::combat::attack_after_movement(
+            rules,
             definition,
             unit,
-            || Some(stats.movement),
+            || {
+                if stock {
+                    crate::query::unescorted_unit_stats(rules, game, id).map(|s| s.movement)
+                } else {
+                    Some(stats.movement)
+                }
+            },
             || match knowledge {
                 Knowledge::Borrowed(disclosed) => disclosed.player.units.iter().any(|&id| {
                     game.units.get(id).is_some_and(|convoy| {
@@ -407,6 +420,7 @@ impl<'a> Assessment<'a> {
             definition,
             stats,
             capabilities: crate::query::movement_capabilities(rules, game, id),
+            melee_movement: !stock || !crate::query::remaining_movement(rules, game, id).is_empty(),
             after_moving,
             elevated_source: elevated_garrison(rules, &knowledge, unit, definition),
             knowledge,
@@ -439,7 +453,11 @@ impl<'a> Assessment<'a> {
             } > 0,
             "attack mode has no strength",
         )?;
-        require(self.after_moving, "unit cannot attack after moving")?;
+        if self.rules.id == crate::content::STOCK_RULESET_ID && mode == AttackMode::Melee {
+            require(self.melee_movement, "unit cannot attack")?;
+        } else {
+            require(self.after_moving, "unit cannot attack after moving")?;
+        }
         require(
             self.definition.melee > 0 || mode != AttackMode::Melee,
             "unit cannot initiate military combat",

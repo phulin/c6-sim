@@ -1,5 +1,6 @@
 //! Admission/discovery regressions for this independent approximate simulator.
 use c6_sim::{
+    MovementPoints as Mp,
     action_space::{ActionFamily, Availability},
     air,
     engine::{AttackMode, AttackTarget, Command, Simulator},
@@ -575,6 +576,7 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
             }
         }
         let unit = sim.game.units.get_mut(a).unwrap();
+        let full = unit.movement;
         unit.promotions.insert("wolfpack".into());
         if silent_running {
             unit.promotions.insert("silent_running".into());
@@ -599,13 +601,15 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
             rules: sim.rules.clone(),
             game: sim.game.clone(),
         };
-        spent_at_start.game.units.get_mut(a).unwrap().movement = c6_sim::MovementPoints::ZERO;
-        assert!(spent_at_start.validate(owner, &shot).is_err());
+        spent_at_start.game.units.get_mut(a).unwrap().movement = Mp::ZERO;
+        assert!(spent_at_start.player_view().unwrap().allows(&shot).unwrap());
+        spent_at_start.execute(owner, shot.clone()).unwrap();
+        spent_at_start.execute(owner, shot.clone()).unwrap();
 
         sim.execute(owner, shot.clone()).unwrap();
         let unit = sim.game.units.get(a).unwrap();
         assert_eq!(unit.attacks_remaining, 1);
-        assert_eq!(unit.movement.is_empty(), !silent_running);
+        assert_eq!(unit.movement, full);
         assert_eq!(sim.validate(owner, &movement).is_ok(), silent_running);
         let view = sim.player_view().unwrap();
         assert!(view.allows(&shot).unwrap());
@@ -645,13 +649,232 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
         visibility::refresh_visibility(&no_target.rules, &mut no_target.game);
         assert!(attacks(&no_target).is_empty());
 
-        // A saved activation preserves the second shot and its spent movement.
+        // The remaining attack and raw movement survive a saved activation.
         let saved = serde_json::to_vec(&sim.game).unwrap();
         sim.game = serde_json::from_slice(&saved).unwrap();
         sim.execute(owner, shot.clone()).unwrap();
-        assert_eq!(sim.game.units.get(a).unwrap().attacks_remaining, 0);
+        let attacker = sim.game.units.get(a).unwrap();
+        assert_eq!(attacker.attacks_remaining, 0);
+        assert_eq!(
+            attacker.movement,
+            if silent_running { full } else { Mp::ZERO }
+        );
         assert!(!attacks(&sim).iter().any(|(_, offered)| offered == &shot));
         assert!(sim.validate(owner, &shot).is_err());
+    }
+}
+
+#[test]
+fn stock_attack_mode_uses_its_own_movement_requirement() {
+    let (mut sim, attacker, target) = arena("immortal", 1);
+    sim.game.units.get_mut(attacker).unwrap().movement = Mp::ZERO;
+    let melee = command(attacker, target, AttackMode::Melee);
+    let ranged = command(attacker, target, AttackMode::Ranged);
+    let before = sim.snapshot_json().unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(!view.allows(&melee).unwrap());
+    assert!(view.allows(&ranged).unwrap());
+    assert_scoped_attacks_match_action_space(&sim, attacker);
+    assert!(sim.execute(PlayerId(0), melee).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    sim.execute(PlayerId(0), ranged.clone()).unwrap();
+    assert!(!sim.player_view().unwrap().allows(&ranged).unwrap());
+    assert!(sim.validate(PlayerId(0), &ranged).is_err());
+}
+
+#[test]
+fn expert_marksman_retains_both_attacks_after_spending_movement() {
+    let (mut sim, attacker, target) = arena("archer", 1);
+    let owner = PlayerId(0);
+    let unit_state = sim.game.units.get_mut(attacker).unwrap();
+    unit_state.promotions.insert("expert_marksman".into());
+    unit_state.attacks_remaining = 2;
+    unit_state.movement = Mp::from_quarters(3);
+    let plot = unit_state.plot;
+    let escort = unit(&sim.rules, &mut sim.game, 0, "builder", plot);
+    sim.execute(
+        owner,
+        Command::System(c6_sim::systems::SystemCommand::Tactics(
+            tactics::Command::LinkEscort {
+                military: attacker,
+                civilian: escort,
+            },
+        )),
+    )
+    .unwrap();
+    let attack = command(attacker, target, AttackMode::Ranged);
+    let rng = sim.game.rng.clone();
+
+    assert!(sim.player_view().unwrap().allows(&attack).unwrap());
+    assert!(sim.validate(owner, &attack).is_ok());
+    assert_eq!(sim.game.rng, rng);
+    sim.execute(owner, attack.clone()).unwrap();
+    let unit = sim.game.units.get(attacker).unwrap();
+    assert_eq!(unit.movement, Mp::from_quarters(3));
+    assert_eq!(unit.attacks_remaining, 1);
+    assert_eq!(
+        sim.game.units.get(escort).unwrap().movement,
+        Mp::from_whole(2)
+    );
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .move_unit_destinations(attacker)
+            .is_empty()
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    sim.execute(owner, attack.clone()).unwrap();
+    restored.execute(owner, attack).unwrap();
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
+    let unit = sim.game.units.get(attacker).unwrap();
+    assert_eq!(unit.movement, Mp::ZERO);
+    assert_eq!(unit.attacks_remaining, 0);
+    assert_eq!(sim.game.units.get(escort).unwrap().movement, Mp::ZERO);
+}
+
+#[test]
+fn stock_attack_allowance_adds_bonuses_and_authored_allowance_caps_them() {
+    let (mut sim, attacker, _) = arena("archer", 1);
+    sim.game
+        .units
+        .get_mut(attacker)
+        .unwrap()
+        .promotions
+        .extend(["expert_marksman".into(), "elite_guard".into()]);
+    assert_eq!(tactics::attacks_per_turn(&sim.game, attacker), 3);
+    sim.game.ruleset_id = "authored".into();
+    assert_eq!(tactics::attacks_per_turn(&sim.game, attacker), 2);
+}
+
+#[test]
+fn stock_melee_charges_terrain_cost_whether_or_not_the_attacker_advances() {
+    let owner = PlayerId(0);
+    for defeated in [false, true] {
+        let (mut sim, attacker, target) = arena("horseman", 1);
+        let from = sim.game.units.get(attacker).unwrap().plot;
+        let to = sim.game.units.get(target).unwrap().plot;
+        sim.game.board.clear_rivers();
+        sim.game.board.get_mut(to).unwrap().hills = true;
+        let unit_state = sim.game.units.get_mut(attacker).unwrap();
+        let full = unit_state.movement;
+        unit_state.promotions.insert("breakthrough".into());
+        unit_state.attacks_remaining = 2;
+        if defeated {
+            sim.game.units.get_mut(target).unwrap().hp = 1;
+        }
+        let escort = unit(&sim.rules, &mut sim.game, 0, "builder", from);
+        sim.game.units.get_mut(escort).unwrap().movement = full;
+        sim.execute(
+            owner,
+            Command::System(c6_sim::systems::SystemCommand::Tactics(
+                tactics::Command::LinkEscort {
+                    military: attacker,
+                    civilian: escort,
+                },
+            )),
+        )
+        .unwrap();
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let attack = command(attacker, target, AttackMode::Melee);
+        assert!(sim.player_view().unwrap().allows(&attack).unwrap());
+        sim.execute(owner, attack).unwrap();
+        let expected_plot = if defeated { to } else { from };
+        let after_price = full.spend(Mp::from_whole(2));
+        let unit = sim.game.units.get(attacker).unwrap();
+        assert_eq!(
+            (unit.plot, unit.movement, unit.attacks_remaining),
+            (expected_plot, after_price, 1)
+        );
+        let peer = sim.game.units.get(escort).unwrap();
+        assert_eq!(
+            (peer.plot, peer.movement),
+            (expected_plot, if defeated { after_price } else { full })
+        );
+    }
+}
+
+#[test]
+fn stock_melee_charges_escorts_when_a_fortified_site_holds() {
+    let owner = PlayerId(0);
+    let enemy = PlayerId(1);
+    for district in [false, true] {
+        let (mut sim, attacker, defender) = arena("horseman", 1);
+        let from = sim.game.units.get(attacker).unwrap().plot;
+        let to = sim.game.units.get(defender).unwrap().plot;
+        let city_plot = if district {
+            sim.game
+                .board
+                .neighbors(to)
+                .into_iter()
+                .find(|&p| p != from)
+                .unwrap()
+        } else {
+            to
+        };
+        let city = sim.game.cities.insert(City {
+            owner: enemy,
+            founder: enemy,
+            plot: city_plot,
+            population: 4,
+            hp: 200,
+            territory: [city_plot, to].into(),
+            ..Default::default()
+        });
+        sim.game.players.get_mut(enemy).unwrap().cities.push(city);
+        let tile = sim.game.board.get_mut(city_plot).unwrap();
+        tile.owner = Some(enemy);
+        tile.city = Some(city);
+        let target = if district {
+            let id = sim.game.districts.insert(District {
+                city,
+                plot: to,
+                kind: "encampment".into(),
+                construction: c6_sim::production::ConstructionStatus::Complete,
+                fortification: Some(Default::default()),
+                ..Default::default()
+            });
+            sim.game.cities.get_mut(city).unwrap().districts.push(id);
+            let tile = sim.game.board.get_mut(to).unwrap();
+            tile.owner = Some(enemy);
+            tile.district = Some(id);
+            AttackTarget::District(id)
+        } else {
+            AttackTarget::City(city)
+        };
+        sim.game.board.clear_rivers();
+        let unit_state = sim.game.units.get_mut(attacker).unwrap();
+        let full = unit_state.movement;
+        unit_state.promotions.insert("breakthrough".into());
+        unit_state.attacks_remaining = 2;
+        let escort = unit(&sim.rules, &mut sim.game, 0, "builder", from);
+        sim.game.units.get_mut(escort).unwrap().movement = full;
+        sim.execute(
+            owner,
+            Command::System(c6_sim::systems::SystemCommand::Tactics(
+                tactics::Command::LinkEscort {
+                    military: attacker,
+                    civilian: escort,
+                },
+            )),
+        )
+        .unwrap();
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let attack = Command::Attack {
+            attacker,
+            mode: AttackMode::Melee,
+            target,
+        };
+        assert!(sim.player_view().unwrap().allows(&attack).unwrap());
+        sim.execute(owner, attack).unwrap();
+        for id in [attacker, escort] {
+            let unit = sim.game.units.get(id).unwrap();
+            assert_eq!((unit.plot, unit.movement), (from, full.spend(Mp::ONE)));
+        }
     }
 }
 

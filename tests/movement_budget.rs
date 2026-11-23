@@ -675,7 +675,9 @@ fn stock_escort_pays_one_debit_and_only_the_retained_formation_stays_stopped() {
             },
         );
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
-        sim.game.units.get_mut(soldier).unwrap().attacks_remaining = 0;
+        let unit = sim.game.units.get_mut(soldier).unwrap();
+        unit.attacks_remaining = 0;
+        unit.promotions.insert("elite_guard".into());
         let mover = if leave_soldier { soldier } else { civilian };
         let remaining = Mp::from_quarters(9);
         assert_eq!(

@@ -35,7 +35,7 @@ impl MemberBudget {
     }
 
     fn after(mut self, cost: StepCost, delta: i32, stock_has_moved: Option<bool>) -> Option<Self> {
-        if self.remaining.is_empty() {
+        if self.remaining.is_empty() || stock_has_moved.is_some() && self.attack_ended_movement {
             return None;
         }
         let budget = self.remaining.with_whole_bonus(delta);
@@ -101,9 +101,10 @@ impl TransitBudget {
                 .movement_allowance(rules, game, |id| self.members[index(id)].effective())
                 .is_empty()
         } else {
-            self.members[..len]
-                .iter()
-                .all(|budget| !budget.remaining.is_empty())
+            self.members[..len].iter().all(|budget| {
+                !budget.remaining.is_empty()
+                    && (rules.id != STOCK_RULESET_ID || !budget.attack_ended_movement)
+            })
         }
     }
 
@@ -193,7 +194,8 @@ pub(crate) fn route_transit_budget(
             remaining: if refreshed { allowance? } else { unit.movement },
             allowance,
             ignores_hills: profile.ignores_hills,
-            attack_ended_movement: !refreshed && attack_ended_movement(facts.game, *id, unit),
+            attack_ended_movement: !refreshed
+                && attack_ended_movement(rules, facts.game, *id, unit),
         };
     }
     Some(budget)
@@ -332,7 +334,10 @@ pub(crate) fn prepare_transit(
 ) -> Result<PreparedTransit, PlotId> {
     debug_assert!(path.len() > 1);
     let first = path[0];
-    if super::ordinary_move_stopped(rules, game, id) {
+    if super::ordinary_move_stopped(rules, game, id)
+        || rules.id == STOCK_RULESET_ID
+            && crate::query::remaining_movement(rules, game, id).is_empty()
+    {
         return Err(first);
     }
     let group =
@@ -362,7 +367,7 @@ pub(crate) fn prepare_transit(
             remaining: unit.movement,
             allowance: unit.movement_start,
             ignores_hills: profile.ignores_hills,
-            attack_ended_movement: attack_ended_movement(game, *id, unit),
+            attack_ended_movement: attack_ended_movement(rules, game, *id, unit),
         };
     }
     let check_control =
