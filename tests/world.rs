@@ -199,6 +199,7 @@ fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
         .find(|&plot| game.board.distance(initial_viewer, plot) == Some(1))
         .unwrap();
     let adjacent_to_city = game.board.neighbors(center)[0];
+    game.board.clear_rivers();
     for tile in &mut game.board.plots {
         tile.feature = None;
         tile.hills = false;

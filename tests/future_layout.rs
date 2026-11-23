@@ -482,6 +482,19 @@ fn setup_layout_does_not_change_geography_starts_or_map_policy_streams() {
         static_expected.below(size).unwrap();
         expected.below(size).unwrap();
     }
+    for (game, rng) in [(&generated, &mut expected), (&static_game, &mut static_expected)] {
+        let named_volcanoes = game
+            .systems
+            .environment
+            .volcano_sites
+            .iter()
+            .flatten()
+            .filter(|site| site.name_ordinal.is_some())
+            .count();
+        for _ in 0..game.systems.geography.river_names.len() + named_volcanoes {
+            rng.next_u64();
+        }
+    }
     assert_eq!(static_expected, static_game.rng.gameplay);
     assert_eq!(expected, generated.rng.gameplay);
 }

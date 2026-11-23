@@ -50,6 +50,7 @@ fn fixture() -> Simulator {
     game.units = Default::default();
     game.systems.geography = Default::default();
     game.systems.environment.hazards.clear();
+    game.board.clear_rivers();
     game.board.cliff_edges.clear();
     for (_, p) in game.players.iter_mut() {
         p.units.clear();

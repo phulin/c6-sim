@@ -36,6 +36,7 @@ fn blank() -> Simulator {
     game.units = Default::default();
     game.systems.geography = Default::default();
     game.systems.environment.hazards.clear();
+    game.board.clear_rivers();
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
         player.visible.clear();
@@ -140,6 +141,17 @@ fn ordinary_setup_keeps_map_objects_separate_from_research_and_diplomacy_rng() {
     }
     for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
         expected.below(size).unwrap();
+    }
+    let named_volcanoes = game
+        .systems
+        .environment
+        .volcano_sites
+        .iter()
+        .flatten()
+        .filter(|site| site.name_ordinal.is_some())
+        .count();
+    for _ in 0..game.systems.geography.river_names.len() + named_volcanoes {
+        expected.next_u64();
     }
     assert_eq!(game.rng.gameplay, expected);
     assert_eq!(game.rng.policy, RngStreams::new(cfg.seed).policy);

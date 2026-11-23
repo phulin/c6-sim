@@ -378,6 +378,11 @@ fn transfer_while_elsewhere_removal_and_recapture_reset_memory() {
 fn amani_foreign_envoys_war_recall_and_hidden_history() {
     let (mut s, [_, _, foreign]) = fixture();
     s.game.players.get_mut(B).unwrap().kind = PlayerKind::CityState;
+    s.game
+        .systems
+        .geography
+        .river_names
+        .retain(|_, name| name.discoverer != B);
     s.game.cities.get_mut(foreign).unwrap().founder = A;
     // Rebuild the next sample for the fixture's new roster of major players.
     s.game.systems.environment.carbon = Default::default();
