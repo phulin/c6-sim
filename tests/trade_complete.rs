@@ -1007,18 +1007,18 @@ fn plunder_keeps_live_origin_transport_yields_and_excludes_transit_income() {
     let raider = add_unit(&mut game, actor, "warrior", plot);
     game.diplomacy.relation_mut(owner, actor).at_war = true;
 
-    // Add live transport and a trading post after launch. The route earns 4.5 Gold
-    // from transport and 1 from the post, while its host cities each earn transit Gold.
+    // The Railroad scores two points across five path plots for a 1.19 Gold
+    // bonus. The post adds 1 Gold and the host cities each earn transit Gold.
     game.board.get_mut(PlotId(2)).unwrap().road = RouteTier::Railroad;
     assert!(trade::establish_post(&rules, &mut game, transit, owner));
     assert_eq!(
         trade::route_yields(&rules, &game, game.trade_routes.get(route).unwrap()).gold,
-        550
+        519
     );
     assert_eq!(trade::incoming_yields(&rules, &game, transit).gold, 100);
     assert_eq!(trade::incoming_yields(&rules, &game, destination).gold, 100);
     let events = trade::plunder(&rules, &mut game, actor, raider, route);
-    assert_eq!(events, ["Trade route plundered for 55 Gold"]);
+    assert_eq!(events, ["Trade route plundered for 51 Gold"]);
     assert!(trade::has_post(&game, transit, owner));
     assert!(!trade::has_post(&game, destination, owner));
 }
@@ -2402,7 +2402,7 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     };
     let international_base = quote_gold(&game, foreign);
     let domestic_gold = quote_gold(&game, domestic);
-    assert_eq!(international_base, 450);
+    assert_eq!(international_base, 419);
 
     let faith = game.world.religions.insert(Religion {
         founder: neighbor,
