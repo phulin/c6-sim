@@ -259,12 +259,32 @@ fn exploration_steps(
     // for_choices has already established that none of the offers borders
     // unknown terrain.
     loop {
-        if layer.is_empty() || steps == MAX_CONTINUATION_STEPS {
+        if layer.is_empty() {
             return BTreeSet::new();
         }
-        steps += 1;
-        for plot in layer.drain(..) {
-            for &next in geometry.neighbors_into(plot, &mut adjacent) {
+        // Resolve the first continuation layer before expanding into a second.
+        if steps == 1 {
+            next_layer.extend(
+                layer
+                    .iter()
+                    .copied()
+                    .filter(|&plot| borders_unknown(geometry, plot, knows)),
+            );
+            if !next_layer.is_empty() {
+                std::mem::swap(&mut layer, &mut next_layer);
+                next_layer.clear();
+                break;
+            }
+        }
+        let mut found_frontier = false;
+        layer.retain(|&plot| {
+            let neighbors = geometry.neighbors_into(plot, &mut adjacent);
+            let frontier = steps > 1 && neighbors.iter().any(|&next| !knows(next));
+            found_frontier |= frontier;
+            if found_frontier || steps == MAX_CONTINUATION_STEPS {
+                return frontier;
+            }
+            for &next in neighbors {
                 let depth = &mut reached[next.index()];
                 if *depth != UNREACHED {
                     continue;
@@ -272,22 +292,22 @@ fn exploration_steps(
                 if search.occupied.contains(&next) || !search.passable(caps, next) {
                     *depth = UNENTERABLE;
                 } else if search.open_edge(caps, plot, next) {
-                    *depth = steps;
+                    *depth = steps + 1;
                     next_layer.push(next);
                 }
             }
-        }
-        std::mem::swap(&mut layer, &mut next_layer);
-
-        let frontier: Vec<_> = layer
-            .iter()
-            .copied()
-            .filter(|&plot| borders_unknown(geometry, plot, knows))
-            .collect();
-        if !frontier.is_empty() {
-            layer = frontier;
+            false
+        });
+        if found_frontier {
+            // Earlier plots in this layer may have staged deeper visits.
+            next_layer.clear();
             break;
         }
+        if steps == MAX_CONTINUATION_STEPS {
+            return BTreeSet::new();
+        }
+        steps += 1;
+        std::mem::swap(&mut layer, &mut next_layer);
     }
 
     // Every preceding plot one step closer to an offer is part of a shortest

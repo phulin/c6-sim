@@ -544,6 +544,81 @@ fn searching_scout_preserves_tied_first_steps_across_the_wrap_with_many_offers()
     }
 }
 #[test]
+fn searching_scout_preserves_distinct_tied_frontiers_in_the_first_layer() {
+    let RouteFixture {
+        mut sim,
+        barbarian,
+        scout,
+        ..
+    } = exploration();
+    let origin = sim.game.units.get(scout).unwrap().plot;
+    let board = &mut sim.game.board;
+    let geometry = board.geometry();
+    let start = geometry.hex(origin).unwrap();
+    let along = |direction: usize, distance| {
+        let offset = Hex::DIRECTIONS[direction];
+        geometry
+            .id_at(Hex {
+                q: start.q + distance * offset.q,
+                r: start.r + distance * offset.r,
+            })
+            .unwrap()
+    };
+
+    // The earlier offer leads to a farther frontier along a disjoint ray.
+    let longer = along(1, 1);
+    let ties = [along(3, 1), along(5, 1)];
+    assert!(ties.iter().all(|&plot| longer < plot));
+    let unknown = [along(1, 5), along(3, 3), along(5, 3)];
+    let land: BTreeSet<_> = [1, 3, 5]
+        .into_iter()
+        .flat_map(|direction| (1..=5).map(move |distance| along(direction, distance)))
+        .chain([origin])
+        .collect();
+    let player = sim.game.players.get_mut(barbarian).unwrap();
+    player.known_plots.clear();
+    for (index, tile) in board.plots.iter_mut().enumerate() {
+        let plot = PlotId(index as u32);
+        *tile = Plot {
+            terrain: if land.contains(&plot) {
+                Terrain::Grassland
+            } else {
+                Terrain::Mountain
+            },
+            ..Plot::default()
+        };
+        if !unknown.contains(&plot) {
+            player.known_plots.insert(plot, tile.clone());
+        }
+    }
+    player.discovered = player.known_plots.keys().copied().collect();
+    player.visible = geometry
+        .neighbors(origin)
+        .into_iter()
+        .chain([origin])
+        .collect();
+
+    let view = sim.player_view().unwrap();
+    let move_to = |to| Command::MoveUnit { unit: scout, to };
+    assert!(
+        [longer, ties[0], ties[1]]
+            .into_iter()
+            .all(|plot| view.allows(&move_to(plot)).unwrap())
+    );
+    let chosen: BTreeSet<_> = (0..32)
+        .map(|seed| {
+            let Some(Command::MoveUnit { to, .. }) =
+                NpcPolicy::new(seed).choose_view(&view).unwrap()
+            else {
+                panic!("expected a Scout move");
+            };
+            to
+        })
+        .collect();
+    assert_eq!(chosen, BTreeSet::from(ties));
+}
+
+#[test]
 fn searching_scout_considers_a_frontier_up_to_twelve_continuation_steps() {
     let RouteFixture {
         mut sim,
