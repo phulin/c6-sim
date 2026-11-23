@@ -5,6 +5,7 @@ mod configuration_fixture;
 mod vegetation_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator,
+    action_space::Availability,
     diplomacy::{self as d, Quest},
     ids::{PlayerId, PlotId, UnitId},
     model::{Era, Player, PlayerKind, Terrain, Unit},
@@ -286,19 +287,16 @@ fn admission_distance_contact_ownership_and_hidden_target_projection() {
     assert!(
         quests
             .iter()
-            .any(|family| family.choices.contains(&order(A, near)))
+            .any(|family| family.availability == Availability::Known
+                && family.choices.contains(&order(A, near)))
     );
     assert!(
         quests
             .iter()
             .all(|family| !family.choices.contains(&order(A, far)))
     );
-    assert!(
-        d::legal_commands(&s.rules, &s.game, CS).contains(&d::Command::IssueQuest {
-            target: A,
-            quest: Quest::DestroyBarbarianOutpost(near)
-        })
-    );
+    assert!(s.validate(CS, &order(A, near)).is_ok());
+    assert!(s.validate(CS, &order(A, far)).is_err());
     s.game.active_player = A;
     let view = s.player_view().unwrap();
     assert!(

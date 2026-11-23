@@ -1983,8 +1983,8 @@ fn negotiated_options_keep_own_budgets_exact_and_foreign_amounts_unknown() {
     }));
 }
 #[test]
-fn negotiated_ranges_and_representative_commands_use_saved_speed() {
-    use c6_sim::action_space::ActionFamily;
+fn negotiated_ranges_and_proposals_use_saved_speed() {
+    use c6_sim::action_space::{ActionFamily, Availability};
 
     let actor = PlayerId(0);
     let peer = PlayerId(1);
@@ -1998,7 +1998,9 @@ fn negotiated_ranges_and_representative_commands_use_saved_speed() {
         let (r, g) = fixture_at_speed(speed);
         let g = serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
         let sim = decision_fixture(&r, &g, actor);
-        let families = sim.player_view().unwrap().diplomatic_peer_options(peer);
+        let before = sim.snapshot_json().unwrap();
+        let view = sim.player_view().unwrap();
+        let families = view.diplomatic_peer_options(peer);
         let deal = families
             .iter()
             .find_map(|family| match &family.choices {
@@ -2008,14 +2010,28 @@ fn negotiated_ranges_and_representative_commands_use_saved_speed() {
             .unwrap();
         assert_eq!((deal.duration.min, deal.duration.max), (min, max));
 
-        let mut generated = d::legal_commands(&r, &g, actor);
-        generated.retain(
-            |command| matches!(command, Command::Propose { target, .. } if *target == peer),
-        );
-        assert!(!generated.is_empty());
-        for command in generated {
-            assert!(deal.contains(&command));
-            assert!(matches!(command, Command::Propose { duration, .. } if duration == max));
+        for terms in [
+            Terms {
+                friendship: true,
+                ..Terms::default()
+            },
+            Terms {
+                open_borders: true,
+                ..Terms::default()
+            },
+        ] {
+            let proposal = Command::Propose {
+                target: peer,
+                give: terms.clone(),
+                receive: terms,
+                duration: deal.duration.max,
+            };
+            assert!(deal.contains(&proposal));
+            assert!(matches!(
+                view.diplomatic_availability(&proposal),
+                Some(Availability::Conditional { .. })
+            ));
+            assert!(d::validate(&r, &g, actor, &proposal).is_ok());
         }
 
         for (duration, valid) in [(min - 1, false), (min, true), (max, true), (max + 1, false)] {
@@ -2046,6 +2062,7 @@ fn negotiated_ranges_and_representative_commands_use_saved_speed() {
             assert_eq!(deal.contains(&proposal), valid);
             assert_eq!(d::validate(&r, &g, actor, &proposal).is_ok(), valid);
         }
+        assert_eq!(sim.snapshot_json().unwrap(), before);
     }
 }
 
@@ -2378,7 +2395,7 @@ fn peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
     let (r, mut g) = fixture_at_speed(GameSpeed::Quick);
     let actor = PlayerId(0);
     let target = PlayerId(3);
-    let duration = |g: &Game| {
+    let peace_deal = |g: &Game| {
         decision_fixture(&r, g, actor)
             .player_view()
             .unwrap()
@@ -2388,12 +2405,12 @@ fn peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
                 ActionFamily::NegotiatedDeal(deal)
                     if deal.target == target && deal.peace_required =>
                 {
-                    Some((deal.duration.min, deal.duration.max))
+                    Some(deal)
                 }
                 _ => None,
             })
     };
-    assert_eq!(duration(&g), None);
+    assert!(peace_deal(&g).is_none());
     act(
         &r,
         &mut g,
@@ -2404,12 +2421,21 @@ fn peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
         },
     );
     g.turn = 9;
-    assert_eq!(duration(&g), None);
+    assert!(peace_deal(&g).is_none());
     g.turn = 10;
-    assert_eq!(duration(&g), Some((6, 20)));
-    let peace = d::legal_commands(&r, &g, actor).into_iter().find(|command| {
-        matches!(command, Command::Propose { target: peer, give, duration: 20, .. } if *peer == target && give.peace)
-    }).unwrap();
+    let deal = peace_deal(&g).unwrap();
+    assert_eq!((deal.duration.min, deal.duration.max), (6, 20));
+    let terms = Terms {
+        peace: true,
+        ..Terms::default()
+    };
+    let peace = Command::Propose {
+        target,
+        give: terms.clone(),
+        receive: terms,
+        duration: deal.duration.max,
+    };
+    assert!(deal.contains(&peace));
     act(&r, &mut g, actor.0, peace);
     act(
         &r,

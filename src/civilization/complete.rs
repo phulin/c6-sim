@@ -389,7 +389,7 @@ fn is_worship(k: &str) -> bool {
     )
 }
 
-pub use super::actions::{Command, apply, legal_commands, validate};
+pub use super::actions::{Command, apply, validate};
 
 #[path = "complete_history.rs"]
 mod history;

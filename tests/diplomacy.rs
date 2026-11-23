@@ -995,12 +995,28 @@ fn direct_citystate_war_forfeits_envoys_even_after_the_citystate_accepts_peace()
             duration: 10,
         },
     );
-    assert!(
-        d::legal_commands(&rules, &game, cs).contains(&Command::Respond {
-            offer: 0,
-            accept: true
-        })
-    );
+    let active = game.active_player;
+    game.active_player = cs;
+    let sim = Simulator { rules, game };
+    let before = sim.snapshot_json().unwrap();
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), cs);
+    let choices = view.diplomatic_offer_options(0);
+    assert_eq!(choices.len(), 2);
+    for (choice, accept) in choices.iter().zip([false, true]) {
+        let order = c6_sim::Command::System(c6_sim::systems::SystemCommand::Diplomacy(
+            Command::Respond { offer: 0, accept },
+        ));
+        assert!(choice.choices.contains(&order));
+    }
+    assert_eq!(choices[0].availability, Availability::Known);
+    assert!(matches!(
+        choices[1].availability,
+        Availability::Conditional { .. }
+    ));
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    let Simulator { rules, mut game } = sim;
+    game.active_player = active;
     assert!(c6_sim::systems::is_at_war(&game, a, cs));
     act(
         &rules,

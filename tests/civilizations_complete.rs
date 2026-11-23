@@ -195,7 +195,7 @@ fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_
 }
 #[test]
 fn unifier_conversion_transfers_adjacent_units_in_order_and_consumes_melee_unit() {
-    use c6_sim::{Command, engine::Error, systems::SystemCommand};
+    use c6_sim::{Command, action_space::Availability, engine::Error, systems::SystemCommand};
 
     let (mut r, mut g, a, c) = fixture("china", "qin_unifier");
     let plot = g.cities.get(c).unwrap().plot;
@@ -207,6 +207,7 @@ fn unifier_conversion_transfers_adjacent_units_in_order_and_consumes_melee_unit(
     let unit = civ::spawn(&r, &mut g, a, "warrior", plot).unwrap();
     let distant = civ::spawn(&r, &mut g, barbarian, "warrior", PlotId(0)).unwrap();
     configuration_fixture::repair_state(&mut r, &mut g, a);
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
     let mut sim = Simulator {
         rules: r.into(),
         game: g,
@@ -214,7 +215,13 @@ fn unifier_conversion_transfers_adjacent_units_in_order_and_consumes_melee_unit(
     let cmd = civ::Command::ConvertBarbarians { unit };
     let order = Command::System(SystemCommand::Civilization(cmd.clone()));
     let before = sim.snapshot_json().unwrap();
-    assert!(!civ::legal_commands(&sim.rules, &sim.game, a).contains(&cmd));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .civilization_unit_options(unit)
+            .is_empty()
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
     let Err(Error::Invalid(error)) = sim.execute(a, order.clone()) else {
         panic!("conversion requires an adjacent Barbarian unit");
     };
@@ -229,7 +236,19 @@ fn unifier_conversion_transfers_adjacent_units_in_order_and_consumes_melee_unit(
     let neighbors = sim.game.board.neighbors(plot);
     let targets = [neighbors[1], neighbors[0]]
         .map(|site| civ::spawn(&sim.rules, &mut sim.game, barbarian, "warrior", site).unwrap());
-    assert!(civ::legal_commands(&sim.rules, &sim.game, a).contains(&cmd));
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let before = sim.snapshot_json().unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(
+        targets
+            .iter()
+            .all(|id| view.is_visible(sim.game.units.get(*id).unwrap().plot))
+    );
+    let choices = view.civilization_unit_options(unit);
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].availability, Availability::Known);
+    assert!(choices[0].choices.contains(&order));
+    assert_eq!(sim.snapshot_json().unwrap(), before);
     sim.validate(a, &order).unwrap();
     let rng = sim.game.rng.clone();
     let mut direct = sim.game.clone();

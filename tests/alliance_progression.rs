@@ -1,5 +1,6 @@
 use c6_sim::{
     Simulator,
+    action_space::ActionFamily,
     content::stock_ruleset,
     diplomacy::{self as d, Alliance, AllianceKind, Command, Terms},
     ids::PlayerId,
@@ -76,13 +77,23 @@ fn advance(sim: &mut Simulator) {
 
 fn negotiate(sim: &mut Simulator, terms: Terms) {
     let offer = sim.game.systems.diplomacy.offers.len() as u32;
-    let proposal = d::legal_commands(&sim.rules, &sim.game, A)
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), A);
+    let deal = view
+        .diplomatic_peer_options(B)
         .into_iter()
-        .find(|command| {
-            matches!(command, Command::Propose { target: B, give, receive, .. }
-                if *give == terms && *receive == terms)
+        .find_map(|family| match family.choices {
+            ActionFamily::NegotiatedDeal(deal) => Some(deal),
+            _ => None,
         })
-        .expect("the treaty can be proposed at the current Game Speed");
+        .expect("the partner has a deal family");
+    let proposal = Command::Propose {
+        target: B,
+        give: terms.clone(),
+        receive: terms,
+        duration: deal.duration.max,
+    };
+    assert!(deal.contains(&proposal));
     d::apply_checked(&sim.rules, &mut sim.game, A, proposal).unwrap();
     d::apply_checked(
         &sim.rules,
@@ -224,6 +235,7 @@ fn eureka_opportunities_follow_speed_and_check_eligible_donors_in_both_direction
 #[test]
 fn expired_alliance_resumes_experience_and_clock_after_checked_renewal_and_snapshot() {
     let mut sim = fixture(GameSpeed::Online);
+    super::configuration_fixture::repair(&mut sim, A);
     let friendship = Terms {
         friendship: true,
         ..Default::default()
