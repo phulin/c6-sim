@@ -382,9 +382,18 @@ pub(crate) fn prepare_transit(
         let mut landing = Landing::Open;
         let mut cost: Option<StepCost> = None;
         for (id, unit, profile) in &members {
-            let (next_cost, entry) =
-                member_cost_for(rules, game, (*id, unit, *profile), to, true, &participants)
-                    .map_err(|_| to)?;
+            let (next_cost, entry) = member_cost_for(
+                rules,
+                game,
+                (*id, unit, *profile),
+                to,
+                super::EntryOptions {
+                    classify_hidden: true,
+                    formation_capture: true,
+                    excluded: &participants,
+                },
+            )
+            .map_err(|_| to)?;
             let Entry::Known(entry) = entry else {
                 return Err(to);
             };

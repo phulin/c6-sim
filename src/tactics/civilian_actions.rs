@@ -1,6 +1,19 @@
 use super::*;
+use crate::{
+    content::STOCK_RULESET_ID,
+    engine::{MovementAttempt, apply_move},
+    query::movement::{self, StepPlan},
+};
 
-pub(crate) struct CapturePlan {
+pub(crate) enum CapturePlan {
+    Stock {
+        attempt: MovementAttempt,
+        step: StepPlan,
+    },
+    Authored(AuthoredCapture),
+}
+
+pub(crate) struct AuthoredCapture {
     actor: PlayerId,
     unit: UnitId,
     target: UnitId,
@@ -21,6 +34,118 @@ pub(crate) fn prepare_capture(
 
 impl CapturePlan {
     pub(super) fn prepare_for_player(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        unit: UnitId,
+        target: UnitId,
+    ) -> Option<Self> {
+        if rules.id != STOCK_RULESET_ID {
+            return AuthoredCapture::prepare_for_player(rules, game, actor, unit, target)
+                .map(Self::Authored);
+        }
+        let attacker = game.units.get(unit)?;
+        let victim = game.units.get(target)?;
+        if attacker.owner != actor
+            || attacker.hp <= 0
+            || !military(rules, attacker)
+            || victim.hp <= 0
+            || !capturable_civilian(rules, game, target)
+            || !crate::visibility::unit_visible(rules, game, actor, target)
+            || !crate::systems::is_at_war(game, actor, victim.owner)
+            || game.board.distance(attacker.plot, victim.plot) != Some(1)
+            || !stock_capture_surface(
+                rules,
+                attacker,
+                crate::bridges::embarked_after(rules, game, attacker, victim.plot),
+                (&victim.kind, victim.embarked),
+                crate::bridges::deck(rules, game, victim.plot),
+            )
+        {
+            return None;
+        }
+        Some(Self::Stock {
+            attempt: MovementAttempt::new(unit, attacker.plot, victim.plot),
+            step: movement::prepare_step(rules, game, unit, victim.plot).ok()?,
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+        match self {
+            Self::Stock { attempt, step } => {
+                let mut events = Vec::new();
+                apply_move(rules, game, actor, &attempt, step, &mut events);
+                events
+            }
+            Self::Authored(plan) => plan.apply(rules, game),
+        }
+    }
+}
+
+pub(super) fn stock_capture_surface(
+    rules: &Ruleset,
+    attacker: &Unit,
+    arrives_embarked: bool,
+    (kind, embarked): (&str, bool),
+    deck: bool,
+) -> bool {
+    !arrives_embarked
+        && (!deck
+            || crate::bridges::deck_unit(rules, &attacker.kind, arrives_embarked)
+                == crate::bridges::deck_unit(rules, kind, embarked))
+}
+
+/// A valid escort enters as a formation. Its anchor can handle a hostile
+/// civilian on the members' shared landing surface.
+pub(crate) fn stock_escort_can_enter_civilian_tile(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    arrives_embarked: bool,
+    target: &str,
+) -> bool {
+    rules.id == STOCK_RULESET_ID
+        && capturable_civilian_kind(rules, target)
+        && active_escort(rules, game, id).is_some_and(|group| {
+            group.anchor != id
+                && game.units.get(group.anchor).is_some_and(|anchor| {
+                    anchor.hp > 0
+                        && military(rules, anchor)
+                        && (!arrives_embarked
+                            || rules.units[anchor.kind.as_str()].domain == Domain::Sea)
+                })
+        })
+}
+
+pub(crate) fn stock_replacement_slot_open(
+    rules: &Ruleset,
+    game: &Game,
+    victim: &Unit,
+    recipient: PlayerId,
+) -> bool {
+    use crate::query::{OccupancyLayer, great_person_occupants, occupancy_blocks};
+
+    let surface = crate::bridges::deck(rules, game, victim.plot)
+        .then(|| crate::bridges::deck_unit(rules, &victim.kind, victim.embarked));
+    let civilian = OccupancyLayer::Civilian;
+    !game.units.iter().any(|(_, unit)| {
+        if unit.plot != victim.plot
+            || unit.hp <= 0
+            || surface.is_some_and(|land| {
+                land != crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
+            })
+        {
+            return false;
+        }
+        let other = OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked);
+        !matches!(other, Some(OccupancyLayer::Religious | OccupancyLayer::Air))
+            && occupancy_blocks(civilian, other, unit.owner == recipient, unit.kind == "spy")
+    }) && !great_person_occupants(game, |plot| plot == victim.plot)
+        .any(|person| person.blocks(civilian, recipient, surface))
+}
+
+impl AuthoredCapture {
+    fn prepare_for_player(
         rules: &Ruleset,
         game: &Game,
         actor: PlayerId,
@@ -84,7 +209,7 @@ impl CapturePlan {
         })
     }
 
-    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
         let mut events = Vec::new();
         resolve_hostile_civilian_loss(
             rules,

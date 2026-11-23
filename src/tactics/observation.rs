@@ -82,6 +82,7 @@ mod tests {
                 plot,
                 hp: 100,
                 movement: crate::MovementPoints::ONE,
+                attacks_remaining: 1,
                 embarked,
                 ..Unit::default()
             },
@@ -134,7 +135,17 @@ mod tests {
                 },
             );
 
-            let unit = place(&mut game, ACTOR, attacker, plot, false);
+            let from = game.board.neighbors(plot)[0];
+            if attacker == "warrior" {
+                game.players
+                    .get_mut(ACTOR)
+                    .unwrap()
+                    .technologies
+                    .insert("shipbuilding".into());
+            } else {
+                game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
+            }
+            let unit = place(&mut game, ACTOR, attacker, from, false);
             let target = place(&mut game, RIVAL, "builder", plot, embarked);
             let guard = place(&mut game, RIVAL, other_surface, plot, false);
             refresh_visibility(&rules, &mut game);

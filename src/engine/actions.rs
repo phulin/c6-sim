@@ -168,14 +168,14 @@ pub(super) enum ConfigurationTarget<'r> {
     Policies(crate::model::InstalledPolicies),
 }
 
-pub(super) struct MovementAttempt {
+pub(crate) struct MovementAttempt {
     unit: UnitId,
     from: PlotId,
     to: PlotId,
 }
 
 impl MovementAttempt {
-    pub(super) fn new(unit: UnitId, from: PlotId, to: PlotId) -> Self {
+    pub(crate) fn new(unit: UnitId, from: PlotId, to: PlotId) -> Self {
         Self { unit, from, to }
     }
 
@@ -688,8 +688,16 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             unit,
             target,
         })) => {
-            return crate::tactics::prepare_civilian_capture(rules, game, actor, *unit, *target)
-                .map(PreparedAction::CaptureCivilian);
+            use crate::tactics::CivilianCapturePlan;
+            let plan =
+                crate::tactics::prepare_civilian_capture(rules, game, actor, *unit, *target)?;
+            return Ok(match plan {
+                CivilianCapturePlan::Stock { attempt, step } => PreparedAction::Move {
+                    attempt,
+                    plan: step,
+                },
+                plan @ CivilianCapturePlan::Authored(_) => PreparedAction::CaptureCivilian(plan),
+            });
         }
         Command::System(SystemCommand::Tactics(
             cmd
@@ -1403,7 +1411,7 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::CaptureCivilian(plan) => {
-            events.extend(plan.apply(rules, game));
+            events.extend(plan.apply(rules, game, actor));
         }
         PreparedAction::Infrastructure(plan) => {
             events.extend(plan.apply(rules, game));
@@ -1502,7 +1510,7 @@ pub(super) fn apply(
     AppliedAction { events, movement }
 }
 
-pub(super) fn apply_move(
+pub(crate) fn apply_move(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
@@ -1526,10 +1534,27 @@ fn apply_move_with_passage(
     match plan {
         query::movement::StepPlan::Move { member, companions } => {
             let steps = || std::iter::once(&member).chain(&companions);
+            let stock = rules.id == crate::content::STOCK_RULESET_ID;
             for step in steps() {
                 crate::tactics::update_recovery_after_action(game, step.id);
-                crate::tactics::place_moving_unit(game, step.id, to, step.remaining, step.embarked);
+                let remaining = if stock {
+                    game.units.get(step.id).unwrap().movement
+                } else {
+                    step.remaining
+                };
+                crate::tactics::place_moving_unit(game, step.id, to, remaining, step.embarked);
                 game.units.get_mut(step.id).unwrap().movement_start = step.allowance;
+            }
+            if stock {
+                // Formation entry resolves a civilian on the joined roster before charging the step.
+                for step in steps() {
+                    crate::tactics::on_hostile_unit_entry(rules, game, step.id, events);
+                }
+                for step in steps() {
+                    if let Some(unit) = game.units.get_mut(step.id) {
+                        unit.movement = step.remaining;
+                    }
+                }
             }
             crate::tactics::mark_escort_movement(rules, game, unit);
             // Passage is already committed. A grant must see the vacated
@@ -1546,7 +1571,11 @@ fn apply_move_with_passage(
                 }
             }
             for step in steps() {
-                events.extend(crate::tactics::on_unit_enter(rules, game, step.id));
+                events.extend(if stock {
+                    crate::tactics::on_unit_enter_without_capture(rules, game, step.id)
+                } else {
+                    crate::tactics::on_unit_enter(rules, game, step.id)
+                });
                 crate::geography::unit_moved(rules, game, step.id);
                 let actual_to = game.units.get(step.id).map_or(to, |u| u.plot);
                 emit_game_event(
@@ -1855,13 +1884,20 @@ pub(crate) fn replace_captured_civilian(
     game: &mut Game,
     victim: UnitId,
     recipient: PlayerId,
-) -> (UnitId, bool) {
+) -> (Option<UnitId>, bool) {
     let previous = game
         .units
         .get(victim)
         .expect("validated capture target")
         .clone();
     let defeated = crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, victim);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if stock && !crate::tactics::stock_replacement_slot_open(rules, game, &previous, recipient) {
+        let order = previous.kind.as_str().into();
+        let id = crate::lifecycle::insert_unplaced_unit(game, recipient, &order);
+        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+        return (None, defeated);
+    }
     let id = spawn_unit_with_origin(
         rules,
         game,
@@ -1876,7 +1912,7 @@ pub(crate) fn replace_captured_civilian(
     unit.embarked = previous.embarked;
     unit.religion = previous.religion;
     unit.religious_strength = previous.religious_strength;
-    if previous.charges > 0 && rules.units[previous.kind.as_str()].can_improve {
+    if previous.charges > 0 && (stock || rules.units[previous.kind.as_str()].can_improve) {
         unit.charges = previous.charges;
     }
     unit.mark_activity();
@@ -1886,7 +1922,7 @@ pub(crate) fn replace_captured_civilian(
         .tactics
         .civilian_origins
         .insert(id, previous.owner);
-    (id, defeated)
+    (Some(id), defeated)
 }
 
 pub(super) fn spawn_unit(

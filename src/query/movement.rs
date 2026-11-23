@@ -1,5 +1,5 @@
 //! Movement costs from owned unit abilities and the facts of a single step.
-use super::{Entry, Landing};
+use super::{Entry, EntryOptions, Landing};
 use crate::{
     MovementPoints, RouteTier,
     content::STOCK_RULESET_ID,
@@ -1445,8 +1445,18 @@ pub(crate) fn quote_homeland_step(
     ignored_combat: &[UnitId],
 ) -> Option<(MemberStep, Landing)> {
     let profile = cost_profile(rules, game, id)?;
-    let (cost, entry) =
-        member_cost_for(rules, game, (id, unit, profile), to, true, ignored_combat).ok()?;
+    let (cost, entry) = member_cost_for(
+        rules,
+        game,
+        (id, unit, profile),
+        to,
+        EntryOptions {
+            classify_hidden: true,
+            excluded: ignored_combat,
+            ..EntryOptions::default()
+        },
+    )
+    .ok()?;
     // Concealed blockers are checked again when the chosen step is executed.
     let landing = match entry {
         Entry::Known(landing) => landing,
@@ -1517,8 +1527,17 @@ fn member_cost(
 ) -> Result<(StepCost, bool), String> {
     let unit = game.units.get(id).ok_or("unknown unit")?;
     let profile = cost_profile(rules, game, id).ok_or("unknown movement capabilities")?;
-    let (cost, entry) =
-        member_cost_for(rules, game, (id, unit, profile), to, classify_hidden, &[])?;
+    let (cost, entry) = member_cost_for(
+        rules,
+        game,
+        (id, unit, profile),
+        to,
+        EntryOptions {
+            classify_hidden,
+            formation_capture: true,
+            ..EntryOptions::default()
+        },
+    )?;
     match entry {
         Entry::Known(landing) if landing.can_stop() => Ok((cost, false)),
         Entry::HiddenBlock => Ok((cost, true)),
@@ -1531,8 +1550,7 @@ fn member_cost_for(
     game: &Game,
     (id, unit, profile): (UnitId, &Unit, MovementCostProfile),
     to: PlotId,
-    classify_hidden: bool,
-    participants: &[UnitId],
+    options: EntryOptions<'_>,
 ) -> Result<(StepCost, Entry), String> {
     let definition = rules
         .units
@@ -1545,7 +1563,7 @@ fn member_cost_for(
     {
         return Err("destination is not adjacent".into());
     }
-    let entry = super::assess_entry_for(rules, game, id, unit, to, classify_hidden, participants);
+    let entry = super::assess_entry_for(rules, game, id, unit, to, options);
     if entry == Entry::Known(Landing::Blocked) {
         return Err("destination is impassable, closed, or occupied".into());
     }
@@ -1940,11 +1958,14 @@ pub(crate) fn fact_member_landing<'a>(
         }
         let hostile = facts.at_war(other.owner);
         let hostile_entry = hostile
-            && (!unit.embarked || !embarked)
-            && (tactics::hostile_entry_kind(rules, unit, other.kind)
-                || other.grounded_at_airfield
-                    && !water
-                    && crate::air::blocking_surface_unit(rules, &unit.kind));
+            && ((!unit.embarked || !embarked)
+                && (tactics::hostile_entry_kind(rules, unit, other.kind)
+                    || other.grounded_at_airfield
+                        && !water
+                        && crate::air::blocking_surface_unit(rules, &unit.kind))
+                || tactics::stock_escort_can_enter_civilian_tile(
+                    rules, facts.game, id, embarked, other.kind,
+                ));
         landing = landing.combine(super::occupancy_landing(
             mover,
             super::OccupancyLayer::for_unit(rules, other.kind, other.embarked),

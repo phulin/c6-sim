@@ -325,7 +325,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     }
     if let Command::CaptureCivilian { unit, target } = cmd {
         return match prepare_civilian_capture(rules, game, actor, unit, target) {
-            Ok(plan) => plan.apply(rules, game),
+            Ok(plan) => plan.apply(rules, game, actor),
             Err(error) => vec![error],
         };
     }
@@ -744,8 +744,12 @@ fn resolve_hostile_civilian_loss(
     let stock_defeat = if let Some((recipient, captor)) = capture {
         let (replacement, defeated) =
             crate::engine::replace_captured_civilian(rules, game, id, recipient);
-        crate::npc::record_captive(game, captor, replacement);
-        events.push("civilian captured".into());
+        if let Some(replacement) = replacement {
+            crate::npc::record_captive(rules, game, captor, replacement);
+            events.push("civilian captured".into());
+        } else {
+            events.push("hostile civilian removed: civilian slot occupied".into());
+        }
         defeated
     } else {
         crate::lifecycle::destroy_unit(rules, game, id)
@@ -797,10 +801,9 @@ fn on_unit_enter_with_capture(
     let Some(u) = game.units.get(id) else {
         return vec![];
     };
-    let (actor, plot, is_military, land, embarked) = (
+    let (actor, plot, land, embarked) = (
         u.owner,
         u.plot,
-        military(rules, u),
         rules
             .units
             .get(u.kind.as_str())
@@ -820,23 +823,42 @@ fn on_unit_enter_with_capture(
             rules, game, actor, plot,
         ));
     }
-    if !capture || !is_military || embarked {
-        return events;
+    if capture {
+        on_hostile_unit_entry(rules, game, id, &mut events);
     }
+    events
+}
+
+pub(crate) fn on_hostile_unit_entry(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    events: &mut Vec<String>,
+) {
+    let Some(unit) = game
+        .units
+        .get(id)
+        .filter(|unit| military(rules, unit) && !unit.embarked)
+    else {
+        return;
+    };
+    let (actor, plot) = (unit.owner, unit.plot);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let deck = crate::bridges::deck(rules, game, plot);
+    let land = crate::bridges::deck_unit(rules, &unit.kind, unit.embarked);
     events.extend(crate::culture::on_hostile_person_entry_on_surface(
         rules,
         game,
         actor,
         plot,
-        crate::bridges::deck(rules, game, plot).then_some(land && !embarked),
+        deck.then_some(land),
     ));
     let destroyed: Vec<_> = game
         .units
         .iter()
         .filter(|(_, v)| {
             v.plot == plot
-                && (!crate::bridges::deck(rules, game, plot)
-                    || (land && !embarked) == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
+                && (!deck || land == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                 && crate::systems::is_at_war(game, actor, v.owner)
                 && (rules
                     .units
@@ -863,7 +885,7 @@ fn on_unit_enter_with_capture(
                 false,
                 true,
             );
-            crate::engine::defeat::resolve(rules, game, target, &killer, &mut events);
+            crate::engine::defeat::resolve(rules, game, target, &killer, events);
         } else {
             remove_unit(rules, game, target);
         }
@@ -874,8 +896,8 @@ fn on_unit_enter_with_capture(
         .iter()
         .filter(|(target, v)| {
             v.plot == plot
-                && (!crate::bridges::deck(rules, game, plot)
-                    || (land && !embarked) == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
+                && (!stock || v.hp > 0)
+                && (!deck || land == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                 && capturable_civilian(rules, game, *target)
                 && crate::systems::is_at_war(game, actor, v.owner)
         })
@@ -886,20 +908,27 @@ fn on_unit_enter_with_capture(
         if !game.units.contains(target) {
             continue;
         }
-        if game.units.iter().any(|(_, u)| {
-            u.owner == actor
-                && u.plot == plot
-                && civilian(rules, u)
-                && (!crate::bridges::deck(rules, game, plot)
-                    || (land && !embarked) == crate::bridges::deck_unit(rules, &u.kind, u.embarked))
-        }) {
-            resolve_hostile_civilian_loss(rules, game, target, None, &mut events);
+        let civilian_slot_occupied = if stock {
+            movement_participants(game, id).any(|member| {
+                game.units
+                    .get(member)
+                    .is_some_and(|member| civilian(rules, member))
+            })
+        } else {
+            game.units.iter().any(|(_, u)| {
+                u.owner == actor
+                    && u.plot == plot
+                    && civilian(rules, u)
+                    && (!deck || land == crate::bridges::deck_unit(rules, &u.kind, u.embarked))
+            })
+        };
+        if civilian_slot_occupied {
+            resolve_hostile_civilian_loss(rules, game, target, None, events);
             events.push("hostile civilian removed: civilian slot occupied".into());
         } else {
-            resolve_hostile_civilian_loss(rules, game, target, Some((actor, id)), &mut events);
+            resolve_hostile_civilian_loss(rules, game, target, Some((actor, id)), events);
         }
     }
-    events
 }
 pub fn cleanup(game: &mut Game) {
     game.systems
@@ -984,6 +1013,7 @@ pub(crate) use coastal::{Plan as CoastalRaidPlan, prepare as prepare_coastal_rai
 mod civilian_actions;
 pub(crate) use civilian_actions::{
     CapturePlan as CivilianCapturePlan, prepare_capture as prepare_civilian_capture,
+    stock_escort_can_enter_civilian_tile, stock_replacement_slot_open,
 };
 mod engineers;
 pub(crate) use engineers::{Plan as EngineerPlan, prepare as prepare_engineer_work};
@@ -1407,6 +1437,9 @@ pub fn capturable_civilian(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
 }
 
 pub(crate) fn capturable_civilian_kind(rules: &Ruleset, kind: &str) -> bool {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return matches!(kind, "builder" | "settler");
+    }
     !matches!(kind, "archaeologist" | "spy" | "trader")
         && rules
             .units

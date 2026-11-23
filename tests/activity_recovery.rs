@@ -248,13 +248,8 @@ fn barbarians_skip_round_recovery_even_with_stored_eligibility() {
 }
 
 #[test]
-fn civilian_capture_spends_recovery_eligibility_only_when_advancing() {
-    for (advances, eligibility, after_capture, hp) in [
-        (true, Some(true), Some(false), 40),
-        (false, None, Some(true), 55),
-        (false, Some(true), Some(true), 55),
-        (false, Some(false), Some(false), 40),
-    ] {
+fn civilian_capture_requires_entry_and_spends_recovery_eligibility() {
+    for advances in [true, false] {
         let (mut sim, _, _, from) = fixture();
         let target_plot = if advances {
             sim.game
@@ -271,25 +266,29 @@ fn civilian_capture_spends_recovery_eligibility_only_when_advancing() {
         };
         let captor = unit(&mut sim, OWNER, "warrior", from, 40);
         let target = unit(&mut sim, OTHER, "builder", target_plot, 100);
-        sim.game.units.get_mut(captor).unwrap().recovery_eligible = eligibility;
+        sim.game.units.get_mut(captor).unwrap().recovery_eligible = Some(true);
         sim.game.diplomacy.relation_mut(OWNER, OTHER).at_war = true;
         c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-        sim.execute(
-            OWNER,
-            Command::System(c6_sim::systems::SystemCommand::Tactics(
-                c6_sim::tactics::Command::CaptureCivilian {
-                    unit: captor,
-                    target,
-                },
-            )),
-        )
-        .unwrap();
+        let capture = Command::System(c6_sim::systems::SystemCommand::Tactics(
+            c6_sim::tactics::Command::CaptureCivilian {
+                unit: captor,
+                target,
+            },
+        ));
+        assert_eq!(
+            sim.player_view().unwrap().allows(&capture).unwrap(),
+            advances
+        );
+        assert_eq!(sim.execute(OWNER, capture).is_ok(), advances);
 
         let warrior = sim.game.units.get(captor).unwrap();
         assert_eq!(warrior.plot, target_plot);
-        assert_eq!(warrior.recovery_eligible, after_capture);
+        assert_eq!(warrior.recovery_eligible, Some(!advances));
         activate(&mut sim, OWNER);
-        assert_eq!(sim.game.units.get(captor).unwrap().hp, hp);
+        assert_eq!(
+            sim.game.units.get(captor).unwrap().hp,
+            if advances { 40 } else { 55 }
+        );
     }
 }
 

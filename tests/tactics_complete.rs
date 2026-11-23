@@ -638,6 +638,176 @@ fn combat_damage_uses_the_fixed_point_exponent_and_rounds_to_nearest() {
 }
 
 #[test]
+fn exposed_stock_civilian_capture_uses_the_ordinary_move_step() {
+    use c6_sim::{MovementPoints, engine::MovementResult};
+
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let from = PlotId(0);
+    let to = game.board.neighbors(from)[0];
+    game.board.clear_rivers();
+    game.systems.geography.river_names.clear();
+    game.board.get_mut(to).unwrap().hills = true;
+    let mover = unit(&mut game, actor.0, "warrior", from);
+    let target = unit(&mut game, 1, "builder", to);
+    let warrior = game.units.get_mut(mover).unwrap();
+    warrior.hp = 55;
+    warrior.recovery_eligible = Some(true);
+    warrior.movement = MovementPoints::from_whole(3);
+    refresh_visibility(&rules, &mut game);
+    let before_rng = game.rng.clone();
+    let rules = Arc::new(rules);
+    let capture = EngineCommand::System(SystemCommand::Tactics(Command::CaptureCivilian {
+        unit: mover,
+        target,
+    }));
+    let mut explicit = Simulator {
+        rules: rules.clone(),
+        game: game.clone(),
+    };
+    assert!(explicit.player_view().unwrap().allows(&capture).unwrap());
+    let report = explicit.execute(actor, capture).unwrap();
+    let mut direct = Simulator {
+        rules: rules.clone(),
+        game: game.clone(),
+    };
+    let direct_report = direct
+        .execute(actor, EngineCommand::MoveUnit { unit: mover, to })
+        .unwrap();
+    assert_eq!(report.movement, direct_report.movement);
+    assert_eq!(report.events, direct_report.events);
+    assert_eq!(
+        explicit.snapshot_json().unwrap(),
+        direct.snapshot_json().unwrap()
+    );
+
+    let mut routed = Simulator { rules, game };
+    routed
+        .execute(
+            actor,
+            EngineCommand::MoveTo {
+                unit: mover,
+                destination: to,
+            },
+        )
+        .unwrap();
+    for sim in [&explicit, &routed] {
+        let warrior = sim.game.units.get(mover).unwrap();
+        assert_eq!(warrior.plot, to);
+        assert_eq!(warrior.movement, MovementPoints::ONE);
+        assert_eq!(warrior.attacks_remaining, 1);
+        assert_eq!(warrior.recovery_eligible, Some(false));
+        assert_eq!(sim.game.rng, before_rng);
+        assert!(!sim.game.units.contains(target));
+        assert!(sim.game.units.iter().any(|(_, u)| {
+            u.owner == actor && u.kind == "builder" && u.plot == to && u.movement.is_empty()
+        }));
+    }
+    assert_eq!(
+        report.movement.unwrap().result,
+        MovementResult::Moved { to }
+    );
+}
+
+#[test]
+fn stock_escort_capture_respects_the_formation_civilian_slot() {
+    for (escort_kind, captures) in [("battering_ram", true), ("builder", false)] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        game.board.clear_rivers();
+        let mover = unit(&mut game, actor.0, "warrior", from);
+        let escort = unit(&mut game, actor.0, escort_kind, from);
+        let target = unit(&mut game, 1, "settler", to);
+        refresh_visibility(&rules, &mut game);
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        execute(
+            &mut sim,
+            Command::LinkEscort {
+                military: mover,
+                civilian: escort,
+            },
+        );
+        let capture = EngineCommand::System(SystemCommand::Tactics(Command::CaptureCivilian {
+            unit: mover,
+            target,
+        }));
+        assert!(sim.player_view().unwrap().allows(&capture).unwrap());
+        let route = EngineCommand::MoveTo {
+            unit: mover,
+            destination: to,
+        };
+        for command in [capture, route] {
+            let mut result = Simulator {
+                rules: sim.rules.clone(),
+                game: sim.game.clone(),
+            };
+            result.execute(actor, command).unwrap();
+            assert_eq!(result.game.units.get(mover).unwrap().plot, to);
+            assert_eq!(result.game.units.get(escort).unwrap().plot, to);
+            assert_eq!(tactics::escort(&result.game, escort), Some(mover));
+            assert!(!result.game.units.contains(target));
+            let replacement = result
+                .game
+                .units
+                .iter()
+                .find(|(_, u)| u.owner == actor && u.plot == to && u.kind == "settler");
+            assert_eq!(replacement.is_some(), captures);
+            if let Some((replacement, _)) = replacement {
+                assert_eq!(tactics::escort(&result.game, replacement), None);
+            }
+        }
+    }
+}
+
+#[test]
+fn blocked_stock_capture_replacement_keeps_the_captors_move() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let from = PlotId(0);
+    let to = game.board.neighbors(from)[0];
+    game.board.clear_rivers();
+    game.systems.geography.river_names.clear();
+    let mover = unit(&mut game, actor.0, "warrior", from);
+    let occupant = unit(&mut game, actor.0, "builder", to);
+    let target = unit(&mut game, 1, "settler", to);
+    refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let report = sim
+        .execute(
+            actor,
+            EngineCommand::System(SystemCommand::Tactics(Command::CaptureCivilian {
+                unit: mover,
+                target,
+            })),
+        )
+        .unwrap();
+    assert_eq!(sim.game.units.get(mover).unwrap().plot, to);
+    assert_eq!(
+        sim.game.units.get(mover).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(3)
+    );
+    assert!(!sim.game.units.contains(target));
+    assert!(sim.game.units.contains(occupant));
+    assert!(!sim.game.units.iter().any(|(_, u)| u.kind == "settler"));
+    assert!(
+        !report
+            .events
+            .iter()
+            .any(|event| event == "civilian captured")
+    );
+    let snapshot = sim.snapshot_json().unwrap();
+    Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+}
+
+#[test]
 fn builder_capture_and_recapture_create_fresh_units_for_each_captor() {
     for (initial_charges, recapturing_player) in [(0, PlayerId(1)), (1, PlayerId(2))] {
         let (rules, mut game) = fixture();

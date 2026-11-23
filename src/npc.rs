@@ -12,6 +12,7 @@ mod view;
 use crate::{
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Game, PlayerKind},
+    rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -167,7 +168,7 @@ impl State {
     }
 }
 
-pub(crate) fn record_captive(game: &mut Game, captor: UnitId, captive: UnitId) {
+pub(crate) fn record_captive(rules: &Ruleset, game: &mut Game, captor: UnitId, captive: UnitId) {
     let Some(unit) = game.units.get(captor) else {
         return;
     };
@@ -185,7 +186,9 @@ pub(crate) fn record_captive(game: &mut Game, captor: UnitId, captive: UnitId) {
         game.systems.npc.camp_history_index(outpost)
     });
     game.systems.npc.captives.insert(captive, tribe);
-    game.units.get_mut(captor).unwrap().movement = crate::MovementPoints::ZERO;
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        game.units.get_mut(captor).unwrap().movement = crate::MovementPoints::ZERO;
+    }
 }
 
 pub(crate) fn reconcile(game: &mut crate::model::Game) {

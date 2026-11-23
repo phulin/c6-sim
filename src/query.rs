@@ -2116,6 +2116,13 @@ enum Entry {
     HiddenBlock,
 }
 
+#[derive(Default)]
+struct EntryOptions<'a> {
+    classify_hidden: bool,
+    formation_capture: bool,
+    excluded: &'a [UnitId],
+}
+
 /// Classify blockers against the same facts used to resolve the step. A known
 /// obstruction takes precedence even if there is also a hidden obstruction.
 fn assess_entry(
@@ -2128,7 +2135,17 @@ fn assess_entry(
     let Some(u) = game.units.get(id) else {
         return Entry::Known(Landing::Blocked);
     };
-    assess_entry_for(rules, game, id, u, to, classify_hidden, &[])
+    assess_entry_for(
+        rules,
+        game,
+        id,
+        u,
+        to,
+        EntryOptions {
+            classify_hidden,
+            ..EntryOptions::default()
+        },
+    )
 }
 
 fn assess_entry_for(
@@ -2137,9 +2154,13 @@ fn assess_entry_for(
     id: UnitId,
     u: &Unit,
     to: PlotId,
-    classify_hidden: bool,
-    participants: &[UnitId],
+    options: EntryOptions<'_>,
 ) -> Entry {
+    let EntryOptions {
+        classify_hidden,
+        formation_capture,
+        excluded,
+    } = options;
     if crate::trade::is_trader(&u.kind) {
         return Entry::Known(Landing::Blocked);
     }
@@ -2187,7 +2208,7 @@ fn assess_entry_for(
     let mut occupants = game
         .units
         .iter()
-        .filter(|&(other, v)| other != id && v.plot == to && !participants.contains(&other))
+        .filter(|&(other, v)| other != id && v.plot == to && !excluded.contains(&other))
         .peekable();
     let mut people = great_person_occupants(game, |plot| plot == to).peekable();
     let mut landing = Landing::Open;
@@ -2233,7 +2254,12 @@ fn assess_entry_for(
                 OccupancyLayer::for_unit(rules, &v.kind, v.embarked),
                 v.owner == u.owner,
                 hostile,
-                hostile && crate::tactics::hostile_entry_allowed_for(rules, game, u, other, v),
+                hostile
+                    && (crate::tactics::hostile_entry_allowed_for(rules, game, u, other, v)
+                        || formation_capture
+                            && crate::tactics::stock_escort_can_enter_civilian_tile(
+                                rules, game, id, embarked, &v.kind,
+                            )),
                 v.kind == "spy",
             );
             if classify_hidden
@@ -2249,7 +2275,7 @@ fn assess_entry_for(
             }
         }
     }
-    if hidden && (landing != Landing::PassThrough || !participants.is_empty()) {
+    if hidden && (landing != Landing::PassThrough || !excluded.is_empty()) {
         Entry::HiddenBlock
     } else {
         Entry::Known(landing)

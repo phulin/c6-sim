@@ -2447,7 +2447,10 @@ fn barbarian_settler_capture_creates_no_escort_or_outpost_route() {
     assert_eq!(settler.owner, barbarians);
     assert_eq!(settler.plot, capture);
     assert!(settler.movement.is_empty());
-    assert!(sim.game.units.get(raider).unwrap().movement.is_empty());
+    assert_eq!(
+        sim.game.units.get(raider).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(2)
+    );
     assert_eq!(c6_sim::tactics::escort(&sim.game, captive), None);
 
     for _ in 0..2 {

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     action_space::Availability,
+    content::STOCK_RULESET_ID,
     fortifications::{self, FortifiedSiteId},
     geography::{self, Sight},
     ids::{PlayerId, PlotId, UnitId},
@@ -224,9 +225,36 @@ impl<'a> Capture<'a> {
         } = self;
         let plot = enemy.plot;
         let bridge = knowledge.disclosed.bridge_step(rules, unit.plot, plot);
-        if !knowledge.at_war(enemy.owner)
-            || !capturable_civilian_kind(rules, enemy.kind)
-            || !knowledge.distance(unit.plot, plot).is_some_and(|n| n <= 1)
+        if !knowledge.at_war(enemy.owner) || !capturable_civilian_kind(rules, enemy.kind) {
+            return false;
+        }
+        if rules.id == STOCK_RULESET_ID {
+            let published = knowledge
+                .game
+                .systems
+                .entity_knowledge
+                .for_player(knowledge.actor())
+                .is_some_and(|known| std::ptr::eq(known, knowledge.disclosed.entities));
+            let arrives_embarked = domain == Domain::Land
+                && knowledge.tile(plot).is_some_and(|tile| {
+                    bridge.land_arrives_embarked(unit.embarked, query::is_water(tile))
+                });
+            return knowledge.distance(unit.plot, plot) == Some(1)
+                && super::civilian_actions::stock_capture_surface(
+                    rules,
+                    unit,
+                    arrives_embarked,
+                    (enemy.kind, enemy.embarked),
+                    knowledge.deck(rules, plot),
+                )
+                && query::movement::Navigation::new(rules, knowledge.game, knowledge.actor(), id)
+                    .is_ok_and(|navigation| {
+                        navigation
+                            .with_published_sightings(published)
+                            .accepts_step(plot)
+                    });
+        }
+        if !knowledge.distance(unit.plot, plot).is_some_and(|n| n <= 1)
             || !self.reaches(plot, domain, bridge)
         {
             return false;
@@ -348,7 +376,7 @@ impl<'a> Borrowed<'a> {
 
     fn capture(&self, id: UnitId) -> Option<Capture<'a>> {
         let unit = self.game.units.get(id)?;
-        (!super::is_escorted(self.game, id))
+        (self.rules.id == STOCK_RULESET_ID || !super::is_escorted(self.game, id))
             .then(|| Capture::ready(self.rules, self.knowledge(), id, unit))
             .flatten()
     }

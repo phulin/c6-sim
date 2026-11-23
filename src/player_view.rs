@@ -811,15 +811,19 @@ impl<'g> PlayerView<'g> {
     pub(crate) fn may_offer_civilian_captures(&self, id: UnitId, unit: &Unit) -> bool {
         use crate::rules::Domain;
 
+        let stock = self.rules.id == crate::content::STOCK_RULESET_ID;
         unit.hp > 0
-            && !unit.movement.is_empty()
             && crate::tactics::military_kind(self.rules, &unit.kind)
             && self
                 .rules
                 .units
                 .get(unit.kind.as_str())
                 .is_some_and(|def| matches!(def.domain, Domain::Land | Domain::Sea))
-            && !crate::tactics::is_escorted(self.game, id)
+            && if stock {
+                !crate::query::remaining_movement(self.rules, self.game, id).is_empty()
+            } else {
+                !unit.movement.is_empty() && !crate::tactics::is_escorted(self.game, id)
+            }
     }
 
     pub(crate) fn has_civilian_capture_contacts(&self) -> bool {
