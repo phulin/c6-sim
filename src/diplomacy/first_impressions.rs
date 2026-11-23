@@ -1,11 +1,11 @@
 use crate::{
     ids::PlayerId,
-    model::{Game, PlayerKind},
+    model::{Game, Player, PlayerKind},
     rng::Rng,
     setup::GameDifficulty,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const NATIVE_SEATS: u8 = 64;
 const BARBARIAN_SEAT: u8 = NATIVE_SEATS - 1;
@@ -68,13 +68,12 @@ pub(crate) fn initialize(game: &mut Game) {
 }
 
 pub(crate) fn bind_free_cities(game: &mut Game, player: PlayerId) {
-    if let Some(seat) = game
-        .systems
-        .diplomacy
-        .first_impressions
-        .seats
-        .get_mut(&FREE_CITIES_SEAT)
-    {
+    let state = &mut game.systems.diplomacy.first_impressions;
+    // Authored scenarios can reuse an existing player as the Free Cities faction.
+    if state.native_seat(player).is_some() {
+        return;
+    }
+    if let Some(seat) = state.seats.get_mut(&FREE_CITIES_SEAT) {
         seat.player.get_or_insert(player);
     }
 }
@@ -90,6 +89,11 @@ impl FirstImpressions {
             .find_map(|(&native, seat)| (seat.player == Some(player)).then_some(native))
     }
 
+    fn ordinary_seat(&self, player: PlayerId) -> Option<u8> {
+        self.native_seat(player)
+            .filter(|&seat| seat < FREE_CITIES_SEAT)
+    }
+
     fn modifier(&self, owner: PlayerId, subject: PlayerId) -> Option<i8> {
         Some(self.active.get(&owner)?.get(&subject)?.modifier)
     }
@@ -97,6 +101,10 @@ impl FirstImpressions {
 
 fn base_modifier(roll: u8) -> i8 {
     (u16::from(roll) * 7 / 100) as i8 - 3
+}
+
+fn is_major(player: Option<&Player>) -> bool {
+    player.is_some_and(|player| player.kind == PlayerKind::Major)
 }
 
 pub(crate) fn on_contact(game: &mut Game, owner: PlayerId, subject: PlayerId) {
@@ -113,7 +121,7 @@ pub(crate) fn on_contact(game: &mut Game, owner: PlayerId, subject: PlayerId) {
     }
     let state = &mut game.systems.diplomacy.first_impressions;
     let (Some(owner_seat), Some(subject_seat)) =
-        (state.native_seat(owner), state.native_seat(subject))
+        (state.ordinary_seat(owner), state.ordinary_seat(subject))
     else {
         return;
     };
@@ -146,6 +154,9 @@ pub(crate) fn on_contact(game: &mut Game, owner: PlayerId, subject: PlayerId) {
 }
 
 pub(crate) fn on_activation(game: &mut Game, owner: PlayerId) {
+    if !is_major(game.players.get(owner)) {
+        return;
+    }
     let Some(active) = game
         .systems
         .diplomacy
@@ -155,10 +166,10 @@ pub(crate) fn on_activation(game: &mut Game, owner: PlayerId) {
     else {
         return;
     };
-    for impression in active
-        .values_mut()
-        .filter(|impression| impression.modifier != 0)
-    {
+    for (&subject, impression) in active {
+        if impression.modifier == 0 || !is_major(game.players.get(subject)) {
+            continue;
+        }
         impression.activations += 1;
         if impression.activations == DECAY_ACTIVATIONS {
             impression.modifier -= impression.modifier.signum();
@@ -168,10 +179,14 @@ pub(crate) fn on_activation(game: &mut Game, owner: PlayerId) {
 }
 
 pub(crate) fn first_impression(game: &Game, owner: PlayerId, subject: PlayerId) -> Option<i8> {
-    game.systems
-        .diplomacy
-        .first_impressions
-        .modifier(owner, subject)
+    if !is_major(game.players.get(owner)) || !is_major(game.players.get(subject)) {
+        return None;
+    }
+    let state = &game.systems.diplomacy.first_impressions;
+    let modifier = state.modifier(owner, subject)?;
+    state.ordinary_seat(owner)?;
+    state.ordinary_seat(subject)?;
+    Some(modifier)
 }
 
 pub(super) fn validate(game: &Game) -> Result<(), String> {
@@ -182,7 +197,10 @@ pub(super) fn validate(game: &Game) -> Result<(), String> {
     {
         return Err("missing reserved Diplomatic First Impressions seat".into());
     }
-    let mut players = BTreeMap::new();
+    // These are the setup seats. A scenario can change a player's current
+    // faction without changing the identity that occupied the seat at setup.
+    let mut players = BTreeSet::new();
+    let mut ordinary_players = BTreeSet::new();
     for (&native, seat) in &state.seats {
         if native >= NATIVE_SEATS
             || seat.rolls.len() != usize::from(NATIVE_SEATS)
@@ -192,25 +210,19 @@ pub(super) fn validate(game: &Game) -> Result<(), String> {
             return Err("invalid Diplomatic First Impressions seat".into());
         }
         if let Some(id) = seat.player {
-            let Some(kind) = game.players.get(id).map(|player| player.kind) else {
-                return Err("missing Diplomatic First Impressions participant".into());
-            };
-            let valid_role = match native {
-                FREE_CITIES_SEAT => kind == PlayerKind::FreeCities,
-                BARBARIAN_SEAT => kind == PlayerKind::Barbarian,
-                _ => matches!(kind, PlayerKind::Major | PlayerKind::CityState),
-            };
-            if !valid_role || players.insert(id, kind).is_some() {
+            if !game.players.contains(id) || !players.insert(id) {
                 return Err("invalid Diplomatic First Impressions participant".into());
+            }
+            if native < FREE_CITIES_SEAT {
+                ordinary_players.insert(id);
             }
         }
     }
-    let is_major = |id: PlayerId| players.get(&id) == Some(&PlayerKind::Major);
     for (&owner, active) in &state.active {
-        if !is_major(owner)
+        if !ordinary_players.contains(&owner)
             || active.iter().any(|(&subject, impression)| {
                 owner == subject
-                    || !is_major(subject)
+                    || !ordinary_players.contains(&subject)
                     || !(-8..=5).contains(&impression.modifier)
                     || impression.activations >= DECAY_ACTIVATIONS
             })

@@ -270,36 +270,76 @@ fn older_snapshots_do_not_infer_or_reroll_first_impressions() {
 }
 
 #[test]
-fn snapshot_state_checks_ordinary_and_reserved_roles_and_active_pairs() {
+fn snapshot_state_checks_historical_seat_references_and_active_pairs() {
     let rules = Ruleset::stock();
     let mut game = game(&rules, config());
     reset_rolls(&mut game);
     contact(&rules, &mut game, FIRST, SECOND);
     assert!(validate(&game).is_ok());
-    for kind in [
-        PlayerKind::Barbarian,
-        PlayerKind::FreeCities,
-        PlayerKind::CityState,
-    ] {
-        game.players.get_mut(SECOND).unwrap().kind = kind;
-        assert!(validate(&game).is_err());
-    }
-    game.players.get_mut(SECOND).unwrap().kind = PlayerKind::Major;
     let additional_major = game.players.insert(Player {
         alive: true,
         ..Player::default()
     });
-    for reserved in [FREE_CITIES_SEAT, BARBARIAN_SEAT] {
-        let mut bad = game.clone();
-        bad.systems
-            .diplomacy
-            .first_impressions
-            .seats
-            .get_mut(&reserved)
-            .unwrap()
-            .player = Some(additional_major);
-        assert!(validate(&bad).is_err());
+    let mut bad = game.clone();
+    bad.systems
+        .diplomacy
+        .first_impressions
+        .seats
+        .get_mut(&FREE_CITIES_SEAT)
+        .unwrap()
+        .player = Some(SECOND);
+    assert!(validate(&bad).is_err());
+
+    let state = &mut game.systems.diplomacy.first_impressions;
+    state.seats.get_mut(&BARBARIAN_SEAT).unwrap().player = Some(additional_major);
+    assert!(validate(&game).is_ok());
+    contact(&rules, &mut game, FIRST, additional_major);
+    assert_eq!(first_impression(&game, FIRST, additional_major), None);
+    let active = game
+        .systems
+        .diplomacy
+        .first_impressions
+        .active
+        .get_mut(&FIRST)
+        .unwrap();
+    active.insert(additional_major, active[&SECOND]);
+    assert!(validate(&game).is_err());
+}
+
+#[test]
+fn authored_reclassification_preserves_historical_rows_without_duplicate_free_city_binding() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = game(&rules, config());
+    reset_rolls(&mut game);
+    contact(&rules, &mut game, FIRST, SECOND);
+    contact(&rules, &mut game, SECOND, FIRST);
+    assert_eq!(first_impression(&game, FIRST, SECOND), Some(1));
+    let history = game.systems.diplomacy.first_impressions.clone();
+    let rng = game.rng.clone();
+
+    game.players.get_mut(SECOND).unwrap().kind = PlayerKind::FreeCities;
+    game.systems.environment.carbon = Default::default();
+    bind_free_cities(&mut game, SECOND);
+    for _ in 0..10 {
+        on_activation(&mut game, FIRST);
+        on_activation(&mut game, SECOND);
     }
+    assert_eq!(first_impression(&game, FIRST, SECOND), None);
+    assert_eq!(first_impression(&game, SECOND, FIRST), None);
+    assert_eq!(game.systems.diplomacy.first_impressions, history);
+
+    let simulator = Simulator::new(rules.clone(), game).unwrap();
+    let saved = simulator.snapshot_json().unwrap();
+    let loaded = Simulator::from_snapshot_json(rules, &saved).unwrap();
+    assert_eq!(
+        loaded
+            .player_view()
+            .unwrap()
+            .diplomatic_first_impression(SECOND),
+        None
+    );
+    assert_eq!(loaded.game.systems.diplomacy.first_impressions, history);
+    assert_eq!(loaded.game.rng, rng);
 }
 
 #[test]

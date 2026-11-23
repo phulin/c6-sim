@@ -8,6 +8,8 @@ First contact activates the owner's stored roll toward the other major civilizat
 
 Each modifier moves one point toward zero every ten owner activations at every Game Speed. `PlayerView::diplomatic_first_impression` reports the active player's modifier toward a met major. Snapshots preserve the rolls, current modifiers, and decay progress. Older snapshots without stored rolls leave this relationship component unavailable.
 
+An authored scenario can change a player's current role while retaining its historical setup seat. A saved First Impression applies and decays while both players are major civilizations.
+
 ## Negotiated agreements
 
 Policies submit typed offers and choose whether to accept, decline or withdraw. Terms can combine immediate transfers, Gold per turn, luxury leases, cities, Great Works, captive spies, missions, Open Borders, friendship, alliances, peace and Joint War. Submission checks public constraints and the proposer's assets. Acceptance checks both sides against current assets, applying the complete deal together or resolving it as unavailable. Offers expire and reserve no assets while pending.
