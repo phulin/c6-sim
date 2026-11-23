@@ -118,6 +118,257 @@ fn tactical(cmd: Command) -> EngineCommand {
     EngineCommand::System(SystemCommand::Tactics(cmd))
 }
 
+fn assert_direct_admission(sim: &Simulator, unit: UnitId, target: PillageTarget, expected: bool) {
+    let command = Command::Pillage { unit, target };
+    let view = sim.player_view().unwrap();
+    let offered = view.tactical_options(unit).into_iter().find_map(|family| {
+        matches!(&family.choices, ActionFamily::Tactics(commands) if commands.contains(&command))
+            .then_some(family.availability)
+    });
+    assert_eq!(
+        offered,
+        expected.then_some(Availability::Known),
+        "{command:?}"
+    );
+    let engine_command = tactical(command);
+    assert_eq!(view.allows(&engine_command).unwrap(), expected);
+    assert_eq!(sim.validate(ACTOR, &engine_command).is_ok(), expected);
+}
+
+#[test]
+fn direct_pillage_uses_the_current_individual_movement_allowance() {
+    let mut sim = fixture();
+    let unit = add_unit(&mut sim.game, ACTOR, "heavy_chariot", ORIGIN);
+    let tile = sim.game.board.get_mut(ORIGIN).unwrap();
+    tile.road = RouteTier::Ancient;
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    for (hills, quarters, expected) in [
+        (false, 0, false),
+        (false, 8, false),
+        (false, 11, false),
+        (false, 12, true),
+        (true, 7, false),
+        (true, 8, true),
+    ] {
+        sim.game.board.get_mut(ORIGIN).unwrap().hills = hills;
+        let chariot = sim.game.units.get_mut(unit).unwrap();
+        chariot.movement = MovementPoints::from_quarters(quarters);
+        chariot.movement_start = Some(MovementPoints::from_whole(if hills { 3 } else { 2 }));
+        refresh_visibility(&sim.rules, &mut sim.game);
+        for target in [PillageTarget::Route, PillageTarget::Improvement] {
+            assert_direct_admission(&sim, unit, target, expected);
+        }
+    }
+    sim.execute(
+        ACTOR,
+        tactical(Command::Pillage {
+            unit,
+            target: PillageTarget::Route,
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        sim.game.units.get(unit).unwrap().movement,
+        MovementPoints::ZERO
+    );
+}
+
+#[test]
+fn direct_pillage_applies_reduced_costs_and_embarked_combat_permission() {
+    let mut sim = fixture();
+    let horseman = add_unit(&mut sim.game, ACTOR, "horseman", ORIGIN);
+    sim.game
+        .units
+        .get_mut(horseman)
+        .unwrap()
+        .promotions
+        .insert("depredation".into());
+    let raider = add_unit(&mut sim.game, ACTOR, "malon_raider", ORIGIN);
+    let robot = add_unit(&mut sim.game, ACTOR, "giant_death_robot", ORIGIN);
+    let tile = sim.game.board.get_mut(ORIGIN).unwrap();
+    tile.road = RouteTier::Ancient;
+    tile.terrain = Terrain::Coast;
+    let target = PillageTarget::Route;
+    for unit in [horseman, raider] {
+        for (quarters, expected) in [(3, false), (5, true)] {
+            sim.game.units.get_mut(unit).unwrap().movement =
+                MovementPoints::from_quarters(quarters);
+            refresh_visibility(&sim.rules, &mut sim.game);
+            assert_direct_admission(&sim, unit, target.clone(), expected);
+        }
+    }
+    for (unit, expected) in [(horseman, false), (robot, true)] {
+        sim.game.units.get_mut(unit).unwrap().embarked = true;
+        sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(4);
+        refresh_visibility(&sim.rules, &mut sim.game);
+        assert_direct_admission(&sim, unit, target.clone(), expected);
+    }
+    sim.execute(
+        ACTOR,
+        tactical(Command::Pillage {
+            unit: raider,
+            target,
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        sim.game.units.get(raider).unwrap().movement,
+        MovementPoints::from_quarters(1)
+    );
+}
+
+#[test]
+fn direct_pillage_requires_neutral_or_wartime_ownership_and_ignores_guards() {
+    let mut sim = fixture();
+    let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
+    add_unit(&mut sim.game, ENEMY, "warrior", ORIGIN);
+    Arc::make_mut(&mut sim.rules).improvements.insert(
+        "test_improvement".into(),
+        c6_sim::rules::ImprovementDef {
+            can_pillage: false,
+            ..Default::default()
+        },
+    );
+    let tile = sim.game.board.get_mut(ORIGIN).unwrap();
+    tile.road = RouteTier::Ancient;
+    tile.improvement = Some(Improvement {
+        kind: "test_improvement".into(),
+        pillaged: false,
+    });
+    for (owner, at_war, expected) in [
+        (Some(ACTOR), true, false),
+        (Some(ENEMY), false, false),
+        (Some(ENEMY), true, true),
+        (None, true, true),
+    ] {
+        sim.game.diplomacy.relation_mut(ACTOR, ENEMY).at_war = at_war;
+        sim.game.board.get_mut(ORIGIN).unwrap().owner = owner;
+        refresh_visibility(&sim.rules, &mut sim.game);
+        assert_direct_admission(&sim, unit, PillageTarget::Route, expected);
+        assert_direct_admission(&sim, unit, PillageTarget::Improvement, expected);
+    }
+    let tile = sim.game.board.get_mut(ORIGIN).unwrap();
+    tile.terrain = Terrain::Mountain;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_direct_admission(&sim, unit, PillageTarget::Route, true);
+    assert_direct_admission(&sim, unit, PillageTarget::Improvement, false);
+
+    sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Grassland;
+    let gold = sim.game.players.get(ACTOR).unwrap().gold;
+    sim.execute(
+        ACTOR,
+        tactical(Command::Pillage {
+            unit,
+            target: PillageTarget::Improvement,
+        }),
+    )
+    .unwrap();
+    let tile = sim.game.board.get(ORIGIN).unwrap();
+    assert!(tile.improvement.as_ref().unwrap().pillaged);
+    assert_eq!(tile.operational_route(), RouteTier::Ancient);
+    assert_eq!(sim.game.players.get(ACTOR).unwrap().gold, gold);
+}
+
+#[test]
+fn direct_pillage_prioritizes_improvements_then_greatest_building_cost() {
+    let mut sim = fixture();
+    let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
+    let district = add_district(
+        &mut sim.game,
+        ORIGIN,
+        "industrial_zone",
+        &["workshop", "factory", "coal_power_plant"],
+    );
+    let tile = sim.game.board.get_mut(ORIGIN).unwrap();
+    tile.road = RouteTier::Ancient;
+    tile.improvement = Some(Improvement {
+        kind: "fort".into(),
+        pillaged: false,
+    });
+    let targets = [
+        PillageTarget::Improvement,
+        PillageTarget::Building("factory".into()),
+        PillageTarget::Building("coal_power_plant".into()),
+        PillageTarget::Building("workshop".into()),
+        PillageTarget::District,
+    ];
+    for (index, target) in targets.iter().enumerate() {
+        sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(2);
+        refresh_visibility(&sim.rules, &mut sim.game);
+        for (candidate, other) in targets.iter().enumerate() {
+            assert_direct_admission(&sim, unit, other.clone(), index == candidate);
+        }
+        assert_direct_admission(&sim, unit, PillageTarget::Route, false);
+        sim.execute(
+            ACTOR,
+            tactical(Command::Pillage {
+                unit,
+                target: target.clone(),
+            }),
+        )
+        .unwrap();
+    }
+    let district = sim.game.districts.get(district).unwrap();
+    assert!(district.pillaged);
+    assert_eq!(district.buildings.pillaged().count(), 3);
+}
+
+#[test]
+fn direct_pillage_marks_a_defensible_district_without_damaging_its_buildings() {
+    let mut sim = fixture();
+    let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
+    let district = add_district(&mut sim.game, ORIGIN, "oppidum", &["workshop"]);
+    let state = sim.game.districts.get_mut(district).unwrap();
+    state.construction = ConstructionStatus::Placed;
+    let fortification = c6_sim::fortifications::DistrictFortification::default();
+    state.fortification = Some(fortification.clone());
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_direct_admission(&sim, unit, PillageTarget::District, false);
+    sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Complete;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_direct_admission(
+        &sim,
+        unit,
+        PillageTarget::Building("workshop".into()),
+        false,
+    );
+    assert_direct_admission(&sim, unit, PillageTarget::District, true);
+    sim.execute(
+        ACTOR,
+        tactical(Command::Pillage {
+            unit,
+            target: PillageTarget::District,
+        }),
+    )
+    .unwrap();
+    let district = sim.game.districts.get(district).unwrap();
+    assert!(district.pillaged);
+    assert!(district.buildings.is_unpillaged("workshop"));
+    assert_eq!(district.fortification, Some(fortification));
+}
+
+#[test]
+fn direct_pillage_breaks_worship_building_cost_ties_in_definition_order() {
+    let mut sim = fixture();
+    let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
+    let district = add_district(&mut sim.game, ORIGIN, "holy_site", &["stupa", "wat"]);
+    assert_eq!(
+        sim.rules.buildings["stupa"].cost,
+        sim.rules.buildings["wat"].cost
+    );
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_direct_admission(&sim, unit, PillageTarget::Building("wat".into()), true);
+    assert_direct_admission(&sim, unit, PillageTarget::Building("stupa".into()), false);
+    let district = sim.game.districts.get(district).unwrap();
+    assert!(tactics::can_pillage_building(&sim.rules, district, "wat"));
+    assert!(!tactics::can_pillage_building(
+        &sim.rules, district, "stupa"
+    ));
+}
+
 #[test]
 fn empty_government_plaza_offers_direct_district_pillage() {
     let mut sim = fixture();
@@ -300,9 +551,9 @@ fn grand_masters_chapel_adds_fixed_faith_after_positive_pillage_rewards() {
 fn same_tile_route_pillage_and_repair_apply_only_the_selected_damage() {
     let mut sim = fixture();
     let raider = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
-    sim.game.units.get_mut(raider).unwrap().movement = MovementPoints::from_quarters(1);
+    sim.game.units.get_mut(raider).unwrap().movement = MovementPoints::from_whole(2);
     let tile = sim.game.board.get_mut(ORIGIN).unwrap();
-    tile.owner = Some(ACTOR);
+    tile.owner = Some(ENEMY);
     tile.road = RouteTier::Ancient;
     tile.improvement = Some(Improvement {
         kind: "mine".into(),
@@ -321,7 +572,7 @@ fn same_tile_route_pillage_and_repair_apply_only_the_selected_damage() {
             .iter()
             .any(|family| matches!(
                 (&family.availability, &family.choices),
-                (Availability::Conditional { .. }, ActionFamily::Tactics(commands))
+                (Availability::Known, ActionFamily::Tactics(commands))
                     if commands.contains(&pillage)
             ))
     );
@@ -333,6 +584,7 @@ fn same_tile_route_pillage_and_repair_apply_only_the_selected_damage() {
     );
     assert!(sim.game.board.get(ORIGIN).unwrap().route_is_pillaged());
 
+    sim.game.board.get_mut(ORIGIN).unwrap().owner = Some(ACTOR);
     let builder = add_unit(&mut sim.game, ACTOR, "builder", ORIGIN);
     let repair = Command::Repair {
         unit: builder,
@@ -672,8 +924,15 @@ fn direct_and_coastal_pillage_credit_installed_passage_when_the_family_has_no_aw
         };
 
         set_passage(&mut sim, false);
-        assert!(district_choices(&sim.player_view().unwrap(), unit).is_empty());
-        assert!(sim.validate(ACTOR, &tactical(building.clone())).is_err());
+        let choices = district_choices(&sim.player_view().unwrap(), unit);
+        let valid = sim.validate(ACTOR, &tactical(building.clone())).is_ok();
+        if coastal {
+            assert!(choices.is_empty());
+            assert!(!valid);
+        } else {
+            assert_eq!(choices, [building.clone()]);
+            assert!(valid);
+        }
         set_passage(&mut sim, true);
 
         let before = [ACTOR, ally].map(|id| sim.game.players.get(id).unwrap().gold);

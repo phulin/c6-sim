@@ -1793,10 +1793,7 @@ mod tests {
                         use crate::tactics::PillageTarget;
                         let conditional = matches!(
                             order,
-                            TacticalCommand::Pillage {
-                                target: PillageTarget::Route | PillageTarget::Improvement,
-                                ..
-                            } | TacticalCommand::CoastalRaid {
+                            TacticalCommand::CoastalRaid {
                                 target: PillageTarget::TribalVillage
                                     | PillageTarget::Improvement
                                     | PillageTarget::Civilian(_),
@@ -1837,6 +1834,7 @@ mod tests {
         let enemy = PlotId(28);
         let builder = add_worker(&mut sim, actor, work, "builder");
         let warrior = add_unit(&mut sim.game, actor, enemy, "warrior", 100);
+        sim.game.units.get_mut(warrior).unwrap().movement = crate::MovementPoints::from_whole(2);
         let tile = work_tile(&mut sim, work);
         tile.improvement = Some(crate::model::Improvement {
             kind: "farm".into(),

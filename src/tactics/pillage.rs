@@ -187,7 +187,7 @@ fn district_reward(
     reward_for_kind(rules, kind, true)
 }
 
-pub(super) fn building_is_exposed<'a>(
+fn building_is_exposed<'a>(
     rules: &Ruleset,
     kind: &str,
     buildings: impl Iterator<Item = &'a str>,
@@ -258,7 +258,6 @@ pub(super) fn prepare_infrastructure_pillage(
             )?;
             (district.kind.as_str(), reward)
         }
-        PillageTarget::Route if tile.operational_route().exists() => ("route", Plunder::None),
         _ => return None,
     };
     Some(InfrastructurePillage {
@@ -301,6 +300,7 @@ pub(crate) struct Plan {
 
 enum Operation {
     Pillage(InfrastructurePillage, PillageEffects),
+    PillageRoute(PlotId, crate::MovementPoints),
     Repair(InfrastructureDamage),
 }
 
@@ -336,20 +336,37 @@ pub(super) fn prepare_for_player(
         }
         Operation::Repair(InfrastructureDamage::on_tile(u.plot, tile, target.clone()))
     } else {
-        if !direct_pillage_allowed(rules, game, actor, u, tile, target) {
-            return None;
+        let movement_cost = direct_pillage_cost(rules, game, unit, u, tile, |owner| {
+            crate::systems::is_at_war(game, actor, owner)
+        })?;
+        if *target == PillageTarget::Route {
+            if !direct_route_allowed(tile) {
+                return None;
+            }
+            Operation::PillageRoute(u.plot, movement_cost)
+        } else {
+            let (selected, kind) = direct_tile_target(rules, game, u.plot, tile)?;
+            if selected != *target {
+                return None;
+            }
+            let shared = tile
+                .owner
+                .and_then(|enemy| crate::civilization::enkidu::recipient(rules, game, unit, enemy));
+            let damage = InfrastructureDamage::on_tile(u.plot, tile, selected);
+            let reward =
+                reward_for_kind(rules, kind, damage.district_target()).unwrap_or(Plunder::None);
+            Operation::Pillage(
+                InfrastructurePillage {
+                    damage,
+                    family: base_kind(rules, kind).to_owned(),
+                    reward,
+                },
+                PillageEffects {
+                    movement_cost,
+                    shared,
+                },
+            )
         }
-        let pillage = prepare_infrastructure_pillage(rules, game, u.plot, tile, target)?;
-        let shared = tile
-            .owner
-            .and_then(|enemy| crate::civilization::enkidu::recipient(rules, game, unit, enemy));
-        Operation::Pillage(
-            pillage,
-            PillageEffects {
-                movement_cost: pillage_movement_cost(game, unit),
-                shared,
-            },
-        )
     };
     Some(Plan {
         actor,
@@ -369,6 +386,10 @@ impl Plan {
             Operation::Pillage(pillage, effects) => {
                 set_infrastructure_damage(rules, game, &pillage.damage, false);
                 finish_pillage(rules, game, actor, unit, pillage, effects);
+            }
+            Operation::PillageRoute(plot, cost) => {
+                game.board.get_mut(plot).unwrap().route_pillaged = true;
+                spend_pillage_movement(game, unit, cost);
             }
             Operation::Repair(damage) => {
                 set_infrastructure_damage(rules, game, &damage, true);
@@ -409,20 +430,106 @@ fn repair_allowed(
     }
 }
 
-fn direct_pillage_allowed(
+pub(super) fn direct_pillage_cost(
     rules: &Ruleset,
     game: &Game,
-    actor: PlayerId,
+    id: UnitId,
     unit: &Unit,
     tile: &Plot,
-    target: &PillageTarget,
-) -> bool {
-    direct_pillager(rules, unit)
-        && (matches!(target, PillageTarget::Route)
-            || (matches!(target, PillageTarget::Improvement)
-                && neutral_engineer_infrastructure(tile))
-            || hostile_tile(tile, |owner| crate::systems::is_at_war(game, actor, owner)))
-        && !defended(rules, game, actor, unit.plot)
+    at_war: impl FnOnce(PlayerId) -> bool,
+) -> Option<crate::MovementPoints> {
+    let def = rules.units.get(unit.kind.as_str())?;
+    if def.domain == Domain::Air
+        || (def.melee <= 0 && def.ranged <= 0 && def.bombard <= 0)
+        || (unit.embarked && !def.can_fight_while_embarked)
+        || unit.movement.is_empty()
+        || !tile.owner.is_none_or(at_war)
+    {
+        return None;
+    }
+    let cost = pillage_movement_cost(game, id);
+    (unit.movement >= cost
+        || unit.movement >= crate::readiness::individual_allowance(rules, game, id))
+    .then_some(cost)
+}
+
+pub(super) fn direct_route_allowed(tile: &Plot) -> bool {
+    tile.operational_route().exists()
+        && tile.district.is_none()
+        && tile.city.is_none()
+        && tile.wonder.is_none()
+}
+
+pub(super) fn direct_tile_target<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    plot: PlotId,
+    tile: &'a Plot,
+) -> Option<(PillageTarget, &'a str)> {
+    let improvement = tile.improvement.as_ref().filter(|i| !i.pillaged);
+    if (improvement.is_none() && tile.district.is_none())
+        || tile.terrain == Terrain::Mountain
+        || tile.feature == Some(Feature::Ice)
+        || !crate::geography::passable(game, plot)
+    {
+        return None;
+    }
+    if let Some(improvement) = improvement {
+        return Some((PillageTarget::Improvement, &improvement.kind));
+    }
+    if tile.wonder.is_some() {
+        return None;
+    }
+    let id = tile.district?;
+    let current = game.board.get(plot)?;
+    if current.owner != tile.owner || current.district != Some(id) {
+        return None;
+    }
+    let district = game.districts.get(id)?;
+    if district.plot != plot {
+        return None;
+    }
+    direct_district_target(rules, district).map(|target| (target, district.kind.as_str()))
+}
+
+pub(super) fn direct_district_target(
+    rules: &Ruleset,
+    district: &District,
+) -> Option<PillageTarget> {
+    if !crate::production::district_operational(district) {
+        return None;
+    }
+    let def = rules.districts.get(district.kind.as_str())?;
+    if !def.defensible && district.kind != "city_center" {
+        let building = district
+            .buildings
+            .unpillaged()
+            .filter_map(|key| rules.buildings.get(key).map(|def| (key, def.cost)))
+            .min_by_key(|&(key, cost)| (std::cmp::Reverse(cost), worship_building_order(key), key));
+        if let Some((key, _)) = building {
+            return Some(PillageTarget::Building(key.clone()));
+        }
+    }
+    Some(PillageTarget::District)
+}
+
+fn worship_building_order(key: &str) -> usize {
+    // Equal-cost worship buildings can coexist after a change in majority religion.
+    // The native building scan breaks ties in ascending definition order.
+    [
+        "cathedral",
+        "gurdwara",
+        "meeting_house",
+        "mosque",
+        "pagoda",
+        "synagogue",
+        "wat",
+        "stupa",
+        "dar_e_mehr",
+    ]
+    .iter()
+    .position(|&building| building == key)
+    .unwrap_or(usize::MAX)
 }
 
 fn bomber_reconnaissance_range(

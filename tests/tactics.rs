@@ -216,6 +216,7 @@ fn buildings_pillaged_before_district_and_persist_repair() {
         science - rules.buildings["library"].yields.science - specialist_science
     );
 
+    sim.game.units.get_mut(u).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
     assert_eq!(restored.snapshot_json().unwrap(), snapshot);

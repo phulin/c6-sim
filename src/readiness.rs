@@ -7,7 +7,7 @@ use crate::{
     rules::{Domain, Ruleset, StartMovementCondition},
 };
 
-fn individual_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> MovementPoints {
+pub(crate) fn individual_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> MovementPoints {
     let Some(unit) = game.units.get(id) else {
         return MovementPoints::ZERO;
     };

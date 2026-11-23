@@ -668,10 +668,7 @@ fn finish_pillage(
     pillage: InfrastructurePillage,
     effects: PillageEffects,
 ) {
-    let u = game.units.get_mut(unit).unwrap();
-    u.preserve_legacy_recovery_eligibility();
-    u.mark_activity();
-    u.movement = u.movement.spend(effects.movement_cost);
+    spend_pillage_movement(game, unit, effects.movement_cost);
     let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &pillage.family);
     let (mut reward, healing) = pillage::scale_reward(
         rules,
@@ -688,6 +685,13 @@ fn finish_pillage(
     crate::research::credit_direct_yields(rules, game, actor, reward.science, reward.culture);
     let u = game.units.get_mut(unit).unwrap();
     u.hp = u.hp.saturating_add(healing).min(100);
+}
+
+fn spend_pillage_movement(game: &mut Game, unit: UnitId, cost: crate::MovementPoints) {
+    let u = game.units.get_mut(unit).unwrap();
+    u.preserve_legacy_recovery_eligibility();
+    u.mark_activity();
+    u.movement = u.movement.spend(cost);
 }
 /// No recipient means the captor's civilian slot is occupied.
 fn resolve_hostile_civilian_loss(
@@ -1151,12 +1155,11 @@ pub fn on_unit_created(rules: &Ruleset, game: &mut Game, id: UnitId) {
     cities::record_unit_strength(rules, game, id);
 }
 
+/// Whether a direct pillage that reaches this district selects the building.
 pub fn can_pillage_building(rules: &Ruleset, district: &District, building: &str) -> bool {
-    pillage::building_is_exposed(
-        rules,
-        &district.kind,
-        district.buildings.unpillaged().map(String::as_str),
-        building,
+    matches!(
+        pillage::direct_district_target(rules, district),
+        Some(PillageTarget::Building(selected)) if selected == building
     )
 }
 

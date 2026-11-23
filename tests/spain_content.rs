@@ -1247,13 +1247,12 @@ fn capture_uses_pre_acquisition_majority_when_new_city_would_create_tie() {
 }
 
 #[test]
-fn absent_mission_pillage_is_rejected_but_explicit_zero_reward_still_damages() {
-    for zero in [false, true] {
+fn mission_pillage_damages_with_an_omitted_or_zero_reward() {
+    for reward in [None, Some(tactics::Plunder::None)] {
         let (mut r, mut g, c) = scenario();
         let plot = PlotId(60);
         mission(&mut g, c[2], plot, "mission");
-        r.improvements.get_mut("mission").unwrap().pillage_reward =
-            zero.then_some(tactics::Plunder::None);
+        r.improvements.get_mut("mission").unwrap().pillage_reward = reward;
         let id = unit(&mut g, A, "conquistador", plot);
         g.diplomacy.relation_mut(A, B).at_war = true;
         let mut s = Simulator {
@@ -1264,26 +1263,20 @@ fn absent_mission_pillage_is_rejected_but_explicit_zero_reward_still_damages() {
             unit: id,
             target: tactics::PillageTarget::Improvement,
         }));
-        let before = s.snapshot_json().unwrap();
         let faith = s.game.players.get(A).unwrap().faith;
-        if zero {
-            s.execute(A, command).unwrap();
-            assert!(
-                s.game
-                    .board
-                    .get(plot)
-                    .unwrap()
-                    .improvement
-                    .as_ref()
-                    .unwrap()
-                    .pillaged
-            );
-            assert!(s.game.units.get(id).unwrap().movement < MovementPoints::from_whole(4));
-            assert_eq!(s.game.players.get(A).unwrap().faith, faith);
-        } else {
-            assert!(s.execute(A, command).is_err());
-            assert_eq!(s.snapshot_json().unwrap(), before);
-        }
+        s.execute(A, command).unwrap();
+        assert!(
+            s.game
+                .board
+                .get(plot)
+                .unwrap()
+                .improvement
+                .as_ref()
+                .unwrap()
+                .pillaged
+        );
+        assert!(s.game.units.get(id).unwrap().movement < MovementPoints::from_whole(4));
+        assert_eq!(s.game.players.get(A).unwrap().faith, faith);
     }
 }
 

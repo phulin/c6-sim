@@ -393,7 +393,7 @@ fn natural_wonder_mountain_and_foreign_tile_are_rejected() {
 }
 
 #[test]
-fn permanence_and_pillage_permissions_are_definition_driven() {
+fn permanence_uses_definition_and_mountains_prevent_pillage() {
     let (mut sim, actor, _, builder, target) = fixture();
     sim.execute(actor, command(builder, target)).unwrap();
     sim.game.units.get_mut(builder).unwrap().plot = target;
@@ -438,7 +438,7 @@ fn permanence_and_pillage_permissions_are_definition_driven() {
         .get_mut("ski_resort")
         .unwrap()
         .can_pillage = true;
-    assert!(c6_sim::tactics::validate(&sim.rules, &sim.game, actor, &pillage).is_ok());
+    assert!(c6_sim::tactics::validate(&sim.rules, &sim.game, actor, &pillage).is_err());
 }
 
 #[test]

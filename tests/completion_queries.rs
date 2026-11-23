@@ -500,6 +500,7 @@ fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
     assert_eq!(movement(&sim), MovementPoints::from_whole(2));
     assert_eq!(economy(&sim), full);
 
+    sim.game.units.get_mut(warrior).unwrap().movement = MovementPoints::from_whole(2);
     sim.execute(
         attacker,
         tactics(tactics::Command::Pillage {

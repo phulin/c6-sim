@@ -120,11 +120,7 @@ impl<'a> Orders<'a> {
         if self.tile(unit.plot).is_some_and(|tile| {
             self.repair_allowed(unit, tile, &PillageTarget::Improvement)
                 || self.repair_allowed(unit, tile, &PillageTarget::Route)
-                || self.direct_target_allowed(unit, tile, &PillageTarget::Route)
-                || self.direct_target_allowed(unit, tile, &PillageTarget::Improvement)
-                || pillage::direct_pillager(self.rules, unit)
-                    && tile.district.is_some()
-                    && self.tile_hostile(unit.plot, tile)
+                || self.direct_targets(id, unit, tile).next().is_some()
         }) {
             return true;
         }
@@ -208,8 +204,9 @@ impl<'a> Orders<'a> {
     pub(crate) fn allows(&self, order: &Command) -> bool {
         match *order {
             Command::Pillage { unit, ref target } => self.ready(unit).is_some_and(|state| {
-                self.tile(state.plot)
-                    .is_some_and(|tile| self.direct_target_allowed(state, tile, target))
+                self.tile(state.plot).is_some_and(|tile| {
+                    self.direct_targets(unit, state, tile).any(|t| t == *target)
+                })
             }),
             Command::Repair { unit, ref target } => self.ready(unit).is_some_and(|state| {
                 self.tile(state.plot)
@@ -597,25 +594,28 @@ impl<'a> Orders<'a> {
             }
     }
 
-    fn direct_target_allowed(&self, unit: &Unit, tile: &Plot, target: &PillageTarget) -> bool {
-        pillage::direct_pillager(self.rules, unit)
-            && match target {
-                PillageTarget::Route => tile.operational_route().exists(),
-                PillageTarget::Improvement => {
-                    (self.tile_hostile(unit.plot, tile)
-                        || pillage::neutral_engineer_infrastructure(tile))
-                        && pillage::improvement_target_allowed(self.rules, tile)
-                }
-                PillageTarget::District | PillageTarget::Building(_) => {
-                    self.tile_hostile(unit.plot, tile)
-                        && self.district_inventory(unit.plot, tile).is_some_and(
-                            |(district, buildings)| {
-                                self.district_target(district, buildings, target)
-                            },
-                        )
-                }
-                _ => false,
-            }
+    fn direct_targets(
+        &self,
+        id: UnitId,
+        unit: &Unit,
+        tile: &Plot,
+    ) -> impl Iterator<Item = PillageTarget> + use<> {
+        let (route, ordinary) = if self.visible(unit.plot)
+            && (tile.road.exists() || tile.improvement.is_some() || tile.district.is_some())
+            && pillage::direct_pillage_cost(self.rules, self.game, id, unit, tile, |owner| {
+                self.contact_at_war(owner)
+            })
+            .is_some()
+        {
+            (
+                pillage::direct_route_allowed(tile).then_some(PillageTarget::Route),
+                pillage::direct_tile_target(self.rules, self.game, unit.plot, tile)
+                    .map(|(target, _)| target),
+            )
+        } else {
+            (None, None)
+        };
+        route.into_iter().chain(ordinary)
     }
 
     fn infrastructure(&self, id: UnitId, unit: &Unit, options: &mut UnitOptions) {
@@ -627,22 +627,10 @@ impl<'a> Orders<'a> {
                 options.known.push(Command::Repair { unit: id, target });
             }
         }
-        if !pillage::direct_pillager(self.rules, unit) {
-            return;
-        }
-        for target in [PillageTarget::Route, PillageTarget::Improvement] {
-            if self.direct_target_allowed(unit, tile, &target) {
-                options
-                    .before_capture
-                    .push(Command::Pillage { unit: id, target });
-            }
-        }
-        if self.tile_hostile(unit.plot, tile) {
-            options.known.extend(
-                self.district_targets(unit.plot, tile)
-                    .map(|target| Command::Pillage { unit: id, target }),
-            );
-        }
+        options.known.extend(
+            self.direct_targets(id, unit, tile)
+                .map(|target| Command::Pillage { unit: id, target }),
+        );
     }
 
     fn coastal_tile(&self, plot: PlotId) -> Option<&'a Plot> {
