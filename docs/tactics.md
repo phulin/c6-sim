@@ -34,6 +34,8 @@ Ranged, bombard and air attacks can reduce an eligible City Center to zero Garri
 
 Against these attackers, a protected City Center retains at least 1 Garrison HP while its Outer Defenses can still be exhausted. Protection applies to an original capital founded by a major civilization, a city whose founder or saved owner before occupation is the attacker, or a city whose current owner has an active Alliance with either of those historical owners.
 
+Stock military battles accrue War Weariness once for the two principal major civilizations after damage, retreat and any territory transfer. The current World Era and war type determine the attacking base. The defending base uses the defender's war type percentage. A participating unit uses a territory factor of one on its own or an ally's tile and two elsewhere, with three added on its defeat. City Centers and other districts use a factor of two.
+
 ## Air and nuclear operations
 
 Aircraft use explicit bases and capacity at City Centers, Aerodromes, Airstrips and Aircraft Carriers. Orders include rebase, patrol, return, strikes, strategic bombing and land-unit airlift. Airlift uses owned Airports and legal, visible landings. Airstrips on accessible neutral plots can serve as bases under the shared-capacity rules. Aircraft evacuate or are lost when capacity or access disappears. Alliance access can permit patrols, and bases use their separate access rules. [Civilopedia Air Bases](https://www.civilopedia.net/en-US/gathering-storm/concepts/aircombat_2/) · [Civilopedia Patrols](https://www.civilopedia.net/en-US/gathering-storm/concepts/aircombat_3/)
@@ -41,3 +43,5 @@ Aircraft use explicit bases and capacity at City Centers, Aerodromes, Airstrips 
 In stock play a conventional strike or strategic bombing mission can draw both a Fighter patrol and anti-air fire from land units or ships. Each reaction favors eligible units on the target plot, then considers strength on the six neighboring plots. Units from other players can react even in peacetime. Adjacent units of the responder's owner and reaction type contribute based on their remaining health. Fighter patrols can respond repeatedly. A conventional strike still hits its selected target if the aircraft is destroyed. Strategic bombing of improvements, districts and buildings requires the bomber to survive with at least half health, or with any remaining health with Superfortress.
 
 Nuclear projects unlock and stock devices. Launch consumes the relevant inventory and resolves interception, damage, fallout and any diplomatic consequences. Appropriate worker operations can clean fallout.
+
+An intercepted nuclear delivery can accrue War Weariness. Detonation can declare war before the battle result is recorded. The target tile's owner supplies the defending side, and units and owners elsewhere in the blast do not contribute to the battle's War Weariness.

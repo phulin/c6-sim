@@ -394,7 +394,9 @@ impl<'a> Orders<'a> {
                 .map(|_| (plot, 12)),
             Launcher::Bomber(id) | Launcher::NuclearSubmarine(id) => {
                 let unit = self.facts.owned_unit(id).filter(|unit| {
-                    unit.hp > 0 && !unit.movement.is_empty() && unit.attacks_remaining > 0
+                    wmd::unit_can_deploy_wmd(self.rules, unit)
+                        && !unit.movement.is_empty()
+                        && unit.attacks_remaining > 0
                 })?;
                 match launcher {
                     Launcher::Bomber(_) => {

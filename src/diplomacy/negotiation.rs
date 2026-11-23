@@ -613,6 +613,126 @@ pub(crate) enum BattleLocation {
     },
 }
 
+pub(crate) enum BattleParticipant {
+    Unit { owner: PlayerId, killed: bool },
+    District(PlayerId),
+    Location(PlayerId),
+}
+
+impl BattleParticipant {
+    fn owner(&self) -> PlayerId {
+        match *self {
+            Self::Unit { owner, .. } | Self::District(owner) | Self::Location(owner) => owner,
+        }
+    }
+
+    fn factor(&self, game: &Game, territory: Option<PlayerId>) -> (i64, bool) {
+        let Self::Unit { owner, killed } = *self else {
+            return (2, false);
+        };
+        let domestic = territory.is_some_and(|territory| {
+            territory == owner || alliance(game, owner, territory).is_some()
+        });
+        (2 - i64::from(domestic) + 3 * i64::from(killed), domestic)
+    }
+}
+
+/// The stock battle result uses the original participants and the battle plot's final owner.
+pub(crate) fn record_stock_battle(
+    rules: &Ruleset,
+    game: &mut Game,
+    target_plot: PlotId,
+    attacker: BattleParticipant,
+    defender: BattleParticipant,
+    wmd: bool,
+) {
+    let a = attacker.owner();
+    let d = defender.owner();
+    if rules.id != crate::content::STOCK_RULESET_ID
+        || a == d
+        || [a, d].into_iter().any(|owner| {
+            game.players
+                .get(owner)
+                .is_none_or(|player| player.kind != PlayerKind::Major)
+        })
+        || matches!(
+            (&attacker, &defender),
+            (
+                BattleParticipant::District(_),
+                BattleParticipant::District(_)
+            )
+        )
+    {
+        return;
+    }
+    let war_type = stock_weariness_war_type(game, a, d);
+    let era_points = match game.world.era {
+        Era::Ancient => 0,
+        Era::Classical => 6,
+        Era::Medieval => 12,
+        Era::Renaissance => 18,
+        Era::Industrial | Era::Modern | Era::Atomic | Era::Information | Era::Future => 24,
+    };
+    let attacker_base = 16 + era_points * capped_war_type(game, a, war_type) / 100;
+    let defender_base = 16 - capped_war_type(game, d, war_type);
+    let territory = game.board.get(target_plot).and_then(|tile| tile.owner);
+    for (participant, opponent, base, launch_factor) in [
+        (&attacker, d, attacker_base, if wmd { 10 } else { 0 }),
+        (&defender, a, defender_base, 0),
+    ] {
+        let actor = participant.owner();
+        let (factor, domestic) = participant.factor(game, territory);
+        let (modifiers, home_immune) = weariness_modifiers(rules, game, actor, opponent);
+        let modifier = 100 + modifiers + stock_leader_weariness_modifier(game, actor, opponent)
+            - 100 * i64::from(domestic && home_immune);
+        let numerator = base * (factor + launch_factor) * modifier;
+        if modifier > 0 && numerator >= 100 {
+            let points = (numerator / 100).min(i64::from(i32::MAX)) as i32;
+            add_weariness(game, actor, opponent, points, Some(target_plot));
+        }
+    }
+}
+
+fn stock_weariness_war_type(game: &Game, a: PlayerId, b: PlayerId) -> i64 {
+    if !is_at_war(game, a, b) {
+        return 0;
+    }
+    game.systems
+        .diplomacy
+        .wars
+        .get(&Diplomacy::key(a, b))
+        .map_or(0, |war| match war.kind {
+            WarKind::CasusBelli => i64::from(war_declaration_grievances(war.casus_belli)),
+            WarKind::Joint => 100,
+            WarKind::Nuclear => 150,
+            WarKind::DefensivePact
+            | WarKind::Suzerain
+            | WarKind::Emergency
+            | WarKind::Obligation => 0,
+        })
+}
+
+fn capped_war_type(game: &Game, owner: PlayerId, percent: i64) -> i64 {
+    if game
+        .players
+        .get(owner)
+        .is_some_and(|player| player.leader == "cyrus")
+    {
+        percent.min(100)
+    } else {
+        percent
+    }
+}
+
+fn stock_leader_weariness_modifier(game: &Game, actor: PlayerId, opponent: PlayerId) -> i64 {
+    let has_leader = |owner, leader| {
+        game.players
+            .get(owner)
+            .is_some_and(|player| player.leader == leader)
+    };
+    100 * (i64::from(has_leader(opponent, "gandhi")) - i64::from(has_leader(actor, "alexander")))
+}
+
 pub(crate) fn record_battle(
     rules: &Ruleset,
     game: &mut Game,
@@ -622,6 +742,9 @@ pub(crate) fn record_battle(
     attacker_lost: bool,
     defender_lost: bool,
 ) {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return;
+    }
     let (plot, city_owner) = match location {
         BattleLocation::Plot(plot) => (plot, None),
         BattleLocation::CityCenter {
@@ -650,6 +773,9 @@ pub(crate) fn record_weariness_at(
     plot: PlotId,
     source: WearinessSource,
 ) {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return;
+    }
     let territory = game.board.get(plot).and_then(|p| p.owner);
     record_weariness(
         rules,
@@ -700,22 +826,10 @@ fn record_weariness(
     {
         return;
     }
-    let mut policy_modifier = 0;
-    let mut home_immune = false;
-    for effect in crate::ordinary_content::active_policy_effects(rules, game, actor) {
-        match effect {
-            crate::ordinary_content::PolicyEffect::HomeWarWearinessImmune => home_immune = true,
-            crate::ordinary_content::PolicyEffect::WarWeariness(percent) => {
-                policy_modifier += percent;
-            }
-            _ => {}
-        }
-    }
+    let (modifier, home_immune) = weariness_modifiers(rules, game, actor, opponent);
     if !foreign && home_immune {
         return;
     }
-    let government_modifier =
-        crate::government::abilities(rules, game, actor).map_or(0, |a| a.war_weariness_percent);
     let era = (game.world.era as usize).min(4);
     let surprise = game
         .systems
@@ -736,23 +850,63 @@ fn record_weariness(
         // The Civilopedia describes heavier losses without giving a numeric bonus.
         WearinessSource::NuclearCasualty => territory_factor + 4,
     };
-    let points =
-        base * factor * crate::civilization::complete::weariness_percent(game, actor, opponent)
-            / 100
-            * (100
-                + government_modifier
-                + policy_modifier
-                + crate::congress::emergency_weariness_percent(game, actor, opponent)
-                - crate::culture::empire_bonus(
-                    game,
-                    actor,
-                    crate::culture::EmpireBonusKind::WarWearinessReduction,
-                ))
-            .max(0)
-            / 100;
+    let points = base
+        * factor
+        * i64::from(crate::civilization::complete::weariness_percent(
+            game, actor, opponent,
+        ))
+        / 100
+        * (100 + modifier).max(0)
+        / 100;
     if points == 0 {
         return;
     }
+    add_weariness(
+        game,
+        actor,
+        opponent,
+        points.min(i64::from(i32::MAX)) as i32,
+        plot,
+    );
+}
+
+fn weariness_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    opponent: PlayerId,
+) -> (i64, bool) {
+    let mut modifier = 0;
+    let mut home_immune = false;
+    for effect in crate::ordinary_content::active_policy_effects(rules, game, actor) {
+        match effect {
+            crate::ordinary_content::PolicyEffect::HomeWarWearinessImmune => home_immune = true,
+            crate::ordinary_content::PolicyEffect::WarWeariness(percent) => {
+                modifier += i64::from(*percent);
+            }
+            _ => {}
+        }
+    }
+    modifier += crate::government::abilities(rules, game, actor)
+        .map_or(0, |ability| i64::from(ability.war_weariness_percent));
+    modifier += i64::from(crate::congress::emergency_weariness_percent(
+        game, actor, opponent,
+    ));
+    modifier -= i64::from(crate::culture::empire_bonus(
+        game,
+        actor,
+        crate::culture::EmpireBonusKind::WarWearinessReduction,
+    ));
+    (modifier, home_immune)
+}
+
+fn add_weariness(
+    game: &mut Game,
+    actor: PlayerId,
+    opponent: PlayerId,
+    points: i32,
+    plot: Option<PlotId>,
+) {
     let state = &mut game.systems.diplomacy;
     let balance = state
         .weariness_by_war

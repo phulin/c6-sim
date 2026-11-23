@@ -224,6 +224,7 @@ pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Ve
         events.push("Strategic bombing aborted: target unavailable".into());
         return events;
     }
+    let defender = game.board.get(plot).and_then(|tile| tile.owner);
     research_boosts::record(
         game,
         actor,
@@ -249,6 +250,20 @@ pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Ve
         events.push("Strategic bombing pillaged infrastructure without plunder".into());
     } else {
         events.push("Strategic bombing failed: bomber destroyed or below half health".into());
+    }
+    if let Some(defender) = defender {
+        use crate::diplomacy::BattleParticipant;
+        crate::diplomacy::record_stock_battle(
+            rules,
+            game,
+            plot,
+            BattleParticipant::Unit {
+                owner: actor,
+                killed: !game.units.contains(unit),
+            },
+            BattleParticipant::Location(defender),
+            false,
+        );
     }
     events.extend(reconcile(rules, game));
     events

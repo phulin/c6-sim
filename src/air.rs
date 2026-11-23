@@ -806,9 +806,6 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             });
         let damage = rolled_damage.against_unit();
         let defender_lost = matches!(target, Target::Unit(id) if game.units.get(id).is_some_and(|u| u.hp <= damage));
-        let attacker_lost = reactions
-            .as_ref()
-            .is_some_and(|reactions| u.hp <= reactions.damage() + counterattack);
         let location = match target {
             Target::City(_) => crate::diplomacy::BattleLocation::CityCenter {
                 target_plot: plot,
@@ -822,7 +819,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             actor,
             defender_owner,
             location,
-            attacker_lost,
+            false,
             defender_lost,
         );
         match target {
@@ -922,6 +919,25 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             );
             crate::tactics::award_experience(game, unit, gain);
         }
+        use crate::diplomacy::BattleParticipant;
+        let defender = match target {
+            Target::Unit(id) => BattleParticipant::Unit {
+                owner: defender_owner,
+                killed: !game.units.contains(id),
+            },
+            Target::City(_) | Target::District(_) => BattleParticipant::District(defender_owner),
+        };
+        crate::diplomacy::record_stock_battle(
+            rules,
+            game,
+            plot,
+            BattleParticipant::Unit {
+                owner: actor,
+                killed: !game.units.contains(unit),
+            },
+            defender,
+            false,
+        );
     }
     complete_operation(rules, game, combat_events)
 }
@@ -1077,6 +1093,7 @@ pub(crate) fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
         }
     }
 }
+
 /// Synchronizes cargo and recalls patrols that lose access to their airspace.
 /// Occupied fixed airfields evacuate their planes. City and carrier loss destroys them.
 pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {

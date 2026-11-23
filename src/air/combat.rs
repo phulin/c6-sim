@@ -298,6 +298,89 @@ pub(super) fn missile_defense(
         .max()
 }
 
+pub(super) fn stock_missile_defender(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    target: PlotId,
+    launcher: Launcher,
+) -> Option<UnitId> {
+    let submarine = match launcher {
+        Launcher::NuclearSubmarine(id) => Some(id),
+        _ => None,
+    };
+    let strongest = |plots: &[PlotId]| {
+        let mut best = None;
+        for &plot in plots {
+            for id in game.units.ids_at_plot_in_entry_order(plot) {
+                let unit = game.units.get(id).unwrap();
+                if unit.owner == actor
+                    || unit.hp <= 0
+                    || stock_aa_definition(rules, unit) <= 0
+                    || submarine.is_some()
+                        && unit.embarked
+                        && !rules.units[unit.kind.as_str()].can_fight_while_embarked
+                    || game
+                        .systems
+                        .air
+                        .aircraft
+                        .get(&id)
+                        .is_some_and(|aircraft| matches!(aircraft.base, Base::Carrier(_)))
+                {
+                    continue;
+                }
+                let context = CombatContext {
+                    opponent: submarine.map(crate::engine::AttackTarget::Unit),
+                    attacking: false,
+                    method: AttackMethod::AntiAir,
+                    from: unit.plot,
+                    to: target,
+                };
+                let modifier = crate::tactics::combat_modifier_at(rules, game, id, &context, None);
+                let rank = with_injury(
+                    rules,
+                    game,
+                    id,
+                    (effective_aa(rules, game, id) + modifier).into(),
+                    0,
+                );
+                if best.is_none_or(|(_, strength)| rank > strength) {
+                    best = Some((id, rank));
+                }
+            }
+        }
+        best.map(|(id, _)| id)
+    };
+    strongest(&[target]).or_else(|| strongest(&reaction_neighbors(game, target)))
+}
+
+pub(super) fn stock_missile_defense_strength(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    submarine: Option<UnitId>,
+    target: PlotId,
+) -> CombatStrength {
+    let unit = game.units.get(id).unwrap();
+    let context = CombatContext {
+        opponent: submarine.map(crate::engine::AttackTarget::Unit),
+        attacking: false,
+        method: AttackMethod::Ranged,
+        from: unit.plot,
+        to: target,
+    };
+    let modifiers = if submarine.is_some() {
+        air_strength_modifier(rules, game, id, &context, true, Some(target))
+    } else {
+        crate::tactics::combat_modifier_at(rules, game, id, &context, Some(target))
+    };
+    let strength = effective_aa(rules, game, id)
+        + modifiers
+        + crate::tactics::plot_defense(game, target)
+        + crate::tactics::fortification_bonus(rules, game, id);
+    with_injury(rules, game, id, strength.into(), 0)
+}
+
 pub(super) fn strike_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let unit = game.units.get(id).unwrap();
     let definition = &rules.units[unit.kind.as_str()];

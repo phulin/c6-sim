@@ -1,6 +1,7 @@
 use super::*;
 use crate::diplomacy::{
-    WearinessSource, enact_nuclear_wars, nuclear_war_protected, record_weariness_at,
+    BattleParticipant, WearinessSource, enact_nuclear_wars, nuclear_war_protected,
+    record_stock_battle, record_weariness_at,
 };
 use crate::hex::{Board, Hex};
 use crate::rules::{BuildingDef, DistrictDef, ImprovementDef, ProjectDef, Requirements};
@@ -112,6 +113,24 @@ pub(crate) fn apply_project_completion(game: &mut Game, actor: PlayerId, key: &s
         _ => {}
     }
 }
+
+fn stock_wmd_minimum_hp(unit: &Unit) -> i32 {
+    if unit.promotions.contains("superfortress") {
+        1
+    } else {
+        50
+    }
+}
+
+pub(super) fn unit_can_deploy_wmd(rules: &Ruleset, unit: &Unit) -> bool {
+    let minimum = if rules.id == crate::content::STOCK_RULESET_ID {
+        stock_wmd_minimum_hp(unit)
+    } else {
+        1
+    };
+    unit.hp >= minimum
+}
+
 fn origin(
     rules: &Ruleset,
     game: &Game,
@@ -123,6 +142,7 @@ fn origin(
             let u = ready(rules, game, actor, id)?;
             if rules.units[u.kind.as_str()].class != UnitClass::AirBomber
                 || u.attacks_remaining == 0
+                || !unit_can_deploy_wmd(rules, u)
             {
                 return Err("nuclear delivery requires ready bomber".into());
             }
@@ -134,7 +154,7 @@ fn origin(
                 .get(id)
                 .filter(|u| {
                     u.owner == actor
-                        && u.hp > 0
+                        && unit_can_deploy_wmd(rules, u)
                         && !u.movement.is_empty()
                         && u.attacks_remaining > 0
                         && u.kind == "nuclear_submarine"
@@ -236,7 +256,7 @@ pub(crate) fn prepare_launch(
     {
         return Err("nuclear blast would violate protected diplomatic relationship".into());
     }
-    // Attribute the launch to one war, preferring the target's owner.
+    // Authored rules prefer the target's owner and can charge a splash war.
     let opponent = game
         .board
         .get(plot)
@@ -361,6 +381,83 @@ fn silo_strength(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
         .unwrap_or(0)
 }
 
+fn stock_missile_intercepted(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    plot: PlotId,
+    launcher: Launcher,
+) -> bool {
+    use crate::tactics::{AttackMethod, CombatContext};
+    let Some(defender) = combat::stock_missile_defender(rules, game, actor, plot, launcher) else {
+        return false;
+    };
+    let (submarine, launcher_base, launcher_strength, damage_margin) = match launcher {
+        Launcher::NuclearSubmarine(id) => {
+            let unit = game.units.get(id).unwrap();
+            let base = rules.units[unit.kind.as_str()].melee;
+            let strength = crate::query::unescorted_unit_stats(rules, game, id)
+                .unwrap()
+                .melee
+                + crate::query::unit_injury_penalty(rules, game, id, unit)
+                + crate::tactics::combat_modifier(
+                    rules,
+                    game,
+                    id,
+                    &CombatContext {
+                        opponent: Some(crate::engine::AttackTarget::Unit(defender)),
+                        attacking: true,
+                        method: AttackMethod::Ranged,
+                        from: unit.plot,
+                        to: plot,
+                    },
+                );
+            (
+                Some(id),
+                base,
+                combat::with_injury(rules, game, id, strength.into(), 0),
+                unit.hp - stock_wmd_minimum_hp(unit),
+            )
+        }
+        Launcher::MissileSilo(from) => {
+            let strongest = game
+                .systems
+                .tactics
+                .strongest_ranged
+                .get(&actor)
+                .copied()
+                .unwrap_or_default()
+                .max(3);
+            let city_modifier = game
+                .players
+                .get(actor)
+                .unwrap()
+                .cities
+                .iter()
+                .copied()
+                .find(|&city| {
+                    game.cities
+                        .get(city)
+                        .is_some_and(|city| city.territory.contains(&from))
+                })
+                .map_or(0, |city| {
+                    crate::modifier::city_policy_ranged_strike_strength(rules, game, city)
+                });
+            (None, strongest, (strongest + city_modifier).into(), 50)
+        }
+        Launcher::Bomber(_) => unreachable!("aircraft use a separate delivery result"),
+    };
+    let anti_air = combat::stock_missile_defense_strength(rules, game, defender, submarine, plot);
+    let incoming = combat::roll_unit_damage(
+        &mut game.rng.gameplay,
+        anti_air,
+        launcher_strength,
+        launcher_base,
+    )
+    .against_unit();
+    incoming > damage_margin
+}
+
 pub(crate) fn apply_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) -> Vec<String> {
     resolve_launch(rules, game, plan);
     complete_operation(rules, game, Vec::new())
@@ -391,14 +488,12 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
         .iter()
         .copied()
         .filter(|&owner| !nuclear_war_protected(game, actor, owner))
-        .collect();
-    enact_nuclear_wars(
-        rules,
-        game,
-        actor,
-        &war_victims,
-        if device == Device::Nuclear { 250 } else { 500 },
-    );
+        .collect::<BTreeSet<_>>();
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let grievance = if device == Device::Nuclear { 250 } else { 500 };
+    if !stock {
+        enact_nuclear_wars(rules, game, actor, &war_victims, grievance);
+    }
     let intercepted = match launcher {
         Launcher::Bomber(id) => {
             research_boosts::record(
@@ -407,7 +502,10 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
                 ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
             );
             intercept(rules, game, actor, id, plot, None, &mut Vec::new());
-            let intercepted = !game.units.get(id).is_some_and(|u| u.hp >= 50);
+            let intercepted = !game
+                .units
+                .get(id)
+                .is_some_and(|u| u.hp >= if stock { stock_wmd_minimum_hp(u) } else { 50 });
             if let Some(u) = game.units.get_mut(id) {
                 super::retain_legacy_recovery_after_activity(u);
                 u.mark_attack();
@@ -417,19 +515,53 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
             intercepted
         }
         Launcher::NuclearSubmarine(id) => {
+            let moves_after = stock && crate::tactics::moves_after_attacking(game, id);
             let u = game.units.get_mut(id).unwrap();
             u.mark_attack();
-            u.movement = crate::MovementPoints::ZERO;
             u.attacks_remaining -= 1;
-            combat::missile_defense(rules, game, actor, plot, launcher).is_some_and(|defense| {
-                defense
-                    > crate::query::unescorted_unit_stats(rules, game, id)
-                        .unwrap()
-                        .ranged
-            })
+            if !stock || (!moves_after && u.attacks_remaining == 0) {
+                u.movement = crate::MovementPoints::ZERO;
+            }
+            if stock {
+                stock_missile_intercepted(rules, game, actor, plot, launcher)
+            } else {
+                combat::missile_defense(rules, game, actor, plot, launcher).is_some_and(|defense| {
+                    defense
+                        > crate::query::unescorted_unit_stats(rules, game, id)
+                            .unwrap()
+                            .ranged
+                })
+            }
+        }
+        Launcher::MissileSilo(_) if stock => {
+            stock_missile_intercepted(rules, game, actor, plot, launcher)
         }
         Launcher::MissileSilo(_) => combat::missile_defense(rules, game, actor, plot, launcher)
             .is_some_and(|defense| defense > silo_strength(rules, game, actor)),
+    };
+    let record_result = |game: &mut Game| {
+        if !stock {
+            return;
+        }
+        if let Some(owner) = game.board.get(plot).and_then(|tile| tile.owner) {
+            let attacker = match launcher {
+                Launcher::Bomber(unit) | Launcher::NuclearSubmarine(unit) => {
+                    BattleParticipant::Unit {
+                        owner: actor,
+                        killed: !game.units.contains(unit),
+                    }
+                }
+                Launcher::MissileSilo(_) => BattleParticipant::District(actor),
+            };
+            record_stock_battle(
+                rules,
+                game,
+                plot,
+                attacker,
+                BattleParticipant::Location(owner),
+                true,
+            );
+        }
     };
     if let Some(opponent) = opponent {
         record_weariness_at(
@@ -442,7 +574,11 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
         );
     }
     if intercepted {
+        record_result(game);
         return;
+    }
+    if stock {
+        enact_nuclear_wars(rules, game, actor, &war_victims, grievance);
     }
     let duration = if device == Device::Nuclear { 10 } else { 20 };
     let until = game.turn.saturating_add(duration);
@@ -509,6 +645,7 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
     );
     cities_hit.sort_unstable();
     crate::congress::nuclear_used(game, actor, &cities_hit, &victims);
+    record_result(game);
 }
 
 fn blast_workers(

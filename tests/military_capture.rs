@@ -190,6 +190,7 @@ fn founder_recapturing_another_players_occupied_city_can_only_keep() {
                 aggressor: actor,
                 started: sim.game.turn,
                 casus_belli: diplomacy::CasusBelli::HolyWar,
+                kind: Default::default(),
             },
         );
 

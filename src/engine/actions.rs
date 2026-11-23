@@ -2317,6 +2317,7 @@ fn combat(
     u.fortified_turns = 0;
     crate::tactics::award_experience(game, id, attacker_xp);
     let mut advance = false;
+    let mut defender_killed = false;
     match target {
         AttackTarget::Unit(t) => {
             crate::air::mark_patrol_combat(game, t);
@@ -2326,7 +2327,7 @@ fn combat(
             crate::npc::on_unit_combat(game, id, t);
             crate::tactics::award_experience(game, t, defender_xp);
             if lost {
-                super::defeat::resolve(rules, game, t, &attacking_killer, events);
+                defender_killed = super::defeat::resolve(rules, game, t, &attacking_killer, events);
                 advance = true;
             } else if let crate::tactics::Knockback::Retreat(to) = knockback {
                 combat_displace(rules, game, t, to, &[], events);
@@ -2476,12 +2477,15 @@ fn combat(
             }
         }
     }
-    if game.units.get(id).unwrap().hp <= 0 {
-        super::defeat::resolve(rules, game, id, &defending_killer, events);
-    } else if advance && !ranged && advance_slot_open(rules, game, id, &attacker, plot) {
-        // A successful military capture can fill the defeated unit's slot.
-        combat_displace(rules, game, id, plot, &advancing_escort, events);
-    }
+    let attacker_killed = if game.units.get(id).unwrap().hp <= 0 {
+        super::defeat::resolve(rules, game, id, &defending_killer, events)
+    } else {
+        if advance && !ranged && advance_slot_open(rules, game, id, &attacker, plot) {
+            // A successful military capture can fill the defeated unit's slot.
+            combat_displace(rules, game, id, plot, &advancing_escort, events);
+        }
+        false
+    };
     // Capturing the final city eliminates the defender and removes its remaining armies.
     if game
         .players
@@ -2491,6 +2495,25 @@ fn combat(
     {
         crate::lifecycle::eliminate_player(rules, game, owner);
     }
+    use crate::diplomacy::BattleParticipant;
+    let defender = match target {
+        AttackTarget::Unit(_) => BattleParticipant::Unit {
+            owner,
+            killed: defender_killed,
+        },
+        AttackTarget::City(_) | AttackTarget::District(_) => BattleParticipant::District(owner),
+    };
+    crate::diplomacy::record_stock_battle(
+        rules,
+        game,
+        plot,
+        BattleParticipant::Unit {
+            owner: attacker.owner,
+            killed: attacker_killed,
+        },
+        defender,
+        false,
+    );
     events.push(format!("Attack dealt {damage}; retaliation {retaliation}"));
 }
 

@@ -494,14 +494,14 @@ impl DefensiveStrikePlan {
         let shared = crate::civilization::enkidu::recipient(rules, game, target, actor);
         crate::air::mark_patrol_combat(game, target);
         game.units.get_mut(target).unwrap().hp -= damage;
-        if lost {
+        let killed = if lost {
             crate::engine::defeat::resolve(
                 rules,
                 game,
                 target,
                 &crate::engine::defeat::Killer::city(actor),
                 &mut events,
-            );
+            )
         } else {
             let xp = experience_gain(rules, game, target, Experience::CityDefense);
             let shared_gain = shared.map_or(0, |r| {
@@ -509,7 +509,8 @@ impl DefensiveStrikePlan {
             });
             award_experience(game, target, xp);
             crate::civilization::enkidu::share_xp(game, shared, shared_gain);
-        }
+            false
+        };
         match site {
             FortifiedSiteId::City(city) => {
                 game.systems.tactics.city_attacks.insert(city);
@@ -530,6 +531,15 @@ impl DefensiveStrikePlan {
                     .shots_used += 1;
             }
         }
+        use crate::diplomacy::BattleParticipant;
+        crate::diplomacy::record_stock_battle(
+            rules,
+            game,
+            plot,
+            BattleParticipant::District(actor),
+            BattleParticipant::Unit { owner, killed },
+            false,
+        );
         cleanup(game);
         events.push("tactical action completed".into());
         events

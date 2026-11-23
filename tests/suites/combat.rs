@@ -29,6 +29,8 @@ mod enkidu;
 mod field_upgrade_progression;
 #[path = "../ranged_admission.rs"]
 mod ranged_admission;
+#[path = "../stock_battle_weariness.rs"]
+mod stock_battle_weariness;
 #[path = "../sultan_saladin_combat.rs"]
 mod sultan_saladin_combat;
 #[path = "../tactics.rs"]

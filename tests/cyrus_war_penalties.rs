@@ -567,6 +567,7 @@ fn surprise_capture_penalty_preserves_the_opponents_declaration() {
             aggressor: PlayerId(1),
             started: 10,
             casus_belli: CasusBelli::Surprise,
+            kind: Default::default(),
         },
     );
     sim.game
@@ -599,6 +600,7 @@ fn ordinary_capture_and_raze_use_separate_casus_belli_percentages() {
                 aggressor: captor,
                 started: 10,
                 casus_belli: casus,
+                kind: Default::default(),
             },
         );
         sim.game.diplomacy.relation_mut(captor, victim).at_war = true;

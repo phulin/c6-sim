@@ -47,11 +47,11 @@ fn city_centers_take_double_war_weariness_from_ground_attacks() {
 }
 
 #[test]
-fn city_ranged_attacks_double_the_city_owners_war_weariness() {
+fn ranged_strikes_charge_a_fixed_territory_factor_to_each_district() {
     for (city_attack, plot_owner, invader_points, city_owner_points) in [
         (true, CITY_OWNER, 32, 32),
         (true, INVADER, 16, 32),
-        (false, CITY_OWNER, 32, 16),
+        (false, CITY_OWNER, 32, 32),
     ] {
         let (mut sim, home, city, district, _) = fixture();
         let plot = PlotId(54);
@@ -79,7 +79,7 @@ fn city_ranged_attacks_double_the_city_owners_war_weariness() {
 }
 
 #[test]
-fn air_strikes_double_war_weariness_for_city_centers() {
+fn air_strikes_charge_each_district_defender_twice() {
     for city_strike in [true, false] {
         let (mut sim, home, city, district, _) = fixture();
         let origin = sim.game.cities.get(home).unwrap().plot;
@@ -91,17 +91,12 @@ fn air_strikes_double_war_weariness_for_city_centers() {
                 patrol: None,
             },
         );
-        let (target, plot, defender_points) = if city_strike {
-            (
-                Target::City(city),
-                sim.game.cities.get(city).unwrap().plot,
-                32,
-            )
+        let (target, plot) = if city_strike {
+            (Target::City(city), sim.game.cities.get(city).unwrap().plot)
         } else {
             (
                 Target::District(district),
                 sim.game.districts.get(district).unwrap().plot,
-                16,
             )
         };
         sim.execute(
@@ -112,12 +107,12 @@ fn air_strikes_double_war_weariness_for_city_centers() {
             })),
         )
         .unwrap();
-        assert_weariness(&sim, plot, 32, defender_points);
+        assert_weariness(&sim, plot, 32, 32);
     }
 }
 
 #[test]
-fn defense_of_the_motherland_still_applies_in_a_city_center() {
+fn defense_of_the_motherland_does_not_reduce_district_weariness() {
     let (mut sim, _, city, _, _) = fixture();
     let owner = sim.game.players.get_mut(CITY_OWNER).unwrap();
     owner.government = "communism".into();
@@ -136,5 +131,5 @@ fn defense_of_the_motherland_still_applies_in_a_city_center() {
         attack(attacker, AttackTarget::City(city), AttackMode::Ranged),
     )
     .unwrap();
-    assert_weariness(&sim, plot, 32, 0);
+    assert_weariness(&sim, plot, 32, 32);
 }

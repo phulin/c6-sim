@@ -763,13 +763,13 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     city(&mut g, 0, 0);
     city(&mut g, 1, 3);
     let bomber = unit(&mut g, 0, "bomber", 0);
-    g.units.get_mut(bomber).unwrap().hp = 1;
+    g.units.get_mut(bomber).unwrap().hp = 50;
     unit(&mut g, 1, "mobile_sam", 4);
     air::reconcile(&r, &mut g);
     air::on_project_completed(&mut g, PlayerId(0), "manhattan_project");
     air::on_project_completed(&mut g, PlayerId(0), "build_nuclear_device");
     let mut expected = g.rng.clone();
-    expected.gameplay.below(11);
+    expected.gameplay.below(12);
     act(
         &r,
         &mut g,
@@ -799,7 +799,7 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     );
     assert_eq!(g.rng, expected);
     let state = &g.systems.diplomacy;
-    assert_eq!(state.weariness[&PlayerId(0)], 192 + 64);
+    assert_eq!(state.weariness[&PlayerId(0)], 240);
     assert_eq!(state.weariness[&PlayerId(1)], 32);
 }
 #[test]
@@ -995,7 +995,7 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
 }
 
 #[test]
-fn nuclear_damage_hits_all_unit_layers_and_only_counts_lethal_damage_as_weariness() {
+fn nuclear_damage_hits_all_unit_layers_without_splash_weariness() {
     use c6_sim::espionage::{MissionState, Spy};
     let (mut rules, mut game) = fixture_with_players(3);
     let actor = PlayerId(0);
@@ -1572,7 +1572,7 @@ fn nuclear_launch_preserves_direct_and_defensive_peace_locks() {
 }
 
 #[test]
-fn nuclear_war_weariness_attributes_one_launch_and_counts_each_casualty() {
+fn nuclear_war_weariness_uses_the_target_owner_and_ignores_blast_casualties() {
     let (rules, mut game) = fixture_with_players(3);
     let launcher = PlayerId(0);
     let neighbor = PlayerId(1);
@@ -1590,11 +1590,11 @@ fn nuclear_war_weariness_attributes_one_launch_and_counts_each_casualty() {
     act(&rules, &mut single, silo_launch(Device::Nuclear));
     assert!(!single.units.contains(casualty));
     let state = &single.systems.diplomacy;
-    assert_eq!(state.weariness[&launcher], 480);
-    assert_eq!(state.weariness[&defender], 200);
+    assert_eq!(state.weariness[&launcher], 624);
+    assert!(!state.weariness.contains_key(&defender));
     assert_eq!(state.weariness_battle_plots[&launcher], PlotId(3));
-    assert_eq!(state.weariness_battle_plots[&defender], PlotId(4));
-    assert_eq!(state.weariness_by_war[&launch_war], 480);
+    assert!(!state.weariness_battle_plots.contains_key(&defender));
+    assert_eq!(state.weariness_by_war[&launch_war], 624);
 
     let second_casualty = unit(&mut game, defender.0, "warrior", 5);
     let neighbor_casualty = unit(&mut game, neighbor.0, "warrior", 3);
@@ -1603,12 +1603,11 @@ fn nuclear_war_weariness_attributes_one_launch_and_counts_each_casualty() {
     assert!(!game.units.contains(second_casualty));
     assert!(!game.units.contains(neighbor_casualty));
     let state = &game.systems.diplomacy;
-    assert_eq!(state.weariness[&launcher], 480);
-    assert_eq!(state.weariness[&defender], 200 + 240);
-    assert_eq!(state.weariness[&neighbor], 240);
-    assert_eq!(state.weariness_by_war[&launch_war], 480);
+    assert_eq!(state.weariness[&launcher], 624);
+    assert!(!state.weariness.contains_key(&defender));
+    assert!(!state.weariness.contains_key(&neighbor));
+    assert_eq!(state.weariness_by_war[&launch_war], 624);
     assert!(!state.weariness_by_war.contains_key(&neighbor_war));
-    assert_eq!(state.weariness_battle_plots[&defender], PlotId(5));
 
     unowned_target.board.get_mut(PlotId(3)).unwrap().owner = None;
     act(
@@ -1617,22 +1616,26 @@ fn nuclear_war_weariness_attributes_one_launch_and_counts_each_casualty() {
         silo_launch(Device::Thermonuclear),
     );
     let state = &unowned_target.systems.diplomacy;
-    assert_eq!(state.weariness[&launcher], 480);
-    assert_eq!(state.weariness_by_war[&neighbor_war], 480);
-    assert!(!state.weariness_by_war.contains_key(&launch_war));
+    assert!(state.weariness_by_war.is_empty());
 }
 #[test]
-fn nuclear_war_weariness_charges_an_intercepted_launch_without_blast_casualties() {
-    let (rules, mut game) = fixture();
+fn blocked_and_detonated_launches_use_the_war_type_at_the_result() {
+    let (rules, mut game) = fixture_with_players(3);
     let launcher = PlayerId(0);
     let defender = PlayerId(1);
+    let neutral = PlayerId(2);
     game.diplomacy.relation_mut(launcher, defender).at_war = false;
     game.world.era = Era::Atomic;
+    game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
+    game.systems.tactics.strongest_ranged.insert(launcher, 80);
     stock_silo(&mut game);
     city(&mut game, defender.0, 3);
-    let sam = unit(&mut game, defender.0, "mobile_sam", 4);
-    let expected = game.rng.clone();
-    let mut sim = nuclear_sim(rules, game);
+    let sam = unit(&mut game, neutral.0, "mobile_sam", 4);
+    let mut detonation = game.clone();
+    detonation.units.get_mut(sam).unwrap().plot = PlotId(8);
+    let mut expected = game.rng.clone();
+    expected.gameplay.below(12);
+    let mut sim = nuclear_sim(rules.clone(), game);
     sim.execute(launcher, engine_silo_launch(Device::Nuclear))
         .unwrap();
     let game = &sim.game;
@@ -1641,13 +1644,25 @@ fn nuclear_war_weariness_charges_an_intercepted_launch_without_blast_casualties(
     assert_eq!(game.systems.air.detonations, 0);
     assert!(game.units.contains(sam));
     let state = &game.systems.diplomacy;
+    assert!(!state.wars.contains_key(&Diplomacy::key(launcher, defender)));
+    assert!(!c6_sim::systems::is_at_war(game, launcher, defender));
+    assert_eq!(diplomacy::grievances(game, defender, launcher), 0);
+    assert_eq!(state.weariness[&launcher], 192);
+    assert_eq!(state.weariness[&defender], 32);
+    assert!(!state.weariness.contains_key(&neutral));
+
+    let mut sim = nuclear_sim(rules, detonation);
+    sim.execute(launcher, engine_silo_launch(Device::Nuclear))
+        .unwrap();
+    let state = &sim.game.systems.diplomacy;
+    assert_eq!(sim.game.systems.air.detonations, 1);
     assert_eq!(
-        state.wars[&Diplomacy::key(launcher, defender)].aggressor,
-        launcher
+        state.wars[&Diplomacy::key(launcher, defender)].kind,
+        diplomacy::WarKind::Nuclear
     );
-    assert_eq!(diplomacy::grievances(game, defender, launcher), 250);
-    assert_eq!(state.weariness[&launcher], 480);
+    assert_eq!(state.weariness[&launcher], 624);
     assert!(!state.weariness.contains_key(&defender));
+    assert!(!state.weariness.contains_key(&neutral));
 }
 
 fn assert_missile_delivery(rules: &Ruleset, game: &mut Game, launch: Command, intercepted: bool) {
@@ -1665,8 +1680,9 @@ fn assert_missile_delivery(rules: &Ruleset, game: &mut Game, launch: Command, in
 }
 
 #[test]
-fn silo_missile_uses_the_strongest_living_owned_ranged_unit() {
+fn authored_silo_uses_the_strongest_living_owned_ranged_unit() {
     let (mut rules, mut game) = fixture();
+    rules.id = "authored-missile-strength".into();
     stock_silo(&mut game);
     unit(&mut game, 1, "anti_air_gun", 4);
     rules.units.get_mut("field_cannon").unwrap().ranged = 200;
@@ -1702,8 +1718,9 @@ fn silo_missile_uses_the_strongest_living_owned_ranged_unit() {
 }
 
 #[test]
-fn submarine_missile_uses_its_own_strength_and_delivery_specific_defenses() {
+fn authored_submarine_uses_its_ranged_strength_against_surface_defenses() {
     let (mut rules, mut game) = fixture();
+    rules.id = "authored-missile-strength".into();
     stock_silo(&mut game);
     game.board.get_mut(PlotId(6)).unwrap().terrain = Terrain::Coast;
     let sub = unit(&mut game, 0, "nuclear_submarine", 6);
@@ -1713,12 +1730,13 @@ fn submarine_missile_uses_its_own_strength_and_delivery_specific_defenses() {
     for device in [Device::Nuclear, Device::Thermonuclear] {
         for (defender, formation, intercepted) in [
             ("anti_air_gun", 1, false),
+            ("battleship", 1, false),
             ("mobile_sam", 1, true),
             ("mobile_sam", 3, false),
             ("missile_cruiser", 3, true),
         ] {
             let mut candidate = game.clone();
-            if defender == "missile_cruiser" {
+            if matches!(defender, "battleship" | "missile_cruiser") {
                 candidate.board.get_mut(PlotId(4)).unwrap().terrain = Terrain::Coast;
             }
             unit(&mut candidate, 1, defender, 4);
@@ -1747,8 +1765,9 @@ fn submarine_missile_uses_its_own_strength_and_delivery_specific_defenses() {
 }
 
 #[test]
-fn missile_defense_uses_the_strongest_battery_with_same_owner_support() {
+fn authored_missile_defense_uses_the_strongest_battery_with_same_owner_support() {
     let (mut rules, mut game) = fixture_with_players(3);
+    rules.id = "authored-missile-strength".into();
     stock_silo(&mut game);
     game.board.get_mut(PlotId(4)).unwrap().terrain = Terrain::Coast;
     game.board.get_mut(PlotId(6)).unwrap().terrain = Terrain::Coast;
@@ -1775,8 +1794,9 @@ fn missile_defense_uses_the_strongest_battery_with_same_owner_support() {
 }
 
 #[test]
-fn missile_defense_requires_a_surface_battery_covering_the_strike_center() {
-    let (rules, mut game) = fixture();
+fn authored_missile_defense_requires_a_surface_battery_covering_the_strike_center() {
+    let (mut rules, mut game) = fixture();
+    rules.id = "authored-missile-strength".into();
     stock_silo(&mut game);
     let launch = silo_launch(Device::Thermonuclear);
     let outside = unit(&mut game, 1, "mobile_sam", 1);
@@ -1802,7 +1822,107 @@ fn missile_defense_requires_a_surface_battery_covering_the_strike_center() {
 }
 
 #[test]
-fn nuclear_war_weariness_requires_an_affected_major_war_and_actual_unit_losses() {
+fn stock_silo_rolls_one_damage_check_and_prefers_the_impact_plot() {
+    let (rules, mut game) = fixture();
+    stock_silo(&mut game);
+    game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
+    let launcher = PlayerId(0);
+    game.systems.tactics.strongest_ranged.insert(launcher, 80);
+    let adjacent = unit(&mut game, 1, "mobile_sam", 4);
+    let mut center = game.clone();
+    unit(&mut center, 1, "anti_air_gun", 3);
+    let mut expected = game.rng.clone();
+    expected.gameplay.below(12);
+    act(&rules, &mut game, silo_launch(Device::Nuclear));
+    act(&rules, &mut center, silo_launch(Device::Nuclear));
+    assert_eq!(game.rng, expected);
+    assert_eq!(center.rng, expected);
+    assert_eq!(game.systems.air.detonations, 0);
+    assert_eq!(center.systems.air.detonations, 1);
+    assert!(game.units.contains(adjacent));
+}
+
+#[test]
+fn stock_submarine_checks_starting_hull_without_applying_missile_damage() {
+    let (rules, mut game) = fixture();
+    stock_silo(&mut game);
+    game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
+    game.board.get_mut(PlotId(6)).unwrap().terrain = Terrain::Coast;
+    let sub = unit(&mut game, 0, "nuclear_submarine", 6);
+    let launch = Command::Launch {
+        launcher: Launcher::NuclearSubmarine(sub),
+        device: Device::Nuclear,
+        plot: PlotId(3),
+    };
+    let mut unopposed = game.clone();
+    unopposed.units.get_mut(sub).unwrap().hp = 49;
+    assert!(air::validate(&rules, &unopposed, PlayerId(0), &launch).is_err());
+    unopposed.units.get_mut(sub).unwrap().hp = 50;
+    assert_missile_delivery(&rules, &mut unopposed, launch.clone(), false);
+    assert_eq!(unopposed.units.get(sub).unwrap().hp, 50);
+
+    unit(&mut game, 1, "anti_air_gun", 4);
+    let mut expected = game.rng.clone();
+    expected.gameplay.below(12);
+    for (hp, detonations) in [(100, 1), (80, 0)] {
+        let mut candidate = game.clone();
+        candidate.units.get_mut(sub).unwrap().hp = hp;
+        act(&rules, &mut candidate, launch.clone());
+        assert_eq!(candidate.rng, expected);
+        assert_eq!(candidate.systems.air.detonations, detonations);
+        assert_eq!(candidate.units.get(sub).unwrap().hp, hp);
+        assert_eq!(candidate.units.get(sub).unwrap().attacks_remaining, 0);
+    }
+    for (draw, detonations) in [(10, 1), (11, 0)] {
+        let seed = (0..)
+            .find(|&seed| c6_sim::rng::Rng::stock_gameplay(seed).below(12) == Some(draw))
+            .unwrap();
+        let mut candidate = game.clone();
+        candidate.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(seed);
+        let mut expected = candidate.rng.clone();
+        expected.gameplay.below(12);
+        act(&rules, &mut candidate, launch.clone());
+        assert_eq!(candidate.rng, expected);
+        assert_eq!(candidate.systems.air.detonations, detonations);
+        assert_eq!(candidate.units.get(sub).unwrap().hp, 100);
+    }
+}
+
+#[test]
+fn air_weariness_counts_the_striker_loss_against_only_the_principal_target() {
+    let (rules, mut game) = fixture_with_players(3);
+    let attacker = PlayerId(0);
+    let defender = PlayerId(1);
+    let interceptor = PlayerId(2);
+    let home = city(&mut game, attacker.0, 0);
+    let target = city(&mut game, defender.0, 3);
+    let bomber = unit(&mut game, attacker.0, "bomber", 0);
+    game.units.get_mut(bomber).unwrap().hp = 1;
+    game.systems.air.aircraft.insert(
+        bomber,
+        air::Aircraft {
+            base: Base::City(home),
+            patrol: None,
+        },
+    );
+    unit(&mut game, interceptor.0, "mobile_sam", 4);
+    act(
+        &rules,
+        &mut game,
+        Command::Strike {
+            unit: bomber,
+            target: Target::City(target),
+        },
+    );
+    assert!(!game.units.contains(bomber));
+    let balances = &game.systems.diplomacy.weariness_by_war;
+    assert_eq!(balances.len(), 2);
+    assert_eq!(balances[&diplomacy::directed_key(attacker, defender)], 80);
+    assert_eq!(balances[&diplomacy::directed_key(defender, attacker)], 32);
+}
+
+#[test]
+fn nuclear_war_weariness_for_an_unmapped_war_can_charge_both_principals() {
     let (rules, mut game) = fixture();
     let launcher = PlayerId(0);
     let defender = PlayerId(1);
@@ -1817,8 +1937,8 @@ fn nuclear_war_weariness_requires_an_affected_major_war_and_actual_unit_losses()
     act(&rules, &mut game, silo_launch(Device::Nuclear));
     assert_eq!(game.cities.get(city).unwrap().population, 8);
     let state = &game.systems.diplomacy;
-    assert_eq!(state.weariness[&launcher], 480);
-    assert!(!state.weariness.contains_key(&defender));
+    assert_eq!(state.weariness[&launcher], 192);
+    assert_eq!(state.weariness[&defender], 32);
 }
 #[test]
 fn nuclear_war_weariness_uses_persistent_directed_balances() {

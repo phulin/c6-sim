@@ -220,11 +220,32 @@ pub(super) fn has_active_denouncement(game: &Game, a: PlayerId, b: PlayerId) -> 
         })
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WarKind {
+    #[default]
+    CasusBelli,
+    Joint,
+    DefensivePact,
+    Suzerain,
+    Emergency,
+    Nuclear,
+    Obligation,
+}
+
+impl WarKind {
+    fn uses_casus_belli(&self) -> bool {
+        *self == Self::CasusBelli
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct War {
     pub aggressor: PlayerId,
     pub started: u32,
     pub casus_belli: CasusBelli,
+    /// Distinguishes starts that have their own War Weariness percentage.
+    #[serde(default, skip_serializing_if = "WarKind::uses_casus_belli")]
+    pub kind: WarKind,
 }
 fn affordable(rules: &Ruleset, game: &Game, who: PlayerId, t: &Terms, gold_cost: i64) -> bool {
     let p = game.players.get(who).unwrap();
@@ -805,6 +826,7 @@ impl WarDeclarationPlan {
             self.actor,
             self.target,
             self.casus_belli,
+            WarKind::CasusBelli,
             self.enkidu_exempt,
         )
         .into_iter()
@@ -827,6 +849,7 @@ fn start_offensive_war(
     actor: PlayerId,
     target: PlayerId,
     casus_belli: CasusBelli,
+    kind: WarKind,
     enkidu_exempt: bool,
 ) -> Option<(PlayerId, PlayerId)> {
     let expels_units = game
@@ -842,6 +865,7 @@ fn start_offensive_war(
         target,
         WarDeclaration::Offensive {
             casus_belli,
+            kind,
             enkidu_exempt,
         },
     );
@@ -852,12 +876,13 @@ fn start_offensive_war(
 enum WarDeclaration<'a> {
     Offensive {
         casus_belli: CasusBelli,
+        kind: WarKind,
         enkidu_exempt: bool,
     },
     Nuclear {
         direct_victims: &'a BTreeSet<PlayerId>,
     },
-    Obligation,
+    Obligation(WarKind),
 }
 
 fn begin_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: WarDeclaration<'_>) {
@@ -867,11 +892,14 @@ fn begin_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
 }
 
 fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: WarDeclaration<'_>) {
-    let offensive = !matches!(declaration, WarDeclaration::Obligation);
-    let casus_belli = match declaration {
-        WarDeclaration::Offensive { casus_belli, .. } => casus_belli,
-        // These starts use the default war weariness and conquest penalties.
-        WarDeclaration::Nuclear { .. } | WarDeclaration::Obligation => CasusBelli::Formal,
+    let offensive = !matches!(declaration, WarDeclaration::Obligation(_));
+    let (casus_belli, kind) = match declaration {
+        WarDeclaration::Offensive {
+            casus_belli, kind, ..
+        } => (casus_belli, kind),
+        // Retain the Casus Belli used by historical records and conquest penalties.
+        WarDeclaration::Nuclear { .. } => (CasusBelli::Formal, WarKind::Nuclear),
+        WarDeclaration::Obligation(kind) => (CasusBelli::Formal, kind),
     };
     let defenders: Vec<_> = if offensive {
         game.systems
@@ -992,6 +1020,7 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
             aggressor: actor,
             started: turn,
             casus_belli,
+            kind,
         },
     );
     if matches!(declaration, WarDeclaration::Offensive { .. }) {
@@ -1075,7 +1104,12 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
         }
     }
     for ally in defenders {
-        begin_war(game, ally, actor, WarDeclaration::Obligation);
+        begin_war(
+            game,
+            ally,
+            actor,
+            WarDeclaration::Obligation(WarKind::DefensivePact),
+        );
     }
 }
 
@@ -1319,7 +1353,12 @@ pub(super) fn align_city_state_wars(game: &mut Game) -> BTreeSet<(PlayerId, Play
                 let old = crate::systems::is_at_war(game, cs, major);
                 let key = Diplomacy::key(cs, major);
                 if war && !old {
-                    begin_war(game, cs, major, WarDeclaration::Obligation);
+                    begin_war(
+                        game,
+                        cs,
+                        major,
+                        WarDeclaration::Obligation(WarKind::Suzerain),
+                    );
                     game.systems.diplomacy.aligned_wars.insert(key, suz);
                 } else if !war && old {
                     end_aligned_war(game, key, &mut ended);
@@ -1554,8 +1593,13 @@ fn apply_extended_terms(
                 return None;
             }
             let casus = joint_casus(game, t, from, to, target);
+            let kind = if t.joint_war_casus.contains_key(&target) {
+                WarKind::CasusBelli
+            } else {
+                WarKind::Joint
+            };
             let exempt = declaration_exemptions[&(from, target)];
-            start_offensive_war(game, from, target, casus, exempt)
+            start_offensive_war(game, from, target, casus, kind, exempt)
         })
         .collect();
     if let Some(kind) = t.alliance {
@@ -2290,7 +2334,12 @@ pub fn enact_war_obligation(
     {
         return Err("war obligation conflicts with existing friendship or peace lock".into());
     }
-    begin_war(game, actor, target, WarDeclaration::Obligation);
+    begin_war(
+        game,
+        actor,
+        target,
+        WarDeclaration::Obligation(WarKind::Obligation),
+    );
     align_city_state_wars(game);
     Ok(())
 }
@@ -2306,7 +2355,12 @@ pub fn enact_emergency_war(game: &mut Game, actor: PlayerId, target: PlayerId) {
         return;
     }
     if !crate::systems::is_at_war(game, actor, target) {
-        begin_war(game, actor, target, WarDeclaration::Obligation);
+        begin_war(
+            game,
+            actor,
+            target,
+            WarDeclaration::Obligation(WarKind::Emergency),
+        );
     } else {
         sever_treaties(game, actor, target);
     }
