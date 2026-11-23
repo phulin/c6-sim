@@ -815,3 +815,60 @@ fn interrupted_leases_keep_actual_acceptance_order_when_proposals_are_reversed()
             .all(|t| t.agreement == proposed_second)
     );
 }
+
+#[test]
+fn stock_no_cap_counts_signed_supply_after_an_export_loses_its_source() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+
+    let (mut sim, city, builder, _) = fixture();
+    let (owner, importer, supplier) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    improve(&mut sim, builder);
+    let export = propose(&mut sim, importer.0, lease("honey"), Terms::default());
+    accept(&mut sim, importer.0, export);
+
+    sim.game
+        .players
+        .get_mut(supplier)
+        .unwrap()
+        .resources
+        .insert("honey".into(), 1);
+    let import = sim.game.systems.diplomacy.offers.len() as u32;
+    d::apply_checked(
+        &sim.rules,
+        &mut sim.game,
+        supplier,
+        Command::Propose {
+            target: owner,
+            give: lease("honey"),
+            receive: Terms::default(),
+            duration: 30,
+        },
+    )
+    .unwrap();
+    accept(&mut sim, owner.0, import);
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
+
+    let mut no_cap = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    no_cap.game.systems.congress.active.push(Enactment {
+        resolution: Resolution::LuxuryPolicy,
+        side: Side::A,
+        target: Target::Resource("honey".into()),
+        expires: no_cap.game.turn + 30,
+    });
+    for branch in [&mut sim, &mut no_cap] {
+        branch.game.units.get_mut(builder).unwrap().movement = MovementPoints::from_whole(2);
+        branch
+            .execute(owner, EngineCommand::RemoveImprovement { builder })
+            .unwrap();
+        assert_eq!(copies(branch, owner.0, "honey"), 1);
+        assert_eq!(copies(branch, importer.0, "honey"), 1);
+    }
+    assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
+    assert_eq!(
+        query::luxury_amenities(&no_cap.rules, &no_cap.game, city),
+        0
+    );
+}
