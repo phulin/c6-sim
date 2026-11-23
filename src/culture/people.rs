@@ -2608,11 +2608,7 @@ pub fn patronage_available(game: &Game, actor: PlayerId, d: &PersonDef) -> bool 
                 .passed
                 .get(&id)
                 .is_some_and(|s| s.contains(&d.id))
-            && p.great_people_points
-                .get(d.class.key())
-                .copied()
-                .unwrap_or(0)
-                >= recruitment_cost(game, id, d)
+            && p.great_people_points.balance(d.class) >= recruitment_cost(game, id, d)
     })
 }
 
@@ -2874,8 +2870,7 @@ impl PersonPass {
             .get_mut(actor)
             .unwrap()
             .great_people_points
-            .entry(class.key().into())
-            .or_default();
+            .balance_mut(class);
         let state = &mut game.systems.culture;
         let stock = state.people_effects.stock_timeline_initialized;
         *points = if stock {
@@ -3043,10 +3038,7 @@ impl RecruitmentPlan {
         let old_points = Payment::Points.balance(player, class);
         match payment {
             Payment::Points => {
-                let points = player
-                    .great_people_points
-                    .entry(class.key().into())
-                    .or_default();
+                let points = player.great_people_points.balance_mut(class);
                 *points = if stock {
                     points.saturating_sub(cost).max(0)
                 } else {
@@ -3055,11 +3047,11 @@ impl RecruitmentPlan {
             }
             Payment::Gold => {
                 player.gold -= cost;
-                player.great_people_points.insert(class.key().into(), 0);
+                player.great_people_points.insert_class(class, 0);
             }
             Payment::Faith => {
                 player.faith -= cost;
-                player.great_people_points.insert(class.key().into(), 0);
+                player.great_people_points.insert_class(class, 0);
             }
         }
         let points_changed = Payment::Points.balance(player, class) != old_points;
@@ -3967,7 +3959,7 @@ pub fn great_people_points_per_turn(
         &mut percent,
     );
     for (class, n) in &mut points {
-        if crate::congress::great_person_points_blocked(game, class.key()) {
+        if crate::congress::great_person_points_blocked(game, *class) {
             *n = 0;
             continue;
         }
@@ -4225,16 +4217,10 @@ mod stock_timeline_tests {
         let discounted = cost - cost / 500 * 100;
         assert!(!stock_can_pass(&rules, &game, actor, current));
         add_empire(&mut game, actor, EmpireBonusKind::FreePeoplePoints, cost);
-        crate::culture::earn_person_points(&rules, &mut game, actor, class.key(), 1);
+        crate::culture::earn_person_points(&rules, &mut game, actor, class, 1);
         assert_eq!(stock_claimant(&game, current), Some(actor));
         for (rival, extra) in [(first_rival, 17), (PlayerId(2), 17), (PlayerId(3), 16)] {
-            crate::culture::earn_person_points(
-                &rules,
-                &mut game,
-                rival,
-                class.key(),
-                discounted + extra,
-            );
+            crate::culture::earn_person_points(&rules, &mut game, rival, class, discounted + extra);
         }
         let rng = game.rng.gameplay.clone();
         let mut sim = Simulator::new(rules.clone(), game).unwrap();
@@ -4298,7 +4284,7 @@ mod stock_timeline_tests {
         game.systems.culture.skipped.insert(past.id.clone());
         assert_eq!(stock_prophet_timeline_count(&game), 2);
         let cost = stock_shared_cost(&game, current);
-        crate::culture::earn_person_points(&rules, &mut game, actor, class.key(), cost);
+        crate::culture::earn_person_points(&rules, &mut game, actor, class, cost);
         let rng = game.rng.gameplay.clone();
 
         PersonPass::prepare(&rules, &game, actor, class)

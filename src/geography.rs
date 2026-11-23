@@ -1479,8 +1479,11 @@ pub fn turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                 .any(|p| game.board.get(*p).is_some_and(|t| t.owner == Some(actor)))
     });
     if zhangye {
-        for key in ["general", "merchant"] {
-            crate::culture::earn_person_points(rules, game, actor, key, 200);
+        for class in [
+            crate::culture::Class::General,
+            crate::culture::Class::Merchant,
+        ] {
+            crate::culture::earn_person_points(rules, game, actor, class, 200);
         }
     }
     let units: Vec<_> = game

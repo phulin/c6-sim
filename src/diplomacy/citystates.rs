@@ -1929,9 +1929,9 @@ pub fn on_citystate_event(
                 )
             {
                 let class = if attacker.domain == crate::rules::Domain::Sea {
-                    "admiral"
+                    crate::culture::Class::Admiral
                 } else {
-                    "general"
+                    crate::culture::Class::General
                 };
                 crate::culture::earn_person_points(
                     rules,

@@ -281,7 +281,7 @@ pub struct Player {
     /// Founded religion; current empire majority is derived from owned cities.
     pub religion: Option<ReligionId>,
     pub pantheon: Option<Key>,
-    pub great_people_points: BTreeMap<Key, i32>,
+    pub great_people_points: crate::culture::GreatPersonPoints,
     pub governors: Vec<Governor>,
     pub governor_titles: u32,
     pub diplomatic_favor: i32,

@@ -1052,7 +1052,7 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         }
     }
     if golden_dedication(game, actor, Dedication::Exodus) {
-        crate::culture::earn_person_points(rules, game, actor, "prophet", 400);
+        crate::culture::earn_person_points(rules, game, actor, crate::culture::Class::Prophet, 400);
     }
     for (key, points) in milestones {
         if game

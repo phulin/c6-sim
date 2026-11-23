@@ -252,7 +252,7 @@ mod tests {
         player.faith = 4000;
         add_empire(&mut game, ARABIA, EmpireBonusKind::FreePeoplePoints, 100);
         let cost = stock_shared_cost(&game, first);
-        crate::culture::earn_person_points(&rules, &mut game, RIVAL, class.key(), cost);
+        crate::culture::earn_person_points(&rules, &mut game, RIVAL, class, cost);
 
         prepare_recruitment(&rules, &game, RIVAL, class, &Payment::Points)
             .unwrap()
@@ -563,7 +563,7 @@ mod tests {
         let class = Class::Prophet;
         let candidate = active_race_candidate(&game, class).unwrap();
         let cost = stock_shared_cost(&game, candidate);
-        crate::culture::earn_person_points(&rules, &mut game, ARABIA, class.key(), cost);
+        crate::culture::earn_person_points(&rules, &mut game, ARABIA, class, cost);
         let command = Command::Recruit {
             class,
             payment: Payment::Points,

@@ -89,7 +89,7 @@ pub(crate) fn award_points(
     if let Some(economy) = &project.district_economy {
         award_district_points(rules, game, actor, economy);
     } else if let Some(class) = &project.great_person_class {
-        crate::culture::award_project_person_points(
+        crate::culture::award_named_project_person_points(
             rules,
             game,
             actor,
@@ -118,6 +118,6 @@ fn award_district_points(
         let points = base_award
             .saturating_mul(i64::from(percent))
             .min(i64::from(i32::MAX)) as i32;
-        crate::culture::award_project_person_points(rules, game, actor, class.key(), points);
+        crate::culture::award_project_person_points(rules, game, actor, class, points);
     }
 }

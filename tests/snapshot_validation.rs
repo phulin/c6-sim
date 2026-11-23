@@ -60,6 +60,39 @@ fn snapshot_preserves_the_current_gameplay_stream() {
 }
 
 #[test]
+fn snapshot_preserves_authored_great_person_points() {
+    use c6_sim::culture::Class;
+
+    let sim = simulator();
+    let mut snapshot: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let path = "/game/players/slots/0/great_people_points";
+    let authored = serde_json::json!({"great_scientist": 100, "writer": 0});
+    *snapshot.pointer_mut(path).unwrap() = authored.clone();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot.to_string()).unwrap();
+    let points = &restored
+        .game
+        .players
+        .get(PlayerId(0))
+        .unwrap()
+        .great_people_points;
+    assert_eq!(points.get_class(Class::Writer), Some(&0));
+    assert_eq!(points.get_class(Class::Scientist), None);
+    assert_eq!(points["great_scientist"], 100);
+    let saved: Value = serde_json::from_str(&restored.snapshot_json().unwrap()).unwrap();
+    assert_eq!(saved.pointer(path), Some(&authored));
+
+    for key in ["great_scientist", "writer"] {
+        let mut malformed = snapshot.clone();
+        malformed.pointer_mut(path).unwrap()[key] = (-1).into();
+        let result = Simulator::from_snapshot_json(sim.rules.clone(), &malformed.to_string());
+        assert!(matches!(
+            result,
+            Err(Error::Snapshot(message)) if message.contains("negative player progress or stock")
+        ));
+    }
+}
+
+#[test]
 fn snapshot_preserves_explicit_river_order_and_rebuilds_the_selected_rivers_history() {
     use c6_sim::environment::{resolve_river_flood, river_flood_count};
 

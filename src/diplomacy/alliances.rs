@@ -1,4 +1,5 @@
 use super::*;
+use crate::culture::Class;
 
 const LEVEL_TWO_EXPERIENCE: u32 = 8000;
 const LEVEL_THREE_EXPERIENCE: u32 = 24000;
@@ -400,13 +401,13 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                                 .and_then(|u| u.replaces.as_deref())
                                 .unwrap_or(&d.kind)
                             {
-                                "campus" => Some("scientist"),
-                                "theater_square" => Some("writer"),
-                                "holy_site" => Some("prophet"),
-                                "commercial_hub" => Some("merchant"),
-                                "harbor" => Some("admiral"),
-                                "encampment" => Some("general"),
-                                "industrial_zone" => Some("engineer"),
+                                "campus" => Some(Class::Scientist),
+                                "theater_square" => Some(Class::Writer),
+                                "holy_site" => Some(Class::Prophet),
+                                "commercial_hub" => Some(Class::Merchant),
+                                "harbor" => Some(Class::Admiral),
+                                "encampment" => Some(Class::General),
+                                "industrial_zone" => Some(Class::Engineer),
                                 _ => None,
                             }
                         })
@@ -414,8 +415,8 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                     let points: Vec<_> = points
                         .into_iter()
                         .flat_map(|p| {
-                            if p == "writer" {
-                                vec!["writer", "artist", "musician"]
+                            if p == Class::Writer {
+                                vec![Class::Writer, Class::Artist, Class::Musician]
                             } else {
                                 vec![p]
                             }

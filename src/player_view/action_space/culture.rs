@@ -105,7 +105,7 @@ mod tests {
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let actor = game.active_player;
         let foreign = PlayerId(1);
-        crate::culture::earn_person_points(&rules, &mut game, actor, "writer", 100_000);
+        crate::culture::earn_person_points(&rules, &mut game, actor, Class::Writer, 100_000);
         let player = game.players.get_mut(actor).unwrap();
         player.met.insert(foreign);
         let plot = game.units.get(player.units[0]).unwrap().plot;

@@ -93,7 +93,7 @@ pub fn project_completed(r: &Ruleset, g: &mut Game, actor: PlayerId, _city: City
                 Class::Artist,
                 Class::Musician,
             ] {
-                crate::culture::award_project_person_points(r, g, actor, class.key(), cost / 5);
+                crate::culture::award_project_person_points(r, g, actor, class, cost / 5);
             }
         }
         _ => {}
