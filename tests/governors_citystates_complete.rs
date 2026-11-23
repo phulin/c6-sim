@@ -220,13 +220,9 @@ fn levy_options_only_offer_an_executable_quote() {
         game,
     };
     let assert_offer = |sim: &mut Simulator, expected| {
-        let diplomacy = d::observe_with_rules(&sim.rules, &sim.game, actor);
-        assert_eq!(
-            diplomacy.governors_citystates.city_states[0].levy_gold,
-            expected
-        );
         let session = sim.decision_session();
         let view = session.player_view().unwrap();
+        assert_eq!(view.levy_quote(cs), expected);
         assert_eq!(
             view.diplomatic_availability(&levy),
             expected.map(|_| Availability::Known)

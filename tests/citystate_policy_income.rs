@@ -3,7 +3,6 @@
 mod configuration_fixture;
 use crate::owner_activation::next_activation;
 use c6_sim::{
-    action_space::Knowledge,
     civilization,
     diplomacy::{self, Terms},
     engine::{Command, Simulator},
@@ -683,13 +682,16 @@ fn pure_queries_snapshot_and_failed_selection_preserve_all_rng_and_state() {
     );
 }
 fn budget(s: &Simulator) -> i64 {
-    let Knowledge::Known(b) = diplomacy::observe_with_rules(&s.rules, &s.game, A)
-        .eligibility
-        .budget
-    else {
-        panic!("owned budget")
+    let mut game = s.game.clone();
+    game.active_player = A;
+    let sim = Simulator {
+        rules: Arc::clone(&s.rules),
+        game,
     };
-    b.net_income
+    sim.player_view()
+        .unwrap()
+        .diplomatic_terms_budget()
+        .net_income
 }
 #[test]
 fn installment_budget_matches_checked_offers_and_rechecks_income_on_consent() {

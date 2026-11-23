@@ -441,7 +441,7 @@ fn completed_factory_supplies_production_to_later_cities_in_the_same_activation(
 
 #[test]
 fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
-    use c6_sim::{action_space::Knowledge, diplomacy};
+    use c6_sim::diplomacy;
 
     let (rules, mut game, actor, city) = fixture();
     let rival = game.players.ids().find(|&p| p != actor).unwrap();
@@ -463,13 +463,13 @@ fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
     game.cities.get_mut(city).unwrap().districts.push(district);
 
     let projected = |rules: &Ruleset, game: &Game| {
-        let Knowledge::Known(budget) = diplomacy::observe_with_rules(rules, game, actor)
-            .eligibility
-            .budget
-        else {
-            panic!("missing own budget");
+        let mut game = game.clone();
+        game.active_player = actor;
+        let sim = Simulator {
+            rules: Arc::new(rules.clone()),
+            game,
         };
-        budget
+        sim.player_view().unwrap().diplomatic_terms_budget()
     };
     let mut free_campus = rules.clone();
     free_campus.districts.get_mut("campus").unwrap().maintenance = 0;

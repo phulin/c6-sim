@@ -860,125 +860,24 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
         record_promise_offense(game, offender, victim, PromiseKind::MoveTroops);
     }
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Observation {
-    pub eligibility: DiplomacyEligibility,
-    pub governors_citystates: GovernorCitystateObservation,
-    pub conquests: Vec<Conquest>,
-    pub offers: BTreeMap<u32, Offer>,
-    pub treaties: Vec<Treaty>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub gold_installments: BTreeMap<u32, GoldInstallments>,
-    pub alliances: BTreeMap<u64, Alliance>,
-    /// Derived progress for the same participant-owned alliance records.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub alliance_progress: BTreeMap<u64, AllianceProgress>,
-    pub promises: BTreeMap<u32, Promise>,
-    pub missions: Vec<DiplomaticMission>,
-    pub grievances: Vec<Grievance>,
-    pub weariness: i32,
-    pub gossip: Vec<Gossip>,
-}
-pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
-    observe_with_city_facts(rules, game, actor, None)
+/// The capture facts disclosed to a participant or a recipient of matching Gossip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ConquestReport {
+    pub city: CityId,
+    pub conqueror: PlayerId,
+    pub victim: PlayerId,
+    pub founder: PlayerId,
+    pub turn: u32,
 }
 
-pub(super) fn observe_with_city_facts(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    city_facts: Option<Vec<(CityId, crate::query::CityYieldFacts)>>,
-) -> Observation {
-    let s = &game.systems.diplomacy;
-    let alliances: BTreeMap<_, _> = s
-        .alliances
-        .iter()
-        .filter(|(_, a)| a.partner(actor).is_some())
-        .map(|(&key, a)| (key, a.clone()))
-        .collect();
-    let alliance_progress = alliances
-        .iter()
-        .map(|(&key, a)| (key, a.progress(game)))
-        .collect();
-    Observation {
-        eligibility:observe_eligibility(rules,game,actor),
-        governors_citystates: super::citystates::observe_governors_citystates_with(
-            rules, game, actor, city_facts,
-        ),
-        conquests: s
-            .conquests
-            .iter()
-            .filter(|c| {
-                c.conqueror == actor
-                    || c.victim == actor
-                    || s.gossip.iter().any(|g| {
-                        g.recipients.contains(&actor) && g.subject==c.conqueror && g.turn==c.turn
-                            && matches!(g.kind,GossipKind::CityCaptured{city,previous_owner} if city==c.city && previous_owner==c.victim)
-                    })
-            })
-            .map(|conquest| {
-                let mut visible = conquest.clone();
-                visible.city_state_observers.clear();
-                visible
-            })
-            .collect(),
-        offers: s
-            .offers
-            .iter()
-            .enumerate()
-            .filter(|(_, o)| o.proposer == actor || o.target == actor)
-            .map(|(i, o)| (i as u32, o.clone()))
-            .collect(),
-        treaties: s
-            .treaties
-            .iter()
-            .filter(|t| t.from == actor || t.to == actor)
-            .cloned()
-            .collect(),
-        gold_installments: s
-            .treaties
-            .iter()
-            .filter(|t| t.from == actor || t.to == actor)
-            .filter_map(|t| {
-                s.gold_installments
-                    .get(&t.agreement)
-                    .map(|&gold| (t.agreement, gold))
-            })
-            .collect(),
-        alliances,
-        alliance_progress,
-        promises: s
-            .promises
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.by == actor || p.to == actor)
-            .map(|(i, p)| (i as u32, p.clone()))
-            .collect(),
-        missions: s
-            .missions
-            .values()
-            .filter(|m| m.from == actor || m.to == actor)
-            .cloned()
-            .collect(),
-        grievances: s
-            .grievances
-            .iter()
-            .filter(|g| g.victim == actor || g.offender == actor)
-            .cloned()
-            .collect(),
-        weariness: s.weariness.get(&actor).copied().unwrap_or(0),
-        gossip: s
-            .gossip
-            .iter()
-            .filter(|g| g.recipients.contains(&actor))
-            .map(|g| {
-                let mut g = g.clone();
-                g.recipients = [actor].into();
-                g
-            })
-            .collect(),
-    }
+/// Gossip received by the active player.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct GossipReport<'g> {
+    pub turn: u32,
+    pub subject: PlayerId,
+    pub kind: &'g GossipKind,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum GossipKind {
     CityCaptured {

@@ -326,13 +326,10 @@ fn major_diplomacy_does_not_disclose_issuer_grants_or_other_recipients_quests() 
         .unwrap()
         .technologies
         .insert("private_recipient_research".into());
-    let major = d::observe(&sim.rules, &sim.game, MAJOR);
-    assert!(major.eligibility.quest_offers.is_empty());
-    let json = serde_json::to_string(&major).unwrap();
-    assert!(!json.contains("private_recipient_quest"));
-    assert!(!json.contains("private_recipient_research"));
     sim.game.active_player = MAJOR;
     let view = sim.player_view().unwrap();
+    assert!(view.city_state_quest(ISSUER).is_none());
+    assert!(view.issued_city_state_quest(OTHER).is_none());
     assert!(view.diplomatic_quest_options(MAJOR).is_empty());
     assert!(view.diplomatic_quest_options(OTHER).is_empty());
     assert!(
@@ -351,10 +348,17 @@ fn major_diplomacy_does_not_disclose_issuer_grants_or_other_recipients_quests() 
     assert!(!json.contains("private_recipient_quest"));
     assert!(!json.contains("private_recipient_research"));
 
-    let issuer = d::observe(&sim.rules, &sim.game, ISSUER);
-    assert!(!issuer.eligibility.quest_offers.is_empty());
-    let mut historical = serde_json::to_value(issuer.eligibility).unwrap();
-    historical.as_object_mut().unwrap().remove("quest_offers");
-    let legacy: d::DiplomacyEligibility = serde_json::from_value(historical).unwrap();
-    assert!(legacy.quest_offers.is_empty());
+    sim.game.active_player = ISSUER;
+    let issuer = sim.player_view().unwrap();
+    assert!(!issuer.diplomatic_quest_options(MAJOR).is_empty());
+    assert_eq!(
+        issuer.issued_city_state_quest(OTHER),
+        Some(&Quest::Research("private_recipient_quest".into()))
+    );
+
+    sim.game.active_player = OTHER;
+    assert_eq!(
+        sim.player_view().unwrap().city_state_quest(ISSUER),
+        Some(&Quest::Research("private_recipient_quest".into()))
+    );
 }

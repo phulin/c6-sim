@@ -1,11 +1,216 @@
 use super::PlayerView;
 use crate::{
-    action_space::{Availability, Family},
-    diplomacy::{BorrowedDiplomacy, Command, DecisionScope, GovernorKind},
-    ids::PlayerId,
+    action_space::{Availability, Family, TermsBudget},
+    diplomacy::{
+        self, Alliance, AllianceProgress, BorrowedDiplomacy, Command, ConquestReport,
+        DecisionScope, Denouncement, DiplomaticIncident, DiplomaticMission, GoldInstallments,
+        GossipKind, GossipReport, GovernorKind, Grievance, LoyaltyBreakdown, Offer, Promise, Quest,
+        Treaty,
+    },
+    ids::{CityId, PlayerId},
+    model::Diplomacy,
 };
 
-impl PlayerView<'_> {
+impl<'g> PlayerView<'g> {
+    /// Historical or pending offer involving the active player.
+    pub fn diplomatic_offer(&self, id: u32) -> Option<&'g Offer> {
+        self.game
+            .systems
+            .diplomacy
+            .offers
+            .get(id as usize)
+            .filter(|offer| offer.proposer == self.actor || offer.target == self.actor)
+    }
+
+    /// Historical or pending promise involving the active player.
+    pub fn diplomatic_promise(&self, id: u32) -> Option<&'g Promise> {
+        self.game
+            .systems
+            .diplomacy
+            .promises
+            .get(id as usize)
+            .filter(|promise| promise.by == self.actor || promise.to == self.actor)
+    }
+
+    /// This player's outgoing and incoming diplomatic missions with the other party.
+    pub fn diplomatic_missions(
+        &self,
+        peer: PlayerId,
+    ) -> impl Iterator<Item = &'g DiplomaticMission> + use<'g> {
+        let state = &self.game.systems.diplomacy;
+        let mut pairs = [(self.actor, peer), (peer, self.actor)];
+        pairs.sort_unstable();
+        pairs.into_iter().filter_map(move |(from, to)| {
+            if from == to {
+                return None;
+            }
+            state
+                .missions
+                .get(&diplomacy::directed_key(from, to))
+                .filter(|mission| mission.from == from && mission.to == to)
+        })
+    }
+
+    /// Denouncements between this player and one met peer.
+    pub fn diplomatic_denouncements(
+        &self,
+        peer: PlayerId,
+    ) -> impl Iterator<Item = &'g Denouncement> + use<'g> {
+        let (actor, state) = (self.actor, &self.game.systems.diplomacy);
+        (peer != actor && self.player.met.contains(&peer) && self.game.players.get(peer).is_some())
+            .then_some(())
+            .into_iter()
+            .flat_map(move |()| diplomacy::pair_denouncements(state, actor, peer))
+    }
+
+    /// Historical or active Alliance with one partner.
+    pub fn diplomatic_alliance(&self, partner: PlayerId) -> Option<&'g Alliance> {
+        self.game
+            .systems
+            .diplomacy
+            .alliances
+            .get(&Diplomacy::key(self.actor, partner))
+            .filter(|alliance| alliance.partner(self.actor) == Some(partner))
+    }
+
+    /// Level and rewards of the active player's Alliance with one partner.
+    pub fn alliance_progress(&self, partner: PlayerId) -> Option<AllianceProgress> {
+        Some(self.diplomatic_alliance(partner)?.progress(self.game))
+    }
+
+    /// Directional terms of one accepted deal involving this player.
+    pub fn diplomatic_treaties(
+        &self,
+        agreement: u32,
+    ) -> impl Iterator<Item = &'g Treaty> + use<'g> {
+        let actor = self.actor;
+        self.game
+            .systems
+            .diplomacy
+            .treaties
+            .iter()
+            .filter(move |treaty| {
+                treaty.agreement == agreement && (treaty.from == actor || treaty.to == actor)
+            })
+    }
+
+    /// Gold per Turn schedule disclosed to the parties to an accepted deal.
+    pub fn diplomatic_gold_installments(&self, agreement: u32) -> Option<GoldInstallments> {
+        self.diplomatic_treaties(agreement).next()?;
+        self.game
+            .systems
+            .diplomacy
+            .gold_installments
+            .get(&agreement)
+            .copied()
+    }
+
+    /// The active player's projected treasury, recurring income, and installments.
+    pub fn diplomatic_terms_budget(&self) -> TermsBudget {
+        diplomacy::project_terms_budget(self.rules, self.game, self.actor)
+            .expect("the active player exists")
+    }
+
+    /// Payable Gold in hundredths for a selectable Levy Army order.
+    pub fn levy_quote(&self, city_state: PlayerId) -> Option<i32> {
+        self.diplomacy()?.levy_quote(city_state)
+    }
+
+    /// A quest issued by a met city-state to the active player.
+    pub fn city_state_quest(&self, issuer: PlayerId) -> Option<&'g Quest> {
+        if !self.player.met.contains(&issuer) {
+            return None;
+        }
+        self.game
+            .systems
+            .diplomacy
+            .city_states
+            .get(&issuer)?
+            .quests
+            .get(&self.actor)
+    }
+
+    /// The active city-state's current quest for the named recipient.
+    pub fn issued_city_state_quest(&self, recipient: PlayerId) -> Option<&'g Quest> {
+        self.game
+            .systems
+            .diplomacy
+            .city_states
+            .get(&self.actor)?
+            .quests
+            .get(&recipient)
+    }
+
+    /// Current Loyalty breakdown of one owned city.
+    pub fn city_loyalty(&self, city: CityId) -> Option<LoyaltyBreakdown> {
+        self.owned_city(city)?;
+        Some(diplomacy::loyalty_breakdown(self.rules, self.game, city))
+    }
+
+    /// Incidents recorded against the active player.
+    pub fn diplomatic_incidents(&self) -> impl Iterator<Item = &'g DiplomaticIncident> + use<'g> {
+        let actor = self.actor;
+        self.game
+            .systems
+            .diplomacy
+            .incidents
+            .iter()
+            .filter(move |incident| incident.victim == actor)
+    }
+
+    /// Grievance records involving the active player.
+    pub fn diplomatic_grievances(&self) -> impl Iterator<Item = &'g Grievance> + use<'g> {
+        let actor = self.actor;
+        self.game
+            .systems
+            .diplomacy
+            .grievances
+            .iter()
+            .filter(move |grievance| grievance.victim == actor || grievance.offender == actor)
+    }
+
+    /// Conquests in which this player took part or for which they received Gossip.
+    pub fn conquest_reports(&self) -> impl Iterator<Item = ConquestReport> + use<'g> {
+        let (actor, state) = (self.actor, &self.game.systems.diplomacy);
+        state.conquests.iter().filter_map(move |conquest| {
+            let disclosed = conquest.conqueror == actor
+                || conquest.victim == actor
+                || state.gossip.iter().any(|gossip| {
+                    gossip.subject == conquest.conqueror
+                        && gossip.turn == conquest.turn
+                        && gossip.recipients.contains(&actor)
+                        && matches!(
+                            gossip.kind,
+                            GossipKind::CityCaptured { city, previous_owner }
+                                if city == conquest.city && previous_owner == conquest.victim
+                        )
+                });
+            disclosed.then_some(ConquestReport {
+                city: conquest.city,
+                conqueror: conquest.conqueror,
+                victim: conquest.victim,
+                founder: conquest.founder,
+                turn: conquest.turn,
+            })
+        })
+    }
+
+    /// Gossip disclosed to the active player when the reported event occurred.
+    pub fn diplomatic_gossip(&self) -> impl Iterator<Item = GossipReport<'g>> + use<'g> {
+        let actor = self.actor;
+        self.game
+            .systems
+            .diplomacy
+            .gossip
+            .iter()
+            .filter(move |gossip| gossip.recipients.contains(&actor))
+            .map(|gossip| GossipReport {
+                turn: gossip.turn,
+                subject: gossip.subject,
+                kind: &gossip.kind,
+            })
+    }
+
     fn diplomacy(&self) -> Option<BorrowedDiplomacy<'_>> {
         if !self.can_offer_unit_orders() {
             return None;

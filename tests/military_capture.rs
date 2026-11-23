@@ -388,25 +388,20 @@ fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() 
 
     let outsider = add_major(&mut sim);
     diplomacy::add_grievances(&mut sim.game, outsider, founder, 87, "unrelated grievance");
-    let observed = diplomacy::observe(&sim.rules, &sim.game, owner);
-    assert_eq!(observed.governors_citystates.loyalty[&city], ceded);
+    sim.game.active_player = owner;
+    let observed = sim.player_view().unwrap();
+    assert_eq!(observed.city_loyalty(city), Some(ceded));
     assert!(
         !observed
-            .grievances
-            .iter()
+            .diplomatic_grievances()
             .any(|g| g.victim == outsider || g.offender == outsider)
     );
-    let outsider_view = diplomacy::observe(&sim.rules, &sim.game, outsider);
+    sim.game.active_player = outsider;
+    let outsider_view = sim.player_view().unwrap();
+    assert!(outsider_view.city_loyalty(city).is_none());
     assert!(
         !outsider_view
-            .governors_citystates
-            .loyalty
-            .contains_key(&city)
-    );
-    assert!(
-        !outsider_view
-            .grievances
-            .iter()
+            .diplomatic_grievances()
             .any(|g| g.victim == owner || g.offender == owner)
     );
 

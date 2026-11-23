@@ -80,9 +80,10 @@ impl<'a> BorrowedDiplomacy<'a> {
             Command::SendEnvoy { city_state } => {
                 self.can_send_envoy(*city_state).then_some(Admission::Known)
             }
-            Command::LevyArmy { city_state } => {
-                self.can_levy(*city_state).then_some(Admission::Known)
-            }
+            Command::LevyArmy { city_state } => self
+                .levy_quote(*city_state)
+                .is_some()
+                .then_some(Admission::Known),
             Command::Denounce { target } => self
                 .peer(*target)?
                 .can_denounce()
@@ -236,9 +237,13 @@ impl<'a> BorrowedDiplomacy<'a> {
         EnvoyDispatch::validate(self.game, self.actor, city_state).is_ok()
     }
 
-    fn can_levy(&self, city_state: PlayerId) -> bool {
-        self.state().city_states.contains_key(&city_state)
-            && levy_offer_gold(self.rules, self.game, self.actor, city_state).is_some()
+    pub(crate) fn levy_quote(&self, city_state: PlayerId) -> Option<i32> {
+        if self.player.kind != PlayerKind::Major
+            || !self.state().city_states.contains_key(&city_state)
+        {
+            return None;
+        }
+        levy_offer_gold(self.rules, self.game, self.actor, city_state)
     }
 
     pub(crate) fn peer_options(&self, target: PlayerId) -> Vec<Family> {
@@ -281,7 +286,7 @@ impl<'a> BorrowedDiplomacy<'a> {
                 &mut out,
                 target,
                 self.can_send_envoy(target),
-                self.can_levy(target),
+                self.levy_quote(target).is_some(),
             );
         }
         relationship_families(

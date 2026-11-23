@@ -59,6 +59,14 @@ fn round_trip(sim: &mut Simulator) {
     *sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert_eq!(sim.snapshot_json().unwrap(), snapshot);
 }
+fn simulator_for(rules: &Arc<Ruleset>, game: &Game, actor: PlayerId) -> Simulator {
+    let mut game = game.clone();
+    game.active_player = actor;
+    Simulator {
+        rules: Arc::clone(rules),
+        game,
+    }
+}
 fn advance_diplomacy(sim: &mut Simulator, turn: u32) {
     while sim.game.turn < turn {
         sim.game.turn += 1;
@@ -379,10 +387,11 @@ fn alliances_gain_levels_keep_experience_and_apply_typed_benefits() {
     assert!(d::alliance_shared_visibility(&g, PlayerId(0), PlayerId(1)));
 }
 #[test]
-fn missions_are_pending_and_directional_observations_exclude_other_deals() {
+fn missions_are_pending_and_participant_views_exclude_other_deals() {
     use c6_sim::{espionage, trade::TradeRoute};
 
     let (r, mut g) = fixture();
+    let r = Arc::new(r);
     act(
         &r,
         &mut g,
@@ -393,7 +402,14 @@ fn missions_are_pending_and_directional_observations_exclude_other_deals() {
         },
     );
     assert_eq!(d::diplomatic_visibility(&g, PlayerId(0), PlayerId(1)), 0);
-    assert!(d::observe(&r, &g, PlayerId(2)).offers.is_empty());
+    let stranger = simulator_for(&r, &g, PlayerId(2));
+    assert!(
+        stranger
+            .player_view()
+            .unwrap()
+            .diplomatic_offer(0)
+            .is_none()
+    );
     act(
         &r,
         &mut g,
@@ -405,13 +421,24 @@ fn missions_are_pending_and_directional_observations_exclude_other_deals() {
     );
     assert_eq!(d::diplomatic_visibility(&g, PlayerId(0), PlayerId(1)), 1);
     assert_eq!(d::diplomatic_visibility(&g, PlayerId(1), PlayerId(0)), 0);
-    assert!(d::observe(&r, &g, PlayerId(2)).missions.is_empty());
+    let stranger = simulator_for(&r, &g, PlayerId(2));
+    let view = stranger.player_view().unwrap();
+    assert!(view.diplomatic_missions(PlayerId(0)).next().is_none());
+    assert!(view.diplomatic_missions(PlayerId(1)).next().is_none());
     let snapshot = serde_json::to_string(&g).unwrap();
     let restored: Game = serde_json::from_str(&snapshot).unwrap();
-    assert_eq!(
-        serde_json::to_value(d::observe(&r, &g, PlayerId(0))).unwrap(),
-        serde_json::to_value(d::observe(&r, &restored, PlayerId(0))).unwrap()
-    );
+    let missions = |game| {
+        let sim = simulator_for(&r, game, PlayerId(0));
+        let view = sim.player_view().unwrap();
+        let records: Vec<_> = view.diplomatic_missions(PlayerId(1)).collect();
+        assert_eq!(records.len(), 1);
+        assert_eq!(
+            view.diplomatic_offer(0).unwrap().outcome,
+            Some(OfferOutcome::Accepted)
+        );
+        serde_json::to_value(records).unwrap()
+    };
+    assert_eq!(missions(&g), missions(&restored));
 
     let observer = PlayerId(0);
     let target = PlayerId(1);
@@ -634,22 +661,22 @@ fn engine_denouncement_ends_both_missions_and_opens_a_formal_war_window() {
     assert_eq!(sim.game.systems.diplomacy.denouncements.len(), 1);
     for (from, to) in [(actor, target), (target, actor)] {
         assert_eq!(d::diplomatic_visibility(&sim.game, from, to), 0);
-        let view = d::observe_with_rules(&sim.rules, &sim.game, from);
-        let records = &view.eligibility.peers[&to].denouncements;
-        assert_eq!(records.len(), 1);
-        let record = &records[0];
+        sim.game.active_player = from;
+        let view = sim.player_view().unwrap();
+        let mut records = view.diplomatic_denouncements(to);
+        let record = records.next().unwrap();
+        assert!(records.next().is_none());
         assert_eq!(
             (record.by, record.since, record.until),
             (actor, since, since + 30)
         );
     }
-    let third_party = d::observe_with_rules(&sim.rules, &sim.game, PlayerId(2));
+    sim.game.active_player = PlayerId(2);
+    let third_party = sim.player_view().unwrap();
     assert!(
         third_party
-            .eligibility
-            .peers
-            .values()
-            .all(|peer| peer.denouncements.is_empty())
+            .known_players()
+            .all(|(peer, _)| third_party.diplomatic_denouncements(peer).next().is_none())
     );
 
     for (from, to) in [(actor, target), (target, actor)] {
@@ -786,7 +813,16 @@ fn promise_responses_check_actor_and_refunds_saturate() {
         )
         .unwrap();
     assert_eq!(report.events[0], "Diplomatic action completed");
-    let pending = &sim.game.systems.diplomacy.promises[0];
+    let stranger = simulator_for(&sim.rules, &sim.game, PlayerId(2));
+    assert!(
+        stranger
+            .player_view()
+            .unwrap()
+            .diplomatic_promise(0)
+            .is_none()
+    );
+    let view = sim.player_view().unwrap();
+    let pending = view.diplomatic_promise(0).unwrap();
     assert_eq!(
         (pending.by, pending.to, pending.source_occurrence),
         (responder, requester, 1)
@@ -814,7 +850,8 @@ fn promise_responses_check_actor_and_refunds_saturate() {
         EngineCommand::System(SystemCommand::Diplomacy(refusal)),
     )
     .unwrap();
-    let refused = &sim.game.systems.diplomacy.promises[0];
+    let view = sim.player_view().unwrap();
+    let refused = view.diplomatic_promise(0).unwrap();
     assert_eq!(refused.accepted, Some(false));
     assert_eq!(refused.expires, 31);
     assert_eq!(d::grievances(&sim.game, requester, responder), 25);
@@ -1600,6 +1637,7 @@ fn peaceful_city_gifts_do_not_fabricate_reconquest_justification() {
 #[test]
 fn old_capture_gossip_does_not_reveal_a_later_hidden_recapture() {
     let (r, mut g) = fixture();
+    let r = Arc::new(r);
     act(
         &r,
         &mut g,
@@ -1628,7 +1666,26 @@ fn old_capture_gossip_does_not_reveal_a_later_hidden_recapture() {
             previous_owner: PlayerId(1),
         },
     );
-    assert_eq!(d::observe(&r, &g, PlayerId(2)).conquests.len(), 1);
+    let assert_disclosed_capture = |game: &Game| {
+        let witness = simulator_for(&r, game, PlayerId(2));
+        let view = witness.player_view().unwrap();
+        let reports: Vec<_> = view.conquest_reports().collect();
+        assert_eq!(reports.len(), 1);
+        assert_eq!((reports[0].city, reports[0].conqueror), (c, PlayerId(0)));
+        let gossip: Vec<_> = view
+            .diplomatic_gossip()
+            .filter(|entry| matches!(entry.kind, d::GossipKind::CityCaptured { .. }))
+            .collect();
+        assert_eq!(gossip.len(), 1);
+        assert_eq!(gossip[0].subject, PlayerId(0));
+        assert!(
+            serde_json::to_value(gossip[0])
+                .unwrap()
+                .get("recipients")
+                .is_none()
+        );
+    };
+    assert_disclosed_capture(&g);
     g.turn = 1;
     c6_sim::engine::transfer_city(&r, &mut g, c, PlayerId(1)).unwrap();
     d::on_game_event(
@@ -1641,7 +1698,7 @@ fn old_capture_gossip_does_not_reveal_a_later_hidden_recapture() {
         },
     );
     assert_eq!(g.systems.diplomacy.conquests.len(), 2);
-    assert_eq!(d::observe(&r, &g, PlayerId(2)).conquests.len(), 1);
+    assert_disclosed_capture(&g);
 }
 #[test]
 fn pending_friendship_revalidates_a_later_denouncement() {
@@ -2028,14 +2085,21 @@ fn epic_deal_gold_expires_after_30_turns_and_preserves_longer_open_borders() {
             .iter()
             .all(|treaty| treaty.until == 49)
     );
-    let observed = d::observe_with_rules(&sim.rules, &sim.game, sender);
-    assert_eq!(observed.gold_installments[&0].until(), 34);
-    assert!(observed.gold_installments[&0].registered);
-    assert!(
-        d::observe_with_rules(&sim.rules, &sim.game, PlayerId(2))
-            .gold_installments
-            .is_empty()
-    );
+    for participant in [sender, receiver] {
+        sim.game.active_player = participant;
+        let view = sim.player_view().unwrap();
+        let schedule = view.diplomatic_gold_installments(0).unwrap();
+        assert_eq!(schedule.until(), 34);
+        assert!(schedule.registered);
+        let terms: Vec<_> = view.diplomatic_treaties(0).collect();
+        assert_eq!(terms.len(), 2);
+        assert!(terms.iter().all(|direction| direction.until == 49));
+    }
+    sim.game.active_player = PlayerId(2);
+    let outsider = sim.player_view().unwrap();
+    assert!(outsider.diplomatic_treaties(0).next().is_none());
+    assert!(outsider.diplomatic_gold_installments(0).is_none());
+    sim.game.active_player = sender;
     let mut invalid = sim.game.clone();
     invalid
         .systems

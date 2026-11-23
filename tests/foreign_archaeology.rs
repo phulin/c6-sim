@@ -492,13 +492,16 @@ fn territorial_owner_awareness_is_not_contact_or_artifact_origin() {
             .met
             .contains(&actor)
     );
-    let victim_view = d::observe(&sim.rules, &sim.game, PlayerId(1));
-    assert_eq!(victim_view.eligibility.incidents.len(), 1);
+    sim.game.active_player = PlayerId(1);
+    let victim_view = sim.player_view().unwrap();
+    assert_eq!(victim_view.diplomatic_incidents().count(), 1);
+    sim.game.active_player = actor;
     assert!(
-        d::observe(&sim.rules, &sim.game, actor)
-            .eligibility
-            .incidents
-            .is_empty()
+        sim.player_view()
+            .unwrap()
+            .diplomatic_incidents()
+            .next()
+            .is_none()
     );
     assert!(
         d::validate(

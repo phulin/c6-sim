@@ -320,9 +320,16 @@ fn city_state_conquest_and_raze_use_contacts_from_before_capture_visibility() {
     assert_eq!(d::grievances(&razed.game, witness, captor), 100);
     assert_eq!(d::grievances(&razed.game, late_witness, captor), 0);
     assert_eq!(razed.game.systems.diplomacy.conquests.len(), 1);
-    let observed = serde_json::to_value(d::observe(&kept.rules, &kept.game, captor)).unwrap();
+    assert_eq!(kept.game.active_player, captor);
+    let view = kept.player_view().unwrap();
+    let report = view.conquest_reports().next().unwrap();
+    assert_eq!(
+        (report.city, report.conqueror, report.victim),
+        (city, captor, victim)
+    );
     assert!(
-        observed["conquests"][0]
+        serde_json::to_value(report)
+            .unwrap()
             .get("city_state_observers")
             .is_none()
     );

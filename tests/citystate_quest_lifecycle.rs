@@ -4,6 +4,7 @@ mod configuration_fixture;
 use crate::owner_activation::next_activation;
 use c6_sim::{
     Command, Simulator,
+    action_space::Availability,
     content::stock_ruleset,
     culture::{self, Class, Payment},
     diplomacy::{self as d, Quest},
@@ -100,19 +101,33 @@ fn war(s: &mut Simulator, actor: PlayerId, target: PlayerId) {
     )
     .unwrap();
 }
-fn offers(s: &Simulator, actor: PlayerId) -> bool {
-    d::observe(&s.rules, &s.game, CS)
-        .eligibility
-        .quest_offers
-        .contains_key(&actor)
+fn simulator_for(s: &Simulator, actor: PlayerId) -> Simulator {
+    let mut game = s.game.clone();
+    game.active_player = actor;
+    Simulator {
+        rules: s.rules.clone(),
+        game,
+    }
+}
+fn offers(s: &Simulator, recipient: PlayerId) -> bool {
+    let issuer = simulator_for(s, CS);
+    !issuer
+        .player_view()
+        .unwrap()
+        .diplomatic_quest_options(recipient)
+        .is_empty()
 }
 
-fn offers_quest(s: &Simulator, actor: PlayerId, quest: &Quest) -> bool {
-    d::observe(&s.rules, &s.game, CS)
-        .eligibility
-        .quest_offers
-        .get(&actor)
-        .is_some_and(|offers| offers.contains(quest))
+fn offers_quest(s: &Simulator, recipient: PlayerId, quest: &Quest) -> bool {
+    let issuer = simulator_for(s, CS);
+    issuer
+        .player_view()
+        .unwrap()
+        .diplomatic_availability(&d::Command::IssueQuest {
+            target: recipient,
+            quest: quest.clone(),
+        })
+        == Some(Availability::Known)
 }
 
 fn founded_religion(s: &mut Simulator, founder: PlayerId) -> ReligionId {
@@ -552,11 +567,7 @@ fn next_world_era(s: &mut Simulator) {
 }
 
 fn great_person_offer(s: &Simulator, actor: PlayerId, class: Class) -> bool {
-    d::observe(&s.rules, &s.game, CS)
-        .eligibility
-        .quest_offers
-        .get(&actor)
-        .is_some_and(|offers| offers.contains(&Quest::RecruitGreatPerson(class)))
+    offers_quest(s, actor, &Quest::RecruitGreatPerson(class))
 }
 
 fn keep_last_candidate(s: &mut Simulator, class: Class) -> String {
@@ -1599,9 +1610,11 @@ fn queued_research_snapshot_settles_once_and_reads_do_not_consume_rng() {
     assert_eq!(restored.snapshot_json().unwrap(), saved);
     let rng = serde_json::to_string(&restored.game.rng).unwrap();
     for actor in [A, B, CS] {
-        let view = d::observe(&restored.rules, &restored.game, actor);
+        restored.game.active_player = actor;
+        let view = restored.player_view().unwrap();
+        let choices = view.diplomatic_quest_options(B);
         if actor != CS {
-            assert!(view.eligibility.quest_offers.is_empty());
+            assert!(choices.is_empty());
         }
     }
     assert_eq!(serde_json::to_string(&restored.game.rng).unwrap(), rng);
@@ -1775,18 +1788,12 @@ fn contact_exposes_only_issuer_owned_choices_without_selecting_a_request() {
     d::on_players_met(&s.rules, &mut s.game, A, CS);
     assert!(offers(&s, A));
     assert!(pending(&s, A).is_none());
-    assert!(
-        d::observe(&s.rules, &s.game, A)
-            .eligibility
-            .quest_offers
-            .is_empty()
-    );
-    assert!(
-        d::observe(&s.rules, &s.game, B)
-            .eligibility
-            .quest_offers
-            .is_empty()
-    );
+    for actor in [A, B] {
+        let major = simulator_for(&s, actor);
+        let view = major.player_view().unwrap();
+        assert!(view.diplomatic_quest_options(A).is_empty());
+        assert!(view.diplomatic_quest_options(B).is_empty());
+    }
     assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
 }
 #[test]

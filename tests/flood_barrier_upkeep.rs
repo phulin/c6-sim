@@ -1,5 +1,5 @@
 use c6_sim::{
-    action_space::{Knowledge, TermsBudget},
+    action_space::TermsBudget,
     diplomacy::{self, OfferOutcome, Terms},
     engine::{Command, Simulator, transfer_city},
     ids::{CityId, DistrictId, PlayerId, PlotId},
@@ -103,13 +103,9 @@ fn prepare_turn(sim: &mut Simulator, actor: PlayerId, city: Option<CityId>) {
 }
 
 fn budget(sim: &Simulator, actor: PlayerId) -> TermsBudget {
-    let Knowledge::Known(budget) = diplomacy::observe_with_rules(&sim.rules, &sim.game, actor)
-        .eligibility
-        .budget
-    else {
-        panic!("expected the owner's installment budget");
-    };
-    budget
+    let mut actor_sim = fork(sim);
+    actor_sim.game.active_player = actor;
+    actor_sim.player_view().unwrap().diplomatic_terms_budget()
 }
 
 fn fork(sim: &Simulator) -> Simulator {

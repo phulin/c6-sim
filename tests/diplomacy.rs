@@ -1240,15 +1240,6 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
             .iter()
             .any(|family| family.choices.contains(&engine_envoy))
     );
-    let diplomacy = d::observe(&sim.rules, &sim.game, a);
-    assert!(diplomacy.eligibility.wartime_envoy_targets.contains(&cs));
-    let mut historical = serde_json::to_value(diplomacy.eligibility).unwrap();
-    historical
-        .as_object_mut()
-        .unwrap()
-        .remove("wartime_envoy_targets");
-    let legacy: d::DiplomacyEligibility = serde_json::from_value(historical).unwrap();
-    assert!(legacy.wartime_envoy_targets.is_empty());
     let first_score = era_score_without_discoveries(&sim.game);
     sim.execute(a, engine_envoy.clone()).unwrap();
     assert!(c6_sim::systems::is_at_war(&sim.game, a, cs));

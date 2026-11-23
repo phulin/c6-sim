@@ -106,6 +106,12 @@ fn assert_rejected(sim: &mut Simulator, actor: PlayerId, command: EngineCommand,
 fn asymmetric_contact_receipt_grants_both_responses_through_view_and_engine() {
     let (rules, game) = fixture();
     let rng = game.rng.clone();
+    let recipient = Simulator {
+        rules: Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    let view = recipient.player_view().unwrap();
+    assert_eq!(view.diplomatic_offer(0).unwrap().proposer, PlayerId(1));
     let choices = responses(&rules, &game, PlayerId(0));
     assert_eq!(choices.len(), 2);
     assert_eq!(game.rng, rng);
@@ -264,9 +270,19 @@ fn withdrawals_expiry_counteroffers_and_nonrecipient_privacy() {
     let (rules, mut game) = fixture();
     assert!(responses(&rules, &game, PlayerId(1)).is_empty());
     assert!(responses(&rules, &game, PlayerId(2)).is_empty());
-    let stranger = d::observe_with_rules(&rules, &game, PlayerId(2));
-    assert!(stranger.offers.is_empty());
-    assert!(stranger.eligibility.pending_offer_responses.is_empty());
+    let mut stranger_game = game.clone();
+    stranger_game.active_player = PlayerId(2);
+    let stranger = Simulator {
+        rules: Arc::new(rules.clone()),
+        game: stranger_game,
+    };
+    let view = stranger.player_view().unwrap();
+    assert!(view.diplomatic_offer(0).is_none());
+    assert!(
+        !view
+            .diplomatic_scopes()
+            .any(|scope| scope == d::DecisionScope::Offer(0))
+    );
     for actor in [PlayerId(1), PlayerId(2)] {
         for accept in [false, true] {
             assert!(

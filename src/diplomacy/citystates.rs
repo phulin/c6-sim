@@ -2608,9 +2608,6 @@ pub struct CityStatePublicView {
     pub tied_leaders: u32,
     pub known_suzerain: Option<PlayerId>,
     pub quest: Option<Quest>,
-    /// Payable gold in hundredths when this observer can levy in a rules-aware view.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub levy_gold: Option<i32>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GovernorCitystateObservation {
@@ -2623,14 +2620,6 @@ pub struct GovernorCitystateObservation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub envoy_influence_progress: Option<EnvoyInfluenceProgress>,
 }
-pub fn observe_governors_citystates(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-) -> GovernorCitystateObservation {
-    observe_governors_citystates_with(rules, game, actor, None)
-}
-
 pub(super) fn observe_city_state(
     game: &Game,
     actor: PlayerId,
@@ -2660,16 +2649,13 @@ pub(super) fn observe_city_state(
         tied_leaders: counts.iter().filter(|(_, n)| *n == highest).count() as u32,
         known_suzerain: suzerain(game, cs).filter(|&id| id == actor || p.met.contains(&id)),
         quest: s.quests.get(&actor).cloned(),
-        levy_gold: None,
     }
 }
 
-/// Optionally reuse the actor's city yield facts sampled for the same observation.
-pub(super) fn observe_governors_citystates_with(
+pub fn observe_governors_citystates(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    city_facts: Option<Vec<(CityId, crate::query::CityYieldFacts)>>,
 ) -> GovernorCitystateObservation {
     let Some(p) = game.players.get(actor) else {
         return GovernorCitystateObservation::default();
@@ -2685,10 +2671,7 @@ pub(super) fn observe_governors_citystates_with(
     GovernorCitystateObservation {
         governors: observed_governors(p),
         city_states,
-        loyalty: match city_facts {
-            Some(facts) => super::loyalty::loyalty_breakdowns_with_facts(rules, game, actor, facts),
-            None => loyalty_breakdowns(rules, game, actor, &p.cities),
-        },
+        loyalty: loyalty_breakdowns(rules, game, actor, &p.cities),
         levies: game
             .systems
             .diplomacy
