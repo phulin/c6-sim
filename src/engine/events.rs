@@ -363,6 +363,10 @@ impl PublicationState {
         }
     }
 
+    pub(super) fn has_published_sightings(&self) -> bool {
+        self.settled
+    }
+
     pub(super) fn counts(&self) -> (u64, u64) {
         (self.scoped_count, self.full_count)
     }

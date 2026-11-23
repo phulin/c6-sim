@@ -18,8 +18,8 @@ pub(crate) use observed::Navigation;
 use observed::{Facts, Occupant};
 mod transit;
 pub(crate) use transit::{
-    PreparedTransit, TransitBudget, TransitWaypoint, observed_transit_budget,
-    observed_transit_edge, prepare_transit,
+    PreparedTransit, TransitBudget, TransitWaypoint, prepare_transit, route_transit_budget,
+    route_transit_edge,
 };
 
 /// Cost rules known to the unit's owner, independent of destination state.
@@ -824,7 +824,14 @@ fn observed_zone_of_control_for(
     to: PlotId,
     target: ZoneOfControlTarget,
 ) -> bool {
-    fact_zone_of_control(rules, Facts::Snapshot(observation), geometry, to, target)
+    fact_zone_of_control(
+        rules,
+        Facts::Snapshot(observation),
+        geometry,
+        to,
+        target,
+        true,
+    )
 }
 
 fn fact_zone_of_control(
@@ -833,9 +840,10 @@ fn fact_zone_of_control(
     geometry: HexGeometry,
     to: PlotId,
     target: ZoneOfControlTarget,
+    published: bool,
 ) -> bool {
     zone_of_control_on_disclosed_edges(rules, facts, geometry, to, target, |from| {
-        facts.units_at(rules, from, |occupant| {
+        facts.units_at_with_publication(rules, from, published, |occupant| {
             occupant.owner != facts.actor()
                 && occupant.hp > 0
                 && rules
@@ -863,7 +871,7 @@ pub(crate) fn borrowed_land_zone_of_control(
     };
     let target = ZoneOfControlTarget::Military(Domain::Land);
     if published {
-        return fact_zone_of_control(rules, facts, geometry, plot, target);
+        return fact_zone_of_control(rules, facts, geometry, plot, target, true);
     }
     // With a directly authored Game, sightings may predate the current board.
     zone_of_control_on_disclosed_edges(rules, facts, geometry, plot, target, |from| {
@@ -920,28 +928,13 @@ fn zone_of_control_on_disclosed_edges(
 
 type OccupantTest<'a, 'f> = dyn FnMut(Occupant<'a>) -> bool + 'f;
 
-pub(crate) fn observed_member_landing<'a>(
-    rules: &Ruleset,
-    o: &'a Observation,
-    id: UnitId,
-    unit: &Unit,
-    plot: PlotId,
-    occupants: impl Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
-) -> Landing {
-    fact_member_landing(rules, Facts::Snapshot(o), id, unit, plot, |test| {
-        occupants
-            .filter(|(_, view)| view.plot == plot)
-            .map(|(id, view)| Occupant::snapshot(id, view))
-            .any(test)
-    })
-}
-
-fn fact_member_landing<'a>(
+pub(crate) fn fact_member_landing<'a>(
     rules: &Ruleset,
     facts: Facts<'a>,
     id: UnitId,
     unit: &Unit,
     plot: PlotId,
+    published: bool,
     occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
 ) -> Landing {
     if !crate::unit_orders::has_route_domain(rules, unit) || facts.cliff(rules, unit, plot) {
@@ -980,7 +973,7 @@ fn fact_member_landing<'a>(
     if facts
         .wonder(plot)
         .is_some_and(|wonder| !crate::geography::definition(wonder).passable)
-        || facts.foreign_city(plot, tile)
+        || facts.foreign_city(plot, published)
         || !facts.territorial_entry(rules, unit, caps.as_ref(), tile.owner)
     {
         return Landing::Blocked;
@@ -1032,47 +1025,6 @@ fn fact_member_landing<'a>(
         landing == Landing::Blocked
     });
     landing
-}
-
-fn observed_step_cost(
-    rules: &Ruleset,
-    observation: &Observation,
-    id: UnitId,
-    unit: &Unit,
-    to: PlotId,
-    adjacent: bool,
-    tunnel: impl Fn() -> bool,
-) -> Option<StepCost> {
-    let profile = *observation.movement_cost_profiles.get(&id)?;
-    fact_step_cost(
-        rules,
-        Facts::Snapshot(observation),
-        unit,
-        to,
-        adjacent,
-        tunnel,
-        profile,
-    )
-}
-
-fn observed_step_cost_with_profile(
-    rules: &Ruleset,
-    observation: &Observation,
-    unit: &Unit,
-    to: PlotId,
-    adjacent: bool,
-    tunnel: impl Fn() -> bool,
-    profile: MovementCostProfile,
-) -> Option<StepCost> {
-    fact_step_cost(
-        rules,
-        Facts::Snapshot(observation),
-        unit,
-        to,
-        adjacent,
-        tunnel,
-        profile,
-    )
 }
 
 fn fact_step_cost(
@@ -1178,9 +1130,9 @@ pub(crate) struct RouteEdge {
 
 /// Estimate a future move using remembered facts. Actual movement admission and
 /// zone-of-control settlement still come from the normal step resolver.
-pub(crate) fn observed_route_step(
+pub(crate) fn route_step(
     rules: &Ruleset,
-    observation: &Observation,
+    facts: Facts<'_>,
     id: UnitId,
     unit: &Unit,
     RouteEdge {
@@ -1189,16 +1141,18 @@ pub(crate) fn observed_route_step(
         tunnel,
     }: RouteEdge,
 ) -> Option<(MovementPoints, bool)> {
-    let cost = observed_step_cost(rules, observation, id, unit, to, adjacent, || tunnel)?;
-    let current_full = unit.movement_start.unwrap_or(MovementPoints::ZERO);
-    let future_full = observation
-        .owned_unit_stats
-        .get(&id)
-        .map_or(current_full, |stats| stats.movement.max(current_full));
-    if cost.strict && future_full < cost.price {
+    let profile = facts.profile(rules, id)?;
+    let cost = fact_step_cost(rules, facts, unit, to, adjacent, || tunnel, profile)?;
+    if cost.strict
+        && unit
+            .movement_start
+            .max(facts.full_movement(rules, id))
+            .unwrap_or(MovementPoints::ZERO)
+            < cost.price
+    {
         return None;
     }
-    let embarked = fact_embarked_after(rules, Facts::Snapshot(observation), unit, to)?;
+    let embarked = fact_embarked_after(rules, facts, unit, to)?;
     Some((cost.price, embarked))
 }
 
@@ -1220,7 +1174,15 @@ pub fn observed_affordability(
     id: UnitId,
     to: PlotId,
 ) -> Affordability {
-    let facts = Facts::Snapshot(observation);
+    fact_affordability(rules, Facts::Snapshot(observation), id, to)
+}
+
+pub(crate) fn fact_affordability(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    id: UnitId,
+    to: PlotId,
+) -> Affordability {
     let Some(unit) = facts.owned_unit(id) else {
         return Affordability::Unaffordable;
     };
@@ -1318,8 +1280,10 @@ impl<'a> StepQuery<'a, '_> {
                             .units
                             .get(unit.kind.as_str())
                             .is_some_and(|definition| definition.domain == Domain::Land)
-                    || !fact_member_landing(self.rules, self.facts, member, unit, to, &occupants)
-                        .can_stop()
+                    || !fact_member_landing(
+                        self.rules, self.facts, member, unit, to, true, &occupants,
+                    )
+                    .can_stop()
             })
         }) {
             return StepAssessment::Blocked;
@@ -1407,7 +1371,14 @@ impl<'a> StepQuery<'a, '_> {
                         )
                     })
                     .is_some_and(|target| {
-                        fact_zone_of_control(self.rules, self.facts, self.geometry, to, target)
+                        fact_zone_of_control(
+                            self.rules,
+                            self.facts,
+                            self.geometry,
+                            to,
+                            target,
+                            true,
+                        )
                     });
             }
             Some(cost)

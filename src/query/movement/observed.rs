@@ -1,7 +1,7 @@
 //! A step consumes only local terrain, disclosed occupants and owned movement facts.
 use super::*;
 use crate::{
-    model::{District, DistrictLayout, Player, Terrain, WonderLayout, WonderSite},
+    model::{District, DistrictLayout, Player, PlayerKind, Terrain, WonderLayout, WonderSite},
     query::{self, GreatPersonOccupant, MovementCapabilities},
     traversal::CliffEdge,
 };
@@ -233,17 +233,12 @@ impl<'a> Facts<'a> {
     pub fn embark_facility(self, plot: PlotId) -> bool {
         match self {
             Self::Snapshot(o) => o.embark_facilities.contains(&plot),
-            Self::Borrowed { .. } => {
+            Self::Borrowed { game, .. } => {
                 self.visible(plot)
-                    && (self.tile(plot).is_some_and(|tile| tile.city.is_some())
-                        || self
-                            .visible_or_owned_district(plot)
-                            .is_some_and(|district| {
-                                matches!(
-                                    district.kind.as_str(),
-                                    "harbor" | "cothon" | "royal_navy_dockyard"
-                                ) && crate::production::district_operational(district)
-                            }))
+                    && game
+                        .board
+                        .get(plot)
+                        .is_some_and(|tile| super::embark_facility(game, tile))
             }
         }
     }
@@ -276,7 +271,7 @@ impl<'a> Facts<'a> {
             Self::Snapshot(o) => o
                 .units
                 .iter()
-                .find(|(key, _)| *key == id)?
+                .find(|(key, view)| *key == id && view.owner == o.player_id)?
                 .1
                 .owned
                 .as_deref(),
@@ -356,26 +351,61 @@ impl<'a> Facts<'a> {
         }
     }
 
-    pub fn foreign_city(self, plot: PlotId, tile: &Plot) -> bool {
+    pub fn foreign_city(self, plot: PlotId, published: bool) -> bool {
         match self {
             Self::Snapshot(o) => o
                 .cities
                 .iter()
                 .any(|(_, city)| city.plot == plot && city.owner != o.player_id),
             Self::Borrowed { game, actor, .. } => {
-                let Some(id) = tile.city.filter(|_| self.visible(plot)) else {
+                if !self.visible(plot) {
                     return false;
-                };
-                if let Some(knowledge) = game.systems.entity_knowledge.for_player(actor) {
-                    return knowledge
-                        .cities
-                        .current(id)
-                        .is_some_and(|city| city.plot == plot && city.owner != actor);
                 }
-                game.cities
-                    .get(id)
+                if published
+                    && let Some(knowledge) = game.systems.entity_knowledge.for_player(actor)
+                {
+                    return knowledge
+                        .current_cities_at(plot)
+                        .any(|(_, city)| city.owner != actor);
+                }
+                game.board
+                    .get(plot)
+                    .and_then(|tile| game.cities.get(tile.city?))
                     .is_some_and(|city| city.plot == plot && city.owner != actor)
             }
+        }
+    }
+
+    pub fn visible_village(self, plot: PlotId) -> bool {
+        match self {
+            Self::Snapshot(o) => o
+                .domains
+                .npc
+                .as_ref()
+                .is_some_and(|npc| npc.visible_villages.contains(&plot)),
+            Self::Borrowed { game, .. } => {
+                self.visible(plot) && game.systems.npc.villages.contains(&plot)
+            }
+        }
+    }
+
+    pub fn visible_outpost(self, plot: PlotId) -> bool {
+        match self {
+            Self::Snapshot(o) => o
+                .domains
+                .npc
+                .as_ref()
+                .is_some_and(|npc| npc.visible_outposts.contains(&plot)),
+            Self::Borrowed { game, .. } => {
+                self.visible(plot) && game.world.camps.contains_key(&plot)
+            }
+        }
+    }
+
+    pub fn player_kind(self) -> PlayerKind {
+        match self {
+            Self::Snapshot(o) => o.player.kind,
+            Self::Borrowed { player, .. } => player.kind,
         }
     }
 
@@ -444,6 +474,9 @@ impl<'a> Facts<'a> {
             })
         }) {
             return true;
+        }
+        if !self.visible(plot) {
+            return false;
         }
         if published && let Some(knowledge) = game.systems.entity_knowledge.for_player(actor) {
             return knowledge.current_units_at(plot).any(|(id, unit)| {

@@ -5,10 +5,13 @@ use crate::{
     model::Terrain,
     query::{
         Landing,
-        movement::{self, TransitBudget},
+        movement::{
+            self, TransitBudget,
+            observed::{Facts, Occupant},
+        },
     },
     rules::{Domain, Ruleset},
-    visibility::{Observation, UnitView},
+    visibility::Observation,
 };
 use std::{
     cell::Cell,
@@ -69,7 +72,7 @@ pub fn plan_move_to(
     id: UnitId,
     destination: PlotId,
 ) -> Option<Vec<PlotId>> {
-    plan_move_to_route(rules, o, id, destination).map(|route| route.plots)
+    plan_move_to_route(rules, Facts::Snapshot(o), true, id, destination).map(|route| route.plots)
 }
 
 pub(crate) fn validate_move_to_endpoint(
@@ -89,57 +92,56 @@ pub(crate) fn validate_move_to_endpoint(
 
 pub(crate) fn plan_move_to_route(
     rules: &Ruleset,
-    o: &Observation,
+    facts: Facts<'_>,
+    published: bool,
     id: UnitId,
     destination: PlotId,
 ) -> Option<PlannedRoute> {
-    let geometry = HexGeometry::new(o.width, o.height, o.wrap_x)?;
+    let geometry = facts.geometry()?;
     geometry.hex(destination)?;
-    if !o.known_tiles.contains_key(&destination) {
-        return None;
-    }
-    plan_route(rules, o, geometry, id, Goal::Destination(destination))
+    facts.tile(destination)?;
+    plan_route(
+        rules,
+        facts,
+        published,
+        geometry,
+        id,
+        Goal::Destination(destination),
+    )
 }
 
 pub(crate) fn plan_exploration_route(
     rules: &Ruleset,
-    o: &Observation,
+    facts: Facts<'_>,
+    published: bool,
     id: UnitId,
 ) -> Option<PlannedRoute> {
-    let geometry = HexGeometry::new(o.width, o.height, o.wrap_x)?;
-    plan_route(rules, o, geometry, id, Goal::Frontier)
+    let geometry = facts.geometry()?;
+    plan_route(rules, facts, published, geometry, id, Goal::Frontier)
 }
 
 fn plan_route(
     rules: &Ruleset,
-    o: &Observation,
+    facts: Facts<'_>,
+    published: bool,
     geometry: HexGeometry,
     id: UnitId,
     goal: Goal,
 ) -> Option<PlannedRoute> {
-    let owned = |id| {
-        o.units
-            .iter()
-            .find(|(candidate, view)| *candidate == id && view.owner == o.player_id)?
-            .1
-            .owned
-            .as_deref()
-    };
-    let unit = owned(id)?;
-    let tactics = o.domains.tactics.as_ref()?;
+    let unit = facts.owned_unit(id)?;
     if unit.hp <= 0
         || matches!(goal, Goal::Destination(destination) if unit.plot == destination)
         || !super::has_route_domain(rules, unit)
     {
         return None;
     }
-    let group = crate::tactics::escort_group_from(&tactics.units, id).ok()?;
+    let group = facts.escort(id).ok()?;
     // Index zero is the anchor when the route moves a formation.
     let mut members = if let Some(group) = group {
         group
             .members()
             .map(|member| {
-                let unit = owned(member)?;
+                let unit = facts.owned_unit(member)?;
                 super::has_route_domain(rules, unit).then(|| (member, unit.clone()))
             })
             .collect::<Option<Vec<_>>>()?
@@ -149,12 +151,7 @@ fn plan_route(
     if members.iter().any(|(_, member)| member.plot != unit.plot) {
         return None;
     }
-    let mut occupants = BTreeMap::<PlotId, Vec<(UnitId, &UnitView)>>::new();
-    for (other, view) in &o.units {
-        if !members.iter().any(|&(member, _)| member == *other) {
-            occupants.entry(view.plot).or_default().push((*other, view));
-        }
-    }
+    let mut occupants = BTreeMap::<PlotId, Vec<Occupant<'_>>>::new();
     let can_use_tunnels = members
         .iter()
         .all(|(_, member)| rules.units[member.kind.as_str()].domain == Domain::Land);
@@ -195,10 +192,10 @@ fn plan_route(
                         .iter()
                         .copied()
                         .filter(|plot| {
-                            !o.known_tiles.contains_key(plot)
-                                && members.iter().all(|(peer, member)| {
-                                    !crate::cliffs::observed_blocked(rules, o, *peer, member, *plot)
-                                })
+                            facts.tile(*plot).is_none()
+                                && members
+                                    .iter()
+                                    .all(|(_, member)| !facts.cliff(rules, member, *plot))
                         })
                         .min();
                     if node == origin
@@ -240,18 +237,18 @@ fn plan_route(
         expanded += 1;
         let tunnel_exits = if can_use_tunnels
             && adjacent.iter().any(|plot| {
-                o.known_tiles
-                    .get(plot)
+                facts
+                    .tile(*plot)
                     .is_some_and(crate::movement::tunnel_portal)
             })
-            && o.known_tiles
-                .get(&position.plot)
+            && facts
+                .tile(position.plot)
                 .is_some_and(|p| !crate::query::is_water(p) && p.terrain != Terrain::Mountain)
         {
             crate::movement::tunnel_exits(geometry, position.plot, |plot| {
                 let remaining = tunnel_reads.get().checked_sub(1)?;
                 tunnel_reads.set(remaining);
-                o.known_tiles.get(&plot)
+                facts.tile(plot)
             })
         } else {
             BTreeSet::new()
@@ -262,16 +259,24 @@ fn plan_route(
                 .copied()
                 .filter(|to| !adjacent.contains(to)),
         ) {
-            let Some(tile) = o.known_tiles.get(&to) else {
+            let Some(tile) = facts.tile(to) else {
                 continue;
             };
+            let occupants = occupants.entry(to).or_insert_with(|| {
+                let mut at = Vec::new();
+                if facts.visible(to) {
+                    facts.units_at_with_publication(rules, to, published, |other| {
+                        if !members.iter().any(|(member, _)| *member == other.id) {
+                            at.push(other);
+                        }
+                        false
+                    });
+                }
+                at
+            });
             if matches!(goal, Goal::Frontier)
-                && (tile.city.is_some() && tile.owner != Some(o.player_id)
-                    || occupants.get(&to).into_iter().flatten().any(|(_, view)| {
-                        o.known_players
-                            .get(&view.owner)
-                            .is_some_and(|player| player.at_war)
-                    }))
+                && (tile.city.is_some() && tile.owner != Some(facts.actor())
+                    || occupants.iter().any(|other| facts.at_war(other.owner)))
             {
                 continue;
             }
@@ -284,20 +289,21 @@ fn plan_route(
             let mut price = crate::MovementPoints::ZERO;
             let mut embarked = 0;
             for (index, (id, member)) in members.iter().enumerate() {
-                let member_landing = movement::observed_member_landing(
+                let member_landing = movement::fact_member_landing(
                     rules,
-                    o,
+                    facts,
                     *id,
                     member,
                     to,
-                    occupants.get(&to).into_iter().flatten().copied(),
+                    published,
+                    |test| occupants.iter().copied().any(test),
                 );
                 landing = landing.combine(member_landing);
                 if landing == Landing::Blocked {
                     break;
                 }
                 let Some((edge_price, state)) =
-                    movement::observed_route_step(rules, o, *id, member, edge)
+                    movement::route_step(rules, facts, *id, member, edge)
                 else {
                     landing = Landing::Blocked;
                     break;
@@ -328,21 +334,33 @@ fn plan_route(
             if passing_through || node.transit.is_some() {
                 let Some(refreshed) =
                     node.transit.map(|progress| progress.refreshed).or_else(|| {
-                        movement::observed_transit_budget(o, &members, origin.position.plot, true)
+                        movement::route_transit_budget(
+                            rules,
+                            facts,
+                            &members,
+                            origin.position.plot,
+                            true,
+                        )
                     })
                 else {
                     continue;
                 };
                 let current = if node == origin {
-                    movement::observed_transit_budget(o, &members, origin.position.plot, false)
+                    movement::route_transit_budget(
+                        rules,
+                        facts,
+                        &members,
+                        origin.position.plot,
+                        false,
+                    )
                 } else {
                     node.transit.and_then(|progress| progress.current)
                 };
                 let quote = |budget| {
-                    movement::observed_transit_edge(
+                    movement::route_transit_edge(
                         rules,
-                        o,
-                        geometry,
+                        facts,
+                        published,
                         &members,
                         edge,
                         (embarked, passing_through),
@@ -377,4 +395,143 @@ fn plan_route(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        MovementPoints,
+        hex::Board,
+        ids::PlayerId,
+        model::{Game, Plot, Unit},
+        player_view::PlayerView,
+        setup::{GameConfig, new_game},
+        visibility,
+    };
+
+    const ACTOR: PlayerId = PlayerId(0);
+    const RIVAL: PlayerId = PlayerId(1);
+
+    fn line() -> (Ruleset, Game, UnitId, UnitId) {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                tribal_villages: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        game.board = Board::new(7, 1, false, Plot::default());
+        game.units = Default::default();
+        game.systems.geography = Default::default();
+        game.systems.entity_knowledge = Default::default();
+        for (_, player) in game.players.iter_mut() {
+            player.units.clear();
+            player.known_plots.clear();
+            player.known_cliff_edges.clear();
+            player.discovered.clear();
+            player.visible.clear();
+        }
+        game.active_player = ACTOR;
+        let mut add = |owner, plot| {
+            crate::lifecycle::insert_unit(
+                &mut game,
+                Unit {
+                    owner,
+                    kind: "warrior".into(),
+                    plot,
+                    hp: 100,
+                    movement: MovementPoints::from_whole(2),
+                    movement_start: Some(MovementPoints::from_whole(2)),
+                    ..Default::default()
+                },
+            )
+        };
+        let mover = add(ACTOR, PlotId(0));
+        let blocker = add(RIVAL, PlotId(1));
+        visibility::refresh_visibility(&rules, &mut game);
+        (rules, game, mover, blocker)
+    }
+
+    #[test]
+    fn borrowed_and_snapshot_routes_quote_the_same_first_passage() {
+        let (rules, mut game, mover, _) = line();
+        let destination = PlotId(2);
+        for ready in [true, false] {
+            if !ready {
+                game.units.get_mut(mover).unwrap().movement = MovementPoints::ONE;
+            }
+            let view = PlayerView::new(&rules, &game).unwrap();
+            let observation = view.export().unwrap();
+            let borrowed =
+                plan_move_to_route(&rules, view.movement_facts(), true, mover, destination)
+                    .unwrap();
+            let snapshot = plan_move_to_route(
+                &rules,
+                Facts::Snapshot(&observation),
+                true,
+                mover,
+                destination,
+            )
+            .unwrap();
+            assert_eq!(borrowed.first_segment(), [PlotId(1), destination]);
+            assert_eq!(borrowed.first_segment(), snapshot.first_segment());
+            assert_eq!(borrowed.first_ready(), ready);
+            assert_eq!(borrowed.first_ready(), snapshot.first_ready());
+            assert_eq!(
+                plan_move_to(&rules, &observation, mover, destination),
+                Some(borrowed.plots)
+            );
+        }
+    }
+
+    #[test]
+    fn borrowed_routes_check_current_sight_when_publication_may_be_stale() {
+        let (rules, mut game, mover, blocker) = line();
+        // The blocker leaves the last published plot for one still in sight.
+        let destination = PlotId(2);
+        game.units.get_mut(blocker).unwrap().plot = destination;
+        let view = PlayerView::new(&rules, &game).unwrap();
+        let observation = view.export().unwrap();
+        let facts = view.movement_facts();
+        assert!(plan_move_to(&rules, &observation, mover, destination).is_none());
+        assert!(plan_move_to_route(&rules, facts, false, mover, destination).is_none());
+        assert!(plan_move_to_route(&rules, facts, true, mover, destination).is_some());
+
+        // A remembered destination behind the sight boundary cannot disclose
+        // whether a foreign unit occupies it.
+        let hidden = PlotId(3);
+        game.units.get_mut(blocker).unwrap().plot = hidden;
+        let remembered = game.board.get(hidden).unwrap().clone();
+        let player = game.players.get_mut(ACTOR).unwrap();
+        assert!(!player.visible.contains(&hidden));
+        player.known_plots.insert(hidden, remembered);
+        let view = PlayerView::new(&rules, &game).unwrap();
+        let observation = view.export().unwrap();
+        let borrowed =
+            plan_move_to_route(&rules, view.movement_facts(), false, mover, hidden).unwrap();
+        assert_eq!(borrowed.plots, [PlotId(1), destination, hidden]);
+        assert_eq!(
+            plan_move_to(&rules, &observation, mover, hidden),
+            Some(borrowed.plots)
+        );
+    }
+
+    #[test]
+    fn exploration_can_reach_a_frontier_through_disclosed_occupancy() {
+        let (rules, game, mover, _) = line();
+        let view = PlayerView::new(&rules, &game).unwrap();
+        let observation = view.export().unwrap();
+        let borrowed = plan_exploration_route(&rules, view.movement_facts(), true, mover).unwrap();
+        let snapshot =
+            plan_exploration_route(&rules, Facts::Snapshot(&observation), true, mover).unwrap();
+        assert_eq!(borrowed.first_segment(), [PlotId(1), PlotId(2)]);
+        assert_eq!(borrowed.plots, snapshot.plots);
+        assert!(borrowed.first_ready());
+    }
 }

@@ -138,6 +138,14 @@ impl<'g> PlayerView<'g> {
         self.player.known_plots.get(&plot)
     }
 
+    pub(crate) fn movement_facts(&self) -> crate::query::movement::observed::Facts<'g> {
+        crate::query::movement::observed::Facts::Borrowed {
+            game: self.game,
+            actor: self.actor,
+            player: self.player,
+        }
+    }
+
     pub fn known_plots(&self) -> impl Iterator<Item = (PlotId, &Plot)> {
         self.player.known_plots.iter().map(|(&id, plot)| (id, plot))
     }

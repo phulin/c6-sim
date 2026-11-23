@@ -7,6 +7,7 @@ use crate::{
     engine::Command,
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Phase, StandingOrder},
+    player_view::PlayerView,
     query::movement::{self, Affordability, StepPlan},
     rules::{Domain, Ruleset},
     unit_orders::{
@@ -100,15 +101,20 @@ pub(super) fn advance(
         let exploring = order == StandingOrder::AutomateExploration;
         let land_explorer = exploring && rules.units[unit.kind.as_str()].domain == Domain::Land;
         let villages_before = land_explorer.then(|| villages_in_sight(rules, game, actor, id));
-        let Ok(observation) = crate::visibility::observe_movement(rules, game, actor) else {
+        let Ok(view) = PlayerView::new(rules, game) else {
             stop(game, id, "movement facts are unavailable", events);
             return;
         };
+        let view = view.with_published_sightings(publication.has_published_sightings());
+        let facts = view.movement_facts();
+        let published = view.has_published_sightings();
         let route = match order {
             StandingOrder::MoveTo { destination } => {
-                plan_move_to_route(rules, &observation, id, destination)
+                plan_move_to_route(rules, facts, published, id, destination)
             }
-            StandingOrder::AutomateExploration => plan_exploration_route(rules, &observation, id),
+            StandingOrder::AutomateExploration => {
+                plan_exploration_route(rules, facts, published, id)
+            }
             _ => unreachable!(),
         };
         let Some(route) = route else {
@@ -121,10 +127,7 @@ pub(super) fn advance(
         }
         let segment = route.first_segment();
         let to = *segment.last().expect("route has a step");
-        if land_explorer
-            && observation.visible.contains(&to)
-            && game.systems.npc.villages.contains(&to)
-        {
+        if land_explorer && facts.visible_village(to) {
             stop(
                 game,
                 id,
@@ -137,9 +140,7 @@ pub(super) fn advance(
         let changes = publication.movement(game, actor, id, segment);
         let mut passage = None;
         let (moved, hidden_village) = if segment.len() == 1 {
-            if movement::observed_affordability(rules, &observation, id, to)
-                == Affordability::Unaffordable
-            {
+            if movement::fact_affordability(rules, facts, id, to) == Affordability::Unaffordable {
                 // The route is still usable when the formation's budget refreshes.
                 return;
             }

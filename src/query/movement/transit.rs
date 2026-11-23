@@ -1,16 +1,13 @@
 //! Quote an occupied-tile passage without putting a unit on a transit plot.
 use super::{
-    Entry, Landing, MemberStep, RouteEdge, StepCost, StepPlan, ZoneOfControlTarget, cost_profile,
-    member_affordability, member_cost_for, observed_movement_delta,
-    observed_step_cost_with_profile, observed_zone_of_control_for,
+    Entry, Facts, Landing, MemberStep, RouteEdge, StepCost, StepPlan, ZoneOfControlTarget,
+    cost_profile, fact_step_cost, fact_zone_of_control, member_affordability, member_cost_for,
 };
 use crate::{
     MovementPoints, geography,
-    hex::HexGeometry,
     ids::{PlotId, UnitId},
     model::{Game, PlayerKind, Unit},
     rules::{Domain, Ruleset},
-    visibility::Observation,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -40,25 +37,22 @@ impl MemberBudget {
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct TransitBudget([MemberBudget; 3]);
 
-pub(crate) fn observed_transit_budget(
-    o: &Observation,
+pub(crate) fn route_transit_budget(
+    rules: &Ruleset,
+    facts: Facts<'_>,
     members: &[(UnitId, Unit)],
     origin: PlotId,
     refreshed: bool,
 ) -> Option<TransitBudget> {
     let mut budget = TransitBudget::default();
     for (slot, (id, unit)) in budget.0.iter_mut().zip(members) {
-        let stats = o.owned_unit_stats.get(id).map(|stats| stats.movement);
+        let stats = facts.full_movement(rules, *id);
         let current_full = unit.movement_start.or(stats);
-        let profile = o.movement_cost_profiles.get(id)?;
+        let profile = facts.profile(rules, *id)?;
         let mut allowance = current_full;
         if refreshed {
-            let delta = observed_movement_delta(
-                o,
-                unit.owner,
-                o.known_tiles.get(&origin)?,
-                o.known_tiles.get(&unit.plot)?,
-            )?;
+            let delta =
+                facts.movement_delta(unit.owner, facts.tile(origin)?, facts.tile(unit.plot)?)?;
             allowance = current_full
                 .max(stats)
                 .map(|full| full.with_whole_bonus(delta));
@@ -72,10 +66,10 @@ pub(crate) fn observed_transit_budget(
     Some(budget)
 }
 
-pub(crate) fn observed_transit_edge(
+pub(crate) fn route_transit_edge(
     rules: &Ruleset,
-    o: &Observation,
-    geometry: HexGeometry,
+    facts: Facts<'_>,
+    published: bool,
     members: &[(UnitId, Unit)],
     RouteEdge {
         to,
@@ -85,35 +79,27 @@ pub(crate) fn observed_transit_edge(
     (embarked, passing_through): (u8, bool),
     mut budgets: TransitBudget,
 ) -> Option<(TransitBudget, MovementPoints)> {
-    let destination = o.known_tiles.get(&to)?;
+    let geometry = facts.geometry()?;
+    let destination = facts.tile(to)?;
     let (_, lead) = members.first()?;
-    let from = o.known_tiles.get(&lead.plot)?;
-    let delta = observed_movement_delta(o, lead.owner, from, destination)?;
-    let wonders = || {
-        o.geography
-            .wonders
-            .values()
-            .filter(|wonder| {
-                wonder
-                    .tiles
-                    .iter()
-                    .any(|&tile| geometry.distance(to, tile) == Some(1))
-            })
-            .map(|wonder| wonder.kind)
-    };
+    let from = facts.tile(lead.plot)?;
+    let delta = facts.movement_delta(lead.owner, from, destination)?;
+    let mut adjacent_tiles = [PlotId(0); 6];
+    let adjacent_tiles = geometry.neighbors_into(to, &mut adjacent_tiles);
+    let wonders = || adjacent_tiles.iter().filter_map(|&tile| facts.wonder(tile));
     let mut costs = members.iter().enumerate().map(|(index, (id, unit))| {
-        let mut profile = *o.movement_cost_profiles.get(id)?;
+        let mut profile = facts.profile(rules, *id)?;
         profile.ignores_hills = budgets.0[index].ignores_hills;
-        let mut cost =
-            observed_step_cost_with_profile(rules, o, unit, to, adjacent, || tunnel, profile)?;
+        let mut cost = fact_step_cost(rules, facts, unit, to, adjacent, || tunnel, profile)?;
         if passing_through && profile.affected_by_zone_of_control {
-            let deck_edge = !profile.naval
-                && !unit.embarked
-                && crate::bridges::observed_land_edge(rules, o, unit.plot, to);
+            let deck_edge =
+                !profile.naval && !unit.embarked && facts.land_edge(rules, unit.plot, to);
             let in_water = super::super::is_water(destination) && !deck_edge;
             let definition = rules.units.get(unit.kind.as_str())?;
-            cost.stop = ZoneOfControlTarget::target(definition, unit, in_water)
-                .is_some_and(|target| observed_zone_of_control_for(rules, o, geometry, to, target));
+            cost.stop =
+                ZoneOfControlTarget::target(definition, unit, in_water).is_some_and(|target| {
+                    fact_zone_of_control(rules, facts, geometry, to, target, published)
+                });
         }
         Some(cost)
     });
@@ -125,7 +111,7 @@ pub(crate) fn observed_transit_edge(
         *budget = budget.after(cost, delta)?;
         if passing_through {
             if budget.remaining.is_empty()
-                || observed_forced_stop(rules, o, unit, to, embarked & (1 << index) != 0)
+                || route_forced_stop(rules, facts, unit, to, embarked & (1 << index) != 0)
             {
                 return None;
             }
@@ -136,23 +122,18 @@ pub(crate) fn observed_transit_edge(
     Some((budgets, cost.price))
 }
 
-fn observed_forced_stop(
+fn route_forced_stop(
     rules: &Ruleset,
-    o: &Observation,
+    facts: Facts<'_>,
     unit: &Unit,
     to: PlotId,
     embarked: bool,
 ) -> bool {
-    o.geography
-        .wonders
-        .values()
-        .any(|wonder| geography::entry_displaces(wonder.kind) && wonder.tiles.contains(&to))
+    facts.wonder(to).is_some_and(geography::entry_displaces)
         || !embarked
             && rules.units[unit.kind.as_str()].domain == Domain::Land
-            && o.domains.npc.as_ref().is_some_and(|npc| {
-                o.player.kind == PlayerKind::Major && npc.visible_villages.contains(&to)
-                    || o.player.kind != PlayerKind::Barbarian && npc.visible_outposts.contains(&to)
-            })
+            && (facts.player_kind() == PlayerKind::Major && facts.visible_village(to)
+                || facts.player_kind() != PlayerKind::Barbarian && facts.visible_outpost(to))
 }
 
 pub(crate) struct TransitWaypoint {

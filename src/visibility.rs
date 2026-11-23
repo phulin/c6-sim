@@ -1193,6 +1193,7 @@ fn reveal_radius(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ObservationMode {
     Basic,
+    #[cfg(test)]
     Movement,
     Decision(crate::policy::DecisionInputMode),
 }
@@ -1215,7 +1216,10 @@ fn observe_base(
     unit_types: Option<&CompiledUnits<'_>>,
 ) -> Result<Observation, String> {
     let mut player = game.players.get(player_id).ok_or("unknown player")?.clone();
+    #[cfg(test)]
     let include_policy_facts = mode != ObservationMode::Movement;
+    #[cfg(not(test))]
+    let include_policy_facts = true;
     let include_borrowed =
         mode != ObservationMode::Decision(crate::policy::DecisionInputMode::StockOptional);
     if include_policy_facts {
@@ -1501,6 +1505,7 @@ fn populate_movement_facts(
 
 /// Uses the same disclosed movement facts as a policy frame without computing
 /// quotes, construction choices, research plans or intelligence operations.
+#[cfg(test)]
 pub(crate) fn observe_movement(
     rules: &crate::rules::Ruleset,
     game: &Game,
