@@ -438,7 +438,8 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             )?;
         }
         require(
-            c.worked_plots.len() <= c.population as usize,
+            (crate::city_economy::uses_stored_workforce(rules) && c.workforce.is_some())
+                || c.worked_plots.len() <= c.population as usize,
             "more worked plots than citizens",
         )?;
         for &plot in &c.worked_plots {

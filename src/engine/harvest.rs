@@ -199,6 +199,7 @@ impl RemovalPlan {
         }
         game.units.get_mut(self.builder).unwrap().mark_activity();
         game.units.get_mut(self.builder).unwrap().movement = crate::MovementPoints::ZERO;
+        crate::city_economy::builder_plot_changed(rules, game, self.plot);
         events.push("Removed improvement".into());
     }
 }

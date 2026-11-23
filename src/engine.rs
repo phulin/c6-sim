@@ -552,6 +552,7 @@ impl Simulator {
         }
         crate::bridges::normalize_legacy_embarkation(&rules, &mut game);
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
+        crate::city_economy::initialize_workforces(&rules, &mut game);
         crate::research::initialize_graphs(&rules, &mut game);
         crate::research::restore_legacy_queues(&rules, &mut game);
         game.bind_district_types(&rules);

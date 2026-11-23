@@ -218,7 +218,7 @@ pub(super) fn apply(
                     property_damaged |= site.pillage_district(game).unwrap_or(false)
                 }
                 Damage::PillageBuilding => property_damaged |= site.pillage_building(rules, game),
-                Damage::LosePopulation => population_changed |= site.lose_population(game),
+                Damage::LosePopulation => population_changed |= site.lose_population(rules, game),
                 Damage::KillCivilian => {
                     site.kill_civilians(rules, game, occurrence.kind, |owner| {
                         victims.insert(owner);
@@ -248,7 +248,9 @@ pub(super) fn apply(
             if property_damaged {
                 refresh_city_free_power(rules, game, city);
             }
-            if property_damaged || population_changed {
+            if !crate::city_economy::uses_stored_workforce(rules)
+                && (property_damaged || population_changed)
+            {
                 crate::city_economy::assign_citizens(rules, game, city);
             }
         }
@@ -374,7 +376,7 @@ impl DisasterPlot {
         building.is_some_and(|key| pillage_storm_building(district, &key))
     }
 
-    pub(super) fn lose_population(&self, game: &mut Game) -> bool {
+    pub(super) fn lose_population(&self, rules: &Ruleset, game: &mut Game) -> bool {
         let Some(id) = self.city else {
             return false;
         };
@@ -384,6 +386,9 @@ impl DisasterPlot {
         }
         let old_population = city.population;
         city.population -= 1;
+        if crate::city_economy::uses_stored_workforce(rules) {
+            crate::city_economy::population_changed(rules, game, id, old_population);
+        }
         crate::religion::on_population_changed(game, id, old_population);
         true
     }

@@ -345,6 +345,8 @@ pub struct City {
     pub districts: Vec<DistrictId>,
     pub territory: BTreeSet<PlotId>,
     pub worked_plots: BTreeSet<PlotId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workforce: Option<crate::city_economy::Workforce>,
     pub hp: i32,
     pub outer_defense: crate::fortifications::OuterDefense,
     /// Whole Loyalty points. The fraction below is the remainder of this same value.

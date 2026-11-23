@@ -452,7 +452,8 @@ pub(crate) fn apply_repair(
     let tile = game.board.get(plot).unwrap();
     // The improvement setter checks the underlying plot even if a passage
     // lets the worker stand on it.
-    let repair_blocked = target == PillageTarget::Improvement
+    let improvement = target == PillageTarget::Improvement;
+    let repair_blocked = improvement
         && (tile.terrain == Terrain::Mountain
             || tile.feature == Some(Feature::Ice)
             || crate::geography::natural_wonder_at(game, plot)
@@ -460,6 +461,9 @@ pub(crate) fn apply_repair(
     if !repair_blocked {
         let damage = InfrastructureDamage::on_tile(plot, tile, target);
         set_infrastructure_damage(rules, game, &damage, true);
+        if improvement {
+            crate::city_economy::builder_plot_changed(rules, game, plot);
+        }
     }
     let members: Vec<_> = movement_participants(game, unit).collect();
     for member in members {

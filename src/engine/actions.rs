@@ -1731,6 +1731,7 @@ pub(super) fn construction_effects(
             kind: improvement.to_owned(),
         },
     );
+    crate::city_economy::builder_plot_changed(rules, game, plot);
     events.push(format!("Built {improvement}"));
 }
 pub(super) fn consume_charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
@@ -2640,14 +2641,12 @@ pub(super) fn complete_production(
             if rules.units[k.as_str()].can_found
                 && crate::diplomacy::settler_consumes_population(game, city)
             {
-                game.cities.get_mut(city).unwrap().population = game
-                    .cities
-                    .get(city)
-                    .unwrap()
-                    .population
-                    .saturating_sub(1)
-                    .max(1);
-                if !defer_citizens {
+                let c = game.cities.get_mut(city).unwrap();
+                let previous = c.population;
+                c.population = previous.saturating_sub(1).max(1);
+                if city_economy::uses_stored_workforce(rules) {
+                    city_economy::population_changed(rules, game, city, previous);
+                } else if !defer_citizens {
                     assign_citizens(rules, game, city);
                 }
                 normalize_followers(game, city);
@@ -2842,6 +2841,14 @@ pub(super) fn complete_production(
         }
     }
     crate::production::acquisition_completed(game, city, &completed_item);
+    if city_economy::uses_stored_workforce(rules)
+        && matches!(
+            completed_item,
+            Production::Building(_) | Production::District { .. }
+        )
+    {
+        assign_citizens(rules, game, city);
+    }
     emit_game_event(
         game,
         GameEvent::ProductionCompleted {

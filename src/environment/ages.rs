@@ -1150,7 +1150,12 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                     },
                 ));
                 if foreign && golden_dedication(game, *actor, Dedication::HicSuntDracones) {
-                    game.cities.get_mut(*city).unwrap().population += 3;
+                    let c = game.cities.get_mut(*city).unwrap();
+                    let previous = c.population;
+                    c.population = previous.saturating_add(3);
+                    if crate::city_economy::uses_stored_workforce(rules) {
+                        crate::city_economy::population_changed(rules, game, *city, previous);
+                    }
                 }
             }
         }

@@ -248,8 +248,13 @@ fn complete_wonder(
                 p.add_generated_gold_saturating((i64::from(p.gold) * i64::from(n) / 100) as i32)
             }
             WonderGrant::Population(n) => {
-                for (_, c) in game.cities.iter_mut().filter(|(_, c)| c.owner == actor) {
-                    c.population = c.population.saturating_add(n)
+                for id in game.players.get(actor).unwrap().cities.clone() {
+                    let c = game.cities.get_mut(id).unwrap();
+                    let previous = c.population;
+                    c.population = previous.saturating_add(n);
+                    if crate::city_economy::uses_stored_workforce(rules) {
+                        crate::city_economy::population_changed(rules, game, id, previous);
+                    }
                 }
             }
             WonderGrant::Housing(n) => {

@@ -637,6 +637,21 @@ impl<'r> CitySettlementQueries<'r> {
         )
     }
 
+    /// Read current Food after Production changes the workforce or yield sources.
+    pub(crate) fn city_food(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        cities: &[CityId],
+        id: CityId,
+    ) -> i32 {
+        let city = game.cities.get(id).expect("settling city exists");
+        let context = self.context(game, cities, city, None);
+        city_yields_inner(rules, game, id, city, context, false)
+            .yields
+            .food
+    }
+
     /// Read current Culture after growth changes the workforce.
     pub(crate) fn city_culture(
         &self,

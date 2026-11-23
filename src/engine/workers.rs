@@ -865,8 +865,11 @@ impl Plan {
                     if let Some(production) = production {
                         super::harvest::credit_yield(rules, game, actor, id, production, events);
                     }
-                    crate::city_economy::assign_citizens(rules, game, id);
+                    if !crate::city_economy::uses_stored_workforce(rules) {
+                        crate::city_economy::assign_citizens(rules, game, id);
+                    }
                 }
+                crate::city_economy::builder_plot_changed(rules, game, plot);
                 events.push("Removed feature".into());
             }
         }

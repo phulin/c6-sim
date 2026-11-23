@@ -123,7 +123,7 @@ pub(super) fn resolve_scheduled_accident(
             PillageImprovement => usize::from(site.damage_improvement(game, false).is_some()),
             PillageBuilding => usize::from(site.pillage_building(rules, game)),
             PillageDistrict => usize::from(site.pillage_district(game).is_some()),
-            LosePopulation => 2 * usize::from(site.lose_population(game)),
+            LosePopulation => 2 * usize::from(site.lose_population(rules, game)),
             // The stock destruction row has no handler after its chance draw.
             DestroyBuilding => 0,
             Fallout(duration) => {
@@ -172,7 +172,9 @@ pub(super) fn resolve_scheduled_accident(
         }
     }
     refresh_city_free_power(rules, game, city);
-    crate::city_economy::assign_citizens(rules, game, city);
+    if !crate::city_economy::uses_stored_workforce(rules) {
+        crate::city_economy::assign_citizens(rules, game, city);
+    }
     for (victim, half_points) in aid_half_points {
         if half_points >= 8 {
             crate::congress::disaster(game, victim);
@@ -384,10 +386,15 @@ pub(super) fn resolve_authored_accident(
             city.population = old_population.saturating_sub(exposed).max(1);
             if city.population < old_population {
                 victims.insert(city.owner);
+                if crate::city_economy::uses_stored_workforce(rules) {
+                    crate::city_economy::population_changed(rules, game, id, old_population);
+                }
                 crate::religion::on_population_changed(game, id, old_population);
             }
         }
-        crate::city_economy::assign_citizens(rules, game, id);
+        if !crate::city_economy::uses_stored_workforce(rules) {
+            crate::city_economy::assign_citizens(rules, game, id);
+        }
     }
     for victim in victims {
         crate::congress::disaster(game, victim);

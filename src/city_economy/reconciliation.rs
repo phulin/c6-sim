@@ -1,4 +1,4 @@
-use super::assign_citizens;
+use super::{assign_citizens, uses_stored_workforce};
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{CitizenFocus, City, Game, Production},
@@ -179,6 +179,14 @@ pub(crate) fn reconcile_changes(
     changes: &mut CitizenChanges,
 ) -> Vec<String> {
     let changes = std::mem::take(changes);
+    if uses_stored_workforce(rules) {
+        // Publication resolves derived state. Stock reassigns workers at the
+        // action or city settlement that changed them.
+        if changes.all {
+            initialize_workforces(rules, game);
+        }
+        return Vec::new();
+    }
     if changes.all {
         return reconcile(rules, game);
     }
@@ -190,6 +198,25 @@ pub(crate) fn reconcile_changes(
         }
     }
     Vec::new()
+}
+
+/// Initialize missing workforces from pre-workforce saves.
+pub(crate) fn initialize_workforces(rules: &Ruleset, game: &mut Game) {
+    if !uses_stored_workforce(rules) {
+        return;
+    }
+    game.systems
+        .city_economy
+        .cities
+        .retain(|id, _| game.cities.contains(*id));
+    let missing: Vec<_> = game
+        .cities
+        .iter()
+        .filter_map(|(id, city)| city.workforce.is_none().then_some(id))
+        .collect();
+    for id in missing {
+        assign_citizens(rules, game, id);
+    }
 }
 
 /// Rebuild every citizen assignment and discard orphaned city economy state.
@@ -282,6 +309,7 @@ mod tests {
     #[test]
     fn physical_change_can_promote_unworked_foreign_neighbor_across_wrap() {
         let mut rules = Ruleset::stock();
+        rules.id = "authored reconciliation".into();
         rules
             .improvements
             .get_mut("farm")
@@ -394,6 +422,7 @@ mod tests {
     #[test]
     fn operating_district_can_change_foreign_trade_origins_food_assignment() {
         let mut rules = Ruleset::stock();
+        rules.id = "authored reconciliation".into();
         rules
             .improvements
             .get_mut("mine")
@@ -479,6 +508,109 @@ mod tests {
             game.cities.get(origin).unwrap().worked_plots,
             [plains_mine, desert_mine].into()
         );
+    }
+
+    #[test]
+    fn stock_city_ring_uses_the_wrapped_plot_before_a_lower_id_terrain_job() {
+        let mut rules = Ruleset::stock();
+        let mut resource = rules.resources["rice"].clone();
+        resource.yields = Yields {
+            science: 200,
+            ..Yields::ZERO
+        };
+        rules.resources.insert("test_science".into(), resource);
+        let mut game = fixture(&rules);
+        game.board = Board::new(
+            2,
+            4,
+            true,
+            Plot {
+                terrain: Terrain::Desert,
+                ..Plot::default()
+            },
+        );
+        let terrain = [PlotId(0), PlotId(2)];
+        // The first ring starts at axial (0,+1). The City Center's east column
+        // wraps that offset to the west column's Campus at PlotId(4).
+        let campus_plot = PlotId(4);
+        let city = add_city(
+            &mut game,
+            PlayerId(0),
+            PlotId(3),
+            &[terrain[0], terrain[1], campus_plot],
+        );
+        for plot in terrain {
+            game.board.get_mut(plot).unwrap().resource = Some("test_science".into());
+        }
+        let campus = game.districts.insert(District {
+            city,
+            kind: "campus".into(),
+            plot: campus_plot,
+            buildings: ["library".into()].into_iter().collect(),
+            ..District::default()
+        });
+        game.board.get_mut(campus_plot).unwrap().district = Some(campus);
+        let c = game.cities.get_mut(city).unwrap();
+        c.districts.push(campus);
+        c.focus = CitizenFocus::Science;
+
+        assign_citizens(&rules, &mut game, city);
+        let c = game.cities.get_mut(city).unwrap();
+        assert!(c.worked_plots.is_empty());
+        assert_eq!(
+            c.workforce.as_ref().unwrap().ordinary_specialists[&campus],
+            1
+        );
+
+        c.population = 3;
+        let state = game.systems.city_economy.cities.entry(city).or_default();
+        state.locked_tiles = terrain.into();
+        state.specialists.insert(campus, 1);
+        assign_citizens(&rules, &mut game, city);
+        game.cities.get_mut(city).unwrap().population = 1;
+        crate::city_economy::population_changed(&rules, &mut game, city, 3);
+
+        let state = &game.systems.city_economy.cities[&city];
+        assert_eq!(state.locked_tiles, terrain.into());
+        assert!(!state.specialists.contains_key(&campus));
+        assert_eq!(game.cities.get(city).unwrap().worked_plots, terrain.into());
+        crate::city_economy::validate_state(&rules, &game).unwrap();
+    }
+
+    #[test]
+    fn stock_population_loss_trims_one_lock_and_growth_preserves_the_remaining_locks() {
+        let rules = Ruleset::stock();
+        let mut game = fixture(&rules);
+        let plots = [PlotId(1), PlotId(2), PlotId(3), PlotId(11)];
+        let city = add_city(&mut game, PlayerId(0), PlotId(0), &plots);
+        game.cities.get_mut(city).unwrap().population = 4;
+        game.systems
+            .city_economy
+            .cities
+            .entry(city)
+            .or_default()
+            .locked_tiles = plots.into();
+        assign_citizens(&rules, &mut game, city);
+
+        game.cities.get_mut(city).unwrap().population = 2;
+        crate::city_economy::population_changed(&rules, &mut game, city, 4);
+        assert_eq!(
+            game.systems.city_economy.cities[&city].locked_tiles,
+            [plots[1], plots[2], plots[3]].into()
+        );
+        let c = game.cities.get(city).unwrap();
+        assert_eq!(c.worked_plots.len(), 3);
+        assert_eq!(c.workforce.as_ref().unwrap().unassigned, 0);
+        crate::city_economy::validate_state(&rules, &game).unwrap();
+
+        game.cities.get_mut(city).unwrap().population = 3;
+        crate::city_economy::population_changed(&rules, &mut game, city, 2);
+        assert_eq!(game.cities.get(city).unwrap().worked_plots, plots.into());
+        assert_eq!(
+            game.systems.city_economy.cities[&city].locked_tiles.len(),
+            3
+        );
+        crate::city_economy::validate_state(&rules, &game).unwrap();
     }
 
     #[test]

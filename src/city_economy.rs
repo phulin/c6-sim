@@ -9,10 +9,12 @@ use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use assignments::{CityJobs, add_citizen_yields, assigned_specialists};
+pub(crate) use assignments::{
+    CityJobs, add_citizen_yields, assigned_specialists, population_changed, uses_stored_workforce,
+};
 pub use assignments::{assign_citizens, citizen_tiles, specialist_yields};
 pub use reconciliation::reconcile;
-pub(crate) use reconciliation::{CitizenChanges, reconcile_changes};
+pub(crate) use reconciliation::{CitizenChanges, initialize_workforces, reconcile_changes};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
@@ -108,6 +110,13 @@ impl<'de> Deserialize<'de> for FoodBank {
     }
 }
 
+/// Stock citizen counts that cannot be represented by the worked terrain and city locks.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Workforce {
+    pub ordinary_specialists: BTreeMap<DistrictId, u32>,
+    pub unassigned: u32,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CityState {
     /// Local Culture bank, independent of empire civic progress.
@@ -116,7 +125,8 @@ pub struct CityState {
     pub culture_tiles: u32,
     pub purchased_tiles: u32,
     pub locked_tiles: BTreeSet<PlotId>,
-    /// Exact district counts, including zero. Districts absent here use the city focus.
+    /// Forced district workers in stock rules. A zero opts out of automatic work.
+    /// Authored rules treat entries as exact assignments.
     pub specialists: BTreeMap<DistrictId, u32>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -675,6 +685,23 @@ pub(crate) fn collect_claim_reward(
             .map(|reward| format!("Tribal village reward: {reward:?}"))
     })
 }
+/// Builder actions can refresh the city that can work the changed plot.
+pub(crate) fn builder_plot_changed(rules: &Ruleset, game: &mut Game, plot: PlotId) {
+    if !uses_stored_workforce(rules) {
+        return;
+    }
+    let owner = game.board.get(plot).and_then(|tile| tile.owner);
+    let city = game.cities.iter().find_map(|(id, c)| {
+        (Some(c.owner) == owner
+            && (c.worked_plots.contains(&plot)
+                || crate::query::is_workable_plot_with_rules(rules, game, c, plot)))
+        .then_some(id)
+    });
+    if let Some(city) = city {
+        assign_citizens(rules, game, city);
+    }
+}
+
 /// Capacity declared by the operating district and its installed buildings.
 pub fn specialist_slots(rules: &Ruleset, game: &Game, district: DistrictId) -> u32 {
     game.districts
@@ -916,7 +943,9 @@ pub fn advance_growth(
         city,
         FoodBalance::new(c.population, food_yield),
     );
-    assign_citizens(rules, game, city);
+    if !uses_stored_workforce(rules) {
+        assign_citizens(rules, game, city);
+    }
     events
 }
 
@@ -934,7 +963,7 @@ pub(crate) fn settle_growth(
     } else {
         surplus
     };
-    credit_food(game, city, amount)
+    credit_food(rules, game, city, amount)
 }
 
 pub(crate) fn credit_harvest_food(
@@ -943,16 +972,24 @@ pub(crate) fn credit_harvest_food(
     city: CityId,
     amount: i32,
 ) -> Vec<String> {
-    let events = credit_food(game, city, FoodBank::from_hundredths(amount).raw_q8());
-    assign_citizens(rules, game, city);
+    let events = credit_food(
+        rules,
+        game,
+        city,
+        FoodBank::from_hundredths(amount).raw_q8(),
+    );
+    if !uses_stored_workforce(rules) {
+        assign_citizens(rules, game, city);
+    }
     events
 }
 
-fn credit_food(game: &mut Game, city: CityId, amount_q8: i32) -> Vec<String> {
+fn credit_food(rules: &Ruleset, game: &mut Game, city: CityId, amount_q8: i32) -> Vec<String> {
     let speed = crate::environment::speed_percent(game);
     let Some(c) = game.cities.get_mut(city) else {
         return vec![];
     };
+    let previous = c.population;
     let bank = c.food.raw_q8().wrapping_add(amount_q8);
     let threshold = growth_threshold_q8(c.population, speed);
     let mut events = vec![];
@@ -980,6 +1017,9 @@ fn credit_food(game: &mut Game, city: CityId, amount_q8: i32) -> Vec<String> {
     } else {
         bank
     });
+    if uses_stored_workforce(rules) {
+        population_changed(rules, game, city, previous);
+    }
     events
 }
 /// Standard-speed Culture required for the next cultural claim, in hundredths.
@@ -1111,14 +1151,18 @@ fn border_tile_score(
 /// Free expansion shares ordinary culture-border placement and ownership hooks.
 /// It consumes no culture or purchase investment and does not advance their costs.
 pub fn grant_border_tiles(rules: &Ruleset, game: &mut Game, city: CityId, count: u32) {
+    let mut claimed = false;
     for _ in 0..count {
         let choices = border_tile_choices(rules, game, city);
         let Some(plot) = select_border_tile(&choices, &mut game.rng.gameplay) else {
             break;
         };
         claim(rules, game, city, plot);
+        claimed = true;
     }
-    assign_citizens(rules, game, city);
+    if claimed || !uses_stored_workforce(rules) {
+        assign_citizens(rules, game, city);
+    }
 }
 /// Accrue Culture and attempt one natural border expansion.
 pub fn advance_borders(
@@ -1128,7 +1172,9 @@ pub fn advance_borders(
     culture_yield: i32,
 ) -> Vec<String> {
     let events = settle_borders(rules, game, city, culture_yield);
-    assign_citizens(rules, game, city);
+    if !events.is_empty() || !uses_stored_workforce(rules) {
+        assign_citizens(rules, game, city);
+    }
     events
 }
 
@@ -1213,27 +1259,80 @@ pub fn on_round(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
     vec![]
 }
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
-    for (id, s) in &game.systems.city_economy.cities {
-        let c = game
-            .cities
-            .get(*id)
-            .ok_or("city economy references missing city")?;
-        let workable = crate::query::workable_plots_with_rules(rules, game, *id);
-        if s.locked_tiles
-            .iter()
-            .any(|p| *p == c.plot || !workable.contains(p))
-        {
-            return Err("invalid city tile lock".into());
+    let states = &game.systems.city_economy.cities;
+    if states.keys().any(|id| !game.cities.contains(*id)) {
+        return Err("city economy references missing city".into());
+    }
+
+    for (id, c) in game.cities.iter() {
+        let state = states.get(&id);
+        let workforce = c
+            .workforce
+            .as_ref()
+            .filter(|_| uses_stored_workforce(rules));
+        if let Some(s) = state {
+            let workable = crate::query::workable_plots_with_rules(rules, game, id);
+            if s.locked_tiles.iter().any(|p| {
+                *p == c.plot
+                    || !workable.contains(p)
+                    || (workforce.is_some() && !c.worked_plots.contains(p))
+            }) {
+                return Err("invalid city tile lock".into());
+            }
+            if s.specialists.iter().any(|(district, &count)| {
+                !c.districts.contains(district)
+                    || (workforce.is_none() && count > specialist_slots(rules, game, *district))
+            }) {
+                return Err("invalid city specialists".into());
+            }
         }
-        if s.specialists
-            .iter()
-            .any(|(d, n)| !c.districts.contains(d) || *n > specialist_slots(rules, game, *d))
-        {
-            return Err("invalid city specialists".into());
-        }
-        if s.locked_tiles.len() as u64 + s.specialists.values().map(|n| u64::from(*n)).sum::<u64>()
-            > u64::from(c.population)
-        {
+        let forced = committed_citizens(state, None);
+        if let Some(workforce) = workforce {
+            if workforce
+                .ordinary_specialists
+                .iter()
+                .any(|(district, &count)| count == 0 || !c.districts.contains(district))
+            {
+                return Err("invalid ordinary district workers".into());
+            }
+            for district in &c.districts {
+                let ordinary = workforce
+                    .ordinary_specialists
+                    .get(district)
+                    .copied()
+                    .unwrap_or(0);
+                let locked = specialist_assignment(state, *district).unwrap_or(0);
+                let workers = u64::from(ordinary) + u64::from(locked);
+                if workers > 0
+                    && workers
+                        > u64::from(
+                            game.districts
+                                .get(*district)
+                                .map_or(0, |d| specialists::workforce_capacity_bound(rules, d)),
+                        )
+                {
+                    return Err("district workers exceed supported specialist capacity".into());
+                }
+            }
+            let population = u64::from(c.population);
+            let assigned = c.worked_plots.len() as u64
+                + state
+                    .into_iter()
+                    .flat_map(|s| s.specialists.values())
+                    .map(|&n| u64::from(n))
+                    .sum::<u64>()
+                + workforce
+                    .ordinary_specialists
+                    .values()
+                    .map(|&n| u64::from(n))
+                    .sum::<u64>();
+            let total = assigned + u64::from(workforce.unassigned);
+            // A full pass can trim only its first lock. Subsequent population
+            // gains spend their new unassigned citizens while preserving that excess.
+            if total < population || (total > population && total - population >= forced) {
+                return Err("city workforce does not match population".into());
+            }
+        } else if forced > u64::from(c.population) {
             return Err("city assigns more citizens than population".into());
         }
     }

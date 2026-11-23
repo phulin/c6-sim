@@ -1414,6 +1414,9 @@ fn apply_disaster_footprint(
             if city.hp < before.0 || city.population < before.1 || city.food < before.2 {
                 victims.insert(city.owner);
             }
+            if crate::city_economy::uses_stored_workforce(rules) {
+                crate::city_economy::population_changed(rules, game, cid, before.1);
+            }
         }
         for (uid, u) in game
             .units

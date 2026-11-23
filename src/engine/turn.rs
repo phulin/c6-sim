@@ -666,6 +666,7 @@ fn settle_cities(
     }: CitySettlements<'_>,
 ) {
     let cities = game.players.get(actor).unwrap().cities.clone();
+    let stock = crate::city_economy::uses_stored_workforce(rules);
     // Keep opening yields while cities only accrue progress. Live reads after
     // a change can still share the current owner-wide query inputs.
     // Trade Routes start and advance outside this loop. Removed routes are
@@ -751,7 +752,11 @@ fn settle_cities(
         let food = if production_changed {
             cached = Default::default();
             queries.invalidate_amenities();
-            queries.city_food_with_jobs(rules, game, &cities, id, &jobs)
+            if stock {
+                queries.city_food(rules, game, &cities, id)
+            } else {
+                queries.city_food_with_jobs(rules, game, &cities, id, &jobs)
+            }
         } else {
             yields.food
         };
@@ -765,7 +770,11 @@ fn settle_cities(
             queries.invalidate_amenities();
             queries.city_culture(rules, game, &cities, id)
         } else if production_changed {
-            queries.city_culture_with_jobs(rules, game, &cities, id, &jobs)
+            if stock {
+                queries.city_culture(rules, game, &cities, id)
+            } else {
+                queries.city_culture_with_jobs(rules, game, &cities, id, &jobs)
+            }
         } else {
             yields.culture
         };

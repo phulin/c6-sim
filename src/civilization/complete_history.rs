@@ -708,6 +708,7 @@ pub(crate) fn culture_bomb_plots(
     foreign: bool,
 ) {
     let mut lost_cities = BTreeSet::new();
+    let mut receiving_cities = BTreeSet::new();
     let mut villages = Vec::new();
     for (id, city) in plots {
         let Some(center) = g
@@ -780,9 +781,15 @@ pub(crate) fn culture_bomb_plots(
         g.board.get_mut(id).unwrap().wonder = None;
         crate::lifecycle::set_plot_owner(g, id, Some(actor));
         g.cities.get_mut(city).unwrap().territory.insert(id);
+        receiving_cities.insert(city);
     }
     for id in villages {
         crate::npc::collect_claimed_village(r, g, actor, id);
+    }
+    if crate::city_economy::uses_stored_workforce(r) {
+        for &city in receiving_cities.union(&lost_cities) {
+            crate::city_economy::assign_citizens(r, g, city);
+        }
     }
     let religion = g
         .world

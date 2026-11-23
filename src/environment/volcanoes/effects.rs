@@ -327,7 +327,7 @@ impl Settlement {
                 (changed, usize::from(changed))
             }
             LosePopulation => {
-                let changed = site.lose_population(game);
+                let changed = site.lose_population(rules, game);
                 (changed, 2 * usize::from(changed))
             }
             KillCivilian | LandUnits => {
@@ -400,7 +400,9 @@ impl Settlement {
             if power_changed {
                 refresh_city_free_power(rules, game, city);
             }
-            crate::city_economy::assign_citizens(rules, game, city);
+            if !crate::city_economy::uses_stored_workforce(rules) {
+                crate::city_economy::assign_citizens(rules, game, city);
+            }
         }
         self.affected.into_iter().collect()
     }

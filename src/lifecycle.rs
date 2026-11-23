@@ -386,6 +386,7 @@ impl CityTransfer {
         state.liberator = None;
         state.governor = None;
         state.worked_plots.clear();
+        state.workforce = None;
         crate::capital::city_gained(game, recipient, city);
         crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
         claim_territory(game, city, recipient);
@@ -435,6 +436,9 @@ impl CityTransfer {
         crate::district_pricing::refresh(rules, game, old_owner);
         let recipient = game.cities.get(city).unwrap().owner;
         crate::district_pricing::refresh(rules, game, recipient);
+        if crate::city_economy::uses_stored_workforce(rules) {
+            crate::city_economy::assign_citizens(rules, game, city);
+        }
     }
 }
 
@@ -727,4 +731,12 @@ pub(crate) fn remove_district(rules: &Ruleset, game: &mut Game, id: DistrictId) 
     crate::environment::refresh_city_free_power(rules, game, district.city);
     crate::fortifications::reconcile_recovery(rules, game, district.city);
     crate::espionage::reconcile(rules, game);
+    if crate::city_economy::uses_stored_workforce(rules)
+        && game
+            .cities
+            .get(district.city)
+            .is_some_and(|city| city.workforce.is_some())
+    {
+        crate::city_economy::assign_citizens(rules, game, district.city);
+    }
 }

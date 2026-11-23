@@ -88,6 +88,7 @@ fn fixture_for(
         let old = sim.game.cities.get(*city).unwrap().population;
         sim.game.cities.get_mut(*city).unwrap().population = 30;
         c6_sim::religion::on_population_changed(&mut sim.game, *city, old);
+        c6_sim::city_economy::assign_citizens(&sim.rules, &mut sim.game, *city);
         let plots = sim.game.cities.get(*city).unwrap().territory.clone();
         for plot in plots {
             let tile = sim.game.board.get_mut(plot).unwrap();
@@ -1050,7 +1051,10 @@ fn city_loss_raze_and_a_new_free_owner_refresh_only_affected_history_and_preserv
     assert_eq!(game.districts.get(site).unwrap().construction_cost, 6_000);
     c6_sim::engine::transfer_city(&rules, &mut game, cities[1], actor).unwrap();
     assert_eq!(game.districts.get(site).unwrap().construction_cost, 6_000);
-    game.cities.get_mut(cities[1]).unwrap().owner_before_occupation = Some(free);
+    game.cities
+        .get_mut(cities[1])
+        .unwrap()
+        .owner_before_occupation = Some(free);
     game.systems.pending_captures.insert(
         cities[1],
         c6_sim::systems::PendingCapture {

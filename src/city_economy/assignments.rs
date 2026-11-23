@@ -1,7 +1,10 @@
-use super::{FoodBalance, city_state, focus_score, specialist_slots_for_district, specialists};
+use super::{
+    FoodBalance, Workforce, city_state, focus_score, specialist_slots_for_district, specialists,
+};
 use crate::{
+    hex::{Board, Hex},
     ids::{CityId, DistrictId, PlotId},
-    model::{CitizenFocus, Game},
+    model::{CitizenFocus, City, Game},
     query::{
         CityYieldInputs, workable_plots_with_rules, worked_plot_yields_for_city,
         worked_plot_yields_with,
@@ -9,10 +12,12 @@ use crate::{
     rules::Ruleset,
     yields::Yields,
 };
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::{
+    cmp::{Ordering, Reverse},
+    collections::{BTreeMap, BTreeSet},
+};
 
-// Tile ties keep the previous PlotId ordering. Equally ranked tiles precede
-// districts, whose ties use DistrictId.
+// Authored tie breaks use PlotId for terrain and DistrictId for districts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Job {
     Tile(PlotId),
@@ -31,120 +36,234 @@ impl Job {
 #[derive(Clone, Copy)]
 struct RankedJob {
     score: i64,
+    plot_order: usize,
     job: Job,
     yields: Yields,
 }
 
+/// Work selected for opening yields and retained for authored city settlement.
 #[derive(Default)]
-struct Assignments {
-    locked: Vec<PlotId>,
-    ranked_tiles: Vec<RankedJob>,
-    specialists: Yields,
-    unemployed: u32,
-    opening_jobs: Option<CityJobs>,
-}
-
-impl Assignments {
-    fn plots(self) -> impl Iterator<Item = PlotId> {
-        self.locked
-            .into_iter()
-            .chain(
-                self.ranked_tiles
-                    .into_iter()
-                    .filter_map(|work| match work.job {
-                        Job::Tile(plot) => Some(plot),
-                        Job::District { .. } => None,
-                    }),
-            )
-    }
-}
-
-/// Work selected before Production and revalued after completion.
 pub(crate) struct CityJobs {
     jobs: Vec<(Job, u32)>,
     unemployed: u32,
 }
 
-pub(crate) fn assigned_specialists(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-) -> impl Iterator<Item = (DistrictId, u32)> {
-    assess(
-        rules,
-        game,
-        city,
-        workable_plots_with_rules(rules, game, city),
-        None,
-        true,
-    )
-    .opening_jobs
-    .into_iter()
-    .flat_map(|jobs| jobs.jobs)
-    .filter_map(|(job, count)| match job {
-        Job::District { id, .. } => Some((id, count)),
-        Job::Tile(_) => None,
-    })
+pub(crate) fn uses_stored_workforce(rules: &Ruleset) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+}
+
+#[derive(Clone, Copy)]
+struct StoredJobs<'a> {
+    city: &'a City,
+    state: Option<&'a super::CityState>,
+    workforce: &'a Workforce,
+}
+
+impl<'a> StoredJobs<'a> {
+    fn read(rules: &Ruleset, game: &'a Game, id: CityId) -> Option<Self> {
+        if !uses_stored_workforce(rules) {
+            return None;
+        }
+        let city = game.cities.get(id)?;
+        Some(Self {
+            city,
+            state: city_state(game, id),
+            workforce: city.workforce.as_ref()?,
+        })
+    }
+
+    fn plots(self) -> impl Iterator<Item = PlotId> + 'a {
+        let locked = self.state.into_iter().flat_map(|s| s.locked_tiles.iter());
+        let unlocked = self.city.worked_plots.iter().filter(move |p| {
+            **p != self.city.plot && self.state.is_none_or(|s| !s.locked_tiles.contains(p))
+        });
+        locked
+            .filter(move |p| **p != self.city.plot && self.city.worked_plots.contains(p))
+            .chain(unlocked)
+            .copied()
+    }
+
+    fn specialists(self) -> impl Iterator<Item = (DistrictId, u32)> + 'a {
+        let mut forced = self
+            .state
+            .into_iter()
+            .flat_map(|s| s.specialists.iter())
+            .peekable();
+        let mut ordinary = self.workforce.ordinary_specialists.iter().peekable();
+        // Merge by DistrictId and value each plot's combined workers together.
+        std::iter::from_fn(move || {
+            let next = match (forced.peek(), ordinary.peek()) {
+                (Some((forced_id, _)), Some((ordinary_id, _))) => forced_id.cmp(ordinary_id),
+                (None, Some(_)) => Ordering::Greater,
+                _ => Ordering::Less,
+            };
+            match next {
+                Ordering::Less => forced.next().map(|(&id, &count)| (id, count)),
+                Ordering::Greater => ordinary.next().map(|(&id, &count)| (id, count)),
+                Ordering::Equal => {
+                    let (&id, &forced) = forced.next().expect("next forced specialist");
+                    let (_, &ordinary) = ordinary.next().expect("next ordinary specialist");
+                    Some((id, forced.saturating_add(ordinary)))
+                }
+            }
+        })
+        .filter(|&(_, count)| count > 0)
+    }
+
+    fn snapshot(self) -> CityJobs {
+        CityJobs {
+            jobs: self
+                .plots()
+                .map(|plot| (Job::Tile(plot), 1))
+                .chain(
+                    self.specialists()
+                        .map(|(id, count)| (Job::District { id, slots: count }, count)),
+                )
+                .collect(),
+            unemployed: self.workforce.unassigned,
+        }
+    }
 }
 
 impl CityJobs {
+    fn plots(&self) -> impl Iterator<Item = PlotId> + '_ {
+        self.jobs.iter().filter_map(|&(job, _)| match job {
+            Job::Tile(plot) => Some(plot),
+            Job::District { .. } => None,
+        })
+    }
+
+    fn specialists(&self) -> impl Iterator<Item = (DistrictId, u32)> + '_ {
+        self.jobs.iter().filter_map(|&(job, count)| match job {
+            Job::District { id, .. } => Some((id, count)),
+            Job::Tile(_) => None,
+        })
+    }
+
     pub(crate) fn revalue(
         &self,
         rules: &Ruleset,
         game: &Game,
         city: CityId,
-        mut remaining: u32,
+        population: u32,
         inputs: &CityYieldInputs<'_>,
     ) -> Yields {
         let mut total = inputs.initial;
-        let mut specialists = Yields::ZERO;
-        // Preserve lock, explicit specialist and automatic rank priority if
-        // training a Settler reduced the number of citizens before Growth.
+        self.add_yields(rules, game, city, population, inputs, &mut total);
+        total
+    }
+
+    fn add_yields(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        city: CityId,
+        population: u32,
+        inputs: &CityYieldInputs<'_>,
+        total: &mut Yields,
+    ) {
+        let stock = uses_stored_workforce(rules);
+        let mut remaining = population;
+        let mut specialist_yields = Yields::ZERO;
+        // Authored settlement may reuse its opening jobs after a Settler completed.
         for &(job, opening_count) in &self.jobs {
-            if remaining == 0 {
+            let count = if stock {
+                opening_count
+            } else {
+                opening_count.min(remaining)
+            };
+            if count == 0 {
                 break;
             }
-            let count = opening_count.min(remaining);
-            remaining -= count;
+            remaining = remaining.saturating_sub(count);
             match job {
                 Job::Tile(plot) => {
-                    total += worked_plot_yields_with(rules, game, city, plot, inputs.improvements)
+                    *total += worked_plot_yields_with(rules, game, city, plot, inputs.improvements);
                 }
                 Job::District { id, .. } => {
-                    if let Some(district) = game.districts.get(id).filter(|d| d.city == city) {
-                        let (slots, yields) = specialists::jobs(rules, district);
-                        specialists += specialist_output(yields, count.min(slots));
-                    }
+                    specialist_yields += district_output(rules, game, city, id, count);
                 }
             }
         }
-        total + specialists + unemployed_yields(self.unemployed.min(remaining))
+        let idle = if stock {
+            self.unemployed
+        } else {
+            self.unemployed.min(remaining)
+        };
+        *total += specialist_yields;
+        *total += unemployed_yields(idle);
     }
 }
 
+fn district_output(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    id: DistrictId,
+    count: u32,
+) -> Yields {
+    let Some(district) = game.districts.get(id).filter(|d| d.city == city) else {
+        return Yields::ZERO;
+    };
+    if uses_stored_workforce(rules) {
+        specialist_output(specialists::stock_worker_yields(rules, district), count)
+    } else {
+        let (slots, yields) = specialists::jobs(rules, district);
+        specialist_output(yields, count.min(slots))
+    }
+}
+
+fn projected_jobs(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    inputs: Option<&CityYieldInputs<'_>>,
+) -> CityJobs {
+    let workable = workable_plots_with_rules(rules, game, city);
+    assess(rules, game, city, &workable, inputs, None)
+}
+
+pub(crate) fn assigned_specialists<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    city: CityId,
+) -> impl Iterator<Item = (DistrictId, u32)> + 'a {
+    let stored = StoredJobs::read(rules, game, city);
+    let projected = stored.is_none().then(|| {
+        let mut counts = BTreeMap::new();
+        for (id, count) in projected_jobs(rules, game, city, None).specialists() {
+            let assigned = counts.entry(id).or_insert(0_u32);
+            *assigned = assigned.saturating_add(count);
+        }
+        counts.into_iter()
+    });
+    stored
+        .into_iter()
+        .flat_map(StoredJobs::specialists)
+        .chain(projected.into_iter().flatten())
+}
+
 pub fn citizen_tiles(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> {
-    assess(
-        rules,
-        game,
-        city,
-        workable_plots_with_rules(rules, game, city),
-        None,
-        false,
-    )
-    .plots()
-    .collect()
+    if let Some(jobs) = StoredJobs::read(rules, game, city) {
+        jobs.plots().collect()
+    } else {
+        projected_jobs(rules, game, city, None).plots().collect()
+    }
 }
 
 pub fn specialist_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
-    assess(
-        rules,
-        game,
-        city,
-        workable_plots_with_rules(rules, game, city),
-        None,
-        false,
-    )
-    .specialists
+    district_yields(rules, game, city, assigned_specialists(rules, game, city))
+}
+
+fn district_yields(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    jobs: impl Iterator<Item = (DistrictId, u32)>,
+) -> Yields {
+    jobs.fold(Yields::ZERO, |total, (id, count)| {
+        total + district_output(rules, game, city, id, count)
+    })
 }
 
 pub(crate) fn add_citizen_yields(
@@ -155,24 +274,18 @@ pub(crate) fn add_citizen_yields(
     total: &mut Yields,
     capture_jobs: bool,
 ) -> Option<CityJobs> {
-    let assignments = assess(
-        rules,
-        game,
-        city,
-        workable_plots_with_rules(rules, game, city),
-        Some(inputs),
-        capture_jobs,
-    );
-    // Keep saturating addition in tile order, followed by the specialist component.
-    for plot in assignments.locked {
-        *total += worked_plot_yields_with(rules, game, city, plot, inputs.improvements);
+    if let Some(jobs) = StoredJobs::read(rules, game, city) {
+        for plot in jobs.plots() {
+            *total += worked_plot_yields_with(rules, game, city, plot, inputs.improvements);
+        }
+        *total += district_yields(rules, game, city, jobs.specialists());
+        *total += unemployed_yields(jobs.workforce.unassigned);
+        return capture_jobs.then(|| jobs.snapshot());
     }
-    for tile in assignments.ranked_tiles {
-        *total += tile.yields;
-    }
-    *total += assignments.specialists;
-    *total += unemployed_yields(assignments.unemployed);
-    assignments.opening_jobs
+    let jobs = projected_jobs(rules, game, city, Some(inputs));
+    let population = game.cities.get(city).map_or(0, |c| c.population);
+    jobs.add_yields(rules, game, city, population, inputs, total);
+    capture_jobs.then_some(jobs)
 }
 
 fn unemployed_yields(count: u32) -> Yields {
@@ -186,80 +299,100 @@ fn assess(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    workable: Vec<PlotId>,
+    workable: &[PlotId],
     inputs: Option<&CityYieldInputs<'_>>,
-    capture_jobs: bool,
-) -> Assignments {
+    retained: Option<(CityJobs, u32)>,
+) -> CityJobs {
     let Some(c) = game.cities.get(city) else {
-        return Assignments::default();
+        return CityJobs::default();
     };
+    let stock = uses_stored_workforce(rules);
     let state = city_state(game, city);
-    let locked: Vec<_> = state
-        .into_iter()
-        .flat_map(|s| s.locked_tiles.iter())
-        .copied()
-        .filter(|p| *p != c.plot && workable.contains(p))
-        .take(c.population as usize)
-        .collect();
-    let mut opening_jobs = capture_jobs.then(|| CityJobs {
-        jobs: locked.iter().map(|&plot| (Job::Tile(plot), 1)).collect(),
-        unemployed: 0,
-    });
-    let mut remaining = c.population - locked.len() as u32;
-    let mut specialist_yields = Yields::ZERO;
-    if let Some(state) = state {
-        for (&id, &requested) in &state.specialists {
-            if remaining == 0 {
-                break;
-            }
-            if requested > 0
-                && let Some(district) = game.districts.get(id).filter(|d| d.city == city)
-            {
-                let (slots, yields) = specialists::jobs(rules, district);
-                let count = requested.min(slots).min(remaining);
-                specialist_yields += specialist_output(yields, count);
-                if let Some(jobs) = &mut opening_jobs
-                    && count > 0
-                {
-                    jobs.jobs.push((Job::District { id, slots }, count));
+    let (mut jobs, remaining) = retained.unwrap_or_else(|| {
+        let mut remaining = c.population;
+        let mut jobs = CityJobs::default();
+        if let Some(state) = state {
+            for &plot in &state.locked_tiles {
+                if (stock || remaining > 0) && plot != c.plot && workable.contains(&plot) {
+                    jobs.jobs.push((Job::Tile(plot), 1));
+                    remaining = remaining.saturating_sub(1);
                 }
-                remaining -= count;
+            }
+            for (&id, &requested) in &state.specialists {
+                if let Some(district) = game.districts.get(id).filter(|d| d.city == city) {
+                    let slots = specialist_slots_for_district(rules, district);
+                    let limit = if stock { slots } else { slots.min(remaining) };
+                    let count = requested.min(limit);
+                    if count > 0 {
+                        jobs.jobs.push((Job::District { id, slots }, count));
+                        remaining = remaining.saturating_sub(count);
+                    }
+                }
             }
         }
-    }
+        (jobs, remaining)
+    });
     let improvements = inputs.and_then(|inputs| inputs.improvements);
     let mut ranked = Vec::new();
     if remaining > 0 {
+        // The first occurrence wins on maps that wrap multiple offsets to the same plot.
+        let mut order = [None; 36];
+        if stock {
+            for (index, plot) in stock_city_plots(&game.board, c.plot).enumerate() {
+                order[index] = Some(plot);
+            }
+        }
+        let plot_order = |plot| {
+            order
+                .iter()
+                .position(|p| *p == Some(plot))
+                .unwrap_or(order.len())
+        };
+        let taken: BTreeSet<_> = jobs.plots().collect();
         let plot_yields = worked_plot_yields_for_city(rules, game, city, c, improvements);
         ranked.extend(
             workable
-                .into_iter()
-                .filter(|p| *p != c.plot && !locked.contains(p))
+                .iter()
+                .copied()
+                .filter(|p| *p != c.plot && !taken.contains(p))
                 .map(|plot| {
                     let yields = plot_yields(plot);
                     RankedJob {
                         score: focus_score(c.focus, yields),
+                        plot_order: plot_order(plot),
                         job: Job::Tile(plot),
                         yields,
                     }
                 }),
         );
         for &id in &c.districts {
-            if state.is_some_and(|s| s.specialists.contains_key(&id)) {
+            let forced = state.and_then(|s| s.specialists.get(&id)).copied();
+            if forced.is_some_and(|count| !stock || count == 0) {
                 continue;
             }
             if let Some(district) = game.districts.get(id) {
-                let (slots, yields) = specialists::jobs(rules, district);
+                let (capacity, mut yields) = specialists::jobs(rules, district);
+                let already_assigned = jobs
+                    .specialists()
+                    .filter(|&(d, _)| d == id)
+                    .fold(0_u32, |total, (_, count)| total.saturating_add(count));
+                let slots = capacity
+                    .saturating_sub(already_assigned)
+                    .saturating_sub(forced.unwrap_or(0));
                 if slots > 0 {
+                    if stock {
+                        yields = specialists::stock_worker_yields(rules, district);
+                    }
                     ranked.push(RankedJob {
                         score: focus_score(c.focus, yields),
+                        plot_order: plot_order(district.plot),
                         job: Job::District { id, slots },
                         yields,
                     });
                 }
             }
         }
-        ranked.sort_unstable_by_key(|work| (Reverse(work.score), work.job));
+        ranked.sort_unstable_by_key(|work| (Reverse(work.score), work.plot_order, work.job));
     }
 
     // The existing score ordering supplies the best unconstrained assignment.
@@ -291,8 +424,11 @@ fn assess(
                 &standalone_inputs
             }
         };
-        let locked_yields = locked.iter().fold(inputs.initial, |total, &plot| {
+        let locked_yields = jobs.plots().fold(inputs.initial, |total, plot| {
             total + worked_plot_yields_with(rules, game, city, plot, inputs.improvements)
+        });
+        let specialist_yields = jobs.specialists().fold(Yields::ZERO, |total, (id, count)| {
+            total + district_output(rules, game, city, id, count)
         });
         let uses_production = inputs.converts_production_to_food();
         let initial = FoodOutput::new(locked_yields, specialist_yields, uses_production);
@@ -310,6 +446,10 @@ fn assess(
                 output.add(&ranked[index], count, uses_production)
             });
         if !meets_consumption(food(output)) {
+            if stock {
+                // Equal portfolios compare the candidates in city-plot order.
+                ranked.sort_unstable_by_key(|work| (work.plot_order, work.job));
+            }
             picks = best_food_jobs(
                 &ranked,
                 remaining,
@@ -321,32 +461,13 @@ fn assess(
         }
     }
 
-    let ranked_tiles = picks
-        .into_iter()
-        .filter_map(|(index, Reverse(count))| {
-            let work = ranked[index];
-            if let Some(jobs) = &mut opening_jobs {
-                jobs.jobs.push((work.job, count));
-            }
-            match work.job {
-                Job::Tile(_) => Some(work),
-                Job::District { .. } => {
-                    specialist_yields += specialist_output(work.yields, count);
-                    None
-                }
-            }
-        })
-        .collect();
-    if let Some(jobs) = &mut opening_jobs {
-        jobs.unemployed = unemployed;
-    }
-    Assignments {
-        locked,
-        ranked_tiles,
-        specialists: specialist_yields,
-        unemployed,
-        opening_jobs,
-    }
+    jobs.jobs.extend(
+        picks
+            .into_iter()
+            .map(|(index, Reverse(count))| (ranked[index].job, count)),
+    );
+    jobs.unemployed = unemployed;
+    jobs
 }
 
 // Tile outputs accumulate on top of the City Center and locked plots. District
@@ -467,11 +588,54 @@ fn best_food_jobs(
 pub fn assign_citizens(rules: &Ruleset, game: &mut Game, city: CityId) {
     let workable = workable_plots_with_rules(rules, game, city);
     normalize(rules, game, city, &workable);
-    let plots = assess(rules, game, city, workable, None, false)
-        .plots()
-        .collect();
+    let jobs = assess(rules, game, city, &workable, None, None);
+    store_jobs(rules, game, city, jobs);
+}
+
+pub(crate) fn population_changed(rules: &Ruleset, game: &mut Game, city: CityId, previous: u32) {
+    let Some(c) = game.cities.get(city).filter(|c| c.population != previous) else {
+        return;
+    };
+    let delta = i64::from(c.population) - i64::from(previous);
+    if let Some(jobs) = StoredJobs::read(rules, game, city)
+        && let Ok(openings) = u32::try_from(i64::from(jobs.workforce.unassigned) + delta)
+    {
+        let workable = workable_plots_with_rules(rules, game, city);
+        let jobs = assess(
+            rules,
+            game,
+            city,
+            &workable,
+            None,
+            Some((jobs.snapshot(), openings)),
+        );
+        store_jobs(rules, game, city, jobs);
+    } else {
+        assign_citizens(rules, game, city);
+    }
+}
+
+fn store_jobs(rules: &Ruleset, game: &mut Game, city: CityId, jobs: CityJobs) {
+    let workforce = uses_stored_workforce(rules).then(|| {
+        let mut ordinary_specialists = BTreeMap::new();
+        for (id, count) in jobs.specialists() {
+            let assigned = ordinary_specialists.entry(id).or_insert(0_u32);
+            *assigned = assigned.saturating_add(count);
+        }
+        if let Some(state) = city_state(game, city) {
+            ordinary_specialists.retain(|id, count| {
+                *count = count.saturating_sub(state.specialists.get(id).copied().unwrap_or(0));
+                *count > 0
+            });
+        }
+        Workforce {
+            ordinary_specialists,
+            unassigned: jobs.unemployed,
+        }
+    });
     if let Some(c) = game.cities.get_mut(city) {
-        c.worked_plots = plots;
+        c.worked_plots = jobs.plots().collect();
+        c.workforce = workforce;
     }
 }
 
@@ -485,22 +649,71 @@ fn normalize(rules: &Ruleset, game: &mut Game, city: CityId, workable: &[PlotId]
     state
         .locked_tiles
         .retain(|p| *p != c.plot && workable.contains(p));
-    while state.locked_tiles.len() > c.population as usize {
-        state.locked_tiles.pop_last();
+
+    if !uses_stored_workforce(rules) {
+        while state.locked_tiles.len() > c.population as usize {
+            state.locked_tiles.pop_last();
+        }
     }
-    let mut remaining = c.population - state.locked_tiles.len() as u32;
+    let stock = uses_stored_workforce(rules);
+    let mut remaining = c.population.saturating_sub(state.locked_tiles.len() as u32);
     state.specialists.retain(|id, count| {
-        let Some(district) = game.districts.get(*id).filter(|_| c.districts.contains(id)) else {
+        let Some(district) = game.districts.get(*id).filter(|d| d.city == city) else {
             return false;
         };
-        if *count > 0 {
-            *count = (*count)
-                .min(specialist_slots_for_district(rules, district))
-                .min(remaining);
-            remaining -= *count;
-        }
-        true
+        let slots = specialist_slots_for_district(rules, district);
+        let previously_forced = *count > 0;
+        *count = (*count).min(if stock { slots } else { slots.min(remaining) });
+        remaining = remaining.saturating_sub(*count);
+        !stock || !previously_forced || *count > 0
     });
+
+    if stock {
+        let total = state.locked_tiles.len() as u64
+            + state
+                .specialists
+                .values()
+                .map(|&count| u64::from(count))
+                .sum::<u64>();
+        let deficit = total.saturating_sub(u64::from(c.population));
+        if deficit > 0 {
+            // The stock pass releases only the first occupied lock, even if
+            // the unpaid deficit is larger than that plot's locked count.
+            for plot in stock_city_plots(&game.board, c.plot) {
+                if state.locked_tiles.remove(&plot) {
+                    break;
+                }
+                if let Some(district) = game.board.get(plot).and_then(|p| p.district)
+                    && let Some(count) = state.specialists.get_mut(&district).filter(|n| **n > 0)
+                {
+                    *count -= u64::from(*count).min(deficit) as u32;
+                    if *count == 0 {
+                        state.specialists.remove(&district);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// City Center is free. Candidate plots follow the three rings from the
+/// positive r corner, retaining the first ring position for each wrapped plot.
+fn stock_city_plots(board: &Board, center: PlotId) -> impl Iterator<Item = PlotId> {
+    let geometry = board.geometry();
+    let center = geometry.hex(center);
+    (1..=3).flat_map(move |radius| {
+        let mut offset = Hex { q: 0, r: radius };
+        (0..6 * radius).filter_map(move |step| {
+            let Hex { q, r } = offset;
+            offset = offset.neighbor(1 + (step / radius) as usize);
+            let center = center?;
+            geometry.id_at(Hex {
+                q: center.q.checked_add(q)?,
+                r: center.r.checked_add(r)?,
+            })
+        })
+    })
 }
 
 fn specialist_output(yields: Yields, count: u32) -> Yields {

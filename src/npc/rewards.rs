@@ -422,7 +422,7 @@ fn apply_fixed(rules: &Ruleset, game: &mut Game, actor: PlayerId, reward: &Rewar
             let c = game.cities.get_mut(*city).expect("preflighted reward city");
             let old = c.population;
             c.population = old.saturating_add(1);
-            crate::city_economy::assign_citizens(rules, game, *city);
+            crate::city_economy::population_changed(rules, game, *city, old);
             crate::religion::on_population_changed(game, *city, old);
         }
         Reward::Heal { unit } => game.units.get_mut(*unit).expect("preflighted unit").hp = 100,

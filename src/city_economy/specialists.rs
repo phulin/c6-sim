@@ -1,4 +1,4 @@
-//! Specialist capabilities from the district and its operating buildings.
+//! Specialist capacity and output at the district plot.
 use crate::{model::District, rules::Ruleset, yields::Yields};
 
 pub(super) fn jobs(rules: &Ruleset, district: &District) -> (u32, Yields) {
@@ -17,6 +17,53 @@ pub(super) fn jobs(rules: &Ruleset, district: &District) -> (u32, Yields) {
                 slots.saturating_add(building.specialist_slots),
                 yields + building.specialist_yield_bonus,
             )
+        })
+}
+
+/// A saved stock workforce can outlast changes to its Building inventory.
+pub(super) fn workforce_capacity_bound(rules: &Ruleset, district: &District) -> u32 {
+    use crate::civilization::{ContentKind, infrastructure::same_family};
+    if !crate::production::district_completed(district)
+        || !rules
+            .districts
+            .get(district.kind.as_str())
+            .is_some_and(|d| d.specialist_yields.is_some())
+    {
+        return 0;
+    }
+    rules
+        .buildings
+        .iter()
+        .filter(|(key, building)| {
+            district.buildings.is_installed(key)
+                || (building.specialist_slots > 0
+                    && same_family(
+                        rules,
+                        ContentKind::District,
+                        &building.district,
+                        &district.kind,
+                    ))
+        })
+        .fold(0_u32, |slots, (_, building)| {
+            slots.saturating_add(building.specialist_slots)
+        })
+}
+
+/// Stock workers receive the yield on their plot from every installed Building.
+pub(super) fn stock_worker_yields(rules: &Ruleset, district: &District) -> Yields {
+    let Some(baseline) = rules
+        .districts
+        .get(district.kind.as_str())
+        .and_then(|d| d.specialist_yields)
+    else {
+        return Yields::ZERO;
+    };
+    district
+        .buildings
+        .installed()
+        .filter_map(|key| rules.buildings.get(key))
+        .fold(baseline, |yield_total, building| {
+            yield_total + building.specialist_yield_bonus
         })
 }
 

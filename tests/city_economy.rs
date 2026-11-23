@@ -1424,12 +1424,19 @@ fn borrowed_city_economy_uses_exact_specialists_and_charted_purchase_permissions
     );
 }
 
+fn stock_first_ring(game: &Game, center: PlotId) -> Vec<PlotId> {
+    let center = game.board.hex(center).unwrap();
+    [5, 0, 1, 2, 3, 4]
+        .into_iter()
+        .filter_map(|direction| game.board.id_at(center.neighbor(direction)))
+        .collect()
+}
+
 #[test]
-fn citizen_preview_and_assignment_keep_valid_locks_and_break_yield_ties_by_plot_id() {
+fn legacy_citizen_preview_and_assignment_keep_valid_locks_and_use_city_plot_order() {
     let (mut rules, mut game, actor, city) = fixture();
     let center = game.cities.get(city).unwrap().plot;
-    let mut neighbors = game.board.neighbors(center);
-    neighbors.sort_unstable();
+    let neighbors = stock_first_ring(&game, center);
     let [first, second, locked, nazca, foreign] = (&neighbors[..5]).try_into().unwrap();
     for plot in [first, second, locked, nazca, foreign] {
         let tile = game.board.get_mut(plot).unwrap();
@@ -1456,6 +1463,7 @@ fn citizen_preview_and_assignment_keep_valid_locks_and_break_yield_ties_by_plot_
     let c = game.cities.get_mut(city).unwrap();
     c.population = 2;
     c.focus = CitizenFocus::Food;
+    c.workforce = None;
     c.territory = BTreeSet::from([center, first, second, locked, nazca, foreign]);
     game.systems
         .city_economy
@@ -1490,8 +1498,7 @@ fn citizen_preview_and_assignment_keep_valid_locks_and_break_yield_ties_by_plot_
 fn citizen_assignment_and_yields_use_the_city_owners_resource_reveals() {
     let (rules, mut empty, actor, city) = fixture();
     let center = empty.cities.get(city).unwrap().plot;
-    let mut neighbors = empty.board.neighbors(center);
-    neighbors.sort_unstable();
+    let neighbors = stock_first_ring(&empty, center);
     let (first, second) = (neighbors[0], neighbors[1]);
     for plot in [first, second] {
         *empty.board.get_mut(plot).unwrap() = Plot {
