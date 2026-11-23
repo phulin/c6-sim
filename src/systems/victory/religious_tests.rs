@@ -47,6 +47,8 @@ fn city(game: &mut Game, owner: PlayerId, faith: Option<ReligionId>) -> CityId {
 fn initialize(game: &mut Game) {
     game.world.religious_victory = None;
     initialize_religious_victory(game);
+    game.world.stock_activation_victory = None;
+    initialize_stock_activation_victory(game);
 }
 
 #[test]
@@ -133,7 +135,7 @@ fn revival_refreshes_a_new_teammate_branch_and_initializes_culled_roots_silently
         .insert(faith, 1);
 
     game.players.get_mut(teammate).unwrap().alive = true;
-    retest_religion_after_player_change(&mut game, teammate);
+    retest_victory_after_player_change(&mut game, teammate);
     assert_eq!(
         take_pending_religious_victory(&mut game).unwrap().player,
         founder
@@ -150,7 +152,7 @@ fn revival_refreshes_a_new_teammate_branch_and_initializes_culled_roots_silently
     );
     assert!(take_pending_religious_victory(&mut game).is_none());
     game.players.get_mut(other).unwrap().alive = true;
-    retest_religion_after_player_change(&mut game, other);
+    retest_victory_after_player_change(&mut game, other);
     let [registered] = &game.world.religious_victory.as_ref().unwrap().requirements[..] else {
         panic!("only the revived team's requirement should register");
     };

@@ -1261,6 +1261,15 @@ fn eligible_visit(game: &Game, actor: PlayerId, origin: PlayerId) -> bool {
             .is_some_and(|player| player.met.contains(&actor))
 }
 
+fn eligible_stock_settled_visit(game: &Game, actor: PlayerId, origin: PlayerId) -> bool {
+    actor != origin
+        && living_major(game, origin)
+        && game
+            .players
+            .get(actor)
+            .is_some_and(|player| player.alive && player.met.contains(&origin))
+}
+
 pub fn domestic_tourists(game: &Game, origin: PlayerId) -> u32 {
     TouristSettlement::new(game).domestic(origin)
 }
@@ -1312,12 +1321,27 @@ impl<'a> TouristSettlement<'a> {
             Some(visits) => Cow::Borrowed(visits),
             None => Cow::Owned(legacy_visiting_tourists(game)),
         };
+        let stock = game.ruleset_id == STOCK_RULESET_ID;
         for (&actor, by_origin) in by_pair.iter() {
             for (&origin, &visits) in by_origin {
-                if eligible_visit(game, actor, origin) {
+                let eligible = eligible_visit(game, actor, origin);
+                if eligible {
                     let domestic = &mut counts.get_mut(&origin).unwrap().domestic;
                     *domestic = domestic.saturating_sub(visits).max(0);
-                    let visiting = &mut counts.get_mut(&actor).unwrap().visiting;
+                }
+                let included = if stock {
+                    eligible_stock_settled_visit(game, actor, origin)
+                } else {
+                    eligible
+                };
+                if included {
+                    let visiting = &mut counts
+                        .entry(actor)
+                        .or_insert(TouristCounts {
+                            domestic: 0,
+                            visiting: 0,
+                        })
+                        .visiting;
                     *visiting = visiting.saturating_add(visits);
                 }
             }
@@ -1366,6 +1390,13 @@ impl<'a> TouristSettlement<'a> {
             .collect()
     }
 
+    pub(crate) fn visiting_exceeds_domestic(&self, member: PlayerId, rival: PlayerId) -> bool {
+        self.counts
+            .get(&member)
+            .zip(self.counts.get(&rival))
+            .is_some_and(|(member, rival)| member.visiting > rival.domestic)
+    }
+
     pub(crate) fn has_culture_victory(&self, game: &Game, actor: PlayerId) -> bool {
         let Some(counts) = self.counts.get(&actor).filter(|counts| counts.visiting > 0) else {
             return false;
@@ -1374,7 +1405,10 @@ impl<'a> TouristSettlement<'a> {
         let mut rivals = self
             .counts
             .iter()
-            .filter(|&(&id, _)| id != actor && !same_team(player, game.players.get(id).unwrap()))
+            .filter(|&(&id, _)| {
+                let rival = game.players.get(id).unwrap();
+                id != actor && rival.kind == PlayerKind::Major && !same_team(player, rival)
+            })
             .peekable();
         rivals.peek().is_some() && rivals.all(|(_, other)| counts.visiting > other.domestic)
     }

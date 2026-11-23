@@ -342,7 +342,7 @@ pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
     let mut trace = Vec::new();
     let actor = game.active_player;
     if !finish_if_no_surviving_majors(game, &mut trace) {
-        crate::systems::initialize_diplomatic_victory(game);
+        crate::systems::initialize_stock_activation_victory(game);
         trace.extend(crate::systems::settle_round_start(rules, game, true));
         settle_semantic_effects(rules, game, &mut trace);
         if !begin_activation(rules, game, actor, true, &mut trace, None) {

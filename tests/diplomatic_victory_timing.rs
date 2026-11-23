@@ -49,7 +49,7 @@ fn pair_first_players(sim: &mut Simulator) {
         sim.game.players.get_mut(teammate).unwrap().team = Some(7);
     }
     // The synthetic team starts with the same silent requirement registration as setup.
-    sim.game.world.diplomatic_victory = None;
+    sim.game.world.stock_activation_victory = None;
     *sim = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
 }
 
@@ -534,7 +534,7 @@ fn a_legacy_snapshot_initializes_silently_until_the_requirement_crosses_again() 
     legacy["game"]["world"]
         .as_object_mut()
         .unwrap()
-        .remove("diplomatic_victory");
+        .remove("stock_activation_victory");
     let mut sim = Simulator::from_snapshot_json(sim.rules, &legacy.to_string()).unwrap();
     assert_eq!(end_first_turn(&mut sim, A).next_player, Some(B));
     assert_eq!(end_first_turn(&mut sim, B).next_player, Some(C));

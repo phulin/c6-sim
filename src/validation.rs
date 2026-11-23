@@ -228,7 +228,10 @@ fn has_historical_stock_activation_winner(rules: &Ruleset, game: &Game) -> bool 
     game.phase == Phase::Finished
         && rules.id == crate::content::STOCK_RULESET_ID
         && game.world.winner.as_ref().is_some_and(|winner| {
-            matches!(winner.kind, VictoryKind::Diplomacy | VictoryKind::Score)
+            matches!(
+                winner.kind,
+                VictoryKind::Culture | VictoryKind::Diplomacy | VictoryKind::Score
+            )
         })
 }
 

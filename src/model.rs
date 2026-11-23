@@ -1702,8 +1702,11 @@ pub struct World {
     pub domination: Option<crate::systems::DominationState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub religious_victory: Option<crate::systems::ReligiousVictoryState>,
+    /// Legacy Diplomatic Victory cache migrated into the ordered stock requirements.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diplomatic_victory: Option<crate::systems::DiplomaticVictoryState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_activation_victory: Option<crate::systems::StockActivationVictoryState>,
     /// First absolute round without player decisions due to the match limit.
     /// Zero represents No Turn Limit in snapshots.
     pub turn_limit: u32,

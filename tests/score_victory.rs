@@ -1005,7 +1005,7 @@ fn score_and_diplomatic_callbacks_use_team_registration_order_at_the_limit() {
         let mut game = new_game(&rules, config).unwrap();
         game.players.get_mut(A).unwrap().team = Some(9);
         game.players.get_mut(B).unwrap().team = Some(2);
-        game.world.diplomatic_victory = None;
+        game.world.stock_activation_victory = None;
         let mut sim = Simulator::new(rules, game).unwrap();
         end_first_activation(&mut sim, A);
         end_first_activation(&mut sim, B);
@@ -1047,7 +1047,7 @@ fn a_surviving_teammate_retains_the_teams_original_callback_order() {
     for teammate in [A, c] {
         game.players.get_mut(teammate).unwrap().team = Some(9);
     }
-    game.world.diplomatic_victory = None;
+    game.world.stock_activation_victory = None;
     let mut sim = Simulator::new(rules, game).unwrap();
     for unit in sim.game.players.get(A).unwrap().units.clone() {
         sim.execute(A, Command::DisbandUnit { unit }).unwrap();
