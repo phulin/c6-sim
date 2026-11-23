@@ -423,12 +423,30 @@ fn inherited_market_yields_points_slot_and_capacity_stay_shared() {
     g.districts.get_mut(d).unwrap().pillaged = true;
     market.districts.get_mut(d).unwrap().pillaged = true;
     assert_eq!(
-        c6_sim::query::city_yields(&r, &g, a),
-        c6_sim::query::city_yields(&r, &market, a)
+        c6_sim::query::city_yields(&r, &g, a) - c6_sim::query::city_yields(&r, &market, a),
+        Yields {
+            gold: 100,
+            ..Yields::ZERO
+        }
     );
     assert_eq!(
         c6_sim::culture::city_great_people_points(&r, &g, a),
         c6_sim::culture::city_great_people_points(&r, &market, a)
     );
     assert_eq!(c6_sim::city_economy::specialist_slots(&r, &g, d), 0);
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .set_pillaged("sukiennice", true);
+    market
+        .districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .set_pillaged("market", true);
+    assert_eq!(
+        c6_sim::query::city_yields(&r, &g, a),
+        c6_sim::query::city_yields(&r, &market, a)
+    );
 }
