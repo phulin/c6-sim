@@ -930,7 +930,7 @@ fn direct_and_coastal_pillage_credit_installed_passage_when_the_family_has_no_aw
             assert!(choices.is_empty());
             assert!(!valid);
         } else {
-            assert_eq!(choices, [building.clone()]);
+            assert_eq!(choices, std::slice::from_ref(&building));
             assert!(valid);
         }
         set_passage(&mut sim, true);
