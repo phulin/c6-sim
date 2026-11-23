@@ -1909,13 +1909,27 @@ fn razing_final_nonoriginal_city_uses_same_immediate_discard_boundary() {
     let mut s = fixture();
     issue(&mut s, A, Quest::TrainUnit("archer".into()));
     let original = s.game.players.get(CS).unwrap().cities[0];
+    let plot = s
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            let tile = s.game.board.get(plot).unwrap();
+            tile.city.is_none() && tile.owner.is_none() && query::is_passable_land(tile)
+        })
+        .unwrap();
     let extra = s.game.cities.insert(c6_sim::model::City {
         owner: CS,
-        founder: CS,
-        plot: PlotId(0),
+        founder: B,
+        owner_before_occupation: Some(B),
+        plot,
+        territory: [plot].into(),
         population: 1,
         ..Default::default()
     });
+    let tile = s.game.board.get_mut(plot).unwrap();
+    tile.owner = Some(CS);
+    tile.city = Some(extra);
     s.game.players.get_mut(CS).unwrap().cities.push(extra);
     engine::transfer_city(&s.rules, &mut s.game, original, B).unwrap();
     assert!(pending(&s, A).is_some());

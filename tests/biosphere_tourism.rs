@@ -226,34 +226,27 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
     installation(&mut s, far, "wind_farm");
     assert_eq!(tourism(&s, c), 36);
     assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 48);
-    engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(1)).unwrap();
+    let founder = PlayerId(0);
+    let captor = PlayerId(1);
+    // Treat the developed fixture as a secondary city for the Raze decision.
+    s.game.players.get_mut(founder).unwrap().capital_identity = None;
+    engine::transfer_city(&s.rules, &mut s.game, c, captor).unwrap();
     assert_eq!(tourism(&s, c), 24); // New owner has no Reyna; distant source still supplies Power.
     assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 30);
-    s.game.cities.get_mut(c).unwrap().founder = PlayerId(1);
-    // Razing a non-original capital removes both sources and wonder capability.
-    s.game
-        .players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .capital_identity = None;
-    s.game
-        .players
-        .get_mut(PlayerId(1))
-        .unwrap()
-        .capital_identity = None;
+    s.game.cities.get_mut(c).unwrap().owner_before_occupation = Some(founder);
     s.game.systems.pending_captures.insert(
         c,
         c6_sim::systems::PendingCapture {
-            captor: PlayerId(1),
-            previous_owner: PlayerId(0),
+            captor,
+            previous_owner: founder,
         },
     );
     let cmd = c6_sim::systems::SystemCommand::ResolveCapturedCity {
         city: c,
         disposition: c6_sim::systems::CaptureDisposition::Raze,
     };
-    c6_sim::systems::validate(&s.rules, &s.game, PlayerId(1), &cmd).unwrap();
-    c6_sim::systems::apply(&s.rules, &mut s.game, PlayerId(1), cmd);
+    c6_sim::systems::validate(&s.rules, &s.game, captor, &cmd).unwrap();
+    c6_sim::systems::apply(&s.rules, &mut s.game, captor, cmd);
     assert_eq!(tourism(&s, c), 0);
 }
 

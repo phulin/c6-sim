@@ -691,7 +691,14 @@ fn adjacent_purchase_uses_recruiting_city_and_raze_retires_faraway_deployment() 
     let id = unit(&sim);
     assert_ne!(sim.game.units.get(id).unwrap().plot, center);
     assert_eq!(sim.game.systems.culture.archaeologist_museum[&id], city);
-    let (second, _) = other_museum(&mut sim, actor);
+    let former_owner = PlayerId(1);
+    let (second, _) = other_museum(&mut sim, former_owner);
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, second, actor).unwrap();
+    sim.game
+        .cities
+        .get_mut(second)
+        .unwrap()
+        .owner_before_occupation = Some(former_owner);
     purchase(&mut sim, second, actor).unwrap();
     let second_unit = *sim
         .game
@@ -707,7 +714,7 @@ fn adjacent_purchase_uses_recruiting_city_and_raze_retires_faraway_deployment() 
         second,
         c6_sim::systems::PendingCapture {
             captor: actor,
-            previous_owner: PlayerId(1),
+            previous_owner: former_owner,
         },
     );
     sim.execute(
