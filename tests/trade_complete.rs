@@ -2299,7 +2299,9 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
         Yields::ZERO
     );
     assert!(c6_sim::city_economy::citizen_tiles(&rules, &game, origin).is_empty());
-    let unemployed_gold = 100;
+    let workforce = game.cities.get(origin).unwrap().workforce.as_ref().unwrap();
+    assert_eq!(workforce.unassigned, 1);
+    let unemployed_gold = 50;
     assert_eq!(
         city_gold(&game),
         before + route_gold(&game) + unemployed_gold
