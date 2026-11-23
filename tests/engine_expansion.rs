@@ -345,6 +345,10 @@ fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
         let tile = s.game.board.get_mut(destination).unwrap();
         tile.terrain = Terrain::Grassland;
         tile.owner = None;
+        // Keep the last major active when its settler is captured.
+        let reserve = s.game.units.get(target).unwrap().clone();
+        let reserve = s.game.units.insert(reserve);
+        s.game.players.get_mut(enemy).unwrap().units.push(reserve);
         s.game.units.get_mut(target).unwrap().plot = destination;
         s.game.players.get_mut(actor).unwrap().kind = kind;
         s.game.diplomacy.relation_mut(actor, enemy).at_war = true;
