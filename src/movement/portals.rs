@@ -177,7 +177,7 @@ fn registration(game: &Game, plot: PlotId) -> (Source, Vec<PlotId>) {
         .into_iter()
         .filter_map(|dir| geometry.id_at(hex.neighbor(dir)))
     {
-        if !entrances.contains(&next) && land_entrance(game, next) {
+        if !entrances.contains(&next) && game.board.get(next).is_some_and(is_passable_land) {
             entrances.push(next);
         }
     }
@@ -271,12 +271,10 @@ pub(crate) fn truth_exits(rules: &Ruleset, game: &Game, from: PlotId) -> Vec<Plo
         if !crate::geography::passable(game, from) {
             return Vec::new();
         }
-        let exits = portals
-            .exits(from)
-            .iter()
-            .copied()
-            .filter(|&plot| land_entrance(game, plot));
-        combine_with_qhapaq_nan(geometry, from, &tile, exits)
+        let mut exits =
+            combine_with_qhapaq_nan(geometry, from, &tile, portals.exits(from).iter().copied());
+        exits.retain(|&plot| land_entrance(game, plot));
+        exits
     } else {
         inferred_exits(geometry, from, tile).into_iter().collect()
     }
@@ -528,7 +526,7 @@ pub(crate) fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
     for entrance in &portals.records {
         let mut sources = BTreeSet::new();
         if !seen.insert(entrance.plot)
-            || !land_entrance(game, entrance.plot)
+            || !game.board.get(entrance.plot).is_some_and(is_passable_land)
             || entrance.sources.is_empty()
             || !entrance.sources.iter().all(|source| {
                 game.board.distance(entrance.plot, source.plot) == Some(1)
@@ -602,6 +600,40 @@ mod tests {
                 .insert(plot, game.board.get(plot).unwrap().clone());
         }
         refresh_knowledge(rules, game, actor);
+    }
+
+    #[test]
+    fn mountain_tunnel_registers_an_initially_impassable_land_entrance() {
+        let rules = Ruleset::stock();
+        let mut game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
+        game.board = Board::new(5, 5, false, Plot::default());
+        game.systems.geography = Default::default();
+        let source = PlotId(12);
+        let impassable = PlotId(17);
+        let destination = PlotId(7);
+        let wonder = crate::geography::place_wonder(
+            &mut game,
+            crate::geography::NaturalWonder::MountVesuvius,
+            [impassable].into(),
+        )
+        .unwrap();
+        let tile = game.board.get_mut(source).unwrap();
+        tile.terrain = Terrain::Mountain;
+        tile.improvement = Some(crate::model::Improvement {
+            kind: "mountain_tunnel".into(),
+            pillaged: false,
+        });
+        attach(&rules, &mut game, source);
+        let portals = game.board.mountain_portals.as_ref().unwrap();
+        assert_eq!(portals.records[0].plot, impassable);
+        assert!(portals.exits(impassable).contains(&destination));
+        assert!(truth_exits(&rules, &game, impassable).is_empty());
+        assert!(!truth_exits(&rules, &game, destination).contains(&impassable));
+        validate(&rules, &game).unwrap();
+
+        game.systems.geography.wonders.remove(&wonder);
+        assert!(truth_exits(&rules, &game, impassable).contains(&destination));
+        assert!(truth_exits(&rules, &game, destination).contains(&impassable));
     }
 
     #[test]
