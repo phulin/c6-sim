@@ -7,10 +7,10 @@ use c6_sim::{
     geography::{self, Discovery, NaturalWonder},
     ids::{CityId, DistrictId, PlayerId},
     model::{
-        District, Phase, PlayerKind, Production, Terrain, Unit, Victory, VictoryConditions,
-        VictoryKind,
+        District, Phase, PlayerKind, Production, Religion, Terrain, Unit, Victory,
+        VictoryConditions, VictoryKind,
     },
-    production, query,
+    production, query, religion,
     research_boosts::Historical,
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
@@ -781,6 +781,52 @@ fn liberation_of_an_arrived_expedition_only_retests_an_existing_team_requirement
             })
         );
     }
+}
+
+#[test]
+fn passive_religious_victory_precedes_expedition_arrival_in_the_same_activation() {
+    let (mut sim, actor, city, _) = fixture_with_config(GameConfig {
+        victory_conditions: VictoryConditions::from_enabled([
+            VictoryKind::Science,
+            VictoryKind::Religion,
+        ]),
+        ..Default::default()
+    });
+    end_turn(&mut sim, actor);
+    let rival = sim.game.active_player;
+    let rival_city = found_additional_city(&mut sim, rival);
+    let religion = sim.game.world.religions.insert(Religion {
+        founder: actor,
+        name: "Test faith".into(),
+        holy_city: Some(city),
+        ..Default::default()
+    });
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.religion = Some(religion);
+    player.space_race = SpaceRacePhase::Expedition(Expedition {
+        light_years: EXPEDITION_DESTINATION - 1,
+        lagrange_stations: 0,
+    });
+    religion::force_majority(&mut sim.game, city, religion);
+    let secular = sim.game.systems.religion.secular_pressure[&rival_city];
+    religion::add_pressure(&mut sim.game, rival_city, religion, secular - 1);
+    assert_eq!(
+        religion::majority(sim.game.cities.get(rival_city).unwrap()),
+        None
+    );
+
+    end_turn(&mut sim, rival);
+
+    assert_eq!(sim.game.phase, Phase::Finished);
+    assert_eq!(
+        sim.game.world.winner,
+        Some(Victory {
+            player: actor,
+            kind: VictoryKind::Religion,
+            turn: sim.game.turn,
+        })
+    );
+    assert_eq!(expedition(&sim, actor).light_years, EXPEDITION_DESTINATION);
 }
 
 #[test]
