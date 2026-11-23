@@ -255,6 +255,9 @@ pub(crate) fn apply_purchase(
     let kind = plan.kind.key();
     let id = crate::engine::create_unit_in_city(rules, game, actor, kind, plan.plot, plan.city);
     game.units.get_mut(id).unwrap().religion = Some(plan.religion);
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        crate::tactics::on_unit_created(rules, game, id);
+    }
     game.players.get_mut(actor).unwrap().faith -= plan.cost;
     *game
         .systems

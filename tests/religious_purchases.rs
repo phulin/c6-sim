@@ -153,6 +153,7 @@ fn stock_purchases_share_rules_quotes_and_checked_spending() {
         "has not launched an inquisition",
     );
     sim.game.systems.religion.inquisitions.insert(religion);
+    let opening_melee = sim.game.systems.tactics.strongest_melee[&actor];
     for (kind, expected) in [
         ("missionary", 15_000),
         ("apostle", 40_000),
@@ -187,8 +188,12 @@ fn stock_purchases_share_rules_quotes_and_checked_spending() {
         );
         let (_, unit) = purchased(&candidate, kind);
         assert_eq!(unit.religion, Some(religion));
-        if kind != "warrior_monk" {
+        let recorded_melee = candidate.game.systems.tactics.strongest_melee[&actor];
+        if kind == "warrior_monk" {
+            assert_eq!(recorded_melee, candidate.rules.units[kind].melee);
+        } else {
             assert_eq!(unit.plot, center);
+            assert_eq!(recorded_melee, opening_melee, "{kind}");
         }
     }
 }
