@@ -174,6 +174,7 @@ fn settle_semantic_effects_with_changes(
     changes: &mut PublicationChanges,
 ) {
     game.flow.phase = ResolutionPhase::SemanticEffects;
+    crate::resources::reconcile_luxury_amenities(rules, game);
     while let Some(event) = game.flow.pending_events.pop_front() {
         changes.event(game, &event);
         if let GameEvent::ResearchCompleted { key, civic, .. } = &event {
@@ -184,6 +185,7 @@ fn settle_semantic_effects_with_changes(
             });
         }
         dispatch_event(rules, game, event, trace);
+        crate::resources::reconcile_luxury_amenities(rules, game);
     }
 }
 
@@ -202,6 +204,9 @@ pub(super) fn dispatch_event(
             crate::research::ResearchKind::from_civic(*civic),
             key,
         );
+        if !civic {
+            crate::resources::note_luxury_revelation(rules, game, key);
+        }
         Some(*actor)
     } else {
         None
@@ -237,6 +242,7 @@ fn reconcile_entities(
     if changes.full {
         changes.citizens.all();
     }
+    crate::resources::reconcile_luxury_amenities(rules, game);
     trace.extend(crate::city_economy::reconcile_changes(
         rules,
         game,
@@ -264,6 +270,7 @@ fn reconcile_entities(
     crate::culture::reconcile_archaeologists(rules, game);
     crate::trade::reconcile(game);
     let leases = crate::diplomacy::reconcile_luxury_leases(rules, game);
+    crate::resources::reconcile_luxury_amenities(rules, game);
     if !leases.is_empty()
         || follower_counts_change
         || entities
@@ -679,6 +686,7 @@ fn publish(
             // without a queued semantic event.
             changes.require_full();
             changes.followup_full = true;
+            crate::resources::reconcile_luxury_amenities(rules, game);
         }
         if !game.flow.pending_events.is_empty() {
             settle_effects(rules, game, trace, &mut changes);
@@ -689,6 +697,7 @@ fn publish(
     crate::culture::prune_dominance(game);
     // Resolve all queued recruitments before failing any remaining Great Person quests.
     crate::diplomacy::reconcile_great_person_quests(rules, game);
+    crate::resources::reconcile_luxury_amenities(rules, game);
     if !finish_if_no_surviving_majors(game, trace)
         && let Some(victory) = crate::systems::victory_after_action(game)
     {

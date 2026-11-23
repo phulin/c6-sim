@@ -331,6 +331,8 @@ impl Plan<'_> {
         events: &mut Vec<String>,
     ) {
         game.board.get_mut(self.plot).unwrap().resource = None;
+        crate::resources::note_luxury_plot_change(game, self.plot);
+        crate::resources::reconcile_luxury_amenities(rules, game);
         super::actions::consume_charge(rules, game, self.builder);
         let kind = self.credit.kind;
         let amount = credit_yield(rules, game, actor, self.city, self.credit, events);

@@ -947,6 +947,8 @@ fn finish_action(
 ) -> BTreeSet<(PlayerId, PlayerId)> {
     let ended_wars = align_city_state_wars(game);
     advance_levies(rules, game);
+    crate::resources::note_city_state_luxury_access(game);
+    crate::resources::reconcile_luxury_amenities(rules, game);
     events.push("Diplomatic action completed".into());
     ended_wars
 }
@@ -1013,6 +1015,8 @@ fn settle_suzerainty_change(
     events: &mut Vec<String>,
 ) {
     let lost = lost_suzerainties(game, previous);
+    crate::resources::note_city_state_luxury_access(game);
+    crate::resources::reconcile_luxury_amenities(rules, game);
     if lost.is_empty() {
         return;
     }
@@ -1094,6 +1098,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = settle_round_quests(rules, game);
     events.extend(settle_round_relations(rules, game));
     events.extend(expire_agreements(rules, game));
+    crate::resources::reconcile_luxury_amenities(rules, game);
     events
 }
 
@@ -1105,6 +1110,7 @@ pub(crate) fn settle_round_relations(rules: &Ruleset, game: &mut Game) -> Vec<St
     advance_levies(rules, game);
     advance_envoy_influence(rules, game);
     align_city_state_wars(game);
+    crate::resources::note_city_state_luxury_access(game);
     if rules.id != crate::content::STOCK_RULESET_ID {
         heal_moksha_units(game);
     }
@@ -1944,5 +1950,7 @@ fn apply_envoy_placement(
         .collect();
     expel_former_suzerains(rules, game, &lost, &mut events);
     crate::environment::refresh_cardiff_power(rules, game, city_state);
+    crate::resources::note_city_state_luxury_change(game, city_state);
+    crate::resources::reconcile_luxury_amenities(rules, game);
     events
 }

@@ -705,6 +705,8 @@ pub(crate) fn builder_plot_changed(rules: &Ruleset, game: &mut Game, plot: PlotI
     if !uses_stored_workforce(rules) {
         return;
     }
+    crate::resources::note_luxury_plot_change(game, plot);
+    crate::resources::reconcile_luxury_amenities(rules, game);
     let owner = game.board.get(plot).and_then(|tile| tile.owner);
     let city = game.cities.iter().find_map(|(id, c)| {
         (Some(c.owner) == owner

@@ -1321,6 +1321,9 @@ pub(super) fn apply(
                 Currency::Gold => p.gold -= currency_cost,
                 Currency::Faith => p.faith -= currency_cost,
             }
+            if resource_payment.is_some() {
+                crate::resources::note_resource_owner_change(game, actor);
+            }
             if matches!(item, Production::Unit(_)) {
                 crate::environment::record_carbon_payment(
                     game,
@@ -1344,6 +1347,9 @@ pub(super) fn apply(
             let player = game.players.get_mut(actor).unwrap();
             crate::unit_economy::pay_upgrade(player, &plan.quote)
                 .expect("upgrade quote is still funded");
+            if plan.quote.resource.is_some() {
+                crate::resources::note_resource_owner_change(game, actor);
+            }
             crate::environment::record_carbon_payment(
                 game,
                 actor,
@@ -2791,6 +2797,7 @@ pub(super) fn complete_production(
                     }) {
                         tile.resource = None;
                     }
+                    crate::resources::note_luxury_plot_change(game, plot);
                     id
                 }
             };
@@ -3056,6 +3063,8 @@ fn found_city(
     tile.district = Some(district);
     tile.improvement = None;
     crate::capital::city_founded(game, actor, city);
+    crate::resources::note_luxury_plot_change(game, plot);
+    crate::resources::reconcile_luxury_amenities(rules, game);
     crate::systems::retest_domination_after_city_change(game);
     remove_unit(rules, game, settler);
     if opening_settler {

@@ -1583,6 +1583,7 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
         if submerges {
             submerge_coastal_plot(rules, game, plot, stock, &mut areas);
         }
+        crate::resources::note_luxury_plot_change(game, plot);
         if changes_free_power {
             refresh_plot_free_power(rules, game, plot);
         }
@@ -1882,6 +1883,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let sea_level = settle_round_climate(game);
     settle_round_random_events(rules, game, sea_level);
     settle_round_world_era(rules, game);
+    crate::resources::reconcile_luxury_amenities(rules, game);
     vec![]
 }
 

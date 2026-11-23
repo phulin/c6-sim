@@ -2030,26 +2030,42 @@ pub fn amenity_resource_keys(
     game: &Game,
     actor: PlayerId,
 ) -> std::collections::BTreeSet<String> {
+    let mut resources = bonus_amenity_resource_keys(rules, game, actor);
+    resources.extend(city_state_luxury_imports(rules, game, actor).into_keys());
+    if has_suzerain_ability(game, actor, SuzerainAbility::Zanzibar) {
+        resources.extend(["cinnamon".into(), "cloves".into()]);
+    }
+    resources
+}
+
+pub(crate) fn city_state_luxury_imports(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeMap<Key, i32> {
+    let mut resources = BTreeMap::<Key, i32>::new();
+    for &cs in game.systems.diplomacy.city_states.keys() {
+        let sources = luxury_access_count(game, actor, cs, suzerain(game, cs));
+        if sources == 0 {
+            continue;
+        }
+        for (key, amount) in crate::resources::domestic_luxuries(rules, game, cs) {
+            let copies = resources.entry(key).or_default();
+            *copies = copies.saturating_add(amount.saturating_mul(i32::from(sources)));
+        }
+    }
+    resources
+}
+
+pub(crate) fn bonus_amenity_resource_keys(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeSet<Key> {
     let Some(p) = game.players.get(actor) else {
         return std::collections::BTreeSet::new();
     };
     let mut resources = std::collections::BTreeSet::new();
-    for &cs in game.systems.diplomacy.city_states.keys() {
-        if crate::systems::is_at_war(game, actor, cs)
-            || (suzerain(game, cs) != Some(actor) && !amani_resource_access(game, actor, cs, true))
-        {
-            continue;
-        }
-        resources.extend(
-            crate::resources::domestic_luxuries(rules, game, cs)
-                .into_iter()
-                .filter(|(_, n)| *n > 0)
-                .map(|(key, _)| key),
-        );
-    }
-    if has_suzerain_ability(game, actor, SuzerainAbility::Zanzibar) {
-        resources.extend(["cinnamon".into(), "cloves".into()]);
-    }
     if has_suzerain_ability(game, actor, SuzerainAbility::BuenosAires) {
         for (key, &amount) in p.resources.iter() {
             if amount > 0
@@ -2080,6 +2096,68 @@ pub fn amenity_resource_keys(
         }
     }
     resources
+}
+
+fn luxury_access_count(
+    game: &Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+    suzerain: Option<PlayerId>,
+) -> u8 {
+    if is_at_war(game, actor, city_state) {
+        return 0;
+    }
+    u8::from(suzerain == Some(actor))
+        + u8::from(amani_resource_access(game, actor, city_state, true))
+}
+
+pub(crate) fn city_state_luxury_access(
+    game: &Game,
+    city_state: PlayerId,
+) -> BTreeMap<PlayerId, u8> {
+    if !is_living_city_state(game, city_state) {
+        return BTreeMap::new();
+    }
+    let suzerain = suzerain(game, city_state);
+    game.players
+        .iter()
+        .filter_map(|(owner, player)| {
+            let count = luxury_access_count(game, owner, city_state, suzerain);
+            (player.alive && player.kind == PlayerKind::Major && count > 0)
+                .then_some((owner, count))
+        })
+        .collect()
+}
+
+pub(crate) fn special_luxury_access_owners(
+    game: &Game,
+    city_state: PlayerId,
+) -> BTreeSet<PlayerId> {
+    let Some(state) = game.systems.diplomacy.city_states.get(&city_state) else {
+        return BTreeSet::new();
+    };
+    if !is_living_city_state(game, city_state)
+        || !crate::congress::citystate_unique_allowed(game, state.category)
+        || !city_state_definition(state.identity.key()).is_some_and(|definition| {
+            matches!(
+                definition.ability,
+                SuzerainAbility::Zanzibar | SuzerainAbility::BuenosAires
+            )
+        })
+    {
+        return BTreeSet::new();
+    }
+    let suzerain = suzerain(game, city_state);
+    game.players
+        .iter()
+        .filter_map(|(owner, player)| {
+            (player.alive
+                && player.kind == PlayerKind::Major
+                && !is_at_war(game, owner, city_state)
+                && (suzerain == Some(owner) || alliance_shared_suzerain(game, owner, city_state)))
+            .then_some(owner)
+        })
+        .collect()
 }
 
 /// Remove only the copied objective that caused this resolution, before callbacks.

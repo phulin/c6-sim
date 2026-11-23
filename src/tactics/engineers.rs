@@ -340,6 +340,7 @@ impl Plan {
                         .expect("railroad iron was available");
                     crate::unit_economy::spend_available(p, "coal", cost.coal)
                         .expect("railroad coal was available");
+                    crate::resources::note_resource_owner_change(game, actor);
                     crate::environment::record_resource_burn(game, actor, "coal", cost.coal);
                 }
                 game.board.get_mut(plot).unwrap().upgrade_route(*tier);

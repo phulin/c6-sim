@@ -1741,6 +1741,8 @@ impl EffectActivation {
                         .resources
                         .entry(key)
                         .or_default() += copies;
+                    crate::resources::note_resource_owner_change(game, actor);
+                    crate::resources::reconcile_luxury_amenities(rules, game);
                 }
                 PersonEffect::TileLuxury => {
                     let key = game.board.get(plot).unwrap().resource.as_deref().unwrap();
@@ -1751,6 +1753,8 @@ impl EffectActivation {
                         .resources
                         .entry(key.to_owned())
                         .or_default() += 1;
+                    crate::resources::note_resource_owner_change(game, actor);
+                    crate::resources::reconcile_luxury_amenities(rules, game);
                 }
                 PersonEffect::AnnexTile => {
                     let c = game

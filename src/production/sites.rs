@@ -133,6 +133,8 @@ pub(crate) fn place_wonder(
     }) {
         tile.resource = None;
     }
+    crate::resources::note_luxury_plot_change(game, plot);
+    crate::resources::reconcile_luxury_amenities(rules, game);
     crate::environment::refresh_city_free_power(rules, game, city);
     crate::city_economy::assign_citizens(rules, game, city);
 }
@@ -159,6 +161,7 @@ pub(crate) fn complete_wonder_site(
     site.kind = kind.clone();
     site.status = ConstructionStatus::Complete;
     game.board.get_mut(plot).unwrap().wonder = Some(kind.clone());
+    crate::resources::note_luxury_plot_change(game, plot);
 }
 
 /// Destruction removes a physical footprint and its matching commitment. Historical
@@ -189,6 +192,7 @@ pub fn wonder_site_removed(rules: &Ruleset, game: &mut Game, plot: PlotId) {
         if let Some(tile) = game.board.get_mut(plot) {
             tile.wonder = None;
         }
+        crate::resources::note_luxury_plot_change(game, plot);
     }
 }
 

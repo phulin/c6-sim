@@ -154,7 +154,7 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
     income
 }
 
-pub(super) fn collect_resources(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+pub(crate) fn collect_resources(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let income = resource_income(rules, game, actor);
     if let Some(player) = game.players.get_mut(actor) {
         for (key, amount) in income {
@@ -167,15 +167,21 @@ pub(super) fn collect_resources(rules: &Ruleset, game: &mut Game, actor: PlayerI
 /// Apply the owner deactivation cap to available stock, preserving reservations.
 pub(crate) fn trim_stockpile(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let cap = ordinary_content::resource_stockpile_capacity(rules, game, actor);
+    let mut trimmed = false;
     if let Some(player) = game.players.get_mut(actor) {
         for (key, definition) in &rules.resources {
             if definition.class == ResourceClass::Strategic {
                 let excess = player.available_resource(key).saturating_sub(cap);
                 if excess > 0 {
                     player.resources.deduct_clamped(key, excess);
+                    trimmed = true;
                 }
             }
         }
+    }
+    if trimmed {
+        crate::resources::note_resource_owner_change(game, actor);
+        crate::resources::reconcile_luxury_amenities(rules, game);
     }
 }
 

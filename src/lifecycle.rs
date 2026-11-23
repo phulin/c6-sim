@@ -85,6 +85,8 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
         crate::congress::remove_emergency_sponsor(game, owner);
         crate::congress::remove_scored_discussion_member(game, owner);
         crate::culture::settle_dominance(game);
+    } else if player.kind == crate::model::PlayerKind::CityState {
+        crate::resources::note_city_state_luxury_change(game, owner);
     }
     if was_alive {
         if rules.id == crate::content::STOCK_RULESET_ID {
@@ -399,6 +401,7 @@ impl CityTransfer {
             revive_recipient,
             normalization,
         } = self;
+        let luxury_loss = crate::resources::prepare_city_luxury_loss(rules, game, city);
         let stock = rules.id == crate::content::STOCK_RULESET_ID;
         let stock_religion = stock
             .then(|| crate::religion::prepare_stock_transfer_religion(rules, game, city, recipient))
@@ -547,6 +550,7 @@ impl CityTransfer {
         crate::district_pricing::refresh(rules, game, old_owner);
         let recipient = game.cities.get(city).unwrap().owner;
         crate::district_pricing::refresh(rules, game, recipient);
+        crate::resources::reconcile_luxuries_after_city_loss(rules, game, luxury_loss);
         if crate::city_economy::uses_stored_workforce(rules) {
             crate::city_economy::assign_citizens(rules, game, city);
         }
@@ -629,6 +633,7 @@ pub(crate) fn destroy_city_in_combat(rules: &Ruleset, game: &mut Game, plan: Cit
 /// historical until the observing player sees those plots.
 pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) {
     let CityRaze { city, owner } = plan;
+    let luxury_loss = crate::resources::prepare_city_luxury_loss(rules, game, city);
     if rules.id == crate::content::STOCK_RULESET_ID {
         let bases = crate::air::city_transfer_bases(rules, game, city);
         crate::air::evacuate_destroyed_stock_bases(rules, game, &bases);
@@ -723,6 +728,7 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     let _ = crate::air::reconcile(rules, game);
     crate::government::slots_changed(rules, game, owner, previous_slots, false);
     crate::district_pricing::refresh(rules, game, owner);
+    crate::resources::reconcile_luxuries_after_city_loss(rules, game, luxury_loss);
 }
 
 fn gain_city(game: &mut Game, owner: PlayerId, city: CityId) {
@@ -750,6 +756,7 @@ fn gain_city(game: &mut Game, owner: PlayerId, city: CityId) {
 }
 
 fn lose_city(game: &mut Game, owner: PlayerId, city: CityId) {
+    crate::resources::remove_city_luxury_awards(game, owner, city);
     game.systems.diplomacy.weariness_city_losses.remove(&city);
     let player = game.players.get_mut(owner).unwrap();
     if let Some(index) = player.cities.iter().position(|&id| id == city) {
@@ -792,6 +799,7 @@ fn assign_plot_owner(game: &mut Game, plot: PlotId, owner: Option<PlayerId>, cit
     }
     crate::air::airstrip_plot_owner_changed(game, plot, owner, city_transfer);
     game.board.get_mut(plot).unwrap().owner = owner;
+    crate::resources::note_luxury_plot_change(game, plot);
     crate::research_boosts::plot_changed(game, plot);
     crate::congress::emergency_plot_owner_changed(game, plot, previous);
 }
@@ -846,6 +854,7 @@ pub(crate) fn remove_district(rules: &Ruleset, game: &mut Game, id: DistrictId) 
     {
         plot.district = None;
     }
+    crate::resources::note_luxury_plot_change(game, district.plot);
     game.systems.environment.reactor_age.remove(&id);
     game.systems.culture.people_effects.districts.remove(&id);
     if let Some(state) = game.systems.city_economy.cities.get_mut(&district.city) {

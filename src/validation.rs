@@ -49,6 +49,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
     crate::bridges::validate_state(rules, game)?;
     crate::formation_production::validate(rules, game)?;
     crate::unit_economy::adapter::validate_stocks(rules, game)?;
+    crate::resources::validate_luxury_amenities(rules, game)?;
     crate::unit_economy::validate(rules, game)?;
     crate::bankruptcy::validate_state(game)?;
     for (&city, pending) in &game.systems.pending_captures {

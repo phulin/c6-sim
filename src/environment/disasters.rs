@@ -529,6 +529,7 @@ pub(super) fn resolve_drought(game: &mut Game, epicenter: PlotId, severity: u32,
                         && matches!(i.kind.as_str(), "outback_station" | "mekewap" | "hacienda"))
             });
         if can_damage && damage_improvement(game.board.get_mut(plot).unwrap(), destroy) {
+            crate::resources::note_luxury_plot_change(game, plot);
             victims.extend(owner);
         }
         let hazard = game.systems.environment.hazards.entry(plot).or_default();
@@ -765,8 +766,10 @@ pub fn reconcile_barriers(game: &mut Game) {
     for plot in protected {
         if let Some(h) = game.systems.environment.hazards.get_mut(&plot)
             && !h.submerged
+            && h.flooded
         {
             h.flooded = false;
+            crate::resources::note_luxury_plot_change(game, plot);
         }
     }
 }
@@ -782,6 +785,7 @@ pub fn clear_fallout(game: &mut Game, plot: PlotId) {
     if let Some(h) = game.systems.environment.hazards.get_mut(&plot) {
         h.fallout_until = 0;
     }
+    crate::resources::note_luxury_plot_change(game, plot);
 }
 
 pub(crate) fn drought_at(game: &Game, plot: PlotId) -> bool {

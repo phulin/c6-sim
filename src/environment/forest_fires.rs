@@ -103,6 +103,9 @@ fn ignite(rules: &Ruleset, game: &mut Game, plot: PlotId) {
         game.districts.get_mut(district).unwrap().pillaged = true;
         damaged = true;
     }
+    if damaged {
+        crate::resources::note_luxury_plot_change(game, plot);
+    }
     game.systems
         .environment
         .hazards

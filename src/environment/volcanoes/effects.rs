@@ -170,6 +170,7 @@ pub(in crate::environment) fn resolve_scheduled_eruption(
                     continue;
                 }
                 if remove_bonus_resource(rules, game, plot) {
+                    crate::resources::note_luxury_plot_change(game, plot);
                     settlement.plot_changed(game, plot, false);
                 }
                 settlement.apply_damage(rules, game, plot, effect, chance, effects.hp_damage_min);
@@ -205,6 +206,9 @@ pub(in crate::environment) fn resolve_scheduled_eruption(
                     continue;
                 }
                 let improvement_removed = fertilize(game, plot, channel);
+                if improvement_removed {
+                    crate::resources::note_luxury_plot_change(game, plot);
+                }
                 settlement.plot_changed(game, plot, improvement_removed);
             }
         }

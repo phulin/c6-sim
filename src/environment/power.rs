@@ -307,6 +307,7 @@ pub(super) fn settle_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) ->
         let player = game.players.get_mut(actor).expect("dispatch owner exists");
         crate::unit_economy::spend_available(player, &resource, amount)
             .expect("fuel was available");
+        crate::resources::note_resource_owner_change(game, actor);
         record_carbon_use(game, actor, &resource, amount, CarbonUsage::Building);
     }
     let first_recipient = dispatch

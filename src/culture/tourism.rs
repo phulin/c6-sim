@@ -1671,7 +1671,7 @@ fn live_park_amenities(game: &Game, owner: PlayerId) -> BTreeMap<CityId, i32> {
     amenities
 }
 
-pub(crate) fn settle_park_amenities(game: &mut Game, owner: PlayerId) {
+pub(crate) fn settle_park_amenities(game: &mut Game, owner: PlayerId) -> bool {
     let live = live_park_amenities(game, owner);
     let mut settled = game
         .systems
@@ -1697,10 +1697,12 @@ pub(crate) fn settle_park_amenities(game: &mut Game, owner: PlayerId) {
                 })
                 .collect()
         });
+    let mut changed = false;
     if let Some(player) = game.players.get(owner) {
         for &city in &player.cities {
             let points = live.get(&city).copied().unwrap_or_default();
             let luxury_priority_points = settled.get(&city).map_or(0, |previous| previous.points);
+            changed |= luxury_priority_points != points;
             if points == 0 && luxury_priority_points == 0 {
                 settled.remove(&city);
             } else {
@@ -1715,6 +1717,7 @@ pub(crate) fn settle_park_amenities(game: &mut Game, owner: PlayerId) {
         }
     }
     game.systems.culture.settled_park_amenities = Some(settled);
+    changed
 }
 
 pub fn on_city_removed(game: &mut Game, city: CityId) {

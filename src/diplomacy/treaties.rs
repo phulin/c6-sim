@@ -717,6 +717,10 @@ pub(super) fn accept_offer(
         if terms.alliance.is_some() {
             r.alliance = true;
         }
+        if !terms.luxuries.is_empty() || !terms.resources.is_empty() {
+            crate::resources::note_resource_owner_change(game, from);
+            crate::resources::note_resource_owner_change(game, to);
+        }
         game.systems.diplomacy.treaties.push(Treaty {
             agreement,
             from,
@@ -1169,13 +1173,19 @@ pub(crate) fn enact_nuclear_wars(
 fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
     // Dropping commitments ends resource leases; stored grants never move.
     let state = &mut game.systems.diplomacy;
+    let mut revoked_luxury = false;
     state.treaties.retain(|t| {
         if Diplomacy::key(t.from, t.to) != Diplomacy::key(a, b) {
             return true;
         }
+        revoked_luxury |= !t.terms.luxuries.is_empty();
         state.gold_installments.remove(&t.agreement);
         false
     });
+    if revoked_luxury {
+        crate::resources::note_resource_owner_change(game, a);
+        crate::resources::note_resource_owner_change(game, b);
+    }
     game.systems.diplomacy.missions.remove(&directed_key(a, b));
     game.systems.diplomacy.missions.remove(&directed_key(b, a));
     if let Some(alliance) = game
@@ -1252,6 +1262,10 @@ pub(crate) fn expire_agreements(rules: &Ruleset, game: &mut Game) -> Vec<String>
                 expired_access.insert((treaty.to, treaty.from));
             }
         }
+        if !treaty.terms.luxuries.is_empty() && (!living_parties || due_for_access_cleanup) {
+            crate::resources::note_resource_owner_change(game, treaty.from);
+            crate::resources::note_resource_owner_change(game, treaty.to);
+        }
         if living_parties
             && (treaty.until > game.turn || registered_gold_agreements.contains(&treaty.agreement))
         {
@@ -1295,15 +1309,22 @@ pub(crate) fn finish_installments(game: &mut Game, actor: PlayerId, events: &mut
         }
         true
     });
+    let mut luxury_owners = BTreeSet::new();
     state.treaties.retain(|t| {
         if !expired.contains(&t.agreement)
             && (t.until > game.turn || state.gold_installments.contains_key(&t.agreement))
         {
             return true;
         }
+        if !t.terms.luxuries.is_empty() && t.until >= game.turn {
+            luxury_owners.extend([t.from, t.to]);
+        }
         events.push("Diplomatic agreement expired".into());
         false
     });
+    for owner in luxury_owners {
+        crate::resources::note_resource_owner_change(game, owner);
+    }
 }
 pub(super) fn align_city_state_wars(game: &mut Game) -> BTreeSet<(PlayerId, PlayerId)> {
     let stale: Vec<_> = game
@@ -1642,6 +1663,14 @@ pub fn reconcile_luxury_leases(rules: &Ruleset, game: &mut Game) -> Vec<String> 
         .filter(|t| interrupted.contains(&t.agreement))
         .map(|t| Diplomacy::key(t.from, t.to))
         .collect();
+    let luxury_owners: BTreeSet<_> = game
+        .systems
+        .diplomacy
+        .treaties
+        .iter()
+        .filter(|t| interrupted.contains(&t.agreement) && !t.terms.luxuries.is_empty())
+        .flat_map(|t| [t.from, t.to])
+        .collect();
     game.systems
         .diplomacy
         .treaties
@@ -1668,6 +1697,9 @@ pub fn reconcile_luxury_leases(rules: &Ruleset, game: &mut Game) -> Vec<String> 
         {
             alliance.until = alliance.until.min(game.turn);
         }
+    }
+    for owner in luxury_owners {
+        crate::resources::note_resource_owner_change(game, owner);
     }
     vec!["Diplomatic agreement cancelled: luxury source unavailable".into()]
 }

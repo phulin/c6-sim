@@ -1,0 +1,532 @@
+use crate::{
+    content::STOCK_RULESET_ID,
+    ids::{CityId, PlayerId, PlotId},
+    model::{Game, Key, PlayerKind},
+    query,
+    rules::{ResourceClass, Ruleset},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) type CityLuxuryAwards = BTreeMap<CityId, BTreeMap<Key, i32>>;
+
+/// The departing city competes for allocation triggered by its resource debits.
+pub(crate) struct CityLuxuryLoss {
+    pub(crate) owner: PlayerId,
+    pub(crate) city: CityId,
+    pub(crate) roster: Vec<CityId>,
+    pub(crate) rank: i64,
+}
+
+/// The Luxury Resources currently assigned to cities by each owner.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LuxuryAmenitiesState {
+    by_owner: BTreeMap<PlayerId, CityLuxuryAwards>,
+    #[serde(default)]
+    connected_plots: BTreeMap<PlotId, (PlayerId, Key)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    changed_plots: BTreeSet<PlotId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    changed_owners: BTreeSet<PlayerId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    changed_city_states: BTreeSet<PlayerId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    city_state_access: BTreeMap<PlayerId, CityStateAccess>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct CityStateAccess {
+    imports: BTreeMap<PlayerId, u8>,
+    special: BTreeSet<PlayerId>,
+}
+
+impl CityStateAccess {
+    fn new(game: &Game, city_state: PlayerId) -> Self {
+        Self {
+            imports: crate::diplomacy::city_state_luxury_access(game, city_state),
+            special: crate::diplomacy::special_luxury_access_owners(game, city_state),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.imports.is_empty() && self.special.is_empty()
+    }
+}
+
+pub(crate) fn initialize_luxury_amenities(rules: &Ruleset, game: &mut Game) {
+    if rules.id == STOCK_RULESET_ID {
+        let mut state = initial_state(rules, game);
+        state
+            .changed_owners
+            .extend(state.connected_plots.values().map(|(owner, _)| *owner));
+        game.systems.luxury_amenities = Some(state);
+        reconcile_luxury_amenities(rules, game);
+    }
+}
+
+pub(crate) fn settle_luxury_amenities(rules: &Ruleset, game: &mut Game, owner: PlayerId) -> bool {
+    // Saves made before awards were stored have no prior allocation to restore.
+    // Derive a starting allocation for each owner before persisting future updates.
+    if game.systems.luxury_amenities.is_none() {
+        let by_owner: BTreeMap<_, _> = game
+            .players
+            .iter()
+            .filter(|(_, player)| player.alive)
+            .filter_map(|(id, _)| {
+                let awards = query::allocate_stock_luxuries(rules, game, id, None);
+                (!awards.is_empty()).then_some((id, awards))
+            })
+            .collect();
+        game.systems.luxury_amenities = Some(LuxuryAmenitiesState {
+            by_owner,
+            ..initial_state(rules, game)
+        });
+        return true;
+    }
+    let awards = query::allocate_stock_luxuries(rules, game, owner, None);
+    store_luxury_awards(game, owner, awards)
+}
+
+fn store_luxury_awards(game: &mut Game, owner: PlayerId, awards: CityLuxuryAwards) -> bool {
+    let state = game.systems.luxury_amenities.as_mut().unwrap();
+    if awards.is_empty() {
+        state.by_owner.remove(&owner).is_some()
+    } else if state.by_owner.get(&owner) == Some(&awards) {
+        false
+    } else {
+        state.by_owner.insert(owner, awards);
+        true
+    }
+}
+
+fn initial_state(rules: &Ruleset, game: &Game) -> LuxuryAmenitiesState {
+    LuxuryAmenitiesState {
+        connected_plots: game
+            .board
+            .ids()
+            .filter_map(|plot| Some((plot, connected_resource(rules, game, plot)?)))
+            .collect(),
+        city_state_access: game
+            .systems
+            .diplomacy
+            .city_states
+            .keys()
+            .filter_map(|&city_state| {
+                let access = CityStateAccess::new(game, city_state);
+                (!access.is_empty()).then_some((city_state, access))
+            })
+            .collect(),
+        ..LuxuryAmenitiesState::default()
+    }
+}
+
+fn connected_resource(rules: &Ruleset, game: &Game, plot: PlotId) -> Option<(PlayerId, Key)> {
+    let owner = game.board.get(plot)?.owner?;
+    let key = super::connected_deposit(rules, game, plot)?;
+    (rules.resources[key].class != ResourceClass::Strategic
+        && super::resource_revealed(rules, game, owner, key))
+    .then(|| (owner, key.to_owned()))
+}
+
+pub(crate) fn note_luxury_plot_change(game: &mut Game, plot: PlotId) {
+    if let Some(state) = game.systems.luxury_amenities.as_mut()
+        && (state.connected_plots.contains_key(&plot)
+            || game
+                .board
+                .get(plot)
+                .is_some_and(|tile| tile.resource.is_some()))
+    {
+        state.changed_plots.insert(plot);
+    }
+}
+
+pub(crate) fn note_luxury_revelation(rules: &Ruleset, game: &mut Game, technology: &str) {
+    let Some(state) = game.systems.luxury_amenities.as_mut() else {
+        return;
+    };
+    let revealed = |key: &str| {
+        rules.resources.get(key).is_some_and(|resource| {
+            resource.class != ResourceClass::Strategic
+                && resource.reveal_technology.as_deref() == Some(technology)
+        })
+    };
+    if !rules.resources.keys().any(|key| revealed(key)) {
+        return;
+    }
+    state.changed_plots.extend(game.board.ids().filter(|&plot| {
+        game.board.get(plot).is_some_and(|tile| {
+            tile.owner.is_some() && tile.resource.as_deref().is_some_and(revealed)
+        })
+    }));
+}
+
+pub(crate) fn note_resource_owner_change(game: &mut Game, owner: PlayerId) {
+    if let Some(state) = game.systems.luxury_amenities.as_mut() {
+        state.changed_owners.insert(owner);
+    }
+}
+
+pub(crate) fn note_city_state_luxury_change(game: &mut Game, city_state: PlayerId) {
+    if let Some(state) = game.systems.luxury_amenities.as_mut() {
+        state.changed_city_states.insert(city_state);
+    }
+}
+
+pub(crate) fn note_city_state_luxury_access(game: &mut Game) {
+    if let Some(state) = game.systems.luxury_amenities.as_mut() {
+        state
+            .changed_city_states
+            .extend(game.systems.diplomacy.city_states.keys().copied());
+    }
+}
+
+pub(crate) fn remove_city_luxury_awards(game: &mut Game, owner: PlayerId, city: CityId) {
+    if let Some(state) = game.systems.luxury_amenities.as_mut()
+        && let Some(cities) = state.by_owner.get_mut(&owner)
+    {
+        cities.remove(&city);
+        if cities.is_empty() {
+            state.by_owner.remove(&owner);
+        }
+    }
+}
+
+pub(crate) fn prepare_city_luxury_loss(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> Option<CityLuxuryLoss> {
+    if rules.id != STOCK_RULESET_ID {
+        return None;
+    }
+    let state = game.systems.luxury_amenities.as_ref()?;
+    let outgoing = game.cities.get(city)?;
+    let owner = outgoing.owner;
+    let loses_supply = outgoing.territory.iter().any(|plot| {
+        state
+            .connected_plots
+            .get(plot)
+            .is_some_and(|(controller, _)| *controller == owner)
+    });
+    loses_supply.then(|| CityLuxuryLoss {
+        owner,
+        city,
+        roster: game.players.get(owner).unwrap().cities.clone(),
+        rank: query::stock_city_luxury_rank(rules, game, city, outgoing),
+    })
+}
+
+/// Settle changed connections after the physical plot and ownership facts are complete.
+pub(crate) fn reconcile_luxury_amenities(rules: &Ruleset, game: &mut Game) -> bool {
+    reconcile_luxuries_after_city_loss(rules, game, None)
+}
+
+pub(crate) fn reconcile_luxuries_after_city_loss(
+    rules: &Ruleset,
+    game: &mut Game,
+    city_loss: Option<CityLuxuryLoss>,
+) -> bool {
+    if rules.id != STOCK_RULESET_ID {
+        return false;
+    }
+    let Some(state) = game.systems.luxury_amenities.as_mut() else {
+        return false;
+    };
+    let mut owners = std::mem::take(&mut state.changed_owners);
+    let plots = std::mem::take(&mut state.changed_plots);
+    let city_states = std::mem::take(&mut state.changed_city_states);
+    let changes: Vec<_> = plots
+        .into_iter()
+        .map(|plot| (plot, connected_resource(rules, game, plot)))
+        .collect();
+    let state = game.systems.luxury_amenities.as_mut().unwrap();
+    let mut states = BTreeSet::new();
+    for (plot, current) in changes {
+        if state.connected_plots.get(&plot) == current.as_ref() {
+            continue;
+        }
+        let previous = match current.clone() {
+            Some(connection) => state.connected_plots.insert(plot, connection),
+            None => state.connected_plots.remove(&plot),
+        };
+        for (owner, _) in previous.into_iter().chain(current) {
+            owners.insert(owner);
+            if game
+                .players
+                .get(owner)
+                .is_some_and(|player| player.kind == PlayerKind::CityState)
+            {
+                states.insert(owner);
+            }
+        }
+    }
+    for city_state in states {
+        owners.extend(crate::diplomacy::city_state_luxury_access(game, city_state).into_keys());
+    }
+    for city_state in city_states {
+        let current = CityStateAccess::new(game, city_state);
+        let state = game.systems.luxury_amenities.as_mut().unwrap();
+        let previous = state
+            .city_state_access
+            .remove(&city_state)
+            .unwrap_or_default();
+        if current != previous {
+            owners.extend(
+                previous
+                    .special
+                    .symmetric_difference(&current.special)
+                    .copied(),
+            );
+            if previous.imports != current.imports
+                && (state
+                    .connected_plots
+                    .values()
+                    .any(|(owner, _)| *owner == city_state)
+                    || !super::domestic_luxuries(rules, game, city_state).is_empty()
+                    || (current.imports.is_empty()
+                        && !previous.imports.is_empty()
+                        && game
+                            .players
+                            .get(city_state)
+                            .is_some_and(|player| !player.alive)))
+            {
+                owners.extend(
+                    previous
+                        .imports
+                        .keys()
+                        .chain(current.imports.keys())
+                        .filter_map(|owner| {
+                            (previous.imports.get(owner) != current.imports.get(owner))
+                                .then_some(*owner)
+                        }),
+                );
+            }
+        }
+        if !current.is_empty() {
+            game.systems
+                .luxury_amenities
+                .as_mut()
+                .unwrap()
+                .city_state_access
+                .insert(city_state, current);
+        }
+    }
+    owners.into_iter().fold(false, |changed, owner| {
+        let loss = city_loss.as_ref().filter(|loss| loss.owner == owner);
+        let mut awards = query::allocate_stock_luxuries(rules, game, owner, loss);
+        if let Some(loss) = loss {
+            awards.remove(&loss.city);
+        }
+        store_luxury_awards(game, owner, awards) | changed
+    })
+}
+
+pub(crate) fn settled_luxury_amenities(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    city: CityId,
+) -> Option<i32> {
+    if rules.id != STOCK_RULESET_ID {
+        return None;
+    }
+    let state = game.systems.luxury_amenities.as_ref()?;
+    Some(
+        state
+            .by_owner
+            .get(&owner)
+            .and_then(|cities| cities.get(&city))
+            .map_or(0, |awards| {
+                awards.values().copied().fold(0, i32::saturating_add)
+            }),
+    )
+}
+
+pub(crate) fn validate_luxury_amenities(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    let Some(state) = &game.systems.luxury_amenities else {
+        return Ok(());
+    };
+    for (&owner, cities) in &state.by_owner {
+        if !game.players.get(owner).is_some_and(|player| player.alive)
+            || cities.iter().any(|(&city, awards)| {
+                !game
+                    .cities
+                    .get(city)
+                    .is_some_and(|city| city.owner == owner)
+                    || awards.is_empty()
+                    || awards.iter().any(|(key, &amount)| {
+                        amount <= 0
+                            || rules
+                                .resources
+                                .get(key)
+                                .is_none_or(|resource| resource.class == ResourceClass::Strategic)
+                    })
+            })
+        {
+            return Err("invalid settled Luxury Resource Amenities".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        congress::{Enactment, Resolution, Side, Target},
+        hex::Board,
+        model::{City, Plot},
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn stock_resource_order_reranks_cities_between_grants_and_waits_for_a_refresh() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                city_states: 0,
+                barbarians: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let owner = game.active_player;
+        game.board = Board::new(12, 12, false, Plot::default());
+        let cities = [2, 2, 1, 0, 2, 2, 0].map(|amenities_bonus| {
+            let plot = PlotId(12 + game.cities.len() as u32);
+            let id = game.cities.insert(City {
+                plot,
+                owner,
+                founder: owner,
+                population: 1,
+                amenities_bonus,
+                ..Default::default()
+            });
+            game.players.get_mut(owner).unwrap().cities.push(id);
+            id
+        });
+        let player = game.players.get_mut(owner).unwrap();
+        player.resources.extend([
+            ("diamonds".to_owned(), 2),
+            ("amber".to_owned(), 1),
+            ("perfume".to_owned(), 1),
+        ]);
+        assert!(settle_luxury_amenities(&rules, &mut game, owner));
+        let allocation =
+            |game: &Game| cities.map(|city| query::luxury_amenities(&rules, game, city));
+        assert_eq!(allocation(&game), [1, 1, 3, 3, 1, 2, 3]);
+        game.systems.congress.active.push(Enactment {
+            resolution: Resolution::LuxuryPolicy,
+            side: Side::B,
+            target: Target::Resource("amber".into()),
+            expires: game.turn + 1,
+        });
+        assert!(!reconcile_luxury_amenities(&rules, &mut game));
+        assert_eq!(allocation(&game), [1, 1, 3, 3, 1, 2, 3]);
+        assert!(settle_luxury_amenities(&rules, &mut game, owner));
+        assert_eq!(allocation(&game), [1, 1, 2, 2, 1, 1, 2]);
+
+        game.systems.congress.active[0].side = Side::A;
+        game.systems.congress.active[0].target = Target::Resource("diamonds".into());
+        note_resource_owner_change(&mut game, owner);
+        assert!(reconcile_luxury_amenities(&rules, &mut game));
+        assert_eq!(allocation(&game), [2, 2, 3, 4, 2, 2, 3]);
+    }
+
+    #[test]
+    fn stock_city_state_imports_stack_and_gifts_for_the_tlatoani_uses_owned_copies() {
+        use crate::diplomacy::{CityState, CityStateCategory, CityStateIdentity};
+        use crate::model::{Governor, Player};
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                city_states: 0,
+                barbarians: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let owner = game.active_player;
+        let city_state = game.players.insert(Player {
+            kind: PlayerKind::CityState,
+            alive: true,
+            ..Default::default()
+        });
+        game.systems.diplomacy.city_states.insert(
+            city_state,
+            CityState {
+                identity: CityStateIdentity::Other("brussels".into()),
+                category: CityStateCategory::Industrial,
+                quests: BTreeMap::new(),
+            },
+        );
+        game.players
+            .get_mut(city_state)
+            .unwrap()
+            .resources
+            .insert("diamonds".into(), 2);
+        let player = game.players.get_mut(owner).unwrap();
+        player.civilization = "aztec".into();
+        player.leader = "montezuma".into();
+        player.envoys.insert(city_state, 3);
+        player.resources.insert("diamonds".into(), 1);
+
+        let cities = [0, 1, 2, 3, 4, 5, 6].map(|plot| {
+            let id = game.cities.insert(City {
+                plot: PlotId(plot),
+                owner,
+                founder: owner,
+                population: 1,
+                ..Default::default()
+            });
+            game.players.get_mut(owner).unwrap().cities.push(id);
+            id
+        });
+        let allocation =
+            |game: &Game| cities.map(|city| query::luxury_amenities(&rules, game, city));
+        assert!(settle_luxury_amenities(&rules, &mut game, owner));
+        assert_eq!(allocation(&game), [1, 1, 1, 1, 1, 1, 0]);
+
+        game.systems.congress.active.push(Enactment {
+            resolution: Resolution::LuxuryPolicy,
+            side: Side::A,
+            target: Target::Resource("diamonds".into()),
+            expires: game.turn + 1,
+        });
+        assert!(settle_luxury_amenities(&rules, &mut game, owner));
+        assert_eq!(allocation(&game), [2; 7]);
+
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .resources
+            .remove("diamonds");
+        assert!(settle_luxury_amenities(&rules, &mut game, owner));
+        assert_eq!(allocation(&game), [2, 1, 1, 1, 1, 1, 1]);
+
+        let host = game.cities.insert(City {
+            owner: city_state,
+            founder: city_state,
+            plot: PlotId(20),
+            population: 1,
+            ..Default::default()
+        });
+        game.players.get_mut(city_state).unwrap().cities.push(host);
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .governors
+            .push(Governor {
+                kind: "amani".into(),
+                city: Some(host),
+                promotions: ["affluence".into()].into(),
+                ..Default::default()
+            });
+        note_city_state_luxury_change(&mut game, city_state);
+        assert!(reconcile_luxury_amenities(&rules, &mut game));
+        assert_eq!(allocation(&game), [3, 3, 2, 2, 2, 2, 2]);
+    }
+}

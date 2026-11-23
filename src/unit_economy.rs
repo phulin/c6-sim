@@ -19,13 +19,14 @@ mod resources;
 mod upkeep;
 pub use resources::resource_income;
 pub(crate) use resources::{
-    scale_resource_cost, scale_standard_amount, strategic_offer_limit, trim_stockpile,
+    collect_resources, scale_resource_cost, scale_standard_amount, strategic_offer_limit,
+    trim_stockpile,
 };
-pub(crate) use upkeep::bankruptcy_candidates;
 pub use upkeep::{
     State, UpkeepFact, can_heal, gold_maintenance, settle_resources, shortage_strength,
     total_gold_maintenance, validate,
 };
+pub(crate) use upkeep::{bankruptcy_candidates, pay_upkeep};
 
 /// Definition/research availability, independent of funds, stock and deployment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

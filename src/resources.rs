@@ -8,8 +8,17 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod balances;
+mod luxury_amenities;
 pub(crate) use crate::rules::compiled_resources::{ResourceTypeId, ResourceTypeNames};
 pub use balances::ResourceBalances;
+pub use luxury_amenities::LuxuryAmenitiesState;
+pub(crate) use luxury_amenities::{
+    CityLuxuryAwards, CityLuxuryLoss, initialize_luxury_amenities, note_city_state_luxury_access,
+    note_city_state_luxury_change, note_luxury_plot_change, note_luxury_revelation,
+    note_resource_owner_change, prepare_city_luxury_loss, reconcile_luxuries_after_city_loss,
+    reconcile_luxury_amenities, remove_city_luxury_awards, settle_luxury_amenities,
+    settled_luxury_amenities, validate_luxury_amenities,
+};
 
 pub(crate) fn resource_revealed(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> bool {
     rules.resources.get(key).is_some_and(|def| {
@@ -273,26 +282,39 @@ pub(crate) fn interrupted_luxury_agreements(rules: &Ruleset, game: &Game) -> BTr
 /// Effective available copies for gameplay and the owner's observation.
 /// No reads mutate stock, contracts, or RNG, including after direct fixture edits.
 pub fn luxury_availability(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
-    let mut result = domestic_luxuries(rules, game, actor);
+    let (mut owned, imports) = luxury_supply(rules, game, actor);
+    for (key, amount) in imports {
+        add(&mut owned, &key, amount);
+    }
+    owned
+}
+
+/// Separate owned copies remaining after commitments from imports.
+pub(crate) fn luxury_supply(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> (BTreeMap<Key, i32>, BTreeMap<Key, i32>) {
+    let mut owned = domestic_luxuries(rules, game, actor);
+    let mut imported = BTreeMap::new();
     let cancelled = interrupted_luxury_agreements(rules, game);
-    // Subtract domestic commitments before adding imports so saturation never
-    // hides domestic capacity or accidentally lets an import fund an export.
     for t in &game.systems.diplomacy.treaties {
-        if t.until > game.turn && !cancelled.contains(&t.agreement) && t.from == actor {
+        if t.until <= game.turn || cancelled.contains(&t.agreement) {
+            continue;
+        }
+        if t.from == actor {
             for (key, n) in &t.terms.luxuries {
-                *result.entry(key.clone()).or_default() -= n;
+                *owned.entry(key.clone()).or_default() -= n;
+            }
+        }
+        if t.to == actor {
+            for (key, n) in &t.terms.luxuries {
+                add(&mut imported, key, *n);
             }
         }
     }
-    for t in &game.systems.diplomacy.treaties {
-        if t.until > game.turn && !cancelled.contains(&t.agreement) && t.to == actor {
-            for (key, n) in &t.terms.luxuries {
-                add(&mut result, key, *n);
-            }
-        }
-    }
-    result.retain(|_, n| *n > 0);
-    result
+    owned.retain(|_, n| *n > 0);
+    (owned, imported)
 }
 
 /// Domestic copies available for a new commitment. Pending proposals reserve

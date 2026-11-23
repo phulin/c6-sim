@@ -196,7 +196,7 @@ fn owner_unit_maintenance<'a>(
         })
 }
 
-fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let Some(player) = game.players.get(actor) else {
         return;
     };
@@ -234,6 +234,7 @@ fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         game.systems.unit_economy.upkeep.remove(&actor);
     } else {
         game.systems.unit_economy.upkeep.insert(actor, facts);
+        crate::resources::note_resource_owner_change(game, actor);
     }
 }
 

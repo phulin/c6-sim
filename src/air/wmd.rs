@@ -84,6 +84,7 @@ pub fn on_project_completed(game: &mut Game, actor: PlayerId, key: &str) {
         if unit_economy::pay_resource(player, Some(&payment)).is_err() {
             return;
         }
+        crate::resources::note_resource_owner_change(game, actor);
         crate::environment::record_carbon_payment(
             game,
             actor,
@@ -616,6 +617,7 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
             .entry(tile)
             .and_modify(|expiry| *expiry = (*expiry).max(until))
             .or_insert(until);
+        crate::resources::note_luxury_plot_change(game, tile);
     }
     for (id, count) in lost_population {
         let city = game.cities.get_mut(id).unwrap();

@@ -223,6 +223,8 @@ pub(super) fn apply_investment(
             }) {
                 tile.resource = None;
             }
+            crate::resources::note_luxury_plot_change(game, *plot);
+            crate::resources::reconcile_luxury_amenities(rules, game);
             crate::environment::refresh_city_free_power(rules, game, city);
             crate::city_economy::assign_citizens(rules, game, city);
             Some(id)
@@ -296,6 +298,7 @@ fn debit_front_work(rules: &Ruleset, game: &mut Game, city: CityId, item: &Produ
         player
             .resources
             .deduct_clamped(&payment.resource, payment.amount);
+        crate::resources::note_resource_owner_change(game, owner);
         record_carbon_payment(game, owner, Some(&payment), usage);
     }
 }

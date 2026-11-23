@@ -31,6 +31,8 @@ pub struct SystemsState {
     pub npc: crate::npc::State,
     #[serde(default)]
     pub unit_economy: crate::unit_economy::State,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub luxury_amenities: Option<crate::resources::LuxuryAmenitiesState>,
     #[serde(default)]
     pub ordinary_content: crate::ordinary_content::State,
     #[serde(default)]

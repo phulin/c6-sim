@@ -417,6 +417,7 @@ fn apply_fixed(rules: &Ruleset, game: &mut Game, actor: PlayerId, reward: &Rewar
         Reward::Resource { kind, amount } => {
             let stock = p.resources.entry(kind.clone()).or_default();
             *stock = stock.saturating_add(*amount);
+            crate::resources::note_resource_owner_change(game, actor);
         }
         Reward::Population { city } => {
             let c = game.cities.get_mut(*city).expect("preflighted reward city");

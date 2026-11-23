@@ -3303,6 +3303,11 @@ pub fn luxury_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(requested) = game.cities.get(city) else {
         return 0;
     };
+    if let Some(allocated) =
+        crate::resources::settled_luxury_amenities(rules, game, requested.owner, city)
+    {
+        return allocated;
+    }
     let amenities = CityAmenities::new(rules, game, requested.owner);
     let allocation = allocate_luxuries(
         rules,
@@ -3343,6 +3348,19 @@ fn city_amenities_with_luxuries(
     balance: impl Fn(&PoweredBuildingAmenities<'_>, CityAmenityInputs) -> AmenityBalance,
 ) -> i32 {
     let powered = &amenities.powered;
+    if let Some(allocated) = crate::resources::settled_luxury_amenities(rules, game, city.owner, id)
+    {
+        return balance(
+            powered,
+            CityAmenityInputs {
+                war_weariness: crate::diplomacy::war_weariness_city_amenities(game, id),
+                regional_buildings: luxuries
+                    .is_some()
+                    .then(|| amenities.regional.for_city(id, city.plot)),
+            },
+        )
+        .with_luxuries(allocated);
+    }
     let build = || {
         allocate_luxuries(
             rules,
@@ -3423,15 +3441,80 @@ fn allocate_luxuries(
     for key in crate::diplomacy::amenity_resource_keys(rules, game, owner) {
         resources.entry(key).or_insert(1);
     }
+    let awards = luxury_awards(rules, game, resources, &BTreeMap::new());
     let mut allocation = LuxuryAllocation::default();
-    if resources.is_empty() {
+    if awards.is_empty() {
         return allocation;
     }
-    let owned_cities = || game.cities.iter().filter(|(_, c)| c.owner == owner);
-    let city_count = owned_cities().count();
+    let city_count = game.cities.iter().filter(|(_, c)| c.owner == owner).count();
     if city_count == 0 {
         return allocation;
     }
+    let count = city_count as u64;
+    for award in awards {
+        let points = award.assigned_points(count);
+        let full_passes = i32::try_from(points / count).unwrap_or(i32::MAX);
+        allocation.universal = allocation.universal.saturating_add(full_passes);
+        let recipients = (points % count) as usize;
+        if recipients == 0 {
+            continue;
+        }
+        // Calculate non-luxury balances only when cities compete for a resource.
+        if allocation.cities.is_empty() {
+            allocation.cities.reserve_exact(city_count);
+            allocation
+                .cities
+                .extend(ordered_luxury_cities(game, owner).map(|(id, city)| {
+                    let balance = balance(
+                        id,
+                        city,
+                        CityAmenityInputs {
+                            war_weariness: crate::diplomacy::war_weariness_city_amenities(game, id),
+                            regional_buildings: Some(regional.for_city(id, city.plot)),
+                        },
+                    );
+                    CityLuxuryAllocation {
+                        id,
+                        score: i64::from(balance.allocation_score()),
+                        balance,
+                        allocated: 0,
+                    }
+                }));
+        }
+        // Score ties retain the ordering from the previous resource's allocation.
+        allocation.cities.sort_by_key(|city| city.score);
+        for city in &mut allocation.cities[..recipients] {
+            city.score += 1;
+            city.allocated = city.allocated.saturating_add(1);
+        }
+    }
+    allocation
+}
+
+struct LuxuryAward {
+    key: Key,
+    points: u64,
+    order: u32,
+    wraps: bool,
+}
+
+impl LuxuryAward {
+    fn assigned_points(&self, cities: u64) -> u64 {
+        // Luxury Policy permits extra copies to wrap around the same sorted city list.
+        if self.wraps {
+            self.points
+        } else {
+            self.points.min(cities)
+        }
+    }
+}
+
+fn luxury_awards(
+    rules: &Ruleset,
+    game: &Game,
+    resources: BTreeMap<Key, i32>,
+    extra_eligible: &BTreeMap<Key, i32>,
+) -> Vec<LuxuryAward> {
     let mut awards: Vec<_> = resources
         .into_iter()
         .filter_map(|(key, count)| {
@@ -3443,69 +3526,165 @@ fn allocate_luxuries(
             };
             let copies =
                 1_i32.saturating_add(crate::congress::luxury_amenity_delta(game, &key, count));
-            (capacity > 0 && copies > 0).then(|| {
-                (
-                    capacity * copies as u64,
-                    definition.amenity_order.unwrap_or(u32::MAX),
-                    copies > 1,
-                )
+            let extra = if extra_eligible.contains_key(&key) {
+                2
+            } else {
+                0
+            };
+            (capacity > 0 && copies > 0).then_some(LuxuryAward {
+                key,
+                points: capacity * copies.max(0) as u64 + extra,
+                order: definition.amenity_order.unwrap_or(u32::MAX),
+                wraps: copies > 1,
             })
         })
         .collect();
-    awards.sort_by_key(|&(points, order, _)| (std::cmp::Reverse(points), order));
-    let count = city_count as u64;
-    for (points, _, wraps) in awards {
-        // Luxury Policy permits extra copies to wrap around the same sorted city list.
-        let points = if wraps { points } else { points.min(count) };
-        let full_passes = i32::try_from(points / count).unwrap_or(i32::MAX);
-        allocation.universal = allocation.universal.saturating_add(full_passes);
-        let recipients = (points % count) as usize;
-        if recipients == 0 {
-            continue;
+    awards.sort_by_key(|award| (std::cmp::Reverse(award.points), award.order));
+    awards
+}
+
+fn ordered_luxury_cities(game: &Game, owner: PlayerId) -> impl Iterator<Item = (CityId, &City)> {
+    let listed = game
+        .players
+        .get(owner)
+        .into_iter()
+        .flat_map(|player| &player.cities)
+        .filter_map(move |&id| Some((id, game.cities.get(id).filter(|city| city.owner == owner)?)));
+    // Live cities omitted from the owner list still participate, after listed cities.
+    let mut seen = BTreeSet::new();
+    listed
+        .chain(
+            game.cities
+                .iter()
+                .filter(move |(_, city)| city.owner == owner),
+        )
+        .filter(move |(id, _)| seen.insert(*id))
+}
+
+pub(crate) fn allocate_stock_luxuries(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    city_loss: Option<&crate::resources::CityLuxuryLoss>,
+) -> crate::resources::CityLuxuryAwards {
+    let mut allocation = crate::resources::CityLuxuryAwards::new();
+    let Some(player) = game
+        .players
+        .get(owner)
+        .filter(|player| player.alive && !player.cities.is_empty())
+    else {
+        return allocation;
+    };
+    let (mut owned, mut resources) = crate::resources::luxury_supply(rules, game, owner);
+    if crate::diplomacy::has_suzerain_ability(
+        game,
+        owner,
+        crate::diplomacy::SuzerainAbility::Zanzibar,
+    ) {
+        for key in ["cinnamon", "cloves"] {
+            let amount = resources.entry(key.into()).or_default();
+            *amount = amount.saturating_add(1);
         }
-        // Calculate non-luxury balances only when cities compete for a resource.
-        if allocation.cities.is_empty() {
-            allocation.cities.reserve_exact(city_count);
-            let listed = game
-                .players
-                .get(owner)
-                .into_iter()
-                .flat_map(|player| &player.cities)
-                .filter_map(|&id| Some((id, game.cities.get(id).filter(|c| c.owner == owner)?)));
-            // Live cities omitted from the owner list still participate, after listed cities.
-            let mut seen = BTreeSet::new();
-            allocation.cities.extend(
-                listed
-                    .chain(owned_cities())
-                    .filter(|(id, _)| seen.insert(*id))
-                    .map(|(id, city)| {
-                        let balance = balance(
-                            id,
-                            city,
-                            CityAmenityInputs {
-                                war_weariness: crate::diplomacy::war_weariness_city_amenities(
-                                    game, id,
-                                ),
-                                regional_buildings: Some(regional.for_city(id, city.plot)),
-                            },
-                        );
-                        CityLuxuryAllocation {
-                            id,
-                            score: i64::from(balance.allocation_score()),
-                            balance,
-                            allocated: 0,
-                        }
-                    }),
-            );
+    }
+    for (key, copies) in &owned {
+        let count = resources.entry(key.clone()).or_default();
+        *count = count.saturating_add(*copies);
+    }
+    for (key, copies) in crate::diplomacy::city_state_luxury_imports(rules, game, owner) {
+        let count = resources.entry(key).or_default();
+        *count = count.saturating_add(copies);
+    }
+    for key in crate::diplomacy::bonus_amenity_resource_keys(rules, game, owner) {
+        resources.insert(key, 1);
+    }
+    if !crate::civilization::traits::has(
+        rules,
+        player,
+        crate::civilization::traits::Trait::GiftsTlatoani,
+    ) {
+        owned.clear();
+    }
+    let awards = luxury_awards(rules, game, resources, &owned);
+    if awards.is_empty() {
+        return allocation;
+    }
+    let roster = city_loss.map_or(player.cities.as_slice(), |loss| loss.roster.as_slice());
+    let mut cities: Vec<_> = roster
+        .iter()
+        .filter_map(|&id| {
+            if let Some(loss) = city_loss.filter(|loss| loss.city == id) {
+                return Some((id, None, loss.rank));
+            }
+            game.cities
+                .get(id)
+                .filter(|city| city.owner == owner)
+                .map(|city| (id, Some(city), 0_i64))
+        })
+        .collect();
+    let count = cities.len() as u64;
+    if count == 0 {
+        return allocation;
+    }
+    if awards
+        .iter()
+        .any(|award| award.assigned_points(count) % count > 0)
+    {
+        let amenities = CityAmenities::new(rules, game, owner);
+        for (id, city, score) in &mut cities {
+            if let Some(city) = city {
+                *score = luxury_rank(rules, game, *id, city, &amenities);
+            }
         }
-        // Score ties retain the ordering from the previous resource's allocation.
-        allocation.cities.sort_by_key(|city| city.score);
-        for city in &mut allocation.cities[..recipients] {
-            city.score += 1;
-            city.allocated = city.allocated.saturating_add(1);
+    }
+    for award in awards {
+        cities.sort_by_key(|&(_, _, score)| score);
+        let points = award.assigned_points(count);
+        let passes = points / count;
+        let remaining = points % count;
+        for (index, (id, _, score)) in cities.iter_mut().enumerate() {
+            let assigned = passes + u64::from((index as u64) < remaining);
+            if assigned > 0 {
+                let assigned = i32::try_from(assigned).unwrap_or(i32::MAX);
+                *score += i64::from(assigned);
+                allocation
+                    .entry(*id)
+                    .or_default()
+                    .insert(award.key.clone(), assigned);
+            }
         }
     }
     allocation
+}
+
+pub(crate) fn stock_city_luxury_rank(rules: &Ruleset, game: &Game, id: CityId, city: &City) -> i64 {
+    luxury_rank(
+        rules,
+        game,
+        id,
+        city,
+        &CityAmenities::new(rules, game, city.owner),
+    )
+}
+
+fn luxury_rank(
+    rules: &Ruleset,
+    game: &Game,
+    id: CityId,
+    city: &City,
+    amenities: &CityAmenities<'_>,
+) -> i64 {
+    let balance = non_luxury_amenities(
+        rules,
+        game,
+        id,
+        city,
+        &amenities.powered,
+        CityAmenityInputs {
+            war_weariness: crate::diplomacy::war_weariness_city_amenities(game, id),
+            regional_buildings: Some(amenities.regional.for_city(id, city.plot)),
+        },
+    );
+    i64::from(balance.with_luxuries(0)) - i64::from(balance.local_luxuries)
 }
 
 /// Contextual eligibility; generated Future Era prerequisites are authoritative.
@@ -3791,6 +3970,7 @@ mod tests {
             },
         )
         .unwrap();
+        game.systems.luxury_amenities = None;
         game.board = Board::new(16, 8, false, Plot::default());
         let owner = game.active_player;
         let rival = game.players.ids().find(|&id| id != owner).unwrap();
@@ -3886,6 +4066,7 @@ mod tests {
             },
         )
         .unwrap();
+        game.systems.luxury_amenities = None;
         game.board = Board::new(16, 8, false, Plot::default());
         let owner = game.active_player;
         let rival = game.players.ids().find(|&id| id != owner).unwrap();

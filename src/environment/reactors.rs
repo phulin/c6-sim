@@ -129,6 +129,7 @@ pub(super) fn resolve_scheduled_accident(
             Fallout(duration) => {
                 let hazard = game.systems.environment.hazards.entry(plot).or_default();
                 hazard.fallout_until = hazard.fallout_until.max(game.turn.saturating_add(duration));
+                crate::resources::note_luxury_plot_change(game, plot);
                 0
             }
             UnitHp(domain) => {
@@ -296,6 +297,7 @@ pub(super) fn resolve_authored_accident(
         let district = tile.district;
         let hazard = game.systems.environment.hazards.entry(plot).or_default();
         hazard.fallout_until = hazard.fallout_until.max(fallout_until);
+        crate::resources::note_luxury_plot_change(game, plot);
         let infrastructure_immune = game.cities.iter().any(|(id, city)| {
             city.territory.contains(&plot)
                 && crate::diplomacy::environmental_damage_immune(game, id)

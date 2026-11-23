@@ -1187,6 +1187,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::CleanFallout { unit } => {
             let plot = game.units.get(unit).unwrap().plot;
             clear_fallout(game, plot);
+            crate::resources::reconcile_luxury_amenities(rules, game);
             crate::engine::workers::consume_charge(rules, game, unit);
         }
     }
@@ -1383,6 +1384,27 @@ pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) {
     }
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        let expired: Vec<_> = game
+            .systems
+            .air
+            .fallout
+            .iter()
+            .filter_map(|(&plot, &until)| (until <= game.turn).then_some(plot))
+            .chain(
+                game.systems
+                    .environment
+                    .hazards
+                    .iter()
+                    .filter_map(|(&plot, hazard)| {
+                        (hazard.fallout_until == game.turn).then_some(plot)
+                    }),
+            )
+            .collect();
+        for plot in expired {
+            crate::resources::note_luxury_plot_change(game, plot);
+        }
+    }
     game.systems
         .air
         .fallout

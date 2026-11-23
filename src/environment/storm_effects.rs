@@ -328,6 +328,7 @@ impl DisasterPlot {
         let improvement = tile.improvement.as_mut()?;
         if destroy && !disaster_resistant_improvement(improvement.kind.as_str()) {
             tile.improvement = None;
+            crate::resources::note_luxury_plot_change(game, self.plot);
             return Some(true);
         }
         if !self.passable {
@@ -335,6 +336,9 @@ impl DisasterPlot {
         }
         let changed = !improvement.pillaged;
         improvement.pillaged = true;
+        if changed {
+            crate::resources::note_luxury_plot_change(game, self.plot);
+        }
         Some(changed)
     }
 

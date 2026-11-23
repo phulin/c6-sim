@@ -11,6 +11,9 @@ use crate::{
     research::ResearchKind,
     yields::Yields,
 };
+
+#[cfg(test)]
+mod luxury_tests;
 pub(super) fn end_turn(
     rules: &Ruleset,
     game: &mut Game,
@@ -142,6 +145,7 @@ pub(super) fn advance_after_ballot(
     };
     crate::congress::advance_voting(rules, game, events);
     if game.phase == Phase::Decisions {
+        crate::resources::note_city_state_luxury_access(game);
         settle_semantic_effects(rules, game, events);
         advance_sequence(rules, game, game.active_player, true, events, compiled);
     }
@@ -173,6 +177,7 @@ fn advance_sequence(
                     if matches!(game.phase, Phase::WorldCongress(_)) {
                         return;
                     }
+                    crate::resources::note_city_state_luxury_access(game);
                     settle_semantic_effects(rules, game, events);
                     if finish_after_pending_stock_victory(game) {
                         return;
@@ -299,6 +304,7 @@ fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
 
 /// Start a fresh game's first activation and publish its settled decision.
 pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
+    crate::resources::initialize_luxury_amenities(rules, game);
     let mut trace = Vec::new();
     let actor = game.active_player;
     if !finish_if_no_surviving_majors(game, &mut trace) {
@@ -519,9 +525,6 @@ fn settle_owner_economy(
     compiled: Option<ActivationRules<'_, '_>>,
 ) -> Option<Victory> {
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if stock {
-        crate::culture::settle_park_amenities(game, actor);
-    }
     let speed = crate::space_race::expedition_speed(rules, game, actor);
     let science_victory = if stock {
         crate::space_race::settle_expedition(rules, game, actor, speed)
@@ -541,14 +544,24 @@ fn settle_owner_economy(
     }
     crate::culture::settle_great_people_points(rules, game, actor);
     let weariness_changed = crate::diplomacy::settle_war_weariness(game, actor);
-    crate::unit_economy::settle_resources(rules, game, actor);
-    if weariness_changed || city_yields_depend_on_stock(rules, game, actor) {
+    let amenities_changed = if stock {
+        crate::unit_economy::collect_resources(rules, game, actor);
+        let allocated = crate::resources::settle_luxury_amenities(rules, game, actor);
+        let parks = crate::culture::settle_park_amenities(game, actor);
+        allocated || parks
+    } else {
+        crate::unit_economy::settle_resources(rules, game, actor);
+        false
+    };
+    if weariness_changed || amenities_changed || city_yields_depend_on_stock(rules, game, actor) {
         opening_cities.opening.clear();
         opening_cities.queries.invalidate_amenities();
     }
     crate::congress::sample_owner_favor(game, actor);
     settle_cities(rules, game, actor, events, opening_cities);
-    if !stock {
+    if stock {
+        crate::unit_economy::pay_upkeep(rules, game, actor);
+    } else {
         crate::space_race::settle_expedition(rules, game, actor, speed);
     }
 
@@ -742,12 +755,13 @@ fn settle_owner_income<'r>(
     let old_penalty = crate::bankruptcy::amenity_penalty(game, actor);
     income.settle_treasury(rules, game, actor);
     let bankruptcy = crate::bankruptcy::settle(rules, game, actor);
-    let refresh =
+    let mut refresh =
         !bankruptcy.is_empty() || old_penalty != crate::bankruptcy::amenity_penalty(game, actor);
     events.extend(bankruptcy);
     if game.players.get(actor).unwrap().kind != PlayerKind::Barbarian {
         events.extend(crate::diplomacy::expire_agreements(rules, game));
         crate::diplomacy::finish_installments(game, actor, events);
+        refresh |= crate::resources::reconcile_luxury_amenities(rules, game);
     }
     if !game.players.get(actor).unwrap().alive {
         return CitySettlements {
@@ -857,8 +871,10 @@ fn settle_cities(
         if has_effects {
             settle_semantic_effects(rules, game, events);
         }
+        let amenities_changed = crate::resources::reconcile_luxury_amenities(rules, game);
         let c = game.cities.get(id).unwrap();
         let production_changed = has_effects
+            || amenities_changed
             || resolution == ProductionResolution::Completed
             || c.production != opening_order;
         let food = if production_changed {
@@ -891,12 +907,17 @@ fn settle_cities(
             yields.culture
         };
         let border_events = crate::city_economy::settle_borders(rules, game, id, culture);
+        let amenities_changed = crate::resources::reconcile_luxury_amenities(rules, game);
         let loyalty_before = game.cities.get(id).map(City::loyalty_units);
         let loyalty_transfer =
             crate::diplomacy::record_city_loyalty_with_food(rules, game, id, food);
         let loyalty_changed = game.cities.get(id).map(City::loyalty_units) != loyalty_before;
         // Changed Loyalty can affect Amenity allocation through conditional modifiers.
-        if !border_events.is_empty() || loyalty_changed || loyalty_transfer.is_some() {
+        if !border_events.is_empty()
+            || amenities_changed
+            || loyalty_changed
+            || loyalty_transfer.is_some()
+        {
             cached = Default::default();
             queries.invalidate_amenities();
         }
