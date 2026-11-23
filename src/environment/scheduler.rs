@@ -214,6 +214,7 @@ fn ordinary_entries(game: &Game, rivers: &[FloodSites]) -> Vec<(WorldEvent, i64)
     }
     entries.extend(
         volcanoes::eruption_tickets(game)
+            .into_iter()
             .map(|(plot, severity, weight)| (WorldEvent::Eruption { plot, severity }, weight)),
     );
     entries.extend(

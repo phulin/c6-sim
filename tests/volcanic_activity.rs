@@ -190,11 +190,29 @@ fn activity_round_trips_and_missing_metadata_keeps_old_sites_dormant() {
         .unwrap()
         .remove("volcano_active_until")
         .unwrap();
-    let legacy = Simulator::from_snapshot_json(Arc::clone(&rules), &older.to_string()).unwrap();
+    older["game"]["systems"]["environment"]
+        .as_object_mut()
+        .unwrap()
+        .remove("volcano_sites");
+    let mut legacy = Simulator::from_snapshot_json(Arc::clone(&rules), &older.to_string()).unwrap();
     assert!(legacy.game.systems.environment.hazards[&site].volcano);
     assert_eq!(
         environment::volcano_activity(&legacy.game, site),
         Some(VolcanoActivity::Dormant)
+    );
+
+    legacy.game.turn += 1;
+    environment::on_round(&rules, &mut legacy.game);
+    assert!(
+        legacy
+            .game
+            .systems
+            .environment
+            .volcano_sites
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate.plot == site && candidate.discoverer.is_none())
     );
 
     for invalid in [invalid, PlotId(WIDTH * HEIGHT + 1)] {

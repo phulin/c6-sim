@@ -16,7 +16,7 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fresh_game(rules: &Ruleset) -> Game {
-    new_game(
+    let mut game = new_game(
         rules,
         GameConfig {
             width: 16,
@@ -28,7 +28,12 @@ fn fresh_game(rules: &Ruleset) -> Game {
             ..GameConfig::default()
         },
     )
-    .unwrap()
+    .unwrap();
+    // Leave ordinary volcanoes dormant throughout the authored fire fixtures.
+    for site in game.systems.environment.volcano_sites.iter_mut().flatten() {
+        site.name_ordinal = None;
+    }
+    game
 }
 
 fn scenario(rules: &Ruleset, seed: u64) -> Game {
