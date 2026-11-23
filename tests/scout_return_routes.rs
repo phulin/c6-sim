@@ -501,6 +501,22 @@ fn searching_scout_preserves_tied_first_steps_across_the_wrap_with_many_offers()
     }
     let view = sim.player_view().unwrap();
     assert!(view.move_unit_destinations(scout).len() > 64);
+    for (seed, &to) in selected.iter().enumerate() {
+        assert_eq!(
+            NpcPolicy::new(seed as u64).choose_view(&view).unwrap(),
+            Some(move_to(to))
+        );
+    }
+
+    // A remembered cliff can outlive either of its original shoreline tiles.
+    let edge = c6_sim::cliffs::edge(starts[0], merge);
+    sim.game
+        .players
+        .get_mut(barbarian)
+        .unwrap()
+        .known_cliff_edges
+        .insert(edge, true);
+    let view = sim.player_view().unwrap();
     for (seed, to) in selected.into_iter().enumerate() {
         assert_eq!(
             NpcPolicy::new(seed as u64).choose_view(&view).unwrap(),
@@ -508,13 +524,11 @@ fn searching_scout_preserves_tied_first_steps_across_the_wrap_with_many_offers()
         );
     }
 
-    // Both first steps stay available, but a cliff blocks one continuation.
+    // Both first steps stay available, but the cliff blocks the water crossing.
     let player = sim.game.players.get_mut(barbarian).unwrap();
     player.technologies.insert("shipbuilding".into());
     sim.game.board.get_mut(starts[0]).unwrap().terrain = Terrain::Coast;
     player.known_plots.get_mut(&starts[0]).unwrap().terrain = Terrain::Coast;
-    let edge = c6_sim::cliffs::edge(starts[0], merge);
-    player.known_cliff_edges.insert(edge, true);
     let view = sim.player_view().unwrap();
     assert!(
         starts

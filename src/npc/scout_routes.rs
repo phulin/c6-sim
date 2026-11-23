@@ -3,10 +3,13 @@ use crate::{
     engine::Command,
     hex::HexGeometry,
     ids::{Id, PlotId, UnitId},
-    query::{MovementCapabilities, terrain_entry_allowed},
+    query::{MovementCapabilities, is_water, terrain_entry_allowed},
     rules::Domain,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cell::{Cell, OnceCell},
+    collections::{BTreeMap, BTreeSet},
+};
 
 const MAX_CONTINUATION_STEPS: u8 = 12;
 const UNREACHED: u8 = u8::MAX;
@@ -14,17 +17,49 @@ const UNREACHED: u8 = u8::MAX;
 #[derive(Default)]
 pub(crate) struct ScoutRoutes(BTreeMap<UnitId, BTreeSet<PlotId>>);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RememberedSurface {
+    Unchecked,
+    Unknown,
+    Land,
+    Water,
+}
+
 struct RouteSearch<'a, 'g> {
     facts: &'a PolicyFacts<'g>,
     geometry: HexGeometry,
     occupied: BTreeSet<PlotId>,
     blocked: BTreeSet<PlotId>,
+    surfaces: OnceCell<Vec<Cell<RememberedSurface>>>,
 }
 
 impl RouteSearch<'_, '_> {
+    #[inline]
+    fn surface(&self, plot: PlotId) -> RememberedSurface {
+        let surfaces = self.surfaces.get_or_init(|| {
+            vec![Cell::new(RememberedSurface::Unchecked); self.geometry.plot_count()]
+        });
+        let mark = &surfaces[plot.index()];
+        let remembered = mark.get();
+        if remembered != RememberedSurface::Unchecked {
+            return remembered;
+        }
+        let remembered = match self.facts.known_plot(plot) {
+            Some(tile) if is_water(tile) => RememberedSurface::Water,
+            Some(_) => RememberedSurface::Land,
+            None => RememberedSurface::Unknown,
+        };
+        mark.set(remembered);
+        remembered
+    }
+
     fn open_edge(&self, caps: &MovementCapabilities, from: PlotId, to: PlotId) -> bool {
         match caps.domain {
-            Domain::Land => !self.facts.scout_cliff_blocks(from, to),
+            Domain::Land => {
+                let from_water = self.surface(from) == RememberedSurface::Water;
+                let to_water = self.surface(to) == RememberedSurface::Water;
+                from_water == to_water || !self.facts.scout_cliff_blocks(from, to)
+            }
             Domain::Sea => self.facts.scout_naval_edge(from, to),
             Domain::Air => false,
         }
@@ -72,11 +107,11 @@ impl ScoutRoutes {
             geometry,
             occupied: facts.scout_occupied_plots(),
             blocked: facts.scout_blocked_plots(),
+            surfaces: OnceCell::new(),
         };
 
         let mut preferred = BTreeMap::new();
         let mut reached = Vec::new();
-        let mut known = Vec::new();
         for ((unit, home), destinations) in offered {
             let (Some(caps), Some(origin)) =
                 (facts.scout_capabilities(unit), facts.scout_origin(unit))
@@ -101,19 +136,7 @@ impl ScoutRoutes {
                         &mut reached,
                     )
                 }
-                None => {
-                    if known.is_empty() {
-                        known.resize(geometry.plot_count(), None);
-                    }
-                    exploration_steps(
-                        &search,
-                        &caps,
-                        origin,
-                        &destinations,
-                        &mut reached,
-                        &mut known,
-                    )
-                }
+                None => exploration_steps(&search, &caps, origin, &destinations, &mut reached),
             };
             if !best.is_empty() {
                 preferred.insert(unit, best);
@@ -207,7 +230,6 @@ fn exploration_steps(
     origin: PlotId,
     offered: &BTreeSet<PlotId>,
     reached: &mut [u8],
-    known: &mut [Option<bool>],
 ) -> BTreeSet<PlotId> {
     // Each offer begins at depth zero, including distant tunnel exits.
     // Exclude the origin from continuations unless it is itself offered.
@@ -223,10 +245,7 @@ fn exploration_steps(
     }
 
     let geometry = search.geometry;
-    // Adjacent continuations often ask about the same remembered plot.
-    let mut knows = |plot: PlotId| {
-        *known[plot.index()].get_or_insert_with(|| search.facts.known_plot(plot).is_some())
-    };
+    let knows = |plot| search.surface(plot) != RememberedSurface::Unknown;
     let mut next_layer = Vec::new();
     let mut adjacent = [PlotId(0); 6];
     let mut steps = 0;
@@ -255,7 +274,7 @@ fn exploration_steps(
         let frontier: Vec<_> = layer
             .iter()
             .copied()
-            .filter(|&plot| borders_unknown(geometry, plot, &mut knows))
+            .filter(|&plot| borders_unknown(geometry, plot, knows))
             .collect();
         if !frontier.is_empty() {
             layer = frontier;
