@@ -375,15 +375,21 @@ fn combat_xp_pauses_at_a_pending_promotion_and_resumes_after_selection() {
     use GameSpeed::{Marathon, Online, Standard};
     use PlayerKind::{Barbarian, FreeCities, Major};
 
-    for (speed, opponent, starting_xp, free_credit, pending_xp) in [
-        (Standard, Major, 14, false, 15),
-        (Standard, Major, 24, false, 24),
-        (Standard, Major, 0, true, 0),
-        (Online, Barbarian, 5, false, 7),
-        (Marathon, Barbarian, 43, false, 45),
-        (Marathon, FreeCities, 43, false, 45),
+    for (speed, opponent, authored, starting_xp, free_credit, pending_xp) in [
+        (Standard, Major, false, 14, false, 15),
+        (Standard, Major, false, 24, false, 24),
+        (Standard, Major, false, 0, true, 0),
+        (Online, Barbarian, false, 13, false, 15),
+        (Marathon, Barbarian, false, 13, false, 15),
+        (Marathon, FreeCities, false, 13, false, 15),
+        (Online, Barbarian, true, 5, false, 7),
+        (Marathon, Barbarian, true, 43, false, 45),
     ] {
-        let (r, mut g) = fixture_with_speed(false, opponent, speed);
+        let (mut r, mut g) = fixture_with_speed(false, opponent, speed);
+        if authored {
+            r.id = "authored-combat".into();
+            g.ruleset_id.clone_from(&r.id);
+        }
         let actor = PlayerId(0);
         let to = g.board.neighbors(PlotId(0))[0];
         let attacker = unit(&mut g, 0, "archer", PlotId(0), 100);

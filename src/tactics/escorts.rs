@@ -510,6 +510,14 @@ pub fn detach_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
     crate::query::reconcile_escort_allowances(rules, game, previous);
 }
 
+pub(super) fn detach_formation_target(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    if linked(game, id) {
+        let previous = crate::query::escort_allowances(rules, game, id);
+        unlink(rules, game, id);
+        crate::query::reconcile_escort_allowances(rules, game, previous);
+    }
+}
+
 pub(super) fn clear_invalid(game: &mut Game) {
     // Placement can leave a formation split across plots.
     let units = &game.systems.tactics.units;

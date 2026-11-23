@@ -707,15 +707,7 @@ impl<'g> PlayerView<'g> {
     }
 
     pub(crate) fn may_offer_promotion_options(&self, id: UnitId, unit: &Unit) -> bool {
-        unit.hp > 0
-            && !unit.movement.is_empty()
-            && (unit.promotion_ready
-                || crate::tactics::free_promotion_count(self.game, id) > 0
-                || unit.experience
-                    >= crate::tactics::experience_required_at_speed(
-                        crate::tactics::promotion_level(self.game, id) as usize,
-                        crate::environment::speed_percent(self.game),
-                    ))
+        crate::tactics::promotion_ready(self.game, self.actor, id, unit)
             && self.rules.units.contains_key(unit.kind.as_str())
     }
 

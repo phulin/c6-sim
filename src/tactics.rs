@@ -263,7 +263,7 @@ pub fn validate(
             CivilianCapturePlan::prepare_for_player(rules, game, actor, *unit, *target).is_some()
         }
         Command::FormFormation { unit, other } => {
-            return FormationPlan::prepare(rules, game, actor, p, *unit, *other).map(|_| ());
+            FormationPlan::prepare(rules, game, actor, p, *unit, *other).is_some()
         }
         Command::LinkEscort { .. } | Command::LinkEscortFrom { .. } => {
             prepare_escort_link(rules, game, actor, cmd).is_some()
@@ -967,6 +967,7 @@ mod engineers;
 pub(crate) use engineers::{Plan as EngineerPlan, prepare as prepare_engineer_work};
 mod promotions;
 pub(crate) use promotions::available_choices as available_promotions;
+pub(crate) use promotions::ready as promotion_ready;
 pub use promotions::{PROMOTIONS, PromotionDef, PromotionId, PromotionSet, promotion_choices};
 pub(crate) use promotions::{Plan as PromotionPlan, prepare as prepare_promotion};
 mod combat;
@@ -1123,22 +1124,6 @@ pub struct VisibleDistrict {
     pub pillaged: bool,
 }
 
-fn formation_limit(rules: &Ruleset, game: &Game, player: &Player, unit: UnitId, naval: bool) -> u8 {
-    if player.kind == PlayerKind::CityState || crate::diplomacy::is_levied_unit(game, unit) {
-        return 1;
-    }
-    [3, 2]
-        .into_iter()
-        .find(|&size| {
-            player
-                .civics
-                .contains(crate::civilization::complete::formation_civic(
-                    rules, player, naval, size,
-                ))
-        })
-        .unwrap_or(1)
-}
-
 fn jump_targets<'a>(
     geometry: crate::hex::HexGeometry,
     from: PlotId,
@@ -1156,17 +1141,18 @@ fn jump_targets<'a>(
         .collect()
 }
 
-/// Standard speed cumulative XP thresholds for successive choices (15, 45, 90, 150, ...).
+/// Stock cumulative XP thresholds for successive choices (15, 45, 90, 150, ...).
 pub fn experience_required(already_selected: usize) -> u32 {
-    let n = (already_selected as u32).saturating_add(1);
-    15u32.saturating_mul(n).saturating_mul(n.saturating_add(1)) / 2
+    let n = already_selected as u128 + 1;
+    u32::try_from(15u128.saturating_mul(n).saturating_mul(n + 1) / 2).unwrap_or(u32::MAX)
 }
 
-// Scale each cumulative threshold and round down. The simulator applies this
-// rounding consistently at higher levels as well as the reported early levels.
-pub(crate) fn experience_required_at_speed(already_selected: usize, speed_percent: u32) -> u32 {
-    let standard = u64::from(experience_required(already_selected));
-    let scaled = standard * u64::from(speed_percent) / 100;
+pub(crate) fn experience_threshold(game: &Game, earned_level: u32) -> u32 {
+    let standard = experience_required(earned_level as usize);
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        return standard;
+    }
+    let scaled = u64::from(standard) * u64::from(crate::environment::speed_percent(game)) / 100;
     u32::try_from(scaled.max(1)).unwrap_or(u32::MAX)
 }
 
@@ -1200,6 +1186,7 @@ pub(crate) fn prepare_formation(
 ) -> Result<FormationPlan, String> {
     let player = command_player(game, actor)?;
     FormationPlan::prepare(rules, game, actor, player, survivor, consumed)
+        .ok_or_else(|| "tactical prerequisites unmet".into())
 }
 
 impl FormationPlan {
@@ -1210,33 +1197,34 @@ impl FormationPlan {
         player: &Player,
         survivor: UnitId,
         consumed: UnitId,
-    ) -> Result<Self, String> {
-        let error = "tactical prerequisites unmet";
+    ) -> Option<Self> {
         let own = |id| game.units.get(id).filter(|u| u.owner == actor && u.hp > 0);
-        let first = own(survivor).ok_or(error)?;
-        let second = own(consumed).ok_or(error)?;
-        let definition = rules.units.get(first.kind.as_str()).ok_or(error)?;
+        let first = own(survivor)?;
+        let second = own(consumed)?;
+        let definition = rules.units.get(first.kind.as_str())?;
         let domain = definition.domain;
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
         if survivor == consumed
             || first.movement.is_empty()
             || first.kind != second.kind
             || !military(rules, first)
             || domain == Domain::Air
             || definition.class == UnitClass::GiantDeathRobot
+            || stock && definition.class == UnitClass::NavalCarrier
             || player.kind == PlayerKind::CityState
             || crate::diplomacy::is_levied_unit(game, survivor)
             || crate::diplomacy::is_levied_unit(game, consumed)
             || game
                 .board
                 .distance(first.plot, second.plot)
-                .is_none_or(|d| d > 1)
+                .is_none_or(|d| d > 1 || stock && d == 0)
         {
-            return Err(error.into());
+            return None;
         }
         let rank = match (formation(game, survivor), formation(game, consumed)) {
             (1, 1) => Formation::CorpsOrFleet,
             (1, 2) | (2, 1) => Formation::ArmyOrArmada,
-            _ => return Err(error.into()),
+            _ => return None,
         };
         let civic = crate::civilization::complete::formation_civic(
             rules,
@@ -1244,10 +1232,7 @@ impl FormationPlan {
             domain == Domain::Sea,
             rank.size(),
         );
-        if !player.civics.contains(civic) {
-            return Err(error.into());
-        }
-        Ok(Self {
+        player.civics.contains(civic).then_some(Self {
             actor,
             survivor,
             consumed,
@@ -1265,8 +1250,8 @@ impl FormationPlan {
             domain,
         } = self;
         let level = promotion_level(game, survivor).max(promotion_level(game, consumed));
-        let threshold =
-            experience_required_at_speed(level as usize, crate::environment::speed_percent(game));
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
+        let threshold = experience_threshold(game, level);
         let source = game.units.get(consumed).unwrap();
         let promotions = source.promotions.clone();
         let abilities = source.permanent_abilities.clone();
@@ -1274,9 +1259,21 @@ impl FormationPlan {
         let dest = game.units.get_mut(survivor).unwrap();
         promotions::inherit_formation_promotions(rules, dest, &promotions);
         for (ability, amount) in abilities {
+            let amount = if stock {
+                if amount <= 0 {
+                    continue;
+                }
+                experience::stock_ability_grant(ability)
+            } else {
+                amount
+            };
             dest.permanent_abilities.entry(ability).or_insert(amount);
         }
         dest.experience = dest.experience.max(experience).min(threshold);
+        if stock {
+            // XP readiness is derived from the merged total and earned level.
+            dest.promotion_ready = false;
+        }
         dest.hp = (dest.hp + hp + 1) / 2;
         dest.charges = dest.charges.max(charges);
         dest.movement = crate::MovementPoints::ZERO;
@@ -1286,6 +1283,9 @@ impl FormationPlan {
             .insert(survivor, level);
         crate::civilization::complete::merge_unit_effects(game, survivor, consumed, false);
         crate::geography::merge_unit_effects(game, survivor, consumed);
+        if stock {
+            escorts::detach_formation_target(rules, game, consumed);
+        }
         remove_unit(rules, game, consumed);
         grant_formation(rules, game, survivor, rank).expect("validated unit formation");
         if let Some(formation) = FormationKind::from_rank(domain, rank.unit_formation()) {

@@ -46,11 +46,33 @@ fn experience_room(game: &Game, id: UnitId, unit: &Unit) -> u32 {
     if unit.promotion_ready || free_promotion_count(game, id) > 0 {
         return 0;
     }
-    experience_required_at_speed(
-        promotion_level(game, id) as usize,
-        crate::environment::speed_percent(game),
-    )
-    .saturating_sub(unit.experience)
+    experience_threshold(game, promotion_level(game, id)).saturating_sub(unit.experience)
+}
+
+/// Effect magnitude of a single grant. Unit state stores total effect magnitudes.
+pub(super) fn stock_ability_grant(ability: PermanentUnitAbility) -> i32 {
+    use PermanentUnitAbility::*;
+    match ability {
+        OrduMovement | RoyalNavyDockyardMovement => 1,
+        ToquiFoundedCityExperience => 10,
+        ToquiConqueredCityExperience => 30,
+        AirportExperience | LaskarinaBouboulinaExperience => 50,
+        JohnMonashExperience => 75,
+        SergeyGorshkovExperience | VijayaWimalaratneExperience => 100,
+        ClancyFernandoExperience => 200,
+        BarracksExperience
+        | BasilikoiPaidesExperience
+        | StableExperience
+        | ArmoryExperience
+        | MilitaryAcademyExperience
+        | LighthouseExperience
+        | ShipyardExperience
+        | SeaportExperience
+        | HangarExperience
+        | OrduExperience
+        | HimeriosExperience
+        | TimurExperience => 25,
+    }
 }
 
 /// Award ordinary XP up to the next promotion and return the amount earned.

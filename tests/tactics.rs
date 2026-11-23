@@ -1,3 +1,5 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 #[path = "support/owner_activation.rs"]
@@ -596,6 +598,18 @@ fn formation_unlock_preserves_actor_escort_and_unlinks_consumed_escort() {
     for (military, civilian) in [(a, c), (b, d)] {
         act(&r, &mut g, Command::LinkEscort { military, civilian });
     }
+    let destination = g
+        .board
+        .neighbors(PlotId(0))
+        .into_iter()
+        .find(|&plot| c6_sim::query::can_enter(&r, &g, c, plot))
+        .expect("fixture has an open adjacent plot for the Builder");
+    let route = StandingOrder::MoveTo {
+        destination: PlotId(0),
+    };
+    let d_state = g.units.get_mut(d).unwrap();
+    d_state.standing_order = route;
+    let partner_moves = d_state.movement;
     g.units.get_mut(b).unwrap().movement = c6_sim::MovementPoints::ZERO;
     let reversed = Command::FormFormation { unit: b, other: a };
     assert!(tactics::validate(&r, &g, PlayerId(0), &reversed).is_err());
@@ -613,7 +627,21 @@ fn formation_unlock_preserves_actor_escort_and_unlinks_consumed_escort() {
     assert_eq!(tactics::escort(&g, a), Some(c));
     assert_eq!(tactics::escort(&g, c), Some(a));
     assert_eq!(tactics::escort(&g, d), None);
+    assert_eq!(g.units.get(d).unwrap().standing_order, route);
+    assert_eq!(g.units.get(d).unwrap().movement, partner_moves);
     assert!(!g.units.get(c).unwrap().movement.is_empty());
+    let move_companion = c6_sim::Command::MoveUnit {
+        unit: c,
+        to: destination,
+    };
+    let mut sim = c6_sim::Simulator {
+        rules: r.clone().into(),
+        game: g.clone(),
+    };
+    configuration_fixture::repair(&mut sim, PlayerId(0));
+    assert!(sim.validate(PlayerId(0), &move_companion).is_err());
+    act(&r, &mut sim.game, Command::UnlinkEscort { unit: c });
+    sim.validate(PlayerId(0), &move_companion).unwrap();
     assert_eq!(
         tactics::combat_bonus(&r, &g, a, None, true, tactics::AttackMethod::Melee),
         10
@@ -657,7 +685,7 @@ fn formation_grants_promotions_once_in_definition_order() {
         merged.promotions,
         ["tortoise", "amphibious"].map(String::from).into()
     );
-    assert_eq!(merged.experience, 100);
+    assert_eq!(merged.experience, 150);
     assert_eq!(tactics::promotion_level(&g, survivor), 3);
     assert_eq!(tactics::free_promotion_count(&g, survivor), 0);
     tactics::validate_state(&r, &g).unwrap();
@@ -739,18 +767,24 @@ fn class_promotions_are_explicit_and_conditional() {
     );
 }
 #[test]
-fn game_speed_scales_observed_and_checked_military_promotions() {
+fn stock_promotion_thresholds_are_fixed_and_authored_thresholds_scale() {
     use c6_sim::{Simulator, engine::Command as EngineCommand, systems::SystemCommand};
 
     let actor = PlayerId(0);
-    for (speed, first, second) in [
-        (GameSpeed::Online, 7, 22),
-        (GameSpeed::Quick, 10, 30),
-        (GameSpeed::Standard, 15, 45),
-        (GameSpeed::Epic, 22, 67),
-        (GameSpeed::Marathon, 45, 135),
+    for (speed, authored, first, second) in [
+        (GameSpeed::Quick, false, 15, 45),
+        (GameSpeed::Marathon, false, 15, 45),
+        (GameSpeed::Online, true, 7, 22),
+        (GameSpeed::Quick, true, 10, 30),
+        (GameSpeed::Standard, true, 15, 45),
+        (GameSpeed::Epic, true, 22, 67),
+        (GameSpeed::Marathon, true, 45, 135),
     ] {
-        let (rules, mut game) = fixture_with_speed(speed);
+        let (mut rules, mut game) = fixture_with_speed(speed);
+        if authored {
+            rules.id = "authored-tactics".into();
+            game.ruleset_id.clone_from(&rules.id);
+        }
         let veteran = unit(&mut game, actor.0, "warrior", 0);
         let mut sim = Simulator {
             rules: rules.into(),
@@ -772,6 +806,16 @@ fn game_speed_scales_observed_and_checked_military_promotions() {
                     .promotion_options(veteran)
                     .any(|choice| choice == promotion);
                 assert_eq!(offered, ready, "{speed:?} {promotion} at {xp} XP");
+                assert_eq!(view.allows(&command).unwrap(), ready);
+                assert_eq!(
+                    tactics::experience_gain(
+                        &sim.rules,
+                        &sim.game,
+                        veteran,
+                        tactics::Experience::CityDefense,
+                    ),
+                    u32::from(!ready)
+                );
                 assert_eq!(sim.execute(actor, command.clone()).is_ok(), ready);
             }
             assert_eq!(tactics::promotion_level(&sim.game, veteran), level);
@@ -785,6 +829,89 @@ fn game_speed_scales_observed_and_checked_military_promotions() {
                     .promotions
                     .insert("tortoise".into());
             }
+        }
+    }
+}
+
+#[test]
+fn field_formation_admission_matches_checked_commands_and_action_masks() {
+    use c6_sim::{Simulator, engine::Command as EngineCommand, systems::SystemCommand};
+
+    let actor = PlayerId(0);
+    for (kind, same_plot, authored, allowed) in [
+        ("warrior", true, false, false),
+        ("warrior", true, true, true),
+        ("warrior", false, false, true),
+        ("warrior_monk", false, false, true),
+        ("galley", false, false, true),
+        ("aircraft_carrier", false, false, false),
+        ("aircraft_carrier", false, true, true),
+        ("giant_death_robot", false, false, false),
+        ("anti_air_gun", false, false, false),
+        ("fighter", false, false, false),
+    ] {
+        let (mut rules, mut game) = fixture();
+        if authored {
+            rules.id = "authored-tactics".into();
+            game.ruleset_id.clone_from(&rules.id);
+        }
+        let first_plot = PlotId(0);
+        let second_plot = if same_plot {
+            first_plot
+        } else {
+            game.board.neighbors(first_plot)[0]
+        };
+        let first = unit(&mut game, actor.0, kind, first_plot.0);
+        let second = unit(&mut game, actor.0, kind, second_plot.0);
+        let naval = rules.units[kind].domain == c6_sim::rules::Domain::Sea;
+        if naval {
+            game.board.get_mut(first_plot).unwrap().terrain = Terrain::Coast;
+        }
+        if naval || kind == "warrior" && !same_plot {
+            game.board.get_mut(second_plot).unwrap().terrain = Terrain::Coast;
+        }
+        game.board.get_mut(second_plot).unwrap().owner = Some(PlayerId(1));
+        game.diplomacy.relation_mut(actor, PlayerId(1)).at_war = false;
+        game.units.get_mut(second).unwrap().embarked = kind == "warrior" && !same_plot;
+        game.units.get_mut(second).unwrap().movement = c6_sim::MovementPoints::ZERO;
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("nationalism".into());
+        let mut sim = Simulator {
+            rules: rules.into(),
+            game,
+        };
+        configuration_fixture::repair(&mut sim, actor);
+        let tactic = Command::FormFormation {
+            unit: first,
+            other: second,
+        };
+        let command = EngineCommand::System(SystemCommand::Tactics(tactic.clone()));
+        let case = format!("{kind}, same plot {same_plot}, authored {authored}");
+        assert_eq!(
+            tactics::validate(&sim.rules, &sim.game, actor, &tactic).is_ok(),
+            allowed,
+            "{case}"
+        );
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.allows(&command).unwrap(), allowed, "{case}");
+        assert_eq!(
+            view.action_space()
+                .unwrap()
+                .availability(&command)
+                .is_some(),
+            allowed,
+            "{case}"
+        );
+        assert_eq!(sim.execute(actor, command).is_ok(), allowed, "{case}");
+        if allowed {
+            assert!(!sim.game.units.contains(second));
+            let survivor = sim.game.units.get(first).unwrap();
+            assert_eq!(survivor.plot, first_plot);
+            assert!(!survivor.embarked);
+            assert_eq!(tactics::formation(&sim.game, first), 2);
         }
     }
 }

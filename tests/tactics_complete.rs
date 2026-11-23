@@ -1062,6 +1062,7 @@ fn formation_combines_raw_experience_and_level_and_retains_actor_state() {
         let a = g.units.get_mut(survivor).unwrap();
         a.hp = 20;
         a.experience = 120;
+        a.promotion_ready = true;
         a.training_experience_percent = 50;
         a.training_movement_bonus = 1;
         a.attacks_remaining = 2;
@@ -1087,9 +1088,9 @@ fn formation_combines_raw_experience_and_level_and_retains_actor_state() {
         b.promotions
             .extend(["tortoise".into(), "amphibious".into()]);
         b.permanent_abilities.extend([
-            (PermanentUnitAbility::HimeriosExperience, 25),
-            (PermanentUnitAbility::TimurExperience, 25),
-            (PermanentUnitAbility::OrduExperience, 25),
+            (PermanentUnitAbility::HimeriosExperience, 50),
+            (PermanentUnitAbility::TimurExperience, 75),
+            (PermanentUnitAbility::OrduExperience, 50),
         ]);
     }
     g.systems
@@ -1147,6 +1148,11 @@ fn formation_combines_raw_experience_and_level_and_retains_actor_state() {
     );
     assert_eq!(merged.training_movement_bonus, 1);
     assert_eq!(merged.training_experience_bonus(), 100);
+    assert!(!merged.promotion_ready);
+    assert_eq!(
+        merged.permanent_abilities[&PermanentUnitAbility::TimurExperience],
+        25
+    );
     assert_eq!(merged.activity, UnitActivity::Idle);
     assert_eq!(merged.attacks_remaining, 2);
     assert_eq!(merged.movement, c6_sim::MovementPoints::ZERO);

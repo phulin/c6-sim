@@ -107,8 +107,15 @@ fn merge_both_ranks(sim: &mut Simulator, actor: PlayerId, kind: &str, row: i32) 
     assert_eq!(tactics::formation(&sim.game, first), 2);
     let third = unit(&mut sim.game, actor, kind, 2, row);
     sim.game.units.get_mut(first).unwrap().movement = MovementPoints::from_whole(2);
-    sim.execute(actor, merge_command(first, third)).unwrap();
-    assert_eq!(tactics::formation(&sim.game, first), 3);
+    let (selected, consumed) = if kind == "galley" {
+        (third, first)
+    } else {
+        (first, third)
+    };
+    sim.execute(actor, merge_command(selected, consumed))
+        .unwrap();
+    assert!(sim.game.units.get(consumed).is_none());
+    assert_eq!(tactics::formation(&sim.game, selected), 3);
 }
 
 fn moments(game: &Game, actor: PlayerId) -> Vec<(HistoricMoment, i32)> {

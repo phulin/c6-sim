@@ -124,27 +124,7 @@ impl<'a> Orders<'a> {
         }) {
             return true;
         }
-        if def.domain != Domain::Air
-            && def.class != UnitClass::GiantDeathRobot
-            && military(self.rules, unit)
-            && formation_limit(
-                self.rules,
-                self.game,
-                self.player,
-                id,
-                def.domain == Domain::Sea,
-            ) > formation(self.game, id)
-            && self
-                .game
-                .board
-                .neighbors(unit.plot)
-                .into_iter()
-                .any(|plot| {
-                    self.owned_at(plot)
-                        .iter()
-                        .any(|&peer| self.can_form(id, unit, peer))
-                })
-        {
+        if self.formation_peers(id, unit).next().is_some() {
             return true;
         }
         self.plunder_contacts(unit).next().is_some()
@@ -236,9 +216,7 @@ impl<'a> Orders<'a> {
             Command::LinkEscortFrom { unit, target } => {
                 self.escort_link(unit, target).as_ref() == Some(order)
             }
-            Command::FormFormation { unit, other } => self
-                .ready(unit)
-                .is_some_and(|state| self.can_form(unit, state, other)),
+            Command::FormFormation { unit, other } => self.can_form(unit, other),
             Command::Engineer { unit, ref work } => self
                 .ready(unit)
                 .is_some_and(|state| self.engineer_orders(unit, state).contains(work)),
@@ -330,25 +308,7 @@ impl<'a> Orders<'a> {
     }
 
     fn formation_options(&self, id: UnitId, unit: &Unit, out: &mut Vec<Command>) {
-        let def = &self.rules.units[unit.kind.as_str()];
-        if def.domain == Domain::Air
-            || def.class == UnitClass::GiantDeathRobot
-            || !military(self.rules, unit)
-            || formation_limit(
-                self.rules,
-                self.game,
-                self.player,
-                id,
-                def.domain == Domain::Sea,
-            ) <= formation(self.game, id)
-        {
-            return;
-        }
-        let mut peers: Vec<_> = std::iter::once(unit.plot)
-            .chain(self.game.board.neighbors(unit.plot))
-            .flat_map(|plot| self.owned_at(plot).iter().copied())
-            .filter(|&peer| self.can_form(id, unit, peer))
-            .collect();
+        let mut peers: Vec<_> = self.formation_peers(id, unit).collect();
         peers.sort_unstable();
         out.extend(
             peers
@@ -357,45 +317,18 @@ impl<'a> Orders<'a> {
         );
     }
 
-    fn can_form(&self, id: UnitId, unit: &Unit, peer: UnitId) -> bool {
-        if id == peer {
-            return false;
-        }
-        let Some(other) = self.owned(peer) else {
-            return false;
-        };
-        if other.kind != unit.kind
-            || self
-                .game
-                .board
-                .distance(unit.plot, other.plot)
-                .is_none_or(|d| d > 1)
-        {
-            return false;
-        }
-        let Some(def) = self.rules.units.get(unit.kind.as_str()) else {
-            return false;
-        };
-        let size = formation(self.game, id) + formation(self.game, peer);
-        def.domain != Domain::Air
-            && def.class != UnitClass::GiantDeathRobot
-            && military(self.rules, unit)
-            && size
-                <= formation_limit(
-                    self.rules,
-                    self.game,
-                    self.player,
-                    id,
-                    def.domain == Domain::Sea,
-                )
-            && size
-                <= formation_limit(
-                    self.rules,
-                    self.game,
-                    self.player,
-                    peer,
-                    def.domain == Domain::Sea,
-                )
+    fn formation_peers(&self, id: UnitId, unit: &Unit) -> impl Iterator<Item = UnitId> + '_ {
+        let plot = unit.plot;
+        (self.rules.id != crate::content::STOCK_RULESET_ID)
+            .then_some(plot)
+            .into_iter()
+            .chain(self.game.board.neighbors(plot))
+            .flat_map(|plot| self.owned_at(plot).iter().copied())
+            .filter(move |&peer| self.can_form(id, peer))
+    }
+
+    fn can_form(&self, id: UnitId, peer: UnitId) -> bool {
+        FormationPlan::prepare(self.rules, self.game, self.actor, self.player, id, peer).is_some()
     }
 
     fn engineer_orders(&self, id: UnitId, unit: &Unit) -> Vec<EngineerWork> {
