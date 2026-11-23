@@ -71,8 +71,7 @@ impl<'a> Decisions<'a> {
     }
 
     fn work(&self, id: u32) -> Option<&'a Work> {
-        work_moves::active_work(self.game, id)
-            .filter(|work| work.location.owner(self.game) == Some(self.actor))
+        owned_work(self.game, self.actor, id)
     }
 
     fn unit(&self, id: UnitId) -> Option<&'a Unit> {
@@ -168,18 +167,6 @@ impl<'a> Decisions<'a> {
         self.player.known_plots.get(&plot)
     }
 
-    fn revealed_site(&self, plot: PlotId) -> Option<&'a Site> {
-        if !self.player.visible.contains(&plot) {
-            return None;
-        }
-        self.game
-            .systems
-            .culture
-            .sites
-            .get(&plot)
-            .filter(|site| site_kind_revealed(self.player, site.kind))
-    }
-
     fn excavation_home(&self, unit: UnitId) -> Option<CityId> {
         let home = *self.game.systems.culture.archaeologist_museum.get(&unit)?;
         (owned(self.game, self.actor, home)
@@ -205,7 +192,7 @@ impl<'a> Decisions<'a> {
         {
             return None;
         }
-        self.revealed_site(plot)
+        visible_site(self.game, self.player, plot)
     }
 
     fn park_unit(&self, unit: &Unit) -> bool {

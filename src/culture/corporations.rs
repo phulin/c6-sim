@@ -39,30 +39,6 @@ pub(super) fn control_count(rules: &Ruleset, game: &Game, actor: PlayerId, key: 
         })
         .count()
 }
-pub(super) fn controlled_luxury_sources(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-) -> BTreeMap<String, usize> {
-    let mut counts: BTreeMap<_, _> = rules
-        .resources
-        .iter()
-        .filter(|(_, def)| def.class == ResourceClass::Luxury)
-        .map(|(key, _)| (key.clone(), 0))
-        .collect();
-    if counts.is_empty() {
-        return counts;
-    }
-    for (index, tile) in game.board.plots.iter().enumerate() {
-        if let Some(owner) = tile.owner
-            && let Some(count) = tile.resource.as_deref().and_then(|key| counts.get_mut(key))
-            && controls_connected_deposit(rules, game, actor, owner, PlotId(index as u32))
-        {
-            *count += 1;
-        }
-    }
-    counts
-}
 fn city_has(game: &Game, city: CityId, kind: &str) -> bool {
     game.cities.get(city).is_some_and(|c| {
         c.territory.iter().any(|p| {

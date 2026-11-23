@@ -450,13 +450,11 @@ fn victory_conditions_filter_each_satisfied_condition_and_score_fallback() {
         complete.civilizations[&B].known_civilizations_converted,
         Some(0)
     );
-    for (id, domestic_tourists, visiting_tourists) in
-        c6_sim::culture::observation(&rules, &game, A).race
-    {
+    for (id, visiting_tourists) in [(A, 1), (B, 0)] {
         assert_eq!(
             complete.civilizations[&id].culture,
             Some(CultureVictoryProgress {
-                domestic_tourists,
+                domestic_tourists: 0,
                 visiting_tourists
             })
         );

@@ -69,6 +69,10 @@ pub(super) fn active_work(game: &Game, id: u32) -> Option<&Work> {
         .filter(|_| !state.destroyed_works.contains(&id))
 }
 
+pub(crate) fn owned_work(game: &Game, actor: PlayerId, id: u32) -> Option<&Work> {
+    active_work(game, id).filter(|work| work.location.owner(game) == Some(actor))
+}
+
 fn unlocked(game: &Game, id: u32, work: &Work) -> bool {
     let state = &game.systems.culture;
     passes_placement_lock(id, work, game.turn, &state.work_created_turn, |source| {

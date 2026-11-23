@@ -736,14 +736,13 @@ fn naturalist_speed_prices_match_quotes_and_checked_purchases() {
                 ),
                 Some(price),
             );
-            assert_eq!(
-                culture::observation_with_rules(&sim.rules, &sim.game, actor)
-                    .actions
-                    .unwrap()
-                    .naturalist_price,
-                price,
-            );
             sim.game.players.get_mut(actor).unwrap().faith = price - 1;
+            assert!(
+                sim.player_view()
+                    .unwrap()
+                    .culture_availability(&purchase)
+                    .is_none()
+            );
             let before = sim.snapshot_json().unwrap();
             let error = culture::validate(&sim.rules, &sim.game, actor, &purchase).unwrap_err();
             assert_eq!(
@@ -754,6 +753,13 @@ fn naturalist_speed_prices_match_quotes_and_checked_purchases() {
             assert!(sim.execute(actor, command.clone()).is_err());
             assert_eq!(sim.snapshot_json().unwrap(), before);
             sim.game.players.get_mut(actor).unwrap().faith = price;
+            assert!(
+                sim.player_view()
+                    .unwrap()
+                    .culture_options(culture::DecisionScope::City(city))
+                    .iter()
+                    .any(|option| option.command == purchase)
+            );
             let deployment =
                 c6_sim::query::deployment_plot(&sim.rules, &sim.game, city, "naturalist").unwrap();
             let rng = sim.game.rng.clone();

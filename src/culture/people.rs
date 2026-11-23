@@ -1926,93 +1926,6 @@ pub fn merge_unit_effects(
         }
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PeopleObservation {
-    pub progress: BTreeMap<Class, Vec<RaceProgress>>,
-    pub people: Vec<(u32, Person)>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub person_movement_start: BTreeMap<u32, MovementPoints>,
-    pub works: Vec<(u32, Work)>,
-    pub races: Vec<(Class, String, i32)>,
-    pub claimed: BTreeSet<String>,
-}
-pub fn observe_people(game: &Game, actor: PlayerId) -> PeopleObservation {
-    PeopleObservation {
-        progress: Class::ALL
-            .into_iter()
-            .map(|class| {
-                (
-                    class,
-                    game.players
-                        .iter()
-                        .filter(|(_, p)| p.kind == PlayerKind::Major)
-                        .map(|(id, p)| RaceProgress {
-                            player: if id == actor
-                                || game.players.get(actor).is_some_and(|a| a.met.contains(&id))
-                            {
-                                Some(id)
-                            } else {
-                                None
-                            },
-                            points: p.great_people_points.get(class.key()).copied().unwrap_or(0),
-                            passed: candidate(game, class).is_some_and(|d| {
-                                game.systems
-                                    .culture
-                                    .passed
-                                    .get(&id)
-                                    .is_some_and(|s| s.contains(&d.id))
-                            }),
-                        })
-                        .collect(),
-                )
-            })
-            .collect(),
-        people: game
-            .systems
-            .culture
-            .people
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.owner == actor)
-            .map(|(i, p)| (i as u32, p.clone()))
-            .collect(),
-        person_movement_start: game
-            .systems
-            .culture
-            .people_effects
-            .person_movement_start
-            .iter()
-            .filter(|(index, _)| {
-                game.systems
-                    .culture
-                    .people
-                    .get(**index as usize)
-                    .is_some_and(|p| p.owner == actor)
-            })
-            .map(|(&index, &allowance)| (index, allowance))
-            .collect(),
-        works: game
-            .systems
-            .culture
-            .works
-            .iter()
-            .enumerate()
-            .filter(|(i, w)| {
-                !game.systems.culture.destroyed_works.contains(&(*i as u32))
-                    && w.location.owner(game) == Some(actor)
-            })
-            .map(|(i, w)| (i as u32, w.clone()))
-            .collect(),
-        races: Class::ALL
-            .into_iter()
-            .filter_map(|c| {
-                candidate(game, c).map(|d| (c, d.id.clone(), recruitment_cost(game, actor, d)))
-            })
-            .collect(),
-        claimed: game.systems.culture.claimed.clone(),
-    }
-}
-
 pub(super) fn complete_definition(d: &mut PersonDef) {
     use PersonEffect::*;
     d.activation_site = match d.id.as_str() {
@@ -3205,12 +3118,6 @@ pub fn on_hostile_person_entry_on_surface(
     events
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RaceProgress {
-    pub player: Option<PlayerId>,
-    pub points: i32,
-    pub passed: bool,
-}
 fn person_terrain_access(
     game: &Game,
     actor: PlayerId,

@@ -1,8 +1,8 @@
 use super::PlayerView;
 use crate::{
     action_space::{Availability, Family},
-    culture::{Command, DecisionChoice, DecisionScope, Decisions},
-    ids::{CityId, UnitId},
+    culture::{self, ArtifactProvenance, Command, DecisionChoice, DecisionScope, Decisions, Site},
+    ids::{CityId, PlotId, UnitId},
     rock_bands,
 };
 
@@ -39,6 +39,27 @@ impl PlayerView<'_> {
         self.culture_decisions()
             .into_iter()
             .flat_map(|decisions| decisions.work_ids())
+    }
+
+    /// Historical provenance of an active artifact belonging to the actor.
+    pub fn artifact_provenance(&self, work: u32) -> Option<ArtifactProvenance> {
+        culture::owned_work(self.game, self.actor, work)?;
+        self.game
+            .systems
+            .culture
+            .artifact_provenance
+            .get(&work)
+            .copied()
+    }
+
+    /// One visible archaeological site revealed by the actor's civics.
+    pub fn archaeology_site(&self, plot: PlotId) -> Option<&Site> {
+        culture::visible_site(self.game, self.player, plot)
+    }
+
+    /// The actor's recurring Tourism, in hundredths, before rival modifiers.
+    pub fn tourism_per_turn(&self) -> i32 {
+        culture::tourism_with_rules(self.rules, self.game, self.actor)
     }
 
     /// Rock Bands known to belong to the actor, in unit ID order.

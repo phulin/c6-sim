@@ -1278,88 +1278,10 @@ pub fn create_relic(game: &mut Game, owner: PlayerId, city: Option<CityId>) -> b
     });
     true
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CultureObservation {
-    pub works: Vec<(u32, Work)>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub artifact_provenance: BTreeMap<u32, ArtifactProvenance>,
-    pub slots: Vec<Slot>,
-    pub race: Vec<(PlayerId, u32, u32)>,
-    pub tourism: i32,
-    pub lifetime_pressure: BTreeMap<PlayerId, i64>,
-    /// The observer's own directed relations with contacted major rivals.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub rivals: BTreeMap<PlayerId, CultureRivalProgress>,
-    /// Own state and public prices needed to derive choices without reading Game.
-    #[serde(default)]
-    pub actions: Option<CultureActionFacts>,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CultureRivalProgress {
     pub visiting_tourists_from: u32,
     pub culturally_dominates: bool,
-}
-
-pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureObservation {
-    observation_with_tourism(game, actor, tourism(rules, game, actor))
-}
-
-fn observation_with_tourism(game: &Game, actor: PlayerId, tourism: i32) -> CultureObservation {
-    let met = game.players.get(actor).map(|p| &p.met);
-    let tourists = TouristSettlement::new(game);
-    let works: Vec<_> = game
-        .systems
-        .culture
-        .works
-        .iter()
-        .enumerate()
-        .filter(|(i, w)| {
-            !game.systems.culture.destroyed_works.contains(&(*i as u32))
-                && w.location.owner(game) == Some(actor)
-        })
-        .map(|(i, w)| (i as u32, w.clone()))
-        .collect();
-    let artifact_provenance = works
-        .iter()
-        .filter_map(|(id, _)| {
-            game.systems
-                .culture
-                .artifact_provenance
-                .get(id)
-                .map(|&provenance| (*id, provenance))
-        })
-        .collect();
-    CultureObservation {
-        actions: None,
-        works,
-        artifact_provenance,
-        slots: game
-            .cities
-            .iter()
-            .filter(|(_, c)| c.owner == actor)
-            .flat_map(|(id, _)| slots(game, id))
-            .collect(),
-        race: game
-            .players
-            .iter()
-            .filter(|(id, p)| {
-                p.kind == PlayerKind::Major && (*id == actor || met.is_some_and(|m| m.contains(id)))
-            })
-            .map(|(id, _)| (id, tourists.domestic(id), tourists.visiting(id)))
-            .collect(),
-        rivals: tourists.rival_progress(game, actor),
-        tourism,
-        lifetime_pressure: game
-            .systems
-            .culture
-            .tourism_by_target
-            .get(&actor)
-            .into_iter()
-            .flatten()
-            .filter(|(target, _)| met.is_some_and(|players| players.contains(target)))
-            .map(|(&target, &pressure)| (target, pressure))
-            .collect(),
-    }
 }
 
 /// National Park Amenities in hundredths.
@@ -1426,12 +1348,6 @@ pub fn on_city_removed(game: &mut Game, city: CityId) {
         .culture
         .archaeologist_museum
         .retain(|_, c| *c != city);
-}
-
-pub fn observation_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureObservation {
-    let mut result = observation_with_tourism(game, actor, tourism_with_rules(rules, game, actor));
-    result.actions = Some(action_facts(rules, game, actor));
-    result
 }
 
 /// Approximate district destruction: keep stable Work identities and mark only

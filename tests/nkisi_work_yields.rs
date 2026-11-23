@@ -234,18 +234,28 @@ fn moves_capture_and_custom_trait_definitions_follow_current_owner_and_location(
     r.civilizations.insert("custom_nkisi".into(), custom);
     g.players.get_mut(foreign).unwrap().civilization = "custom_nkisi".into();
     assert_eq!(culture::city_yields(&r, &g, city).faith, 500);
-    let snapshot = serde_json::to_string(&g).unwrap();
+    let mut sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    assert_eq!(sim.player_view().unwrap().culture_work_ids().next(), None);
+    sim.game.active_player = foreign;
+    let snapshot = serde_json::to_string(&sim.game).unwrap();
     let restored: Game = serde_json::from_str(&snapshot).unwrap();
-    assert_eq!(culture::city_yields(&r, &restored, city).faith, 500);
-    let _ = query::city_yields(&r, &g, city);
-    let _ = culture::observation(&r, &g, foreign);
-    assert_eq!(serde_json::to_string(&g).unwrap(), snapshot);
-    r.civilizations
+    assert_eq!(culture::city_yields(&sim.rules, &restored, city).faith, 500);
+    let _ = query::city_yields(&sim.rules, &sim.game, city);
+    assert_eq!(
+        sim.player_view().unwrap().culture_work_ids().next(),
+        Some(0)
+    );
+    assert_eq!(serde_json::to_string(&sim.game).unwrap(), snapshot);
+    Arc::make_mut(&mut sim.rules)
+        .civilizations
         .get_mut("custom_nkisi")
         .unwrap()
         .abilities
         .clear();
-    assert_eq!(culture::city_yields(&r, &g, city).faith, 400);
+    assert_eq!(culture::city_yields(&sim.rules, &sim.game, city).faith, 400);
 }
 #[test]
 fn opening_activation_collects_the_bonus_into_faith_stock_once_and_snapshot_replays() {

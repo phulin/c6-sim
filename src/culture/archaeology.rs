@@ -379,6 +379,17 @@ pub fn site_revealed(game: &Game, actor: PlayerId, plot: PlotId) -> bool {
         .is_some_and(|(player, site)| site_kind_revealed(player, site.kind))
 }
 
+pub(crate) fn visible_site<'g>(game: &'g Game, player: &Player, plot: PlotId) -> Option<&'g Site> {
+    if !player.visible.contains(&plot) {
+        return None;
+    }
+    game.systems
+        .culture
+        .sites
+        .get(&plot)
+        .filter(|site| site_kind_revealed(player, site.kind))
+}
+
 pub(crate) struct Excavation {
     actor: PlayerId,
     unit: UnitId,

@@ -169,6 +169,7 @@ fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
         assert!(culture::site_revealed(&sim.game, other, plot));
         let before = serde_json::to_string(&sim.game).unwrap();
         assert!(!has_choice(&sim, &command));
+        assert!(sim.player_view().unwrap().archaeology_site(plot).is_none());
         assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_err());
         assert!(!culture::legal_commands(&sim.rules, &sim.game, actor).contains(&command));
         assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
@@ -182,6 +183,14 @@ fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
         );
         configuration_fixture::repair(&mut sim, actor);
         assert!(has_choice(&sim, &command));
+        assert_eq!(
+            sim.player_view()
+                .unwrap()
+                .archaeology_site(plot)
+                .unwrap()
+                .kind,
+            kind
+        );
         assert!(culture::legal_commands(&sim.rules, &sim.game, actor).contains(&command));
         assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_ok());
         let mut invalid = command.clone();
@@ -198,6 +207,7 @@ fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
             .remove(&plot);
         assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_err());
         assert!(!has_choice(&sim, &command));
+        assert!(sim.player_view().unwrap().archaeology_site(plot).is_none());
     }
 }
 #[test]
@@ -793,20 +803,29 @@ fn excavation_balances_the_catalog_and_themes_independently_of_historical_roles(
     }
     assert!(culture::themed(&sim.game, city, "archaeological_museum"));
     assert_eq!(sim.game.systems.culture.artifact_provenance, expected);
-    assert_eq!(
-        culture::observation(&sim.rules, &sim.game, collector).artifact_provenance,
-        expected
-    );
-    assert!(
-        culture::observation(&sim.rules, &sim.game, PlayerId(1))
-            .artifact_provenance
-            .is_empty()
-    );
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), collector);
+    for (&id, &provenance) in &expected {
+        assert_eq!(view.artifact_provenance(id), Some(provenance));
+    }
+    assert_eq!(view.artifact_provenance(u32::MAX), None);
+
+    sim.game.active_player = PlayerId(1);
+    let view = sim.player_view().unwrap();
+    for &id in expected.keys() {
+        assert_eq!(view.artifact_provenance(id), None);
+    }
+    sim.game.active_player = collector;
     c6_sim::cliffs::reconcile(&mut sim.game.board);
     let snapshot = sim.snapshot_json().unwrap();
     let replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert_eq!(replay.snapshot_json().unwrap(), snapshot);
     let mut malformed: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    sim.game.systems.culture.destroyed_works.insert(first_id);
+    assert_eq!(
+        sim.player_view().unwrap().artifact_provenance(first_id),
+        None
+    );
     let first_id = first_id.to_string();
     let state = &mut malformed["game"]["systems"]["culture"];
     assert_eq!(state["artifact_provenance"][&first_id]["artifact_type"], 4);

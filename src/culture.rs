@@ -14,7 +14,6 @@ pub(crate) use national_parks::{NaturalistPurchase, ParkDesignation};
 mod options;
 mod people;
 pub use corporations::*;
-pub use options::*;
 mod roster;
 mod site_history;
 pub use site_history::{SiteHistory, SiteHistorySource};
@@ -28,8 +27,8 @@ use crate::{ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use turns::*;
-pub(crate) use work_moves::WorkRelocation;
 pub use work_moves::work_move_allowed;
+pub(crate) use work_moves::{WorkRelocation, owned_work};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Class {
     General,

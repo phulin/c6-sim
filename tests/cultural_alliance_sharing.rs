@@ -395,10 +395,18 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
         view.culture_options(culture::DecisionScope::Work(1))
             .is_empty()
     );
-    let culture = culture::observation(&sim.rules, &sim.game, A);
-    assert_eq!(culture.tourism, total);
-    assert!(culture.slots.iter().all(|slot| slot.city == a_city));
-    assert!(culture.lifetime_pressure.is_empty());
+    assert_eq!(view.tourism_per_turn(), total);
+    let rankings = view.world_rankings().unwrap();
+    assert_eq!(
+        rankings.culture_rivals.keys().copied().collect::<Vec<_>>(),
+        [B, C]
+    );
+    assert!(
+        rankings
+            .culture_rivals
+            .values()
+            .all(|rival| rival.visiting_tourists_from == 0)
+    );
 
     let vs_b = i64::from(total) * 125 / 100;
     let vs_c = (own + secular + religious / 2) * 80 / 100;

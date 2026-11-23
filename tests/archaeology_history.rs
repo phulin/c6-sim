@@ -102,12 +102,8 @@ fn grant_civic(sim: &mut Simulator, civic: &str, plot: PlotId) {
     assert_eq!(sim.game.rng, rng);
 }
 
-fn observed_site(sim: &Simulator, actor: PlayerId, plot: PlotId) -> Option<Site> {
-    culture::observation_with_rules(&sim.rules, &sim.game, actor)
-        .actions
-        .unwrap()
-        .sites
-        .remove(&plot)
+fn observed_site(sim: &Simulator, plot: PlotId) -> Option<Site> {
+    sim.player_view().unwrap().archaeology_site(plot).cloned()
 }
 
 #[test]
@@ -156,7 +152,7 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
                 target_era: Some(target_era),
             }
         );
-        assert!(observed_site(&sim, ACTOR, plot).is_none());
+        assert!(observed_site(&sim, plot).is_none());
     }
 
     let snapshot = sim.snapshot_json().unwrap();
@@ -183,7 +179,7 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
         next.game.world.era = Era::Modern;
         // The losing attacker no longer provides visibility over the site.
         grant_civic(next, "natural_history", land);
-        let site = observed_site(next, ACTOR, land).unwrap();
+        let site = observed_site(next, land).unwrap();
         assert_eq!(site.kind, SiteKind::Antiquity);
         assert_eq!(site.era, Era::Medieval);
         assert_eq!(site.civilizations, [RIVAL, ACTOR]);
@@ -202,10 +198,12 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
             .unwrap()
             .visible
             .insert(land);
-        assert!(observed_site(next, BYSTANDER, land).is_none());
+        next.game.active_player = BYSTANDER;
+        assert!(observed_site(next, land).is_none());
+        next.game.active_player = ACTOR;
 
         grant_civic(next, "cultural_heritage", PlotId(208));
-        let site = observed_site(next, ACTOR, water).unwrap();
+        let site = observed_site(next, water).unwrap();
         assert_eq!(site.kind, SiteKind::Shipwreck);
         assert_eq!(site.era, Era::Medieval);
         assert_eq!(site.civilizations, [ACTOR, RIVAL]);
@@ -257,10 +255,10 @@ fn only_collecting_a_village_records_its_collector_and_era() {
         history.source,
         SiteHistorySource::TribalVillage { collector: ACTOR }
     );
-    assert!(observed_site(&sim, ACTOR, plot).is_none());
+    assert!(observed_site(&sim, plot).is_none());
 
     grant_civic(&mut sim, "natural_history", PlotId(202));
-    let site = observed_site(&sim, ACTOR, plot).unwrap();
+    let site = observed_site(&sim, plot).unwrap();
     assert_eq!(site.era, Era::Medieval);
     assert_eq!(site.civilizations, [ACTOR]);
     assert_eq!(site.historical_era_for(ACTOR), Some(Era::Medieval));
@@ -397,7 +395,7 @@ fn actual_outpost_clear_archives_the_actor_before_deferred_dispatch() {
         plot
     ));
     grant_civic(&mut sim, "natural_history", PlotId(100));
-    let site = observed_site(&sim, ACTOR, plot).unwrap();
+    let site = observed_site(&sim, plot).unwrap();
     let provenance = site.provenance.unwrap();
     assert_eq!(provenance.artifact_type, ArtifactType::BarbarianOutpost);
     assert_eq!(provenance.actor.civilization, ACTOR);

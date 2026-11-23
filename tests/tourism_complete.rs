@@ -19,6 +19,7 @@ use c6_sim::{
     rules::{FlightTourismSource, Ruleset},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
+    visibility::world_rankings::WorldRankings,
 };
 fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
     fixture_in(GameConfig::default())
@@ -59,6 +60,26 @@ fn fixture_in(config: GameConfig) -> (c6_sim::rules::Ruleset, Game, CityId, City
     }
     (r, g, cities[0], cities[1])
 }
+fn rankings(rules: &Ruleset, game: &Game, active_player: PlayerId) -> WorldRankings {
+    let mut sim = c6_sim::Simulator {
+        rules: rules.clone().into(),
+        game: game.clone(),
+    };
+    sim.game.active_player = active_player;
+    sim.player_view().unwrap().world_rankings().unwrap()
+}
+
+fn tourist_totals(rules: &Ruleset, game: &Game) -> Vec<(PlayerId, u32, u32)> {
+    rankings(rules, game, game.active_player)
+        .civilizations
+        .into_iter()
+        .map(|(id, progress)| {
+            let culture = progress.culture.unwrap();
+            (id, culture.domestic_tourists, culture.visiting_tourists)
+        })
+        .collect()
+}
+
 fn work(
     city: CityId,
     building: &str,
@@ -324,10 +345,7 @@ fn per_opponent_floors_initial_count_and_death_are_canonical() {
     assert_eq!(culture::tourist_threshold(&g), 60000);
     assert_eq!(g.systems.culture.tourism_by_target[&a][&b], 60000);
     assert_eq!(g.systems.culture.tourism_by_target[&c][&b], 60000);
-    assert_eq!(
-        culture::observation(&r, &g, a).race,
-        [(a, 0, 0), (b, 0, 0), (c, 0, 0)]
-    );
+    assert_eq!(tourist_totals(&r, &g), [(a, 0, 0)]);
 }
 
 #[test]
@@ -349,20 +367,14 @@ fn online_tourist_totals_agree_across_race_dominance_and_victory() {
             .iter()
             .any(|v| v.player == a && v.kind == VictoryKind::Culture)
     };
-    assert_eq!(
-        culture::observation(&r, &g, a).race,
-        [(a, 1, 2), (b, 2, 0), (c, 1, 1)]
-    );
+    assert_eq!(tourist_totals(&r, &g), [(a, 1, 2), (b, 2, 0), (c, 1, 1)]);
     assert!(!culture::culturally_dominates(&g, a, b));
     assert!(!culture::DominanceFacts::new(&g).dominates(a, b));
     assert!(!won(&g));
 
     culture::accrue_tourism(&mut g, a, c, 1);
     assert_eq!(culture::domestic_tourists(&g, c), 0);
-    assert_eq!(
-        culture::observation(&r, &g, a).race,
-        [(a, 1, 3), (b, 2, 0), (c, 0, 1)]
-    );
+    assert_eq!(tourist_totals(&r, &g), [(a, 1, 3), (b, 2, 0), (c, 0, 1)]);
     assert!(culture::culturally_dominates(&g, a, b));
     assert!(culture::DominanceFacts::new(&g).dominates(a, b));
     assert!(won(&g));
@@ -370,10 +382,7 @@ fn online_tourist_totals_agree_across_race_dominance_and_victory() {
     culture::accrue_tourism(&mut g, a, c, threshold);
     assert_eq!(culture::domestic_tourists(&g, c), 0);
     assert_eq!(culture::visiting_tourists(&g, a), 3);
-    assert_eq!(
-        culture::observation(&r, &g, a).race,
-        [(a, 1, 3), (b, 2, 0), (c, 0, 1)]
-    );
+    assert_eq!(tourist_totals(&r, &g), [(a, 1, 3), (b, 2, 0), (c, 0, 1)]);
 }
 
 #[test]
@@ -396,8 +405,8 @@ fn each_source_settles_only_its_own_truncated_tourist_share() {
     culture::record_culture(&mut g, d, 10000);
     assert_eq!(culture::visiting_tourists(&g, a), 0); // Culture alone doesn't settle A's pair.
     culture::accrue_tourism(&mut g, a, b, 0);
-    let ours = |g: &Game| culture::observation(&r, g, a).rivals[&b].visiting_tourists_from;
-    let theirs = |g: &Game| culture::observation(&r, g, c).rivals[&b].visiting_tourists_from;
+    let ours = |g: &Game| rankings(&r, g, a).culture_rivals[&b].visiting_tourists_from;
+    let theirs = |g: &Game| rankings(&r, g, c).culture_rivals[&b].visiting_tourists_from;
     assert_eq!((ours(&g), theirs(&g)), (2, 0));
     assert_eq!(culture::domestic_tourists(&g, b), 1);
     assert!(culture::culturally_dominates(&g, a, d));
@@ -424,9 +433,9 @@ fn each_source_settles_only_its_own_truncated_tourist_share() {
     assert!(!culture::culturally_dominates(&g, a, b));
     assert!(!culture::culturally_dominates(&g, a, d));
 
-    let own = culture::observation(&r, &g, b);
-    assert!(!own.rivals.contains_key(&a));
-    assert_eq!(own.rivals[&c].visiting_tourists_from, 0);
+    let own = rankings(&r, &g, b);
+    assert!(!own.culture_rivals.contains_key(&a));
+    assert_eq!(own.culture_rivals[&c].visiting_tourists_from, 0);
     assert_eq!(culture::visiting_tourists(&g, c), 1);
 }
 
@@ -489,18 +498,12 @@ fn tourist_totals_clamp_after_deduction_and_ignore_ineligible_flows() {
     culture::accrue_tourism(&mut g, b, b, i64::MAX);
     assert_eq!(culture::visiting_tourists(&g, b), 0);
     assert_eq!(culture::domestic_tourists(&g, b), u32::MAX - 2);
-    assert_eq!(
-        culture::observation(&r, &g, a).race,
-        [(a, 0, 4), (b, u32::MAX - 2, 0)]
-    );
+    assert_eq!(tourist_totals(&r, &g), [(a, 0, 4), (b, u32::MAX - 2, 0)]);
 
     culture::accrue_tourism(&mut g, a, b, i64::MAX);
     assert_eq!(culture::visiting_tourists(&g, a), u32::MAX);
     assert_eq!(culture::domestic_tourists(&g, b), 0);
-    assert_eq!(
-        culture::observation(&r, &g, a).race,
-        [(a, 0, u32::MAX), (b, 0, 0)]
-    );
+    assert_eq!(tourist_totals(&r, &g), [(a, 0, u32::MAX), (b, 0, 0)]);
 }
 #[test]
 fn wonder_tourism_uses_research_unlock_and_owner_eras() {
