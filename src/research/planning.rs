@@ -172,19 +172,20 @@ pub(super) fn selection_items(
     destination: &str,
     compiled: Option<&Compiled>,
 ) -> Option<Schedule> {
+    if let Some(compiled) = compiled {
+        return compiled.selection_items(player, kind, destination);
+    }
     if kind.completed(player, destination) {
         return None;
     }
-    let fallback;
-    let graphs = match compiled {
-        Some(compiled) => &compiled.stock_graphs,
-        None => {
-            fallback = stock::Graphs::get(rules, game);
-            &*fallback
-        }
-    };
     let track = kind.track(player);
-    if let Some(items) = stock_path(graphs, rules, game, kind, destination) {
+    if let Some(items) = stock_path(
+        &stock::Graphs::get(rules, game),
+        rules,
+        game,
+        kind,
+        destination,
+    ) {
         let mut scheduled = Vec::new();
         for &key in items {
             if kind.completed(player, key) {
@@ -200,12 +201,8 @@ pub(super) fn selection_items(
             stock: true,
         });
     }
-    let items = match compiled {
-        Some(compiled) => compiled.authored_items(player, kind, destination),
-        None => legacy_items(rules, game, player, kind, destination),
-    }?;
     Some(Schedule {
-        items,
+        items: legacy_items(rules, game, player, kind, destination)?,
         stock: false,
     })
 }
@@ -302,7 +299,6 @@ fn quote<'a>(items: impl Iterator<Item = (&'a str, i32)>, overflow: i32) -> Plan
 pub(crate) struct Compiled {
     technologies: IndexedTrack<TechnologyId>,
     civics: IndexedTrack<CivicId>,
-    stock_graphs: Arc<stock::Graphs>,
 }
 
 struct IndexedTrack<I> {
@@ -310,6 +306,7 @@ struct IndexedTrack<I> {
     undefined_keys: Vec<Key>,
     nodes: Vec<Option<IndexedNode<I>>>,
     dependents: Vec<Vec<I>>,
+    stock_paths: Vec<Option<Vec<I>>>,
 }
 
 struct IndexedNode<I> {
@@ -328,15 +325,16 @@ enum Visit {
 impl Compiled {
     pub(crate) fn new(rules: &Ruleset, game: &Game) -> Self {
         let domains = Domains::new(rules);
+        let graphs = stock::Graphs::get(rules, game);
         Self {
             technologies: IndexedTrack::new(
                 rules,
                 game,
                 ResearchKind::Technology,
                 domains.technologies,
+                &graphs,
             ),
-            civics: IndexedTrack::new(rules, game, ResearchKind::Civic, domains.civics),
-            stock_graphs: stock::Graphs::shared(rules, game),
+            civics: IndexedTrack::new(rules, game, ResearchKind::Civic, domains.civics, &graphs),
         }
     }
 
@@ -393,34 +391,32 @@ impl Compiled {
         }
     }
 
-    fn authored_items(
+    fn selection_items(
         &self,
         player: &Player,
         kind: ResearchKind,
         destination: &str,
-    ) -> Option<Vec<ResearchKey>> {
-        let mut items = Vec::new();
+    ) -> Option<Schedule> {
         match kind {
             ResearchKind::Technology => {
                 let track = &self.technologies;
-                track.visit_order(
+                track.selection_items(
                     &player.technologies,
                     &player.boosted_techs,
                     track.domain.id(destination)?,
-                    |id| items.push(ResearchKey::technology(&track.domain, id)),
-                )?;
+                    |id| ResearchKey::technology(&track.domain, id),
+                )
             }
             ResearchKind::Civic => {
                 let track = &self.civics;
-                track.visit_order(
+                track.selection_items(
                     &player.civics,
                     &player.boosted_civics,
                     track.domain.id(destination)?,
-                    |id| items.push(ResearchKey::civic(&track.domain, id)),
-                )?;
+                    |id| ResearchKey::civic(&track.domain, id),
+                )
             }
         }
-        Some(items)
     }
 
     pub(super) fn direct_candidates(&self, player: &Player, kind: ResearchKind) -> Vec<&str> {
@@ -455,7 +451,13 @@ impl Compiled {
 }
 
 impl<I: Id> IndexedTrack<I> {
-    fn new(rules: &Ruleset, game: &Game, kind: ResearchKind, domain: Arc<Domain<I>>) -> Self {
+    fn new(
+        rules: &Ruleset,
+        game: &Game,
+        kind: ResearchKind,
+        domain: Arc<Domain<I>>,
+        graphs: &stock::Graphs,
+    ) -> Self {
         let definitions = kind.definitions(rules);
         // Only definitions can enter the ready queue. Their lexical order
         // sets priority, while undefined prerequisites get their own IDs.
@@ -490,11 +492,35 @@ impl<I: Id> IndexedTrack<I> {
                 })
             })
             .collect();
+        // Rules and the generated layout are fixed for the decision session.
+        // Validate each stock route once, including routes through edited rules.
+        let stock_paths = graphs.track(kind).map_or_else(Vec::new, |graph| {
+            let matches: Vec<_> = domain
+                .keys()
+                .iter()
+                .map(|key| {
+                    graph.ordered_items(key).is_some()
+                        && graph.matches_path(rules, game, kind, &[key.as_str()])
+                })
+                .collect();
+            domain
+                .keys()
+                .iter()
+                .map(|key| {
+                    graph
+                        .ordered_items(key)?
+                        .iter()
+                        .map(|&key| domain.id(key).filter(|id| matches[id.index()]))
+                        .collect()
+                })
+                .collect()
+        });
         Self {
             domain,
             undefined_keys,
             nodes,
             dependents,
+            stock_paths,
         }
     }
 
@@ -513,6 +539,45 @@ impl<I: Id> IndexedTrack<I> {
         destination: I,
     ) -> Option<I> {
         self.visit_order(completed, boosted, destination, |_| {})
+    }
+
+    fn selection_items(
+        &self,
+        completed: &ResearchMembership<I>,
+        boosted: &ResearchMembership<I>,
+        destination: I,
+        key: impl Fn(I) -> ResearchKey,
+    ) -> Option<Schedule> {
+        let mut items = Vec::new();
+        let Some(Some(path)) = self.stock_paths.get(destination.index()) else {
+            self.visit_order(completed, boosted, destination, |id| items.push(key(id)))?;
+            return Some(Schedule {
+                items,
+                stock: false,
+            });
+        };
+        let completed = completed.lookup(&self.domain);
+        let boosted = boosted.lookup(&self.domain);
+        let is_completed = |id| completed.contains(id, || self.key(id));
+        if is_completed(destination) {
+            return None;
+        }
+        for &id in path {
+            if is_completed(id) {
+                continue;
+            }
+            let node = self.nodes[id.index()]
+                .as_ref()
+                .expect("validated stock node");
+            if node.future
+                && !boosted.contains(id, || self.key(id))
+                && !node.prerequisites.iter().copied().all(is_completed)
+            {
+                return None;
+            }
+            items.push(key(id));
+        }
+        Some(Schedule { items, stock: true })
     }
 
     fn visit_order(
@@ -813,6 +878,76 @@ mod tests {
                 "settlement changed the game after choosing {destination}"
             );
         }
+    }
+
+    #[test]
+    fn compiled_stock_paths_validate_completed_prerequisites_too() {
+        use ResearchKind::Technology;
+
+        let mut rules = Ruleset::stock();
+        let mut game = stock_game(&rules);
+        // An authored cost edit disqualifies every stock path through Pottery.
+        rules.technologies.get_mut("pottery").unwrap().cost += 100;
+        let compiled = Compiled::new(&rules, &game);
+        compiled.bind_membership(&mut game);
+        let mut player = game.players.get(game.active_player).unwrap().clone();
+        let compare = |player: &Player, key: &str| {
+            let named = selection_items(&rules, &game, player, Technology, key, None);
+            let dense = selection_items(&rules, &game, player, Technology, key, Some(&compiled));
+            assert_eq!(
+                dense.as_ref().map(|s| (&s.items, s.stock)),
+                named.as_ref().map(|s| (&s.items, s.stock)),
+                "{key}",
+            );
+            dense
+        };
+        assert!(!compare(&player, "writing").unwrap().stock);
+        assert!(compare(&player, "mining").unwrap().stock);
+        player.technologies.insert("pottery".into());
+        assert!(!compare(&player, "writing").unwrap().stock);
+    }
+
+    #[test]
+    fn compiled_stock_paths_use_live_future_disclosure() {
+        use ResearchKind::Technology;
+
+        let rules = Ruleset::stock();
+        let mut game = stock_game(&rules);
+        let compiled = Compiled::new(&rules, &game);
+        compiled.bind_membership(&mut game);
+        let mut player = game.players.get(game.active_player).unwrap().clone();
+        let future = &game.research_layout.technologies;
+        let (destination, missing) = future
+            .iter()
+            .find_map(|(key, node)| {
+                node.prerequisites
+                    .iter()
+                    .find(|parent| !future.contains_key(*parent))
+                    .map(|parent| (key, parent))
+            })
+            .unwrap();
+        let check_future = |player: &Player| {
+            let schedule = |compiled| {
+                selection_items(&rules, &game, player, Technology, destination, compiled)
+                    .map(|s| (s.items, s.stock))
+            };
+            let result = schedule(Some(&compiled));
+            assert_eq!(result, schedule(None));
+            result
+        };
+        for key in rules.technologies.keys() {
+            if key != destination && key != missing {
+                player.technologies.insert(key.clone());
+            }
+        }
+        assert!(check_future(&player).is_none());
+        player.boosted_techs.insert(destination.clone());
+        assert!(check_future(&player).unwrap().1);
+        player.boosted_techs.remove(destination);
+        player.technologies.insert(missing.clone());
+        assert!(check_future(&player).unwrap().1);
+        player.technologies.insert(destination.clone());
+        assert!(check_future(&player).is_none());
     }
 
     #[test]
