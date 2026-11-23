@@ -264,6 +264,45 @@ fn owner_activation_carries_only_raw_work_to_the_next_order() {
 }
 
 #[test]
+fn militaristic_envoy_work_completes_a_unit_without_increasing_its_carry() {
+    use c6_sim::{
+        diplomacy::{CityState, CityStateCategory, CityStateIdentity},
+        model::{Player, PlayerKind},
+    };
+    let (mut sim, actor, city) = fixture(Ruleset::stock());
+    let warrior = unit("warrior");
+    let next = building("monument");
+    sim.execute(actor, append(city, &warrior)).unwrap();
+    sim.execute(actor, append(city, &next)).unwrap();
+    let generic = query::city_yields(&sim.rules, &sim.game, city).production;
+    let state = sim.game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    sim.game.systems.diplomacy.city_states.insert(
+        state,
+        CityState {
+            identity: CityStateIdentity::Kabul,
+            category: CityStateCategory::Militaristic,
+            quests: Default::default(),
+        },
+    );
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .envoys
+        .insert(state, 1);
+    let category = query::city_yields(&sim.rules, &sim.game, city).production;
+    assert_eq!(category - generic, 100);
+    add_to_completion(&mut sim, city, -generic - 50);
+    next_activation(&mut sim, actor);
+    assert_eq!(current(&sim, city).production, Some(next));
+    assert_eq!(current(&sim, city).production_bank.overflow, 0);
+}
+
+#[test]
 fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reordered() {
     let (mut sim, actor, city, project) = paid_project_fixture();
     sim.game.systems.environment.speed_percent = 67;

@@ -891,13 +891,7 @@ pub(crate) fn contextual_production_percent_at(
     if has(r, p, Trait::SongsOfJeli) && matches!(production, Production::Building(_)) {
         out -= 30;
     }
-    if has(r, p, Trait::Iteru)
-        && construction_plot
-            .and_then(|plot| g.board.get(plot))
-            .is_some_and(|plot| plot.river)
-    {
-        out += 15;
-    }
+    out += production_on_river_percent(r, g, p, construction_plot);
     if has(r, p, Trait::GrandTour)
         && let Production::Wonder { kind, .. } = production
         && r.wonders.get(kind.as_str()).is_some_and(|d| {
@@ -923,6 +917,20 @@ pub(crate) fn contextual_production_percent_at(
     }
     out
 }
+pub(crate) fn production_on_river_percent(
+    r: &Ruleset,
+    g: &Game,
+    player: &Player,
+    plot: Option<PlotId>,
+) -> i32 {
+    15 * i32::from(
+        has(r, player, Trait::Iteru)
+            && plot
+                .and_then(|plot| g.board.get(plot))
+                .is_some_and(|plot| plot.river),
+    )
+}
+
 /// Extra route yields requiring origin/destination state. Existing flat trade hook stays separate.
 pub fn contextual_trade_yields(
     r: &Ruleset,

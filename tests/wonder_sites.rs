@@ -352,7 +352,7 @@ fn active_wonder_salvage_finishes_replacement_and_carries_only_raw_refund() {
             .get_mut(city)
             .unwrap()
             .production_bank
-            .overflow = 250;
+            .overflow = 250.into();
 
         assert!(engine::complete_city_production(
             &sim.rules,
@@ -490,7 +490,7 @@ fn restored_legacy_active_site_can_finish_after_an_old_transfer_created_a_duplic
         .get_mut(city)
         .unwrap()
         .production_bank
-        .overflow = 125;
+        .overflow = 125.into();
     sim.execute(loser, Command::EndTurn).unwrap();
     let winner = sim.game.active_player;
     let (winning_city, winning_plot) = found_pyramids_city(&mut sim, winner);
@@ -743,8 +743,8 @@ fn stock_transfer_rebuilds_production_and_keeps_completed_infrastructure() {
     )
     .unwrap();
     let bank = &mut sim.game.cities.get_mut(city).unwrap().production_bank;
-    bank.overflow = 175;
-    bank.pending_wonder_salvage = 1250;
+    bank.overflow = 175.into();
+    bank.pending_wonder_salvage = 1250.into();
     let recipient = sim.game.players.ids().find(|&p| p != owner).unwrap();
     engine::transfer_city(&sim.rules, &mut sim.game, city, recipient).unwrap();
     let captured = sim.game.cities.get(city).unwrap();

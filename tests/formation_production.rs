@@ -1827,7 +1827,7 @@ fn malformed_formation_investments_are_rejected_by_snapshot_validation() {
         .investments
         .push(production::ProductionInvestment {
             item: order("builder", UnitFormation::CorpsOrFleet),
-            invested: 0,
+            invested: 0.into(),
             completion_overflow: None,
             upfront_resources: Default::default(),
             pending_unit_carbon_payer: None,

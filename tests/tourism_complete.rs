@@ -2109,16 +2109,37 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     let galley = Production::Unit("galley".into());
     assert_eq!(
         c6_sim::query::production_cost_in_city(&r, &flower.game, c, &warrior).unwrap(),
-        2 * c6_sim::query::production_cost_in_city(&r, &g, c, &warrior).unwrap(),
-    );
-    assert_eq!(
-        c6_sim::query::purchase_cost(&r, &flower.game, actor, c, &warrior, false).unwrap(),
-        2 * c6_sim::query::purchase_cost(&r, &g, actor, c, &warrior, false).unwrap(),
+        c6_sim::query::production_cost_in_city(&r, &g, c, &warrior).unwrap(),
     );
     assert_eq!(
         c6_sim::query::production_cost_in_city(&r, &flower.game, c, &galley),
         c6_sim::query::production_cost_in_city(&r, &g, c, &galley),
     );
+    let mut without_discount = r.clone();
+    without_discount
+        .governments
+        .get_mut("democracy")
+        .unwrap()
+        .abilities
+        .gold_purchase_discount = 0;
+    for order in [&warrior, &galley] {
+        let price = |rules, game| {
+            c6_sim::query::purchase_cost(rules, game, actor, c, order, false).unwrap()
+        };
+        // Flower Power adds the undiscounted cost while Democracy keeps its
+        // original discount on the same base.
+        assert_eq!(
+            price(&r, &flower.game),
+            price(&r, &g) + price(&without_discount, &g),
+        );
+    }
+    let active = flower.game.cities.get_mut(c).unwrap();
+    let previous_order = active.production.replace(warrior.clone());
+    assert_eq!(
+        c6_sim::query::city_yields(&r, &flower.game, c).production,
+        0
+    );
+    flower.game.cities.get_mut(c).unwrap().production = previous_order;
     assert_eq!(
         culture::naturalist_cost(&r, &flower.game, actor),
         2 * culture::naturalist_cost(&r, &g, actor)

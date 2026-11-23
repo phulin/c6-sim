@@ -2347,7 +2347,8 @@ fn can_recruit_successor(
 }
 
 fn unit_needs_booking(city: &City, item: &Production) -> bool {
-    city.production_bank.invested(item) <= 0 && !city.production_bank.has_historical_payment(item)
+    city.production_bank.exact_investment(item) <= crate::production::ProductionWork::ZERO
+        && !city.production_bank.has_historical_payment(item)
 }
 
 fn new_unit_commitment(city: &City, item: &Production, method: AcquisitionMethod) -> bool {
@@ -2784,7 +2785,8 @@ fn eligibility(
             if matches!(
                 method,
                 AcquisitionMethod::Selection | AcquisitionMethod::QueuePromotion
-            ) && !(c.production_bank.invested(item) <= 0
+            ) && !(c.production_bank.exact_investment(item)
+                <= crate::production::ProductionWork::ZERO
                 && c.production_bank.has_historical_payment(item))
             {
                 assessment.resource_payment = project_resource_quote(d, context.speed_percent);

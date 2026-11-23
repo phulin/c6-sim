@@ -129,7 +129,7 @@ fn bank(g: &mut Game, city: CityId, item: Production, invested: i32) {
         .investments
         .push(ProductionInvestment {
             item,
-            invested,
+            invested: invested.into(),
             started_turn: 3,
             completion_overflow: None,
             upfront_resources: Default::default(),
@@ -184,7 +184,7 @@ fn surviving_sites_preserve_identity_damage_quotes_every_commitment_and_rng() {
         .unwrap()
         .upfront_resources = paid.clone();
     g.cities.get_mut(city).unwrap().production = Some(Production::Unit("swordsman".into()));
-    g.cities.get_mut(city).unwrap().production_bank.overflow = 43;
+    g.cities.get_mut(city).unwrap().production_bank.overflow = 43.into();
     let rng = serde_json::to_value(&g).unwrap()["rng"].clone();
     engine::transfer_city(&r, &mut g, city, NEW).unwrap();
     let site = g.districts.get(d).unwrap();

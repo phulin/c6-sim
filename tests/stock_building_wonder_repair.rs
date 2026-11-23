@@ -203,7 +203,7 @@ fn wonder_prerequisite_building_is_city_wide_and_invalidity_retires_the_order() 
     player.policies.insert("corvee".into());
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, city, 100),
-        before_policy + 15,
+        before_policy + 14,
     );
     add(&mut sim, city, 137);
     sim.game

@@ -80,7 +80,8 @@ fn contribution_credit(
     }
     let investment = c.production_bank.investment(production)?;
     let cost = crate::query::production_cost_in_city(rules, game, city, production)?;
-    (cost > investment.invested).then_some(cost / 5)
+    (crate::production::ProductionWork::from_hundredths(cost) > investment.invested)
+        .then_some(cost / 5)
 }
 
 pub(crate) fn prepare(

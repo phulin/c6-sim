@@ -48,7 +48,7 @@ fn fixture_for(rules: Ruleset) -> (Ruleset, Game, PlayerId, CityId) {
 fn entry(item: Production, invested: i32) -> ProductionInvestment {
     ProductionInvestment {
         item,
-        invested,
+        invested: invested.into(),
         completion_overflow: None,
         upfront_resources: BTreeMap::new(),
         pending_unit_carbon_payer: None,
@@ -400,7 +400,7 @@ fn fallout_pops_underfunded_and_waiting_building_repairs() {
         }
         sim.execute(actor, append(next_order.clone())).unwrap();
         let bank = &mut sim.game.cities.get_mut(city).unwrap().production_bank;
-        bank.overflow = 41;
+        bank.overflow = 41.into();
         contaminate(&mut sim.game, plot, until);
         next_activation(&mut sim, actor);
 

@@ -1028,7 +1028,7 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
             .investments
             .push(c6_sim::production::ProductionInvestment {
                 item,
-                invested: 500,
+                invested: 500.into(),
                 completion_overflow: None,
                 upfront_resources: Default::default(),
                 pending_unit_carbon_payer: None,
@@ -3320,7 +3320,13 @@ fn aircraft_training_drops_invalid_orders_on_production_update_and_keeps_banked_
         sim.game.players.get(actor).unwrap().resources["oil"],
         before
     );
-    production::add(&sim.rules, &mut sim.game, home, cost - invested.invested).unwrap();
+    production::add(
+        &sim.rules,
+        &mut sim.game,
+        home,
+        cost - invested.invested.hundredths(),
+    )
+    .unwrap();
     assert!(engine::complete_city_production(
         &sim.rules,
         &mut sim.game,

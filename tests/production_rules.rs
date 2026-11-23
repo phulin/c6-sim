@@ -37,6 +37,16 @@ fn declaration(id: &str, source: Source, percent: i32) -> UnitProductionRule {
         scale: None,
     }
 }
+fn q8_amount(base: i32, percents: &[i32]) -> i32 {
+    let raw = (i64::from(base) * 256 + 50) / 100;
+    let factor = 256
+        + percents
+            .iter()
+            .map(|&p| i64::from(p) * 256 / 100)
+            .sum::<i64>();
+    (raw * factor / 256 * 100 / 256) as i32
+}
+
 fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
     rules.units.get_mut("warrior").unwrap().cost = 1_000_000;
     let game = new_game(
@@ -163,8 +173,9 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
 }
 
 #[test]
-fn numeric_unit_rates_match_ordered_breakdowns_with_signed_and_wide_totals() {
+fn authored_numeric_unit_rates_match_breakdowns_with_signed_and_wide_totals() {
     let (mut rules, mut game, city) = fixture(Ruleset::stock());
+    rules.id = "authored_production_rates".into();
     let player = game.players.get_mut(game.active_player).unwrap();
     player
         .civics
@@ -379,9 +390,19 @@ fn physical_unit_rate_sources_preserve_ownership_scope_and_presence() {
         ("empire_district", &district, 26),
         ("local_building", &building, 34),
     ];
-    check(&rules, host, 194, &local_sources);
-    check(&rules, colocated, 194, &local_sources);
-    check(&rules, remote, 159, &local_sources[..3]);
+    check(
+        &rules,
+        host,
+        q8_amount(103, &[7, 11, 11, 13, 13, 17, 17]),
+        &local_sources,
+    );
+    check(
+        &rules,
+        colocated,
+        q8_amount(103, &[7, 11, 11, 13, 13, 17, 17]),
+        &local_sources,
+    );
+    check(&rules, remote, 158, &local_sources[..3]);
     let builder =
         production_rules::adapter::unit_production_breakdown(&rules, &game, host, "builder", 103)
             .unwrap();
@@ -391,8 +412,13 @@ fn physical_unit_rate_sources_preserve_ownership_scope_and_presence() {
     rules
         .unit_production_rules
         .retain(|rule| rule.scope == ProductionScope::City);
-    check(&rules, host, 145, &[local_sources[0], local_sources[3]]);
-    check(&rules, remote, 110, &[local_sources[0]]);
+    check(
+        &rules,
+        host,
+        q8_amount(103, &[7, 17, 17]),
+        &[local_sources[0], local_sources[3]],
+    );
+    check(&rules, remote, q8_amount(103, &[7]), &[local_sources[0]]);
 }
 
 #[test]
@@ -577,7 +603,7 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
     sim.execute(actor, command).unwrap();
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, city, 101),
-        134
+        q8_amount(101, &[33])
     );
     let rules_json = serde_json::to_string(&*sim.rules).unwrap();
     let mut restored: Ruleset = serde_json::from_str(&rules_json).unwrap();
@@ -585,7 +611,7 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
     let mut replay = Simulator::from_snapshot_json(Arc::new(restored.clone()), &snapshot).unwrap();
     assert_eq!(
         query::production_yield(&replay.rules, &replay.game, city, 101),
-        134
+        q8_amount(101, &[33])
     );
     let base = query::city_yields(&replay.rules, &replay.game, city).production;
     let before = c6_sim::production::progress(&replay.game, city);
@@ -608,7 +634,7 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
     next_activation(&mut replay, actor);
     assert_eq!(
         c6_sim::production::progress(&replay.game, city) - before,
-        base * 133 / 100
+        q8_amount(base, &[33])
     );
     restored.policies.get_mut(key).unwrap().effects = vec![PolicyEffect::Production(
         ProductionSelector::Unit("warrior".into()),
@@ -920,6 +946,8 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         state
     };
     let check_rates = |rules: &Ruleset, game: &mut Game, city, unit, infrastructure| {
+        let mut unboosted = game.clone();
+        unboosted.world.wonders.remove("kilwa_kisiwani");
         for (order, expected) in [
             (Production::Unit("builder".into()), unit),
             (
@@ -936,12 +964,19 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
                 infrastructure,
             ),
             (wonder_order("pyramids", plot), infrastructure),
-            (Production::Project("campus_research_grants".into()), 103),
+            (Production::Project("campus_research_grants".into()), 100),
         ] {
             game.cities.get_mut(city).unwrap().production = Some(order.clone());
+            unboosted.cities.get_mut(city).unwrap().production = Some(order.clone());
+            let display = query::city_yields(rules, game, city).production;
+            let base = query::city_yields(rules, &unboosted, city).production;
+            assert!(
+                (display - base * expected / 100).abs() <= 1,
+                "{order:?} in {city:?}"
+            );
             assert_eq!(
                 query::production_yield(rules, game, city, 103),
-                expected,
+                103,
                 "{order:?} in {city:?}"
             );
         }
@@ -957,7 +992,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         CityStateIdentity::Kabul,
         CityStateCategory::Militaristic,
     );
-    check_rates(&rules, &mut game, host, 103, 103);
+    check_rates(&rules, &mut game, host, 100, 100);
     let mut custom_rules = rules.clone();
     let fact = Fact::MilitaristicSuzerains;
     let mut custom_rule = declaration("custom_suzerainty", Source::Mechanic(fact), 20);
@@ -968,11 +1003,9 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         123
     );
     game.cities.get_mut(host).unwrap().production = Some(Production::Unit("builder".into()));
-    let base = query::city_yields(&rules, &game, host).production;
     game.world.wonders.insert("kilwa_kisiwani".into(), host);
-    assert_eq!(query::city_yields(&rules, &game, host).production, base);
-    check_rates(&rules, &mut game, host, 118, 118);
-    check_rates(&rules, &mut game, other_city, 103, 103);
+    check_rates(&rules, &mut game, host, 115, 115);
+    check_rates(&rules, &mut game, other_city, 100, 100);
 
     let valletta = add_suzerainty(
         &mut game,
@@ -984,8 +1017,8 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
     legacy.modifier_rules.clear();
     legacy.effects = vec![WonderEffect::SuzerainYieldPercent(15)];
     for definition in [&rules, &legacy_rules] {
-        check_rates(definition, &mut game, host, 133, 118);
-        check_rates(definition, &mut game, other_city, 118, 103);
+        check_rates(definition, &mut game, host, 130, 115);
+        check_rates(definition, &mut game, other_city, 115, 100);
     }
     let rate =
         production_rules::adapter::unit_production_breakdown(&rules, &game, host, "builder", 103)
@@ -1002,12 +1035,12 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
     let rival_envoys = &mut game.players.get_mut(rival).unwrap().envoys;
     rival_envoys.insert(valletta, 3);
     for definition in [&rules, &legacy_rules] {
-        check_rates(definition, &mut game, host, 118, 118);
-        check_rates(definition, &mut game, other_city, 103, 103);
+        check_rates(definition, &mut game, host, 115, 115);
+        check_rates(definition, &mut game, other_city, 100, 100);
     }
     game.players.get_mut(rival).unwrap().envoys.insert(kabul, 4);
     for definition in [&rules, &legacy_rules] {
-        check_rates(definition, &mut game, host, 103, 118);
+        check_rates(definition, &mut game, host, 100, 115);
     }
 
     add_suzerainty(
@@ -1016,13 +1049,13 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         CityStateCategory::Industrial,
     );
     for definition in [&rules, &legacy_rules] {
-        check_rates(definition, &mut game, host, 103, 133);
-        check_rates(definition, &mut game, other_city, 103, 118);
+        check_rates(definition, &mut game, host, 100, 130);
+        check_rates(definition, &mut game, other_city, 100, 115);
     }
 
     game.cities.get_mut(host).unwrap().owner = rival;
     for definition in [&rules, &legacy_rules] {
-        check_rates(definition, &mut game, host, 118, 103);
+        check_rates(definition, &mut game, host, 115, 100);
     }
 }
 
@@ -1071,18 +1104,19 @@ fn city_patron_goddess_targets_all_district_orders_until_a_specialty_district_co
         .beliefs
         .insert("city_patron_goddess".into(), old_definition);
     for (item, expected) in [
-        (district_order("campus"), 130),
-        (district_order("aqueduct"), 130),
-        (Production::Building("monument".into()), 104),
-        (Production::Unit("warrior".into()), 104),
-        (wonder_order("pyramids", plot), 104),
-        (Production::Project("campus_research_grants".into()), 104),
+        (district_order("campus"), 125),
+        (district_order("aqueduct"), 125),
+        (Production::Building("monument".into()), 100),
+        (Production::Unit("warrior".into()), 100),
+        (wonder_order("pyramids", plot), 100),
+        (Production::Project("campus_research_grants".into()), 100),
     ] {
         game.cities.get_mut(city).unwrap().production = Some(item);
         for definition in [&rules, &legacy] {
+            assert_eq!(query::production_yield(definition, &game, city, 104), 104);
             assert_eq!(
-                query::production_yield(definition, &game, city, 104),
-                expected
+                query::city_yields(definition, &game, city).production,
+                displayed * expected / 100
             );
         }
     }
@@ -1101,7 +1135,10 @@ fn city_patron_goddess_targets_all_district_orders_until_a_specialty_district_co
     let c = game.cities.get_mut(city).unwrap();
     c.districts.push(specialty);
     c.production = Some(district_order("campus"));
-    assert_eq!(query::production_yield(&rules, &game, city, 104), 130);
+    assert_eq!(
+        query::city_yields(&rules, &game, city).production,
+        displayed * 125 / 100
+    );
     game.districts.get_mut(specialty).unwrap().construction = ConstructionStatus::Complete;
     game.cities.get_mut(city).unwrap().production = Some(district_order("aqueduct"));
     assert_eq!(query::production_yield(&rules, &game, city, 104), 104);
@@ -1136,8 +1173,8 @@ fn monument_to_the_gods_uses_the_wonders_latest_prerequisite_era() {
         .clear();
 
     for (kind, expected) in [
-        ("pyramids", 135),
-        ("apadana", 135),
+        ("pyramids", q8_amount(104, &[15, 15])),
+        ("apadana", q8_amount(104, &[15, 15])),
         ("forbidden_city", 104),
         ("mixed_eras", 104),
         ("prerequisite_free", 119),
@@ -1220,7 +1257,7 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
     }
 
     let rate = |sim: &Simulator| query::production_yield(&sim.rules, &sim.game, city, 104);
-    assert_eq!(rate(&sim), 140);
+    assert_eq!(rate(&sim), q8_amount(104, &[35]));
     sim.game.cities.get_mut(city).unwrap().population = 2;
     assert_eq!(rate(&sim), 104);
     let c = sim.game.cities.get_mut(city).unwrap();
@@ -1240,7 +1277,7 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
     next_activation(&mut sim, actor);
     assert_eq!(
         c6_sim::production::progress(&sim.game, city) - before,
-        base * 135 / 100,
+        q8_amount(base, &[35]),
     );
 }
 
@@ -1394,6 +1431,48 @@ fn stock_wonder_policies_apply_only_in_their_eras_and_while_active() {
 }
 
 #[test]
+fn brussels_and_corvee_multiply_separate_wonder_factors() {
+    use c6_sim::diplomacy::{CityState, CityStateCategory, CityStateIdentity};
+    let (rules, mut game, city) = fixture(Ruleset::stock());
+    let actor = game.active_player;
+    let brussels = game.players.insert(Player {
+        kind: c6_sim::model::PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    game.systems.diplomacy.city_states.insert(
+        brussels,
+        CityState {
+            identity: CityStateIdentity::Brussels,
+            category: CityStateCategory::Industrial,
+            quests: Default::default(),
+        },
+    );
+    let player = game.players.get_mut(actor).unwrap();
+    player.envoys.insert(brussels, 3);
+    player.civics.insert("state_workforce".into());
+    player.policies.insert("corvee".into());
+    let c = game.cities.get_mut(city).unwrap();
+    c.production = Some(wonder_order("pyramids", c.plot));
+    assert_eq!(query::production_yield(&rules, &game, city, 2_000), 2_632);
+}
+
+#[test]
+fn two_future_tech_completions_add_separately_quantized_project_production() {
+    let (rules, mut game, city) = fixture(Ruleset::stock());
+    let actor = game.active_player;
+    game.cities.get_mut(city).unwrap().production =
+        Some(Production::Project("campus_research_grants".into()));
+    for expected in [2_093, 2_187] {
+        c6_sim::engine::grant_research(&rules, &mut game, actor, "future_tech", false).unwrap();
+        assert_eq!(
+            query::production_yield(&rules, &game, city, 2_000),
+            expected
+        );
+    }
+}
+
+#[test]
 fn installed_wonder_modifiers_stack_with_legacy_policy_percentages_and_accrue() {
     let mut rules = Ruleset::stock();
     rules.policies.insert(
@@ -1461,7 +1540,7 @@ fn installed_wonder_modifiers_stack_with_legacy_policy_percentages_and_accrue() 
     }
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, city, 104),
-        135
+        q8_amount(104, &[15, 15])
     );
 
     let mut edited = (*sim.rules).clone();
@@ -1474,7 +1553,10 @@ fn installed_wonder_modifiers_stack_with_legacy_policy_percentages_and_accrue() 
         through: Era::Classical,
         operation: Operation::AddPercent(Value::Production(15)),
     })];
-    assert_eq!(query::production_yield(&edited, &sim.game, city, 104), 135);
+    assert_eq!(
+        query::production_yield(&edited, &sim.game, city, 104),
+        q8_amount(104, &[15, 15])
+    );
     let [PolicyEffect::ItemProduction(modifier)] = edited
         .policies
         .get_mut("custom_wonder_rate")
@@ -1485,7 +1567,10 @@ fn installed_wonder_modifiers_stack_with_legacy_policy_percentages_and_accrue() 
         panic!("the custom policy must declare one wonder production operation");
     };
     modifier.operation = Operation::AddPercent(Value::Production(35));
-    assert_eq!(query::production_yield(&edited, &sim.game, city, 104), 156);
+    assert_eq!(
+        query::production_yield(&edited, &sim.game, city, 104),
+        q8_amount(104, &[35, 15])
+    );
 
     let base = query::city_yields(&sim.rules, &sim.game, city).production;
     assert!(base > 0);
@@ -1493,7 +1578,7 @@ fn installed_wonder_modifiers_stack_with_legacy_policy_percentages_and_accrue() 
     next_activation(&mut sim, actor);
     assert_eq!(
         c6_sim::production::progress(&sim.game, city) - before,
-        base * 130 / 100
+        q8_amount(base, &[15, 15])
     );
 }
 
@@ -1786,7 +1871,7 @@ fn integrated_space_cell_requires_operating_building_families() {
 }
 
 #[test]
-fn installed_item_operations_stack_round_once_and_read_edited_definitions() {
+fn installed_item_operations_quantize_each_effect_and_read_edited_definitions() {
     let mut rules = Ruleset::stock();
     let custom = "custom_item_rate";
     rules.policies.insert(
@@ -1831,7 +1916,7 @@ fn installed_item_operations_stack_round_once_and_read_edited_definitions() {
     .unwrap();
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, city, 104),
-        135
+        q8_amount(104, &[15, 15])
     );
     let mut edited = (*sim.rules).clone();
     let PolicyEffect::ItemProduction(modifier) =
@@ -1840,7 +1925,10 @@ fn installed_item_operations_stack_round_once_and_read_edited_definitions() {
         panic!("item operation expected")
     };
     modifier.operation = Operation::AddPercent(Value::Production(35));
-    assert_eq!(query::production_yield(&edited, &sim.game, city, 104), 156);
+    assert_eq!(
+        query::production_yield(&edited, &sim.game, city, 104),
+        q8_amount(104, &[35, 15])
+    );
     // Named building selectors inherit the installed replacement relationship.
     let mut replacement = edited.buildings["monument"].clone();
     replacement.name = "Custom Monument".into();
@@ -1859,7 +1947,10 @@ fn installed_item_operations_stack_round_once_and_read_edited_definitions() {
     );
     sim.game.cities.get_mut(city).unwrap().production =
         Some(Production::Building("custom_monument".into()));
-    assert_eq!(query::production_yield(&edited, &sim.game, city, 104), 156);
+    assert_eq!(
+        query::production_yield(&edited, &sim.game, city, 104),
+        q8_amount(104, &[35, 15])
+    );
     sim.game.cities.get_mut(city).unwrap().production =
         Some(Production::Building("monument".into()));
     for command in [
@@ -1877,7 +1968,7 @@ fn installed_item_operations_stack_round_once_and_read_edited_definitions() {
     next_activation(&mut sim, actor);
     assert_eq!(
         c6_sim::production::progress(&sim.game, city) - before,
-        base * 130 / 100
+        q8_amount(base, &[15, 15])
     );
 }
 

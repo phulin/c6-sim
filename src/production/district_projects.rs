@@ -1,4 +1,5 @@
 //! Economy of ordinary repeatable district projects.
+use super::{ProductionBank, ProductionWork, mul_q8, percent_q8};
 use crate::{
     civilization::{self, ContentKind},
     ids::{CityId, PlayerId},
@@ -6,6 +7,78 @@ use crate::{
     rules::{DistrictProjectEconomy, DistrictProjectYield, ProjectDef, Ruleset},
     yields::Yields,
 };
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct ConversionBank {
+    gold_q8: i64,
+    science_q8: i64,
+    culture_q8: i64,
+    faith_q8: i64,
+}
+
+impl ConversionBank {
+    pub(super) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub(super) fn valid(&self) -> bool {
+        [
+            self.gold_q8,
+            self.science_q8,
+            self.culture_q8,
+            self.faith_q8,
+        ]
+        .into_iter()
+        .all(|amount| amount >= 0)
+    }
+
+    fn yields(self) -> Yields {
+        let display = |raw| ProductionWork::from_raw_q8(raw).hundredths();
+        Yields {
+            gold: display(self.gold_q8),
+            science: display(self.science_q8),
+            culture: display(self.culture_q8),
+            faith: display(self.faith_q8),
+            ..Yields::ZERO
+        }
+    }
+}
+
+pub(crate) fn stored_yields(bank: &ProductionBank) -> Yields {
+    bank.project_conversion.yields()
+}
+
+pub(crate) fn reset_conversion(game: &mut Game, city: CityId) {
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .project_conversion = ConversionBank::default();
+}
+
+pub(super) fn accrue(
+    bank: &mut ProductionBank,
+    project: &ProjectDef,
+    raw: ProductionWork,
+    cost: ProductionWork,
+) {
+    let Some(conversion) = project.district_economy.as_ref().and_then(|e| e.conversion) else {
+        return;
+    };
+    let amount = mul_q8(
+        raw.min(cost).raw_q8(),
+        percent_q8(i64::from(conversion.percent)),
+    )
+    .max(0);
+    let stored = match conversion.yield_kind {
+        DistrictProjectYield::Gold => &mut bank.project_conversion.gold_q8,
+        DistrictProjectYield::Science => &mut bank.project_conversion.science_q8,
+        DistrictProjectYield::Culture => &mut bank.project_conversion.culture_q8,
+        DistrictProjectYield::Faith => &mut bank.project_conversion.faith_q8,
+    };
+    *stored = stored.saturating_add(amount);
+}
 
 /// Evaluate a committed project against current research and completed infrastructure.
 pub(super) fn can_continue(

@@ -491,6 +491,7 @@ pub fn plan_upgrade_at_speed<'r>(
     }
     let policy_cost_percent = eligible_policies
         .iter()
+        .filter(|key| !crate::ordinary_content::stock_flower_power(rules, key))
         .filter_map(|key| rules.policies.get(key))
         .flat_map(|policy| &policy.effects)
         .filter_map(|effect| match *effect {

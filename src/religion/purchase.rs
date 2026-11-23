@@ -122,8 +122,14 @@ fn quote(
     {
         cost = cost * 70 / 100;
     }
-    let policy = crate::ordinary_content::unit_production_cost_percent(rules, game, actor, key);
-    i32::try_from(cost * i64::from(100 + policy) / 100).ok()
+    let policies = crate::ordinary_content::PurchasePolicyEffects::collect(rules, game, actor);
+    let legacy = if crate::ordinary_content::land_unit_cost_applies(key, rules.units.get(key)) {
+        policies.land_unit_percent()
+    } else {
+        0
+    };
+    let policy = legacy.saturating_add(policies.flower_power_percent(key));
+    i32::try_from(cost * (100 + i64::from(policy)) / 100).ok()
 }
 
 struct Eligibility {

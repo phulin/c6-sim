@@ -191,7 +191,7 @@ fn mead_foreign_site_credits_actor_and_never_completes_host_production() {
             .investments
             .push(c6_sim::production::ProductionInvestment {
                 item: Production::Unit("warrior".into()),
-                invested: 1_000_000,
+                invested: 1_000_000.into(),
                 completion_overflow: None,
                 upfront_resources: Default::default(),
                 pending_unit_carbon_payer: None,

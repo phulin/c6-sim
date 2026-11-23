@@ -376,7 +376,7 @@ fn bomb_destroys_unfinished_sites_and_only_their_investment() {
     for item in [&incomplete, &wonder, &unrelated] {
         c.production_bank.investments.push(ProductionInvestment {
             item: item.clone(),
-            invested: 70,
+            invested: 70.into(),
             completion_overflow: None,
             upfront_resources: Default::default(),
             pending_unit_carbon_payer: None,

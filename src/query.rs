@@ -23,6 +23,7 @@ use crate::modifier::{
     Adjustments, Context, Effect, Modifier, PoweredBuildingAmenities, RegionalBuildingAmenities,
     Target, WonderChannel, city_modifiers,
 };
+use crate::production::{BuildProduction, ProductionWork};
 use crate::rules::compiled_improvements::{self, CompiledImprovements};
 use crate::trade::CityTradeRouteIndex;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
@@ -571,6 +572,7 @@ pub(crate) struct CityYieldFacts {
     pub(crate) happiness: HappinessLevel,
     pub(crate) wonder_modifiers: Adjustments,
     opening_jobs: Option<CityJobs>,
+    build_production: BuildProduction,
 }
 
 pub(crate) fn city_yield_facts(rules: &Ruleset, game: &Game, id: CityId) -> Option<CityYieldFacts> {
@@ -645,12 +647,13 @@ impl<'r> CitySettlementQueries<'r> {
         rules: &'a Ruleset,
         game: &'a Game,
         cities: &'a [CityId],
-    ) -> impl Iterator<Item = (CityId, Yields, CityJobs)> + 'a {
+    ) -> impl Iterator<Item = (CityId, Yields, CityJobs, BuildProduction)> + 'a {
         owner_city_yield_facts_inner(rules, game, cities, true, self).map(|(id, facts)| {
             (
                 id,
                 facts.yields,
                 facts.opening_jobs.expect("requested opening jobs"),
+                facts.build_production,
             )
         })
     }
@@ -662,13 +665,14 @@ impl<'r> CitySettlementQueries<'r> {
         game: &Game,
         cities: &[CityId],
         id: CityId,
-    ) -> (Yields, CityJobs) {
+    ) -> (Yields, CityJobs, BuildProduction) {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
         let facts = city_yields_inner(rules, game, id, city, context, true);
         (
             facts.yields,
             facts.opening_jobs.expect("requested opening jobs"),
+            facts.build_production,
         )
     }
 
@@ -731,7 +735,7 @@ impl<'r> CitySettlementQueries<'r> {
         let context = self.context(game, cities, city, None);
         let inputs = city_yield_inputs(rules, game, id, city, context, true);
         let yields = jobs.revalue(rules, game, id, city.population, &inputs);
-        inputs.finish(rules, game, id, yields).culture
+        inputs.finish(rules, game, id, yields).0.culture
     }
 }
 
@@ -843,8 +847,10 @@ fn city_yields_inner<'a>(
         &mut yields,
         capture_jobs,
     );
+    let (yields, build_production) = inputs.finish(rules, game, id, yields);
     CityYieldFacts {
-        yields: inputs.finish(rules, game, id, yields),
+        yields,
+        build_production,
         happiness: inputs.happiness,
         wonder_modifiers: inputs.wonder_modifiers,
         opening_jobs,
@@ -876,6 +882,7 @@ pub(crate) struct CityYieldInputs<'a> {
     happiness_yields: i32,
     wonder_modifiers: Adjustments,
     project: Option<&'a ProjectDef>,
+    typed_production_percent: i32,
     owner: PlayerId,
 }
 
@@ -903,7 +910,7 @@ impl<'a> CityYieldInputs<'a> {
                 return food;
             }
             let converted = converted_food.entry(production).or_insert_with(|| {
-                let base = self.before_projects(
+                let (base, _) = self.before_projects(
                     rules,
                     game,
                     id,
@@ -941,13 +948,24 @@ impl<'a> CityYieldInputs<'a> {
         yields.scale_percent(self.loyalty_percent)
     }
 
-    fn before_projects(&self, rules: &Ruleset, game: &Game, id: CityId, mut y: Yields) -> Yields {
+    fn before_projects(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        id: CityId,
+        mut y: Yields,
+    ) -> (Yields, BuildProduction) {
         for &addition in &self.additions.0 {
             y += addition;
         }
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
+        let unscaled_production = y.production;
         y = apply_yield_percent(y, self.percent);
-        let mut y =
-            self.apply_city_percent(crate::diplomacy::modify_city_yields(rules, game, id, y));
+        let base_production = y.production;
+        let (y, envoy_production) =
+            crate::diplomacy::modify_city_yields_for_build(rules, game, id, y, stock);
+        let after_diplomacy = y.production;
+        let mut y = self.apply_city_percent(y);
         y.production = apply_percent(y.production, self.happiness_yields);
         y.gold = apply_percent(y.gold, self.happiness_yields);
         y.science = apply_percent(y.science, self.happiness_yields);
@@ -955,11 +973,55 @@ impl<'a> CityYieldInputs<'a> {
         y.faith = apply_percent(y.faith, self.happiness_yields);
         let mut y = self.apply_loyalty(y);
         y.production = apply_percent(y.production, self.difficulty_production_percent);
-        y
+        // Source definitions and flat yield providers still expose hundredths.
+        // Convert that base once, then keep native work through each city-wide stage.
+        let production = if stock {
+            let calculate = |flat: i32, typed_percent: i32| {
+                let base =
+                    ProductionWork::from_stock_source(unscaled_production.saturating_add(flat))
+                        .raw_q8();
+                let scale = |amount: i64, percent: i32| {
+                    (i128::from(amount) * (100 + i128::from(percent)) / 100)
+                        .clamp(i128::from(i64::MIN), i128::from(i64::MAX))
+                        as i64
+                };
+                let modifier = self.percent.production.saturating_add(typed_percent);
+                let diplomacy = ProductionWork::from_stock_source(
+                    after_diplomacy.saturating_sub(base_production),
+                )
+                .raw_q8();
+                let raw = [
+                    self.city_yield_percent - 100,
+                    self.happiness_yields,
+                    self.loyalty_percent - 100,
+                    self.difficulty_production_percent,
+                ]
+                .into_iter()
+                .fold(scale(base, modifier).saturating_add(diplomacy), scale);
+                ProductionWork::from_raw_q8(raw)
+            };
+            let generic = calculate(0, 0);
+            let category = if envoy_production == 0 && self.typed_production_percent == 0 {
+                generic
+            } else {
+                calculate(envoy_production, self.typed_production_percent)
+            };
+            y.production = category.hundredths();
+            BuildProduction { category, generic }
+        } else {
+            BuildProduction::authored(y.production)
+        };
+        (y, production)
     }
 
-    fn finish(&self, rules: &Ruleset, game: &Game, id: CityId, y: Yields) -> Yields {
-        let mut y = self.before_projects(rules, game, id, y);
+    fn finish(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        id: CityId,
+        y: Yields,
+    ) -> (Yields, BuildProduction) {
+        let (mut y, mut build_production) = self.before_projects(rules, game, id, y);
         if let Some(project) = self.project {
             if let Some(process) = project.process {
                 let production = production_yield(rules, game, id, y.production);
@@ -969,7 +1031,8 @@ impl<'a> CityYieldInputs<'a> {
                     ProjectProcess::Gold => y.gold += production,
                 }
                 y.production = 0;
-            } else {
+                build_production = BuildProduction::default();
+            } else if rules.id != crate::content::STOCK_RULESET_ID {
                 y += crate::production::district_projects::recurring_yield(
                     rules,
                     game,
@@ -980,11 +1043,55 @@ impl<'a> CityYieldInputs<'a> {
             }
         }
         let y = crate::civilization::complete::final_city_yields(rules, game, id, y);
-        game.players
-            .get(self.owner)
-            .map_or(y, |p| p.generated_yields(y))
+        (
+            game.players
+                .get(self.owner)
+                .map_or(y, |p| p.generated_yields(y)),
+            build_production,
+        )
     }
 }
+fn typed_city_production_percent(rules: &Ruleset, game: &Game, city: CityId, state: &City) -> i32 {
+    use crate::civilization::traits::{Trait, has};
+    use crate::production::percent_q8;
+    let Some(order) = &state.production else {
+        return 0;
+    };
+    let Some(player) = game.players.get(state.owner) else {
+        return 0;
+    };
+    let unit = matches!(order, Production::Unit(_));
+    let mut raw = match order {
+        Production::Unit(_)
+        | Production::Building(_)
+        | Production::Wonder { .. }
+        | Production::District { .. }
+        | Production::Repair(
+            crate::tactics::RepairTarget::Building { .. } | crate::tactics::RepairTarget::Wonder(_),
+        ) => crate::ordinary_content::kilwa_production_q8(rules, game, city, state.owner, unit),
+        _ => 0,
+    };
+    if unit {
+        if has(rules, player, Trait::SongsOfJeli) {
+            raw += percent_q8(-30);
+        }
+        raw += percent_q8(i64::from(
+            crate::ordinary_content::flower_power_production_percent(rules, game, state.owner),
+        ));
+    }
+    if matches!(order, Production::District { .. }) {
+        raw += percent_q8(i64::from(crate::religion::production_bonus(
+            rules, game, city, order,
+        )));
+        raw += percent_q8(i64::from(
+            crate::civilization::complete::government_plaza_production_percent(
+                rules, game, state, player, order,
+            ),
+        ));
+    }
+    ((raw * 100 + 128 * raw.signum()) / 256) as i32
+}
+
 fn city_yield_inputs<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -1018,6 +1125,9 @@ fn city_yield_inputs<'a>(
         };
     }
     let mut additions = CityYieldAdditions::default();
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        additions += crate::production::district_projects::stored_yields(&c.production_bank);
+    }
     additions += crate::city_economy::population_yields(c.population);
     for id in &c.districts {
         let Some(d) = game.districts.get(*id) else {
@@ -1183,6 +1293,11 @@ fn city_yield_inputs<'a>(
         happiness_yields,
         wonder_modifiers,
         project,
+        typed_production_percent: if rules.id == crate::content::STOCK_RULESET_ID {
+            typed_city_production_percent(rules, game, id, c)
+        } else {
+            0
+        },
         owner: c.owner,
     }
 }
@@ -2587,8 +2702,88 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
         let work = crate::fortifications::modified_repair_work(rules, game, city, base, percent);
         crate::fortifications::repair_work_hundredths(work)
     } else {
-        crate::production_rules::production_amount(base, percent)
+        production_work_rate(rules, game, city, percent).quote(base)
     }
+}
+
+pub(crate) fn production_work_rate(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    authored_percent: i64,
+) -> crate::production::WorkRate {
+    use crate::production::{WorkRate, government_factor_q8, mul_q8, percent_q8};
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return WorkRate::Authored(authored_percent);
+    }
+    let Some(c) = game.cities.get(city) else {
+        return WorkRate::Stock(0);
+    };
+    let Some(order) = &c.production else {
+        return WorkRate::Stock(256);
+    };
+    if let Production::Unit(order) = order {
+        return WorkRate::Stock(
+            crate::production_rules::adapter::unit_order_stock_factor(rules, game, city, order)
+                .unwrap_or(0),
+        );
+    }
+    let Some(terms) = item_production_terms(rules, game, city) else {
+        return WorkRate::Stock(0);
+    };
+    let delta = |p: i32| percent_q8(i64::from(p));
+    let factor = |p: i32| government_factor_q8(i64::from(p));
+    let category =
+        256 + terms.sources.into_iter().map(delta).sum::<i64>() + terms.extra_category_q8;
+    let factor = match terms.category {
+        ProductionCategory::Building => mul_q8(
+            mul_q8(factor(terms.city_river), category),
+            factor(terms.building_district),
+        ),
+        ProductionCategory::Wonder => {
+            let city = 256
+                + delta(terms.city_wonder)
+                + delta(terms.site_river)
+                + delta(terms.natural_wonder);
+            let government = 256 + delta(terms.government);
+            mul_q8(city, mul_q8(category, government))
+        }
+        ProductionCategory::District => [
+            factor(terms.government),
+            factor(terms.site_river),
+            factor(terms.natural_wonder),
+            factor(terms.city_river),
+        ]
+        .into_iter()
+        .fold(category, mul_q8),
+        ProductionCategory::Project => mul_q8(
+            category + delta(terms.government),
+            256 + delta(terms.created_building),
+        ),
+        ProductionCategory::Other => category,
+    };
+    WorkRate::Stock(factor)
+}
+
+enum ProductionCategory {
+    Building,
+    Wonder,
+    District,
+    Project,
+    Other,
+}
+
+struct ItemProductionTerms {
+    category: ProductionCategory,
+    sources: Vec<i32>,
+    government: i32,
+    site_river: i32,
+    city_river: i32,
+    city_wonder: i32,
+    natural_wonder: i32,
+    building_district: i32,
+    created_building: i32,
+    extra_category_q8: i64,
 }
 
 pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> i64 {
@@ -2598,16 +2793,37 @@ pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> 
     let Some(selected) = c.production.as_ref() else {
         return 0;
     };
-    let Some(player) = game.players.get(c.owner) else {
-        return -100;
-    };
     if let Production::Unit(order) = selected {
         return crate::production_rules::adapter::unit_order_production_percent(
             rules, game, city, order,
         )
         .unwrap_or(-100);
     }
+    item_production_terms(rules, game, city).map_or(-100, |terms| {
+        [
+            terms.government,
+            terms.site_river,
+            terms.city_river,
+            terms.city_wonder,
+            terms.natural_wonder,
+            terms.building_district,
+        ]
+        .into_iter()
+        .chain(terms.sources)
+        .map(i64::from)
+        .sum::<i64>()
+    })
+}
+
+fn item_production_terms(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> Option<ItemProductionTerms> {
     use crate::tactics::RepairTarget;
+    let c = game.cities.get(city)?;
+    let selected = c.production.as_ref()?;
+    let player = game.players.get(c.owner)?;
 
     let installed = match selected {
         Production::Repair(target) if rules.id == crate::content::STOCK_RULESET_ID => {
@@ -2632,7 +2848,7 @@ pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> 
         _ => None,
     };
     let p = installed.as_ref().unwrap_or(selected);
-    let construction_plot = match selected {
+    let construction_plot = match p {
         Production::District { plot, .. } | Production::Wonder { plot, .. } => Some(*plot),
         _ => None,
     };
@@ -2646,60 +2862,146 @@ pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> 
                 .unwrap_or(kind),
         );
     }
-    let mut percent = crate::civilization::traits::contextual_production_percent_at(
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let site_river = crate::civilization::traits::production_on_river_percent(
+        rules,
+        game,
+        player,
+        construction_plot,
+    );
+    let city_river = crate::civilization::complete::adjacent_city_river_production_percent(
+        rules, game, c, player, p,
+    );
+    let plaza = crate::civilization::complete::government_plaza_production_percent(
+        rules, game, c, player, p,
+    );
+    let trait_percent = crate::civilization::traits::contextual_production_percent_at(
         rules,
         game,
         city,
         p,
         construction_plot,
-    ) + crate::congress::production_percent(rules, game, p)
-        + match p {
+    ) - site_river
+        - city_river
+        - if stock { plaza } else { 0 };
+    let building_district = match p {
+        Production::Building(key) => {
+            crate::congress::building_district_production_percent(rules, game, key)
+        }
+        _ => 0,
+    };
+    let religion_percent = match p {
+        Production::District { .. } if stock => 0,
+        _ => crate::religion::production_bonus(rules, game, city, p),
+    };
+    let citystate_percent = crate::diplomacy::citystate_production_percent(game, city, p);
+    let city_wonder = if matches!(p, Production::Wonder { .. }) {
+        citystate_percent
+    } else {
+        0
+    };
+    let mut sources = vec![
+        trait_percent,
+        crate::congress::production_percent(rules, game, p) - building_district,
+        match p {
             Production::Project(key)
                 if crate::space_race::SpaceProject::from_key(key).is_some() =>
             {
                 crate::congress::space_production_bonus(game, c.owner)
             }
             _ => 0,
-        }
-        + civilization::production_percent(rules, player, p)
-        + crate::diplomacy::production_percent(game, city, p)
-        + crate::religion::production_bonus(rules, game, city, p)
-        + crate::culture::production_percent(rules, game, city, p)
-        + crate::ordinary_content::production_percent(rules, game, city, p)
-        + crate::government::abilities(rules, game, c.owner).map_or(0, |a| match p {
-            Production::District { .. } => a.district_production_percent,
-            Production::Wonder { .. } => a.wonder_production_percent,
-            _ => 0,
-        })
-        + match p {
+        },
+        civilization::production_percent(rules, player, p),
+        crate::diplomacy::production_percent(game, city, p),
+        religion_percent,
+        crate::culture::production_percent(rules, game, city, p),
+        crate::ordinary_content::infrastructure_production_percent(rules, game, city, p),
+        match p {
             Production::Building(_) => crate::culture::corporation_city_bonus(
                 game,
                 city,
                 crate::culture::IndustryBonus::Buildings,
             ),
             _ => 0,
-        }
-        + crate::environment::production_percent(rules, game, c.owner, p)
-        + crate::diplomacy::citystate_production_percent(game, city, p)
-        + construction_plot.map_or(0, |plot| crate::geography::production_bonus(game, plot));
+        },
+        crate::environment::production_percent(rules, game, c.owner, p),
+        citystate_percent - city_wonder,
+    ];
+    sources.extend(crate::ordinary_content::policy_production_percents(
+        rules, game, city, p,
+    ));
+    let wonder_percent =
+        crate::ordinary_content::wonder_infrastructure_production_percent(rules, game, city, p);
+    let mut extra_category_q8 = if stock {
+        use crate::production::percent_q8;
+        percent_q8(i64::from(wonder_percent))
+            - match p {
+                Production::District { .. }
+                | Production::Building(_)
+                | Production::Wonder { .. } => {
+                    crate::ordinary_content::kilwa_production_q8(rules, game, city, c.owner, false)
+                }
+                _ => 0,
+            }
+    } else {
+        sources.push(wonder_percent);
+        0
+    };
     for m in modifiers(rules, game, c.owner, Some(c)) {
         if m.target == Target::City
             && matches!(m.condition, crate::modifier::Condition::District(_))
             && m.condition.matches(&context)
             && let Effect::ProductionPercent(v) = m.effect
         {
-            percent += v;
+            sources.push(v);
         }
     }
-    if matches!(p, Production::Project(_)) {
-        let completions = crate::research::ResearchKind::Technology.repeatable_completions(player);
-        let bonus = (5 * completions).min(i32::MAX as u64) as i32;
-        percent = percent.saturating_add(bonus).saturating_add(
-            crate::government::abilities(rules, game, c.owner)
-                .map_or(0, |a| a.project_production_percent),
-        );
-    }
-    i64::from(percent)
+    let mut created_building = 0;
+    let category = match p {
+        Production::Building(_) => ProductionCategory::Building,
+        Production::Wonder { .. } => ProductionCategory::Wonder,
+        Production::District { .. } => ProductionCategory::District,
+        Production::Project(key) => {
+            if stock && let Some(building) = crate::environment::conversion_target(key) {
+                let district =
+                    crate::congress::building_district_production_percent(rules, game, building);
+                let building = Production::Building(building.into());
+                created_building =
+                    crate::congress::production_percent(rules, game, &building) - district;
+            }
+            let completions =
+                crate::research::ResearchKind::Technology.repeatable_completions(player);
+            if stock && !crate::fortifications::recovery(rules, p) {
+                let repeats = completions.min(i32::MAX as u64 / 5) as i64;
+                extra_category_q8 += repeats * crate::production::percent_q8(5);
+            } else {
+                sources.push(completions.saturating_mul(5).min(i32::MAX as u64) as i32);
+            }
+            ProductionCategory::Project
+        }
+        _ => ProductionCategory::Other,
+    };
+    let government =
+        crate::government::abilities(rules, game, c.owner).map_or(0, |a| match category {
+            ProductionCategory::District => a.district_production_percent,
+            ProductionCategory::Wonder => a.wonder_production_percent,
+            ProductionCategory::Project => a.project_production_percent,
+            _ => 0,
+        });
+    let natural_wonder =
+        construction_plot.map_or(0, |plot| crate::geography::production_bonus(game, plot));
+    Some(ItemProductionTerms {
+        category,
+        sources,
+        government,
+        site_river,
+        city_river,
+        city_wonder,
+        natural_wonder,
+        building_district,
+        created_building,
+        extra_category_q8,
+    })
 }
 
 /// Remaining price after era pricing and the item's current investment.
@@ -3371,7 +3673,9 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         } else {
             0
         };
-        let percent = (base - discount + builder_percent - owner.government_discount(faith)).max(0);
+        let percent = (base - discount + builder_percent - owner.government_discount(faith))
+            .saturating_add(owner.policies().flower_power_percent(kind))
+            .max(0);
         let policy_cost = if crate::ordinary_content::land_unit_cost_applies(kind, unit) {
             owner.policies().land_unit_percent()
         } else {

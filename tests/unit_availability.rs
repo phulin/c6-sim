@@ -721,7 +721,7 @@ fn final_successor_training_failure_preserves_active_order_and_progress() {
         .get_mut(city)
         .unwrap()
         .production_bank
-        .overflow = 100;
+        .overflow = 100.into();
 
     production::add(&s.rules, &mut s.game, city, 200).unwrap();
 
@@ -984,10 +984,10 @@ fn rollover_overwrites_banked_successor_and_debits_full_formation_cost() {
         .extend(["apprenticeship".into(), "replaceable_parts".into()]);
     player.resources.insert("iron".into(), 25);
     let bank = &mut s.game.cities.get_mut(city).unwrap().production_bank;
-    bank.overflow = 100;
+    bank.overflow = 100.into();
     bank.investments.push(production::ProductionInvestment {
         item: next.clone(),
-        invested: 999,
+        invested: 999.into(),
         completion_overflow: None,
         upfront_resources: [("iron".into(), 30)].into(),
         pending_unit_carbon_payer: None,
@@ -1074,7 +1074,7 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
         if case == Case::AlreadyBanked {
             bank.investments.push(production::ProductionInvestment {
                 item: next.clone(),
-                invested: 77,
+                invested: 77.into(),
                 completion_overflow: None,
                 upfront_resources: [("niter".into(), 40)].into(),
                 pending_unit_carbon_payer: None,
@@ -1098,7 +1098,10 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
                 );
                 assert!(bank.invested(&old) < 0);
                 let investment = bank.investment(&next).unwrap();
-                assert_eq!(investment.invested, 123 - bank.invested(&old));
+                assert_eq!(
+                    investment.invested.raw_q8() + bank.exact_investment(&old).raw_q8(),
+                    123 * 256 / 100,
+                );
                 if case == Case::AlreadyBanked {
                     assert_eq!(investment.upfront_resources["niter"], 40);
                 } else {
@@ -1173,7 +1176,10 @@ fn civil_engineering_reconciles_battering_ram_and_siege_tower_production() {
         assert_eq!(source.upfront_resources, original.upfront_resources);
         if let Some(next) = next.filter(|next| next != &old) {
             assert_eq!(source.invested, -200);
-            assert_eq!(c.production_bank.invested(&next), original.invested + 200);
+            assert_eq!(
+                c.production_bank.invested(&next),
+                original.invested.hundredths() + 200
+            );
         } else {
             assert_eq!(source.invested, original.invested);
         }

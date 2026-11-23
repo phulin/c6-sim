@@ -987,35 +987,52 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
     {
         n += 20;
     }
-    if has(r, p, Trait::PearlDanube) {
-        let plot = match item {
-            Production::District { plot, .. } => Some(*plot),
-            Production::Building(k) => r
-                .buildings
-                .get(k.as_str())
-                .and_then(|b| {
-                    c.districts
-                        .iter()
-                        .filter_map(|id| g.districts.get(*id))
-                        .find(|d| family(r, &d.kind) == b.district)
-                })
-                .map(|d| d.plot),
-            _ => None,
-        };
-        if plot.is_some_and(|plot| g.board.is_river_crossing(c.plot, plot)) {
-            n += 50;
-        }
-    }
-    if has(r, p, Trait::FounderCarthage)
-        && c.districts
-            .iter()
-            .filter_map(|id| g.districts.get(*id))
-            .any(|d| d.kind == "government_plaza" && crate::production::district_operational(d))
-        && matches!(item, Production::District { .. })
-    {
-        n += 50;
-    }
+    n += adjacent_city_river_production_percent(r, g, c, p, item);
+    n += government_plaza_production_percent(r, g, c, p, item);
     n
+}
+
+pub(crate) fn adjacent_city_river_production_percent(
+    r: &Ruleset,
+    g: &Game,
+    c: &crate::model::City,
+    p: &Player,
+    item: &Production,
+) -> i32 {
+    if !has(r, p, Trait::PearlDanube) {
+        return 0;
+    }
+    let plot = match item {
+        Production::District { plot, .. } => Some(*plot),
+        Production::Building(k) => r.buildings.get(k.as_str()).and_then(|b| {
+            c.districts
+                .iter()
+                .filter_map(|id| g.districts.get(*id))
+                .find(|d| family(r, &d.kind) == b.district)
+                .map(|d| d.plot)
+        }),
+        _ => None,
+    };
+    50 * i32::from(plot.is_some_and(|plot| g.board.is_river_crossing(c.plot, plot)))
+}
+
+pub(crate) fn government_plaza_production_percent(
+    r: &Ruleset,
+    g: &Game,
+    c: &crate::model::City,
+    p: &Player,
+    item: &Production,
+) -> i32 {
+    50 * i32::from(
+        matches!(item, Production::District { .. })
+            && has(r, p, Trait::FounderCarthage)
+            && c.districts
+                .iter()
+                .filter_map(|id| g.districts.get(*id))
+                .any(|d| {
+                    d.kind == "government_plaza" && crate::production::district_operational(d)
+                }),
+    )
 }
 
 pub(crate) fn unique_housing_sources(

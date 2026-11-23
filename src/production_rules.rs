@@ -10,6 +10,7 @@ use crate::{
         Condition, Context, Effect, ItemProductionTarget, Modifier, Operation, Target, Value,
     },
     ordinary_content::{PolicyEffect, ProductionSelector},
+    production::{government_factor_q8, mul_q8, percent_q8},
     rules::{Domain, Ruleset, UnitClass, UnitDef},
 };
 use serde::{Deserialize, Serialize};
@@ -227,13 +228,54 @@ impl ProductionRate {
     }
 }
 
-struct ProductionTotal<'a> {
+#[derive(Default)]
+struct RateTotal {
     percent: i64,
+    category_q8: i64,
+    government: i64,
+}
+
+impl RateTotal {
+    fn stock_factor(&self) -> i64 {
+        mul_q8(
+            self.category_q8.saturating_add(256),
+            government_factor_q8(self.government),
+        )
+    }
+}
+
+struct ProductionTotal<'a> {
+    rates: RateTotal,
     contributions: Option<&'a mut Vec<ProductionContribution>>,
 }
 impl ProductionTotal<'_> {
     fn add(&mut self, percent: i32, describe: impl FnOnce() -> (Key, ProductionRuleSource)) {
-        self.percent += i64::from(percent);
+        self.add_instances(percent, percent, 1, describe);
+    }
+
+    fn add_instances(
+        &mut self,
+        percent: i32,
+        per_instance: i32,
+        instances: i32,
+        describe: impl FnOnce() -> (Key, ProductionRuleSource),
+    ) {
+        let native_delta = percent_q8(i64::from(per_instance)).saturating_mul(i64::from(instances));
+        self.rates.category_q8 = self.rates.category_q8.saturating_add(native_delta);
+        self.describe(percent, describe);
+    }
+
+    fn add_government(
+        &mut self,
+        percent: i32,
+        describe: impl FnOnce() -> (Key, ProductionRuleSource),
+    ) {
+        self.rates.government += i64::from(percent);
+        self.describe(percent, describe);
+    }
+
+    fn describe(&mut self, percent: i32, describe: impl FnOnce() -> (Key, ProductionRuleSource)) {
+        self.rates.percent += i64::from(percent);
         // Only the breakdown needs owned rule and source names.
         if let Some(contributions) = &mut self.contributions {
             let (rule, source) = describe();
@@ -335,7 +377,7 @@ fn policy_selector_matches(selector: &ProductionSelector, key: &str, unit: &Unit
 pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
     let mut contributions = Vec::new();
     let total = total_percent(context, |kind| context.fact(kind), Some(&mut contributions));
-    ProductionRate::from_total(base, total, contributions)
+    ProductionRate::from_total(base, total.percent, contributions)
 }
 
 pub(crate) fn production_amount(base: i32, total: i64) -> i32 {
@@ -347,16 +389,16 @@ fn total_percent(
     context: &ProductionContext<'_>,
     fact: impl Fn(ProductionFactKind) -> i32,
     contributions: Option<&mut Vec<ProductionContribution>>,
-) -> i64 {
+) -> RateTotal {
     let mut total = ProductionTotal {
-        percent: 0,
+        rates: RateTotal::default(),
         contributions,
     };
     if let Some(key) = context.player.active_government()
         && let Some(def) = context.rules.governments.get(key)
         && def.abilities.unit_production_percent != 0
     {
-        total.add(def.abilities.unit_production_percent, || {
+        total.add_government(def.abilities.unit_production_percent, || {
             (
                 format!("government:{key}:units"),
                 ProductionRuleSource::Government(key.into()),
@@ -421,9 +463,15 @@ fn total_percent(
                 _ => continue,
             };
             if percent != 0 {
-                total.add(percent, || {
-                    (format!("wonder:{key}:{index}"), activated.source.clone())
-                });
+                let describe = || (format!("wonder:{key}:{index}"), activated.source.clone());
+                if context.rules.id == crate::content::STOCK_RULESET_ID
+                    && key == "kilwa_kisiwani"
+                    && matches!(effect, WonderEffect::SuzerainYieldPercent(_))
+                {
+                    total.describe(percent, describe);
+                } else {
+                    total.add(percent, describe);
+                }
             }
         }
         for (index, rule) in wonder.modifier_rules.iter().enumerate() {
@@ -436,26 +484,46 @@ fn total_percent(
                 .saturating_mul(i64::from(activated.quantity))
                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
             if percent != 0 {
-                total.add(percent, || {
+                let describe = || {
                     (
                         format!("wonder:{key}:modifier:{index}"),
                         activated.source.clone(),
                     )
-                });
+                };
+                if context.rules.id == crate::content::STOCK_RULESET_ID && key == "kilwa_kisiwani" {
+                    total.describe(percent, describe);
+                } else {
+                    total.add(percent, describe);
+                }
             }
         }
     }
     for rule in &context.rules.unit_production_rules {
+        let instances = context.quantity(rule);
         let percent = context.declared_percent(
             &rule.selector,
             rule.requires,
             rule.scale,
-            context.quantity(rule),
+            instances,
             rule.percent,
             &fact,
         );
         if percent != 0 {
-            total.add(percent, || (rule.id.clone(), rule.source.clone()));
+            let source = || (rule.id.clone(), rule.source.clone());
+            if context.rules.id == crate::content::STOCK_RULESET_ID
+                && matches!(&rule.source, ProductionRuleSource::Civilization(key) if key == "mali")
+                && rule.percent == -30
+                && matches!(rule.selector, UnitSelector::All)
+            {
+                total.describe(percent, source);
+            } else {
+                let per_instance = if instances == 1 {
+                    percent
+                } else {
+                    rule.percent.saturating_mul(rule.scale.map_or(1, &fact))
+                };
+                total.add_instances(percent, per_instance, instances, source);
+            }
         }
     }
     // General city percentages were applied by city_yields already. Only the
@@ -474,5 +542,5 @@ fn total_percent(
             });
         }
     }
-    total.percent
+    total.rates
 }

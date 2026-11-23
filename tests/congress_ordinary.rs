@@ -587,7 +587,7 @@ fn border_ban_preserves_culture_bank_and_district_completion_bombs_its_city() {
         .find(|p| *p != PlotId(0) && game.board.distance(PlotId(0), *p).is_some_and(|d| d <= 3))
         .unwrap();
     *game.board.get_mut(bombed).unwrap() = Plot::default();
-    game.cities.get_mut(id).unwrap().production_bank.overflow = 100_000;
+    game.cities.get_mut(id).unwrap().production_bank.overflow = 100_000.into();
     let mut simulator = sim(rules, game);
     simulator
         .execute(

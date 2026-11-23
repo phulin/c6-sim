@@ -130,7 +130,7 @@ fn found_nearby_city(sim: &mut Simulator, owner: PlayerId, source: CityId) -> Ci
 }
 
 #[test]
-fn active_projects_earn_their_recurring_yield_once_per_turn() {
+fn district_project_conversion_is_paid_at_the_following_owner_activation() {
     type ProjectCase = (&'static str, fn(i32) -> Yields, i32);
     let cases: [ProjectCase; 7] = [
         (
@@ -195,33 +195,64 @@ fn active_projects_earn_their_recurring_yield_once_per_turn() {
         select(&mut sim, actor, city, project.clone());
         production::add(&sim.rules, &mut sim.game, city, 725).unwrap();
         let base = query::city_yields(&control.rules, &control.game, city);
-        let city_yields = query::city_yields(&sim.rules, &sim.game, city);
-        let rate = query::production_yield(&sim.rules, &sim.game, city, city_yields.production);
-        assert!(rate > 0);
-        let expected = currency(rate * percent / 100);
-        assert_eq!(city_yields - base, expected, "{key}");
-        for sim in [&mut sim, &mut control] {
+        assert_eq!(
+            query::city_yields(&sim.rules, &sim.game, city),
+            base,
+            "{key}"
+        );
+        let raw_production = (i64::from(base.production) * 256 + 50) / 100;
+        let rate_q8 = i64::from(percent) * 256 / 100;
+        let expected = currency((raw_production * rate_q8 / 256 * 100 / 256) as i32);
+        let advance = |sim: &mut Simulator| {
             sim.execute(actor, Command::EndTurn).unwrap();
             sim.execute(sim.game.active_player, Command::EndTurn)
                 .unwrap();
-        }
-        assert_eq!(production::progress(&sim.game, city), 725 + rate, "{key}");
+        };
+        advance(&mut sim);
+        advance(&mut control);
+        let exact = sim
+            .game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .exact_investment(&project);
+        assert_eq!(exact.raw_q8(), raw_production + 725 * 256 / 100, "{key}");
         assert_eq!(
-            sim.game.cities.get(city).unwrap().production.as_ref(),
-            Some(&project)
-        );
-        let p = sim.game.players.get(actor).unwrap();
-        let c = control.game.players.get(actor).unwrap();
-        assert_eq!(p.gold - c.gold, expected.gold, "{key}");
-        assert_eq!(p.faith - c.faith, expected.faith, "{key}");
-        assert_eq!(
-            p.research.invested("pottery") - c.research.invested("pottery"),
-            expected.science,
+            query::city_yields(&sim.rules, &sim.game, city)
+                - query::city_yields(&control.rules, &control.game, city),
+            expected,
             "{key}"
         );
+        let income_difference = |sim: &Simulator, control: &Simulator| {
+            let p = sim.game.players.get(actor).unwrap();
+            let c = control.game.players.get(actor).unwrap();
+            Yields {
+                gold: p.gold - c.gold,
+                faith: p.faith - c.faith,
+                science: p.research.invested("pottery") - c.research.invested("pottery"),
+                culture: p.civic_research.invested("code_of_laws")
+                    - c.civic_research.invested("code_of_laws"),
+                ..Yields::ZERO
+            }
+        };
+        assert_eq!(income_difference(&sim, &control), Yields::ZERO, "{key}");
+
+        select(&mut sim, actor, city, Production::Unit("scout".into()));
+        let bank = &mut sim.game.cities.get_mut(city).unwrap().production_bank;
+        *bank = serde_json::from_str(&serde_json::to_string(bank).unwrap()).unwrap();
         assert_eq!(
-            p.civic_research.invested("code_of_laws") - c.civic_research.invested("code_of_laws"),
-            expected.culture,
+            query::city_yields(&sim.rules, &sim.game, city)
+                - query::city_yields(&control.rules, &control.game, city),
+            expected,
+            "{key}"
+        );
+        advance(&mut sim);
+        advance(&mut control);
+        assert_eq!(income_difference(&sim, &control), expected, "{key}");
+        assert_eq!(
+            query::city_yields(&sim.rules, &sim.game, city),
+            query::city_yields(&control.rules, &control.game, city),
             "{key}"
         );
     }
@@ -386,11 +417,12 @@ fn committed_district_project_promotes_earns_yields_and_completes_after_pillage(
     .unwrap();
     assert_eq!(production::progress(&sim.game, city), 123);
     let active_yields = query::city_yields(&sim.rules, &sim.game, city);
-    assert!(active_yields.gold > baseline.gold);
+    assert_eq!(active_yields.gold, baseline.gold);
     sim.execute(actor, Command::EndTurn).unwrap();
     sim.execute(sim.game.active_player, Command::EndTurn)
         .unwrap();
     assert!(production::progress(&sim.game, city) > 123);
+    assert!(query::city_yields(&sim.rules, &sim.game, city).gold > active_yields.gold);
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
     production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
     let mut trace = Vec::new();

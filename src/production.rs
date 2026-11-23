@@ -26,27 +26,182 @@ pub enum ConstructionStatus {
     Placed,
 }
 
+/// Exact city work. Each lattice unit is 1/6400 Production, so both native
+/// Q8 and authored hundredths can be stored without changing their value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ProductionWork(i64);
+
+impl ProductionWork {
+    pub const ZERO: Self = Self(0);
+    const MIN: i64 = i32::MIN as i64 * 64;
+    const MAX: i64 = i32::MAX as i64 * 64;
+
+    pub const fn from_hundredths(amount: i32) -> Self {
+        Self(amount as i64 * 64)
+    }
+
+    pub fn from_raw_q8(raw_q8: i64) -> Self {
+        Self(raw_q8.saturating_mul(25).clamp(Self::MIN, Self::MAX))
+    }
+
+    pub const fn hundredths(self) -> i32 {
+        (self.0 / 64) as i32
+    }
+
+    pub const fn raw_q8(self) -> i64 {
+        self.0 / 25
+    }
+
+    /// Quantize a decimal amount supplied by the city yield model to Q8.
+    pub(crate) fn from_stock_source(amount: i32) -> Self {
+        Self::from_raw_q8(Self::from_hundredths(amount).raw_q8())
+    }
+
+    /// Compatibility conversion for stored legacy work and display-based rate quotes.
+    /// A hundredths amount may have originated in either precision.
+    pub(crate) fn nearest_q8(self) -> i64 {
+        (self.0 + 12 * self.0.signum()) / 25
+    }
+
+    fn saturating_add(self, other: Self) -> Self {
+        Self((self.0 + other.0).clamp(Self::MIN, Self::MAX))
+    }
+
+    fn saturating_sub(self, other: Self) -> Self {
+        Self((self.0 - other.0).clamp(Self::MIN, Self::MAX))
+    }
+
+    fn is_zero(&self) -> bool {
+        *self == Self::ZERO
+    }
+}
+
+impl From<i32> for ProductionWork {
+    fn from(amount: i32) -> Self {
+        Self::from_hundredths(amount)
+    }
+}
+
+impl PartialEq<i32> for ProductionWork {
+    fn eq(&self, amount: &i32) -> bool {
+        *self == Self::from_hundredths(*amount)
+    }
+}
+
+impl Serialize for ProductionWork {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.0 % 64 == 0 {
+            return serializer.serialize_i32(self.hundredths());
+        }
+        #[derive(Serialize)]
+        struct SavedWork {
+            units: i64,
+        }
+        SavedWork { units: self.0 }.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ProductionWork {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum SavedWork {
+            Exact { units: i64 },
+            LegacyHundredths(i32),
+        }
+        match SavedWork::deserialize(deserializer)? {
+            SavedWork::LegacyHundredths(amount) => Ok(Self::from_hundredths(amount)),
+            SavedWork::Exact { units } if (Self::MIN..=Self::MAX).contains(&units) => {
+                Ok(Self(units))
+            }
+            SavedWork::Exact { .. } => {
+                Err(serde::de::Error::custom("Production work out of range"))
+            }
+        }
+    }
+}
+
+/// The selected category earns work, while generic work caps new carry.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BuildProduction {
+    pub(crate) category: ProductionWork,
+    pub(crate) generic: ProductionWork,
+}
+
+impl BuildProduction {
+    pub(crate) fn authored(amount: i32) -> Self {
+        let amount = ProductionWork::from_hundredths(amount);
+        Self {
+            category: amount,
+            generic: amount,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum WorkRate {
+    Authored(i64),
+    Stock(i64),
+}
+
+impl WorkRate {
+    pub(crate) fn quote(self, hundredths: i32) -> i32 {
+        match self {
+            Self::Stock(256) => hundredths,
+            _ => self.apply(hundredths.into()).hundredths(),
+        }
+    }
+
+    pub(crate) fn apply(self, work: ProductionWork) -> ProductionWork {
+        match self {
+            Self::Authored(percent) => {
+                crate::production_rules::production_amount(work.hundredths(), percent).into()
+            }
+            Self::Stock(factor) => ProductionWork::from_raw_q8(mul_q8(work.nearest_q8(), factor)),
+        }
+    }
+}
+
+pub(crate) fn mul_q8(left: i64, right: i64) -> i64 {
+    (i128::from(left) * i128::from(right) / 256).clamp(i128::from(i64::MIN), i128::from(i64::MAX))
+        as i64
+}
+
+pub(crate) fn percent_q8(percent: i64) -> i64 {
+    (percent as f32 * 0.01 * 256.0) as i64
+}
+
+pub(crate) fn government_factor_q8(percent: i64) -> i64 {
+    ((1.0 + percent as f32 * 0.01) * 256.0) as i64
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ProductionBank {
     pub investments: Vec<ProductionInvestment>,
-    pub overflow: i32,
+    pub overflow: ProductionWork,
     /// Lost Wonder work waiting for this city's next Production settlement.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub pending_wonder_salvage: i32,
+    #[serde(default, skip_serializing_if = "ProductionWork::is_zero")]
+    pub pending_wonder_salvage: ProductionWork,
     /// Future directives in execution order; the city's active order is separate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queue: Vec<Production>,
+    /// Native yields from the credits issued since the last owner build step.
+    #[serde(
+        default,
+        skip_serializing_if = "district_projects::ConversionBank::is_empty"
+    )]
+    project_conversion: district_projects::ConversionBank,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProductionInvestment {
     pub item: Production,
-    /// Hundredths of a Production point. Unit rollover can leave signed work.
-    pub invested: i32,
+    /// Unit rollover can leave signed work.
+    pub invested: ProductionWork,
     /// Overflow earned by the credit that made this investment ready. A unit
     /// awaiting deployment releases it only when it actually completes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub completion_overflow: Option<i32>,
+    pub completion_overflow: Option<ProductionWork>,
     /// Historical payment from an authored investment using the previous lifecycle.
     pub upfront_resources: BTreeMap<Key, i32>,
     /// The payer of historical unit fuel awaiting its first positive work.
@@ -56,13 +211,10 @@ pub struct ProductionInvestment {
 }
 
 impl ProductionInvestment {
-    fn earned_overflow(&self, cost: i32) -> i32 {
-        self.completion_overflow.unwrap_or(self.invested - cost)
+    fn earned_overflow(&self, cost: ProductionWork) -> ProductionWork {
+        self.completion_overflow
+            .unwrap_or(self.invested.saturating_sub(cost))
     }
-}
-
-fn is_zero(amount: &i32) -> bool {
-    *amount == 0
 }
 
 fn same_work_account(left: &Production, right: &Production) -> bool {
@@ -94,13 +246,26 @@ impl ProductionBank {
     }
 
     pub fn invested(&self, item: &Production) -> i32 {
-        self.investment(item).map_or(0, |entry| entry.invested)
+        self.exact_investment(item).hundredths()
+    }
+
+    pub fn exact_investment(&self, item: &Production) -> ProductionWork {
+        self.investment(item)
+            .map_or(ProductionWork::ZERO, |entry| entry.invested)
     }
 
     /// Credit an existing selected commitment, or unassigned overflow.
     /// Negative grants are rejected rather than destroying unrelated investment.
     pub fn credit(&mut self, selected: Option<&Production>, amount: i32) -> Result<(), String> {
-        if amount < 0 {
+        self.credit_exact(selected, amount.into())
+    }
+
+    pub(super) fn credit_exact(
+        &mut self,
+        selected: Option<&Production>,
+        amount: ProductionWork,
+    ) -> Result<(), String> {
+        if amount < ProductionWork::ZERO {
             return Err("negative production credit".into());
         }
         if let Some(item) = selected {
@@ -119,37 +284,48 @@ impl ProductionBank {
     pub(super) fn credit_work(
         &mut self,
         item: &Production,
-        cost: i32,
-        base: i32,
-        overflow_eligible: i32,
-        percent: i64,
+        cost: ProductionWork,
+        base: ProductionWork,
+        overflow_eligible: ProductionWork,
+        rate: WorkRate,
         credit_ready_order: bool,
-    ) -> Result<i32, String> {
+    ) -> Result<(ProductionWork, ProductionWork), String> {
         let entry = self
             .investment(item)
             .ok_or("selected production has no investment")?;
         if entry.invested >= cost && !credit_ready_order {
-            return Ok(0);
+            return Ok((ProductionWork::ZERO, ProductionWork::ZERO));
         }
-        let remaining = cost.saturating_sub(entry.invested).max(0);
-        let total = base.saturating_add(std::mem::take(&mut self.overflow));
-        let amount = crate::production_rules::production_amount(total, percent).max(0);
+        let remaining = cost
+            .saturating_sub(entry.invested)
+            .max(ProductionWork::ZERO);
+        let carry = std::mem::take(&mut self.overflow);
+        let total = match rate {
+            WorkRate::Authored(_) => base.saturating_add(carry),
+            WorkRate::Stock(_) => {
+                ProductionWork::from_raw_q8(base.raw_q8().saturating_add(carry.nearest_q8()))
+            }
+        };
+        let amount = rate.apply(total).max(ProductionWork::ZERO);
         let entry = self.investment_mut(item).unwrap();
         entry.invested = entry.invested.saturating_add(amount);
-        entry.completion_overflow = (entry.invested >= cost)
-            .then(|| base.min(overflow_eligible).saturating_sub(remaining).max(0));
-        Ok(amount)
+        entry.completion_overflow = (entry.invested >= cost).then(|| {
+            base.min(overflow_eligible)
+                .saturating_sub(remaining)
+                .max(ProductionWork::ZERO)
+        });
+        Ok((amount, total))
     }
 
-    pub(super) fn record_wonder_salvage(&mut self, invested: i32, owner_active: bool) {
+    pub(super) fn record_wonder_salvage(&mut self, invested: ProductionWork, owner_active: bool) {
         // First keep whole invested Production, then return half in hundredths.
-        let amount = wonder_salvage(invested);
+        let amount = wonder_salvage(invested.hundredths());
         let bank = if owner_active {
             &mut self.overflow
         } else {
             &mut self.pending_wonder_salvage
         };
-        *bank = bank.saturating_add(amount);
+        *bank = bank.saturating_add(amount.into());
     }
 
     pub(super) fn release_wonder_salvage(&mut self) {
@@ -164,17 +340,19 @@ impl ProductionBank {
         item: &Production,
         cost: i32,
     ) -> Result<ProductionInvestment, String> {
-        let entry = self.take_completed(item, cost)?;
-        self.overflow = self.overflow.saturating_add(entry.earned_overflow(cost));
+        let entry = self.take_completed(item, cost.into())?;
+        self.overflow = self
+            .overflow
+            .saturating_add(entry.earned_overflow(cost.into()));
         Ok(entry)
     }
 
     fn take_completed(
         &mut self,
         item: &Production,
-        cost: i32,
+        cost: ProductionWork,
     ) -> Result<ProductionInvestment, String> {
-        if cost < 0 {
+        if cost < ProductionWork::ZERO {
             return Err("negative production cost".into());
         }
         let index = self
@@ -198,20 +376,23 @@ impl ProductionBank {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.overflow < 0 {
+        if self.overflow < ProductionWork::ZERO {
             return Err("negative production overflow".into());
         }
-        if self.pending_wonder_salvage < 0 {
+        if self.pending_wonder_salvage < ProductionWork::ZERO {
             return Err("invalid pending Wonder salvage".into());
         }
+        if !self.project_conversion.valid() {
+            return Err("negative project conversion yield".into());
+        }
         for (index, entry) in self.investments.iter().enumerate() {
-            if entry
-                .completion_overflow
-                .is_some_and(|amount| amount < 0 || entry.invested < 0)
-                || (entry.invested < 0 && !matches!(entry.item, Production::Unit(_)))
+            if entry.completion_overflow.is_some_and(|amount| {
+                amount < ProductionWork::ZERO || entry.invested < ProductionWork::ZERO
+            }) || (entry.invested < ProductionWork::ZERO
+                && !matches!(entry.item, Production::Unit(_)))
                 || entry.upfront_resources.values().any(|amount| *amount <= 0)
                 || (entry.pending_unit_carbon_payer.is_some()
-                    && (entry.invested > 0
+                    && (entry.invested > ProductionWork::ZERO
                         || !matches!(entry.item, Production::Unit(_))
                         || !entry
                             .upfront_resources
@@ -279,7 +460,7 @@ mod tests {
         let bank = ProductionBank {
             investments: vec![ProductionInvestment {
                 item: single,
-                invested: 123,
+                invested: 123.into(),
                 completion_overflow: None,
                 upfront_resources: BTreeMap::new(),
                 pending_unit_carbon_payer: None,
@@ -294,7 +475,14 @@ mod tests {
         let saved = serde_json::to_string(&bank).unwrap();
         let mut imported: ProductionBank = serde_json::from_str(&saved).unwrap();
         imported.credit(Some(&corps), 7).unwrap();
-        assert_eq!(imported.remove(&foreign_army).unwrap().invested, 130);
+        assert_eq!(
+            imported
+                .remove(&foreign_army)
+                .unwrap()
+                .invested
+                .hundredths(),
+            130
+        );
     }
 
     #[test]
@@ -313,31 +501,45 @@ mod tests {
             let mut bank = ProductionBank {
                 investments: vec![ProductionInvestment {
                     item: warrior.clone(),
-                    invested,
+                    invested: invested.into(),
                     completion_overflow: None,
                     upfront_resources: BTreeMap::new(),
                     pending_unit_carbon_payer: None,
                     started_turn: 0,
                 }],
-                overflow: prior,
+                overflow: prior.into(),
                 ..Default::default()
             };
             assert_eq!(
-                bank.credit_work(&warrior, cost, base, eligible, 50, false),
-                Ok(effective)
+                bank.credit_work(
+                    &warrior,
+                    cost.into(),
+                    base.into(),
+                    eligible.into(),
+                    WorkRate::Authored(50),
+                    false
+                ),
+                Ok((effective.into(), (base + prior).into()))
             );
             assert_eq!(bank.invested(&warrior), invested + effective);
-            assert_eq!(bank.overflow, 0);
+            assert_eq!(bank.overflow, ProductionWork::ZERO);
 
             // Waiting for deployment can span saves and later Production pulses.
             let saved = serde_json::to_string(&bank).unwrap();
             let mut bank: ProductionBank = serde_json::from_str(&saved).unwrap();
             assert_eq!(
-                bank.credit_work(&warrior, cost, base, eligible, 50, false),
-                Ok(0)
+                bank.credit_work(
+                    &warrior,
+                    cost.into(),
+                    base.into(),
+                    eligible.into(),
+                    WorkRate::Authored(50),
+                    false
+                ),
+                Ok((ProductionWork::ZERO, ProductionWork::ZERO))
             );
             bank.complete(&warrior, cost).unwrap();
-            assert_eq!(bank.overflow, carry);
+            assert_eq!(bank.overflow.hundredths(), carry);
         }
     }
 }

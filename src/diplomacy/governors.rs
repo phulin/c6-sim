@@ -1157,16 +1157,28 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     modify_city_yields(rules, game, city, Yields::ZERO)
 }
 /// Run once after ordinary city yields. Percentage effects include their own flat additions.
-pub fn modify_city_yields(rules: &Ruleset, game: &Game, city: CityId, mut base: Yields) -> Yields {
+pub fn modify_city_yields(rules: &Ruleset, game: &Game, city: CityId, base: Yields) -> Yields {
+    modify_city_yields_for_build(rules, game, city, base, false).0
+}
+
+pub(crate) fn modify_city_yields_for_build(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    mut base: Yields,
+    split_production: bool,
+) -> (Yields, i32) {
     let Some(c) = game.cities.get(city) else {
-        return base;
+        return (base, 0);
     };
+    let mut envoy_production = 0i32;
     let mut envoy_yields = None;
     for (&cs, state) in &game.systems.diplomacy.city_states {
         let envoys = effective_envoys(game, c.owner, cs);
         if envoys == 0 || crate::systems::is_at_war(game, c.owner, cs) {
             continue;
         }
+        use crate::tactics::RepairTarget;
         let field = match (state.category, &c.production) {
             (CityStateCategory::Scientific, _) => Some(&mut base.science),
             (CityStateCategory::Cultural, _) => Some(&mut base.culture),
@@ -1180,7 +1192,15 @@ pub fn modify_city_yields(rules: &Ruleset, game: &Game, city: CityId, mut base: 
                     | Production::District { .. }
                     | Production::Wonder { .. },
                 ),
-            ) => Some(&mut base.production),
+            ) => Some(if split_production {
+                &mut envoy_production
+            } else {
+                &mut base.production
+            }),
+            (
+                CityStateCategory::Industrial,
+                Some(Production::Repair(RepairTarget::Building { .. } | RepairTarget::Wonder(_))),
+            ) if split_production => Some(&mut envoy_production),
             _ => None,
         };
         if let Some(field) = field {
@@ -1292,7 +1312,7 @@ pub fn modify_city_yields(rules: &Ruleset, game: &Game, city: CityId, mut base: 
             .sum::<usize>();
         base.production = base.production.saturating_add(plants as i32 * 200);
     }
-    base
+    (base, envoy_production)
 }
 
 fn percent(value: i32, percentage: i32) -> i32 {

@@ -21,13 +21,7 @@ pub fn production_percent(rules: &Ruleset, game: &Game, p: &Production) -> i32 {
                 n += 100;
             }
         }
-        for e in active(game, Resolution::UrbanDevelopment) {
-            if e.side == Side::A
-                && matches!(&e.target,Target::District(d) if rules.buildings.get(k.as_str()).is_some_and(|b|b.district==*d))
-            {
-                n += 100;
-            }
-        }
+        n += building_district_production_percent(rules, game, k.as_str());
     }
     if let Production::Project(k) = p {
         for e in active(game, Resolution::PublicWorks) {
@@ -38,6 +32,22 @@ pub fn production_percent(rules: &Ruleset, game: &Game, p: &Production) -> i32 {
     }
     n
 }
+pub(crate) fn building_district_production_percent(
+    rules: &Ruleset,
+    game: &Game,
+    building: &str,
+) -> i32 {
+    let Some(def) = rules.buildings.get(building) else {
+        return 0;
+    };
+    active(game, Resolution::UrbanDevelopment)
+        .filter(|e| {
+            e.side == Side::A && matches!(&e.target, Target::District(d) if *d == def.district)
+        })
+        .map(|_| 100)
+        .sum()
+}
+
 fn building_bans(game: &Game) -> impl Iterator<Item = &Target> + Clone {
     active(game, Resolution::UrbanDevelopment)
         .filter(|e| e.side == Side::B && matches!(e.target, Target::District(_)))

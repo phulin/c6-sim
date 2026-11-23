@@ -2287,7 +2287,7 @@ fn active_repair_rechecks_cooldown_and_loses_that_turns_production() {
         },
     )
     .unwrap();
-    s.game.cities.get_mut(c).unwrap().production_bank.overflow = 250;
+    s.game.cities.get_mut(c).unwrap().production_bank.overflow = 250.into();
     f::apply_layers(&s.rules, &mut s.game, S::District(d), 0, 1, false);
     finish_activation(&mut s);
     while s.game.active_player != actor {

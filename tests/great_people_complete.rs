@@ -763,7 +763,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                 .investments
                 .push(c6_sim::production::ProductionInvestment {
                     item,
-                    invested: 0,
+                    invested: 0.into(),
                     completion_overflow: None,
                     upfront_resources: Default::default(),
                     pending_unit_carbon_payer: None,
@@ -1285,7 +1285,7 @@ fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
         .investments
         .push(c6_sim::production::ProductionInvestment {
             item,
-            invested: 0,
+            invested: 0.into(),
             completion_overflow: None,
             upfront_resources: Default::default(),
             pending_unit_carbon_payer: None,
@@ -1361,7 +1361,7 @@ fn great_engineer_uses_banked_production_and_wonder_bonus_without_generating_car
     c6_sim::production::select(&rules, &mut game, city, order.clone()).unwrap();
     let cost = c6_sim::query::production_cost_in_city(&rules, &game, city, &order).unwrap();
     c6_sim::production::add(&rules, &mut game, city, cost - 42_000).unwrap();
-    game.cities.get_mut(city).unwrap().production_bank.overflow = 2_500;
+    game.cities.get_mut(city).unwrap().production_bank.overflow = 2_500.into();
     assert_eq!(
         c6_sim::query::production_yield(&rules, &game, city, 37_500),
         43_125
@@ -2255,7 +2255,7 @@ fn optional_corporation_consumes_unused_merchant_and_products_require_external_p
         .investments
         .push(c6_sim::production::ProductionInvestment {
             item,
-            invested: 50000,
+            invested: 50000.into(),
             completion_overflow: None,
             upfront_resources: Default::default(),
             pending_unit_carbon_payer: None,

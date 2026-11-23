@@ -333,7 +333,7 @@ fn harbor_completion_destroys_only_affected_unfinished_commitments() {
     for item in [&incomplete, &wonder, &unrelated] {
         c.production_bank.investments.push(ProductionInvestment {
             item: item.clone(),
-            invested: 70,
+            invested: 70.into(),
             completion_overflow: None,
             upfront_resources: Default::default(),
             pending_unit_carbon_payer: None,

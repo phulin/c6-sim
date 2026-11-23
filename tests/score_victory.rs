@@ -637,7 +637,7 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
         .investments
         .push(c6_sim::production::ProductionInvestment {
             item: private_project,
-            invested: 600,
+            invested: 600.into(),
             completion_overflow: None,
             upfront_resources: Default::default(),
             pending_unit_carbon_payer: None,

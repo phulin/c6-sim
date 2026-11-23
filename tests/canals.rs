@@ -381,7 +381,7 @@ fn panama_race_clears_only_incomplete_adjacent_canals_of_the_losing_city() {
         .investments
         .push(production::ProductionInvestment {
             item: lost,
-            invested: 199,
+            invested: 199.into(),
             completion_overflow: None,
             upfront_resources: Default::default(),
             pending_unit_carbon_payer: None,

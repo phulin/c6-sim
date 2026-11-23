@@ -684,6 +684,7 @@ struct CitySettlement {
     id: CityId,
     yields: Yields,
     jobs: CityJobs,
+    build_production: crate::production::BuildProduction,
 }
 
 struct CitySettlements<'r> {
@@ -721,19 +722,22 @@ impl<'r> OwnerIncome<'r> {
                 queries: query::CitySettlementQueries::new(actor, improvements),
             },
         };
-        for (id, yields, jobs) in income
-            .cities
-            .queries
-            .opening_yields(rules, game, &player.cities)
+        for (id, yields, jobs, build_production) in
+            income
+                .cities
+                .queries
+                .opening_yields(rules, game, &player.cities)
         {
             income.city_gold = income.city_gold.saturating_add(yields.gold);
             income.city_faith = income.city_faith.saturating_add(yields.faith);
             income.city_science += i64::from(yields.science);
             income.city_culture += i64::from(yields.culture);
-            income
-                .cities
-                .opening
-                .push(CitySettlement { id, yields, jobs });
+            income.cities.opening.push(CitySettlement {
+                id,
+                yields,
+                jobs,
+                build_production,
+            });
         }
         income
     }
@@ -914,37 +918,42 @@ fn settle_cities(
             cached = Default::default();
             queries.invalidate_amenities();
         }
-        let (yields, jobs) = match cached.next() {
+        let (yields, jobs, build_production) = match cached.next() {
             Some(settlement) => {
                 debug_assert_eq!(settlement.id, id);
-                (settlement.yields, settlement.jobs)
+                (
+                    settlement.yields,
+                    settlement.jobs,
+                    settlement.build_production,
+                )
             }
             None => queries.city_yields_and_jobs(rules, game, &cities, id),
         };
         let recovering = opening_order
             .as_ref()
             .is_some_and(|item| crate::fortifications::recovery(rules, item));
-        if rules.id == crate::content::STOCK_RULESET_ID {
+        let conversion_before = if stock {
             crate::production::release_wonder_salvage(game, id);
-        }
-        if opening_order
-            .as_ref()
-            .is_some_and(|item| !crate::production::continuous(rules, item))
+            let bank = &game.cities.get(id).unwrap().production_bank;
+            let before = crate::production::district_projects::stored_yields(bank);
+            crate::production::district_projects::reset_conversion(game, id);
+            before
+        } else {
+            Yields::ZERO
+        };
+        if stock
+            || opening_order
+                .as_ref()
+                .is_some_and(|item| !crate::production::continuous(rules, item))
             || unavailable_repair && opening_order.is_none()
         {
-            let percent = query::production_percent(rules, game, id);
-            let generic_production = yields.production.max(0);
-            // Current city yield sources contribute equally to every build category.
-            let category_production = generic_production;
-            crate::production::add_recurring(
-                rules,
-                game,
-                id,
-                category_production,
-                generic_production,
-                percent,
-            )
-            .expect("valid production bank");
+            let percent = if stock && !recovering {
+                0
+            } else {
+                query::production_percent(rules, game, id)
+            };
+            crate::production::add_recurring(rules, game, id, build_production, percent)
+                .expect("valid production bank");
         }
         let resolution = super::resolve_city_production(rules, game, id, true, events);
         match resolution {
@@ -989,12 +998,18 @@ fn settle_cities(
         let food = crate::city_economy::FoodBalance::new(old_population, food);
         events.extend(crate::city_economy::settle_growth(rules, game, id, food));
         let population_changed = game.cities.get(id).unwrap().population != old_population;
+        let conversion_after = if stock {
+            let bank = &game.cities.get(id).unwrap().production_bank;
+            crate::production::district_projects::stored_yields(bank)
+        } else {
+            Yields::ZERO
+        };
         let culture = if population_changed {
             crate::religion::on_population_changed(game, id, old_population);
             cached = Default::default();
             queries.invalidate_amenities();
             queries.city_culture(rules, game, &cities, id)
-        } else if production_changed {
+        } else if production_changed || conversion_before != conversion_after {
             if stock {
                 queries.city_culture(rules, game, &cities, id)
             } else {

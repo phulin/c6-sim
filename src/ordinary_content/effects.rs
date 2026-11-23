@@ -578,31 +578,37 @@ pub fn production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Pro
     if matches!(item, Production::Unit(_)) {
         return 0;
     }
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    let mut n = 0;
-    for e in active_policy_effects(rules, game, c.owner) {
-        n += match e {
+    policy_production_percents(rules, game, city, item).sum::<i32>()
+        + infrastructure_production_percent(rules, game, city, item)
+        + wonder_infrastructure_production_percent(rules, game, city, item)
+}
+
+pub(crate) fn policy_production_percents<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+    item: &'a Production,
+) -> impl Iterator<Item = i32> + 'a {
+    game.cities.get(city).into_iter().flat_map(move |c| {
+        active_policy_effects(rules, game, c.owner).filter_map(move |effect| match effect {
             PolicyEffect::Production(selector, percent)
                 if non_unit_production_matches(rules, game, city, item, selector) =>
             {
-                *percent
+                Some(*percent)
             }
             PolicyEffect::ItemProduction(modifier) if modifier.selector.matches(rules, item) => {
-                modifier.percent().unwrap_or(0)
+                modifier.percent()
             }
             PolicyEffect::WonderProduction(modifier)
                 if wonder_production_matches(rules, item, modifier.from, modifier.through) =>
             {
-                modifier.percent().unwrap_or(0)
+                modifier.percent()
             }
-            _ => 0,
-        };
-    }
-    n + infrastructure_production_percent(rules, game, city, item)
-        + wonder_infrastructure_production_percent(rules, game, city, item)
+            _ => None,
+        })
+    })
 }
+
 fn non_unit_production_matches(
     rules: &Ruleset,
     game: &Game,
@@ -952,6 +958,7 @@ pub(crate) fn faith_building_purchase_allowed(
 pub(crate) struct PurchasePolicyEffects {
     builder_percent: i64,
     land_unit_percent: i64,
+    flower_power_percent: i64,
     pub(crate) faith_civilian: bool,
     pub(crate) faith_entertainment: bool,
 }
@@ -959,17 +966,24 @@ pub(crate) struct PurchasePolicyEffects {
 impl PurchasePolicyEffects {
     pub(crate) fn collect(rules: &Ruleset, game: &Game, actor: PlayerId) -> Self {
         let mut effects = Self::default();
-        for effect in active_policy_effects(rules, game, actor) {
-            match *effect {
-                PolicyEffect::BuilderPurchaseDiscount(percent) => {
-                    effects.builder_percent -= i64::from(percent);
+        for (key, policy) in super::active_policy_definitions(rules, game, actor) {
+            for effect in &policy.effects {
+                match *effect {
+                    PolicyEffect::BuilderPurchaseDiscount(percent) => {
+                        effects.builder_percent -= i64::from(percent);
+                    }
+                    PolicyEffect::UnitProductionCostPercent(percent)
+                        if stock_flower_power(rules, key) =>
+                    {
+                        effects.flower_power_percent += i64::from(percent);
+                    }
+                    PolicyEffect::UnitProductionCostPercent(percent) => {
+                        effects.land_unit_percent += i64::from(percent);
+                    }
+                    PolicyEffect::FaithCivilianPurchase => effects.faith_civilian = true,
+                    PolicyEffect::FaithEntertainmentPurchase => effects.faith_entertainment = true,
+                    _ => {}
                 }
-                PolicyEffect::UnitProductionCostPercent(percent) => {
-                    effects.land_unit_percent += i64::from(percent);
-                }
-                PolicyEffect::FaithCivilianPurchase => effects.faith_civilian = true,
-                PolicyEffect::FaithEntertainmentPurchase => effects.faith_entertainment = true,
-                _ => {}
             }
         }
         effects
@@ -983,6 +997,14 @@ impl PurchasePolicyEffects {
 
     pub(crate) fn land_unit_percent(&self) -> i32 {
         self.land_unit_percent as i32
+    }
+
+    pub(crate) fn flower_power_percent(&self, unit: &str) -> i32 {
+        if unit == "rock_band" {
+            0
+        } else {
+            self.flower_power_percent as i32
+        }
     }
 }
 
@@ -1237,7 +1259,7 @@ pub fn kilwa_empire_science_percent(rules: &Ruleset, game: &Game, actor: PlayerI
     clamp_percent(percent)
 }
 
-fn wonder_infrastructure_production_percent(
+pub(crate) fn wonder_infrastructure_production_percent(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
@@ -1269,6 +1291,51 @@ fn wonder_infrastructure_production_percent(
         }
     }
     clamp_percent(percent)
+}
+
+pub(crate) fn kilwa_production_q8(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    owner: PlayerId,
+    unit: bool,
+) -> i64 {
+    let Some(source) = game
+        .world
+        .operational_wonder("kilwa_kisiwani")
+        .filter(|&source| game.cities.get(source).is_some_and(|c| c.owner == owner))
+    else {
+        return 0;
+    };
+    let Some(wonder) = rules.wonders.get("kilwa_kisiwani") else {
+        return 0;
+    };
+    use crate::production::percent_q8;
+    let (category, target) = if unit {
+        (CityStateCategory::Militaristic, ItemProductionTarget::Units)
+    } else {
+        (
+            CityStateCategory::Industrial,
+            ItemProductionTarget::Infrastructure,
+        )
+    };
+    let mut total = 0;
+    for effect in &wonder.effects {
+        if let WonderEffect::SuzerainYieldPercent(percent) = *effect {
+            let count = legacy_suzerain_count(game, owner, category);
+            let layers = i64::from(source == city && count >= 1) + i64::from(count >= 2);
+            total += percent_q8(i64::from(percent)) * layers;
+        }
+    }
+    let suzerainties = LiveSuzerainties::new(game, owner);
+    for rule in &wonder.modifier_rules {
+        total += percent_q8(rule.sum_owner_scoped_percents(
+            rule.item_production_percents(target),
+            source == city,
+            |category| suzerainties.count(category),
+        ));
+    }
+    total
 }
 
 fn clamp_percent(percent: i64) -> i32 {
@@ -1358,9 +1425,41 @@ pub fn unit_production_cost_percent(
     key: &str,
 ) -> i32 {
     if land_unit_cost_applies(key, rules.units.get(key)) {
-        land_unit_cost_increase(rules, game, actor)
+        super::active_policy_definitions(rules, game, actor)
+            .filter(|(policy, _)| !stock_flower_power(rules, policy))
+            .flat_map(|(_, policy)| &policy.effects)
+            .filter_map(unit_cost_effect)
+            .sum()
     } else {
         0
+    }
+}
+
+// Stock Flower Power uses city yield and purchase modifiers. Older installed
+// definitions encode both through the original positive cost effect.
+pub(crate) fn stock_flower_power(rules: &Ruleset, policy: &str) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID && policy == "flower_power"
+}
+
+pub(crate) fn flower_power_production_percent(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> i32 {
+    if !super::policy_has_active_bit(game, actor, "flower_power") {
+        return 0;
+    }
+    super::active_policy_definitions(rules, game, actor)
+        .filter(|(key, _)| stock_flower_power(rules, key))
+        .flat_map(|(_, policy)| &policy.effects)
+        .filter_map(unit_cost_effect)
+        .fold(0i32, i32::saturating_sub)
+}
+
+fn unit_cost_effect(effect: &PolicyEffect) -> Option<i32> {
+    match effect {
+        PolicyEffect::UnitProductionCostPercent(percent) => Some(*percent),
+        _ => None,
     }
 }
 
@@ -1370,13 +1469,7 @@ pub(crate) fn land_unit_cost_applies(key: &str, unit: Option<&UnitDef>) -> bool 
 
 pub(crate) fn land_unit_cost_increase(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     active_policy_effects(rules, game, actor)
-        .filter_map(|e| {
-            if let PolicyEffect::UnitProductionCostPercent(n) = e {
-                Some(n)
-            } else {
-                None
-            }
-        })
+        .filter_map(unit_cost_effect)
         .sum()
 }
 /// One activation's territory-dependent movement allowance, without mutating units.

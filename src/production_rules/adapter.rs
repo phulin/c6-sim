@@ -8,6 +8,7 @@ use crate::{
     environment::Dedication,
     ids::CityId,
     model::{Game, UnitFormation, UnitOrder},
+    production::WorkRate,
 };
 use std::{cell::OnceCell, collections::BTreeMap};
 
@@ -18,8 +19,7 @@ pub fn unit_production_rate(
     key: &str,
     base: i32,
 ) -> i32 {
-    unit_production_total(rules, game, city, key, UnitFormation::Single, None)
-        .map_or(0, |total| production_amount(base, total))
+    unit_order_production_rate(rules, game, city, &UnitOrder::from(key), base)
 }
 
 /// A deterministic explanation of the exact calculator used by the live query
@@ -41,8 +41,8 @@ pub fn unit_order_production_rate(
     order: &UnitOrder,
     base: i32,
 ) -> i32 {
-    unit_order_production_percent(rules, game, city, order)
-        .map_or(0, |total| production_amount(base, total))
+    unit_production_total(rules, game, city, order.as_str(), order.formation, None)
+        .map_or(0, |total| rate(rules, &total).quote(base))
 }
 
 pub(crate) fn unit_order_production_percent(
@@ -52,6 +52,25 @@ pub(crate) fn unit_order_production_percent(
     order: &UnitOrder,
 ) -> Option<i64> {
     unit_production_total(rules, game, city, order.as_str(), order.formation, None)
+        .map(|total| total.percent)
+}
+
+pub(crate) fn unit_order_stock_factor(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    order: &UnitOrder,
+) -> Option<i64> {
+    unit_production_total(rules, game, city, order.as_str(), order.formation, None)
+        .map(|total| total.stock_factor())
+}
+
+fn rate(rules: &Ruleset, total: &RateTotal) -> WorkRate {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        WorkRate::Stock(total.stock_factor())
+    } else {
+        WorkRate::Authored(total.percent)
+    }
 }
 
 pub fn unit_order_production_breakdown(
@@ -70,7 +89,9 @@ pub fn unit_order_production_breakdown(
         order.formation,
         Some(&mut contributions),
     )?;
-    Some(ProductionRate::from_total(base, total, contributions))
+    let mut breakdown = ProductionRate::from_total(base, total.percent, contributions);
+    breakdown.amount = rate(rules, &total).quote(base);
+    Some(breakdown)
 }
 
 fn unit_production_total(
@@ -80,7 +101,7 @@ fn unit_production_total(
     key: &str,
     formation: UnitFormation,
     contributions: Option<&mut Vec<ProductionContribution>>,
-) -> Option<i64> {
+) -> Option<RateTotal> {
     use ProductionFactKind as Fact;
     use ProductionRuleSource as Source;
     let c = game.cities.get(city)?;

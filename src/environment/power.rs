@@ -751,6 +751,15 @@ fn can_recommission_with_fallout(district: &District, fallout: impl Fn(PlotId) -
 }
 
 /// Completion hook for an externally selected, production-funded project.
+pub(crate) fn conversion_target(project: &str) -> Option<&'static str> {
+    match project {
+        "convert_to_coal_power" => Some("coal_power_plant"),
+        "convert_to_oil_power" => Some("oil_power_plant"),
+        "convert_to_nuclear_power" => Some(NUCLEAR_PLANT),
+        _ => None,
+    }
+}
+
 pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project: &str) {
     if !game.cities.get(city).is_some_and(|c| c.owner == actor) {
         return;
@@ -792,13 +801,7 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
         }
         return;
     }
-    let target = match project {
-        "convert_to_coal_power" => Some("coal_power_plant"),
-        "convert_to_oil_power" => Some("oil_power_plant"),
-        "convert_to_nuclear_power" => Some(NUCLEAR_PLANT),
-        _ => None,
-    };
-    if let Some(target) = target {
+    if let Some(target) = conversion_target(project) {
         let districts: Vec<_> = game
             .districts
             .iter()
@@ -870,12 +873,7 @@ fn project_allowed_in_districts<'a, I: Iterator<Item = &'a District>>(
         "recommission_nuclear_reactor" => {
             districts().any(|district| can_recommission_with_fallout(district, &fallout))
         }
-        "convert_to_coal_power" | "convert_to_oil_power" | "convert_to_nuclear_power" => {
-            let target = match key {
-                "convert_to_coal_power" => "coal_power_plant",
-                "convert_to_oil_power" => "oil_power_plant",
-                _ => NUCLEAR_PLANT,
-            };
+        key if let Some(target) = conversion_target(key) => {
             !districts().any(|d| d.buildings.is_installed(target))
                 && districts()
                     .filter(|d| crate::production::district_operational(d))

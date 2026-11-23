@@ -643,6 +643,16 @@ pub(crate) fn modified_repair_work(
     base: i32,
     percent: i64,
 ) -> i128 {
+    modified_repair_work_exact(rules, game, city, base.into(), percent)
+}
+
+pub(crate) fn modified_repair_work_exact(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    base: crate::production::ProductionWork,
+    percent: i64,
+) -> i128 {
     let government = game.cities.get(city).map_or(0, |c| {
         crate::government::abilities(rules, game, c.owner).map_or(0, |abilities| {
             i64::from(abilities.project_production_percent)
@@ -650,7 +660,7 @@ pub(crate) fn modified_repair_work(
     });
     // Work and both factors use eight fractional bits. Keep that precision
     // through the HP conversion so rounding the displayed yield cannot add HP.
-    let work = (i128::from(base.max(0)) * 256 + 50) / 100;
+    let work = i128::from(base.nearest_q8().max(0));
     let apply = |work: i128, percent: i64| {
         let factor = (100 + i128::from(percent)).max(0) * 256 / 100;
         work.saturating_mul(factor) / 256
