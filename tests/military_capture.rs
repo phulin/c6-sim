@@ -52,14 +52,9 @@ fn add_major(sim: &mut Simulator) -> PlayerId {
     })
 }
 
-fn grievance_fixture() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
-    use c6_sim::model::{VictoryConditions, VictoryKind};
+fn fixture_without_domination() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
     let (mut sim, home, city, first, second) = fixture();
-    sim.game.world.victory_conditions = VictoryConditions::from_enabled(
-        VictoryKind::ALL
-            .into_iter()
-            .filter(|kind| *kind != VictoryKind::Domination),
-    );
+    crate::disable_domination(&mut sim.game);
     (sim, home, city, first, second)
 }
 
@@ -80,7 +75,7 @@ fn mark_occupied(sim: &mut Simulator, city: CityId, founder: PlayerId, previous:
 
 #[test]
 fn founder_recapturing_from_an_occupation_of_their_own_city_keeps_it_automatically() {
-    let (mut sim, _, city, _, _) = fixture();
+    let (mut sim, _, city, _, _) = fixture_without_domination();
     let (actor, occupier) = (PlayerId(0), PlayerId(1));
     mark_occupied(&mut sim, city, actor, actor);
 
@@ -277,7 +272,7 @@ fn razing_an_occupied_city_attributes_grievances_to_its_saved_owner() {
 #[test]
 fn keep_uses_legacy_pending_owner_and_distinguishes_a_surviving_city_state() {
     for last_city in [false, true] {
-        let (mut sim, _, city, _, _) = fixture();
+        let (mut sim, _, city, _, _) = fixture_without_domination();
         let (actor, previous) = (PlayerId(0), PlayerId(1));
         let owner = sim.game.players.get_mut(previous).unwrap();
         owner.kind = PlayerKind::CityState;
@@ -302,7 +297,7 @@ fn keep_uses_legacy_pending_owner_and_distinguishes_a_surviving_city_state() {
 
 #[test]
 fn military_capture_sets_foreign_founded_city_loyalty_before_disposition() {
-    let (mut sim, _, city, _, _) = fixture();
+    let (mut sim, _, city, _, _) = fixture_without_domination();
     let actor = PlayerId(0);
     let founder = PlayerId(1);
     sim.game
@@ -341,7 +336,7 @@ fn military_capture_sets_foreign_founded_city_loyalty_before_disposition() {
 
 #[test]
 fn liberation_revives_the_founder_only_after_transfer_preparation_succeeds() {
-    let (mut sim, home, first_city, _, _) = fixture();
+    let (mut sim, home, first_city, _, _) = fixture_without_domination();
     let (actor, founder) = (PlayerId(0), PlayerId(1));
     let city = sim.game.players.get(founder).unwrap().cities[1];
     capture(&mut sim, actor, first_city);
@@ -421,7 +416,7 @@ fn liberation_revives_the_founder_only_after_transfer_preparation_succeeds() {
 
 #[test]
 fn keeping_a_captured_city_resumes_the_activations_standing_orders() {
-    let (mut sim, home, city, _, _) = fixture();
+    let (mut sim, home, city, _, _) = fixture_without_domination();
     let actor = PlayerId(0);
     capture(&mut sim, actor, city);
     let start = sim.game.cities.get(home).unwrap().plot;
@@ -534,7 +529,7 @@ fn founder_grievances_use_only_the_positive_directional_net_and_cap() {
 
 #[test]
 fn founder_grievances_follow_the_current_owner_even_without_a_capture() {
-    let (mut sim, home, city, _, _) = grievance_fixture();
+    let (mut sim, home, city, _, _) = fixture_without_domination();
     let (owner, founder) = (PlayerId(0), PlayerId(1));
     let intermediary = add_major(&mut sim);
     let home_plot = sim.game.cities.get(home).unwrap().plot;
@@ -575,7 +570,7 @@ fn founder_grievances_follow_the_current_owner_even_without_a_capture() {
 
 #[test]
 fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() {
-    let (mut sim, _, city, _, _) = grievance_fixture();
+    let (mut sim, _, city, _, _) = fixture_without_domination();
     let (owner, founder) = (PlayerId(0), PlayerId(1));
     let garrison = capture(&mut sim, owner, city);
     keep(&mut sim, owner, city);
@@ -686,7 +681,7 @@ fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() 
 
 #[test]
 fn defeated_founder_stops_penalizing_loyalty_before_grievances_decay() {
-    let (mut sim, _, city, _, _) = grievance_fixture();
+    let (mut sim, _, city, _, _) = fixture_without_domination();
     let (owner, founder) = (PlayerId(0), PlayerId(1));
     let last_city = sim
         .game

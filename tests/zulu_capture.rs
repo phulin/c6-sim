@@ -197,6 +197,7 @@ fn installed_traits_control_award_and_land_unlocks() {
 #[test]
 fn reward_preserves_captor_and_does_not_raise_training_history() {
     let (mut awarded, id, city) = scenario(false, 1, &["mercenaries"]);
+    crate::disable_domination(&mut awarded.game);
     let mut control_rules = (*awarded.rules).clone();
     control_rules
         .civilizations
@@ -241,6 +242,7 @@ fn failed_attack_and_peaceful_transfer_do_not_award() {
 #[test]
 fn snapshot_continuation_exposes_award_and_disposition_does_not_repeat_it() {
     let (mut s, id, city) = scenario(false, 1, &["mercenaries", "nationalism"]);
+    crate::disable_domination(&mut s.game);
     let json = s.snapshot_json().unwrap();
     let mut resumed = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
     capture(&mut s, id, city);

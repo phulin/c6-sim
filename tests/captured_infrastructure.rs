@@ -495,6 +495,7 @@ fn invalid_graph_inventory_and_investment_collisions_reject_without_any_mutation
 fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rewards() {
     for disposition in [CaptureDisposition::Keep, CaptureDisposition::Liberate] {
         let (mut r, mut g, city, d) = fixture("greece", "rome", "acropolis");
+        crate::disable_domination(&mut g);
         g.active_player = NEW;
         let state = g.cities.get_mut(city).unwrap();
         state.hp = 1;
@@ -620,6 +621,7 @@ fn treaty_and_loyalty_use_the_same_normalization() {
 #[test]
 fn court_accession_checks_recipient_infrastructure_before_transfer() {
     let (mut rules, mut game, city, district) = fixture("rome", "france", "theater_square");
+    crate::disable_domination(&mut game);
     game.active_player = NEW;
     game.players.get_mut(NEW).unwrap().leader = "eleanor".into();
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
@@ -1506,6 +1508,7 @@ fn due_foment_unrest(game: &mut Game, actor: PlayerId, city: CityId) {
 #[test]
 fn due_unrest_transfers_on_same_round_incoming_owner_activation() {
     let (mut rules, mut game, city, district) = fixture("rome", "mongolia", "encampment");
+    crate::disable_domination(&mut game);
     engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
     let pressure = add_city(&mut game, OLD, PlotId(64));
     game.cities.get_mut(pressure).unwrap().population = 100;

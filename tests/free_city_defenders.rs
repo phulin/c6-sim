@@ -217,6 +217,7 @@ fn a_later_city_can_restore_loyalty_before_the_revolt_transfers() {
 fn final_city_revolt_eliminates_a_founded_major_before_readiness() {
     for founded in [true, false] {
         let (mut sim, city, settler) = last_city(founded);
+        crate::disable_domination(&mut sim.game);
         assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, city) < 0);
         let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
         challenger.research.selected = Some("pottery".into());

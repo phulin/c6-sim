@@ -209,6 +209,7 @@ fn liberation_adds_no_second_damage_and_raze_removes_real_site_state() {
     };
     for disposition in [CaptureDisposition::Liberate, CaptureDisposition::Raze] {
         let (mut s, _, c, d1, d2) = fixture();
+        crate::disable_domination(&mut s.game);
         walls(&mut s.game, c, 1);
         s.game
             .players
