@@ -3,7 +3,7 @@ use c6_sim::{
     geography::{NaturalWonder, place_wonder},
     hex::Board,
     ids::{PlayerId, PlotId, UnitId},
-    model::{City, Feature, Plot, Production, Terrain, Unit},
+    model::{City, District, Feature, Plot, Production, Terrain, Unit},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -120,15 +120,23 @@ fn sea_trade_can_use_a_channel_after_it_thaws() {
         ..City::default()
     });
     for (plot, city) in [(PlotId(0), a), (PlotId(5), b)] {
+        let district = game.districts.insert(District {
+            city,
+            kind: "city_center".into(),
+            plot,
+            ..District::default()
+        });
+        let city_state = game.cities.get_mut(city).unwrap();
+        city_state.territory.insert(plot);
+        city_state.districts.push(district);
         let tile = game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Grassland;
+        tile.owner = Some(ACTOR);
         tile.city = Some(city);
+        tile.district = Some(district);
     }
-    game.players
-        .get_mut(ACTOR)
-        .unwrap()
-        .discovered
-        .extend(game.board.ids());
+    game.players.get_mut(ACTOR).unwrap().cities.extend([a, b]);
+    visibility::refresh_visibility(&sim.rules, game);
     let path = |game: &_| trade::find_itinerary(&sim.rules, game, ACTOR, a, b).map(|i| i.path);
     assert_eq!(path(game).unwrap(), (0..6).map(PlotId).collect::<Vec<_>>());
     let ice = PlotId(3);
