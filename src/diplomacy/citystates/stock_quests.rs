@@ -64,14 +64,12 @@ pub(super) fn attempt_issue(rules: &Ruleset, game: &mut Game, issuer: PlayerId, 
         conversion(game, issuer, major, player).map(Candidates::Fixed),
         (!has_active_route_to(game, major, issuer)).then_some(Candidates::Fixed(Quest::TradeRoute)),
         has_nearby_outpost(game, issuer).then_some(Candidates::Fixed(Quest::ClearBarbarianOutpost)),
-        Candidates::pool(
-            definition_order::entries(&rules.units, definition_order::UNITS).filter_map(
-                |(key, definition)| {
-                    train_unit_quest_eligible(&content, key, definition)
-                        .then(|| Quest::TrainUnit(key.clone()))
-                },
-            ),
-        ),
+        Candidates::pool(definition_order::unit_entries(&rules.units).filter_map(
+            |(key, definition)| {
+                train_unit_quest_eligible(&content, key, definition)
+                    .then(|| Quest::TrainUnit(key.clone()))
+            },
+        )),
         Candidates::pool(
             definition_order::entries(&rules.districts, definition_order::DISTRICTS).filter_map(
                 |(key, definition)| {

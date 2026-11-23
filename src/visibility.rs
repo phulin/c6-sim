@@ -267,7 +267,7 @@ impl SightSource {
         if unit.kind == "spy" {
             return None;
         }
-        let definition = rules.units.get(unit.kind.as_str());
+        let definition = rules.units.get_kind(&unit.kind);
         let source = if let Some(definition) = definition.filter(|def| def.domain == Domain::Air) {
             if definition.class != UnitClass::AirFighter || unit.hp <= 0 {
                 return None;
@@ -1433,6 +1433,50 @@ mod tests {
 
     mod river_discovery;
     mod volcano_discovery;
+
+    #[test]
+    fn aircraft_reconciliation_and_disclosed_patrol_sight_accept_named_and_bound_units() {
+        use crate::{
+            air::{self, Base},
+            model::Improvement,
+            rules::{Ruleset, UnitDef},
+        };
+
+        let mut rules = Ruleset::stock();
+        let mut stale = sight_scenario(&rules, 0);
+        let (actor, rival) = (stale.active_player, PlayerId(1));
+        let (airstrip, patrol) = (PlotId(1), PlotId(6));
+        stale.board.get_mut(airstrip).unwrap().improvement = Some(Improvement {
+            kind: "airstrip".into(),
+            pillaged: false,
+        });
+        stale.bind_unit_types(&rules);
+        let fighter = add_sight_unit(&mut stale, actor, airstrip, "biplane");
+        let target = add_sight_unit(&mut stale, rival, PlotId(9), "warrior");
+        let hidden = add_sight_unit(&mut stale, rival, PlotId(13), "warrior");
+        let mut named: Game = serde_json::from_slice(&serde_json::to_vec(&stale).unwrap()).unwrap();
+        let mut rebound = stale.clone();
+        rules
+            .units
+            .insert("aaa_authored_unit".into(), UnitDef::default());
+        rebound.bind_unit_types(&rules);
+
+        let mut snapshots = Vec::new();
+        for game in [&mut named, &mut stale, &mut rebound] {
+            assert!(air::reconcile(&rules, game).is_empty());
+            let aircraft = game.systems.air.aircraft.get_mut(&fighter).unwrap();
+            assert_eq!(aircraft.base, Base::Airstrip(airstrip));
+            aircraft.patrol = Some(patrol);
+            refresh_visibility(&rules, game);
+            let view = PlayerView::new(&rules, game).unwrap();
+            let units = &view.entity_knowledge().unwrap().units;
+            assert!(units.current(target).is_some());
+            assert!(units.current(hidden).is_none());
+            snapshots.push(serde_json::to_vec(game).unwrap());
+        }
+        assert_eq!(snapshots[0], snapshots[1]);
+        assert_eq!(snapshots[0], snapshots[2]);
+    }
 
     #[test]
     fn player_view_borrows_owned_units_and_publishes_sight_after_movement() {

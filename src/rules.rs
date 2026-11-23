@@ -21,7 +21,9 @@ pub(crate) mod compiled_resources;
 pub(crate) mod compiled_units;
 pub(crate) mod compiled_wonders;
 mod rule_keys;
+mod unit_catalog;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
+pub use unit_catalog::{UnitCatalog, UnitEntry};
 
 /// Immutable installed definitions compiled for decision sessions.
 pub(crate) struct DecisionRules<'r> {
@@ -93,7 +95,7 @@ pub struct Ruleset {
     pub unique_content: BTreeMap<Key, crate::civilization::UniqueContent>,
     pub id: String,
     pub name: String,
-    pub units: BTreeMap<Key, UnitDef>,
+    pub units: UnitCatalog,
     pub technologies: BTreeMap<Key, ResearchDef>,
     pub civics: BTreeMap<Key, ResearchDef>,
     #[serde(default)]

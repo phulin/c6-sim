@@ -11,18 +11,26 @@ use std::{
 };
 
 /// The immutable name table that gives each ordinal its meaning.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct RuleNames<I> {
-    keys: Box<[Key]>,
+    keys: Vec<Key>,
     id: PhantomData<I>,
 }
 
 impl<I: Id> RuleNames<I> {
     pub(super) fn from_map<V>(map: &BTreeMap<Key, V>) -> Arc<Self> {
+        Self::from_keys(map.keys().cloned().collect())
+    }
+
+    pub(super) fn from_keys(keys: Vec<Key>) -> Arc<Self> {
         Arc::new(Self {
-            keys: map.keys().cloned().collect(),
+            keys,
             id: PhantomData,
         })
+    }
+
+    pub(super) fn keys_mut(&mut self) -> &mut Vec<Key> {
+        &mut self.keys
     }
 
     pub(super) fn matches_map<V>(&self, map: &BTreeMap<Key, V>) -> bool {
@@ -33,7 +41,15 @@ impl<I: Id> RuleNames<I> {
     where
         Key: Borrow<Q>,
     {
-        resolve_key(&self.keys, key, Borrow::borrow)
+        self.search(key).ok().map(I::from_index)
+    }
+
+    pub(super) fn search<Q: Ord + ?Sized>(&self, key: &Q) -> Result<usize, usize>
+    where
+        Key: Borrow<Q>,
+    {
+        self.keys
+            .binary_search_by(|candidate| candidate.borrow().cmp(key))
     }
 
     pub(crate) fn key(&self, id: I) -> &Key {
@@ -50,18 +66,6 @@ impl<I: Id> RuleNames<I> {
             id,
         }
     }
-}
-
-/// Resolve over a sorted catalog, including borrowed entries in standalone queries.
-pub(super) fn resolve_key<I: Id, T, Q: Ord + ?Sized>(
-    entries: &[T],
-    key: &Q,
-    entry_key: impl Fn(&T) -> &Q,
-) -> Option<I> {
-    entries
-        .binary_search_by(|entry| entry_key(entry).cmp(key))
-        .ok()
-        .map(I::from_index)
 }
 
 #[derive(Clone)]

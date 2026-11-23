@@ -1158,7 +1158,12 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                     !patrol_territory_allowed(game, owner, plot)
                         || matches!(a.base, Base::Carrier(_))
                             && !game.board.distance(p, plot).is_some_and(|d| {
-                                d <= rules.units[u.kind.as_str()].movement.max(0) as u32
+                                d <= rules
+                                    .units
+                                    .get_kind(&u.kind)
+                                    .expect("no entry found for key")
+                                    .movement
+                                    .max(0) as u32
                             })
                 }) {
                     let u = game.units.relocate(id, p).unwrap();
@@ -1182,7 +1187,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .filter(|(id, u)| {
             rules
                 .units
-                .get(u.kind.as_str())
+                .get_kind(&u.kind)
                 .is_some_and(|d| d.domain == Domain::Air)
                 && !game.systems.air.aircraft.contains_key(id)
         })

@@ -19,16 +19,18 @@ rule_kind!(
 
 impl UnitTypeNames {
     pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
-        Self::from_map(&rules.units)
-    }
-
-    pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
-        self.matches_map(&rules.units)
+        rules.units.names()
     }
 
     pub(crate) fn kind(self: &Arc<Self>, key: &str) -> UnitKind {
         self.resolve(key)
             .map_or_else(|| key.into(), |id| UnitKind(self.bound_key(id)))
+    }
+}
+
+impl UnitKind {
+    pub(super) fn id_for(&self, names: &Arc<UnitTypeNames>) -> Option<UnitTypeId> {
+        self.0.id_for(names)
     }
 }
 
@@ -51,7 +53,7 @@ impl<'r> CompiledUnits<'r> {
         names: Arc<UnitTypeNames>,
         construction: &CompiledConstruction<'r>,
     ) -> Self {
-        let names = if names.matches(rules) {
+        let names = if rules.units.has_names(&names) {
             names
         } else {
             UnitTypeNames::new(rules)
@@ -149,6 +151,7 @@ mod tests {
             ..Ruleset::default()
         };
         let first = rules_with_keys(&["before", "shared"]);
+        let matching = rules_with_keys(&["before", "shared"]);
         let second = rules_with_keys(&["shared", "wrong"]);
         let mut units = UnitStore::new();
         let first_names = units.bind_types(&first);
@@ -166,6 +169,15 @@ mod tests {
             serde_json::from_str::<UnitKind>("\"shared\"").unwrap(),
             bound
         );
+
+        let matching_names = units.bind_types(&matching);
+        assert!(!Arc::ptr_eq(&first_names, &matching_names));
+        assert!(matching.units.has_names(&matching_names));
+        assert_eq!(
+            units.get(unit).unwrap().kind.0.bound_id(&matching_names),
+            Some(UnitTypeId(1))
+        );
+        assert_eq!(units.get(unit).unwrap().kind.0.bound_id(&first_names), None);
 
         let removed = units.insert(Unit {
             kind: "before".into(),

@@ -1,20 +1,31 @@
 //! Definition order in ordinary Gathering Storm. Supplemental definitions follow in key order.
 
-use crate::model::Key;
+use crate::{
+    model::Key,
+    rules::{UnitCatalog, UnitDef},
+};
 use std::collections::BTreeMap;
 
 pub(crate) fn entries<'a, T>(
     catalog: &'a BTreeMap<Key, T>,
     order: &'static [&'static str],
 ) -> impl Iterator<Item = (&'a Key, &'a T)> + 'a {
+    ordered_entries(order, |key| catalog.get_key_value(key), catalog.iter())
+}
+
+pub(crate) fn unit_entries(catalog: &UnitCatalog) -> impl Iterator<Item = (&Key, &UnitDef)> {
+    ordered_entries(UNITS, |key| catalog.get_key_value(key), catalog.iter())
+}
+
+fn ordered_entries<'a, T: 'a>(
+    order: &'static [&'static str],
+    get: impl Fn(&str) -> Option<(&'a Key, &'a T)> + 'a,
+    entries: impl Iterator<Item = (&'a Key, &'a T)> + 'a,
+) -> impl Iterator<Item = (&'a Key, &'a T)> + 'a {
     order
         .iter()
-        .filter_map(|&key| catalog.get_key_value(key))
-        .chain(
-            catalog
-                .iter()
-                .filter(move |(key, _)| !order.contains(&key.as_str())),
-        )
+        .filter_map(move |&key| get(key))
+        .chain(entries.filter(move |(key, _)| !order.contains(&key.as_str())))
 }
 
 #[rustfmt::skip]
@@ -75,3 +86,23 @@ pub(crate) const CIVICS: &[&str] = &[
     "near_future_governance", "global_warming_mitigation", "smart_power_doctrine", "information_warfare",
     "exodus_imperative", "cultural_hegemony",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_quest_entries_keep_stock_rows_before_lexical_supplements() {
+        let units = ["warrior", "zzz_custom", "archer", "aaa_custom", "scout"]
+            .into_iter()
+            .map(|key| (key.to_owned(), UnitDef::default()))
+            .collect();
+        let ordered = unit_entries(&units)
+            .map(|(key, _)| key.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ordered,
+            ["scout", "warrior", "archer", "aaa_custom", "zzz_custom"]
+        );
+    }
+}

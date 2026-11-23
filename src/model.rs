@@ -1358,14 +1358,8 @@ impl UnitStore {
     }
 
     pub(crate) fn bind_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {
-        let names = match &self.names {
-            Some(names) if names.matches(rules) => Arc::clone(names),
-            _ => {
-                let names = UnitTypeNames::new(rules);
-                self.names = Some(Arc::clone(&names));
-                names
-            }
-        };
+        let names = rules.units.names();
+        self.names = Some(Arc::clone(&names));
         for (_, unit) in self.iter_mut() {
             unit.kind.bind(&names);
         }
