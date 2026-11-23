@@ -90,7 +90,7 @@ fn settle_captive_safety(
                 actions::apply_move(rules, game, actor, &attempt, plan, events);
                 None
             } else {
-                match query::movement::prepare_transit(rules, game, unit, &segment) {
+                match query::movement::prepare_transit(rules, game, unit, &segment, to) {
                     Ok(plan) => Some(actions::apply_transit(
                         rules, game, actor, &attempt, plan, events,
                     )),
@@ -116,6 +116,10 @@ fn settle_captive_safety(
                 },
             );
             if !moved {
+                break;
+            }
+            query::movement::settle_zone_of_control_after_move(rules, game, unit);
+            if query::movement::ordinary_move_stopped(rules, game, unit) {
                 break;
             }
             segment.clear();
@@ -527,6 +531,7 @@ fn ready_player(
         readiness.apply(game.units.get_mut(id).unwrap());
         if stock && let Some(state) = game.systems.tactics.units.get_mut(&id) {
             state.escort_has_moved = false;
+            state.moved_into_zone_of_control = false;
         }
     }
     if stock {

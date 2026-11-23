@@ -571,7 +571,13 @@ impl<'g> PlayerView<'g> {
     /// Whether the disclosed terrain cost fits the unit's remaining movement.
     /// An unseen step or unavailable cost may leave affordability unresolved.
     pub fn move_unit_affordability(&self, unit: UnitId, to: PlotId) -> Affordability {
-        movement::fact_affordability(self.rules, self.movement_facts(), unit, to)
+        movement::fact_affordability(
+            self.rules,
+            self.movement_facts(),
+            self.has_published_sightings(),
+            unit,
+            to,
+        )
     }
 
     /// Find a lowest estimated movement-cost route through charted plots.

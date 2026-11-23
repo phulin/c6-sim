@@ -39,6 +39,9 @@ pub struct UnitTactics {
     /// anchor stores the flag while linked, and a retained singleton keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub escort_has_moved: bool,
+    /// Ordinary Move To is blocked until this formation restores movement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved_into_zone_of_control: bool,
 }
 impl Default for UnitTactics {
     fn default() -> Self {
@@ -47,6 +50,7 @@ impl Default for UnitTactics {
             escort: None,
             escort_anchor_index: 0,
             escort_has_moved: false,
+            moved_into_zone_of_control: false,
         }
     }
 }
@@ -158,9 +162,9 @@ mod escorts;
 pub(crate) use escorts::{
     EscortGroup, active_group as active_escort, compatible_members as compatible_escort_members,
     group_from as escort_group_from, lends_movement as grants_escort_movement,
-    linked as is_escorted, mark_movement as mark_escort_movement,
+    linked as is_escorted, mark_movement as mark_escort_movement, moved_into_zone_of_control,
     movement_marked as escort_movement_marked, participants as movement_participants,
-    shared_movement as escort_movement_allowance,
+    set_zone_of_control_stop, shared_movement as escort_movement_allowance,
 };
 pub use escorts::{
     EscortMembership, detach_unit, escort, escort_compatible, escort_members, reciprocal_escort,

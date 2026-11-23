@@ -3137,9 +3137,9 @@ fn move_to_commits_the_same_hidden_stop_and_escort_budgets_as_an_ordinary_step()
         assert_eq!(clear.game.units.get(id).unwrap().plot, destination);
         let member = blocked.game.units.get(id).unwrap();
         assert_eq!(member.plot, line[0]);
-        assert!(member.movement.is_empty());
+        assert_eq!(member.movement, c6_sim::MovementPoints::from_whole(2));
         assert!(member.needs_orders());
-        assert_eq!(member.activity, UnitActivity::Active);
+        assert_eq!(member.activity, UnitActivity::Idle);
     }
     assert_eq!(blocked.game.rng, rng);
 }
@@ -3262,6 +3262,16 @@ fn move_to_follows_naval_routes_and_preserves_embarkation_transitions() {
         },
     )
     .unwrap();
+    let unit = land.game.units.get(warrior).unwrap();
+    assert_eq!(unit.plot, line[2]);
+    assert_eq!(unit.movement, c6_sim::MovementPoints::ONE);
+    assert_eq!(
+        unit.standing_order,
+        StandingOrder::MoveTo {
+            destination: line[3]
+        }
+    );
+    activate(&mut land);
     let unit = land.game.units.get(warrior).unwrap();
     assert_eq!(unit.plot, line[3]);
     assert!(!unit.embarked);
@@ -3432,7 +3442,11 @@ fn automate_exploration_stops_after_dedicated_sight_reveals_a_concealed_naval_un
         .unwrap();
     let explorer = sim.game.units.get(unit).unwrap();
     assert_eq!(explorer.plot, line[2]);
-    assert!(explorer.movement.is_empty()); // Ordinary naval zone of control.
+    assert_eq!(explorer.movement, MovementPoints::ONE);
+    assert!(
+        sim.validate(OWNER, &Command::MoveUnit { unit, to: line[1] })
+            .is_err()
+    );
     assert!(explorer.needs_orders());
     assert_eq!(explorer.attacks_remaining, 1);
     assert_eq!(sim.game.units.get(enemy).unwrap().hp, 100);
@@ -3530,7 +3544,7 @@ fn automate_exploration_commits_a_hidden_stop_before_civilian_capture() {
     assert_eq!(clear.game.units.get(unit).unwrap().plot, line[5]);
     let explorer = blocked.game.units.get(unit).unwrap();
     assert_eq!(explorer.plot, line[0]);
-    assert!(explorer.movement.is_empty());
+    assert_eq!(explorer.movement, c6_sim::MovementPoints::from_whole(2));
     assert!(explorer.needs_orders());
     assert_eq!(blocked.game.units.get(civilian).unwrap().owner, PlayerId(1));
     assert_eq!(blocked.game.rng, rng);
@@ -3711,7 +3725,7 @@ fn automate_exploration_discloses_a_blind_tribal_village_attempt_without_claimin
         .unwrap();
     let explorer = sim.game.units.get(unit).unwrap();
     assert_eq!(explorer.plot, line[0]);
-    assert!(explorer.movement.is_empty());
+    assert_eq!(explorer.movement, MovementPoints::from_whole(2));
     assert!(explorer.needs_orders());
     assert_eq!(sim.game.rng, rng);
     assert!(
@@ -3732,4 +3746,51 @@ fn automate_exploration_discloses_a_blind_tribal_village_attempt_without_claimin
     sim.execute(OWNER, Command::MoveUnit { unit, to: village })
         .unwrap();
     assert!(!sim.game.systems.npc.villages.contains(&village));
+}
+
+#[test]
+fn move_to_stops_on_zone_of_control_before_the_next_queued_edge() {
+    let (mut full, line) = move_to_fixture();
+    let unit = add(&mut full, OWNER, "warrior", line[0]);
+    let danger = full
+        .game
+        .board
+        .neighbors(line[1])
+        .into_iter()
+        .find(|&plot| !line.contains(&plot) && full.game.board.get(plot).unwrap().city.is_none())
+        .unwrap();
+    add(&mut full, PlayerId(1), "warrior", danger);
+    full.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
+    for &plot in &line[..=2] {
+        full.game.board.get_mut(plot).unwrap().road = c6_sim::RouteTier::Railroad;
+    }
+    visibility::refresh_visibility(&full.rules, &mut full.game);
+    let destination = line[2];
+    let command = Command::MoveTo { unit, destination };
+    let mut incremental = Simulator::new(full.rules.clone(), full.game.clone()).unwrap();
+    let hold = Command::SkipUnit { unit };
+    full.execute(OWNER, hold.clone()).unwrap();
+    let expected = full.execute(OWNER, command.clone()).unwrap();
+    {
+        let mut session = incremental.decision_session();
+        session.execute(OWNER, hold).unwrap();
+        let actual = session.execute(OWNER, command).unwrap();
+        assert_eq!(
+            serde_json::to_value(actual).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+    }
+    assert_eq!(
+        incremental.snapshot_json().unwrap(),
+        full.snapshot_json().unwrap()
+    );
+    let soldier = full.game.units.get(unit).unwrap();
+    assert_eq!(soldier.plot, line[1]);
+    assert_eq!(soldier.movement, MovementPoints::from_quarters(7));
+    assert_eq!(
+        soldier.standing_order,
+        StandingOrder::MoveTo { destination }
+    );
+    activate(&mut full);
+    assert_eq!(full.game.units.get(unit).unwrap().plot, destination);
 }

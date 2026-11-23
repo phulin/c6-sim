@@ -40,7 +40,8 @@ pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     }
     crate::trade::unit_removed(game, unit);
     crate::tactics::detach_unit(rules, game, unit);
-    game.units.remove(unit);
+    let lost = game.units.remove(unit).unwrap();
+    crate::query::movement::recheck_zone_of_control_after_unit_loss(rules, game, &lost);
     if let Some(player) = game.players.get_mut(owner) {
         player.units.retain(|id| *id != unit);
     }
@@ -229,6 +230,7 @@ pub(crate) fn transfer_unit(
 ) -> Result<(), String> {
     let old_owner = check_unit_transfer(game, unit, recipient, &transfer)?;
     crate::tactics::detach_unit(rules, game, unit);
+    crate::tactics::set_zone_of_control_stop(game, unit, false);
     game.players
         .get_mut(old_owner)
         .unwrap()

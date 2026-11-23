@@ -223,7 +223,8 @@ fn landing_preserves_one_point_for_an_actual_spread_and_replays() {
 fn installed_trait_and_unit_class_are_authoritative() {
     use c6_sim::civilization::{Ability, traits::Trait};
     for custom in [false, true] {
-        let (mut sim, id) = landing("missionary", Mp::ONE);
+        let budget = if custom { Mp::ONE } else { Mp::from_whole(4) };
+        let (mut sim, id) = landing("missionary", budget);
         let rules = std::sync::Arc::make_mut(&mut sim.rules);
         let mut leader = rules.leaders["gitarja"].clone();
         if custom {
@@ -239,18 +240,18 @@ fn installed_trait_and_unit_class_are_authoritative() {
                 .abilities
                 .retain(|a| !matches!(a, Ability::Rule(Trait::ExaltedGoddess)));
             rules.leaders.insert("gitarja".into(), leader);
-            cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ZERO);
+            cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ONE);
         }
     }
-    let (mut sim, id) = landing("warrior", Mp::ONE);
+    let (mut sim, id) = landing("warrior", Mp::from_whole(2));
     cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ZERO);
-    let (mut sim, id) = landing("missionary", Mp::ONE);
+    let (mut sim, id) = landing("missionary", Mp::from_whole(4));
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
         .get_mut("missionary")
         .unwrap()
         .class = c6_sim::rules::UnitClass::Civilian;
-    cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ZERO);
+    cross(&mut sim, id, TO, Mp::from_whole(3), Mp::ONE);
 }
 
 fn reject(sim: &mut Simulator, id: UnitId, to: PlotId) {

@@ -134,11 +134,9 @@ fn definition_owns_directional_capability_and_embarkation_still_spends() {
         query::movement_cost(&sim.rules, &sim.game, id, FROM).unwrap(),
         Mp::from_whole(3)
     );
-    assert!(sim.player_view().unwrap().allows(&command).unwrap());
-    sim.execute(ACTOR, command).unwrap();
-    assert!(sim.game.units.get(id).unwrap().embarked);
-    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
-    let (mut sim, id) = landing("redcoat", Mp::ONE);
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+    assert!(sim.execute(ACTOR, command).is_err());
+    let (mut sim, id) = landing("redcoat", Mp::from_whole(2));
     std::sync::Arc::make_mut(&mut sim.rules)
         .units
         .get_mut("redcoat")
@@ -268,7 +266,7 @@ fn redcoat_landing_respects_zoc_and_visible_occupancy() {
         .unwrap();
     unit(&mut sim, "warrior", enemy, RIVAL, Mp::from_whole(2));
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
-    check_step(&mut sim, id, Mp::ONE, Mp::ZERO);
+    check_step(&mut sim, id, Mp::ONE, Mp::ONE);
     let (mut sim, id) = landing("redcoat", Mp::ONE);
     unit(&mut sim, "warrior", TO, RIVAL, Mp::from_whole(2));
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
@@ -301,7 +299,7 @@ fn concealed_impassable_landing_stops_the_redcoat() {
     let rng = blocked.game.rng.clone();
     let outcome = blocked.execute(ACTOR, command).unwrap().movement.unwrap();
     assert_eq!(outcome.result, MovementResult::Stopped);
-    assert_eq!(outcome.remaining, Some(Mp::ZERO));
+    assert_eq!(outcome.remaining, Some(Mp::ONE));
     assert_eq!(blocked.game.units.get(id).unwrap().plot, FROM);
     assert_eq!(blocked.game.rng, rng);
 }
@@ -353,10 +351,17 @@ fn stock_redcoat_embarkation_and_escort_disembarkation_pay_their_directional_pri
         query::movement_cost(&sim.rules, &sim.game, id, TO).unwrap(),
         Mp::from_whole(3)
     );
-    assert!(sim.player_view().unwrap().allows(&command).unwrap());
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+    assert!(sim.execute(ACTOR, command.clone()).is_err());
+    assert_eq!(
+        sim.game.units.get(id).unwrap().movement,
+        Mp::from_quarters(3)
+    );
+    assert!(!sim.game.units.get(id).unwrap().embarked);
+    sim.game.units.get_mut(id).unwrap().movement = Mp::from_whole(2);
     sim.execute(ACTOR, command).unwrap();
-    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
     assert!(sim.game.units.get(id).unwrap().embarked);
+    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
 
     for initiator_is_peer in [false, true] {
         let (mut sim, id) = landing("redcoat", Mp::from_quarters(7));

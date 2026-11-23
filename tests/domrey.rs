@@ -1,3 +1,6 @@
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
+
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -256,12 +259,12 @@ fn domrey_capability_needs_remaining_movement_and_an_attack() {
 }
 
 #[test]
-fn domrey_zone_stops_land_movement_including_from_embarked_units() {
-    for (kind, embarked, river, expected) in [
-        ("domrey", false, false, Mp::ZERO),
-        ("trebuchet", false, false, Mp::ONE),
-        ("domrey", true, false, Mp::ZERO),
-        ("domrey", false, true, Mp::ONE),
+fn domrey_zone_stops_ordinary_land_movement_while_ashore() {
+    for (kind, embarked, river, stopped) in [
+        ("domrey", false, false, true),
+        ("trebuchet", false, false, false),
+        ("domrey", true, false, false),
+        ("domrey", false, true, false),
     ] {
         let mut sim = fixture();
         let mover = unit(&mut sim, "warrior", 0, ACTOR);
@@ -279,10 +282,6 @@ fn domrey_zone_stops_land_movement_including_from_embarked_units() {
         }
         sim.game.board.set_river(enemy_plot, PlotId(1), river);
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
-        assert_eq!(
-            query::zone_of_control(&sim.rules, &sim.game, ACTOR, PlotId(1)),
-            expected == Mp::ZERO
-        );
         let step = Command::MoveUnit {
             unit: mover,
             to: PlotId(1),
@@ -291,15 +290,15 @@ fn domrey_zone_stops_land_movement_including_from_embarked_units() {
         sim.execute(ACTOR, step).unwrap();
         assert_eq!(
             sim.game.units.get(mover).unwrap().movement,
-            expected,
+            Mp::ONE,
             "{kind}, embarked={embarked}, river={river}"
         );
         let next = Command::MoveUnit {
             unit: mover,
             to: PlotId(0),
         };
-        assert_eq!(offers_order(&sim, &next), expected != Mp::ZERO);
-        assert_eq!(sim.validate(ACTOR, &next).is_ok(), expected != Mp::ZERO);
+        assert_eq!(offers_order(&sim, &next), !stopped);
+        assert_eq!(sim.validate(ACTOR, &next).is_ok(), !stopped);
     }
 }
 
@@ -404,7 +403,12 @@ fn actual_embarkation_survives_snapshot_and_disembarkation_spends_movement() {
         unit: id,
         to: PlotId(0),
     };
-    assert!(offers_order(&restored, &disembark));
+    assert!(!offers_order(&restored, &disembark));
+    assert!(sim.validate(ACTOR, &disembark).is_err());
+    for replay in [&mut sim, &mut restored] {
+        owner_activation::next_activation(replay, ACTOR);
+        assert!(offers_order(replay, &disembark));
+    }
     sim.execute(ACTOR, disembark.clone()).unwrap();
     restored.execute(ACTOR, disembark).unwrap();
     assert_eq!(

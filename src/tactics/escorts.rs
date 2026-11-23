@@ -405,6 +405,29 @@ pub(crate) fn movement_marked(game: &Game, id: UnitId) -> bool {
         .is_some_and(|state| state.escort_has_moved)
 }
 
+pub(crate) fn moved_into_zone_of_control(game: &Game, id: UnitId) -> bool {
+    let anchor = group(game, id).map_or(id, |group| group.anchor);
+    game.systems
+        .tactics
+        .units
+        .get(&anchor)
+        .is_some_and(|state| state.moved_into_zone_of_control)
+}
+
+pub(crate) fn set_zone_of_control_stop(game: &mut Game, id: UnitId, stopped: bool) {
+    let anchor = group(game, id).map_or(id, |group| group.anchor);
+    if stopped {
+        game.systems
+            .tactics
+            .units
+            .entry(anchor)
+            .or_default()
+            .moved_into_zone_of_control = true;
+    } else if let Some(state) = game.systems.tactics.units.get_mut(&anchor) {
+        state.moved_into_zone_of_control = false;
+    }
+}
+
 fn personal_movement_spent(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     game.units
         .get(id)
@@ -425,10 +448,8 @@ fn set_movement_mark(game: &mut Game, id: UnitId, moved: bool) {
 }
 
 pub(crate) fn mark_movement(rules: &Ruleset, game: &mut Game, id: UnitId) {
-    if rules.id == STOCK_RULESET_ID
-        && let Some(group) = group(game, id)
-    {
-        set_movement_mark(game, group.anchor, true);
+    if rules.id == STOCK_RULESET_ID {
+        set_movement_mark(game, group(game, id).map_or(id, |group| group.anchor), true);
     }
 }
 
@@ -485,6 +506,7 @@ fn set_group(game: &mut Game, anchor: UnitId, members: Vec<UnitId>) {
         state.escort = Some(EscortMembership::Companion { anchor });
         state.escort_anchor_index = 0;
         state.escort_has_moved = false;
+        state.moved_into_zone_of_control = false;
     }
     let state = units.entry(anchor).or_default();
     state.escort = Some(EscortMembership::Anchor { companions });
@@ -503,6 +525,8 @@ impl Link {
         } = self;
         if rules.id == STOCK_RULESET_ID {
             let retained = group(game, incumbent);
+            let stopped =
+                moved_into_zone_of_control(game, retained.map_or(selected, |group| group.anchor));
             let moved = retained.map_or_else(
                 || {
                     movement_marked(game, selected)
@@ -518,6 +542,7 @@ impl Link {
             }
             set_group(game, anchor, members);
             set_movement_mark(game, anchor, moved);
+            set_zone_of_control_stop(game, anchor, stopped);
             return;
         }
         let original = active_group(rules, game, incumbent);
@@ -554,12 +579,15 @@ fn clear_member(game: &mut Game, id: UnitId) {
     state.escort = None;
     state.escort_anchor_index = 0;
     state.escort_has_moved = false;
+    state.moved_into_zone_of_control = false;
 }
 
 pub(super) fn unlink(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(group) = group(game, id) else { return };
     let mut anchor = group.anchor;
-    let moved = rules.id == STOCK_RULESET_ID && group.has_moved(rules, game);
+    let stock = rules.id == STOCK_RULESET_ID;
+    let moved = stock && group.has_moved(rules, game);
+    let stopped = stock && moved_into_zone_of_control(game, id);
     let remaining: Vec<_> = group
         .ordered_members()
         .filter(|&member| member != id)
@@ -583,6 +611,7 @@ pub(super) fn unlink(rules: &Ruleset, game: &mut Game, id: UnitId) {
         set_group(game, anchor, remaining);
     }
     set_movement_mark(game, anchor, moved);
+    set_zone_of_control_stop(game, anchor, stopped);
 }
 
 pub fn detach_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {

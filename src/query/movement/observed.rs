@@ -372,15 +372,30 @@ impl<'a> Facts<'a> {
         occupant: Occupant<'_>,
         definition: &UnitDef,
         target: ZoneOfControlTarget,
+        stock: bool,
     ) -> bool {
         self.game.units.get(occupant.id).is_some_and(|unit| {
-            target.source_projects(
-                definition,
-                unit.promotions.contains("suppression"),
-                occupant.embarked,
-                || self.at_war(occupant.owner),
-                |religion| religious_hostility(unit.religion, religion),
-            )
+            let suppression = unit.promotions.contains("suppression");
+            let at_war = || self.at_war(occupant.owner);
+            let hostile_faith = |religion| religious_hostility(unit.religion, religion);
+            if stock {
+                target.stock_source_projects(
+                    occupant.kind,
+                    definition,
+                    suppression,
+                    occupant.embarked,
+                    at_war,
+                    hostile_faith,
+                )
+            } else {
+                target.source_projects(
+                    definition,
+                    suppression,
+                    occupant.embarked,
+                    at_war,
+                    hostile_faith,
+                )
+            }
         })
     }
 }
@@ -668,7 +683,7 @@ mod tests {
     #[test]
     fn borrowed_navigation_resolves_disclosed_zone_of_control_and_ignores_hidden_units() {
         let (rules, mut game, from, to) = fixture();
-        let id = unit(&mut game, ACTOR, "warrior", from);
+        let id = unit(&mut game, ACTOR, "builder", from);
         let hostile_plot = game
             .board
             .neighbors(to)

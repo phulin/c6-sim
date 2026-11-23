@@ -1543,8 +1543,12 @@ fn apply_move_with_passage(
         query::movement::StepPlan::Stop { companions } => {
             for id in std::iter::once(unit).chain(companions) {
                 let member = game.units.get_mut(id).unwrap();
-                member.mark_activity();
-                member.movement = crate::MovementPoints::ZERO;
+                if rules.id == crate::content::STOCK_RULESET_ID {
+                    member.resume_attention();
+                } else {
+                    member.mark_activity();
+                    member.movement = crate::MovementPoints::ZERO;
+                }
             }
             crate::visibility::reveal_attempted_plot(rules, game, actor, to);
             events.push(format!("Unit {} movement stopped at {}", unit.0, to.0));
@@ -2037,7 +2041,7 @@ fn melee_remove_exposed_support(
     }
     // The defeat is complete. Advance only if the ordinary step can be made.
     if let Ok(plan @ query::movement::StepPlan::Move { .. }) =
-        query::movement::prepare_step(rules, game, id, to)
+        query::movement::prepare_placement(rules, game, id, to, to)
     {
         apply_move(
             rules,

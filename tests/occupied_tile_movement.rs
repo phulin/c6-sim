@@ -450,6 +450,7 @@ fn hidden_exit_blocker_stops_the_passage_without_effects_on_the_waypoint() {
         Some(line[1..=2].to_vec())
     );
     let rng = sim.game.rng.clone();
+    let budget = sim.game.units.get(unit).unwrap().movement;
     let report = sim
         .execute(
             ACTOR,
@@ -466,7 +467,7 @@ fn hidden_exit_blocker_stops_the_passage_without_effects_on_the_waypoint() {
             .any(|line| line.contains("movement stopped"))
     );
     assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
-    assert!(sim.game.units.get(unit).unwrap().movement.is_empty());
+    assert_eq!(sim.game.units.get(unit).unwrap().movement, budget);
     assert_eq!(sim.game.units.get(hostile).unwrap().plot, line[2]);
     assert_eq!(sim.game.rng, rng);
 }

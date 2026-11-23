@@ -1135,7 +1135,7 @@ fn actual_unit_kill_contributes_and_overlapping_coalition_borders_restore_origin
 }
 
 #[test]
-fn emergency_movement_adjusts_before_cost_and_never_restores_a_zoc_stop() {
+fn emergency_movement_adjusts_before_cost_and_respects_zone_of_control() {
     for (wooded_hill, river, zoc, partial, paired) in [
         (true, false, false, false, false), // Exactly exhaust newly available three MP.
         (true, true, false, false, false),  // Full-budget exception pays all on five-MP step.
@@ -1200,7 +1200,11 @@ fn emergency_movement_adjusts_before_cost_and_never_restores_a_zoc_stop() {
             for id in std::iter::once(own).chain(peer) {
                 assert_eq!(
                     sim.game.units.get(id).unwrap().movement,
-                    MovementPoints::ZERO
+                    if zoc {
+                        MovementPoints::from_whole(2)
+                    } else {
+                        MovementPoints::ZERO
+                    }
                 );
                 assert_eq!(
                     sim.game.units.get(id).unwrap().movement_start,
@@ -1208,13 +1212,20 @@ fn emergency_movement_adjusts_before_cost_and_never_restores_a_zoc_stop() {
                 );
                 assert_eq!(sim.game.units.get(id).unwrap().plot, PlotId(2));
             }
+            if zoc {
+                let retreat = Command::MoveUnit {
+                    unit: own,
+                    to: PlotId(1),
+                };
+                assert!(sim.validate(PlayerId(1), &retreat).is_err());
+            }
             let _ = restore(&rules, sim.game);
         }
     }
 }
 
 #[test]
-fn announced_emergency_hides_pending_members_and_hidden_failed_step_stays_exhausted() {
+fn announced_emergency_hides_pending_members_and_a_failed_step_preserves_movement() {
     let (rules, mut game) = fixture();
     city(&mut game, 0, 200);
     nuclear_opportunity(&mut game);
@@ -1256,7 +1267,7 @@ fn announced_emergency_hides_pending_members_and_hidden_failed_step_stays_exhaus
     );
     let mut game = sim.game;
     let own = unit(&mut game, 1, "warrior", 1);
-    // An unseen obstruction must exhaust the attempt without granting territory movement.
+    // The failed attempt must preserve its budget and skip the destination grant.
     game.board.get_mut(PlotId(2)).unwrap().terrain = Terrain::Mountain;
     game.board.get_mut(PlotId(2)).unwrap().owner = Some(PlayerId(0));
     game.active_player = PlayerId(1);
@@ -1282,7 +1293,7 @@ fn announced_emergency_hides_pending_members_and_hidden_failed_step_stays_exhaus
     assert_eq!(sim.game.units.get(own).unwrap().plot, PlotId(1));
     assert_eq!(
         sim.game.units.get(own).unwrap().movement,
-        MovementPoints::ZERO
+        MovementPoints::from_whole(2)
     );
 }
 

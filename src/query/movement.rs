@@ -39,7 +39,6 @@ pub struct MovementCostProfile {
 pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<MovementCostProfile> {
     let unit = game.units.get(id)?;
     let definition = rules.units.get(unit.kind.as_str())?;
-    let class = definition.class;
     let transition_cost = crate::civilization::complete::embark_movement_cost(rules, game, id)
         .map(MovementPoints::from_whole)
         .or_else(|| {
@@ -61,18 +60,48 @@ pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Movement
             transition_cost
         },
         land_transition: definition.domain == Domain::Land,
-        affected_by_zone_of_control: !crate::tactics::ignores_zoc(game, id)
-            && !matches!(
-                class,
-                UnitClass::LightCavalry
-                    | UnitClass::HeavyCavalry
-                    | UnitClass::Civilian
-                    | UnitClass::Support
-                    | UnitClass::NavalRaider
-            ),
+        affected_by_zone_of_control: !ignores_zone_of_control(rules, game, id, unit, definition),
         ignores_terrain: crate::religion::movement_ignores_terrain(game, unit),
         ignores_hills: crate::geography::ignores_hills(game, id),
     })
+}
+
+fn ignores_zone_of_control(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    definition: &UnitDef,
+) -> bool {
+    tactics::ignores_zoc(game, id)
+        || matches!(
+            definition.class,
+            UnitClass::LightCavalry | UnitClass::HeavyCavalry | UnitClass::NavalRaider
+        )
+        || if rules.id == STOCK_RULESET_ID {
+            matches!(
+                unit.kind.as_str(),
+                "viking_longship"
+                    | "war_cart"
+                    | "keshig"
+                    | "maryannu_chariot_archer"
+                    | "saka_horse_archer"
+                    | "barbarian_horse_archer"
+            )
+        } else {
+            matches!(definition.class, UnitClass::Civilian | UnitClass::Support)
+        }
+}
+
+fn formation_ignores_zone_of_control(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+    rules.id == STOCK_RULESET_ID
+        && tactics::movement_participants(game, id).any(|member| {
+            game.units.get(member).is_some_and(|unit| {
+                rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+                    ignores_zone_of_control(rules, game, member, unit, definition)
+                })
+            })
+        })
 }
 
 struct StepTerrain<'a> {
@@ -135,7 +164,7 @@ fn religious_hostility(projector: Option<ReligionId>, target: ReligionId) -> boo
 #[derive(Clone, Copy)]
 pub(super) enum ZoneOfControlTarget {
     Military(Domain),
-    Religious(ReligionId),
+    Religious(ReligionId, Domain),
 }
 
 impl ZoneOfControlTarget {
@@ -146,7 +175,9 @@ impl ZoneOfControlTarget {
             definition.domain
         };
         match definition.class {
-            UnitClass::Religious if domain == Domain::Land => unit.religion.map(Self::Religious),
+            UnitClass::Religious if domain == Domain::Land => {
+                unit.religion.map(|faith| Self::Religious(faith, domain))
+            }
             UnitClass::Religious => None,
             _ => Some(Self::Military(domain)),
         }
@@ -161,9 +192,9 @@ impl ZoneOfControlTarget {
         religious_hostility: impl FnOnce(ReligionId) -> bool,
     ) -> bool {
         match self {
-            Self::Religious(religion) => {
+            Self::Religious(religion, domain) => {
                 definition.class == UnitClass::Religious
-                    && definition.domain == Domain::Land
+                    && definition.domain == domain
                     && !embarked
                     && religious_hostility(religion)
             }
@@ -182,6 +213,33 @@ impl ZoneOfControlTarget {
         }
     }
 
+    fn stock_source_projects(
+        self,
+        kind: &str,
+        definition: &UnitDef,
+        suppression: bool,
+        embarked: bool,
+        at_war: impl FnOnce() -> bool,
+        religious_hostility: impl FnOnce(ReligionId) -> bool,
+    ) -> bool {
+        match self {
+            Self::Religious(faith, domain) => {
+                definition.class == UnitClass::Religious
+                    && definition.domain == domain
+                    && religious_hostility(faith)
+            }
+            Self::Military(domain) => {
+                !embarked
+                    && definition.domain == domain
+                    && definition.class != UnitClass::Religious
+                    && (definition.exerts_zone_of_control
+                        || suppression
+                        || stock_unit_projects(kind, definition.class))
+                    && at_war()
+            }
+        }
+    }
+
     fn crosses_edge(
         self,
         river: impl FnOnce() -> bool,
@@ -190,9 +248,25 @@ impl ZoneOfControlTarget {
     ) -> bool {
         match self {
             Self::Military(Domain::Sea) => naval_edge(),
-            Self::Military(Domain::Land) | Self::Religious(_) => !river() && land_edge(),
+            Self::Military(Domain::Land) | Self::Religious(..) => !river() && land_edge(),
             Self::Military(Domain::Air) => false,
         }
+    }
+}
+
+fn stock_unit_projects(kind: &str, class: UnitClass) -> bool {
+    match class {
+        UnitClass::Melee
+        | UnitClass::AntiCavalry
+        | UnitClass::LightCavalry
+        | UnitClass::HeavyCavalry
+        | UnitClass::NavalMelee
+        | UnitClass::NavalRanged
+        | UnitClass::NavalCarrier
+        | UnitClass::GiantDeathRobot => true,
+        UnitClass::Recon => matches!(kind, "scout" | "okihtcitaw" | "highlander"),
+        UnitClass::NavalRaider => matches!(kind, "privateer" | "sea_dog" | "barbary_corsair"),
+        _ => false,
     }
 }
 
@@ -231,6 +305,282 @@ pub(super) fn truth_zone_of_control(
             )
             && include(id)
     })
+}
+
+fn member_can_attack(rules: &Ruleset, unit: &Unit) -> bool {
+    !matches!(unit.kind.as_str(), "missionary" | "guru")
+        && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+            definition.melee > 0
+                || definition.ranged > 0
+                || definition.bombard > 0
+                || unit.religious_strength > 0
+        })
+}
+
+pub(crate) fn ordinary_move_stopped(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+    rules.id == STOCK_RULESET_ID && tactics::moved_into_zone_of_control(game, id)
+}
+
+fn control_member(game: &Game, id: UnitId) -> UnitId {
+    tactics::escort_group_from(&game.systems.tactics.units, id)
+        .ok()
+        .flatten()
+        .and_then(|group| group.ordered_members().next())
+        .unwrap_or(id)
+}
+
+fn stock_control_domain<'a>(
+    rules: &Ruleset,
+    members: impl Iterator<Item = (&'a Unit, bool)>,
+) -> Option<Domain> {
+    let mut land = false;
+    let mut sea = false;
+    for (member, embarked) in members {
+        if embarked {
+            return Some(Domain::Sea);
+        }
+        match rules.units.get_kind(&member.kind)?.domain {
+            Domain::Land => land = true,
+            Domain::Sea => sea = true,
+            Domain::Air => {}
+        }
+    }
+    Some(if land {
+        Domain::Land
+    } else if sea {
+        Domain::Sea
+    } else {
+        Domain::Air
+    })
+}
+
+fn stock_control_target(
+    rules: &Ruleset,
+    mover: &Unit,
+    domain: Domain,
+) -> Option<ZoneOfControlTarget> {
+    let definition = rules.units.get_kind(&mover.kind)?;
+    if definition.class == UnitClass::Religious {
+        mover
+            .religion
+            .map(|faith| ZoneOfControlTarget::Religious(faith, domain))
+    } else {
+        Some(ZoneOfControlTarget::Military(domain))
+    }
+}
+
+fn current_control_domain(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Domain> {
+    stock_control_domain(
+        rules,
+        tactics::movement_participants(game, id)
+            .filter_map(|member| game.units.get(member).map(|unit| (unit, unit.embarked))),
+    )
+}
+
+fn projectors_on_adjacent_plots(
+    geometry: HexGeometry,
+    (to, exception): (PlotId, Option<PlotId>),
+    mut projects: impl FnMut(PlotId) -> bool,
+    open: impl FnOnce() -> bool,
+) -> bool {
+    let mut neighbors = [PlotId(0); 6];
+    geometry
+        .neighbors_into(to, &mut neighbors)
+        .iter()
+        .copied()
+        .find(|&plot| projects(plot))
+        .is_some_and(|plot| !(exception == Some(plot) && open()))
+}
+
+fn stock_truth_zone_of_control(
+    rules: &Ruleset,
+    game: &Game,
+    (id, mover): (UnitId, &Unit),
+    (to, exception): (PlotId, Option<PlotId>),
+    domain: Domain,
+    include: impl Fn(UnitId) -> bool,
+) -> bool {
+    let target = stock_control_target(rules, mover, domain);
+    let geometry = game.board.geometry();
+    let mut buffer = [PlotId(0); 6];
+    let neighbors = geometry.neighbors_into(to, &mut buffer);
+    let unit_projectors = OnceCell::<[bool; 6]>::new();
+    let projects_from_unit = |plot| {
+        target.is_some_and(|target| {
+            let sources = unit_projectors.get_or_init(|| {
+                let mut sources = [false; 6];
+                for (id, unit) in game.units.iter() {
+                    if unit.owner == mover.owner || unit.hp <= 0 {
+                        continue;
+                    }
+                    let Some(index) = neighbors.iter().position(|&plot| plot == unit.plot) else {
+                        continue;
+                    };
+                    if sources[index]
+                        || game.board.is_river_crossing(unit.plot, to)
+                            && game
+                                .board
+                                .get(unit.plot)
+                                .is_none_or(|tile| tile.city.is_none())
+                    {
+                        continue;
+                    }
+                    sources[index] = rules.units.get_kind(&unit.kind).is_some_and(|source| {
+                        target.stock_source_projects(
+                            &unit.kind,
+                            source,
+                            unit.promotions.contains("suppression"),
+                            unit.embarked,
+                            || super::at_war(game, mover.owner, unit.owner),
+                            |faith| religious_hostility(unit.religion, faith),
+                        )
+                    }) && include(id);
+                }
+                sources
+            });
+            neighbors
+                .iter()
+                .position(|&neighbor| neighbor == plot)
+                .is_some_and(|index| sources[index])
+        })
+    };
+    projectors_on_adjacent_plots(
+        geometry,
+        (to, exception),
+        |plot| {
+            enemy_defensible_district(rules, game, mover.owner, plot) || projects_from_unit(plot)
+        },
+        || stock_control_destination_open(rules, game, id, to, |_| true),
+    )
+}
+
+fn stock_control_destination_open(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+    visible_foreigner: impl Fn(UnitId) -> bool,
+) -> bool {
+    // The ordinary plot limit is one. One qualifying occupant for any member is enough.
+    !tactics::movement_participants(game, id).any(|member| {
+        let Some(mover) = game.units.get(member).filter(|unit| unit.hp > 0) else {
+            return false;
+        };
+        let Some(definition) = rules.units.get_kind(&mover.kind) else {
+            return false;
+        };
+        game.units.iter().any(|(other, unit)| {
+            if other == member
+                || unit.plot != to
+                || unit.hp <= 0
+                || unit.kind == "spy"
+                || crate::trade::is_trader(&unit.kind)
+            {
+                return false;
+            }
+            let Some(other_definition) = rules.units.get_kind(&unit.kind) else {
+                return false;
+            };
+            let same_layer = (definition.class == UnitClass::Religious)
+                == (other_definition.class == UnitClass::Religious);
+            same_layer
+                && other_definition.domain != Domain::Air
+                && if mover.owner == unit.owner {
+                    definition.domain == other_definition.domain
+                        && definition.formation_class() == other_definition.formation_class()
+                } else {
+                    !super::at_war(game, mover.owner, unit.owner)
+                        && visible_foreigner(other)
+                        && (definition.class != UnitClass::Religious
+                            || mover.religion == unit.religion)
+                }
+        })
+    })
+}
+
+fn stock_step_zoc(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+    destination: PlotId,
+) -> bool {
+    if formation_ignores_zone_of_control(rules, game, id) {
+        return false;
+    }
+    game.units
+        .get(control_member(game, id))
+        .zip(current_control_domain(rules, game, id))
+        .is_some_and(|(mover, domain)| {
+            stock_truth_zone_of_control(
+                rules,
+                game,
+                (id, mover),
+                (to, Some(destination)),
+                domain,
+                |source| crate::visibility::unit_visible(rules, game, mover.owner, source),
+            )
+        })
+}
+
+fn formation_in_zone_of_control(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+    !formation_ignores_zone_of_control(rules, game, id)
+        && game
+            .units
+            .get(control_member(game, id))
+            .zip(current_control_domain(rules, game, id))
+            .is_some_and(|(mover, domain)| {
+                stock_truth_zone_of_control(
+                    rules,
+                    game,
+                    (id, mover),
+                    (mover.plot, None),
+                    domain,
+                    |source| crate::visibility::unit_visible(rules, game, mover.owner, source),
+                )
+            })
+}
+
+pub(crate) fn settle_zone_of_control_after_move(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    if rules.id == STOCK_RULESET_ID && formation_in_zone_of_control(rules, game, id) {
+        tactics::set_zone_of_control_stop(game, id, true);
+    }
+}
+
+pub(crate) fn recheck_zone_of_control_after_unit_loss(
+    rules: &Ruleset,
+    game: &mut Game,
+    lost: &Unit,
+) {
+    if rules.id != STOCK_RULESET_ID || lost.kind == "spy" || crate::trade::is_trader(&lost.kind) {
+        return;
+    }
+    let layer = |unit: &Unit| {
+        rules.units.get_kind(&unit.kind).map(|definition| {
+            (
+                definition.domain == Domain::Air,
+                definition.class == UnitClass::Religious,
+            )
+        })
+    };
+    let lost_layer = layer(lost);
+    let cleared: Vec<_> = game
+        .systems
+        .tactics
+        .units
+        .iter()
+        .filter(|(_, state)| state.moved_into_zone_of_control)
+        .filter_map(|(&id, _)| {
+            let unit = game.units.get(control_member(game, id))?;
+            (game.board.distance(lost.plot, unit.plot) == Some(1)
+                && layer(unit) == lost_layer
+                && !formation_in_zone_of_control(rules, game, id))
+            .then_some(id)
+        })
+        .collect();
+    for id in cleared {
+        tactics::set_zone_of_control_stop(game, id, false);
+    }
 }
 
 pub(crate) fn route_edge_cost(from: &Plot, to: &Plot, river: bool) -> Option<MovementPoints> {
@@ -309,6 +659,14 @@ impl StepCost {
             .map_or(Some(self), |open| open.then(|| Self::tunnel(self.stop)))
     }
 
+    fn stock_settlement(mut self, remaining: MovementPoints, can_attack: bool) -> Self {
+        if self.stop && !can_attack {
+            self.price = self.price.max(remaining);
+        }
+        self.stop = false;
+        self
+    }
+
     fn remaining(self, budget: MovementPoints) -> MovementPoints {
         if self.stop {
             MovementPoints::ZERO
@@ -329,12 +687,12 @@ impl StepCost {
 #[derive(Clone, Copy)]
 enum StepPricing {
     Individual,
-    RedcoatShore,
+    StockIndividual,
     StockFormation { escort_mobility: bool },
 }
 
 impl StepPricing {
-    fn for_unit(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> Self {
+    fn for_unit(rules: &Ruleset, game: &Game, id: UnitId) -> Self {
         if rules.id != STOCK_RULESET_ID {
             return Self::Individual;
         }
@@ -343,13 +701,13 @@ impl StepPricing {
                 escort_mobility: tactics::grants_escort_movement(rules, game, id),
             }
         } else {
-            Self::for_individual(rules, unit)
+            Self::for_individual(rules)
         }
     }
 
-    fn for_individual(rules: &Ruleset, unit: &Unit) -> Self {
-        if rules.id == STOCK_RULESET_ID && unit.kind == "redcoat" {
-            Self::RedcoatShore
+    fn for_individual(rules: &Ruleset) -> Self {
+        if rules.id == STOCK_RULESET_ID {
+            Self::StockIndividual
         } else {
             Self::Individual
         }
@@ -480,9 +838,7 @@ fn step_cost(
                 stock_price = Some(phases);
                 phases.price()
             }
-            StepPricing::RedcoatShore
-                if !to_water && directional_cost == Some(MovementPoints::ONE) =>
-            {
+            StepPricing::StockIndividual if directional_cost != Some(MovementPoints::ZERO) => {
                 StockEdgePrice::new(unit, profile, step, false, shore_discount, false).price()
             }
             _ => directional_cost.unwrap_or_else(|| {
@@ -548,13 +904,38 @@ pub(super) fn truth_cost(
     id: UnitId,
     to: PlotId,
 ) -> Result<MovementPoints, String> {
+    let unit = game.units.get(id).ok_or("unknown unit")?;
     let mut cost = member_cost(rules, game, id, to, false)?.0;
     for peer in tactics::movement_participants(game, id).skip(1) {
         cost = cost.combine(member_cost(rules, game, peer, to, false)?.0);
     }
-    cost.with_tunnel()
-        .map(|cost| cost.price)
-        .ok_or_else(|| "known tunnel route is obstructed".into())
+    let mut cost = cost
+        .with_tunnel()
+        .ok_or("known tunnel route is obstructed")?;
+    if rules.id == STOCK_RULESET_ID && stock_step_zoc(rules, game, id, to, to) {
+        cost.stop = true;
+        let delta = emergency_movement_delta(game, unit, to);
+        let group = tactics::active_escort(rules, game, id);
+        let budget = group.map_or_else(
+            || unit.movement.with_whole_bonus(delta),
+            |group| formation_movement(rules, game, group, delta, |id| game.units.get(id).unwrap()),
+        );
+        let max = group.map_or_else(
+            || movement_start(rules, game, id, unit).unwrap_or_default(),
+            |group| {
+                group.movement_allowance(rules, game, |id| {
+                    crate::readiness::stored_allowance(rules, game, id)
+                })
+            },
+        );
+        let can_attack = tactics::movement_participants(game, id).any(|id| {
+            game.units
+                .get(id)
+                .is_some_and(|unit| member_can_attack(rules, unit))
+        });
+        cost = cost.stock_settlement(if budget.is_empty() { max } else { budget }, can_attack);
+    }
+    Ok(cost.price)
 }
 
 /// Nominal price of a passable adjacent terrain edge, before occupancy and borders.
@@ -578,7 +959,7 @@ pub(crate) fn direct_terrain_price(
             unit,
             profile,
             &step,
-            StepPricing::for_individual(rules, unit),
+            StepPricing::for_individual(rules),
             false,
         )
         .price
@@ -680,6 +1061,19 @@ pub(crate) fn prepare_step(
     id: UnitId,
     to: PlotId,
 ) -> Result<StepPlan, String> {
+    if ordinary_move_stopped(rules, game, id) {
+        return Err("unit movement is stopped by Zone of Control until its next turn".into());
+    }
+    prepare_placement(rules, game, id, to, to)
+}
+
+pub(crate) fn prepare_placement(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+    destination: PlotId,
+) -> Result<StepPlan, String> {
     let unit = game.units.get(id).ok_or("unknown unit")?;
     if !crate::unit_orders::has_route_domain(rules, unit) {
         return Err("unit requires a domain-specific movement order".into());
@@ -747,7 +1141,7 @@ pub(crate) fn prepare_step(
             }
         }
     }
-    match resolve_step(rules, game, id, to, visible, group) {
+    match resolve_step(rules, game, id, (to, destination), visible, group) {
         Ok(plan) => Ok(plan),
         Err(_) if !visible || observed_tunnel && !truth_tunnel(rules, game, unit.plot, to) => {
             Ok(stopped_step(game, id))
@@ -766,7 +1160,7 @@ fn resolve_step(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
-    to: PlotId,
+    (to, destination): (PlotId, PlotId),
     visible: bool,
     group: Option<tactics::EscortGroup<'_>>,
 ) -> Result<StepPlan, String> {
@@ -776,7 +1170,7 @@ fn resolve_step(
         cost = cost.combine(peer_cost);
         hidden_block |= peer_block;
     }
-    let cost = cost
+    let mut cost = cost
         .with_tunnel()
         .ok_or("known tunnel route is obstructed")?;
     if let Some(group) = group {
@@ -794,13 +1188,28 @@ fn resolve_step(
             return Err("destination would break the escort formation".into());
         }
     }
-    let stock_group = group.filter(|_| rules.id == STOCK_RULESET_ID);
-    if let Some(group) = stock_group {
-        let lead = game.units.get(id).unwrap();
-        let delta = emergency_movement_delta(game, lead, to);
-        let budget = formation_movement(rules, game, group, delta, |member| {
-            game.units.get(member).unwrap()
+    let stock = rules.id == STOCK_RULESET_ID;
+    let stock_group = group.filter(|_| stock);
+    let lead = game.units.get(id).unwrap();
+    let delta = emergency_movement_delta(game, lead, to);
+    let budget = stock_group.map_or_else(
+        || lead.movement.with_whole_bonus(delta),
+        |group| {
+            formation_movement(rules, game, group, delta, |member| {
+                game.units.get(member).unwrap()
+            })
+        },
+    );
+    if stock && stock_step_zoc(rules, game, id, to, destination) {
+        cost.stop = true;
+        let can_attack = tactics::movement_participants(game, id).any(|id| {
+            game.units
+                .get(id)
+                .is_some_and(|unit| member_can_attack(rules, unit))
         });
+        cost = cost.stock_settlement(budget, can_attack);
+    }
+    if let Some(group) = stock_group {
         if formation_affordability(Some(cost), budget, group.has_moved(rules, game))
             != Affordability::Affordable
         {
@@ -962,7 +1371,17 @@ pub(crate) fn quote_homeland_step(
         Entry::Known(landing) => landing,
         Entry::HiddenBlock => Landing::Open,
     };
-    let step = member_step(rules, game, id, unit, to, cost.with_tunnel()?).ok()?;
+    let mut cost = cost.with_tunnel()?;
+    let stock_stop = rules.id == STOCK_RULESET_ID && stock_step_zoc(rules, game, id, to, to);
+    if stock_stop {
+        cost.stop = true;
+        cost = cost.stock_settlement(unit.movement, member_can_attack(rules, unit));
+    }
+    let mut step = member_step(rules, game, id, unit, to, cost).ok()?;
+    if stock_stop {
+        // A one-turn homeland search can end here, but cannot continue from this tile.
+        step.remaining = MovementPoints::ZERO;
+    }
     Some((step, landing))
 }
 
@@ -1050,8 +1469,8 @@ fn member_cost_for(
         return Err("destination is impassable, closed, or occupied".into());
     }
     let step = truth_step_terrain(rules, game, unit, to, definition.domain)?;
-    // Zone of control affects the actual remainder, never affordability.
-    let zone_of_control = profile.affected_by_zone_of_control
+    let zone_of_control = rules.id != STOCK_RULESET_ID
+        && profile.affected_by_zone_of_control
         && ZoneOfControlTarget::target(
             definition,
             unit,
@@ -1062,7 +1481,7 @@ fn member_cost_for(
         .is_some_and(|target| truth_zone_of_control(rules, game, unit.owner, to, target, |_| true));
     Ok((
         {
-            let pricing = StepPricing::for_unit(rules, game, id, unit);
+            let pricing = StepPricing::for_unit(rules, game, id);
             let mut ordinary = step_cost(unit, profile, &step, pricing, zone_of_control);
             let formation = matches!(pricing, StepPricing::StockFormation { .. });
             let knows_tunnel = definition.domain == Domain::Land
@@ -1154,8 +1573,10 @@ fn personal_step_affordability(
     remaining: MovementPoints,
     allowance: Option<MovementPoints>,
 ) -> Affordability {
-    if rules.id == STOCK_RULESET_ID && tactics::escort_movement_marked(game, id) {
-        formation_affordability(cost, remaining, true)
+    if rules.id == STOCK_RULESET_ID {
+        let has_moved = tactics::escort_movement_marked(game, id)
+            || allowance.is_some_and(|full| remaining < full);
+        formation_affordability(cost, remaining, has_moved)
     } else {
         member_affordability(cost, remaining, allowance)
     }
@@ -1207,12 +1628,49 @@ fn fact_zone_of_control(
         facts.units_at_with_publication(rules, from, published, |occupant| {
             occupant.owner != facts.actor()
                 && occupant.hp > 0
-                && rules
-                    .units
-                    .get(occupant.kind)
-                    .is_some_and(|definition| facts.projects_zoc(occupant, definition, target))
+                && rules.units.get(occupant.kind).is_some_and(|definition| {
+                    facts.projects_zoc(occupant, definition, target, false)
+                })
         })
     })
+}
+
+fn stock_fact_zone_of_control(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    published: bool,
+    (id, mover): (UnitId, &Unit),
+    (to, exception): (PlotId, Option<PlotId>),
+    domain: Domain,
+) -> bool {
+    let target = stock_control_target(rules, mover, domain);
+    let Some(geometry) = facts.geometry() else {
+        return false;
+    };
+    projectors_on_adjacent_plots(
+        geometry,
+        (to, exception),
+        |plot| {
+            facts.visible(plot)
+                && (enemy_defensible_district(rules, facts.game, mover.owner, plot)
+                    || target.is_some_and(|target| {
+                        (!facts.river(plot, to)
+                            || facts.tile(plot).is_some_and(|tile| tile.city.is_some()))
+                            && facts.units_at_with_publication(rules, plot, published, |unit| {
+                                unit.owner != facts.actor()
+                                    && unit.hp > 0
+                                    && rules.units.get(unit.kind).is_some_and(|definition| {
+                                        facts.projects_zoc(unit, definition, target, true)
+                                    })
+                            })
+                    }))
+        },
+        || {
+            stock_control_destination_open(rules, facts.game, id, to, |foreign| {
+                facts.units_at_with_publication(rules, to, published, |unit| unit.id == foreign)
+            })
+        },
+    )
 }
 
 /// Land Zone of Control as seen by the actor considering a Paradrop launch.
@@ -1402,7 +1860,7 @@ fn fact_step_cost(
         return Some(StepCost::tunnel(false));
     }
     let step = fact_step_terrain(rules, facts, unit, to, profile)?;
-    let pricing = StepPricing::for_unit(rules, facts.game, id, unit);
+    let pricing = StepPricing::for_unit(rules, facts.game, id);
     let mut ordinary = step_cost(unit, profile, &step, pricing, false);
     if adjacent && matches!(pricing, StepPricing::StockFormation { .. }) {
         ordinary.adjacent_tunnel_operational = tunnel().then_some(true);
@@ -1442,7 +1900,7 @@ pub(crate) fn borrowed_direct_terrain_price(
             unit,
             profile,
             &step,
-            StepPricing::for_individual(rules, unit),
+            StepPricing::for_individual(rules),
             false,
         )
         .price
@@ -1542,6 +2000,7 @@ fn fact_embarked_after(rules: &Ruleset, facts: Facts<'_>, unit: &Unit, to: PlotI
 pub(crate) fn fact_affordability(
     rules: &Ruleset,
     facts: Facts<'_>,
+    published: bool,
     id: UnitId,
     to: PlotId,
 ) -> Affordability {
@@ -1562,7 +2021,7 @@ pub(crate) fn fact_affordability(
         id,
         unit,
         group: escort.ok().flatten(),
-        published: true,
+        published,
     };
     let adjacent = geometry.distance(unit.plot, to) == Some(1);
     let tunnels = fact_tunnel_exits(facts, unit.plot, rules, id);
@@ -1612,7 +2071,8 @@ impl<'a> StepQuery<'a, '_> {
     }
 
     fn has_movement(self) -> bool {
-        !super::remaining_movement(self.rules, self.facts.game, self.id).is_empty()
+        !ordinary_move_stopped(self.rules, self.facts.game, self.id)
+            && !super::remaining_movement(self.rules, self.facts.game, self.id).is_empty()
     }
 
     fn stock_group(self) -> Option<tactics::EscortGroup<'a>> {
@@ -1741,6 +2201,8 @@ impl<'a> StepQuery<'a, '_> {
         cost_profile: Option<&OnceCell<Option<MovementCostProfile>>>,
     ) -> StepAssessment {
         let current = self.facts.visible(self.unit.plot) && self.facts.visible(to);
+        let stock = self.rules.id == STOCK_RULESET_ID;
+        let quote_control = quote_remaining && !stock;
         let cost = |member| {
             let unit = own_unit(member)?;
             let tunnel = tunnel
@@ -1763,7 +2225,7 @@ impl<'a> StepQuery<'a, '_> {
                 adjacent,
                 || tunnel,
             )?;
-            if quote_remaining && profile.affected_by_zone_of_control {
+            if quote_control && profile.affected_by_zone_of_control {
                 cost.stop |= self
                     .facts
                     .tile(to)
@@ -1791,7 +2253,7 @@ impl<'a> StepQuery<'a, '_> {
             }
             Some(cost)
         };
-        let combined = if complete {
+        let mut combined = if complete {
             let mut roster = self.members();
             roster.next().and_then(cost).and_then(|first| {
                 roster.try_fold(first, |combined, member| {
@@ -1802,6 +2264,22 @@ impl<'a> StepQuery<'a, '_> {
             cost(self.id)
         }
         .and_then(StepCost::with_tunnel);
+        if stock
+            && quote_remaining
+            && !formation_ignores_zone_of_control(self.rules, self.facts.game, self.id)
+            && let Some(cost) = combined.as_mut()
+            && let Some(mover) = own_unit(control_member(self.facts.game, self.id))
+            && let Some(domain) = current_control_domain(self.rules, self.facts.game, self.id)
+        {
+            cost.stop = stock_fact_zone_of_control(
+                self.rules,
+                self.facts,
+                self.published,
+                (self.id, mover),
+                (to, Some(to)),
+                domain,
+            );
+        }
         if complete
             && self.group.is_some()
             && self.facts.tile(to).is_some()
@@ -1827,6 +2305,11 @@ impl<'a> StepQuery<'a, '_> {
             let budget = formation_movement(self.rules, self.facts.game, group, delta, |id| {
                 own_unit(id).unwrap()
             });
+            let can_attack = self
+                .members()
+                .filter_map(&own_unit)
+                .any(|unit| member_can_attack(self.rules, unit));
+            combined = combined.map(|cost| cost.stock_settlement(budget, can_attack));
             return match formation_affordability(
                 combined,
                 budget,
@@ -1868,6 +2351,10 @@ impl<'a> StepQuery<'a, '_> {
                 .movement_start
                 .or_else(|| self.facts.full_movement(self.rules, id));
             let budget = unit.movement.with_whole_bonus(delta);
+            if self.rules.id == STOCK_RULESET_ID {
+                combined = combined
+                    .map(|cost| cost.stock_settlement(budget, member_can_attack(self.rules, unit)));
+            }
             result = result.and(personal_step_affordability(
                 self.rules,
                 self.facts.game,

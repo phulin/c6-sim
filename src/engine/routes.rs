@@ -90,7 +90,19 @@ pub(super) fn advance(
             stop(game, id, reason, events);
             return;
         }
-        if crate::query::remaining_movement(rules, game, id).is_empty() || blocked(rules, game) {
+        if blocked(rules, game) {
+            return;
+        }
+        if movement::ordinary_move_stopped(rules, game, id) {
+            if matches!(order, StandingOrder::MoveTo { .. }) {
+                events.push(format!(
+                    "Unit {}'s Move To is stopped by Zone of Control until its next turn",
+                    id.0
+                ));
+            }
+            return;
+        }
+        if crate::query::remaining_movement(rules, game, id).is_empty() {
             return;
         }
         let from = unit.plot;
@@ -127,6 +139,10 @@ pub(super) fn advance(
         }
         let segment = route.first_segment();
         let to = *segment.last().expect("route has a step");
+        let destination = match order {
+            StandingOrder::MoveTo { destination } => destination,
+            _ => to,
+        };
         if land_explorer && facts.visible_village(to) {
             stop(
                 game,
@@ -140,13 +156,15 @@ pub(super) fn advance(
         let changes = publication.movement(game, actor, id, segment);
         let mut passage = None;
         let (moved, hidden_village) = if segment.len() == 1 {
-            if movement::fact_affordability(rules, facts, id, to) == Affordability::Unaffordable {
+            if movement::fact_affordability(rules, facts, published, id, to)
+                == Affordability::Unaffordable
+            {
                 // The route is still usable when the formation's budget refreshes.
                 return;
             }
             // The destination is fixed by the observation. Any undisclosed
             // obstruction now settles as an attempted step.
-            let Ok(mut plan) = movement::prepare_step(rules, game, id, to) else {
+            let Ok(mut plan) = movement::prepare_placement(rules, game, id, to, destination) else {
                 stop(game, id, "the plotted step is obstructed", events);
                 return;
             };
@@ -161,7 +179,7 @@ pub(super) fn advance(
             actions::apply_move(rules, game, actor, &attempt, plan, events);
             (moved, hidden_village)
         } else {
-            let prepared = movement::prepare_transit(rules, game, id, segment);
+            let prepared = movement::prepare_transit(rules, game, id, segment, destination);
             let hidden_village =
                 prepared.is_ok() && land_explorer && game.systems.npc.villages.contains(&to);
             match prepared {

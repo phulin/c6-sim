@@ -407,7 +407,10 @@ fn stale_hidden_portal_does_not_change_observed_choices_or_validation() {
         MovementResult::Stopped
     );
     assert_eq!(broken.game.units.get(id).unwrap().plot, from);
-    assert_eq!(broken.game.units.get(id).unwrap().movement, Mp::ZERO);
+    assert_eq!(
+        broken.game.units.get(id).unwrap().movement,
+        Mp::from_whole(4)
+    );
     assert_eq!(clear.game.rng, rng);
     assert_eq!(broken.game.rng, rng);
 }
@@ -544,15 +547,18 @@ fn hidden_exit_occupants_stop_both_escort_members_without_rng() {
     assert_eq!(result.result, MovementResult::Stopped);
     for id in [soldier, civilian] {
         assert_eq!(blocked.game.units.get(id).unwrap().plot, from);
-        assert_eq!(blocked.game.units.get(id).unwrap().movement, Mp::ZERO);
+        assert_eq!(
+            blocked.game.units.get(id).unwrap().movement,
+            clear.game.units.get(id).unwrap().movement
+        );
     }
     assert_eq!(blocked.game.rng, rng);
 }
 
 #[test]
 fn exit_zone_of_control_preserves_unit_class_exemptions() {
-    for (kind, remaining) in [("warrior", Mp::ZERO), ("horseman", Mp::from_whole(2))] {
-        let (mut sim, id, _, to, mountains) = fixture();
+    for (kind, can_continue) in [("warrior", false), ("horseman", true)] {
+        let (mut sim, id, from, to, mountains) = fixture();
         sim.game.units.get_mut(id).unwrap().kind = kind.into();
         sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
         let enemy_plot = sim
@@ -573,7 +579,8 @@ fn exit_zone_of_control_preserves_unit_class_exemptions() {
         know(&mut sim);
         assert!(offered(&sim, id, to));
         sim.execute(ACTOR, command(id, to)).unwrap();
-        assert_eq!(sim.game.units.get(id).unwrap().movement, remaining);
+        assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::from_whole(2));
+        assert_eq!(offered(&sim, id, from), can_continue);
     }
 }
 

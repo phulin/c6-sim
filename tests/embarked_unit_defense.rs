@@ -1,4 +1,6 @@
 //! Command-level checks for embarkation and combat.
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -89,6 +91,9 @@ fn giant_death_robot_uses_standard_embarkation_and_retains_its_movement_allowanc
     sim.execute(ACTOR, order(ocean)).unwrap();
     assert!(sim.game.units.get(robot).unwrap().embarked);
 
+    assert!(!advertised(&sim, &order(shore)));
+    assert!(sim.validate(ACTOR, &order(shore)).is_err());
+    owner_activation::next_activation(&mut sim, ACTOR);
     assert!(advertised(&sim, &order(shore)));
     sim.execute(ACTOR, order(shore)).unwrap();
     let robot = sim.game.units.get(robot).unwrap();

@@ -147,7 +147,7 @@ fn personal_commando_scales_both_directions_and_preserves_ordinary_cost_rng_and_
         assert!(has(&s, &order(u, to)));
         assert_eq!(
             query::movement_cost(&s.rules, &s.game, u, to).unwrap(),
-            Mp::from_whole(3)
+            Mp::from_whole(if to == LAND { 5 } else { 3 })
         );
         let rng = s.game.rng.clone();
         let terrain = serde_json::to_value(&s.game.board).unwrap();

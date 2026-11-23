@@ -321,6 +321,7 @@ pub(super) struct PublicationChanges {
     sight: BTreeSet<PlayerId>,
     changed_entities: BTreeSet<PlotId>,
     moved_units: Vec<UnitId>,
+    ordinary_move: Option<UnitId>,
     changed_plot: Option<PlotId>,
     citizens: CitizenChanges,
 }
@@ -413,6 +414,9 @@ impl PublicationState {
         actor: PlayerId,
         command: &Command,
     ) -> PublicationChanges {
+        if let Command::MoveUnit { unit, to } = *command {
+            return self.movement(game, actor, unit, &[to]);
+        }
         if !self.settled {
             return PublicationChanges::full();
         }
@@ -420,7 +424,7 @@ impl PublicationState {
         use Command::*;
         let mut changes = PublicationChanges::default();
         match command {
-            MoveUnit { unit, to } => return self.movement(game, actor, *unit, &[*to]),
+            MoveUnit { .. } => unreachable!(),
             MoveTo { .. }
             | AutomateExploration { .. }
             | SkipUnit { .. }
@@ -493,8 +497,13 @@ impl PublicationState {
         unit: UnitId,
         segment: &[PlotId],
     ) -> PublicationChanges {
+        let mut changes = PublicationChanges {
+            ordinary_move: Some(unit),
+            ..PublicationChanges::default()
+        };
         let Some(sites) = self.sites.as_ref().filter(|_| self.settled) else {
-            return PublicationChanges::full();
+            changes.require_full();
+            return changes;
         };
         if crate::tactics::movement_participants(game, unit)
             .any(|id| game.systems.npc.units.contains_key(&id))
@@ -509,9 +518,9 @@ impl PublicationState {
                 segment.contains(&plot) && crate::systems::is_at_war(game, actor, owner)
             })
         {
-            return PublicationChanges::full();
+            changes.require_full();
+            return changes;
         }
-        let mut changes = PublicationChanges::default();
         // A stopped step can temporarily add its attempted destination to visible.
         changes.sight.insert(actor);
         changes
@@ -523,18 +532,17 @@ impl PublicationState {
         game: &mut Game,
         trace: &mut Vec<String>,
         passage: Option<&crate::visibility::PassageSight>,
-        changes: PublicationChanges,
+        mut changes: PublicationChanges,
     ) {
+        if !self.settled {
+            changes.require_full();
+        }
         let (full, followup_full) = publish(
             rules,
             game,
             trace,
             passage,
-            if self.settled {
-                changes
-            } else {
-                PublicationChanges::full()
-            },
+            changes,
             self.sites.as_mut(),
             self.boost_catalog.as_ref(),
         );
@@ -592,6 +600,10 @@ fn publish(
     loop {
         game.flow.phase = ResolutionPhase::Visibility;
         let first_meets = game.systems.diplomacy.first_meet_envoys.len();
+        let ordinary_move = changes
+            .ordinary_move
+            .take()
+            .filter(|unit| changes.moved_units.contains(unit));
         if !changes.full
             && (!changes.sight.is_empty()
                 || !changes.changed_entities.is_empty()
@@ -633,6 +645,9 @@ fn publish(
                     &moved_units,
                 );
             }
+        }
+        if let Some(unit) = ordinary_move {
+            crate::query::movement::settle_zone_of_control_after_move(rules, game, unit);
         }
         crate::unit_orders::reconcile(rules, game, trace);
         let awarded_envoy = game.systems.diplomacy.first_meet_envoys.len() > first_meets;

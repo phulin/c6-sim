@@ -7,7 +7,7 @@ use c6_sim::{
     content::stock_ruleset,
     engine::{MovementResult, grant_research},
     ids::{PlayerId, PlotId, UnitId},
-    model::{Era, Feature, Terrain, Unit},
+    model::{Era, Feature, StandingOrder, Terrain, Unit},
     query::{self, movement::Affordability},
     research::{self, ResearchKind},
     setup::{GameConfig, StartEra, new_game},
@@ -234,14 +234,17 @@ fn sea_and_shore_costs_do_not_use_roads_or_refill_budget() {
         .unwrap();
     assert!(sim.game.units.get(id).unwrap().embarked);
     assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ONE);
-    sim.execute(ACTOR, Command::MoveUnit { unit: id, to: FROM })
-        .unwrap();
+    let return_to_shore = Command::MoveUnit { unit: id, to: FROM };
+    assert!(sim.validate(ACTOR, &return_to_shore).is_err());
+    assert!(!sim.player_view().unwrap().allows(&return_to_shore).unwrap());
+    owner_activation::next_activation(&mut sim, ACTOR);
+    sim.execute(ACTOR, return_to_shore).unwrap();
     assert!(!sim.game.units.get(id).unwrap().embarked);
     assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
 }
 
 #[test]
-fn visible_tactical_cost_and_hidden_obstruction_spend_fractional_budget() {
+fn hidden_obstruction_leaves_the_fractional_budget_after_pillage() {
     let mut sim = fixture();
     let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_quarters(13));
     let tile = sim.game.board.get_mut(FROM).unwrap();
@@ -275,7 +278,7 @@ fn visible_tactical_cost_and_hidden_obstruction_spend_fractional_budget() {
         .movement
         .unwrap();
     assert_eq!(result.result, MovementResult::Stopped);
-    assert_eq!(result.remaining, Some(Mp::ZERO));
+    assert_eq!(result.remaining, Some(Mp::from_quarters(1)));
     assert!(sim.game.players.get(ACTOR).unwrap().visible.contains(&TO));
 }
 
@@ -437,7 +440,7 @@ fn spending_and_stat_changes_do_not_restore_an_activation_grant() {
 }
 
 #[test]
-fn zone_of_control_exhausts_a_discounted_step_but_rivers_block_projection() {
+fn zone_of_control_stops_combat_movement_and_rivers_block_projection() {
     let mut sim = fixture();
     let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(2));
     let enemy = sim
@@ -452,25 +455,31 @@ fn zone_of_control_exhausts_a_discounted_step_but_rivers_block_projection() {
     route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let step = Command::MoveUnit { unit: id, to: TO };
+    let retreat = Command::MoveUnit { unit: id, to: FROM };
     let mut blocked = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
-    assert_eq!(
-        blocked
-            .execute(ACTOR, step.clone())
-            .unwrap()
-            .movement
-            .unwrap()
-            .remaining,
-        Some(Mp::ZERO)
-    );
-    sim.game.board.set_river(enemy, TO, true);
-    assert_eq!(
-        sim.execute(ACTOR, step)
-            .unwrap()
-            .movement
-            .unwrap()
-            .remaining,
-        Some(Mp::from_quarters(7))
-    );
+    for (game, stopped) in [(&mut blocked, true), (&mut sim, false)] {
+        if !stopped {
+            game.game.board.set_river(enemy, TO, true);
+            visibility::refresh_visibility(&game.rules, &mut game.game);
+        }
+        assert_eq!(
+            game.player_view().unwrap().move_unit_remaining(id, TO),
+            Some(Mp::from_quarters(7))
+        );
+        assert_eq!(
+            game.execute(ACTOR, step.clone())
+                .unwrap()
+                .movement
+                .unwrap()
+                .remaining,
+            Some(Mp::from_quarters(7))
+        );
+        assert_eq!(game.validate(ACTOR, &retreat).is_err(), stopped);
+        assert_eq!(
+            !game.player_view().unwrap().allows(&retreat).unwrap(),
+            stopped
+        );
+    }
 }
 
 #[test]
@@ -514,7 +523,7 @@ fn whole_point_snapshot_continues_without_a_recorded_grant() {
 }
 
 #[test]
-fn identical_navigation_admission_can_resolve_to_move_or_exhausted_escort() {
+fn identical_navigation_admission_can_resolve_to_a_move_or_an_unspent_attempt() {
     let mut clear = fixture();
     let full = Mp::from_whole(2);
     let soldier = unit(&mut clear, "warrior", FROM, ACTOR, full);
@@ -544,7 +553,7 @@ fn identical_navigation_admission_can_resolve_to_move_or_exhausted_escort() {
     );
     for (sim, result, plot, movement) in [
         (&mut clear, MovementResult::Moved { to: TO }, TO, Mp::ONE),
-        (&mut obstructed, MovementResult::Stopped, FROM, Mp::ZERO),
+        (&mut obstructed, MovementResult::Stopped, FROM, full),
     ] {
         let view = sim.player_view().unwrap();
         assert!(!view.is_visible(TO));
@@ -634,5 +643,513 @@ fn private_music_censorship_stops_an_admitted_rock_band() {
         );
         assert_eq!(sim.game.rng, rng);
     }
-    assert_eq!(censored.game.units.get(band).unwrap().movement, Mp::ZERO);
+    assert_eq!(
+        censored.game.units.get(band).unwrap().movement,
+        Mp::from_whole(2)
+    );
+}
+
+#[test]
+fn stock_escort_pays_one_debit_and_only_the_retained_formation_stays_stopped() {
+    for leave_soldier in [false, true] {
+        let mut sim = fixture();
+        let soldier = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_quarters(14));
+        let civilian = unit(&mut sim, "builder", FROM, ACTOR, Mp::from_quarters(10));
+        let enemy = sim
+            .game
+            .board
+            .neighbors(TO)
+            .into_iter()
+            .find(|&plot| plot != FROM)
+            .unwrap();
+        unit(&mut sim, "warrior", enemy, RIVAL, Mp::from_whole(2));
+        sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+        route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
+        tactics::apply(
+            &sim.rules,
+            &mut sim.game,
+            ACTOR,
+            tactics::Command::LinkEscort {
+                military: soldier,
+                civilian,
+            },
+        );
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        sim.game.units.get_mut(soldier).unwrap().attacks_remaining = 0;
+        let mover = if leave_soldier { soldier } else { civilian };
+        let remaining = Mp::from_quarters(9);
+        assert_eq!(
+            sim.player_view().unwrap().move_unit_remaining(mover, TO),
+            Some(remaining)
+        );
+        let report = sim
+            .execute(
+                ACTOR,
+                Command::MoveUnit {
+                    unit: mover,
+                    to: TO,
+                },
+            )
+            .unwrap();
+        assert_eq!(report.movement.unwrap().remaining, Some(remaining));
+        assert_eq!(
+            sim.game.units.get(soldier).unwrap().movement,
+            Mp::from_quarters(13)
+        );
+        assert_eq!(sim.game.units.get(civilian).unwrap().movement, remaining);
+        for unit in [soldier, civilian] {
+            assert!(
+                sim.validate(ACTOR, &Command::MoveUnit { unit, to: FROM })
+                    .is_err()
+            );
+        }
+        tactics::apply(
+            &sim.rules,
+            &mut sim.game,
+            ACTOR,
+            tactics::Command::UnlinkEscort { unit: mover },
+        );
+        let retained = if leave_soldier { civilian } else { soldier };
+        let new_step = Command::MoveUnit {
+            unit: mover,
+            to: FROM,
+        };
+        assert!(sim.player_view().unwrap().allows(&new_step).unwrap());
+        assert!(sim.validate(ACTOR, &new_step).is_ok());
+        assert!(
+            sim.validate(
+                ACTOR,
+                &Command::MoveUnit {
+                    unit: retained,
+                    to: FROM
+                }
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn stock_zone_of_control_starts_on_entry_and_preserves_a_queued_move_until_activation() {
+    let mut sim = fixture();
+    let full = Mp::from_whole(2);
+    let soldier = unit(&mut sim, "warrior", FROM, ACTOR, full);
+    let enemy_plot = sim
+        .game
+        .board
+        .neighbors(TO)
+        .into_iter()
+        .find(|&plot| sim.game.board.distance(FROM, plot) == Some(2))
+        .unwrap();
+    let enemy = unit(&mut sim, "warrior", enemy_plot, RIVAL, full);
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    // Hide a projector on the far side of the destination until placement updates sight.
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .visible
+        .remove(&enemy_plot);
+    assert!(!visibility::unit_visible(
+        &sim.rules, &sim.game, ACTOR, enemy
+    ));
+    let step = Command::MoveUnit {
+        unit: soldier,
+        to: TO,
+    };
+    assert_eq!(
+        sim.player_view().unwrap().move_unit_remaining(soldier, TO),
+        Some(Mp::from_quarters(7))
+    );
+    sim.execute(ACTOR, step).unwrap();
+    assert!(visibility::unit_visible(
+        &sim.rules, &sim.game, ACTOR, enemy
+    ));
+    let back = Command::MoveUnit {
+        unit: soldier,
+        to: FROM,
+    };
+    assert!(sim.validate(ACTOR, &back).is_err());
+    let queued = Command::MoveTo {
+        unit: soldier,
+        destination: FROM,
+    };
+    let report = sim.execute(ACTOR, queued).unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event.contains("Zone of Control"))
+    );
+    assert_eq!(sim.game.units.get(soldier).unwrap().plot, TO);
+    assert_eq!(
+        sim.game.units.get(soldier).unwrap().standing_order,
+        StandingOrder::MoveTo { destination: FROM }
+    );
+
+    let saved = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    assert!(restored.validate(ACTOR, &back).is_err());
+    let mut legacy: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    legacy["game"]["systems"]["tactics"]["units"][soldier.0.to_string()]
+        .as_object_mut()
+        .unwrap()
+        .remove("moved_into_zone_of_control");
+    let legacy = Simulator::from_snapshot_json(sim.rules.clone(), &legacy.to_string()).unwrap();
+    assert!(legacy.validate(ACTOR, &back).is_ok());
+    for game in [&mut sim, &mut restored] {
+        owner_activation::next_activation(game, ACTOR);
+        let soldier = game.game.units.get(soldier).unwrap();
+        assert_eq!(soldier.plot, FROM);
+        assert_eq!(soldier.standing_order, StandingOrder::None);
+        assert_eq!(soldier.movement, Mp::from_quarters(7));
+    }
+}
+
+#[test]
+fn stock_religious_strength_avoids_the_zone_of_control_surcharge_without_charges() {
+    for can_attack in [false, true] {
+        let mut sim = fixture();
+        let full = Mp::from_whole(4);
+        let kind = if can_attack { "apostle" } else { "missionary" };
+        let mover = unit(&mut sim, kind, FROM, ACTOR, full);
+        let enemy_plot = sim
+            .game
+            .board
+            .neighbors(TO)
+            .into_iter()
+            .find(|&plot| plot != FROM)
+            .unwrap();
+        let enemy = unit(&mut sim, "apostle", enemy_plot, RIVAL, full);
+        let religious = sim.game.units.get_mut(mover).unwrap();
+        religious.religion = Some(c6_sim::ids::ReligionId(0));
+        religious.religious_strength = 100;
+        religious.charges = 0;
+        religious.attacks_remaining = 0;
+        let apostle = sim.game.units.get_mut(enemy).unwrap();
+        apostle.religion = Some(c6_sim::ids::ReligionId(1));
+        apostle.religious_strength = 110;
+        route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let remaining = if can_attack {
+            Mp::from_quarters(15)
+        } else {
+            Mp::ZERO
+        };
+        assert_eq!(
+            sim.player_view().unwrap().move_unit_remaining(mover, TO),
+            Some(remaining)
+        );
+        let result = sim
+            .execute(
+                ACTOR,
+                Command::MoveUnit {
+                    unit: mover,
+                    to: TO,
+                },
+            )
+            .unwrap()
+            .movement
+            .unwrap();
+        assert_eq!(result.remaining, Some(remaining));
+        assert!(
+            sim.validate(
+                ACTOR,
+                &Command::MoveUnit {
+                    unit: mover,
+                    to: FROM
+                }
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn stock_civilian_zone_of_control_prices_visible_projectors_and_ignores_invisible_units() {
+    for (seen_before_move, seen_after_move) in [(true, true), (false, true), (false, false)] {
+        let mut sim = fixture();
+        let full = Mp::from_whole(2);
+        let builder = unit(&mut sim, "builder", FROM, ACTOR, full);
+        let enemy_plot = sim
+            .game
+            .board
+            .neighbors(TO)
+            .into_iter()
+            .find(|&plot| sim.game.board.distance(FROM, plot) == Some(2))
+            .unwrap();
+        let enemy = unit(&mut sim, "warrior", enemy_plot, RIVAL, full);
+        if !seen_after_move {
+            std::sync::Arc::make_mut(&mut sim.rules)
+                .units
+                .get_mut("builder")
+                .unwrap()
+                .sight = 0;
+        }
+        route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
+        sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let destination = sim.game.board.get(TO).unwrap().clone();
+        let source = sim.game.board.get(enemy_plot).unwrap().clone();
+        let player = sim.game.players.get_mut(ACTOR).unwrap();
+        player.visible.insert(TO);
+        player.known_plots.insert(TO, destination);
+        if seen_before_move {
+            player.visible.insert(enemy_plot);
+            player.known_plots.insert(enemy_plot, source);
+        } else {
+            player.visible.remove(&enemy_plot);
+        }
+        assert_eq!(
+            visibility::unit_visible(&sim.rules, &sim.game, ACTOR, enemy),
+            seen_before_move
+        );
+        let remaining = if seen_before_move {
+            Mp::ZERO
+        } else {
+            Mp::from_quarters(7)
+        };
+        assert_eq!(
+            sim.player_view().unwrap().move_unit_remaining(builder, TO),
+            Some(remaining)
+        );
+        let step = Command::MoveUnit {
+            unit: builder,
+            to: TO,
+        };
+        assert_eq!(
+            sim.execute(ACTOR, step)
+                .unwrap()
+                .movement
+                .unwrap()
+                .remaining,
+            Some(remaining)
+        );
+        assert_eq!(
+            visibility::unit_visible(&sim.rules, &sim.game, ACTOR, enemy),
+            seen_after_move
+        );
+        let retreat = Command::MoveUnit {
+            unit: builder,
+            to: FROM,
+        };
+        assert_eq!(sim.validate(ACTOR, &retreat).is_err(), seen_after_move);
+    }
+}
+
+#[test]
+fn stock_cavalry_passes_its_zone_of_control_immunity_to_the_formation() {
+    let mut sim = fixture();
+    let full = Mp::from_whole(2);
+    let soldier = unit(&mut sim, "horseman", FROM, ACTOR, full);
+    let civilian = unit(&mut sim, "builder", FROM, ACTOR, full);
+    let enemy_plot = sim
+        .game
+        .board
+        .neighbors(TO)
+        .into_iter()
+        .find(|&plot| plot != FROM)
+        .unwrap();
+    unit(&mut sim, "warrior", enemy_plot, RIVAL, full);
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        tactics::Command::LinkEscortFrom {
+            unit: civilian,
+            target: soldier,
+        },
+    );
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let step = |to| Command::MoveUnit { unit: civilian, to };
+    sim.execute(ACTOR, step(TO)).unwrap();
+    assert_eq!(
+        sim.game.units.get(soldier).unwrap().movement,
+        Mp::from_quarters(7)
+    );
+    assert_eq!(
+        sim.game.units.get(civilian).unwrap().movement,
+        Mp::from_quarters(7)
+    );
+    assert!(sim.player_view().unwrap().allows(&step(FROM)).unwrap());
+    sim.execute(ACTOR, step(FROM)).unwrap();
+}
+
+#[test]
+fn stock_city_center_projects_zone_of_control_across_a_river() {
+    let mut sim = fixture();
+    let city_plot = sim
+        .game
+        .board
+        .neighbors(TO)
+        .into_iter()
+        .find(|&plot| plot != FROM)
+        .unwrap();
+    let settler = unit(&mut sim, "settler", city_plot, RIVAL, Mp::from_whole(2));
+    sim.game.active_player = RIVAL;
+    sim.execute(
+        RIVAL,
+        Command::FoundCity {
+            settler,
+            name: "River City".into(),
+        },
+    )
+    .unwrap();
+    sim.game.active_player = ACTOR;
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    sim.game.board.set_river(city_plot, TO, true);
+    let builder = unit(&mut sim, "builder", FROM, ACTOR, Mp::from_whole(2));
+    route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(
+        sim.player_view().unwrap().move_unit_remaining(builder, TO),
+        Some(Mp::ZERO)
+    );
+    let report = sim
+        .execute(
+            ACTOR,
+            Command::MoveUnit {
+                unit: builder,
+                to: TO,
+            },
+        )
+        .unwrap();
+    assert_eq!(report.movement.unwrap().remaining, Some(Mp::ZERO));
+}
+
+#[test]
+fn stock_noncombat_escort_spends_the_formation_allowance_from_each_balance() {
+    let mut sim = fixture();
+    let full = Mp::from_whole(2);
+    let soldier = unit(&mut sim, "warrior", FROM, ACTOR, full);
+    let builder = unit(&mut sim, "builder", FROM, ACTOR, full);
+    let ram = unit(&mut sim, "battering_ram", FROM, ACTOR, Mp::from_whole(3));
+    for command in [
+        tactics::Command::LinkEscort {
+            military: soldier,
+            civilian: builder,
+        },
+        tactics::Command::LinkEscortFrom {
+            unit: soldier,
+            target: ram,
+        },
+        tactics::Command::UnlinkEscort { unit: soldier },
+    ] {
+        tactics::apply(&sim.rules, &mut sim.game, ACTOR, command);
+    }
+    assert!(tactics::escort_members(&sim.game, ram).contains(&builder));
+    let enemy_plot = sim
+        .game
+        .board
+        .neighbors(TO)
+        .into_iter()
+        .find(|&plot| plot != FROM)
+        .unwrap();
+    unit(&mut sim, "warrior", enemy_plot, RIVAL, full);
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(cost(&sim, ram, TO), full);
+    let result = sim
+        .execute(ACTOR, Command::MoveUnit { unit: ram, to: TO })
+        .unwrap()
+        .movement
+        .unwrap();
+    assert_eq!(result.remaining, Some(Mp::ZERO));
+    assert_eq!(sim.game.units.get(builder).unwrap().movement, Mp::ZERO);
+    assert_eq!(sim.game.units.get(ram).unwrap().movement, Mp::ONE);
+}
+
+#[test]
+fn stock_zone_of_control_requires_entry_and_is_rechecked_when_an_adjacent_projector_dies() {
+    let mut sim = fixture();
+    let full = Mp::from_whole(2);
+    let soldier = unit(&mut sim, "warrior", FROM, ACTOR, full);
+    let threatened = sim
+        .game
+        .board
+        .neighbors(TO)
+        .into_iter()
+        .find(|&plot| sim.game.board.distance(FROM, plot) == Some(1) && plot != FROM)
+        .unwrap();
+    let enemy = unit(&mut sim, "warrior", threatened, RIVAL, full);
+    let far = PlotId(sim.game.board.width * 3);
+    unit(&mut sim, "warrior", far, RIVAL, full);
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    route(&mut sim, RouteTier::Railroad, RouteTier::Railroad);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(query::zone_of_control(&sim.rules, &sim.game, ACTOR, FROM));
+    sim.execute(
+        ACTOR,
+        Command::MoveUnit {
+            unit: soldier,
+            to: TO,
+        },
+    )
+    .unwrap();
+    let retreat = Command::MoveUnit {
+        unit: soldier,
+        to: FROM,
+    };
+    assert!(sim.validate(ACTOR, &retreat).is_err());
+    sim.game.active_player = RIVAL;
+    sim.execute(RIVAL, Command::DisbandUnit { unit: enemy })
+        .unwrap();
+    sim.game.active_player = ACTOR;
+    assert_eq!(
+        sim.game.units.get(soldier).unwrap().movement,
+        Mp::from_quarters(7)
+    );
+    assert!(sim.validate(ACTOR, &retreat).is_ok());
+}
+
+#[test]
+fn stock_projectors_distinguish_recon_and_naval_raider_units() {
+    for (mover_kind, projector_kind, projects) in [
+        ("warrior", "scout", true),
+        ("warrior", "skirmisher", false),
+        ("galley", "privateer", true),
+        ("galley", "submarine", false),
+        ("galley", "quadrireme", true),
+    ] {
+        let mut sim = fixture();
+        let projector_plot = sim
+            .game
+            .board
+            .neighbors(TO)
+            .into_iter()
+            .find(|&plot| sim.game.board.distance(FROM, plot) == Some(1) && plot != FROM)
+            .unwrap();
+        if mover_kind == "galley" {
+            for plot in [FROM, TO, projector_plot] {
+                sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+            }
+        }
+        let full = Mp::from_whole(2);
+        let mover = unit(&mut sim, mover_kind, FROM, ACTOR, full);
+        let projector = unit(&mut sim, projector_kind, projector_plot, RIVAL, full);
+        sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert!(visibility::unit_visible(
+            &sim.rules, &sim.game, ACTOR, projector
+        ));
+        let command = |to| Command::MoveUnit { unit: mover, to };
+        assert_eq!(
+            sim.execute(ACTOR, command(TO))
+                .unwrap()
+                .movement
+                .unwrap()
+                .remaining,
+            Some(Mp::ONE)
+        );
+        assert_eq!(
+            sim.validate(ACTOR, &command(FROM)).is_err(),
+            projects,
+            "{projector_kind}"
+        );
+    }
 }

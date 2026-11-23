@@ -358,7 +358,14 @@ fn plan_route(
                         published,
                         &members,
                         edge,
-                        (embarked, passing_through),
+                        (
+                            embarked,
+                            passing_through,
+                            match goal {
+                                Goal::Destination(destination) => Some(destination),
+                                Goal::Frontier => None,
+                            },
+                        ),
                         budget,
                     )
                 };
