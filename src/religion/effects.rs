@@ -959,7 +959,7 @@ fn holy_site_healing(rules: &Ruleset, game: &Game, unit: &Unit, round_close: boo
                     .is_some_and(|city| city.owner == unit.owner)
         })
         .map(|district| {
-            let age = if district.buildings.is_unpillaged("dar_e_mehr") {
+            let age = if !round_close && district.buildings.is_unpillaged("dar_e_mehr") {
                 game.systems
                     .religion
                     .dar_e_mehr_since
@@ -1006,12 +1006,6 @@ fn monastery_healing(game: &Game, unit: &Unit, allow_allied: bool) -> i32 {
             .as_ref()
             .is_some_and(|improvement| improvement.kind == "monastery" && !improvement.pillaged)
     })) * 15
-}
-
-pub(crate) fn rest_healing_amount(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> i64 {
-    i64::from(holy_site_healing(rules, game, unit, false).max(monastery_healing(game, unit, false)))
-        + i64::from(healing_bonus(rules, game, unit))
-        + i64::from(crate::geography::healing_bonus(game, id))
 }
 
 pub(crate) fn religious_round_healing_amount(rules: &Ruleset, game: &Game, unit: &Unit) -> i64 {

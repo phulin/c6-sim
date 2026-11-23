@@ -34,7 +34,7 @@ type ActivationRules<'a, 'r> = (
     &'a crate::rules::compiled_improvements::CompiledImprovements<'r>,
 );
 pub(crate) use turn::{
-    initialize_first_activation, naval_healing_base, ordinary_healing_amount, preflight_end_turn,
+    initialize_first_activation, preflight_end_turn, stock_rest_healing_estimate,
 };
 
 pub struct Simulator {

@@ -157,8 +157,7 @@ impl<'g> Orders<'g> {
                 | Command::FortifyUntilHealed { .. }
                 | Command::RestAndRepair { .. }
         ) {
-            // Menu probing uses observed occupancy and defers execution-only checks.
-            return prepare_attention(self.rules, self.game, id, unit, command, false, overstacked)
+            return prepare_attention(self.rules, self.game, id, unit, command, overstacked)
                 .is_ok();
         }
         Plan::prepare(self.rules, self.game, id, unit, command).is_ok()

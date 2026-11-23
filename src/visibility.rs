@@ -165,19 +165,29 @@ fn unit_visible_in(
     visible: &BTreeSet<PlotId>,
     carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
 ) -> bool {
-    let (id, unit) = target;
+    let (_, unit) = target;
     if unit.owner == actor {
         return true;
     }
-    visible.contains(&unit.plot)
-        && foreign_unit_detectable(rules, game, id, unit, || {
-            let emergency = crate::congress::emergency_vision_partners(game, actor);
-            let detectors = game
-                .units
-                .iter()
-                .filter(|(_, source)| source.owner == actor || emergency.contains(&source.owner));
-            detects_concealed_at(rules, game, unit.plot, carrier_ranges, detectors)
-        })
+    visible.contains(&unit.plot) && detects_foreign_unit(rules, game, actor, target, carrier_ranges)
+}
+
+/// Check a foreign unit's concealment when current sight of its plot is already established.
+pub(crate) fn detects_foreign_unit(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    (id, unit): (UnitId, &Unit),
+    carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
+) -> bool {
+    foreign_unit_detectable(rules, game, id, unit, || {
+        let emergency = crate::congress::emergency_vision_partners(game, actor);
+        let detectors = game
+            .units
+            .iter()
+            .filter(|(_, source)| source.owner == actor || emergency.contains(&source.owner));
+        detects_concealed_at(rules, game, unit.plot, carrier_ranges, detectors)
+    })
 }
 
 fn foreign_unit_detectable(
