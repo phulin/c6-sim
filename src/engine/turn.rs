@@ -365,24 +365,20 @@ fn begin_activation(
         return true;
     }
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let winner_latched_at_activation =
-        match crate::systems::stock_victory_at_activation(rules, game, actor) {
-            Some(StockActivationResult::Victory(victory)) => {
-                // Latch the first notification and finish the activation already underway.
-                game.world.winner = Some(victory);
-                true
-            }
-            Some(StockActivationResult::TimeDefeat) => {
-                finish_stock_time_defeat(rules, game, actor, events);
-                return true;
-            }
-            None => {
-                if finish_at_activation(rules, game, actor, starts_round && !stock, events) {
-                    return true;
-                }
-                false
-            }
-        };
+    match crate::systems::stock_victory_at_activation(rules, game, actor) {
+        Some(StockActivationResult::Victory(victory)) => {
+            // Latch the first notification and finish the activation already underway.
+            game.world.winner = Some(victory);
+        }
+        Some(StockActivationResult::TimeDefeat) => {
+            finish_stock_time_defeat(rules, game, actor, events);
+            return true;
+        }
+        None if finish_at_activation(rules, game, actor, starts_round && !stock, events) => {
+            return true;
+        }
+        None => {}
+    }
     crate::government::begin_activation(rules, game, actor);
     game.active_player = actor;
     crate::diplomacy::first_impressions::on_activation(game, actor);
@@ -407,25 +403,17 @@ fn begin_activation(
     } else {
         BTreeSet::new()
     };
-    let science_victory = settle_owner_economy(rules, game, actor, events, compiled);
+    settle_owner_economy(rules, game, actor, events, compiled);
     // Expire anarchy after its final economy settlement, before the next decision.
     crate::government::begin_activation(rules, game, actor);
     let actor_alive = game.players.get(actor).is_some_and(|player| player.alive);
-    if !winner_latched_at_activation {
-        if let Some(victory) = science_victory
-            && actor_alive
-        {
-            let _ = crate::systems::take_pending_stock_victory(game);
-            game.world.winner = Some(victory);
-            game.phase = Phase::Finished;
-            return true;
-        }
-        if finish_if_no_surviving_majors(game, events)
+    let winner_latched_at_activation = game.world.winner.is_some();
+    if !winner_latched_at_activation
+        && (finish_if_no_surviving_majors(game, events)
             || finish_after_pending_stock_victory(game)
-            || finish_at_activation(rules, game, actor, false, events)
-        {
-            return true;
-        }
+            || finish_at_activation(rules, game, actor, false, events))
+    {
+        return true;
     }
     if actor_alive {
         settle_opening_readiness(rules, game, actor, &early_aircraft, events);
@@ -592,14 +580,9 @@ fn settle_owner_economy(
     actor: PlayerId,
     events: &mut Vec<String>,
     compiled: Option<ActivationRules<'_, '_>>,
-) -> Option<Victory> {
+) {
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let speed = crate::space_race::expedition_speed(rules, game, actor);
-    let science_victory = if stock {
-        crate::space_race::settle_expedition(rules, game, actor, speed)
-    } else {
-        None
-    };
     let mut opening_cities = settle_owner_income(rules, game, actor, events, compiled);
     if crate::religion::settle_passive_spread(rules, game, actor) {
         settle_semantic_effects(rules, game, events);
@@ -610,6 +593,15 @@ fn settle_owner_economy(
             compiled.map(|(_, improvements)| improvements),
         )
         .cities;
+    }
+    if stock {
+        if game.world.winner.is_none() {
+            game.world.winner = crate::systems::take_pending_stock_victory(game);
+        }
+        let science_victory = crate::space_race::settle_expedition(rules, game, actor, speed);
+        if game.world.winner.is_none() {
+            game.world.winner = science_victory;
+        }
     }
     crate::culture::settle_great_people_points(rules, game, actor);
     let weariness_changed = crate::diplomacy::settle_war_weariness(game, actor);
@@ -643,7 +635,6 @@ fn settle_owner_economy(
     events.extend(crate::systems::settle_post_city_economy(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     crate::government::finish_settlement(game, actor);
-    science_victory
 }
 
 fn city_yields_depend_on_stock(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {

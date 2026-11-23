@@ -1,12 +1,15 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    Command, Simulator,
+    Command, MovementPoints, Simulator,
     engine::{Obligation, complete_city_production, transfer_city},
     environment,
     geography::{self, Discovery, NaturalWonder},
     ids::{CityId, DistrictId, PlayerId},
-    model::{District, Phase, Production, Terrain, Unit, VictoryConditions, VictoryKind},
+    model::{
+        District, Phase, PlayerKind, Production, Terrain, Unit, Victory, VictoryConditions,
+        VictoryKind,
+    },
     production, query,
     research_boosts::Historical,
     rules::Ruleset,
@@ -570,6 +573,152 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
             SpaceRacePhase::Expedition(arrived)
         );
     }
+}
+
+#[test]
+fn the_first_arriving_teammate_wins_for_the_team_after_opening_readiness() {
+    let (mut sim, representative, _, _) = fixture_with_config(GameConfig {
+        victory_conditions: VictoryConditions::from_enabled([VictoryKind::Science]),
+        ..Default::default()
+    });
+    let teammate = sim
+        .game
+        .players
+        .ids()
+        .find(|&id| id != representative)
+        .unwrap();
+    for member in [representative, teammate] {
+        sim.game.players.get_mut(member).unwrap().team = Some(7);
+    }
+    let player = sim.game.players.get_mut(teammate).unwrap();
+    player.space_race = SpaceRacePhase::Expedition(Expedition {
+        light_years: EXPEDITION_DESTINATION - 1,
+        lagrange_stations: 0,
+    });
+    let unit = player.units[0];
+    let state = sim.game.units.get_mut(unit).unwrap();
+    state.movement = MovementPoints::ZERO;
+    state.attacks_remaining = 0;
+    let turn = sim.game.turn;
+
+    assert!(c6_sim::systems::victories(&sim.rules, &sim.game).is_empty());
+    end_turn(&mut sim, representative);
+
+    assert_eq!(sim.game.active_player, teammate);
+    assert_eq!(sim.game.phase, Phase::Finished);
+    let victory = Victory {
+        player: representative,
+        kind: VictoryKind::Science,
+        turn,
+    };
+    assert_eq!(sim.game.world.winner.as_ref(), Some(&victory));
+    assert_eq!(
+        c6_sim::systems::victories(&sim.rules, &sim.game),
+        vec![victory]
+    );
+    assert_eq!(
+        expedition(&sim, teammate).light_years,
+        EXPEDITION_DESTINATION
+    );
+    let state = sim.game.units.get(unit).unwrap();
+    assert!(state.movement > MovementPoints::ZERO);
+    assert!(state.attacks_remaining > 0);
+}
+
+#[test]
+fn a_legacy_arrival_is_silent_and_keeps_its_team_requirement_satisfied() {
+    let (mut sim, representative, _, _) = fixture_with_config(GameConfig {
+        victory_conditions: VictoryConditions::from_enabled([VictoryKind::Science]),
+        ..Default::default()
+    });
+    let teammate = sim
+        .game
+        .players
+        .ids()
+        .find(|&id| id != representative)
+        .unwrap();
+    for (member, light_years) in [
+        (representative, EXPEDITION_DESTINATION),
+        (teammate, EXPEDITION_DESTINATION - 1),
+    ] {
+        let player = sim.game.players.get_mut(member).unwrap();
+        player.team = Some(7);
+        player.space_race = SpaceRacePhase::Expedition(Expedition {
+            light_years,
+            lagrange_stations: 0,
+        });
+    }
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+
+    end_turn(&mut sim, representative);
+    assert_eq!(sim.game.active_player, teammate);
+    assert_eq!(sim.game.phase, Phase::Decisions);
+    assert_eq!(
+        expedition(&sim, teammate).light_years,
+        EXPEDITION_DESTINATION
+    );
+
+    end_turn(&mut sim, teammate);
+    assert_eq!(sim.game.active_player, representative);
+    assert_eq!(sim.game.phase, Phase::Decisions);
+    assert!(sim.game.world.winner.is_none());
+    assert_eq!(
+        expedition(&sim, representative).light_years,
+        EXPEDITION_DESTINATION + 1
+    );
+    let eligible = c6_sim::systems::victories(&sim.rules, &sim.game);
+    assert_eq!(eligible.len(), 1);
+    assert_eq!(eligible[0].player, representative);
+}
+
+#[test]
+fn science_victory_survives_losing_the_final_city_to_loyalty_during_activation() {
+    let (mut sim, actor, city, _) = fixture_with_config(GameConfig {
+        victory_conditions: VictoryConditions::from_enabled([VictoryKind::Science]),
+        ..Default::default()
+    });
+    launch_to_mars(&mut sim, actor, city);
+    sim.execute(
+        actor,
+        project_order(city, SpaceProject::ExoplanetExpedition),
+    )
+    .unwrap();
+    complete(&mut sim, city);
+    sim.game.players.get_mut(actor).unwrap().space_race = SpaceRacePhase::Expedition(Expedition {
+        light_years: EXPEDITION_DESTINATION - 1,
+        lagrange_stations: 0,
+    });
+
+    end_turn(&mut sim, actor);
+    let rival = sim.game.active_player;
+    let rival_city = found_additional_city(&mut sim, rival);
+    sim.game.cities.get_mut(rival_city).unwrap().population = 20;
+    sim.game.cities.get_mut(city).unwrap().set_loyalty(1);
+    assert!(c6_sim::diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).total_units() < 0);
+
+    end_turn(&mut sim, rival);
+
+    assert!(!sim.game.players.get(actor).unwrap().alive);
+    let city_owner = sim.game.cities.get(city).unwrap().owner;
+    assert_eq!(
+        sim.game.players.get(city_owner).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(sim.game.phase, Phase::Finished);
+    assert_eq!(sim.game.active_player, actor);
+    assert_eq!(
+        sim.game.world.winner,
+        Some(Victory {
+            player: actor,
+            kind: VictoryKind::Science,
+            turn: sim.game.turn,
+        })
+    );
+    assert_eq!(expedition(&sim, actor).light_years, EXPEDITION_DESTINATION);
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
 }
 
 #[test]

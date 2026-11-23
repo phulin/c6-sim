@@ -531,6 +531,38 @@ pub(crate) fn religious_majority_counts(
     counts
 }
 
+fn science_team_members(game: &Game, team: MajorTeam) -> impl Iterator<Item = (PlayerId, &Player)> {
+    major_players(game)
+        .filter(move |&(id, player)| player.alive && MajorTeam::of(id, player) == team)
+}
+
+pub(crate) fn stock_science_victory_on_arrival(
+    game: &Game,
+    actor: PlayerId,
+    destination: ExpeditionDestination,
+) -> Option<Victory> {
+    if !game
+        .world
+        .victory_conditions
+        .is_enabled(VictoryKind::Science)
+    {
+        return None;
+    }
+    let player = game.players.get(actor)?;
+    if !player.alive || player.kind != PlayerKind::Major {
+        return None;
+    }
+    let team = MajorTeam::of(actor, player);
+    let representative = science_team_members(game, team).next()?.0;
+    let already_satisfied = science_team_members(game, team)
+        .any(|(id, member)| id != actor && member.space_race.has_arrived_at(destination));
+    (!already_satisfied).then_some(Victory {
+        player: representative,
+        kind: VictoryKind::Science,
+        turn: game.turn,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ScienceVictoryMilestone {
     BeforeLaunch,
@@ -761,13 +793,32 @@ fn evaluate_victories(
         } else {
             BTreeSet::new()
         };
+    let stock_science_winners: BTreeSet<_> = if diplomatic_candidate.is_none()
+        && game.ruleset_id == crate::content::STOCK_RULESET_ID
+        && enabled(VictoryKind::Science)
+    {
+        living_major_teams(game)
+            .into_iter()
+            .filter(|&(team, _)| {
+                science_team_members(game, team)
+                    .any(|(_, member)| member.space_race.has_arrived_at(expedition_destination))
+            })
+            .map(|(_, player)| player)
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let mut result = Vec::new();
     for (id, p) in major_players(game).filter(|(_, p)| p.alive) {
         let mut won = Vec::new();
         if domination_winner == Some(id) {
             won.push(VictoryKind::Domination);
         }
-        if enabled(VictoryKind::Science) && p.space_race.has_arrived_at(expedition_destination) {
+        if stock_science_winners.contains(&id)
+            || (game.ruleset_id != crate::content::STOCK_RULESET_ID
+                && enabled(VictoryKind::Science)
+                && p.space_race.has_arrived_at(expedition_destination))
+        {
             won.push(VictoryKind::Science);
         }
         if stock_culture_winners.contains(&id)
