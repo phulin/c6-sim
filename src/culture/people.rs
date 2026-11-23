@@ -150,7 +150,7 @@ pub struct PeopleState {
     /// Missing on older saves. An initialized empty set has no guarantees left to check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_prophet_pending: Option<BTreeSet<PlayerId>>,
-    /// Original major-player starts provide land recruitment when city placement is unavailable.
+    /// Assigned starting plots for archaeology and cityless Great Person recruitment.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub starting_plots: BTreeMap<PlayerId, PlotId>,
     #[serde(default)]

@@ -8,7 +8,7 @@ use c6_sim::{
         self, ArtifactOrigin, ArtifactProvenance, ArtifactType, Command as Dig, Site, SiteKind,
         Slot,
     },
-    engine::{Command, Simulator},
+    engine::{self, Command, Simulator},
     environment::{self, Dedication},
     ids::*,
     model::*,
@@ -90,7 +90,9 @@ fn fixture_with_major_players(major_players: u32) -> (Simulator, CityId, UnitId,
     (sim, city, unit, actor)
 }
 fn site(sim: &mut Simulator, plot: PlotId, kind: SiteKind) {
-    sim.game.systems.culture.sites.insert(
+    let state = &mut sim.game.systems.culture;
+    state.generated_site_kinds.insert(kind);
+    state.sites.insert(
         plot,
         Site {
             kind,
@@ -522,11 +524,26 @@ fn aquarium_and_stave_church_use_revealed_owned_typed_sites_and_intact_buildings
 #[test]
 fn typed_generation_is_civic_bounded_and_malformed_kinds_are_rejected() {
     let (mut sim, _, _, actor) = fixture();
+    sim.game.systems.geography = Default::default();
+    sim.game.systems.environment.hazards.clear();
+    sim.game.systems.npc.villages.clear();
+    for tile in &mut sim.game.board.plots {
+        *tile = Plot {
+            terrain: Terrain::Mountain,
+            ..Default::default()
+        };
+    }
+    for plot in (36..=55).map(PlotId) {
+        *sim.game.board.get_mut(plot).unwrap() = Plot {
+            terrain: Terrain::Coast,
+            feature: Some(Feature::Ice),
+            ..Default::default()
+        };
+    }
     for (plot, terrain) in [
         (11, Terrain::Grassland),
         (48, Terrain::Coast),
-        (85, Terrain::Ocean),
-        (122, Terrain::Mountain),
+        (87, Terrain::Ocean),
         (233, Terrain::Coast),
     ] {
         *sim.game.board.get_mut(PlotId(plot)).unwrap() = Plot {
@@ -534,37 +551,29 @@ fn typed_generation_is_civic_bounded_and_malformed_kinds_are_rejected() {
             ..Default::default()
         };
     }
-    for neighbor in sim.game.board.neighbors(PlotId(233)) {
-        sim.game.board.get_mut(neighbor).unwrap().terrain = Terrain::Grassland;
-    }
     culture::on_round(&sim.rules, &mut sim.game);
     assert!(sim.game.systems.culture.sites.is_empty());
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .civics
-        .insert("natural_history".into());
-    culture::on_round(&sim.rules, &mut sim.game);
+    assert!(
+        engine::grant_research(&sim.rules, &mut sim.game, actor, "natural_history", true).unwrap()
+    );
     assert_eq!(
         sim.game.systems.culture.sites[&PlotId(11)].kind,
         SiteKind::Antiquity
     );
     assert!(!sim.game.systems.culture.sites.contains_key(&PlotId(48)));
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .civics
-        .insert("cultural_heritage".into());
-    culture::on_round(&sim.rules, &mut sim.game);
-    for plot in [48, 85, 233] {
+    assert!(
+        engine::grant_research(&sim.rules, &mut sim.game, actor, "cultural_heritage", true)
+            .unwrap()
+    );
+    for plot in [48, 87] {
         assert_eq!(
             sim.game.systems.culture.sites[&PlotId(plot)].kind,
             SiteKind::Shipwreck
         );
     }
-    assert!(!sim.game.systems.culture.sites.contains_key(&PlotId(122)));
+    for plot in [47, 122, 233] {
+        assert!(!sim.game.systems.culture.sites.contains_key(&PlotId(plot)));
+    }
     sim.game
         .systems
         .culture
@@ -630,13 +639,16 @@ fn submergence_removes_site_without_rewards_or_replacement_and_replays() {
                 .contains("first-shipwreck")
         );
         assert_eq!(next.game.units.get(unit).unwrap().charges, 3);
-        next.game
-            .players
-            .get_mut(actor)
+        assert!(
+            engine::grant_research(
+                &next.rules,
+                &mut next.game,
+                actor,
+                "cultural_heritage",
+                true
+            )
             .unwrap()
-            .civics
-            .insert("cultural_heritage".into());
-        culture::on_round(&next.rules, &mut next.game);
+        );
         assert!(!next.game.systems.culture.sites.contains_key(&plot));
         assert!(culture::validate_state(&next.game).is_empty());
     }
@@ -685,6 +697,7 @@ fn excavation_balances_the_catalog_and_themes_independently_of_historical_roles(
         .civics
         .insert("cultural_heritage".into());
     let state = &mut sim.game.systems.culture;
+    state.generated_site_kinds.insert(SiteKind::Shipwreck);
     // These came from another collection. Four count for Antiquity, including a
     // destroyed artifact. The fifth belongs to a different era's catalog.
     for ordinal in 0..5u8 {

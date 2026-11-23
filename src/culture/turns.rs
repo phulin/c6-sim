@@ -70,8 +70,8 @@ pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId)
     accrue_tourism_batch(game, actor, targets);
     vec![]
 }
-pub fn on_round(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    site_history::materialize_at_round(game);
+pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    site_history::materialize_at_round(rules, game);
     vec![]
 }
 pub fn validate_state(game: &Game) -> Vec<String> {

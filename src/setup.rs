@@ -779,7 +779,7 @@ pub fn new_game_with_roster(
             ),
             ..Player::default()
         });
-        if rules.id == crate::content::STOCK_RULESET_ID && kind == PlayerKind::Major {
+        if rules.id == crate::content::STOCK_RULESET_ID {
             game.systems
                 .culture
                 .people_effects
@@ -1005,6 +1005,7 @@ pub fn new_game_with_roster(
     }
     crate::district_pricing::initialize(rules, &mut game);
     game.bind_resource_balances(&resource_names);
+    crate::culture::initialize_stock_archaeology(rules, &mut game);
     crate::engine::initialize_first_activation(rules, &mut game);
     Ok(game)
 }

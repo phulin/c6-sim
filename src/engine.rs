@@ -567,6 +567,7 @@ impl Simulator {
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_visiting_tourists(&mut game);
         crate::culture::settle_dominance(&mut game);
+        crate::culture::initialize_stock_archaeology(&rules, &mut game);
         crate::visibility::intelligence::bootstrap(&rules, &mut game);
         Ok(Self { rules, game })
     }
@@ -886,6 +887,9 @@ pub(crate) fn grant_research_with_planning(
     if repeatable && civic {
         p.grant_governor_titles(rules, 1);
         crate::congress::add_favor(game, actor, 50);
+    }
+    if changed && civic && game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        crate::culture::on_stock_archaeology_civic_completed(rules, game, actor, key);
     }
     crate::research::share_completion_boost(rules, game, actor, key, kind, compiled);
     emit_game_event(

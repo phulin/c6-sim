@@ -65,6 +65,11 @@ fn fixture(occupied: u8) -> (Simulator, CityId, PlayerId) {
     p.gold = 1_000_000;
     p.research.selected = Some("pottery".into());
     p.civic_research.selected = Some("code_of_laws".into());
+    sim.game
+        .systems
+        .culture
+        .generated_site_kinds
+        .insert(culture::SiteKind::Antiquity);
     for i in 0..occupied {
         artifact(&mut sim.game, city, i, actor);
     }

@@ -1,4 +1,5 @@
-//! Deterministic Archaeology from ordinary match history and a low-history fallback.
+//! Archaeology history and one-time site placement.
+mod placement;
 use super::*;
 use crate::{content::STOCK_RULESET_ID, engine::GameEvent};
 
@@ -274,22 +275,41 @@ pub(crate) fn on_archaeology_event(rules: &Ruleset, game: &mut Game, event: &Gam
             key,
             civic: true,
         } => {
-            for kind in SiteKind::ALL {
-                if key == kind.reveal_civic() && has_reveal(game, *actor, kind) {
-                    materialize(game, kind);
-                }
+            // The stock completion hook normally runs synchronously. This event
+            // can also be pending in a snapshot made before that hook existed.
+            if let Some(kind) = revealed_kind(game, *actor, key) {
+                materialize(rules, game, kind);
             }
         }
-        // Late starts begin with completed civics and no completion events.
-        GameEvent::TurnStarted { actor } => {
+        GameEvent::TurnStarted { actor } if game.ruleset_id != STOCK_RULESET_ID => {
             for kind in SiteKind::ALL {
                 if has_reveal(game, *actor, kind) {
-                    materialize(game, kind);
+                    materialize(rules, game, kind);
                 }
             }
         }
         _ => {}
     }
+}
+
+pub(crate) fn on_stock_archaeology_civic_completed(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    civic: &str,
+) {
+    if let Some(kind) = revealed_kind(game, actor, civic)
+        && !game.systems.culture.generated_site_kinds.contains(&kind)
+        && !pending_completion(game, kind)
+    {
+        materialize(rules, game, kind);
+    }
+}
+
+fn revealed_kind(game: &Game, actor: PlayerId, civic: &str) -> Option<SiteKind> {
+    SiteKind::ALL
+        .into_iter()
+        .find(|&kind| civic == kind.reveal_civic() && has_reveal(game, actor, kind))
 }
 
 fn has_reveal(game: &Game, actor: PlayerId, kind: SiteKind) -> bool {
@@ -298,20 +318,100 @@ fn has_reveal(game: &Game, actor: PlayerId, kind: SiteKind) -> bool {
         .is_some_and(|player| player.kind == PlayerKind::Major && site_kind_revealed(player, kind))
 }
 
-pub(super) fn materialize_at_round(game: &mut Game) {
+fn pending_completion(game: &Game, kind: SiteKind) -> bool {
+    game.flow.pending_events.iter().any(|event| {
+        matches!(event, GameEvent::ResearchCompleted { actor, key, civic: true }
+            if key == kind.reveal_civic() && has_reveal(game, *actor, kind))
+    })
+}
+
+pub(super) fn materialize_at_round(rules: &Ruleset, game: &mut Game) {
+    if game.ruleset_id == STOCK_RULESET_ID {
+        return;
+    }
     for kind in SiteKind::ALL {
         if !game.systems.culture.generated_site_kinds.contains(&kind)
             && game.players.ids().any(|id| has_reveal(game, id, kind))
         {
-            materialize(game, kind);
+            materialize(rules, game, kind);
         }
     }
 }
 
-fn materialize(game: &mut Game, kind: SiteKind) {
+/// Late starts inherit completed civics. Older snapshots may already contain a
+/// completion event, which still settles in its saved order.
+pub(crate) fn initialize_stock_archaeology(rules: &Ruleset, game: &mut Game) {
+    if game.ruleset_id != STOCK_RULESET_ID {
+        return;
+    }
+    if !game
+        .systems
+        .culture
+        .generated_site_kinds
+        .contains(&SiteKind::Antiquity)
+        && !pending_completion(game, SiteKind::Antiquity)
+    {
+        restore_pending_outposts(game);
+    }
+    for kind in SiteKind::ALL {
+        if !game.systems.culture.generated_site_kinds.contains(&kind)
+            && game.players.ids().any(|id| has_reveal(game, id, kind))
+            && !pending_completion(game, kind)
+        {
+            materialize(rules, game, kind);
+        }
+    }
+}
+
+fn restore_pending_outposts(game: &mut Game) {
+    // Legacy outpost clears may be saved only in the event queue. Restore those
+    // archives before a new synchronous civic grant can overtake them.
+    let clears: Vec<_> = game
+        .flow
+        .pending_events
+        .iter_mut()
+        .filter_map(|event| {
+            if let GameEvent::OutpostCleared {
+                actor,
+                actor_era: Some(era),
+                archaeology_recorded,
+                plot,
+                ..
+            } = event
+                && !*archaeology_recorded
+            {
+                *archaeology_recorded = true;
+                Some((*plot, *actor, *era))
+            } else {
+                None
+            }
+        })
+        .collect();
+    for (plot, actor, era) in clears {
+        record_outpost(game, plot, actor, era);
+    }
+}
+
+fn materialize(rules: &Ruleset, game: &mut Game, kind: SiteKind) {
     if game.systems.culture.generated_site_kinds.contains(&kind) {
         return;
     }
+    if game.ruleset_id == STOCK_RULESET_ID {
+        placement::materialize(rules, game, kind);
+    } else {
+        materialize_authored(game, kind);
+    }
+    let state = &mut game.systems.culture;
+    state.generated_site_kinds.insert(kind);
+    state
+        .site_history
+        .retain(|_, history| history.source.kind() != kind);
+    state
+        .stock_site_history
+        .retain(|(_, history)| history.source.kind() != kind);
+}
+
+fn materialize_authored(game: &mut Game, kind: SiteKind) {
     let seed = game.map_seed.unwrap_or(game.seed);
     let state = &game.systems.culture;
     let mut first_by_plot = BTreeMap::new();
@@ -346,20 +446,12 @@ fn materialize(game: &mut Game, kind: SiteKind) {
         .map(|(id, _)| id)
         .collect();
     let era = game.world.start_era.era();
-    let stock = game.ruleset_id == STOCK_RULESET_ID;
     let state = &mut game.systems.culture;
     state.sites.extend(
         historic
             .into_iter()
             .take(historic_count)
-            .map(|(plot, history)| {
-                let site = if stock {
-                    history.stock_site()
-                } else {
-                    history.into()
-                };
-                (plot, site)
-            }),
+            .map(|(plot, history)| (plot, history.into())),
     );
     // Synthetic sites use the starting era and rotate through major-player origins.
     let mut remaining = budget - historic_count;
@@ -378,13 +470,6 @@ fn materialize(game: &mut Game, kind: SiteKind) {
             remaining -= 1;
         }
     }
-    state.generated_site_kinds.insert(kind);
-    state
-        .site_history
-        .retain(|_, history| history.source.kind() != kind);
-    state
-        .stock_site_history
-        .retain(|(_, history)| history.source.kind() != kind);
 }
 
 fn available(game: &Game, plot: PlotId, kind: SiteKind) -> bool {

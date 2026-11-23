@@ -18,7 +18,8 @@ mod roster;
 mod site_history;
 pub use site_history::{SiteHistory, SiteHistorySource};
 pub(crate) use site_history::{
-    on_archaeology_event, record_outpost, record_stock_combat, record_tribal_village,
+    initialize_stock_archaeology, on_stock_archaeology_civic_completed, on_archaeology_event,
+    record_outpost, record_stock_combat, record_tribal_village,
 };
 mod tourism;
 pub use people::*;

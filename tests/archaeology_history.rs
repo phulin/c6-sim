@@ -121,6 +121,18 @@ fn grant_civic(sim: &mut Simulator, civic: &str, plot: PlotId) {
     let actor = sim.game.active_player;
     let scout = unit(&mut sim.game, actor, plot, "scout", 100);
     assert!(engine::grant_research(&sim.rules, &mut sim.game, actor, civic, true).unwrap());
+    let kind = if civic == "natural_history" {
+        SiteKind::Antiquity
+    } else {
+        SiteKind::Shipwreck
+    };
+    assert!(
+        sim.game
+            .systems
+            .culture
+            .generated_site_kinds
+            .contains(&kind)
+    );
     let rng = sim.game.rng.clone();
     // Civic completion can require a new policy loadout before ordinary orders.
     let action = sim
@@ -146,7 +158,7 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
     let land = PlotId(100);
     let water = PlotId(127);
     let disband = PlotId(206);
-    for plot in [PlotId(126), water] {
+    for plot in (126..136).map(PlotId) {
         sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
     sim.game.world.era = Era::Classical;
@@ -199,8 +211,9 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
     assert!(restored_old.game.systems.culture.site_history.is_empty());
     grant_civic(&mut restored_old, "natural_history", PlotId(207));
     let fallback = &restored_old.game.systems.culture.sites;
-    assert!(!fallback.contains_key(&land));
-    assert_eq!(fallback[&PlotId(11)].civilizations, [ACTOR]);
+    assert_eq!(fallback.len(), 18);
+    assert!(fallback.values().all(|site| site.era <= Era::Industrial));
+    assert!(fallback.values().all(|site| site.civilizations.len() == 2));
 
     let mut malformed: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
     malformed["game"]["systems"]["culture"]["stock_site_history"][0][1]["source"]["Battle"]["participants"] =
@@ -310,7 +323,7 @@ fn stock_water_combat_requires_a_casualty_for_shipwreck_history() {
     let mut sim = flat_match();
     let from = PlotId(126);
     let to = PlotId(127);
-    for plot in [from, to] {
+    for plot in (126..136).map(PlotId) {
         sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
     let galley = unit(&mut sim.game, ACTOR, from, "galley", 100);
@@ -529,11 +542,6 @@ fn stock_villages_and_outposts_use_the_world_era_at_collection() {
 #[test]
 fn historical_sites_fit_the_budget_and_respect_authored_and_exhausted_plots() {
     let mut sim = flat_match();
-    for plot in sim.game.board.ids().collect::<Vec<_>>() {
-        if plot.0 % 37 == 11 && plot.0 != 11 && plot.0 != 48 {
-            sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
-        }
-    }
     let authored = PlotId(100);
     let depleted = PlotId(101);
     let developed = PlotId(102);
@@ -570,33 +578,168 @@ fn historical_sites_fit_the_budget_and_respect_authored_and_exhausted_plots() {
         .civics
         .insert("natural_history".into());
     let snapshot = sim.snapshot_json().unwrap();
-    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot)
-        .unwrap()
-        .game;
-    replay.rng.gameplay.next_u64();
-    culture::on_round(&sim.rules, &mut sim.game);
-    culture::on_round(&sim.rules, &mut replay);
-    let state = &sim.game.systems.culture;
-    assert_eq!(state.sites.len(), 3);
+    let mut legacy = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let replay = &legacy.game;
+    assert!(
+        replay
+            .systems
+            .culture
+            .generated_site_kinds
+            .contains(&SiteKind::Antiquity)
+    );
+    let state = &replay.systems.culture;
+    assert_eq!(state.sites.len(), 19);
     assert_eq!(state.sites[&authored].civilizations, [BYSTANDER]);
     assert_eq!(state.sites[&authored].era, Era::Medieval);
     assert!(!state.sites.contains_key(&depleted));
     assert!(!state.sites.contains_key(&developed));
+    for &plot in state.sites.keys().filter(|&&plot| plot != authored) {
+        assert!(
+            replay
+                .board
+                .neighbors(plot)
+                .into_iter()
+                .all(|neighbor| neighbor == authored || !state.sites.contains_key(&neighbor))
+        );
+    }
+    assert!(state.sites.values().any(|site| site.era == Era::Classical));
+    assert!(state.site_history.is_empty());
+    let before = legacy.snapshot_json().unwrap();
+    culture::on_round(&legacy.rules, &mut legacy.game);
+    assert_eq!(before, legacy.snapshot_json().unwrap());
+}
+
+#[test]
+fn blocked_history_spreads_to_clear_neighbors_in_stock_direction_order() {
+    let mut sim = flat_match();
+    let source = PlotId(150);
+    let center = sim.game.board.hex(source).unwrap();
+    let neighbors = [5, 0, 1, 2, 3, 4]
+        .map(|direction| sim.game.board.id_at(center.neighbor(direction)).unwrap());
+    for tile in &mut sim.game.board.plots {
+        tile.terrain = Terrain::Mountain;
+    }
+    for plot in neighbors {
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+    }
+    let sites = &mut sim.game.systems.culture.stock_site_history;
+    sites.push((
+        source,
+        SiteHistory {
+            era: Era::Ancient,
+            source: SiteHistorySource::Battle {
+                kind: SiteKind::Antiquity,
+                participants: [ACTOR, RIVAL],
+            },
+            actor_era: Some(Era::Ancient),
+            target_era: Some(Era::Classical),
+        },
+    ));
+    sites.push((
+        neighbors[1],
+        SiteHistory {
+            era: Era::Ancient,
+            source: SiteHistorySource::TribalVillage {
+                collector: BYSTANDER,
+            },
+            actor_era: Some(Era::Classical),
+            target_era: None,
+        },
+    ));
+    let rng = sim.game.rng.clone();
     assert!(
-        state
-            .sites
-            .keys()
-            .filter(|&&p| p != authored)
-            .all(|p| (103..110).contains(&p.0))
+        engine::grant_research(&sim.rules, &mut sim.game, ACTOR, "natural_history", true).unwrap()
+    );
+    let state = &sim.game.systems.culture;
+    assert_eq!(state.sites.len(), 3);
+    for index in [0, 2, 4] {
+        assert_eq!(state.sites[&neighbors[index]].civilizations, [ACTOR, RIVAL]);
+    }
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn fallback_attribution_counts_selected_history_and_draws_the_first_origins_era() {
+    let mut sim = flat_match();
+    let city_state = sim.game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        era: Era::Renaissance,
+        ..Default::default()
+    });
+    let rival = sim.game.players.get_mut(RIVAL).unwrap();
+    rival.alive = false;
+    rival.era = Era::Modern;
+    sim.game.players.get_mut(ACTOR).unwrap().era = Era::Ancient;
+    let historic = PlotId(100);
+    let low = PlotId(104);
+    let high = PlotId(107);
+    for tile in &mut sim.game.board.plots {
+        tile.terrain = Terrain::Mountain;
+    }
+    for plot in [historic, low, high] {
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+    }
+    let state = &mut sim.game.systems.culture;
+    state.people_effects.starting_plots = [
+        (ACTOR, PlotId(106)),
+        (RIVAL, low),
+        (BYSTANDER, PlotId(109)),
+        (city_state, PlotId(108)),
+    ]
+    .into();
+    state.stock_site_history.push((
+        historic,
+        SiteHistory {
+            era: Era::Classical,
+            source: SiteHistorySource::Battle {
+                kind: SiteKind::Antiquity,
+                participants: [ACTOR, BYSTANDER],
+            },
+            actor_era: Some(Era::Ancient),
+            target_era: Some(Era::Classical),
+        },
+    ));
+    sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(1);
+    let mut expected_rng = sim.game.rng.clone();
+    assert_eq!(expected_rng.gameplay.below(14), Some(3));
+    assert_eq!(expected_rng.gameplay.below(27), Some(15));
+
+    assert!(
+        engine::grant_research(&sim.rules, &mut sim.game, ACTOR, "natural_history", true).unwrap()
+    );
+    let sites = &sim.game.systems.culture.sites;
+    assert_eq!(sites.len(), 3);
+    assert_eq!(sites[&historic].civilizations, [ACTOR, BYSTANDER]);
+    assert_eq!(sites[&high].civilizations, [city_state, ACTOR]);
+    assert_eq!(sites[&low].civilizations, [RIVAL, ACTOR]);
+    assert_eq!(sites[&high].era, Era::Ancient);
+    assert_eq!(sites[&low].era, Era::Medieval);
+    for plot in [high, low] {
+        let site = &sites[&plot];
+        let provenance = site.provenance.unwrap();
+        assert_eq!(provenance.artifact_type, ArtifactType::LandBattle);
+        assert_eq!(provenance.actor.era, site.era);
+        assert_eq!(provenance.target.unwrap().era, site.era);
+    }
+    assert_eq!(sim.game.rng, expected_rng);
+
+    let placed = serde_json::to_value(sites).unwrap();
+    assert!(
+        engine::grant_research(
+            &sim.rules,
+            &mut sim.game,
+            BYSTANDER,
+            "natural_history",
+            true
+        )
+        .unwrap()
     );
     assert_eq!(
-        state.sites.keys().collect::<Vec<_>>(),
-        replay.systems.culture.sites.keys().collect::<Vec<_>>()
+        serde_json::to_value(&sim.game.systems.culture.sites).unwrap(),
+        placed
     );
-    assert!(state.site_history.is_empty());
-    let before = sim.snapshot_json().unwrap();
-    culture::on_round(&sim.rules, &mut sim.game);
-    assert_eq!(before, sim.snapshot_json().unwrap());
+    assert_eq!(sim.game.rng, expected_rng);
 }
 
 #[test]
@@ -624,7 +767,7 @@ fn later_start_materializes_fallback_from_inherited_civics() {
         state
             .sites
             .values()
-            .all(|site| site.era == Era::Information && site.civilizations.len() == 1)
+            .all(|site| site.era <= Era::Industrial && site.civilizations.len() == 2)
     );
 }
 
