@@ -77,7 +77,7 @@ fn add_city(sim: &mut Simulator, owner: PlayerId, plot: PlotId) -> CityId {
         territory: [plot].into(),
         ..Default::default()
     });
-    let center = sim.game.insert_district(District {
+    let center = sim.game.districts.insert(District {
         city: id,
         kind: "city_center".into(),
         plot,
