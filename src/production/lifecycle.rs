@@ -367,7 +367,7 @@ pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) 
                 if !crate::congress::competition_project_allowed(game, c.owner, key)
                     || rules.projects.get(key.as_str()).is_some_and(|project| {
                         project.district_economy.is_some()
-                            && !district_projects::available(rules, game, city, project)
+                            && !district_projects::can_continue(rules, game, city, project)
                     })
                     || ((crate::space_race::SpaceProject::from_key(key).is_some()
                         || crate::congress::decommissioned_plant(key).is_some())

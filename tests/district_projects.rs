@@ -354,28 +354,28 @@ fn festival_rewards_follow_patronage_and_overflow_starts_the_next_copy() {
 }
 
 #[test]
-fn waiting_and_pillaged_projects_preserve_work_without_yield() {
+fn committed_district_project_promotes_earns_yields_and_completes_after_pillage() {
     let (mut sim, actor, city) = fixture(GameSpeed::Standard);
-    let key = "holy_site_prayers";
+    let key = "encampment_training";
     let district = install_project_district(&mut sim, actor, city, key);
     let item = Production::Project(key.into());
     select(&mut sim, actor, city, item.clone());
     production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
     let waiting_item = Production::Unit("scout".into());
     select(&mut sim, actor, city, waiting_item.clone());
-    let inactive_yields = query::city_yields(&sim.rules, &sim.game, city);
-    sim.execute(
-        actor,
-        Command::EditProductionQueue {
-            city,
-            edit: QueueEdit::Append { item: item.clone() },
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        query::city_yields(&sim.rules, &sim.game, city),
-        inactive_yields
-    );
+    let baseline = query::city_yields(&sim.rules, &sim.game, city);
+    let enqueue = Command::EditProductionQueue {
+        city,
+        edit: QueueEdit::Append { item: item.clone() },
+    };
+    sim.game.districts.get_mut(district).unwrap().pillaged = true;
+    assert!(query::can_produce(&sim.rules, &sim.game, city, &item).is_err());
+    assert!(sim.validate(actor, &enqueue).is_err());
+    sim.game.districts.get_mut(district).unwrap().pillaged = false;
+    sim.execute(actor, enqueue).unwrap();
+    assert_eq!(query::city_yields(&sim.rules, &sim.game, city), baseline);
+
+    sim.game.districts.get_mut(district).unwrap().pillaged = true;
     sim.execute(
         actor,
         Command::EditProductionQueue {
@@ -384,17 +384,26 @@ fn waiting_and_pillaged_projects_preserve_work_without_yield() {
         },
     )
     .unwrap();
-    assert!(query::city_yields(&sim.rules, &sim.game, city).faith > inactive_yields.faith);
-    sim.game.districts.get_mut(district).unwrap().pillaged = true;
-    let invalid_yield = query::city_yields(&sim.rules, &sim.game, city);
-    assert!(invalid_yield.faith <= inactive_yields.faith);
+    assert_eq!(production::progress(&sim.game, city), 123);
+    let active_yields = query::city_yields(&sim.rules, &sim.game, city);
+    assert!(active_yields.gold > baseline.gold);
     sim.execute(actor, Command::EndTurn).unwrap();
     sim.execute(sim.game.active_player, Command::EndTurn)
         .unwrap();
+    assert!(production::progress(&sim.game, city) > 123);
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    let mut trace = Vec::new();
+    assert!(complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut trace
+    ));
     let c = sim.game.cities.get(city).unwrap();
+    assert_eq!(c.completed_projects.get(key), Some(&1));
     assert_eq!(c.production.as_ref(), Some(&waiting_item));
-    assert_eq!(c.production_bank.invested(&item), 123);
-    assert_eq!(c.completed_projects.get(key), None);
+    assert!(sim.game.districts.get(district).unwrap().pillaged);
 }
 
 #[test]
@@ -643,7 +652,7 @@ fn bread_and_circuses_pressure_follows_the_queue_front() {
         assert_eq!(pressure(&sim, city), base[0] + 5 * 256);
         assert!(query::can_produce(&sim.rules, &sim.game, city, &order).is_err());
         production::add(&sim.rules, &mut sim.game, city, 60).unwrap();
-        assert_eq!(production::progress(&sim.game, city), 123);
+        assert_eq!(production::progress(&sim.game, city), 183);
         sim.game.districts.get_mut(district).unwrap().pillaged = false;
         sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Placed;
         assert_eq!(pressure(&sim, city), base[0] + 5 * 256);
@@ -657,7 +666,7 @@ fn bread_and_circuses_pressure_follows_the_queue_front() {
                 .unwrap()
                 .production_bank
                 .invested(&order),
-            123
+            183
         );
     }
 }

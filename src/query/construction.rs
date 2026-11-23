@@ -2625,10 +2625,19 @@ fn eligibility(
                 return Err("production blocked by world congress".into());
             }
             gate(cf.project_restrictions.get(k), unknown)?;
+            let continuing = matches!(
+                method,
+                AcquisitionMethod::Production | AcquisitionMethod::QueuePromotion
+            );
             if d.district.as_ref().is_some_and(|base| {
                 !map.districts.values().any(|district| {
+                    let installed = if continuing {
+                        district.construction == ConstructionStatus::Complete
+                    } else {
+                        working_or_scheduled(district)
+                    };
                     district.city == city
-                        && working_or_scheduled(district)
+                        && installed
                         && civilization::is_kind(rules, ContentKind::District, district.kind, base)
                 })
             }) {

@@ -7,8 +7,13 @@ use crate::{
     yields::Yields,
 };
 
-/// A project's district must still be usable while it is being produced.
-pub(super) fn available(rules: &Ruleset, game: &Game, city: CityId, project: &ProjectDef) -> bool {
+/// Evaluate a committed project against current research and completed infrastructure.
+pub(super) fn can_continue(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    project: &ProjectDef,
+) -> bool {
     let Some(c) = game.cities.get(city) else {
         return false;
     };
@@ -19,7 +24,7 @@ pub(super) fn available(rules: &Ruleset, game: &Game, city: CityId, project: &Pr
             c.districts.iter().any(|id| {
                 game.districts.get(*id).is_some_and(|d| {
                     d.city == city
-                        && super::district_operational(d)
+                        && super::district_completed(d)
                         && civilization::is_kind(rules, ContentKind::District, &d.kind, family)
                 })
             })
@@ -56,7 +61,7 @@ pub(crate) fn recurring_yield(
     else {
         return Yields::ZERO;
     };
-    if !available(rules, game, city, project) {
+    if !can_continue(rules, game, city, project) {
         return Yields::ZERO;
     }
     let production = crate::query::production_yield(rules, game, city, base_production).max(0);
