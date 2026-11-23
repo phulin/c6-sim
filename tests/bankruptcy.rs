@@ -895,7 +895,7 @@ fn only_settler_disbanding_rechecks_stock_defeat_for_a_cityless_major() {
         .unwrap();
         let mut sim = Simulator { rules, game };
         let roster = sim.game.players.get(OWNER).unwrap().units.clone();
-        for id in roster {
+        for id in roster.into_iter().rev() {
             sim.game.units.remove(id);
         }
         sim.game.players.get_mut(OWNER).unwrap().units.clear();
@@ -911,10 +911,13 @@ fn only_settler_disbanding_rechecks_stock_defeat_for_a_cityless_major() {
             .civic_research
             .selected = Some("code_of_laws".into());
         sim.game.players.get_mut(OWNER).unwrap().gold = 0;
+        // The synthetic Settler cost also applies to the rival's starting unit.
+        let rival = PlayerId(1);
+        sim.game.players.get_mut(rival).unwrap().gold = 10_000;
         sim.execute(OWNER, Command::EndTurn).unwrap();
         assert!(sim.game.units.contains(unit));
         assert!(sim.game.units.contains(survivor));
-        let rival = sim.game.active_player;
+        assert_eq!(sim.game.active_player, rival);
         for command in [
             Command::ChooseResearch {
                 technology: "pottery".into(),
@@ -933,7 +936,12 @@ fn only_settler_disbanding_rechecks_stock_defeat_for_a_cityless_major() {
             sim.game.active_player,
             if remains_alive { OWNER } else { rival }
         );
-        assert_eq!(sim.game.phase, c6_sim::model::Phase::Decisions);
+        assert_eq!(
+            sim.game.phase,
+            c6_sim::model::Phase::Decisions,
+            "destroyed {destroyed_kind} with {survivor_kind} remaining; winner: {:?}",
+            sim.game.world.winner
+        );
     }
 }
 
