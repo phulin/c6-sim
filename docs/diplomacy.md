@@ -38,6 +38,8 @@ The Trader follows a stored land and sea itinerary and returns to the origin at 
 
 Yields depend on current destination districts, terrain, trading posts, alliances and other live effects. Military units can target hostile traveling Traders for plunder when eligible. Hidden escorts or other protections can make a visible plunder option conditional. Route selection uses current permissions without revealing hidden city records or itineraries.
 
+Plundering awards Gold for each eligible Trader on the attacker's plot. Each payout uses the route's current origin and destination yields, counting non-Gold yields twice and scaling for game speed. The base payout is at least 50 Gold. The attacking unit's plunder bonuses apply to that base. The payout goes directly to the Treasury, including during Anarchy. Plunder ends the route without establishing Trading Posts.
+
 ## City-states and governors
 
 Governments generate Influence toward Envoys. Sending Envoys unlocks category bonuses, with replacements qualifying for the corresponding building family. The unique leader with at least three Envoys becomes Suzerain, unlocking the city-state's installed benefit and eligible levies. A levy temporarily transfers control and returns surviving units at expiry or loss of eligible relations. Conquest and liberation settle envoy, quest and diplomatic effects. [Civilization VI manual](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf)

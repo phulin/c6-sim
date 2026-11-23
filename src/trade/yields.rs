@@ -117,6 +117,20 @@ pub(super) fn route_yields_for_viewer(
     route: &TradeRoute,
     viewer: Option<PlayerId>,
 ) -> (Yields, bool) {
+    if !route.is_operating(game) {
+        return (Yields::ZERO, true);
+    }
+    let (yields, complete) = calculate_origin_yields(rules, game, route, viewer);
+    let player = game.players.get(route.owner).unwrap();
+    (player.generated_yields(yields), complete)
+}
+
+fn calculate_origin_yields(
+    rules: &Ruleset,
+    game: &Game,
+    route: &TradeRoute,
+    viewer: Option<PlayerId>,
+) -> (Yields, bool) {
     let (Some(a), Some(b), Some(p)) = (
         game.cities.get(route.origin),
         game.cities.get(route.destination),
@@ -124,9 +138,6 @@ pub(super) fn route_yields_for_viewer(
     ) else {
         return (Yields::ZERO, true);
     };
-    if !route.is_operating(game) {
-        return (Yields::ZERO, true);
-    }
     let foreign = a.owner != b.owner;
     let mut out = districts(rules, game, route.destination, foreign);
     if foreign && let Some(state) = game.systems.diplomacy.city_states.get(&b.owner) {
@@ -289,17 +300,24 @@ pub(super) fn route_yields_for_viewer(
             })
             .sum();
     (
-        p.generated_yields(
-            out.scale_percent((100 + policy_percent).max(0))
-                .scale_percent(crate::civilization::complete::trade_percent(
-                    rules,
-                    game,
-                    route.origin,
-                    route.destination,
-                )),
-        ),
+        out.scale_percent((100 + policy_percent).max(0))
+            .scale_percent(crate::civilization::complete::trade_percent(
+                rules,
+                game,
+                route.origin,
+                route.destination,
+            )),
         traits.origin_complete,
     )
+}
+
+pub(super) fn plunder_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> (Yields, Yields) {
+    let origin = calculate_origin_yields(rules, game, route, None).0;
+    let mut destination = Yields::ZERO;
+    if let Some(city) = game.cities.get(route.destination) {
+        add_destination_yields(rules, game, route, city.owner, &mut destination);
+    }
+    (origin, destination)
 }
 
 #[derive(Clone, Copy)]
@@ -439,31 +457,43 @@ fn sum_incoming_yields<'a>(
     let mut out = Yields::ZERO;
     for IncomingRoute { route, passes_city } in routes {
         if route.destination == id {
-            out += crate::civilization::complete::bilateral_trade_yields(
-                rules,
-                game,
-                route.origin,
-                route.destination,
-                None,
-            )
-            .destination;
-            TradeRouteContext::new(route.origin, route.destination, route.owner != city.owner)
-                .add_wonder_yields(rules, game, TradeRouteEndpoint::Destination, &mut out);
+            add_destination_yields(rules, game, route, city.owner, &mut out);
         }
-        if route.owner == city.owner {
-            continue;
-        }
-        if route.destination == id {
-            out += crate::diplomacy::alliance_incoming_yields(game, city.owner, route.owner);
-            out += shared_policy_yields(rules, game, route.owner, city.owner, true);
-        }
-        if passes_city {
+        if route.owner != city.owner && passes_city {
             out.gold += 100;
         }
     }
     game.players
         .get(city.owner)
         .map_or(out, |p| p.generated_yields(out))
+}
+
+fn add_destination_yields(
+    rules: &Ruleset,
+    game: &Game,
+    route: &TradeRoute,
+    owner: PlayerId,
+    out: &mut Yields,
+) {
+    *out += crate::civilization::complete::bilateral_trade_yields(
+        rules,
+        game,
+        route.origin,
+        route.destination,
+        None,
+    )
+    .destination;
+    let foreign = route.owner != owner;
+    TradeRouteContext::new(route.origin, route.destination, foreign).add_wonder_yields(
+        rules,
+        game,
+        TradeRouteEndpoint::Destination,
+        out,
+    );
+    if foreign {
+        *out += crate::diplomacy::alliance_incoming_yields(game, owner, route.owner);
+        *out += shared_policy_yields(rules, game, route.owner, owner, true);
+    }
 }
 
 #[cfg(test)]

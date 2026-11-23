@@ -13,7 +13,7 @@ use c6_sim::{
     },
     ordinary_content::{PolicyEffect, WonderEffect},
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
     systems::{CaptureDisposition, PendingCapture, SystemCommand},
     trade::{self, Command},
     yields::Yields,
@@ -696,7 +696,7 @@ fn active_snapshot_roundtrip_preserves_unit_path_progress() {
 }
 #[test]
 fn plunder_uses_current_trader_position_and_destroys_that_unit() {
-    let (r, mut g, _, b, u) = fixture(5);
+    let (r, mut g, a, b, u) = fixture(5);
     let id = start(&r, &mut g, u, b);
     let raider = g.units.insert(Unit {
         owner: PlayerId(1),
@@ -711,14 +711,155 @@ fn plunder_uses_current_trader_position_and_destroys_that_unit() {
     g.units.get_mut(raider).unwrap().plot = PlotId(1);
     trade::validate_plunder(&r, &g, PlayerId(1), raider, id).unwrap();
     let gold = g.players.get(PlayerId(1)).unwrap().gold;
-    trade::plunder(&r, &mut g, PlayerId(1), raider, id);
-    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold - gold, 10000);
+    let score = g.players.get(PlayerId(1)).unwrap().era_score;
+    let exp = g.units.get(raider).unwrap().experience;
+    let events = trade::plunder(&r, &mut g, PlayerId(1), raider, id);
+    assert_eq!(events, ["Trade route plundered for 50 Gold"]);
+    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold - gold, 5000);
+    assert_eq!(g.players.get(PlayerId(1)).unwrap().era_score, score);
+    assert_eq!(g.units.get(raider).unwrap().experience, exp);
+    for endpoint in [a, b] {
+        assert!(!trade::has_post(&g, endpoint, PlayerId(0)));
+    }
     assert!(!g.units.contains(u));
     assert!(!g.trade_routes.contains(id));
     assert_eq!(
         g.units.get(raider).unwrap().movement,
         c6_sim::MovementPoints::from_whole(0)
     );
+}
+
+#[test]
+fn plunder_uses_live_endpoint_yields_and_rounds_before_the_reward_modifier() {
+    let (mut rules, mut game, _, destination, trader) = fixture(5);
+    let (owner, actor) = (PlayerId(0), PlayerId(1));
+    let route = start(&rules, &mut game, trader, destination);
+    let raider = add_unit(&mut game, actor, "warrior", PlotId(1));
+    game.diplomacy.relation_mut(owner, actor).at_war = true;
+    configuration_fixture::neutral_government(&mut rules, &mut game, actor, [0, 0, 0, 1]);
+    let player = game.players.get_mut(actor).unwrap();
+    player.civics.insert("military_training".into());
+    player.policies.clear();
+    player.policies.insert("raid".into());
+    rules.policies.get_mut("raid").unwrap().effects =
+        vec![PolicyEffect::TradePlunderYieldPercent(25)];
+    let before = player.gold;
+
+    // These live changes increase the route's origin yields and add destination yields.
+    let campus = game.districts.insert(District {
+        city: destination,
+        kind: "campus".into(),
+        plot: PlotId(3),
+        ..Default::default()
+    });
+    game.cities
+        .get_mut(destination)
+        .unwrap()
+        .districts
+        .push(campus);
+    let definition = rules.wonders.get_mut("alhambra").unwrap();
+    definition.effects = vec![WonderEffect::CityTradeIncoming(Yields {
+        gold: 50,
+        faith: 257,
+        ..Yields::ZERO
+    })];
+    definition.modifier_rules.clear();
+    game.world.wonders.insert("alhambra".into(), destination);
+    let origin = game.trade_routes.get(route).unwrap().origin;
+    let center = game.cities.get(origin).unwrap().districts[0];
+    game.districts
+        .get_mut(center)
+        .unwrap()
+        .buildings
+        .install("monument".into());
+    rules.buildings.get_mut("monument").unwrap().effects.push(
+        c6_sim::ordinary_content::BuildingEffect::OriginTradeYields {
+            scope: c6_sim::ordinary_content::TradeScope::Domestic,
+            yields: Yields {
+                gold: 163,
+                ..Yields::ZERO
+            },
+        },
+    );
+    game.world.era = Era::Future;
+
+    for (speed, expected) in [
+        (GameSpeed::Online, 82),
+        (GameSpeed::Quick, 98),
+        (GameSpeed::Standard, 165),
+        (GameSpeed::Epic, 248),
+        (GameSpeed::Marathon, 497),
+    ] {
+        let mut trial = game.clone();
+        trial.systems.environment.speed_percent = speed.percent();
+        let events = trade::plunder(&rules, &mut trial, actor, raider, route);
+        assert_eq!(
+            events,
+            [format!("Trade route plundered for {expected} Gold")]
+        );
+        assert_eq!(
+            trial.players.get(actor).unwrap().gold - before,
+            expected * 100
+        );
+    }
+
+    for player in [owner, actor] {
+        game.players.get_mut(player).unwrap().government_phase =
+            c6_sim::government::GovernmentPhase::Anarchy {
+                remaining_owner_settlements: 1,
+            };
+    }
+    assert_eq!(
+        trade::route_yields(&rules, &game, game.trade_routes.get(route).unwrap()).gold,
+        0
+    );
+    assert_eq!(
+        trade::incoming_yields(&rules, &game, destination),
+        Yields::ZERO
+    );
+    let events = trade::plunder(&rules, &mut game, actor, raider, route);
+    assert_eq!(events, ["Trade route plundered for 132 Gold"]);
+    assert_eq!(game.players.get(actor).unwrap().gold - before, 13_200);
+}
+
+#[test]
+fn plunder_keeps_live_origin_transport_yields_and_excludes_transit_income() {
+    let (rules, mut game, _, _, trader) = fixture(6);
+    let (owner, actor) = (PlayerId(0), PlayerId(1));
+    let recipient = game.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::Major,
+        ..Default::default()
+    });
+    game.players.get_mut(owner).unwrap().met.insert(recipient);
+    let transit = city(&mut game, recipient, PlotId(3));
+    let destination_plot = PlotId(4);
+    let destination = city(&mut game, recipient, destination_plot);
+    let remembered = game.board.get(destination_plot).unwrap().clone();
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .known_plots
+        .insert(destination_plot, remembered);
+    let route = start(&rules, &mut game, trader, destination);
+    let plot = game.units.get(trader).unwrap().plot;
+    let raider = add_unit(&mut game, actor, "warrior", plot);
+    game.diplomacy.relation_mut(owner, actor).at_war = true;
+
+    // Add live transport and a trading post after launch. The route earns 4.5 Gold
+    // from transport and 1 from the post, while its host cities each earn transit Gold.
+    game.board.get_mut(PlotId(2)).unwrap().road = RouteTier::Railroad;
+    assert!(trade::establish_post(&rules, &mut game, transit, owner));
+    assert_eq!(
+        trade::route_yields(&rules, &game, game.trade_routes.get(route).unwrap()).gold,
+        550
+    );
+    assert_eq!(trade::incoming_yields(&rules, &game, transit).gold, 100);
+    assert_eq!(trade::incoming_yields(&rules, &game, destination).gold, 100);
+    let events = trade::plunder(&rules, &mut game, actor, raider, route);
+    assert_eq!(events, ["Trade route plundered for 55 Gold"]);
+    assert!(trade::has_post(&game, transit, owner));
+    assert!(!trade::has_post(&game, destination, owner));
 }
 
 fn plunder_order(unit: UnitId, route: TradeRouteId) -> EngineCommand {
@@ -788,9 +929,9 @@ fn friendly_mandekalu_and_bireme_protect_the_trader_within_four_tiles() {
             report
                 .events
                 .iter()
-                .any(|event| event == "Trade route plundered for 100 Gold")
+                .any(|event| event == "Trade route plundered for 50 Gold")
         );
-        assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 10_000);
+        assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 5_000);
         assert!(!sim.game.trade_routes.contains(route));
         assert!(!sim.game.units.contains(trader));
     }
@@ -919,7 +1060,8 @@ fn golden_gate_plunder_uses_raw_water_immunity_for_land_and_sea_attackers() {
         let before = sim.game.players.get(actor).unwrap().gold;
         assert!(sim.player_view().unwrap().allows(&order).unwrap());
         sim.execute(actor, order).unwrap();
-        assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 10_000);
+        let expected = if attacker == ship { 10_500 } else { 5_000 };
+        assert_eq!(sim.game.players.get(actor).unwrap().gold - before, expected);
         assert!(!sim.game.units.contains(trader));
     }
 }
@@ -989,12 +1131,27 @@ fn ordinary_plunder_sweeps_enemy_traders_in_plot_entry_order() {
     assert_eq!(game.units.get(first).unwrap().plot, plot);
     let later = add_unit(&mut game, owner, "trader", plot);
     let mut route = game.trade_routes.get(first_route).unwrap().clone();
-    route.trader = later;
-    let later_route = game.trade_routes.insert(route.clone());
-    let mut entry_itinerary = route.clone();
-    entry_itinerary.trader = entry;
-    entry_itinerary.path_domains[route.path_index] = trade::RouteDomain::Sea;
-    let entry_route = game.trade_routes.insert(entry_itinerary);
+    let mut add_route = |trader, endpoint, district: &str| {
+        let mut itinerary = route.clone();
+        let destination = city(&mut game, owner, PlotId(endpoint));
+        let district = game.districts.insert(District {
+            city: destination,
+            kind: district.into(),
+            ..Default::default()
+        });
+        game.cities
+            .get_mut(destination)
+            .unwrap()
+            .districts
+            .push(district);
+        itinerary.destination = destination;
+        itinerary.trader = trader;
+        itinerary.path.truncate(endpoint as usize + 1);
+        itinerary.path_domains.truncate(itinerary.path.len());
+        game.trade_routes.insert(itinerary)
+    };
+    let later_route = add_route(later, 4, "government_plaza");
+    let entry_route = add_route(entry, 3, "campus");
 
     let immune_owner = game.players.insert(Player {
         kind: PlayerKind::Major,
@@ -1051,9 +1208,9 @@ fn ordinary_plunder_sweeps_enemy_traders_in_plot_entry_order() {
     assert!(!sim.player_view().unwrap().allows(&order).unwrap());
     let report = sim.execute(actor, order).unwrap();
     assert!(report.events.starts_with(&[
-        "Trade route plundered for 210 Gold".into(),
-        "Trade route plundered for 100 Gold".into(),
-        "Trade route plundered for 100 Gold".into(),
+        "Trade route plundered for 60 Gold".into(),
+        "Trade route plundered for 50 Gold".into(),
+        "Trade route plundered for 80 Gold".into(),
     ]));
     for (trader, route) in [
         (first, first_route),
@@ -1205,11 +1362,11 @@ fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
 
     let report = sim.execute(actor, order.clone()).unwrap();
     assert!(report.events.starts_with(&[
-        "Trade route plundered for 210 Gold".into(),
+        "Trade route plundered for 105 Gold".into(),
         "tactical action completed".into(),
     ]));
     assert!(report.movement.is_none());
-    assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 21_000);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 10_500);
     assert!(!sim.game.units.contains(u));
     assert!(
         !sim.game
@@ -1227,7 +1384,7 @@ fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
     assert!(!raider.fortified);
     assert_eq!(raider.fortified_turns, 0);
     assert!(sim.execute(actor, order).is_err());
-    assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 21_000);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 10_500);
 }
 #[test]
 fn district_gold_alone_receives_transport_multiplier() {
@@ -1317,17 +1474,15 @@ fn raid_total_war_and_legacy_policy_modifiers_are_scoped_for_trade_plunder() {
         .or_default()
         .age = c6_sim::environment::Age::Dark;
     let p = g.players.get_mut(PlayerId(1)).unwrap();
-    p.civilization = "england".into();
-    p.leader = "elizabeth_i".into();
     p.policies.clear();
     let before = p.gold;
     for (civic, policies, expected) in [
-        ("military_training", &["raid"][..], 20000),
-        ("scorched_earth", &["total_war"][..], 25000),
+        ("military_training", &["raid"][..], 5000),
+        ("scorched_earth", &["total_war"][..], 7500),
         (
             "scorched_earth",
             &["total_war", "letters_of_marque"][..],
-            35000,
+            12500,
         ),
     ] {
         let mut game = g.clone();
@@ -1363,9 +1518,22 @@ fn raid_total_war_and_legacy_policy_modifiers_are_scoped_for_trade_plunder() {
     let p = g.players.get_mut(PlayerId(1)).unwrap();
     p.civics.insert("military_training".into());
     p.policies.insert("raid".into());
-    trade::validate_plunder(&r, &g, PlayerId(1), ship, id).unwrap();
-    trade::plunder(&r, &mut g, PlayerId(1), ship, id);
-    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold - before, 22500);
+    for (negative_modifier, expected) in [(false, 6200), (true, 5000)] {
+        let mut game = g.clone();
+        if negative_modifier {
+            r.policies
+                .get_mut("raid")
+                .unwrap()
+                .effects
+                .push(PolicyEffect::TradePlunderYieldPercent(-500));
+        }
+        trade::validate_plunder(&r, &game, PlayerId(1), ship, id).unwrap();
+        trade::plunder(&r, &mut game, PlayerId(1), ship, id);
+        assert_eq!(
+            game.players.get(PlayerId(1)).unwrap().gold - before,
+            expected
+        );
+    }
 }
 fn suzerain(g: &mut Game, key: &str) -> PlayerId {
     let id = g.players.insert(Player {

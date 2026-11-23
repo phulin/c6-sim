@@ -4,7 +4,7 @@ mod yields;
 use crate::{
     ids::*,
     model::*,
-    rules::{Domain, Ruleset},
+    rules::{Domain, Ruleset, UnitClass},
 };
 pub use path::{find_itinerary, find_path};
 use serde::{Deserialize, Serialize};
@@ -684,12 +684,6 @@ pub fn validate_plunder(
     assess_plunder(rules, game, actor, unit, route).map(|_| ())
 }
 
-struct PlunderTarget {
-    route: TradeRouteId,
-    trader: UnitId,
-    gold: i32,
-}
-
 fn assess_plunder(
     rules: &Ruleset,
     game: &Game,
@@ -747,7 +741,7 @@ fn plunder_immune(rules: &Ruleset, game: &Game, trader: &Unit, sea: bool) -> boo
 pub(crate) struct PlunderPlan {
     actor: PlayerId,
     unit: UnitId,
-    targets: Vec<PlunderTarget>,
+    routes: Vec<TradeRouteId>,
 }
 
 pub(crate) fn prepare_plunder(
@@ -758,7 +752,11 @@ pub(crate) fn prepare_plunder(
     route: TradeRouteId,
 ) -> Result<PlunderPlan, String> {
     let routes = assess_plunder(rules, game, actor, unit, route)?;
-    Ok(PlunderPlan::resolve(rules, game, actor, unit, routes))
+    Ok(PlunderPlan {
+        actor,
+        unit,
+        routes,
+    })
 }
 
 /// Apply a single route's plunder effects after the caller checks its prerequisites.
@@ -769,28 +767,27 @@ pub fn plunder(
     unit: UnitId,
     route: TradeRouteId,
 ) -> Vec<String> {
-    PlunderPlan::resolve(rules, game, actor, unit, [route]).apply(rules, game)
+    PlunderPlan {
+        actor,
+        unit,
+        routes: vec![route],
+    }
+    .apply(rules, game)
 }
 
-impl PlunderPlan {
-    fn resolve(
-        rules: &Ruleset,
-        game: &Game,
-        actor: PlayerId,
-        unit: UnitId,
-        routes: impl IntoIterator<Item = TradeRouteId>,
-    ) -> Self {
-        let mut percent = crate::modifier::pillage_reward_percent(
-            rules,
-            game,
-            actor,
-            crate::modifier::PillageRewardChannel::TradeRoutePlunder,
-        );
-        if game
-            .units
-            .get(unit)
-            .and_then(|u| rules.units.get(u.kind.as_str()))
-            .is_some_and(|d| d.domain == Domain::Sea)
+fn plunder_reward_percent(rules: &Ruleset, game: &Game, actor: PlayerId, unit: UnitId) -> i128 {
+    let mut percent = crate::modifier::pillage_reward_percent(
+        rules,
+        game,
+        actor,
+        crate::modifier::PillageRewardChannel::TradeRoutePlunder,
+    );
+    if let Some(definition) = game
+        .units
+        .get(unit)
+        .and_then(|u| rules.units.get(u.kind.as_str()))
+    {
+        if definition.domain == Domain::Sea
             && game.players.get(actor).is_some_and(|p| {
                 crate::civilization::traits::has(
                     rules,
@@ -801,47 +798,57 @@ impl PlunderPlan {
         {
             percent += 100;
         }
-        let sea_percent = i128::from(crate::culture::empire_bonus(
-            game,
-            actor,
-            crate::culture::EmpireBonusKind::SeaPlunder,
-        ));
-        let targets = routes
-            .into_iter()
-            .map(|route| {
-                let active = game.trade_routes.get(route).unwrap();
-                let percent = if active.domain_at(game, active.path_index) == RouteDomain::Sea {
-                    percent + sea_percent
-                } else {
-                    percent
-                };
-                PlunderTarget {
-                    route,
-                    trader: active.trader,
-                    gold: (100 * (100 + percent).max(0)).min(i128::from(i32::MAX)) as i32,
-                }
-            })
-            .collect();
-        Self {
-            actor,
-            unit,
-            targets,
+        if matches!(
+            definition.class,
+            UnitClass::NavalMelee
+                | UnitClass::NavalRanged
+                | UnitClass::NavalRaider
+                | UnitClass::NavalCarrier
+        ) {
+            percent += i128::from(crate::culture::empire_bonus(
+                game,
+                actor,
+                crate::culture::EmpireBonusKind::SeaPlunder,
+            ));
         }
     }
+    percent.max(0)
+}
 
+fn plunder_gold(rules: &Ruleset, game: &Game, route: &TradeRoute, percent: i128) -> i32 {
+    let (origin, destination) = yields::plunder_yields(rules, game, route);
+    let weighted_yields = |yields: crate::yields::Yields| {
+        i128::from(yields.gold)
+            + 2 * [
+                yields.food,
+                yields.production,
+                yields.science,
+                yields.culture,
+                yields.faith,
+            ]
+            .into_iter()
+            .map(i128::from)
+            .sum::<i128>()
+    };
+    let speed = i128::from(crate::environment::speed_percent(game));
+    let half_duration = (20 * speed / 100) / 2;
+    let base =
+        ((weighted_yields(origin) + weighted_yields(destination)) * half_duration / 100).max(50);
+    let gold = base + base * percent / 100;
+    (gold * 100).min(i128::from(i32::MAX)) as i32
+}
+
+impl PlunderPlan {
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
-        let mut events = Vec::with_capacity(self.targets.len());
-        for target in self.targets {
-            remove_route(game, target.route).unwrap();
-            game.players
-                .get_mut(self.actor)
-                .unwrap()
-                .add_generated_gold_saturating(target.gold);
-            crate::lifecycle::remove_unit(rules, game, target.trader);
-            events.push(format!(
-                "Trade route plundered for {} Gold",
-                target.gold / 100
-            ));
+        let percent = plunder_reward_percent(rules, game, self.actor, self.unit);
+        let mut events = Vec::with_capacity(self.routes.len());
+        for id in self.routes {
+            let route = remove_route(game, id).unwrap();
+            let gold = plunder_gold(rules, game, &route, percent);
+            let player = game.players.get_mut(self.actor).unwrap();
+            player.gold = player.gold.saturating_add(gold);
+            crate::lifecycle::remove_unit(rules, game, route.trader);
+            events.push(format!("Trade route plundered for {} Gold", gold / 100));
         }
         let unit = game.units.get_mut(self.unit).unwrap();
         unit.mark_activity();
