@@ -677,15 +677,16 @@ impl CityConstruction<'_, '_, '_> {
     ) {
         let rules = content.rules;
         let catalog = self.view.catalog.as_ref();
+        let can_afford = |index: usize, cost: i32| {
+            if index == 1 {
+                self.view.actor.faith.can_afford(cost)
+            } else {
+                self.view.actor.gold.cents() >= cost
+            }
+        };
         let mut visit_funded = |item, costs: [Option<i32>; 2]| {
             let choices = std::array::from_fn(|index| {
-                let cost = costs[index].filter(|&cost| {
-                    if index == 1 {
-                        self.view.actor.faith.can_afford(cost)
-                    } else {
-                        self.view.actor.gold.cents() >= cost
-                    }
-                })?;
+                let cost = costs[index].filter(|&cost| can_afford(index, cost))?;
                 let method = AcquisitionMethod::Purchase { faith: index == 1 };
                 self.assess_order(content, &item, method, Some(cost)).ok()
             });
@@ -734,8 +735,8 @@ impl CityConstruction<'_, '_, '_> {
                         });
                         if costs
                             .iter()
-                            .zip(budgets)
-                            .any(|(cost, budget)| cost.is_some_and(|cost| cost <= budget))
+                            .enumerate()
+                            .any(|(index, cost)| cost.is_some_and(|cost| can_afford(index, cost)))
                         {
                             visit_funded(Production::Unit(order.clone()), costs);
                         }
