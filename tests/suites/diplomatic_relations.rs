@@ -1,5 +1,7 @@
 #[path = "../alliance_progression.rs"]
 mod alliance_progression;
+#[path = "../support/policy_configuration.rs"]
+mod configuration_fixture;
 #[path = "../cultural_alliance_sharing.rs"]
 mod cultural_alliance_sharing;
 #[path = "../cyrus_war_penalties.rs"]

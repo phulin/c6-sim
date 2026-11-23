@@ -1,3 +1,4 @@
+use super::configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{
@@ -750,10 +751,10 @@ fn promise_request_checks_expiry_before_spending_favor() {
         d::apply(&sim.rules, &mut sim.game, requester, request.clone()),
         [format!("promise request rejected: {reason}")]
     );
-    let families = d::action_options(
-        &sim.rules,
-        &diplomatic_view(&sim.rules, &sim.game, requester),
-    );
+    let families = sim
+        .player_view()
+        .unwrap()
+        .diplomatic_peer_options(responder);
     assert!(!families.into_iter().any(|family| {
         matches!(family.choices, ActionFamily::Diplomacy(commands) if commands.contains(&request))
     }));
@@ -1155,9 +1156,7 @@ fn assert_offer_rejected(sim: &mut Simulator, actor: PlayerId, command: Command,
 #[test]
 fn mission_offers_require_a_representable_response_window() {
     use c6_sim::{
-        action_space::{ActionFamily, Availability},
-        engine::Command as EngineCommand,
-        systems::SystemCommand,
+        action_space::Availability, engine::Command as EngineCommand, systems::SystemCommand,
     };
 
     let (r, mut g) = diplomatic_engine_fixture();
@@ -1167,17 +1166,7 @@ fn mission_offers_require_a_representable_response_window() {
     let target = PlayerId(1);
     let sim = Simulator::new(Arc::new(r), g).unwrap();
     let availability = |sim: &Simulator, command: &Command| {
-        d::action_options(
-            &sim.rules,
-            &diplomatic_view(&sim.rules, &sim.game, proposer),
-        )
-        .into_iter()
-        .find_map(|family| match family.choices {
-            ActionFamily::Diplomacy(commands) if commands.contains(command) => {
-                Some(family.availability)
-            }
-            _ => None,
-        })
+        sim.player_view().unwrap().diplomatic_availability(command)
     };
     for (embassy, fee) in [(false, 2_500), (true, 5_000)] {
         let command = Command::SendMission { target, embassy };
@@ -1271,12 +1260,12 @@ fn offer_proposals_check_bilateral_terms_and_leave_counterpart_assets_conditiona
     late_game.world.turn_limit = u32::MAX;
     let mut late_sim = Simulator::new(sim.rules.clone(), late_game).unwrap();
     assert!(
-        !d::action_options(
-            &late_sim.rules,
-            &diplomatic_view(&late_sim.rules, &late_sim.game, proposer)
-        )
-        .iter()
-        .any(|family| matches!(&family.choices, ActionFamily::NegotiatedDeal(_)))
+        !late_sim
+            .player_view()
+            .unwrap()
+            .diplomatic_peer_options(target)
+            .iter()
+            .any(|family| matches!(&family.choices, ActionFamily::NegotiatedDeal(_)))
     );
     assert_offer_rejected(
         &mut late_sim,
@@ -1837,36 +1826,53 @@ fn reconquest_survives_intervening_free_city_ownership_without_genocide_grievanc
     );
     assert_eq!(d::grievances(&g, PlayerId(2), PlayerId(1)), 0);
 }
-fn diplomatic_view(r: &Ruleset, g: &Game, actor: PlayerId) -> c6_sim::visibility::Observation {
-    let mut o = c6_sim::visibility::observe_with_rules(r, g, actor).unwrap();
-    o.domains.diplomacy = Some(d::observe_with_rules(r, g, actor));
-    o
+fn decision_fixture(rules: &Ruleset, game: &Game, actor: PlayerId) -> Simulator {
+    let mut game = game.clone();
+    game.active_player = actor;
+    let mut sim = Simulator {
+        rules: rules.clone().into(),
+        game,
+    };
+    configuration_fixture::repair(&mut sim, actor);
+    sim
 }
+
+fn diplomatic_options(
+    view: &c6_sim::player_view::PlayerView<'_>,
+) -> Vec<c6_sim::action_space::Family> {
+    view.diplomatic_scopes()
+        .flat_map(|scope| view.diplomatic_scope_options(scope))
+        .collect()
+}
+
 #[test]
 fn diplomatic_options_ignore_undisclosed_counterpart_assets_and_civics() {
-    let (r, mut g) = fixture();
-    let before = g.rng.clone();
-    let a = d::action_options(&r, &diplomatic_view(&r, &g, PlayerId(0)));
-    g.players.get_mut(PlayerId(1)).unwrap().gold = 1;
-    g.players.get_mut(PlayerId(1)).unwrap().diplomatic_favor = 0;
-    g.players
-        .get_mut(PlayerId(1))
-        .unwrap()
-        .resources
-        .insert("iron".into(), 200);
-    g.players.get_mut(PlayerId(1)).unwrap().civics.clear();
-    let b = d::action_options(&r, &diplomatic_view(&r, &g, PlayerId(0)));
+    let (r, g) = fixture();
+    let mut sim = decision_fixture(&r, &g, PlayerId(0));
+    let before = sim.game.rng.clone();
+    let a = diplomatic_options(&sim.player_view().unwrap());
+    assert!(!a.is_empty());
+    let peer = sim.game.players.get_mut(PlayerId(1)).unwrap();
+    peer.gold = 1;
+    peer.diplomatic_favor = 0;
+    peer.resources.insert("iron".into(), 200);
+    peer.civics.clear();
+    let b = diplomatic_options(&sim.player_view().unwrap());
     assert_eq!(
         serde_json::to_value(a).unwrap(),
         serde_json::to_value(b).unwrap()
     );
-    assert_eq!(g.rng, before);
+    assert_eq!(sim.game.rng, before);
 }
 #[test]
 fn negotiated_options_keep_own_budgets_exact_and_foreign_amounts_unknown() {
     use c6_sim::action_space::{ActionFamily, Knowledge};
     let (r, g) = fixture();
-    let families = d::action_options(&r, &diplomatic_view(&r, &g, PlayerId(0)));
+    let sim = decision_fixture(&r, &g, PlayerId(0));
+    let families = sim
+        .player_view()
+        .unwrap()
+        .diplomatic_peer_options(PlayerId(1));
     let deal = families
         .iter()
         .find_map(|f| match &f.choices {
@@ -1910,10 +1916,9 @@ fn negotiated_ranges_and_representative_commands_use_saved_speed() {
         (GameSpeed::Marathon, 30, 90),
     ] {
         let (r, g) = fixture_at_speed(speed);
-        let observation = diplomatic_view(&r, &g, actor);
-        let observation =
-            serde_json::from_str(&serde_json::to_string(&observation).unwrap()).unwrap();
-        let families = d::action_options(&r, &observation);
+        let g = serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
+        let sim = decision_fixture(&r, &g, actor);
+        let families = sim.player_view().unwrap().diplomatic_peer_options(peer);
         let deal = families
             .iter()
             .find_map(|family| match &family.choices {
@@ -1984,7 +1989,8 @@ fn epic_deal_gold_expires_after_30_turns_and_preserves_longer_open_borders() {
         receive: Terms::default(),
         duration: 45,
     };
-    let families = d::action_options(&r, &diplomatic_view(&r, &g, sender));
+    let sim = decision_fixture(&r, &g, sender);
+    let families = sim.player_view().unwrap().diplomatic_peer_options(receiver);
     let menu = families
         .iter()
         .find_map(|family| match &family.choices {
@@ -2251,19 +2257,21 @@ fn offer_responses_have_explicit_knowledge_classification() {
             duration: 30,
         },
     );
-    let families = d::action_options(&r, &diplomatic_view(&r, &g, PlayerId(0)));
+    let sim = decision_fixture(&r, &g, PlayerId(0));
+    let families = sim.player_view().unwrap().diplomatic_offer_options(0);
     for (accept, known) in [(false, true), (true, false)] {
         assert!(families.iter().any(|f|matches!(&f.choices,ActionFamily::Diplomacy(commands) if commands.contains(&Command::Respond{offer:0,accept})) && matches!(f.availability,Availability::Known)==known));
     }
 }
 #[test]
-fn known_finite_diplomacy_choices_validate_without_truth_filtering_the_adapter() {
+fn known_finite_diplomacy_choices_validate() {
     use c6_sim::action_space::{ActionFamily, Availability};
     let (r, mut g) = fixture();
     city(&mut g, 0, 0, 5);
     g.players.get_mut(PlayerId(0)).unwrap().governor_titles = 2;
     g.players.get_mut(PlayerId(0)).unwrap().unassigned_envoys = 1;
-    let options = d::action_options(&r, &diplomatic_view(&r, &g, PlayerId(0)));
+    let sim = decision_fixture(&r, &g, PlayerId(0));
+    let options = diplomatic_options(&sim.player_view().unwrap());
     let mut tested = 0;
     for f in options {
         if f.availability == Availability::Known
@@ -2284,7 +2292,10 @@ fn peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
     let actor = PlayerId(0);
     let target = PlayerId(3);
     let duration = |g: &Game| {
-        d::action_options(&r, &diplomatic_view(&r, g, actor))
+        decision_fixture(&r, g, actor)
+            .player_view()
+            .unwrap()
+            .diplomatic_peer_options(target)
             .into_iter()
             .find_map(|family| match family.choices {
                 ActionFamily::NegotiatedDeal(deal)

@@ -250,10 +250,10 @@ fn aligned_wartime_dispatch_ends_the_war_and_expels_the_former_suzerains_unit() 
     assert!(diplomacy::has_open_borders(
         &sim.rules, &sim.game, CITY_STATE, FORMER
     ));
-    let frame = sim.decision_frame().unwrap();
+    let view = sim.player_view().unwrap();
     assert_eq!(
-        frame.action_space().availability(&dispatched),
-        Some(&Availability::Known)
+        view.diplomatic_availability(&envoy),
+        Some(Availability::Known)
     );
 
     let mut direct_war = Simulator {
@@ -268,10 +268,10 @@ fn aligned_wartime_dispatch_ends_the_war_and_expels_the_former_suzerains_unit() 
         .remove(&war_key);
     assert!(
         !direct_war
-            .decision_frame()
+            .player_view()
             .unwrap()
-            .action_space()
-            .contains(&dispatched)
+            .allows(&dispatched)
+            .unwrap()
     );
     assert!(direct_war.execute(RIVAL, dispatched.clone()).is_err());
     assert!(

@@ -743,9 +743,9 @@ fn installment_budget_matches_checked_offers_and_rechecks_income_on_consent() {
         (&s, limit + 1, false),
         (&without, limit, false),
     ] {
-        let view = c6_sim::visibility::observe_with_rules(&state.rules, &state.game, A).unwrap();
-        let actions = c6_sim::action_space::from_observation(&state.rules, &view);
-        assert_eq!(actions.contains(&system_offer(offer(amount))), allowed);
+        let view = state.player_view().unwrap();
+        assert_eq!(view.player(), A);
+        assert_eq!(view.allows(&system_offer(offer(amount))).unwrap(), allowed);
         assert_eq!(
             diplomacy::validate(&state.rules, &state.game, A, &offer(amount)).is_ok(),
             allowed,

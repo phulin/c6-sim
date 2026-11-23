@@ -1,7 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    Command as EngineCommand, Simulator, action_space,
+    Command as EngineCommand, Simulator,
     content::stock_ruleset,
     engine::{self, Currency},
     hex::Board,
@@ -14,7 +14,6 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameConfig, new_game},
     trade::{self, Command},
-    visibility,
 };
 fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
     let mut rules = stock_ruleset();
@@ -504,16 +503,15 @@ fn idle_traders_fill_acquisition_capacity_but_can_establish_and_change_origin() 
         production: item.clone(),
     };
     let purchase = buy(a, item.clone());
-    let before = serde_json::to_value(&g).unwrap();
-    let observation = visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    let menu = action_space::from_observation(&r, &observation);
-    assert!(!menu.contains(&select));
-    assert!(!menu.contains(&purchase));
-    assert_eq!(before, serde_json::to_value(&g).unwrap());
     let mut sim = Simulator {
         rules: r.into(),
         game: g,
     };
+    let before = serde_json::to_value(&sim.game).unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(!view.allows(&select).unwrap());
+    assert!(!view.allows(&purchase).unwrap());
+    assert_eq!(before, serde_json::to_value(&sim.game).unwrap());
     for cmd in [select, purchase] {
         assert!(sim.execute(PlayerId(0), cmd).is_err());
         assert_eq!(before, serde_json::to_value(&sim.game).unwrap());
@@ -710,7 +708,7 @@ fn capacity_loss_preserves_routes_and_roundtrips_without_auto_decisions() {
     .unwrap();
 }
 #[test]
-fn acquisition_uses_installed_unit_capability_and_missing_observation_fails_closed() {
+fn acquisition_uses_installed_unit_capability() {
     let (mut r, mut g, a, _, trader) = fixture(8);
     let mut custom = r.units["trader"].clone();
     custom.requirements = Default::default();
@@ -722,41 +720,21 @@ fn acquisition_uses_installed_unit_capability_and_missing_observation_fails_clos
     r.units.get_mut("custom_trader").unwrap().can_trade = false;
     assert_eq!(query::owned_trader_count(&r, &g, PlayerId(0)), 0);
     assert!(query::can_produce(&r, &g, a, &item).is_ok());
-    let mut observed = visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
     let select = EngineCommand::SetProduction {
         city: a,
         production: Production::Unit("trader".into()),
     };
-    assert!(action_space::from_observation(&r, &observed).contains(&select));
-    observed
-        .construction
-        .as_mut()
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    assert!(sim.player_view().unwrap().allows(&select).unwrap());
+    std::sync::Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("custom_trader")
         .unwrap()
-        .trader_capacity_available = Some(false);
-    let full = action_space::from_observation(&r, &observed);
-    assert!(!full.contains(&select));
-    assert!(
-        !full
-            .unavailable_domains
-            .iter()
-            .any(|missing| missing.domain == action_space::ActionDomain::Primitive)
-    );
-    observed
-        .construction
-        .as_mut()
-        .unwrap()
-        .trader_capacity_available = None;
-    let missing = action_space::from_observation(&r, &observed);
-    assert!(!missing.contains(&select));
-    assert!(
-        missing
-            .unavailable_domains
-            .iter()
-            .any(
-                |missing| missing.domain == action_space::ActionDomain::Primitive
-                    && missing.reason == "Owned Trader acquisition capacity context is missing"
-            )
-    );
+        .can_trade = true;
+    assert!(!sim.player_view().unwrap().allows(&select).unwrap());
 }
 
 #[test]
@@ -788,13 +766,18 @@ fn spare_capacity_allows_acquisition_without_a_destination_or_route_preview() {
         production: item.clone(),
     };
     assert!(query::can_produce(&r, &g, a, &item).is_ok());
-    let observation = visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    assert!(!observation.cities.iter().any(|(id, _)| *id == b));
-    assert!(action_space::from_observation(&r, &observation).contains(&select));
     let mut sim = Simulator {
         rules: r.into(),
         game: g,
     };
+    let view = sim.player_view().unwrap();
+    assert!(view.known_plot(destination_plot).is_none());
+    assert!(!view.is_visible(destination_plot));
+    assert!(
+        view.entity_knowledge()
+            .is_none_or(|facts| facts.cities.current(b).is_none())
+    );
+    assert!(view.allows(&select).unwrap());
     sim.execute(PlayerId(0), select).unwrap();
     assert_eq!(sim.game.cities.get(a).unwrap().production, Some(item));
 }

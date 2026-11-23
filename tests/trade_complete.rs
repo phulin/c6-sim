@@ -679,12 +679,19 @@ fn friendly_mandekalu_and_bireme_protect_the_trader_within_four_tiles() {
         };
         let order = plunder_order(raider, route);
         let before = sim.game.players.get(actor).unwrap().gold;
-        let frame = sim.decision_frame().unwrap();
-        assert!(matches!(
-            frame.action_space().availability(&order),
-            Some(c6_sim::action_space::Availability::Conditional { .. })
-        ));
-        assert!(!frame.observation().units.iter().any(|(id, _)| *id == guard));
+        let view = sim.player_view().unwrap();
+        assert!(view.tactical_options(raider).iter().any(|family| {
+            family.choices.contains(&order)
+                && matches!(
+                    family.availability,
+                    c6_sim::action_space::Availability::Conditional { .. }
+                )
+        }));
+        assert!(!view.is_visible(PlotId(5)));
+        assert!(
+            view.entity_knowledge()
+                .is_none_or(|facts| facts.units.current(guard).is_none())
+        );
         let snapshot = sim.snapshot_json().unwrap();
         assert!(matches!(
             sim.execute(actor, order.clone()),
@@ -801,30 +808,24 @@ fn plunder_offers_require_surface_units_and_reachable_trader_legs() {
         rules: Arc::new(rules),
         game,
     };
-    let shore = sim.decision_frame().unwrap();
-    assert!(shore.action_space().contains(&plunder_order(raider, route)));
+    let shore = sim.player_view().unwrap();
+    assert!(shore.allows(&plunder_order(raider, route)).unwrap());
     assert!(sim.validate(actor, &plunder_order(raider, route)).is_ok());
     let order = plunder_order(aircraft, route);
-    assert!(!shore.action_space().contains(&order));
+    assert!(!shore.allows(&order).unwrap());
     assert!(sim.execute(actor, order).is_err());
 
     trade::on_player_turn(&sim.rules, &mut sim.game, owner);
     assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
     sim.game.units.get_mut(raider).unwrap().plot = PlotId(2);
-    let sea = sim.decision_frame().unwrap();
     for unit in [raider, embarked] {
         let order = plunder_order(unit, route);
-        assert!(!sea.action_space().contains(&order));
+        assert!(!sim.player_view().unwrap().allows(&order).unwrap());
         assert!(sim.execute(actor, order).is_err());
     }
     sim.game.units.get_mut(raider).unwrap().plot = PlotId(1);
     let order = plunder_order(raider, route);
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&order)
-    );
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
     sim.execute(actor, order).unwrap();
     assert!(!sim.game.units.contains(trader));
 }
@@ -916,12 +917,7 @@ fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
         game: g,
     };
     let order = plunder_order(ship, id);
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&order)
-    );
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
     let mut extreme = Simulator {
         rules: Arc::clone(&sim.rules),
         game: sim.game.clone(),
@@ -2663,7 +2659,6 @@ fn trader_uses_trade_orders_instead_of_surface_movement_or_an_escort() {
     let warrior = add_unit(&mut game, actor, "warrior", start);
     let builder = add_unit(&mut game, actor, "builder", to);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    let frame = sim.decision_frame().unwrap();
     let invalid = [
         EngineCommand::MoveUnit { unit: trader, to },
         EngineCommand::MoveTo {
@@ -2679,31 +2674,27 @@ fn trader_uses_trade_orders_instead_of_surface_movement_or_an_escort() {
         )),
     ];
     for cmd in invalid {
-        assert!(!frame.action_space().contains(&cmd), "{cmd:?}");
+        assert!(!sim.player_view().unwrap().allows(&cmd).unwrap(), "{cmd:?}");
         assert!(sim.execute(actor, cmd).is_err());
     }
     assert!(!c6_sim::query::can_enter(&sim.rules, &sim.game, trader, to));
     let view = sim.player_view().unwrap();
     assert!(view.plan_move_to(trader, to).is_none());
     assert_eq!(sim.game.units.get(trader).unwrap().plot, start);
-    assert!(
-        frame
-            .action_space()
-            .contains(&trade_order(Command::Establish {
-                trader,
-                destination
-            }))
-    );
+    assert!(view.trade_options(trader).contains(&Command::Establish {
+        trader,
+        destination,
+    }));
 
     let enter = EngineCommand::MoveUnit {
         unit: builder,
         to: start,
     };
-    assert!(frame.action_space().contains(&enter));
+    assert!(sim.player_view().unwrap().allows(&enter).unwrap());
     sim.execute(actor, enter).unwrap();
     assert_eq!(sim.game.units.get(builder).unwrap().plot, start);
     let disband = EngineCommand::DisbandUnit { unit: trader };
-    assert!(frame.action_space().contains(&disband));
+    assert!(sim.player_view().unwrap().allows(&disband).unwrap());
     sim.execute(actor, disband).unwrap();
     assert!(!sim.game.units.contains(trader));
 }
@@ -2718,27 +2709,28 @@ fn trader_outside_an_owned_city_can_transfer_but_cannot_establish() {
     unit.plot = to;
     unit.embarked = true;
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    let frame = sim.decision_frame().unwrap();
     let establish = trade_order(Command::Establish {
         trader,
         destination,
     });
-    assert!(!frame.action_space().contains(&establish));
+    assert!(!sim.player_view().unwrap().allows(&establish).unwrap());
     assert!(sim.execute(actor, establish).is_err());
     for city in [origin, destination] {
         assert!(
-            frame
-                .action_space()
-                .contains(&trade_order(Command::ChangeOrigin { trader, city }))
+            sim.player_view()
+                .unwrap()
+                .trade_options(trader)
+                .contains(&Command::ChangeOrigin { trader, city })
         );
     }
     assert!(
-        !frame
-            .action_space()
-            .contains(&trade_order(Command::ChangeOrigin {
+        !sim.player_view()
+            .unwrap()
+            .allows(&trade_order(Command::ChangeOrigin {
                 trader,
                 city: CityId(u32::MAX),
             }))
+            .unwrap()
     );
     sim.execute(
         actor,
@@ -2792,10 +2784,9 @@ fn idle_trader_can_transfer_after_its_city_changes_owner_or_is_razed() {
         assert_eq!(sim.game.units.get(trader).unwrap().plot, lost_plot);
         let unavailable = trade_order(Command::ChangeOrigin { trader, city: lost });
         let recovery = trade_order(Command::ChangeOrigin { trader, city: home });
-        let frame = sim.decision_frame().unwrap();
-        assert!(!frame.action_space().contains(&unavailable));
+        assert!(!sim.player_view().unwrap().allows(&unavailable).unwrap());
         assert!(sim.execute(actor, unavailable).is_err());
-        assert!(frame.action_space().contains(&recovery));
+        assert!(sim.player_view().unwrap().allows(&recovery).unwrap());
         sim.execute(actor, recovery).unwrap();
         assert_eq!(
             sim.game.units.get(trader).unwrap().plot,
@@ -2843,21 +2834,9 @@ fn trained_and_purchased_traders_deploy_in_the_city_center_with_a_civilian() {
         item,
         currency: Currency::Gold,
     };
-    assert!(
-        purchased
-            .decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&purchase)
-    );
+    assert!(purchased.player_view().unwrap().allows(&purchase).unwrap());
     purchased.execute(actor, purchase.clone()).unwrap();
-    assert!(
-        !purchased
-            .decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&purchase)
-    );
+    assert!(!purchased.player_view().unwrap().allows(&purchase).unwrap());
     assert!(purchased.execute(actor, purchase).is_err());
     for sim in [trained, purchased] {
         assert_eq!(sim.game.units.get(builder).unwrap().plot, plot);

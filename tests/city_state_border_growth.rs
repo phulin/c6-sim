@@ -220,13 +220,13 @@ fn city_state_decisions_exclude_tile_purchase_and_culture_leaves_borders() {
         economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
         None
     );
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.observation().known_tiles.contains_key(&plot));
+    let view = sim.player_view().unwrap();
+    assert!(view.known_plot(plot).is_some());
     let buy = Command::System(SystemCommand::CityEconomy(EconomyCommand::BuyTile {
         city,
         plot,
     }));
-    assert!(!frame.action_space().contains(&buy));
+    assert!(!view.allows(&buy).unwrap());
     assert!(sim.execute(CS, buy).is_err());
 
     let opening_size = size(&sim, city);

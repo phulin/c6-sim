@@ -2,7 +2,7 @@
 mod configuration_fixture;
 use c6_sim::{
     Command as EngineCommand, Simulator,
-    action_space::{self, Availability},
+    action_space::Availability,
     content::stock_ruleset,
     hex::Board,
     ids::*,
@@ -100,9 +100,21 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     id
 }
 
-fn observe(r: &Ruleset, g: &Game) -> visibility::Observation {
-    visibility::observe_with_rules(r, g, PlayerId(0)).unwrap()
+fn simulator(rules: &Ruleset, game: &Game) -> Simulator {
+    Simulator {
+        rules: rules.clone().into(),
+        game: game.clone(),
+    }
 }
+
+fn allows(rules: &Ruleset, game: &Game, order: &EngineCommand) -> bool {
+    simulator(rules, game)
+        .player_view()
+        .unwrap()
+        .allows(order)
+        .unwrap()
+}
+
 fn command(trader: UnitId, destination: CityId) -> EngineCommand {
     EngineCommand::System(SystemCommand::Trade(Command::Establish {
         trader,
@@ -140,37 +152,44 @@ fn remembered_removed_destination_is_not_a_selectable_order_and_memory_survives(
     removed.board.get_mut(plot).unwrap().city = None;
     removed.players.get_mut(PlayerId(1)).unwrap().cities.clear();
     let before = serde_json::to_value(&removed).unwrap();
-    let mut a = observe(&r, &live);
-    let mut b = observe(&r, &removed);
-    let order = command(trader, destination);
-    assert_eq!(
-        action_space::from_observation(&r, &a).availability(&order),
-        Some(&Availability::Known)
-    );
-    assert!(!action_space::from_observation(&r, &b).contains(&order));
-    assert_eq!(b.known_tiles[&plot].city, Some(destination));
-    assert!(!b.cities.iter().any(|(id, _)| *id == destination));
-    // The trade view changes only its bounded permission; map memory stays identical.
-    a.domains.trade.as_mut().unwrap().available_orders = None;
-    b.domains.trade.as_mut().unwrap().available_orders = None;
-    assert_eq!(
-        serde_json::to_value((&a.domains.trade, &a.known_tiles, &a.cities, &a.units)).unwrap(),
-        serde_json::to_value((&b.domains.trade, &b.known_tiles, &b.cities, &b.units)).unwrap()
-    );
-    assert_eq!(before, serde_json::to_value(&removed).unwrap());
-    let mut sim = Simulator {
+    let live_sim = simulator(&r, &live);
+    let mut removed_sim = Simulator {
         rules: r.into(),
         game: removed,
     };
-    assert!(sim.execute(PlayerId(0), order).is_err());
-    assert_eq!(before, serde_json::to_value(&sim.game).unwrap());
+    let a = live_sim.player_view().unwrap();
+    let b = removed_sim.player_view().unwrap();
+    let order = command(trader, destination);
+    assert!(a.allows(&order).unwrap());
+    assert_eq!(
+        live_sim.decision().action_space.availability(&order),
+        Some(&Availability::Known)
+    );
+    assert!(!b.allows(&order).unwrap());
+    assert_eq!(b.known_plot(plot).unwrap().city, Some(destination));
+    assert!(!b.is_visible(plot));
+    assert!(
+        b.entity_knowledge()
+            .is_none_or(|facts| facts.cities.current(destination).is_none())
+    );
+    assert_eq!(
+        serde_json::to_value(a.known_plots().collect::<Vec<_>>()).unwrap(),
+        serde_json::to_value(b.known_plots().collect::<Vec<_>>()).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(a.owned_units().collect::<Vec<_>>()).unwrap(),
+        serde_json::to_value(b.owned_units().collect::<Vec<_>>()).unwrap()
+    );
+    assert_eq!(before, serde_json::to_value(&removed_sim.game).unwrap());
+    assert!(removed_sim.execute(PlayerId(0), order).is_err());
+    assert_eq!(before, serde_json::to_value(&removed_sim.game).unwrap());
 }
 #[test]
 fn current_permissions_track_capacity_war_path_control_and_owned_origin_transfer() {
     let (r, mut g, from, destination, trader) = fixture(5);
     remember_foreign(&mut g, destination);
     let order = command(trader, destination);
-    let offered = |g: &Game| action_space::from_observation(&r, &observe(&r, g)).contains(&order);
+    let offered = |g: &Game| allows(&r, g, &order);
     assert!(offered(&g));
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     assert!(!offered(&g));
@@ -197,7 +216,7 @@ fn current_permissions_track_capacity_war_path_control_and_owned_origin_transfer
         trader,
         city: destination,
     }));
-    assert!(action_space::from_observation(&r, &observe(&r, &g)).contains(&transfer));
+    assert!(allows(&r, &g, &transfer));
     g.players
         .get_mut(PlayerId(0))
         .unwrap()
@@ -208,7 +227,7 @@ fn current_permissions_track_capacity_war_path_control_and_owned_origin_transfer
             effect: c6_sim::modifier::Effect::TradeCapacity(-1),
         });
     assert!(!offered(&g));
-    assert!(action_space::from_observation(&r, &observe(&r, &g)).contains(&transfer));
+    assert!(allows(&r, &g, &transfer));
     g.players.get_mut(PlayerId(0)).unwrap().modifiers.clear();
     trade::apply(
         &r,
@@ -223,7 +242,7 @@ fn current_permissions_track_capacity_war_path_control_and_owned_origin_transfer
     assert_eq!(g.trade_routes.iter().next().unwrap().1.origin, from);
 }
 #[test]
-fn permissions_omit_unremembered_cities_and_missing_imported_context() {
+fn permissions_omit_unremembered_cities() {
     let (r, mut g, _, destination, trader) = fixture(5);
     remember_foreign(&mut g, destination);
     let plot = g.cities.get(destination).unwrap().plot;
@@ -234,24 +253,20 @@ fn permissions_omit_unremembered_cities_and_missing_imported_context() {
         .get_mut(&plot)
         .unwrap()
         .city = None;
-    let mut o = observe(&r, &g);
-    assert!(!action_space::from_observation(&r, &o).contains(&command(trader, destination)));
-    let mut json = serde_json::to_value(o.domains.trade.as_ref().unwrap()).unwrap();
-    json.as_object_mut().unwrap().remove("available_orders");
-    o.domains.trade = Some(serde_json::from_value(json).unwrap());
-    let space = action_space::from_observation(&r, &o);
-    assert!(
-        space
-            .unavailable_domains
-            .iter()
-            .any(|d| d.domain == action_space::ActionDomain::Trade)
-    );
+    let sim = simulator(&r, &g);
+    let view = sim.player_view().unwrap();
+    assert!(view.known_plot(plot).unwrap().city.is_none());
+    assert!(!view.allows(&command(trader, destination)).unwrap());
+    assert!(!view.trade_options(trader).contains(&Command::Establish {
+        trader,
+        destination
+    }));
 }
 #[test]
 fn all_advertised_trade_orders_submit_with_unchanged_rng_and_identity() {
     let (r, g, origin, destination, trader) = fixture(5);
-    let o = observe(&r, &g);
-    let orders = o.domains.trade.unwrap().available_orders.unwrap();
+    let sim = simulator(&r, &g);
+    let orders = sim.player_view().unwrap().trade_options(trader);
     assert!(orders.contains(&Command::Establish {
         trader,
         destination
@@ -330,9 +345,11 @@ fn remembered_former_owned_city_does_not_reappear_as_destination() {
         .visible
         .remove(&plot);
     g.board.get_mut(plot).unwrap().city = None;
-    let o = observe(&r, &g);
-    assert_eq!(o.known_tiles[&plot].city, Some(destination));
-    assert!(!action_space::from_observation(&r, &o).contains(&command(trader, destination)));
+    let sim = simulator(&r, &g);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.known_plot(plot).unwrap().city, Some(destination));
+    assert!(view.owned_city(destination).is_none());
+    assert!(!view.allows(&command(trader, destination)).unwrap());
 }
 
 #[test]
@@ -340,7 +357,7 @@ fn congress_and_civilization_destination_restrictions_share_admission() {
     let (r, mut g, _, destination, trader) = fixture(5);
     remember_foreign(&mut g, destination);
     let order = command(trader, destination);
-    let offered = |g: &Game| action_space::from_observation(&r, &observe(&r, g)).contains(&order);
+    let offered = |g: &Game| allows(&r, g, &order);
     g.systems.congress.active.push(c6_sim::congress::Enactment {
         resolution: c6_sim::congress::Resolution::TradePolicy,
         side: c6_sim::congress::Side::B,
@@ -393,10 +410,7 @@ fn guessed_unknown_endpoint_ids_reject_identically_without_state_or_rng_changes(
     let mut errors = Vec::new();
     for sim in [&mut live, &mut absent] {
         let before = sim.snapshot_json().unwrap();
-        assert!(
-            !action_space::from_observation(&sim.rules, &observe(&sim.rules, &sim.game))
-                .contains(&order)
-        );
+        assert!(!sim.player_view().unwrap().allows(&order).unwrap());
         errors.push(format!(
             "{:?}",
             sim.execute(PlayerId(0), order.clone()).unwrap_err()
@@ -422,17 +436,21 @@ fn roster_entries_do_not_grant_permission_over_foreign_or_missing_units() {
         .unwrap()
         .units
         .extend([foreign, UnitId(u32::MAX)]);
-    let orders = trade::observe(&r, &g, PlayerId(0))
-        .available_orders
-        .unwrap();
-    assert!(orders.contains(&Command::Establish {
+    let sim = simulator(&r, &g);
+    let view = sim.player_view().unwrap();
+    assert!(view.trade_options(trader).contains(&Command::Establish {
         trader,
         destination
     }));
-    assert!(!orders.iter().any(|order| matches!(order,
-        Command::Establish { trader, .. } | Command::ChangeOrigin { trader, .. }
-            if *trader == foreign || *trader == UnitId(u32::MAX)
-    )));
+    let missing = UnitId(u32::MAX);
+    for invalid in [foreign, missing] {
+        assert!(view.trade_options(invalid).is_empty());
+        assert!(!view.allows(&command(invalid, destination)).unwrap());
+    }
+    assert_eq!(
+        view.owned_units().map(|(id, _)| id).collect::<Vec<_>>(),
+        [trader]
+    );
 }
 
 #[test]
@@ -480,8 +498,12 @@ fn shared_origin_menus_preserve_roster_order_and_endpoint_knowledge() {
         trader,
         destination: far,
     }));
+    let sim = simulator(&r, &g);
+    let view = sim.player_view().unwrap();
     assert_eq!(
-        trade::observe(&r, &g, actor).available_orders.unwrap(),
+        view.owned_units()
+            .flat_map(|(id, _)| view.trade_options(id))
+            .collect::<Vec<_>>(),
         expected
     );
 }
@@ -511,7 +533,12 @@ fn destination_port_permission_does_not_extend_to_other_cities() {
     };
     let harbor_order = establish(harbor_city);
     let other_order = establish(other_city);
-    let menu = |g: &Game| trade::observe(&r, g, actor).available_orders.unwrap();
+    let menu = |g: &Game| {
+        simulator(&r, g)
+            .player_view()
+            .unwrap()
+            .trade_options(trader)
+    };
     assert!(trade::validate(&r, &g, actor, &harbor_order).is_ok());
     assert!(trade::validate(&r, &g, actor, &other_order).is_err());
     assert!(menu(&g).contains(&harbor_order));
@@ -531,7 +558,7 @@ fn destination_port_permission_does_not_extend_to_other_cities() {
 fn stale_offered_establish_orders_reject_without_state_or_rng_changes() {
     let (r, g, origin, destination, trader) = fixture(5);
     let order = command(trader, destination);
-    assert!(action_space::from_observation(&r, &observe(&r, &g)).contains(&order));
+    assert!(allows(&r, &g, &order));
     let mut stale_states = Vec::new();
     let mut missing_trader = g.clone();
     missing_trader.units.remove(trader);
@@ -562,7 +589,7 @@ fn stale_offered_establish_orders_reject_without_state_or_rng_changes() {
     stale_states.push(no_capacity);
     let mut war = g.clone();
     remember_foreign(&mut war, destination);
-    assert!(action_space::from_observation(&r, &observe(&r, &war)).contains(&order));
+    assert!(allows(&r, &war, &order));
     war.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     stale_states.push(war);
     for (case, state) in stale_states.into_iter().enumerate() {
@@ -663,7 +690,7 @@ fn stale_offered_origin_transfers_reject_without_state_or_rng_changes() {
         trader,
         city: destination,
     }));
-    assert!(action_space::from_observation(&r, &observe(&r, &g)).contains(&order));
+    assert!(allows(&r, &g, &order));
     let mut transferred = g.clone();
     transferred.cities.get_mut(destination).unwrap().owner = PlayerId(1);
     let mut removed = g.clone();

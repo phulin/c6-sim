@@ -62,11 +62,19 @@ fn propose(rules: &Ruleset, game: &mut Game, from: PlayerId, to: PlayerId) {
     .unwrap();
 }
 fn responses(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<(Command, Availability)> {
-    let mut obs = c6_sim::visibility::observe_with_rules(rules, game, actor).unwrap();
-    obs.domains.diplomacy = Some(d::observe_with_rules(rules, game, actor));
-    let obs = serde_json::from_str(&serde_json::to_string(&obs).unwrap()).unwrap();
-    d::action_options(rules, &obs)
-        .into_iter()
+    let mut game = game.clone();
+    game.active_player = actor;
+    let sim = Simulator {
+        rules: Arc::new(rules.clone()),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    view.diplomatic_scopes()
+        .filter_map(|scope| match scope {
+            d::DecisionScope::Offer(offer) => Some(offer),
+            _ => None,
+        })
+        .flat_map(|offer| view.diplomatic_offer_options(offer))
         .flat_map(|f| match f.choices {
             ActionFamily::Diplomacy(commands) => commands
                 .into_iter()
@@ -95,7 +103,7 @@ fn assert_rejected(sim: &mut Simulator, actor: PlayerId, command: EngineCommand,
 }
 
 #[test]
-fn asymmetric_contact_receipt_grants_both_responses_through_transport_and_engine() {
+fn asymmetric_contact_receipt_grants_both_responses_through_view_and_engine() {
     let (rules, game) = fixture();
     let rng = game.rng.clone();
     let choices = responses(&rules, &game, PlayerId(0));
@@ -769,6 +777,7 @@ fn borrowed_offer_query_is_scoped_to_one_participant_owned_id() {
     let session = sim.decision_session();
     let view = session.player_view().unwrap();
     assert_eq!(view.player(), actor);
+    assert!(view.known_player(sender).is_none());
     assert!(view.diplomatic_peer_options(sender).is_empty());
     assert!(view.diplomatic_offer_options(u32::MAX).is_empty());
     let scopes: Vec<_> = view.diplomatic_scopes().collect();

@@ -82,12 +82,20 @@ fn levy_command() -> Command {
 }
 
 fn assert_levy_offer(sim: &Simulator, price: Option<i32>) {
-    let frame = sim.decision_frame().unwrap();
-    let view = frame.observation().domains.diplomacy.as_ref().unwrap();
-    assert_eq!(view.governors_citystates.city_states[0].levy_gold, price);
+    let view = sim.player_view().unwrap();
+    let diplomacy = diplomacy::observe_with_rules(&sim.rules, &sim.game, view.player());
+    let city_state = diplomacy
+        .governors_citystates
+        .city_states
+        .iter()
+        .find(|state| state.player == CITY_STATE)
+        .unwrap();
+    assert_eq!(city_state.levy_gold, price);
     assert_eq!(
-        frame.action_space().availability(&levy_command()),
-        price.map(|_| &Availability::Known)
+        view.diplomatic_availability(&DiplomaticCommand::LevyArmy {
+            city_state: CITY_STATE
+        }),
+        price.map(|_| Availability::Known)
     );
 }
 
