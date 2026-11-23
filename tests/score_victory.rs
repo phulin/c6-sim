@@ -3,7 +3,7 @@ use std::sync::Arc;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     capital::CapitalIdentity,
-    culture::{Person, PersonLocation},
+    culture::{self, CultureRivalProgress, Person, PersonLocation},
     engine::{Error, Report},
     ids::{CityId, PlayerId, PlotId},
     model::{
@@ -627,6 +627,59 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
             .iter()
             .any(|v| v.kind == VictoryKind::Science && v.player == B)
     );
+}
+
+#[test]
+fn world_rankings_include_global_tourist_totals_and_only_own_contacted_rivals() {
+    let (rules, mut game) = fixture();
+    let hidden = game.players.insert(Player {
+        kind: PlayerKind::Major,
+        alive: true,
+        met: [B].into(),
+        ..Player::default()
+    });
+    game.players.get_mut(A).unwrap().met = [B].into();
+    game.players.get_mut(B).unwrap().met = [A, hidden].into();
+    culture::record_culture(&mut game, B, 20_000);
+    culture::record_culture(&mut game, hidden, 30_000);
+    let threshold = culture::tourist_threshold(&game);
+    culture::accrue_tourism(&mut game, A, B, threshold);
+    culture::accrue_tourism(&mut game, B, hidden, 2 * threshold);
+    culture::accrue_tourism(&mut game, hidden, B, threshold);
+
+    let observed = rankings(&rules, &game);
+    assert_eq!(
+        observed.civilizations.keys().copied().collect::<Vec<_>>(),
+        [A, B]
+    );
+    assert_eq!(
+        observed.civilizations[&B].culture,
+        Some(CultureVictoryProgress {
+            domestic_tourists: 0,
+            visiting_tourists: 2,
+        })
+    );
+    let rivals = [(
+        B,
+        CultureRivalProgress {
+            visiting_tourists_from: 1,
+            culturally_dominates: true,
+        },
+    )]
+    .into();
+    assert_eq!(observed.culture_rivals, rivals);
+
+    game.players.get_mut(hidden).unwrap().alive = false;
+    culture::settle_dominance(&mut game);
+    let observed = rankings(&rules, &game);
+    assert_eq!(
+        observed.civilizations[&B].culture,
+        Some(CultureVictoryProgress {
+            domestic_tourists: 1,
+            visiting_tourists: 0,
+        })
+    );
+    assert_eq!(observed.culture_rivals, rivals);
 }
 
 #[test]

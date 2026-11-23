@@ -1010,17 +1010,13 @@ fn eligible_visit(game: &Game, actor: PlayerId, origin: PlayerId) -> bool {
 }
 
 pub fn domestic_tourists(game: &Game, origin: PlayerId) -> u32 {
-    TouristSettlement::new(game)
-        .counts
-        .get(&origin)
-        .map_or(0, TouristCounts::domestic)
+    TouristSettlement::new(game).domestic(origin)
 }
 
 pub fn visiting_tourists(game: &Game, actor: PlayerId) -> u32 {
     TouristSettlement::new(game).visiting(actor)
 }
 
-#[derive(Default)]
 pub(super) struct TouristCounts {
     pub(super) domestic: i64,
     pub(super) visiting: i64,
@@ -1077,6 +1073,10 @@ impl<'a> TouristSettlement<'a> {
         Self { counts, by_pair }
     }
 
+    pub(crate) fn domestic(&self, player: PlayerId) -> u32 {
+        self.counts.get(&player).map_or(0, TouristCounts::domestic)
+    }
+
     pub(crate) fn visiting(&self, actor: PlayerId) -> u32 {
         self.counts.get(&actor).map_or(0, TouristCounts::visiting)
     }
@@ -1090,6 +1090,28 @@ impl<'a> TouristSettlement<'a> {
             .and_then(|by_origin| by_origin.get(&origin))
             .copied()
             .map_or(0, tourist_count)
+    }
+
+    pub(crate) fn rival_progress(
+        &self,
+        game: &Game,
+        actor: PlayerId,
+    ) -> BTreeMap<PlayerId, CultureRivalProgress> {
+        game.players
+            .get(actor)
+            .into_iter()
+            .flat_map(|player| player.met.iter().copied())
+            .filter(|&rival| eligible_rival(game, actor, rival))
+            .map(|rival| {
+                (
+                    rival,
+                    CultureRivalProgress {
+                        visiting_tourists_from: self.visiting_from(game, actor, rival),
+                        culturally_dominates: culturally_dominates(game, actor, rival),
+                    },
+                )
+            })
+            .collect()
     }
 
     pub(crate) fn has_culture_victory(&self, game: &Game, actor: PlayerId) -> bool {
@@ -1285,7 +1307,6 @@ pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureObse
 fn observation_with_tourism(game: &Game, actor: PlayerId, tourism: i32) -> CultureObservation {
     let met = game.players.get(actor).map(|p| &p.met);
     let tourists = TouristSettlement::new(game);
-    let no_tourists = TouristCounts::default();
     let works: Vec<_> = game
         .systems
         .culture
@@ -1324,26 +1345,9 @@ fn observation_with_tourism(game: &Game, actor: PlayerId, tourism: i32) -> Cultu
             .filter(|(id, p)| {
                 p.kind == PlayerKind::Major && (*id == actor || met.is_some_and(|m| m.contains(id)))
             })
-            .map(|(id, _)| {
-                let counts = tourists.counts.get(&id).unwrap_or(&no_tourists);
-                (id, counts.domestic(), counts.visiting())
-            })
+            .map(|(id, _)| (id, tourists.domestic(id), tourists.visiting(id)))
             .collect(),
-        rivals: met
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(|&rival| eligible_rival(game, actor, rival))
-            .map(|rival| {
-                (
-                    rival,
-                    CultureRivalProgress {
-                        visiting_tourists_from: tourists.visiting_from(game, actor, rival),
-                        culturally_dominates: culturally_dominates(game, actor, rival),
-                    },
-                )
-            })
-            .collect(),
+        rivals: tourists.rival_progress(game, actor),
         tourism,
         lifetime_pressure: game
             .systems
