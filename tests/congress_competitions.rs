@@ -1,4 +1,4 @@
-//! Independent public-profile competition integration. No native parity claim.
+//! Scored competition scheduling, ballots, scoring, and prize integration.
 use c6_sim::{
     congress::{self as c, Agenda, Resolution, ScoredKind, Session, Side, Target},
     content::stock_ruleset,
@@ -107,6 +107,11 @@ fn vote(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: c::Command) 
 
 /// Find this category via ordinary scheduling.
 fn open_session_for(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
+    match kind {
+        ScoredKind::WorldsFair => game.world.era = Era::Modern,
+        ScoredKind::InternationalSpaceStation => game.world.era = Era::Future,
+        _ => {}
+    }
     let initial = game.clone();
     for seed in 0..256 {
         *game = initial.clone();
@@ -238,7 +243,7 @@ fn every_ordinary_category_schedules_and_waits_for_external_ballots() {
         let mut competitions = view.congress_competitions();
         let competition = competitions.next().unwrap();
         assert_eq!(competition.kind, kind);
-        assert_eq!(competition.deadline, view.turn() + 29);
+        assert_eq!(competition.deadline, view.turn() + 30);
         assert_eq!(competition.opened, view.turn());
         assert!(!competition.resolved);
         assert_eq!(competition.members, [PlayerId(0), PlayerId(1), PlayerId(2)]);
@@ -276,10 +281,16 @@ fn every_ordinary_category_schedules_and_waits_for_external_ballots() {
 }
 
 #[test]
-fn competition_awards_on_the_round_before_the_next_regular_session() {
-    for (speed, interval, ballot_delay) in [(GameSpeed::Standard, 30, 0), (GameSpeed::Quick, 25, 2)]
-    {
+fn competition_awards_before_completion_round_contributions_at_every_speed() {
+    for (speed, interval, ballot_delay) in [
+        (GameSpeed::Online, 20, 0),
+        (GameSpeed::Quick, 25, 2),
+        (GameSpeed::Standard, 30, 0),
+        (GameSpeed::Epic, 40, 0),
+        (GameSpeed::Marathon, 60, 0),
+    ] {
         let (rules, mut game) = fixture_with_speed(speed);
+        game.turn = 100;
         let actor = PlayerId(0);
         let city = game.players.get(actor).unwrap().cities[0];
         let kind = ScoredKind::WorldGames;
@@ -296,9 +307,9 @@ fn competition_awards_on_the_round_before_the_next_regular_session() {
             game.systems.congress.scored[0].opened,
             opened + ballot_delay
         );
-        let deadline = opened + interval - 1;
+        let deadline = opened + ballot_delay + interval;
         assert_eq!(game.systems.congress.scored[0].deadline, deadline);
-        while game.turn < deadline - 1 {
+        while game.turn < opened + interval - 1 {
             game.turn += 1;
             c::on_round(&rules, &mut game);
         }
@@ -314,18 +325,41 @@ fn competition_awards_on_the_round_before_the_next_regular_session() {
             0
         );
 
+        if ballot_delay > 0 {
+            game.turn += 1;
+            c::on_round(&rules, &mut game);
+            let mut overlapping = game.clone();
+            assert!(c::open_voting(&rules, &mut overlapping, &mut Vec::new()));
+            assert!(overlapping.systems.congress.session.is_some());
+            assert!(!overlapping.systems.congress.scored[0].resolved);
+        }
+        while game.turn < deadline - 1 {
+            game.turn += 1;
+            c::on_round(&rules, &mut game);
+        }
+        assert!(!game.systems.congress.scored[0].resolved);
+        let expected_score = i64::from(interval - 1) * 1000;
+        assert_eq!(
+            game.systems.congress.scored[0].scores[&actor],
+            expected_score
+        );
         game.turn += 1;
         let events = c::on_round(&rules, &mut game);
         assert!(
             events
                 .iter()
-                .any(|event| event == "Scored competition WorldGames completed")
+                .any(|event| event == "Scored competition World Games completed")
         );
         assert!(game.systems.congress.session.is_none());
         assert!(game.systems.congress.scored[0].resolved);
+        assert_eq!(game.systems.congress.scored[0].deadline, deadline - 1);
+        assert_eq!(
+            game.systems.congress.scored[0].last_scored_turn,
+            deadline - 1
+        );
         assert_eq!(
             game.systems.congress.scored[0].scores[&actor],
-            i64::from(deadline - opened - ballot_delay) * 1000
+            expected_score
         );
         assert!(!c::competition_project_allowed(
             &game,
@@ -337,13 +371,15 @@ fn competition_awards_on_the_round_before_the_next_regular_session() {
             1
         );
 
-        game.turn += 1;
-        c::on_round(&rules, &mut game);
-        assert!(game.systems.congress.session.is_none());
-        assert!(c::open_voting(&rules, &mut game, &mut Vec::new()));
+        let mut opening_events = events;
+        assert!(c::open_voting(&rules, &mut game, &mut opening_events));
+        assert_eq!(
+            opening_events.last().unwrap(),
+            "World Congress session opened"
+        );
         assert_eq!(
             game.systems.congress.session.as_ref().unwrap().opened,
-            opened + interval
+            deadline
         );
         assert_eq!(
             game.players.get(actor).unwrap().diplomatic_victory_points,
@@ -527,14 +563,14 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
     assert_eq!(view.congress_competition_bonuses().athletic_tourism, 2);
     let competition = view.congress_competitions().next().unwrap();
     assert!(competition.resolved);
-    assert_eq!(competition.scores[&actor], 52_000);
+    assert_eq!(competition.scores[&actor], 51_000);
 
     sim.game.active_player = PlayerId(3);
     let view = sim.player_view().unwrap();
     assert_eq!(view.congress_competition_bonuses(), Default::default());
     assert_eq!(
         view.congress_competitions().next().unwrap().scores[&actor],
-        52_000
+        51_000
     );
 }
 
@@ -916,7 +952,7 @@ fn competition_clock_replays_and_prizes_do_not_score_the_closed_competition() {
     }
     let mut replay: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
     for state in [&mut game, &mut replay] {
-        for _ in 0..14 {
+        for _ in 0..15 {
             state.turn += 1;
             c::on_round(&rules, state);
             c::on_round(&rules, state);

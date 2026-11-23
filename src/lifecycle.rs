@@ -82,6 +82,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
     player.alive = false;
     if player.kind == crate::model::PlayerKind::Major {
         crate::congress::remove_emergency_sponsor(game, owner);
+        crate::congress::remove_scored_discussion_member(game, owner);
         crate::culture::settle_dominance(game);
     }
 }

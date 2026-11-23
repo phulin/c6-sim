@@ -133,6 +133,8 @@ pub struct State {
     queued_emergencies: Vec<PendingEmergency>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     stock_emergencies: Vec<StockEmergency>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    scored_discussions: BTreeMap<ScoredKind, ScoredDiscussion>,
     pub scored: Vec<ScoredCompetition>,
     pub(crate) last_favor_round: Option<u32>,
     pub(crate) favor_snapshots: BTreeMap<PlayerId, FavorSnapshot>,
@@ -665,7 +667,7 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let state = &mut game.systems.congress;
     let s = state.session.take().unwrap();
     let opening_targets = state.regular_opening_targets.take().unwrap();
-    // A scored competition needs the next session date from a real opening.
+    // Authored and older scored agendas use the saved Regular Session clock.
     let scored_deadline = next_regular_session_turn(game)
         .map(|next| next.saturating_sub(1))
         .filter(|deadline| *deadline > game.turn);
@@ -684,6 +686,11 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     };
     let mut events = vec![];
     for (a, targets) in s.agenda.into_iter().zip(opening_targets) {
+        if let Resolution::ScoredCompetition(kind) = a.resolution
+            && resolve_scored_discussion(game, kind, &a.ballots, &mut events)
+        {
+            continue;
+        }
         let mut effective_ballots = a.ballots;
         if !matches!(a.resolution, Resolution::ScoredCompetition(_)) {
             for &actor in &s.participants {
@@ -1332,6 +1339,188 @@ mod tests {
         let competition = &game.systems.congress.scored[0];
         assert_eq!(competition.kind, kind);
         assert_eq!(competition.members, [voter]);
+    }
+
+    fn stock_world_games() -> (Ruleset, Game) {
+        let (rules, mut game) =
+            regular_session(Resolution::ScoredCompetition(ScoredKind::WorldGames));
+        game.world.era = Era::Atomic;
+        game.turn = 100;
+        for (_, player) in game.players.iter_mut() {
+            player.civilization = "rome".into();
+            player.diplomatic_favor = 100;
+        }
+        (rules, game)
+    }
+
+    fn submit_scored_ballot(
+        rules: &Ruleset,
+        game: &mut Game,
+        actor: PlayerId,
+        side: Side,
+        votes: u32,
+    ) {
+        prepare_ballot(
+            rules,
+            game,
+            actor,
+            &Command::Vote {
+                agenda: 0,
+                side,
+                target: Target::Competition(ScoredKind::WorldGames),
+                votes,
+            },
+        )
+        .unwrap()
+        .apply(game);
+    }
+
+    #[test]
+    fn stock_scored_creation_requires_two_living_majors() {
+        let (rules, mut game) = stock_world_games();
+        for actor in [PlayerId(1), PlayerId(2), PlayerId(3)] {
+            crate::lifecycle::eliminate_player(&rules, &mut game, actor);
+        }
+        let rng = game.rng.clone();
+        assert_eq!(draw_scored_discussion(&rules, &mut game), None);
+        assert_eq!(game.rng, rng);
+        assert!(game.systems.congress.scored_discussions.is_empty());
+    }
+
+    #[test]
+    fn stock_scored_missing_and_zero_votes_reject_a_tie_and_refund_the_losing_side() {
+        let (rules, mut game) = stock_world_games();
+        let kind = ScoredKind::WorldGames;
+        assert_eq!(draw_scored_discussion(&rules, &mut game), Some(kind));
+        game.turn += 30;
+        assert!(open_voting(&rules, &mut game, &mut vec![]));
+        let mut approved = game.clone();
+        for (state, yes, outcome) in [(&mut game, 4, Side::B), (&mut approved, 5, Side::A)] {
+            submit_scored_ballot(&rules, state, PlayerId(0), Side::A, yes);
+            submit_scored_ballot(&rules, state, PlayerId(1), Side::B, 2);
+            state.systems.congress.session.as_mut().unwrap().agenda[0]
+                .ballots
+                .insert(
+                    PlayerId(2),
+                    Some(Ballot {
+                        side: Side::A,
+                        target: Target::Competition(kind),
+                        votes: 0,
+                        cost: 0,
+                        favor_before: 100,
+                    }),
+                );
+            state.phase = Phase::Decisions;
+            resolve(&rules, state);
+            assert_eq!(state.systems.congress.history[0].side, outcome);
+            let yes_balance = if outcome == Side::A { 0 } else { 100 };
+            let no_balance = if outcome == Side::A { 100 } else { 90 };
+            assert_eq!(
+                state.players.get(PlayerId(0)).unwrap().diplomatic_favor,
+                yes_balance
+            );
+            assert_eq!(
+                state.players.get(PlayerId(1)).unwrap().diplomatic_favor,
+                no_balance
+            );
+            assert!(
+                state
+                    .players
+                    .iter()
+                    .all(|(_, p)| p.diplomatic_victory_points == 0)
+            );
+        }
+        assert!(game.systems.congress.scored.is_empty());
+        assert!(matches!(
+            game.systems.congress.scored_discussions[&kind],
+            ScoredDiscussion::Rejected { end: 100 }
+        ));
+        assert_eq!(approved.systems.congress.scored[0].members, [PlayerId(0)]);
+
+        for (state, ready, speed) in [(&mut game, 160, 50), (&mut approved, 219, 300)] {
+            state.systems.environment.speed_percent = speed;
+            state.turn = ready - 1;
+            scored_round(&rules, state);
+            assert_eq!(draw_scored_discussion(&rules, state), None);
+            let snapshot = serde_json::to_string(state).unwrap();
+            let mut restored: Game = serde_json::from_str(&snapshot).unwrap();
+            restored.turn = ready;
+            scored_round(&rules, &mut restored);
+            assert_eq!(draw_scored_discussion(&rules, &mut restored), Some(kind));
+            assert!(
+                matches!(restored.systems.congress.scored_discussions[&kind], ScoredDiscussion::Pending { created, .. } if created == ready)
+            );
+            validate_state(&rules, &restored).unwrap();
+        }
+    }
+
+    #[test]
+    fn stock_scored_explicit_votes_from_defeated_and_nonmember_majors_still_count() {
+        let (rules, mut game) = stock_world_games();
+        let kind = ScoredKind::WorldGames;
+        let [member, defeated, opposing, outsider] =
+            [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)];
+        crate::lifecycle::eliminate_player(&rules, &mut game, outsider);
+        assert_eq!(draw_scored_discussion(&rules, &mut game), Some(kind));
+        game.players.get_mut(outsider).unwrap().alive = true;
+        assert!(open_voting(&rules, &mut game, &mut vec![]));
+
+        let mut absent_outsider = game.clone();
+        submit_scored_ballot(&rules, &mut absent_outsider, member, Side::A, 1);
+        submit_scored_ballot(&rules, &mut absent_outsider, defeated, Side::A, 3);
+        submit_scored_ballot(&rules, &mut absent_outsider, opposing, Side::B, 3);
+        crate::lifecycle::eliminate_player(&rules, &mut absent_outsider, defeated);
+        absent_outsider.phase = Phase::Decisions;
+        resolve(&rules, &mut absent_outsider);
+        assert_eq!(absent_outsider.systems.congress.scored[0].members, [member]);
+
+        let mut no_positive_member = game.clone();
+        submit_scored_ballot(&rules, &mut no_positive_member, defeated, Side::A, 2);
+        submit_scored_ballot(&rules, &mut no_positive_member, outsider, Side::A, 3);
+        crate::lifecycle::eliminate_player(&rules, &mut no_positive_member, defeated);
+        no_positive_member.phase = Phase::Decisions;
+        resolve(&rules, &mut no_positive_member);
+        assert!(no_positive_member.systems.congress.scored.is_empty());
+        assert_eq!(
+            no_positive_member
+                .players
+                .get(defeated)
+                .unwrap()
+                .diplomatic_favor,
+            90
+        );
+        assert_eq!(
+            no_positive_member
+                .players
+                .get(outsider)
+                .unwrap()
+                .diplomatic_favor,
+            100
+        );
+
+        submit_scored_ballot(&rules, &mut game, member, Side::A, 1);
+        submit_scored_ballot(&rules, &mut game, defeated, Side::B, 2);
+        submit_scored_ballot(&rules, &mut game, outsider, Side::A, 3);
+        crate::lifecycle::eliminate_player(&rules, &mut game, defeated);
+        game.phase = Phase::Decisions;
+        resolve(&rules, &mut game);
+        assert_eq!(game.systems.congress.scored[0].members, [member]);
+        assert_eq!(game.players.get(defeated).unwrap().diplomatic_favor, 90);
+        assert_eq!(game.players.get(outsider).unwrap().diplomatic_favor, 70);
+
+        crate::lifecycle::eliminate_player(&rules, &mut game, member);
+        game.players.get_mut(member).unwrap().alive = true;
+        assert!(game.systems.congress.scored[0].members.is_empty());
+        assert!(!game.systems.congress.scored[0].scores.contains_key(&member));
+        validate_state(&rules, &game).unwrap();
+        game.turn += 30;
+        scored_round(&rules, &mut game);
+        assert!(game.systems.congress.scored[0].resolved);
+        assert_eq!(
+            game.players.get(member).unwrap().diplomatic_victory_points,
+            0
+        );
+        validate_state(&rules, &game).unwrap();
     }
 
     #[test]

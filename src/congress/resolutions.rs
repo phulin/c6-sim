@@ -323,25 +323,9 @@ pub(super) fn regular_agenda(rules: &Ruleset, game: &mut Game) -> Vec<Agenda> {
             ballots: BTreeMap::new(),
         });
     }
-    let sweden = game
-        .players
-        .iter()
-        .any(|(_, p)| p.alive && p.kind == PlayerKind::Major && p.civilization == "sweden");
-    let competitions: Vec<_> = ScoredKind::ALL
-        .into_iter()
-        .filter(|kind| {
-            Resolution::ScoredCompetition(*kind).supported()
-                && kind.available_in(era, sweden)
-                && !game.systems.congress.scored.iter().any(|c| {
-                    c.kind == *kind
-                        && (!c.resolved
-                            || game.turn < c.opened.saturating_add(scaled_turns(game, 60)))
-                })
-        })
-        .collect();
-    if let Some(n) = game.rng.gameplay.below(competitions.len() as u32) {
+    if let Some(kind) = draw_scored_discussion(rules, game) {
         agenda.push(Agenda {
-            resolution: Resolution::ScoredCompetition(competitions[n as usize]),
+            resolution: Resolution::ScoredCompetition(kind),
             ballots: BTreeMap::new(),
         });
     }
@@ -575,6 +559,85 @@ mod tests {
         assert_eq!(disabled.rng, after_ordinary);
         after_ordinary.gameplay.below(1);
         assert_eq!(game.rng, after_ordinary);
+    }
+
+    #[test]
+    fn stock_scored_draw_uses_definition_order_and_retains_pending_kinds_after_load() {
+        use crate::civilization::{Ability, traits::Trait};
+        use ScoredKind::*;
+
+        let (mut rules, mut game) = fixture();
+        let holder = majors(&game)[0];
+        let mut prize_holder = rules.civilizations["rome"].clone();
+        prize_holder
+            .abilities
+            .push(Ability::Rule(Trait::NobelPrize));
+        rules
+            .civilizations
+            .insert("nobel_holder".into(), prize_holder);
+        for (actor, player) in game.players.iter_mut() {
+            player.civilization = if actor == holder {
+                "nobel_holder"
+            } else {
+                "rome"
+            }
+            .into();
+            player.met.clear();
+        }
+        game.turn = 130;
+        game.world.era = Era::Modern;
+        game = (0..128)
+            .find_map(|seed| {
+                let mut replay = game.clone();
+                replay.rng.gameplay = Rng::new(seed);
+                let agenda = regular_agenda(&rules, &mut replay);
+                (agenda.last().unwrap().resolution == Resolution::ScoredCompetition(NobelPhysics))
+                    .then_some(replay)
+            })
+            .expect("Nobel Physics should appear in the Modern World Era");
+        assert_eq!(game.systems.congress.scored_discussions.len(), 4);
+        assert!(matches!(
+            &game.systems.congress.scored_discussions[&WorldsFair],
+            ScoredDiscussion::Pending { created: 130, members } if members == &majors(&game)
+        ));
+        crate::lifecycle::eliminate_player(&rules, &mut game, holder);
+        game.world.era = Era::Future;
+        game.turn += 30;
+        let snapshot = serde_json::to_string(&game).unwrap();
+        let game: Game = serde_json::from_str(&snapshot).unwrap();
+        validate_state(&rules, &game).unwrap();
+
+        let definition_order = [
+            NobelLiterature,
+            NobelPeace,
+            NobelPhysics,
+            ClimateAccords,
+            WorldGames,
+            InternationalSpaceStation,
+            WorldsFair,
+        ];
+        let mut seen = BTreeSet::new();
+        for seed in 0..128 {
+            let mut replay = game.clone();
+            replay.rng.gameplay = Rng::new(seed);
+            let mut expected = replay.rng.clone();
+            let has_luxuries = !map_luxury_targets(&rules, &replay).is_empty();
+            let _ = select_ordinary(
+                &mut expected.gameplay,
+                ordinary_candidates(&replay, has_luxuries),
+                &replay.systems.congress.previous_ordinary_resolutions,
+            );
+            expected.gameplay.below(1);
+            let index = expected.gameplay.below(7).unwrap() as usize;
+            let agenda = regular_agenda(&rules, &mut replay);
+            assert_eq!(
+                agenda.last().unwrap().resolution,
+                Resolution::ScoredCompetition(definition_order[index])
+            );
+            assert_eq!(replay.rng, expected);
+            seen.insert(index);
+        }
+        assert_eq!(seen.len(), definition_order.len());
     }
 
     #[test]

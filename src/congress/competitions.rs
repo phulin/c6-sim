@@ -1,9 +1,152 @@
 //! Explicit ordinary scored competitions, authoritative clocks, and real prizes.
 use super::*;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) enum ScoredDiscussion {
+    Pending {
+        created: u32,
+        members: Vec<PlayerId>,
+    },
+    /// Index into the append-only competition leaderboards.
+    Started {
+        index: usize,
+    },
+    Rejected {
+        end: u32,
+    },
+}
+
+pub(crate) fn remove_scored_discussion_member(game: &mut Game, actor: PlayerId) {
+    let state = &mut game.systems.congress;
+    for discussion in state.scored_discussions.values_mut() {
+        match discussion {
+            ScoredDiscussion::Pending { members, .. } => members.retain(|&member| member != actor),
+            ScoredDiscussion::Started { index } => {
+                let competition = &mut state.scored[*index];
+                if !competition.resolved {
+                    competition.members.retain(|&member| member != actor);
+                    competition.scores.remove(&actor);
+                }
+            }
+            ScoredDiscussion::Rejected { .. } => {}
+        }
+    }
+}
+
+pub(super) fn draw_scored_discussion(rules: &Ruleset, game: &mut Game) -> Option<ScoredKind> {
+    use crate::civilization::traits::{Trait, has};
+
+    let members = majors(game);
+    let state = &mut game.systems.congress;
+    if members.len() >= 2 {
+        let has_nobel_prize = members
+            .iter()
+            .any(|&actor| has(rules, game.players.get(actor).unwrap(), Trait::NobelPrize));
+        for kind in ScoredKind::ALL {
+            if kind.available_in(game.world.era, has_nobel_prize)
+                && !state.scored.iter().any(|c| c.kind == kind && !c.resolved)
+            {
+                state
+                    .scored_discussions
+                    .entry(kind)
+                    .or_insert_with(|| ScoredDiscussion::Pending {
+                        created: game.turn,
+                        members: members.clone(),
+                    });
+            }
+        }
+    }
+    let pending: Vec<_> = ScoredKind::ALL
+        .into_iter()
+        .filter(|kind| {
+            matches!(
+                state.scored_discussions.get(kind),
+                Some(ScoredDiscussion::Pending { .. })
+            )
+        })
+        .collect();
+    let index = game.rng.gameplay.below(pending.len() as u32)? as usize;
+    Some(pending[index])
+}
+
+pub(super) fn resolve_scored_discussion(
+    game: &mut Game,
+    kind: ScoredKind,
+    ballots: &BTreeMap<PlayerId, Option<Ballot>>,
+    events: &mut Vec<String>,
+) -> bool {
+    let state = &game.systems.congress;
+    let Some(ScoredDiscussion::Pending { created, members }) = state.scored_discussions.get(&kind)
+    else {
+        return false;
+    };
+    let created = *created;
+    let signed_votes = |ballot: &Ballot| match ballot.side {
+        Side::A => i64::from(ballot.votes),
+        Side::B => -i64::from(ballot.votes),
+    };
+    let missing_votes = members
+        .iter()
+        .filter(|&&actor| {
+            living_major(game, actor).is_ok()
+                && ballots
+                    .get(&actor)
+                    .and_then(Option::as_ref)
+                    .is_none_or(|ballot| ballot.votes == 0)
+        })
+        .count() as i64;
+    // Keep every submitted vote in the total, even after elimination. Only current
+    // prospective members can default or qualify for enrollment.
+    let net = ballots.values().flatten().map(signed_votes).sum::<i64>() - missing_votes;
+    let enrolled: Vec<_> = members
+        .iter()
+        .copied()
+        .filter(|&actor| {
+            living_major(game, actor).is_ok()
+                && ballots
+                    .get(&actor)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|ballot| signed_votes(ballot) > 0)
+        })
+        .collect();
+    let approved = net > 0 && !enrolled.is_empty();
+    let side = if approved { Side::A } else { Side::B };
+    for (&actor, ballot) in ballots {
+        if let Some(ballot) = ballot
+            && ballot.side != side
+            && living_major(game, actor).is_ok()
+        {
+            add_favor(game, actor, ballot.cost);
+        }
+    }
+
+    let state = &game.systems.congress;
+    let (discussion, expires) = if approved {
+        let index = state.scored.len();
+        let deadline = game.turn.saturating_add(scaled_thirty_turn_duration(game));
+        start_scored(game, kind, deadline, enrolled);
+        (ScoredDiscussion::Started { index }, deadline)
+    } else {
+        (ScoredDiscussion::Rejected { end: created }, created)
+    };
+    let state = &mut game.systems.congress;
+    state.scored_discussions.insert(kind, discussion);
+    state.history.push(Enactment {
+        resolution: Resolution::ScoredCompetition(kind),
+        side,
+        target: Target::Competition(kind),
+        expires,
+    });
+    let outcome = if approved { "approved" } else { "rejected" };
+    events.push(format!("Scored competition {} {outcome}", kind.name()));
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ScoredCompetition {
     pub kind: ScoredKind,
     pub opened: u32,
+    /// Scheduled completion round, replaced with the last scoring round on stock completion.
     pub deadline: u32,
     pub members: Vec<PlayerId>,
     /// Thousandths of a competition point, preserving fractional fixed-point awards.
@@ -16,6 +159,7 @@ pub struct ScoredCompetition {
 pub struct ScoredCompetitionProgress<'a> {
     pub kind: ScoredKind,
     pub opened: u32,
+    /// Scheduled completion round, or the last scoring round after stock completion.
     pub deadline: u32,
     pub members: &'a [PlayerId],
     /// Thousandths of a competition point.
@@ -181,14 +325,20 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = vec![];
     let living = majors(game);
     for i in 0..game.systems.congress.scored.len() {
-        let c = &game.systems.congress.scored[i];
+        let state = &game.systems.congress;
+        let c = &state.scored[i];
         if c.resolved {
             continue;
         }
+        let stock = matches!(
+            state.scored_discussions.get(&c.kind),
+            Some(ScoredDiscussion::Started { index }) if *index == i
+        );
+        let last_scoring_turn = c.deadline.saturating_sub(u32::from(stock));
         let mut scores = vec![];
         if c.kind != ScoredKind::NobelPeace
             && c.last_scored_turn < game.turn
-            && game.turn <= c.deadline
+            && game.turn <= last_scoring_turn
         {
             let highest = living
                 .iter()
@@ -248,11 +398,12 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             let s = c.scores.entry(actor).or_default();
             *s = s.saturating_add(increment);
         }
-        c.last_scored_turn = game.turn.min(c.deadline);
+        c.last_scored_turn = game.turn.min(last_scoring_turn);
         if game.turn < c.deadline {
             continue;
         }
         c.resolved = true;
+        c.deadline = last_scoring_turn;
         let kind = c.kind;
         let eligible_scores = c
             .scores
@@ -273,8 +424,27 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 &mut events,
             );
         }
-        events.push(format!("Scored competition {kind:?} completed"));
+        if stock {
+            events.push(format!("Scored competition {} completed", kind.name()));
+        } else {
+            events.push(format!("Scored competition {kind:?} completed"));
+        }
     }
+    let state = &mut game.systems.congress;
+    state.scored_discussions.retain(|_, discussion| {
+        let end = match discussion {
+            ScoredDiscussion::Pending { .. } => return true,
+            ScoredDiscussion::Started { index } => {
+                let competition = &state.scored[*index];
+                if !competition.resolved {
+                    return true;
+                }
+                competition.deadline
+            }
+            ScoredDiscussion::Rejected { end } => *end,
+        };
+        game.turn.saturating_sub(end) < 60
+    });
     events
 }
 fn award_prizes(
@@ -494,6 +664,27 @@ pub fn install_rules(rules: &mut Ruleset) {
 
 pub(super) fn validate_competition_state(game: &Game) -> Result<(), String> {
     let state = &game.systems.congress;
+    for (kind, discussion) in &state.scored_discussions {
+        let valid = match discussion {
+            ScoredDiscussion::Pending { created, members } => {
+                *created <= game.turn
+                    && members.windows(2).all(|pair| pair[0] < pair[1])
+                    && members.iter().all(|&actor| {
+                        game.players
+                            .get(actor)
+                            .is_some_and(|player| player.kind == PlayerKind::Major)
+                    })
+            }
+            ScoredDiscussion::Started { index } => state
+                .scored
+                .get(*index)
+                .is_some_and(|competition| competition.kind == *kind),
+            ScoredDiscussion::Rejected { end } => *end <= game.turn,
+        };
+        if !valid {
+            return Err("invalid persisted scored competition discussion".into());
+        }
+    }
     if state.favor_snapshots.iter().any(|(&actor, snapshot)| {
         snapshot.balance < 0
             || snapshot.pending_gain < 0
@@ -505,12 +696,16 @@ pub(super) fn validate_competition_state(game: &Game) -> Result<(), String> {
     }) {
         return Err("invalid persisted Diplomatic Favor round state".into());
     }
-    for competition in &game.systems.congress.scored {
+    for (index, competition) in state.scored.iter().enumerate() {
+        let stock = matches!(
+            state.scored_discussions.get(&competition.kind),
+            Some(ScoredDiscussion::Started { index: started }) if *started == index
+        );
         if competition.opened > game.turn
             || competition.deadline <= competition.opened
             || competition.last_scored_turn < competition.opened
             || competition.last_scored_turn > game.turn
-            || competition.members.is_empty()
+            || (competition.members.is_empty() && !competition.resolved && !stock)
             || competition.scores.len() != competition.members.len()
             || competition.members.iter().any(|id| {
                 game.players

@@ -26,7 +26,7 @@ pub enum Resolution {
     DeforestationTreaty,
     PublicRelations,
     EspionagePact,
-    /// A yes/no proposal to start the specifically targeted competition.
+    /// A yes/no proposal to start the named competition.
     ScoredCompetition(ScoredKind),
 }
 /// Stock ordinary resolutions in database order.
@@ -117,22 +117,35 @@ pub enum ScoredKind {
 }
 impl ScoredKind {
     pub const ALL: [Self; 7] = [
-        Self::WorldsFair,
-        Self::WorldGames,
-        Self::ClimateAccords,
-        Self::InternationalSpaceStation,
-        Self::NobelPeace,
         Self::NobelLiterature,
+        Self::NobelPeace,
         Self::NobelPhysics,
+        Self::ClimateAccords,
+        Self::WorldGames,
+        Self::InternationalSpaceStation,
+        Self::WorldsFair,
     ];
-    pub fn available_in(self, era: Era, sweden_alive: bool) -> bool {
+    pub fn available_in(self, era: Era, has_nobel_prize: bool) -> bool {
         match self {
             Self::NobelPeace | Self::NobelLiterature | Self::NobelPhysics => {
-                sweden_alive && era >= Era::Industrial
+                has_nobel_prize && era >= Era::Industrial
             }
-            Self::ClimateAccords | Self::WorldGames => era >= Era::Atomic,
-            Self::InternationalSpaceStation => era >= Era::Information,
-            Self::WorldsFair => era >= Era::Modern,
+            Self::ClimateAccords => era >= Era::Information,
+            Self::WorldGames => era >= Era::Atomic,
+            Self::InternationalSpaceStation => era >= Era::Future,
+            Self::WorldsFair => era == Era::Modern,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NobelLiterature => "Nobel Prize in Literature",
+            Self::NobelPeace => "Nobel Peace Prize",
+            Self::NobelPhysics => "Nobel Prize in Physics",
+            Self::ClimateAccords => "Climate Accords",
+            Self::WorldGames => "World Games",
+            Self::InternationalSpaceStation => "International Space Station",
+            Self::WorldsFair => "World's Fair",
         }
     }
 }
@@ -209,14 +222,22 @@ impl ClearableFeature {
 mod tests {
     use super::*;
     #[test]
-    fn era_gates_and_sweden_presence_are_explicit() {
+    fn era_gates_and_nobel_prize_ability_are_explicit() {
         assert!(!Resolution::ArmsControl.available_in(Era::Modern));
         assert!(Resolution::ArmsControl.available_in(Era::Atomic));
         assert!(!Resolution::WorldReligion.available_in(Era::Modern));
         assert!(!Resolution::MilitaryAdvisory.available_in(Era::Information));
         assert!(!ScoredKind::NobelPeace.available_in(Era::Industrial, false));
         assert!(ScoredKind::NobelPeace.available_in(Era::Industrial, true));
-        assert!(!ScoredKind::WorldGames.available_in(Era::Industrial, true));
+        assert!(!ScoredKind::WorldGames.available_in(Era::Modern, false));
+        assert!(ScoredKind::WorldGames.available_in(Era::Atomic, false));
+        assert!(!ScoredKind::ClimateAccords.available_in(Era::Atomic, false));
+        assert!(ScoredKind::ClimateAccords.available_in(Era::Information, false));
+        assert!(!ScoredKind::InternationalSpaceStation.available_in(Era::Information, false));
+        assert!(ScoredKind::InternationalSpaceStation.available_in(Era::Future, false));
+        assert!(!ScoredKind::WorldsFair.available_in(Era::Industrial, false));
+        assert!(ScoredKind::WorldsFair.available_in(Era::Modern, false));
+        assert!(!ScoredKind::WorldsFair.available_in(Era::Atomic, false));
     }
 }
 
@@ -240,5 +261,6 @@ pub enum Target {
     Feature(ClearableFeature),
     Mission(crate::espionage::Mission),
     Building(String),
+    /// The ballot identity for a targetless scored competition.
     Competition(ScoredKind),
 }
