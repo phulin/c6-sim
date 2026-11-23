@@ -444,7 +444,7 @@ impl<'a> Decisions<'a> {
             && self.game.board.geometry().neighbors(plot).contains(&to)
             && options::person_step_allowed(
                 self.rules,
-                Facts::Borrowed {
+                Facts {
                     game: self.game,
                     actor: self.actor,
                     player: self.player,
@@ -474,7 +474,7 @@ impl<'a> Decisions<'a> {
     }
 
     fn activation_facts(&self) -> options::ActivationFacts<'a> {
-        options::ActivationFacts::Borrowed {
+        options::ActivationFacts {
             game: self.game,
             actor: self.actor,
             player: self.player,

@@ -729,14 +729,6 @@ pub(crate) fn drought_at(game: &Game, plot: PlotId) -> bool {
         .is_some_and(|h| h.drought_active(game.turn))
 }
 
-pub(crate) fn known_drought_at(view: &crate::visibility::Observation, plot: PlotId) -> bool {
-    view.domains
-        .environment
-        .as_ref()
-        .and_then(|environment| environment.known_hazards.get(&plot))
-        .is_some_and(|h| h.drought_active(view.turn))
-}
-
 pub(crate) fn drought_affects_improvement(kind: &str) -> bool {
     matches!(
         kind,

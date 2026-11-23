@@ -5,24 +5,8 @@ use crate::{
     civilization::{self, ContentKind},
     model::{Player, Plot},
     rules::{WorkTarget, WorkerCapabilities},
-    visibility::Observation,
 };
-use serde::{Deserialize, Serialize};
-use std::{
-    cell::OnceCell,
-    collections::{BTreeMap, BTreeSet},
-};
-
-/// Derived bounded permission facts for external decisions, not authoritative state.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Facts {
-    pub ready_units: BTreeSet<UnitId>,
-    pub unrestricted_sites: BTreeSet<PlotId>,
-    pub clear_allowed: Vec<Feature>,
-    /// Bounded placement permissions at reachable work targets. Like founding
-    /// permission, this reveals constructibility without hidden blocker records.
-    pub placement: BTreeMap<PlotId, BTreeSet<String>>,
-}
+use std::{cell::OnceCell, collections::BTreeMap};
 
 pub(crate) fn unrestricted(game: &Game, plot: PlotId) -> bool {
     !crate::production::wonder_site_reserved(game, plot)
@@ -50,96 +34,6 @@ pub(crate) fn revealed_resource<'a>(
         .and_then(|d| d.reveal_technology.as_ref())
         .is_some_and(|tech| !player.technologies.contains(tech));
     (!hidden || crate::culture::resource_revealed(game, actor, key)).then_some(key)
-}
-
-pub(crate) fn observe(rules: &Ruleset, game: &Game, view: &Observation) -> Facts {
-    let actor = view.player_id;
-    let mut facts = Facts {
-        clear_allowed: [Feature::Woods, Feature::Rainforest, Feature::Marsh]
-            .into_iter()
-            .filter(|&feature| crate::congress::feature_clear_allowed(game, feature))
-            .collect(),
-        ..Facts::default()
-    };
-    let mut targets = BTreeSet::new();
-    let mut construction_targets = BTreeSet::new();
-    let adjacent_work = rules
-        .improvements
-        .values()
-        .any(|d| d.work_target == WorkTarget::AdjacentOrUnderUnit);
-    for (id, observed) in &view.units {
-        let Some(unit) = &observed.owned else {
-            continue;
-        };
-        if crate::trade::is_active_trader(game, *id) {
-            continue;
-        }
-        facts.ready_units.insert(*id);
-        if unit.charges == 0 || unit.movement.is_empty() {
-            continue;
-        }
-        let can_construct = rules
-            .units
-            .get(unit.kind.as_str())
-            .is_some_and(|d| d.can_improve);
-        let work = capabilities(rules, unit);
-        if can_construct
-            || unit.kind == "military_engineer"
-            || work.repair
-            || !work.clear_features.is_empty()
-        {
-            targets.insert(unit.plot);
-        }
-        if can_construct {
-            construction_targets.insert(unit.plot);
-            if adjacent_work {
-                construction_targets.extend(game.board.neighbors(unit.plot));
-            }
-        }
-    }
-    targets.extend(construction_targets.iter().copied());
-    for plot in targets {
-        if !view.visible.contains(&plot) {
-            continue;
-        }
-        if unrestricted(game, plot) {
-            facts.unrestricted_sites.insert(plot);
-        }
-        if !construction_targets.contains(&plot) {
-            continue;
-        }
-        let Some(tile) = view.known_tiles.get(&plot) else {
-            continue;
-        };
-        if !facts.unrestricted_sites.contains(&plot)
-            || tile.owner != Some(actor)
-            || tile.city.is_some()
-            || tile.district.is_some()
-            || tile.wonder.is_some()
-            || tile.improvement.is_some()
-        {
-            continue;
-        }
-        for (kind, definition) in &rules.improvements {
-            if !civilization::content_available(rules, &view.player, ContentKind::Improvement, kind)
-                || !requirements(&view.player, &definition.requirements, |key| {
-                    stored_resource(&view.player, key)
-                })
-            {
-                continue;
-            }
-            // Only constructibility is public. Hidden blocker identities and
-            // unrevealed resource records never leave this bounded adapter.
-            if placement_truth(rules, game, actor, plot, kind).is_ok() {
-                facts
-                    .placement
-                    .entry(plot)
-                    .or_default()
-                    .insert(kind.clone());
-            }
-        }
-    }
-    facts
 }
 
 pub(crate) fn capabilities(rules: &Ruleset, unit: &Unit) -> WorkerCapabilities {
@@ -591,108 +485,6 @@ pub(super) fn prepare(
     .map_err(str::to_owned)
 }
 
-fn assess(rules: &Ruleset, view: &Observation, command: &Command) -> Result<(), &'static str> {
-    let (id, work) = Work::from_command(command).ok_or("not a worker command")?;
-    let unit = view
-        .units
-        .iter()
-        .find(|(key, _)| *key == id)
-        .and_then(|(_, u)| u.owned.as_ref())
-        .ok_or("worker is not owned")?;
-    let target = work.target(unit);
-    if !view.visible.contains(&target) {
-        return Err("work target must be visible");
-    }
-    let tile = view.known_tiles.get(&target).ok_or("unknown work target")?;
-    let facts = view.worker.as_ref().ok_or("worker facts unavailable")?;
-    assess_core(
-        rules,
-        Input {
-            actor: view.player_id,
-            player: &view.player,
-            unit,
-            tile,
-            resource: tile.resource.as_deref(),
-            target,
-            geometry: crate::hex::HexGeometry::new(view.width, view.height, view.wrap_x)
-                .ok_or("invalid board dimensions")?,
-            ready: facts.ready_units.contains(&id),
-            unrestricted: facts.unrestricted_sites.contains(&target),
-            drought: crate::environment::known_drought_at(view, target),
-            clear_allowed: tile
-                .feature
-                .is_some_and(|f| facts.clear_allowed.contains(&f)),
-        },
-        id,
-        work,
-        |key| stored_resource(&view.player, key),
-        |improvement| {
-            facts
-                .placement
-                .get(&target)
-                .is_some_and(|kinds| kinds.contains(improvement))
-        },
-    )
-    .map(|_| ())
-}
-
-pub(crate) fn observed_choices(rules: &Ruleset, view: &Observation) -> Vec<Command> {
-    let mut out = Vec::new();
-    if view
-        .pending_obligations
-        .iter()
-        .any(|need| need.priority().blocking_message().is_some())
-    {
-        return out;
-    }
-    for (builder, u) in &view.units {
-        let Some(unit) = &u.owned else { continue };
-        if unit.charges == 0
-            || unit.movement.is_empty()
-            || !view
-                .worker
-                .as_ref()
-                .is_some_and(|f| f.ready_units.contains(builder))
-        {
-            continue;
-        }
-        for command in [
-            Command::RepairTile { builder: *builder },
-            Command::RemoveFeature { builder: *builder },
-        ] {
-            if assess(rules, view, &command).is_ok() {
-                out.push(command);
-            }
-        }
-        if !rules
-            .units
-            .get(unit.kind.as_str())
-            .is_some_and(|d| d.can_improve)
-        {
-            continue;
-        }
-        for (improvement, definition) in &rules.improvements {
-            let mut plots = vec![u.plot];
-            if definition.work_target == WorkTarget::AdjacentOrUnderUnit
-                && let Some(g) = crate::hex::HexGeometry::new(view.width, view.height, view.wrap_x)
-            {
-                plots.extend(g.neighbors(u.plot));
-            }
-            for plot in plots {
-                let command = Command::ImproveTile {
-                    builder: *builder,
-                    plot,
-                    improvement: improvement.clone(),
-                };
-                if assess(rules, view, &command).is_ok() {
-                    out.push(command);
-                }
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 pub(crate) fn builder(command: &Command) -> Option<UnitId> {
     match command {
@@ -704,7 +496,7 @@ pub(crate) fn builder(command: &Command) -> Option<UnitId> {
 }
 
 /// Worker permission at an actor-owned unit, using the same visible remembered
-/// plots and bounded work permissions as the observation export.
+/// plots and bounded work permissions.
 pub(crate) struct Orders<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
@@ -814,7 +606,7 @@ impl<'a> Orders<'a> {
             work,
             |key| self.has_resource(key),
             |improvement| {
-                // Use the export's local permission even when a placement rule
+                // Check the bounded local permission even when a placement rule
                 // depends on a hidden blocker. Its identity stays undisclosed.
                 placement_truth(self.rules, self.game, self.actor, site.target, improvement).is_ok()
             },

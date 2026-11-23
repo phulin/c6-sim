@@ -1,5 +1,5 @@
 //! Dense building identities scoped to an installed building catalog.
-use super::{BuildingDef, Ruleset};
+use super::Ruleset;
 use crate::{ids::Id, model::Key};
 use std::sync::Arc;
 
@@ -42,18 +42,5 @@ impl BuildingNames {
 
     pub(crate) fn key(&self, id: BuildingTypeId) -> &Key {
         &self.keys[id.index()]
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct IndexedBuilding<'a, 'r> {
-    pub(crate) names: &'a BuildingNames,
-    pub(crate) id: BuildingTypeId,
-    pub(crate) definition: &'r BuildingDef,
-}
-
-impl<'a> IndexedBuilding<'a, '_> {
-    pub(crate) fn key(self) -> &'a str {
-        self.names.key(self.id)
     }
 }

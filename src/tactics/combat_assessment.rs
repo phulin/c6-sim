@@ -4,15 +4,11 @@ use crate::{
     engine::{AttackMode, AttackTarget},
     geography::Sight,
     query::{MovementCapabilities, UnitStats},
-    visibility::{
-        CityView, UnitView,
-        intelligence::{PlayerEntityKnowledge, PublicCity, PublicDistrict, PublicUnit},
-    },
+    visibility::intelligence::{PlayerEntityKnowledge, PublicCity, PublicDistrict, PublicUnit},
 };
 
 enum Knowledge<'a> {
     Actor { game: &'a Game, actor: PlayerId },
-    Observed(&'a crate::visibility::Observation),
     Borrowed(Disclosed<'a>),
 }
 
@@ -287,17 +283,14 @@ impl<'a> Traversal<'a> {
             capabilities: Some(capabilities),
         })
     }
-    fn observed(tile: Option<&'a Plot>, capabilities: Option<&'a MovementCapabilities>) -> Self {
+
+    fn disclosed(tile: Option<&'a Plot>, capabilities: Option<&'a MovementCapabilities>) -> Self {
         Self { tile, capabilities }
     }
 }
 
 fn require(ok: bool, error: &'static str) -> Result<(), &'static str> {
     if ok { Ok(()) } else { Err(error) }
-}
-
-pub(super) fn observed_enemy(o: &crate::visibility::Observation, owner: PlayerId) -> bool {
-    owner != o.player_id && o.known_players.get(&owner).is_some_and(|p| p.at_war)
 }
 
 /// Cheap shared actor rejection precedes stat, support and target work.
@@ -346,25 +339,6 @@ fn elevated_garrison(
     match knowledge {
         Knowledge::Actor { game, .. } => own_walls(game, game.board.get(unit.plot)),
         Knowledge::Borrowed(disclosed) => own_walls(disclosed.game, disclosed.tile(unit.plot)),
-        Knowledge::Observed(o) => {
-            let Some(id) = o.known_tiles.get(&unit.plot).and_then(|tile| tile.city) else {
-                return false;
-            };
-            let Some((_, city)) = o.cities.iter().find(|(city_id, _)| *city_id == id) else {
-                return false;
-            };
-            city.owner == unit.owner
-                && (city.walls > 0
-                    || o.domains
-                        .tactics
-                        .as_ref()
-                        .and_then(|view| view.outer_recovery.get(&id))
-                        .is_some_and(|recovery| {
-                            recovery.sites.iter().any(|site| {
-                                site.id == crate::fortifications::FortifiedSiteId::City(id)
-                            })
-                        }))
-        }
     }
 }
 
@@ -453,38 +427,6 @@ impl<'a> Assessment<'a> {
 
     pub(super) fn supported_modes(&self) -> &[AttackMode] {
         &self.definition.attack_modes
-    }
-    pub(super) fn observed(
-        rules: &'a Ruleset,
-        o: &'a crate::visibility::Observation,
-        id: UnitId,
-        unit: &'a Unit,
-    ) -> Option<Self> {
-        let definition = rules.units.get(unit.kind.as_str())?;
-        ready(unit, definition).ok()?;
-        if definition.attack_modes.is_empty() {
-            return None;
-        }
-        let after_moving = super::combat::attack_after_movement_observed(definition, unit, o, id);
-        let knowledge = Knowledge::Observed(o);
-        Some(Self {
-            rules,
-            id,
-            unit,
-            definition,
-            stats: o.owned_unit_stats.get(&id).cloned().unwrap_or(UnitStats {
-                melee: definition.melee,
-                ranged: definition.ranged,
-                bombard: definition.bombard,
-                movement: unit.movement,
-                range: definition.range,
-                sight: definition.sight,
-            }),
-            capabilities: o.unit_movement.get(&id).copied(),
-            after_moving,
-            elevated_source: elevated_garrison(rules, &knowledge, unit, definition),
-            knowledge,
-        })
     }
     pub(super) fn mode(&self, mode: AttackMode) -> Result<ModeAssessment<'_, 'a>, &'static str> {
         require(
@@ -646,28 +588,6 @@ impl<'a> ModeAssessment<'_, 'a> {
             "aircraft require a ranged attack against an exposed patrol",
         )
     }
-    pub(super) fn observed_unit(&self, unit: &UnitView) -> Result<Sight, &'static str> {
-        self.disclosed_unit(DisclosedUnit {
-            owner: unit.owner,
-            plot: unit.plot,
-            kind: &unit.kind,
-            hp: unit.hp,
-            embarked: unit.embarked,
-            patrolling: unit.patrolling,
-        })
-    }
-
-    pub(super) fn observed_city(&self, city: &CityView) -> Result<Sight, &'static str> {
-        let target = self.disclosed_target(city.owner, city.plot, city.hp, None, false)?;
-        self.approach(target)
-    }
-
-    pub(super) fn observed_site(
-        &self,
-        site: &crate::fortifications::FortifiedSiteView,
-    ) -> Result<Sight, &'static str> {
-        self.disclosed_site(site.owner, site.plot, site.inner_hp)
-    }
 
     pub(super) fn borrowed_target(&self, target: CurrentTarget<'_>) -> Result<Sight, &'static str> {
         let Knowledge::Borrowed(disclosed) = self.attacker.knowledge else {
@@ -716,11 +636,6 @@ impl<'a> ModeAssessment<'_, 'a> {
     ) -> Result<Target<'a>, &'static str> {
         let a = self.attacker;
         let (at_war, visible, distance) = match a.knowledge {
-            Knowledge::Observed(o) => (
-                observed_enemy(o, owner),
-                o.visible.contains(&plot),
-                crate::action_space::distance(o, a.unit.plot, plot),
-            ),
             Knowledge::Borrowed(disclosed) => (
                 crate::query::at_war(disclosed.game, disclosed.actor, owner),
                 disclosed.visible(plot),
@@ -753,29 +668,6 @@ impl<'a> ModeAssessment<'_, 'a> {
         )?;
         let airborne = definition.domain == Domain::Air;
         let (support_allowed, exposed_aircraft) = match a.knowledge {
-            Knowledge::Observed(o) => {
-                require(
-                    !crate::fortifications::observed_protects(o, unit.owner, unit.plot),
-                    "unit protected by fortified site",
-                )?;
-                (
-                    support_attack_allowed_disclosed(
-                        a.rules,
-                        a.unit,
-                        (unit.kind, unit.embarked),
-                        || crate::bridges::observed_deck(a.rules, o, unit.plot),
-                        o.units
-                            .iter()
-                            .filter(|(_, guard)| {
-                                guard.owner == unit.owner && guard.plot == unit.plot
-                            })
-                            .map(|(_, guard)| (guard.kind.as_str(), guard.embarked)),
-                    ),
-                    !airborne
-                        || (unit.patrolling
-                            && !crate::air::protected_patrol_observed(o, unit.plot)),
-                )
-            }
             Knowledge::Borrowed(disclosed) => {
                 require(
                     !disclosed.protects(unit.owner, unit.plot),
@@ -833,30 +725,10 @@ impl<'a> ModeAssessment<'_, 'a> {
                 naval_edge: ranged || crate::canals::naval_edge(a.rules, game, a.unit.plot, plot),
                 naval_passage: !ranged && crate::canals::naval_passage(a.rules, game, plot),
                 traversal: if ranged {
-                    Traversal::observed(game.board.get(plot), a.capabilities.as_ref())
+                    Traversal::disclosed(game.board.get(plot), a.capabilities.as_ref())
                 } else {
                     Traversal::authoritative(game.board.get(plot), a.capabilities.as_ref())?
                 },
-            },
-            Knowledge::Observed(o) => Approach {
-                sight: if ranged && a.stats.range <= 2 {
-                    crate::geography::observed_line_of_sight_from(
-                        o,
-                        a.unit.plot,
-                        plot,
-                        a.elevated_source,
-                    )
-                } else {
-                    Sight::Clear
-                },
-                cliff: !ranged && crate::cliffs::observed_blocked(a.rules, o, a.id, a.unit, plot),
-                target_deck: !ranged && crate::bridges::observed_deck(a.rules, o, plot),
-                source_deck: !ranged && crate::bridges::observed_deck(a.rules, o, a.unit.plot),
-                land_edge: !ranged
-                    && crate::bridges::observed_land_edge(a.rules, o, a.unit.plot, plot),
-                naval_edge: ranged || crate::canals::observed_naval_edge(o, a.unit.plot, plot),
-                naval_passage: !ranged && crate::canals::observed_naval_passage(a.rules, o, plot),
-                traversal: Traversal::observed(o.known_tiles.get(&plot), a.capabilities.as_ref()),
             },
             Knowledge::Borrowed(disclosed) => {
                 let from = a.unit.plot;
@@ -883,7 +755,7 @@ impl<'a> ModeAssessment<'_, 'a> {
                     land_edge,
                     naval_edge: ranged || disclosed.naval_edge(from, plot),
                     naval_passage: !ranged && disclosed.naval_passage(a.rules, plot),
-                    traversal: Traversal::observed(tile, a.capabilities.as_ref()),
+                    traversal: Traversal::disclosed(tile, a.capabilities.as_ref()),
                 }
             }
         };

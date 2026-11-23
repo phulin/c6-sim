@@ -4,200 +4,86 @@ use super::*;
 use crate::{
     action_space::{ActionFamily, Availability, Family},
     hex::HexGeometry,
-    visibility::{self, Observation as PlayerObservation, intelligence::PlayerEntityKnowledge},
+    visibility::{self, intelligence::PlayerEntityKnowledge},
 };
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Observation {
-    /// The observer's Comandante identities; the global unused pool stays private.
-    pub generals: BTreeMap<UnitId, Comandante>,
-    pub visible_barbarians: BTreeSet<UnitId>,
-    /// War is an own diplomatic fact, restricted here to already known owners.
-    pub hostile_owners: BTreeSet<PlayerId>,
-}
-
-pub fn observe(g: &Game, actor: PlayerId) -> Observation {
-    let Some(p) = g.players.get(actor) else {
-        return Observation::default();
-    };
-    let known_owners: BTreeSet<_> = p
-        .met
-        .iter()
-        .copied()
-        .chain(p.known_plots.values().filter_map(|t| t.owner))
-        .collect();
-    Observation {
-        generals: g
-            .systems
-            .civilization
-            .generals
-            .iter()
-            .filter(|(id, _)| g.units.get(**id).is_some_and(|u| u.owner == actor))
-            .map(|(id, general)| (*id, general.identity))
-            .collect(),
-        visible_barbarians: g
-            .units
-            .iter()
-            .filter(|(_, u)| {
-                p.visible.contains(&u.plot)
-                    && g.players
-                        .get(u.owner)
-                        .is_some_and(|owner| owner.kind == PlayerKind::Barbarian)
-            })
-            .map(|(id, _)| id)
-            .collect(),
-        hostile_owners: known_owners
-            .into_iter()
-            .filter(|owner| crate::systems::is_at_war(g, actor, *owner))
-            .collect(),
-    }
-}
-
 #[derive(Clone, Copy)]
-enum Facts<'a> {
-    Observed(&'a PlayerObservation, &'a Observation),
-    Borrowed {
-        game: &'a Game,
-        player: &'a Player,
-        knowledge: Option<&'a PlayerEntityKnowledge>,
-    },
+struct Facts<'a> {
+    game: &'a Game,
+    player: &'a Player,
+    knowledge: Option<&'a PlayerEntityKnowledge>,
 }
 
 impl<'a> Facts<'a> {
     fn player(self) -> &'a Player {
-        match self {
-            Self::Observed(o, _) => &o.player,
-            Self::Borrowed { player, .. } => player,
-        }
+        self.player
     }
 
     fn visible(self, plot: PlotId) -> bool {
-        match self {
-            Self::Observed(o, _) => o.visible.contains(&plot),
-            Self::Borrowed { player, .. } => player.visible.contains(&plot),
-        }
+        self.player.visible.contains(&plot)
     }
 
     fn known_tile(self, plot: PlotId) -> Option<&'a Plot> {
-        match self {
-            Self::Observed(o, _) => o.known_tiles.get(&plot),
-            Self::Borrowed { player, .. } => player.known_plots.get(&plot),
-        }
+        self.player.known_plots.get(&plot)
     }
 
     fn owned_unit(self, actor: PlayerId, id: UnitId) -> Option<&'a Unit> {
-        match self {
-            Self::Observed(o, _) => {
-                let index = o.units.binary_search_by_key(&id, |(id, _)| *id).ok()?;
-                o.units[index].1.owned.as_deref()
-            }
-            Self::Borrowed { game, .. } => game.units.get(id),
-        }
-        .filter(|unit| unit.owner == actor)
+        self.game.units.get(id).filter(|unit| unit.owner == actor)
     }
 
     fn owned_city(self, actor: PlayerId, id: CityId) -> Option<&'a City> {
-        match self {
-            Self::Observed(o, _) => {
-                let index = o.cities.binary_search_by_key(&id, |(id, _)| *id).ok()?;
-                o.cities[index].1.owned.as_ref()
-            }
-            Self::Borrowed { game, .. } => game.cities.get(id),
-        }
-        .filter(|city| city.owner == actor)
+        self.game.cities.get(id).filter(|city| city.owner == actor)
     }
 
     fn owned_unit_ids(self) -> Vec<UnitId> {
-        match self {
-            Self::Observed(o, _) => o
-                .units
-                .iter()
-                .filter_map(|(id, unit)| unit.owned.as_ref().map(|_| *id))
-                .collect(),
-            Self::Borrowed { player, .. } => sorted_ids(&player.units),
-        }
+        sorted_ids(&self.player.units)
     }
 
     fn owned_city_ids(self) -> Vec<CityId> {
-        match self {
-            Self::Observed(o, _) => o
-                .cities
-                .iter()
-                .filter_map(|(id, city)| city.owned.as_ref().map(|_| *id))
-                .collect(),
-            Self::Borrowed { player, .. } => sorted_ids(&player.cities),
-        }
+        sorted_ids(&self.player.cities)
     }
 
     fn general(self, id: UnitId) -> Option<Comandante> {
-        match self {
-            Self::Observed(_, facts) => facts.generals.get(&id).copied(),
-            Self::Borrowed { game, .. } => game
-                .systems
-                .civilization
-                .generals
-                .get(&id)
-                .map(|general| general.identity),
-        }
+        self.game
+            .systems
+            .civilization
+            .generals
+            .get(&id)
+            .map(|general| general.identity)
     }
 
     fn planting_site(self, actor: PlayerId, unit: UnitId) -> bool {
-        match self {
-            Self::Observed(o, _) => o
-                .domains
-                .planting_sites
-                .as_ref()
-                .is_some_and(|ids| ids.contains(&unit)),
-            Self::Borrowed { game, .. } => {
-                crate::vegetation::planting_ready_site(game, actor, unit)
-            }
-        }
+        let Self { game, .. } = self;
+
+        crate::vegetation::planting_ready_site(game, actor, unit)
     }
 
     fn known_wonder(self, actor: PlayerId, plot: PlotId) -> bool {
-        match self {
-            Self::Observed(o, _) => {
-                o.geography
-                    .wonders
-                    .values()
-                    .any(|w| w.tiles.contains(&plot))
-                    || o.construction
-                        .as_ref()
-                        .is_some_and(|facts| facts.wonder_sites.contains_key(&plot))
-            }
-            Self::Borrowed { game, player, .. } => {
-                let geography = &game.systems.geography;
-                let natural = player.discovered.contains(&plot)
-                    && geography.knowledge.get(&actor).is_some_and(|known| {
-                        known.wonders.iter().any(|id| {
-                            geography
-                                .wonders
-                                .get(id)
-                                .is_some_and(|w| w.tiles.contains(&plot))
-                        })
-                    });
-                natural
-                    || game.world.wonder_sites.get(&plot).is_some_and(|site| {
-                        self.visible(plot)
-                            || game
-                                .cities
-                                .get(site.city)
-                                .is_some_and(|city| city.owner == actor)
-                    })
-            }
-        }
+        let Self { game, player, .. } = self;
+
+        let geography = &game.systems.geography;
+        let natural = player.discovered.contains(&plot)
+            && geography.knowledge.get(&actor).is_some_and(|known| {
+                known.wonders.iter().any(|id| {
+                    geography
+                        .wonders
+                        .get(id)
+                        .is_some_and(|w| w.tiles.contains(&plot))
+                })
+            });
+        natural
+            || game.world.wonder_sites.get(&plot).is_some_and(|site| {
+                self.visible(plot)
+                    || game
+                        .cities
+                        .get(site.city)
+                        .is_some_and(|city| city.owner == actor)
+            })
     }
 
     fn open_borders(self, rules: &Ruleset, actor: PlayerId, owner: PlayerId) -> bool {
-        match self {
-            Self::Observed(o, _) => o
-                .known_players
-                .get(&owner)
-                .is_some_and(|p| p.open_borders && !p.at_war),
-            // The caller has established visible borders on the candidate tile.
-            Self::Borrowed { game, .. } => visibility::known_player(rules, game, actor, owner)
-                .is_some_and(|p| p.open_borders && !p.at_war),
-        }
+        visibility::known_player(rules, self.game, actor, owner)
+            .is_some_and(|p| p.open_borders && !p.at_war)
     }
 
     fn has_adjacent_barbarian(
@@ -208,44 +94,38 @@ impl<'a> Facts<'a> {
         plot: PlotId,
     ) -> bool {
         let is_adjacent = |other| geometry.distance(plot, other).is_some_and(|d| d <= 1);
-        match self {
-            Self::Observed(o, facts) => o
-                .units
-                .iter()
-                .any(|(id, unit)| facts.visible_barbarians.contains(id) && is_adjacent(unit.plot)),
-            Self::Borrowed {
-                game, knowledge, ..
-            } => {
-                let barbarian = |owner| {
-                    game.players
-                        .get(owner)
-                        .is_some_and(|player| player.kind == PlayerKind::Barbarian)
-                };
-                if let Some(knowledge) = knowledge {
-                    let mut neighbors = [PlotId(0); 6];
-                    return std::iter::once(plot)
-                        .chain(
-                            geometry
-                                .neighbors_into(plot, &mut neighbors)
-                                .iter()
-                                .copied(),
-                        )
-                        .filter(|&plot| self.visible(plot))
-                        .any(|plot| {
-                            knowledge
-                                .current_units_at(plot)
-                                .any(|(_, unit)| barbarian(unit.owner))
-                        });
-                }
-                // Authored games may have changed since their latest publication.
-                game.units.iter().any(|(id, unit)| {
-                    is_adjacent(unit.plot)
-                        && self.visible(unit.plot)
-                        && barbarian(unit.owner)
-                        && visibility::unit_visible(rules, game, actor, id)
-                })
-            }
+        let Self {
+            game, knowledge, ..
+        } = self;
+
+        let barbarian = |owner| {
+            game.players
+                .get(owner)
+                .is_some_and(|player| player.kind == PlayerKind::Barbarian)
+        };
+        if let Some(knowledge) = knowledge {
+            let mut neighbors = [PlotId(0); 6];
+            return std::iter::once(plot)
+                .chain(
+                    geometry
+                        .neighbors_into(plot, &mut neighbors)
+                        .iter()
+                        .copied(),
+                )
+                .filter(|&plot| self.visible(plot))
+                .any(|plot| {
+                    knowledge
+                        .current_units_at(plot)
+                        .any(|(_, unit)| barbarian(unit.owner))
+                });
         }
+        // Authored games may have changed since their latest publication.
+        game.units.iter().any(|(id, unit)| {
+            is_adjacent(unit.plot)
+                && self.visible(unit.plot)
+                && barbarian(unit.owner)
+                && visibility::unit_visible(rules, game, actor, id)
+        })
     }
 }
 
@@ -274,7 +154,7 @@ impl<'a> Choices<'a> {
         Self {
             rules,
             actor,
-            facts: Facts::Borrowed {
+            facts: Facts {
                 game,
                 player,
                 knowledge: published
@@ -553,25 +433,4 @@ impl Options {
             })
             .collect()
     }
-}
-
-/// Derive choices from a named export without reconstructing the Game.
-pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
-    let Some(facts) = o.domains.civilization.as_ref().filter(|_| o.player.alive) else {
-        return Vec::new();
-    };
-    let Some(geometry) = HexGeometry::new(o.width, o.height, o.wrap_x) else {
-        return Vec::new();
-    };
-    let choices = Choices {
-        rules,
-        actor: o.player_id,
-        facts: Facts::Observed(o, facts),
-        geometry,
-    };
-    let mut options = Options::default();
-    for id in choices.facts.owned_unit_ids() {
-        choices.add_unit_options(id, &mut options);
-    }
-    options.families()
 }

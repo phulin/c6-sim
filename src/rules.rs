@@ -1,8 +1,8 @@
 use crate::{
     model::{Era, Feature, Key, Plot, Terrain},
     modifier::{
-        CityItemProductionModifier, DistrictAdjacencyYieldModifier, FounderYieldModifier,
-        Modifier, Rule,
+        CityItemProductionModifier, DistrictAdjacencyYieldModifier, FounderYieldModifier, Modifier,
+        Rule,
     },
     research::membership::Domains,
     resources::ResourceTypeNames,
@@ -22,7 +22,6 @@ pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 
 /// Immutable installed definitions compiled for decision sessions.
 pub(crate) struct DecisionRules<'r> {
-    pub(crate) districts: compiled_districts::CompiledDistricts<'r>,
     pub(crate) units: compiled_units::CompiledUnits<'r>,
     projects: compiled_projects::CompiledProjects<'r>,
     building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
@@ -32,7 +31,6 @@ pub(crate) struct DecisionRules<'r> {
 impl<'r> DecisionRules<'r> {
     pub(crate) fn new(
         rules: &'r Ruleset,
-        district_names: std::sync::Arc<compiled_districts::DistrictTypeNames>,
         unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
         research_domains: Domains,
         resource_names: std::sync::Arc<ResourceTypeNames>,
@@ -45,7 +43,6 @@ impl<'r> DecisionRules<'r> {
             resource_names,
         );
         Self {
-            districts: compiled_districts::CompiledDistricts::new(rules, Some(district_names)),
             units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),
             projects: compiled_projects::CompiledProjects::with_names(
                 rules,

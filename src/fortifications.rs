@@ -745,20 +745,6 @@ pub(crate) fn defeat_city_occupants(
         events,
     );
 }
-pub fn observed_protects(
-    o: &crate::visibility::Observation,
-    owner: PlayerId,
-    plot: PlotId,
-) -> bool {
-    o.cities
-        .iter()
-        .any(|(_, c)| c.owner == owner && c.plot == plot && c.hp > 0)
-        || o.domains.tactics.as_ref().is_some_and(|t| {
-            t.fortified_sites
-                .values()
-                .any(|s| s.owner == owner && s.plot == plot && s.inner_hp > 0)
-        })
-}
 pub fn shot_allowed(
     rules: &Ruleset,
     game: &Game,

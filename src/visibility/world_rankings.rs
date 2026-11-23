@@ -2,7 +2,7 @@
 
 pub use crate::systems::ScienceVictoryMilestone;
 use crate::{
-    culture::{CultureObservation, CultureRivalProgress},
+    culture::CultureRivalProgress,
     ids::PlayerId,
     model::{Game, PlayerKind, VictoryKind},
     rules::Ruleset,
@@ -54,12 +54,7 @@ pub struct CultureVictoryProgress {
     pub visiting_tourists: u32,
 }
 
-pub(super) fn observe(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    culture: &CultureObservation,
-) -> Option<WorldRankings> {
+pub(crate) fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<WorldRankings> {
     let observer = game
         .players
         .get(actor)
@@ -105,6 +100,7 @@ pub(super) fn observe(
         }
     }
     let culture_rivals = if enabled(VictoryKind::Culture) {
+        let culture = crate::culture::observation(rules, game, actor);
         for &(player, domestic_tourists, visiting_tourists) in &culture.race {
             if let Some(progress) = civilizations.get_mut(&player) {
                 progress.culture = Some(CultureVictoryProgress {
@@ -113,7 +109,7 @@ pub(super) fn observe(
                 });
             }
         }
-        culture.rivals.clone()
+        culture.rivals
     } else {
         BTreeMap::new()
     };

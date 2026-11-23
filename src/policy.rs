@@ -2,13 +2,10 @@
 //! NPC priorities are approximate strategies, not the original game's AI.
 mod civilization;
 mod families;
-mod frame;
 mod npc;
 mod required;
 #[cfg(test)]
 mod tests;
-pub use frame::DecisionFrame;
-pub(crate) use frame::DecisionIndexes;
 pub use npc::NpcPolicy;
 
 #[cfg(test)]

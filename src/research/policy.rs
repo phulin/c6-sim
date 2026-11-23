@@ -12,7 +12,6 @@ pub(crate) struct Choices<'a> {
     game: &'a Game,
     player: Option<&'a Player>,
     compiled: Option<&'a Compiled>,
-    projected: Option<&'a planning::View>,
 }
 
 impl<'a> Choices<'a> {
@@ -35,13 +34,7 @@ impl<'a> Choices<'a> {
             game,
             player,
             compiled,
-            projected: None,
         }
-    }
-
-    pub(crate) fn with_projection(mut self, trees: &'a planning::View) -> Self {
-        self.projected = Some(trees);
-        self
     }
 
     pub(crate) fn contains(&self, command: &Command) -> Option<bool> {
@@ -79,23 +72,12 @@ impl<'a> Choices<'a> {
     }
 
     pub(crate) fn destinations(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
-        let projected = self
-            .player
-            .and(self.projected)
-            .map(|trees| trees.track(kind).nodes.keys().map(String::as_str));
-        let computed = if projected.is_some() {
-            Vec::new()
-        } else {
-            self.player
-                .map_or_else(Vec::new, |player| match self.compiled {
-                    Some(graph) => graph.reachable_destinations(player, kind),
-                    None => planning::reachable_destinations(self.rules, self.game, player, kind),
-                })
-        };
-        projected
+        self.player
+            .map_or_else(Vec::new, |player| match self.compiled {
+                Some(graph) => graph.reachable_destinations(player, kind),
+                None => planning::reachable_destinations(self.rules, self.game, player, kind),
+            })
             .into_iter()
-            .flatten()
-            .chain(computed)
             .filter_map(move |key| {
                 self.player
                     .filter(|player| kind.track(player).is_new_destination(key))

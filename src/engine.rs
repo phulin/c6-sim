@@ -4,16 +4,11 @@ mod combat_context;
 pub(crate) mod defeat;
 mod harvest;
 pub(crate) mod workers;
-pub(crate) use harvest::{
-    observe_work as observed_harvest_work, observed_choices as observed_harvest_choices,
-};
-mod knowledge;
 pub(crate) use crate::lifecycle::remove_unit;
 pub(crate) use actions::{
     blocking_obligations, obligations as observed_obligations, own_unit, replace_captured_civilian,
 };
 pub(crate) use combat_context::terrain_and_fortification_defense;
-pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{
     CombatKiller, Flow, GameEvent, ProductionSource, ResolutionPhase, emit_game_event,
@@ -29,7 +24,6 @@ use crate::{
     modifier::UnitAcquisitionSource,
     research::planning::Compiled,
     rules::{DecisionRules, Ruleset},
-    visibility::Observation,
 };
 pub use commands::*;
 use serde::{Deserialize, Serialize};
@@ -55,11 +49,6 @@ pub struct DecisionSession<'a> {
 impl DecisionSession<'_> {
     pub fn game(&self) -> &Game {
         self.game
-    }
-
-    /// Export the active player's observation and structured choices.
-    pub fn decision_frame(&self) -> Result<crate::policy::DecisionFrame, Error> {
-        self.player_view()?.export_frame()
     }
 
     /// Borrow the current actor's knowledge at this decision boundary.
@@ -534,6 +523,11 @@ struct Snapshot {
     game: Game,
 }
 impl Simulator {
+    /// Borrow the active player's disclosed knowledge and choices.
+    pub fn player_view(&self) -> Result<crate::player_view::PlayerView<'_>, Error> {
+        crate::player_view::PlayerView::new(&self.rules, &self.game)
+    }
+
     pub fn new(rules: Arc<Ruleset>, mut game: Game) -> Result<Self, Error> {
         if game.schema_version != SNAPSHOT_VERSION || game.ruleset_id != rules.id {
             return Err(Error::Snapshot(
@@ -617,7 +611,7 @@ impl Simulator {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
         research.bind_membership(&mut self.game);
-        let district_names = self.game.bind_district_types(&self.rules);
+        self.game.bind_district_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
         let resource_names = self.game.bind_resource_types(&self.rules);
         let building_names = self.game.bind_building_types(&self.rules);
@@ -628,7 +622,6 @@ impl Simulator {
             game: &mut self.game,
             compiled_rules: DecisionRules::new(
                 &self.rules,
-                district_names,
                 unit_names,
                 research.domains(),
                 resource_names,

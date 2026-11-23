@@ -29,7 +29,7 @@ pub(crate) use purchase::{PurchasePlan, apply_purchase, prepare_purchase};
 pub use purchase::{purchase_allowed, purchase_cost};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-pub use view::{CityReligionFacts, Observation, action_options, observe};
+pub use view::{CityReligionFacts, Observation, observe};
 /// Public-rule source facts used by conversion rewards and diplomatic consequences.
 /// Passive includes population/founding and anonymous pressure imports: no invented actor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

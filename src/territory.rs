@@ -5,7 +5,6 @@
 use crate::{
     ids::{PlayerId, PlotId},
     model::{Game, PlayerKind},
-    visibility::Observation,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,40 +52,6 @@ pub fn from_game(game: &Game, actor: PlayerId, owner: Option<PlayerId>) -> Terri
             .get(peer)
             .is_some_and(|p| p.kind == PlayerKind::CityState)
             && crate::diplomacy::suzerain(game, peer) == Some(actor),
-    )
-}
-
-/// Uses only current public peer facts and the observer's own diplomacy view.
-/// Missing diplomacy domains grant no foreign friendly capability.
-pub fn from_observation(view: &Observation, owner: Option<PlayerId>) -> Territory {
-    let diplomacy = view.domains.diplomacy.as_ref();
-    let actor = view.player_id;
-    from_disclosure(
-        actor,
-        owner,
-        |peer| {
-            let public = view.known_players.get(&peer)?;
-            Some((
-                public.kind,
-                public.alive && view.player.alive,
-                public.at_war,
-            ))
-        },
-        |peer| {
-            diplomacy.is_some_and(|d| {
-                d.alliances
-                    .values()
-                    .any(|a| a.partner(actor) == Some(peer) && a.until > view.turn)
-            })
-        },
-        |peer| {
-            diplomacy.is_some_and(|d| {
-                d.governors_citystates
-                    .city_states
-                    .iter()
-                    .any(|cs| cs.player == peer && cs.known_suzerain == Some(actor))
-            })
-        },
     )
 }
 

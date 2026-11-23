@@ -26,7 +26,6 @@ use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{City, District, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
     ordinary_content,
-    policy::{DecisionFrame, DecisionIndexes},
     query::construction::player::ConstructionView,
     query::movement::{self, Affordability, Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
@@ -35,10 +34,7 @@ use crate::{
     tactics::{Command as TacticalCommand, local_actions::Borrowed as LocalTactics},
     trade,
     unit_orders::policy as unit_orders,
-    visibility::{
-        Observation, intelligence::PlayerEntityKnowledge, known_player, observe_decision,
-        project_basic_observation,
-    },
+    visibility::{intelligence::PlayerEntityKnowledge, known_player},
 };
 use std::sync::OnceLock;
 
@@ -50,7 +46,6 @@ pub use crate::visibility::KnownPlayer;
 pub use crate::tactics::local_actions::{TacticalAvailability, TacticalTarget};
 
 /// Read-only access to the active player's own state, knowledge and choices.
-/// Export an observation or frame to keep a snapshot across decisions.
 pub struct PlayerView<'g> {
     rules: &'g Ruleset,
     game: &'g Game,
@@ -68,16 +63,11 @@ impl<'g> PlayerView<'g> {
         if game.phase == Phase::Finished || game.world.winner.is_some() {
             return Err(Error::GameOver);
         }
-        Self::for_actor(rules, game, game.active_player).map_err(Error::Invalid)
-    }
-
-    // Compatibility observations may select any existing actor, even after play ends.
-    pub(crate) fn for_actor(
-        rules: &'g Ruleset,
-        game: &'g Game,
-        actor: PlayerId,
-    ) -> Result<Self, String> {
-        let player = game.players.get(actor).ok_or("unknown player")?;
+        let actor = game.active_player;
+        let player = game
+            .players
+            .get(actor)
+            .ok_or_else(|| Error::Invalid("unknown player".into()))?;
         Ok(Self {
             rules,
             game,
@@ -152,7 +142,7 @@ impl<'g> PlayerView<'g> {
     }
 
     pub(crate) fn movement_facts(&self) -> crate::query::movement::observed::Facts<'g> {
-        crate::query::movement::observed::Facts::Borrowed {
+        crate::query::movement::observed::Facts {
             game: self.game,
             actor: self.actor,
             player: self.player,
@@ -254,33 +244,9 @@ impl<'g> PlayerView<'g> {
             .get_or_init(|| observed_obligations(self.rules, self.game, self.actor))
     }
 
-    /// Create the named, fully populated decision observation.
-    pub fn export(&self) -> Result<Observation, Error> {
-        self.export_observation(None).map_err(Error::Invalid)
-    }
-
-    /// Create an owned observation and its structured choices at this decision.
-    pub fn export_frame(&self) -> Result<DecisionFrame, Error> {
-        let indexes = self
-            .decision_rules
-            .zip(self.research)
-            .map(|(rules, research)| DecisionIndexes::new(rules, research));
-        let observation = self
-            .export_observation(indexes.as_ref())
-            .map_err(Error::Invalid)?;
-        let action_space = self.action_space()?;
-        Ok(DecisionFrame::new(observation, action_space))
-    }
-
-    pub(crate) fn export_basic(&self) -> Result<Observation, String> {
-        project_basic_observation(self.rules, self.game, self.actor)
-    }
-
-    pub(crate) fn export_observation(
-        &self,
-        indexes: Option<&DecisionIndexes<'_, '_>>,
-    ) -> Result<Observation, String> {
-        observe_decision(self.rules, self.game, self.actor, indexes)
+    /// Victory progress for this player and the major civilizations they have met.
+    pub fn world_rankings(&self) -> Option<crate::visibility::world_rankings::WorldRankings> {
+        crate::visibility::world_rankings::observe(self.rules, self.game, self.actor)
     }
 
     /// Check whether the player can attempt the command. Execution can reject
@@ -632,7 +598,7 @@ impl<'g> PlayerView<'g> {
     }
 
     /// Selectable tile work and resource harvest orders for one owned unit, in
-    /// the order used by the exported action space.
+    /// the order used by the action space.
     pub fn worker_options(&self, unit: UnitId) -> Vec<Command> {
         if self.is_alive() && self.can_offer_unit_orders() {
             self.worker_orders().options(unit)
@@ -763,7 +729,7 @@ impl<'g> PlayerView<'g> {
     }
 
     /// Defensive strike targets for one owned City Center or fortified district.
-    /// Unconfirmed lines of sight precede selectable targets, in export order.
+    /// Unconfirmed lines of sight precede selectable targets.
     pub fn defensive_strike_options(&self, site: FortifiedSiteId) -> Vec<TacticalTarget> {
         self.local_tactics()
             .map_or_else(Vec::new, |choices| choices.strike_options(site))
@@ -854,9 +820,9 @@ impl<'g> PlayerView<'g> {
         self.can_end_turn().then_some(Command::EndTurn)
     }
 
-    /// Selectable Found City families in ascending unit ID order. As in the
-    /// observation export, this reveals the bounded founding permission at an
-    /// owned unit's current plot, including the effect of hidden city spacing.
+    /// Selectable Found City families in ascending unit ID order. This reveals
+    /// founding permission at the owned unit's current plot, including the
+    /// effect of hidden city spacing.
     pub fn founding_options(&self) -> impl Iterator<Item = FoundCityOptions> {
         self.eligible_founders()
             .into_iter()

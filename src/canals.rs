@@ -1,7 +1,7 @@
 //! Bounded public-reference canal geometry and derived naval access.
 //! This simulator profile accepts two openings, straight or a 60-degree bend,
 //! with land on the remaining sides. Ordinary canals never join other canals.
-use crate::{hex::HexGeometry, ids::*, model::*, rules::Ruleset, visibility::Observation};
+use crate::{hex::HexGeometry, ids::*, model::*, rules::Ruleset};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,28 +125,6 @@ pub fn naval_passage(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
         || p.wonder
             .as_ref()
             .is_some_and(|kind| is_panama(rules, kind) && game.world.wonders.contains_key(kind))
-}
-
-pub fn observed_naval_passage(rules: &Ruleset, o: &Observation, plot: PlotId) -> bool {
-    disclosed_naval_passage(
-        rules,
-        o.known_tiles.get(&plot),
-        o.visible.contains(&plot),
-        |id| {
-            o.owned_districts.iter().any(|(i, d)| {
-                *i == id && is_canal(rules, &d.kind) && crate::production::district_operational(d)
-            }) || o
-                .domains
-                .tactics
-                .as_ref()
-                .and_then(|t| t.visible_districts.get(&id))
-                .is_some_and(|d| {
-                    is_canal(rules, &d.kind)
-                        && d.construction == crate::production::ConstructionStatus::Complete
-                        && !d.pillaged
-                })
-        },
-    )
 }
 
 pub(crate) fn disclosed_naval_passage(
@@ -277,33 +255,6 @@ pub fn naval_edge(_rules: &Ruleset, game: &Game, from: PlotId, to: PlotId) -> bo
             .admits(from)
 }
 
-fn observed_ports(o: &Observation, plot: PlotId) -> crate::traversal::Ports<'_> {
-    use crate::traversal::Ports;
-    let Some(p) = o.known_tiles.get(&plot) else {
-        return Ports::Unknown;
-    };
-    let layout = p.district.and_then(|id| {
-        o.owned_districts
-            .iter()
-            .find(|(i, _)| *i == id)
-            .map(|(_, d)| &d.layout)
-            .or_else(|| {
-                o.domains
-                    .tactics
-                    .as_ref()
-                    .and_then(|t| t.visible_districts.get(&id))
-                    .map(|d| &d.layout)
-            })
-    });
-    disclosed_ports(
-        layout,
-        o.construction
-            .as_ref()
-            .and_then(|facts| facts.wonder_sites.get(&plot))
-            .map(|site| &site.layout),
-    )
-}
-
 pub(crate) fn disclosed_ports<'a>(
     district: Option<&'a DistrictLayout>,
     wonder: Option<&'a WonderLayout>,
@@ -317,11 +268,6 @@ pub(crate) fn disclosed_ports<'a>(
         Some(_) => Ports::Unrestricted,
         None => Ports::Unknown,
     }
-}
-
-/// Restrict known connections; missing/stale foreign facts remain conditional.
-pub fn observed_naval_edge(o: &Observation, from: PlotId, to: PlotId) -> bool {
-    observed_ports(o, from).admits(to) && observed_ports(o, to).admits(from)
 }
 
 pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {

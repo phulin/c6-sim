@@ -127,68 +127,6 @@ fn spy_options<'a>(
     out
 }
 
-pub fn action_options(_rules: &Ruleset, o: &crate::visibility::Observation) -> Vec<Family> {
-    if !o.player.alive || o.player.kind != PlayerKind::Major {
-        return vec![];
-    }
-    // Current visible/owned control overrides remembered plot facts.
-    let mut hosts: BTreeMap<_, _> = o
-        .known_tiles
-        .values()
-        .filter_map(|p| p.city.map(|city| (city, p.owner)))
-        .collect();
-    hosts.extend(o.cities.iter().map(|(city, c)| (*city, Some(c.owner))));
-    // Newly produced spies can deploy before their first upkeep registration.
-    let ids: BTreeSet<_> = o
-        .units
-        .iter()
-        .filter(|(_, u)| u.owner == o.player_id && u.kind == "spy")
-        .map(|(id, _)| *id)
-        .chain(o.espionage.agents.keys().copied())
-        .collect();
-    let mut out = Vec::new();
-    for id in ids {
-        let spy = o.espionage.agents.get(&id);
-        if spy.is_some_and(|s| s.owner != o.player_id) {
-            continue;
-        }
-        out.extend(spy_options(
-            o.player_id,
-            id,
-            spy,
-            || assessment::Assessment::observed(o, id, &hosts),
-            || o.espionage.unrestricted_promotions,
-            || {
-                o.espionage
-                    .travel_quotes
-                    .get(&id)
-                    .into_iter()
-                    .flat_map(|quotes| quotes.keys().copied())
-                    .collect()
-            },
-            |city| {
-                o.owned_districts
-                    .iter()
-                    .filter(|(_, district)| district.city == city)
-                    .map(|(id, _)| *id)
-                    .collect()
-            },
-        ));
-    }
-    if !o.espionage.prisoners.is_empty() {
-        out.push(family(
-            o.espionage
-                .prisoners
-                .keys()
-                .map(|&spy| Command::Release { spy })
-                .collect(),
-            false,
-            vec![],
-        ));
-    }
-    out
-}
-
 /// Owned spies and disclosed destinations, borrowed from the actor's knowledge.
 pub(crate) struct Borrowed<'a> {
     rules: &'a Ruleset,

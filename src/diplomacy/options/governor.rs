@@ -1,32 +1,5 @@
 use super::*;
 
-pub(super) fn governor_options(o: &PlayerObservation, out: &mut Vec<Family>) {
-    for kind in GovernorKind::ALL {
-        governor_families(
-            out,
-            &o.player,
-            o.turn,
-            kind,
-            o.cities.iter().map(|(id, city)| (*id, city)),
-            |city, c| {
-                let own = c.owner == o.player_id && c.owned.is_some();
-                let known_peaceful_host = o
-                    .known_players
-                    .get(&c.owner)
-                    .filter(|p| {
-                        p.alive
-                            && !p.at_war
-                            && o.known_tiles
-                                .get(&c.plot)
-                                .is_some_and(|plot| plot.city == Some(city))
-                    })
-                    .map(|p| (p.kind, c.capital));
-                governor_destination(kind, own, known_peaceful_host)
-            },
-        );
-    }
-}
-
 pub(super) fn governor_destination(
     kind: GovernorKind,
     own: bool,

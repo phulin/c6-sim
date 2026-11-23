@@ -8,7 +8,6 @@ use crate::{
     model::{Feature, Game, Plot, Unit},
     rules::{Domain, Ruleset, UnitClass, UnitDef},
     tactics,
-    visibility::Observation,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -113,37 +112,6 @@ pub(crate) fn wonder_surcharge(wonder: Option<NaturalWonder>) -> i32 {
                 | NaturalWonder::UbsunurHollow
         )
     ))
-}
-
-/// The movement-relevant ability or religious hostility of a visible foreign unit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ZoneOfControlFact {
-    Suppression,
-    OpposesReligions(BTreeSet<ReligionId>),
-}
-
-impl ZoneOfControlFact {
-    pub(crate) fn from_unit(
-        definition: &UnitDef,
-        unit: &Unit,
-        own_religions: &BTreeSet<ReligionId>,
-    ) -> Option<Self> {
-        if definition.class == UnitClass::Religious {
-            if definition.domain != Domain::Land || unit.embarked {
-                return None;
-            }
-            let opposed: BTreeSet<_> = own_religions
-                .iter()
-                .copied()
-                .filter(|&religion| religious_hostility(unit.religion, religion))
-                .collect();
-            (!opposed.is_empty()).then_some(Self::OpposesReligions(opposed))
-        } else {
-            unit.promotions
-                .contains("suppression")
-                .then_some(Self::Suppression)
-        }
-    }
 }
 
 fn religious_hostility(projector: Option<ReligionId>, target: ReligionId) -> bool {
@@ -627,16 +595,6 @@ pub(crate) fn territorial_entry_allowed(
     )
 }
 
-pub(crate) fn observed_territorial_entry_allowed(
-    rules: &Ruleset,
-    o: &Observation,
-    id: UnitId,
-    unit: &Unit,
-    owner: Option<crate::ids::PlayerId>,
-) -> bool {
-    Facts::Snapshot(o).territorial_entry(rules, unit, o.unit_movement.get(&id), owner)
-}
-
 pub(crate) fn ignores_closed_borders(kind: &str, class: UnitClass) -> bool {
     kind == "rock_band" || class == UnitClass::Religious && kind != "inquisitor"
 }
@@ -796,44 +754,6 @@ impl Affordability {
     }
 }
 
-pub(crate) fn observed_zone_of_control(
-    rules: &Ruleset,
-    observation: &Observation,
-    geometry: crate::hex::HexGeometry,
-    to: PlotId,
-    naval_target: bool,
-) -> bool {
-    let domain = if naval_target {
-        Domain::Sea
-    } else {
-        Domain::Land
-    };
-    observed_zone_of_control_for(
-        rules,
-        observation,
-        geometry,
-        to,
-        ZoneOfControlTarget::Military(domain),
-    )
-}
-
-fn observed_zone_of_control_for(
-    rules: &Ruleset,
-    observation: &Observation,
-    geometry: HexGeometry,
-    to: PlotId,
-    target: ZoneOfControlTarget,
-) -> bool {
-    fact_zone_of_control(
-        rules,
-        Facts::Snapshot(observation),
-        geometry,
-        to,
-        target,
-        true,
-    )
-}
-
 fn fact_zone_of_control(
     rules: &Ruleset,
     facts: Facts<'_>,
@@ -864,7 +784,7 @@ pub(crate) fn borrowed_land_zone_of_control(
     published: bool,
 ) -> bool {
     let geometry = game.board.geometry();
-    let facts = Facts::Borrowed {
+    let facts = Facts {
         game,
         actor,
         player,
@@ -1054,28 +974,6 @@ fn fact_step_cost(
     }
 }
 
-/// The same adjacent terrain price, using the actor's movement and tile facts.
-pub(crate) fn observed_direct_terrain_price(
-    rules: &Ruleset,
-    observation: &Observation,
-    id: UnitId,
-    unit: &Unit,
-    to: PlotId,
-) -> Option<MovementPoints> {
-    let geometry = HexGeometry::new(observation.width, observation.height, observation.wrap_x)?;
-    if geometry.distance(unit.plot, to) != Some(1)
-        || !observation.visible.contains(&to)
-        || crate::cliffs::observed_blocked(rules, observation, id, unit, to)
-    {
-        return None;
-    }
-    let capabilities = observation.unit_movement.get(&id)?;
-    let profile = *observation.movement_cost_profiles.get(&id)?;
-    let step = fact_step_terrain(rules, Facts::Snapshot(observation), unit, to, profile)?;
-    step.direct_entry_allowed(capabilities)
-        .then(|| step_cost(unit, profile, &step, false).price)
-}
-
 /// The adjacent terrain price for an owned unit using only the actor's tile facts.
 pub(crate) fn borrowed_direct_terrain_price(
     rules: &Ruleset,
@@ -1084,7 +982,7 @@ pub(crate) fn borrowed_direct_terrain_price(
     id: UnitId,
     to: PlotId,
 ) -> Option<MovementPoints> {
-    let facts = Facts::Borrowed {
+    let facts = Facts {
         game,
         actor,
         player: game.players.get(actor)?,
@@ -1230,11 +1128,9 @@ impl<'a> StepQuery<'a, '_> {
 
     fn co_located(self, own_unit: impl Fn(UnitId) -> Option<&'a Unit>) -> bool {
         self.group.is_none_or(|group| {
-            group.members().all(|peer| {
-                own_unit(peer).map_or(matches!(self.facts, Facts::Snapshot(_)), |unit| {
-                    unit.plot == self.unit.plot
-                })
-            })
+            group
+                .members()
+                .all(|peer| own_unit(peer).is_some_and(|unit| unit.plot == self.unit.plot))
         })
     }
 
@@ -1500,109 +1396,6 @@ impl StepAssessment {
     }
 }
 
-pub(crate) fn observed_navigation<'a, I>(
-    rules: &Ruleset,
-    observation: &'a Observation,
-    (id, unit): (UnitId, &'a Unit),
-    own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
-    occupants: impl Fn(PlotId) -> I,
-) -> (Vec<PlotId>, Vec<PlotId>)
-where
-    I: Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
-{
-    let facts = Facts::Snapshot(observation);
-    let Some(geometry) = facts.geometry() else {
-        return (vec![], vec![]);
-    };
-    // Partial older exports can omit the group or one of its owned members.
-    let group = facts.escort(id).ok().flatten();
-    snapshot_navigation(
-        StepQuery {
-            rules,
-            facts,
-            geometry,
-            id,
-            unit,
-            group,
-            published: true,
-        },
-        own_unit,
-        occupants,
-    )
-}
-
-fn snapshot_navigation<'a, I>(
-    query: StepQuery<'a, '_>,
-    own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
-    occupants: impl Fn(PlotId) -> I,
-) -> (Vec<PlotId>, Vec<PlotId>)
-where
-    I: Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
-{
-    if !query.co_located(&own_unit) {
-        return (vec![], vec![]);
-    }
-    let suggestions = query.move_to_suggestions();
-    if query.unit.movement.is_empty() {
-        return (vec![], suggestions);
-    }
-    let tunnels = fact_tunnel_exits(
-        query.facts,
-        query.geometry,
-        query.unit.plot,
-        query.rules,
-        query.id,
-    );
-    let adjacent = query.geometry.neighbors(query.unit.plot);
-    let destinations = adjacent
-        .iter()
-        .copied()
-        .chain(tunnels.iter().copied().filter(|to| !adjacent.contains(to)))
-        .filter(|&to| {
-            query.assess(
-                to,
-                &own_unit,
-                |test| {
-                    occupants(to)
-                        .map(|(id, view)| Occupant::snapshot(id, view))
-                        .any(test)
-                },
-                &tunnels,
-                false,
-            ) != StepAssessment::Blocked
-        })
-        .collect();
-    (destinations, suggestions)
-}
-
-fn observed_movement_delta(
-    observation: &Observation,
-    owner: crate::ids::PlayerId,
-    from: &Plot,
-    to: &Plot,
-) -> Option<i32> {
-    let congress = observation.domains.congress.as_ref()?;
-    let bonus = |plot: &Plot| {
-        congress
-            .emergencies
-            .iter()
-            .filter(|c| {
-                c.started
-                    && !c.resolved
-                    && c.deadline > observation.turn
-                    && c.members.contains(&owner)
-                    && c.kind.aggressor() == plot.owner
-            })
-            .map(|c| {
-                c.kind
-                    .armed()
-                    .map_or(0, crate::congress::ArmedKind::active_movement)
-            })
-            .sum::<i32>()
-    };
-    Some(bonus(to) - bonus(from))
-}
-
 fn truth_tunnel(game: &Game, from: PlotId, to: PlotId) -> bool {
     game.board
         .get(from)
@@ -1651,47 +1444,4 @@ fn fact_tunnel_exits(
         return BTreeSet::new();
     }
     crate::movement::tunnel_exits(geometry, origin, |id| facts.tile(id))
-}
-/// Adjacent orders plus tunnel exits derived only from actor knowledge. Unknown
-/// components never disclose hidden portals or unexplored destinations.
-pub fn observed_destinations(observation: &Observation, id: UnitId) -> Vec<PlotId> {
-    let Some(unit) = observation
-        .units
-        .iter()
-        .find(|(candidate, _)| *candidate == id)
-        .and_then(|(_, view)| view.owned.as_ref())
-    else {
-        return vec![];
-    };
-    let Some(geometry) =
-        HexGeometry::new(observation.width, observation.height, observation.wrap_x)
-    else {
-        return vec![];
-    };
-    observed_destinations_for(observation, id, unit.plot, geometry)
-}
-
-pub(crate) fn observed_destinations_for(
-    observation: &Observation,
-    id: UnitId,
-    origin: PlotId,
-    geometry: HexGeometry,
-) -> Vec<PlotId> {
-    let mut destinations = geometry.neighbors(origin);
-    let caps = observation.unit_movement.get(&id);
-    if caps.is_some_and(|caps| caps.domain == Domain::Land)
-        && observation
-            .known_tiles
-            .get(&origin)
-            .is_some_and(|p| !super::is_water(p) && p.terrain != crate::model::Terrain::Mountain)
-    {
-        for exit in
-            crate::movement::tunnel_exits(geometry, origin, |id| observation.known_tiles.get(&id))
-        {
-            if !destinations.contains(&exit) {
-                destinations.push(exit);
-            }
-        }
-    }
-    destinations
 }

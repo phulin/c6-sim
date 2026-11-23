@@ -8,10 +8,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::membership::{CivicId, Domain, Domains, ResearchMembership, TechnologyId};
-use super::track::{InvestmentLookup, TrackDomain};
-use super::{
-    ResearchKey, ResearchKind, full_cost, layout, price_from_base, remaining_at_price, unpaid,
-};
+#[cfg(test)]
+use super::track::InvestmentLookup;
+use super::track::TrackDomain;
+#[cfg(test)]
+use super::unpaid;
+use super::{ResearchKey, ResearchKind, full_cost, layout, price_from_base, remaining_at_price};
 use crate::{
     ids::Id,
     model::{Era, Game, Key, Player},
@@ -247,7 +249,9 @@ struct IndexedTrack<I> {
 }
 
 struct IndexedNode<I> {
+    #[cfg(test)]
     era: Era,
+    #[cfg(test)]
     base_cost: i32,
     future: bool,
     prerequisites: Vec<I>,
@@ -328,6 +332,7 @@ impl Compiled {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn observe(&self, game: &Game, player: &Player) -> View {
         View {
             technologies: self.technologies.observe(
@@ -396,7 +401,9 @@ impl<I: Id> IndexedTrack<I> {
                     })
                     .collect();
                 Some(IndexedNode {
+                    #[cfg(test)]
                     era: definition.era,
+                    #[cfg(test)]
                     base_cost: node.cost,
                     future: in_future_layout,
                     prerequisites,
@@ -546,6 +553,7 @@ impl<I: Id> IndexedTrack<I> {
             .collect()
     }
 
+    #[cfg(test)]
     fn observe(
         &self,
         game: &Game,

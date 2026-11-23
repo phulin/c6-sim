@@ -635,18 +635,6 @@ fn policies_fit<'a>(
     maximum_policy_count(slots, counts) == installed
 }
 
-/// No hidden-state fallback: missing policy context does not grant card effects.
-pub fn observed_policy_active(o: &crate::visibility::Observation, key: &str) -> bool {
-    !o.player.in_anarchy()
-        && o.player.policies.contains(key)
-        && o.domains.ordinary_content.as_ref().is_some_and(|v| {
-            v.effects_enabled
-                && v.cards
-                    .iter()
-                    .any(|c| c.key == key && c.unavailable_reason.is_none())
-        })
-}
-
 /// Structural overcapacity suspends all benefits; underfull valid cards remain active.
 /// Capacity derives only from government/traits/wonders/Congress, never policy effects.
 pub fn policy_effects_enabled(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {

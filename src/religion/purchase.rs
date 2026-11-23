@@ -272,39 +272,3 @@ pub(crate) fn apply_purchase(
     }
     vec!["religion command completed".into()]
 }
-
-/// A known slot makes the order available even if an earlier destination is hidden.
-/// Conditional choices depend on a possible slot under fog.
-pub(super) fn observed(
-    rules: &Ruleset,
-    o: &crate::visibility::Observation,
-    v: &Observation,
-    city: CityId,
-    c: &City,
-    facts: &CityReligionFacts,
-    kind: PurchaseKind,
-) -> Option<bool> {
-    let eligibility = Eligibility {
-        majority: v.city_majorities.get(&city).copied().flatten(),
-        holy_site: facts.holy_site,
-        required_building: facts.active_buildings.contains(kind.required_building()),
-        inquisitions: &v.inquisitions,
-        warrior_monks: facts.warrior_monks,
-        faith: v.faith,
-    };
-    eligibility
-        .assess(rules, kind, |_, _| {
-            facts.prices.get(kind.key()).copied().flatten()
-        })
-        .ok()?;
-    if kind == PurchaseKind::WarriorMonk {
-        return crate::query::construction::observed_deployment(rules, o, city, c, kind.key());
-    }
-    center_slot_open(
-        o.units
-            .iter()
-            .filter(|(_, u)| u.plot == c.plot)
-            .map(|(_, u)| u.kind.as_str()),
-    )
-    .then_some(!o.visible.contains(&c.plot))
-}

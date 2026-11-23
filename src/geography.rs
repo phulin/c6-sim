@@ -534,39 +534,6 @@ struct SightOptions {
     elevated_source: bool,
 }
 
-pub fn observed_line_of_sight(
-    o: &crate::visibility::Observation,
-    from: PlotId,
-    to: PlotId,
-) -> Sight {
-    observed_line_of_sight_from(o, from, to, false)
-}
-
-pub(crate) fn observed_line_of_sight_from(
-    o: &crate::visibility::Observation,
-    from: PlotId,
-    to: PlotId,
-    elevated_source: bool,
-) -> Sight {
-    let options = SightOptions {
-        elevated_source,
-        ..Default::default()
-    };
-    sight_with_facts(o.width, o.height, o.wrap_x, from, to, options, |p| {
-        let tile = o
-            .visible
-            .contains(&p)
-            .then(|| o.known_tiles.get(&p))
-            .flatten()?;
-        let mountain = o
-            .geography
-            .wonders
-            .values()
-            .any(|w| w.tiles.contains(&p) && definition(w.kind).mountain);
-        Some((tile, mountain))
-    })
-}
-
 pub fn actor_line_of_sight(game: &Game, actor: PlayerId, from: PlotId, to: PlotId) -> Sight {
     actor_line_of_sight_from(game, actor, from, to, false)
 }
@@ -1641,80 +1608,7 @@ impl VolcanoProfile {
         }
     }
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Observation {
-    pub knowledge: Knowledge,
-    pub foreign_airfield_built: bool,
-    pub continents: BTreeMap<PlotId, ContinentId>,
-    pub continent_names: BTreeMap<ContinentId, String>,
-    pub wonders: BTreeMap<WonderId, WonderInstance>,
-    pub discoveries: Vec<Discovery>,
-    pub unit_gifts: BTreeMap<UnitId, BTreeSet<Gift>>,
-}
-pub(crate) fn observed_wonders(game: &Game, actor: PlayerId) -> BTreeMap<WonderId, WonderInstance> {
-    let Some(player) = game.players.get(actor) else {
-        return BTreeMap::new();
-    };
-    let state = &game.systems.geography;
-    let Some(knowledge) = state.knowledge.get(&actor) else {
-        return BTreeMap::new();
-    };
-    state
-        .wonders
-        .iter()
-        .filter(|(id, _)| knowledge.wonders.contains(id))
-        .map(|(id, w)| {
-            (
-                *id,
-                WonderInstance {
-                    kind: w.kind,
-                    tiles: w.tiles.intersection(&player.discovered).copied().collect(),
-                },
-            )
-        })
-        .collect()
-}
 
-pub fn observe(game: &Game, actor: PlayerId) -> Observation {
-    let Some(player) = game.players.get(actor) else {
-        return Observation::default();
-    };
-    let s = &game.systems.geography;
-    let knowledge = s.knowledge.get(&actor).cloned().unwrap_or_default();
-    Observation {
-        foreign_airfield_built: s.foreign_airfields_built.contains(&actor),
-        continent_names: s
-            .continent_names
-            .iter()
-            .filter(|(id, _)| knowledge.continents.contains(id))
-            .map(|(id, n)| (*id, n.clone()))
-            .collect(),
-        continents: s
-            .continents
-            .iter()
-            .filter(|(p, _)| player.discovered.contains(p))
-            .map(|(p, c)| (*p, *c))
-            .collect(),
-        wonders: observed_wonders(game, actor),
-        discoveries: s
-            .discoveries
-            .iter()
-            .filter(|d| match d {
-                Discovery::Continent { player, .. } | Discovery::NaturalWonder { player, .. } => {
-                    *player == actor
-                }
-            })
-            .cloned()
-            .collect(),
-        unit_gifts: s
-            .unit_gifts
-            .iter()
-            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
-            .map(|(id, v)| (*id, v.clone()))
-            .collect(),
-        knowledge,
-    }
-}
 pub fn combat_bonus_at(game: &Game, unit: UnitId, plot: PlotId) -> i32 {
     i32::from(has_gift(game, unit, Gift::SpearOfFionn)) * 5
         + i32::from(

@@ -14,7 +14,6 @@ mod travel;
 mod turns;
 use crate::{ids::*, model::*, rules::*};
 pub(crate) use options::Borrowed as Choices;
-pub use options::action_options;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use travel::{Journey, TravelMode, TravelQuote};

@@ -1,7 +1,6 @@
 use super::{
     BuildingDef, DecisionRules, ProjectDef, Requirements, Ruleset, UnitDef,
-    compiled_buildings::{BuildingTypeId, IndexedBuilding},
-    compiled_projects::ProjectId,
+    compiled_buildings::BuildingTypeId, compiled_projects::ProjectId,
 };
 use crate::{
     ids::Id,
@@ -153,10 +152,6 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         }
     }
 
-    pub(crate) fn districts(&self) -> &super::compiled_districts::CompiledDistricts<'r> {
-        &self.rules.districts
-    }
-
     fn meets_resource_requirement(
         &self,
         player: &Player,
@@ -212,7 +207,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
     pub(crate) fn eligible_buildings<'b>(
         &'b self,
         player: &'b Player,
-    ) -> impl Iterator<Item = IndexedBuilding<'b, 'r>> + 'b {
+    ) -> impl Iterator<Item = &'b str> + 'b {
         let construction = &self.rules.construction;
         let research = construction.research_completions(player);
         construction
@@ -223,10 +218,11 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
                 prerequisites.research.met(&research)
                     && self.meets_resource_requirement(player, prerequisites.resource.as_ref())
             })
-            .map(|(i, (definition, _))| IndexedBuilding {
-                names: &self.rules.building_names,
-                id: BuildingTypeId::from_index(i),
-                definition,
+            .map(|(i, _)| {
+                self.rules
+                    .building_names
+                    .key(BuildingTypeId::from_index(i))
+                    .as_str()
             })
     }
 

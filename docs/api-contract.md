@@ -34,17 +34,15 @@ Use `new_game_with_roster` to specify civilization and leader keys. Setup publis
 2. Choose a command through `Policy::choose_view` using the borrowed view. `run_self_play` shows how to drive the simulator. Keep `Simulator::game`, the authoritative state, with the trusted host.
 3. Submit `sim.execute(actor, command)` using the actor from `view.player()`. The engine checks the actor, prepares the command, applies it and publishes the next decision. The report carries events, the next actor and round, and a typed movement outcome when applicable. Borrow a fresh view after an accepted command.
 
-Use `view.export()` for a standalone observation or `view.export_frame()` for an observation with its structured choices. `sim.decision_frame()` and `session.decision_frame()` also export a frame. The compatibility functions `visibility::observe` and `visibility::observe_with_rules` export basic and full observations for a selected player, including after the game ends.
-
 Use `sim.validate(actor, &command)` to check admission without applying a command. Rejected commands preserve game state and RNG. An admitted movement order can reach a hidden obstruction and return a stopped movement outcome while updating movement and knowledge. Lower-level domain mutators and public state fields are trusted implementation and fixture interfaces. They expect the caller to establish their preconditions.
 
 ### Structured choices and fog of war
 
-`action_space::from_observation(&Ruleset, &Observation)` derives choices without consulting `Game`. Identical observations and rules produce identical action spaces. Optional observation domains distinguish unavailable context from a known empty collection. A visible tile carries current disclosed facts, and fogged tiles can carry remembered facts. Concealment and unrevealed resources have additional rules.
+Use `view.action_space()?` to derive structured choices at the current decision. Domain queries such as `view.attack_options(unit)` and `view.construction_candidates(city, category)` inspect narrower sets of choices. Visible tiles carry current disclosed facts, and fogged tiles can carry remembered facts. Concealment and unrevealed resources have additional rules.
 
 | Availability | Meaning |
 | --- | --- |
-| `Known` | The observation establishes the choice. |
+| `Known` | The player’s current knowledge establishes the choice. |
 | `Conditional` | The order can be attempted with the facts available to the policy. Execution can depend on stale or undiscovered facts. |
 | `Unconfirmed` | A required fact, such as some district or wonder placement conditions, has yet to be confirmed. These candidates are visible through availability and excluded from selectable membership and sampling. |
 
@@ -54,7 +52,7 @@ Pending city dispositions block ordinary actions until resolved. Other mandatory
 
 ### World Rankings
 
-The full observation exported from `PlayerView` includes `domains.world_rankings` with victory progress for the observer and living major civilizations they have met. Enabled conditions provide Score, Diplomatic Victory points and goal, completed Space Race milestones, domestic and visiting tourists, and known totals for capitals held and civilizations converted. Capital totals can include a met, eliminated major's capital when it still counts toward victory. Conversion totals count living known majors, including the founder's own civilization if converted.
+`view.world_rankings()` provides victory progress for the observer and living major civilizations they have met. Enabled conditions provide Score, Diplomatic Victory points and goal, completed Space Race milestones, domestic and visiting tourists, and known totals for capitals held and civilizations converted. Capital totals can include a met, eliminated major's capital when it still counts toward victory. Conversion totals count living known majors, including the founder's own civilization if converted.
 
 ## IDs and units
 

@@ -654,6 +654,7 @@ impl BuildingInventory {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn indexed_status(
         &self,
         domain: &BuildingNames,
@@ -1028,16 +1029,8 @@ impl UnitStore {
         self.store.get(id).map(|unit| &**unit)
     }
 
-    pub(crate) fn shared(&self, id: UnitId) -> Option<&Shared<Unit>> {
-        self.store.get(id)
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = (UnitId, &Unit)> {
         self.store.iter().map(|(id, unit)| (id, &**unit))
-    }
-
-    pub(crate) fn iter_shared(&self) -> impl Iterator<Item = (UnitId, &Shared<Unit>)> {
-        self.store.iter()
     }
 
     pub fn ids(&self) -> impl Iterator<Item = UnitId> + '_ {

@@ -1,8 +1,7 @@
 //! Dense district identities scoped to one installed ruleset.
-use super::{
-    DistrictDef, Ruleset,
-    rule_keys::{resolve_key, rule_kind},
-};
+#[cfg(test)]
+use super::{DistrictDef, rule_keys::resolve_key};
+use super::{Ruleset, rule_keys::rule_kind};
 use std::sync::Arc;
 
 rule_kind!(
@@ -22,11 +21,13 @@ impl DistrictTypeNames {
     }
 }
 
+#[cfg(test)]
 pub(crate) struct CompiledDistricts<'r> {
     names: Option<Arc<DistrictTypeNames>>,
     entries: Vec<(&'r str, &'r DistrictDef)>,
 }
 
+#[cfg(test)]
 impl<'r> CompiledDistricts<'r> {
     pub(crate) fn new(rules: &'r Ruleset, names: Option<Arc<DistrictTypeNames>>) -> Self {
         Self {
@@ -53,13 +54,6 @@ impl<'r> CompiledDistricts<'r> {
 
     pub(crate) fn definition(&self, id: DistrictTypeId) -> &'r DistrictDef {
         self.entries[id.0].1
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (DistrictTypeId, &'r str, &'r DistrictDef)> {
-        self.entries
-            .iter()
-            .enumerate()
-            .map(|(i, &(key, definition))| (DistrictTypeId(i), key, definition))
     }
 }
 

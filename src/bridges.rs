@@ -4,7 +4,6 @@ use crate::{
     ids::*,
     model::*,
     rules::{Domain, Ruleset, UnitClass},
-    visibility::Observation,
 };
 
 pub fn is_bridge(rules: &Ruleset, kind: &str) -> bool {
@@ -92,19 +91,6 @@ pub fn land_edge(rules: &Ruleset, game: &Game, from: PlotId, to: PlotId) -> bool
         .connects(end)
     })
 }
-pub fn observed_land_edge(rules: &Ruleset, o: &Observation, from: PlotId, to: PlotId) -> bool {
-    let Some(geometry) = HexGeometry::new(o.width, o.height, o.wrap_x) else {
-        return false;
-    };
-    disclosed_land_edge(
-        rules,
-        geometry,
-        from,
-        to,
-        |plot| o.known_tiles.get(&plot),
-        |plot| o.construction.as_ref()?.wonder_sites.get(&plot),
-    )
-}
 
 pub(crate) fn disclosed_land_edge<'a>(
     rules: &Ruleset,
@@ -189,16 +175,6 @@ pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String>
         }
     }
     Ok(())
-}
-
-pub fn observed_deck(rules: &Ruleset, o: &Observation, plot: PlotId) -> bool {
-    disclosed_deck(
-        rules,
-        o.known_tiles.get(&plot),
-        o.construction
-            .as_ref()
-            .and_then(|f| f.wonder_sites.get(&plot)),
-    )
 }
 
 pub(crate) fn disclosed_deck(

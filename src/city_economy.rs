@@ -194,12 +194,6 @@ fn tile_cost_at_speed(progress_percent: i32, distance: u32, discount: i32, speed
     let discounted_hundredths = gold * (100 - i128::from(discount)).max(0);
     discounted_hundredths.min(i128::from(i32::MAX)) as i32
 }
-/// Current Purchase button permission for one actor-known local city lot.
-/// A blocked lot discloses no owner, development, identity or obstruction detail.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PurchaseAssessment {
-    pub cost: Option<i32>,
-}
 
 fn prepare_purchase(
     rules: &Ruleset,
@@ -213,41 +207,6 @@ fn prepare_purchase(
         .ok_or("tile must be unowned, connected to this city and within three tiles")?
         .affordable_cost()
         .ok_or_else(|| "insufficient gold".into())
-}
-
-/// Bounded permissions for known lots adjacent to an owned city's territory.
-/// Unknown and remote plots cannot be probed through this observation surface.
-pub(crate) fn purchase_permissions(
-    rules: &Ruleset,
-    game: &Game,
-    observation: &crate::visibility::Observation,
-) -> BTreeMap<CityId, BTreeMap<PlotId, PurchaseAssessment>> {
-    let actor = observation.player_id;
-    let owner = std::cell::LazyCell::new(|| TilePurchaseOwnerFacts::read(rules, game, actor));
-    observation
-        .cities
-        .iter()
-        .filter_map(|(city, view)| {
-            let c = view.owned.as_ref().filter(|c| c.owner == actor)?;
-            let geometry = game.board.geometry();
-            let authoritative_city = game.cities.get(*city).filter(|c| c.owner == actor);
-            Some((
-                *city,
-                local_plots(geometry, c.plot, TILE_PURCHASE_RADIUS)
-                    .into_iter()
-                    .filter(|&plot| {
-                        is_known_purchase_lot(geometry, c, plot, &observation.known_tiles)
-                    })
-                    .map(|plot| {
-                        let cost = authoritative_city
-                            .and_then(|c| quote_border_lot(game, c, plot, || *owner))
-                            .and_then(TilePurchaseQuote::affordable_cost);
-                        (plot, PurchaseAssessment { cost })
-                    })
-                    .collect(),
-            ))
-        })
-        .collect()
 }
 
 fn is_known_purchase_lot(

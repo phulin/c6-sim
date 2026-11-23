@@ -278,7 +278,7 @@ fn selectable_defensive_strikes<'a>(
         })
         .chain(view.owned_cities().map(|(id, _)| FortifiedSiteId::City(id)))
         .collect();
-    // The tactical export appends selectable district strikes first, then
+    // Order selectable district strikes first, then
     // city strikes. Within each site, the targets are in ascending ID order.
     sites.sort_unstable_by_key(|site| match site {
         FortifiedSiteId::District(id) => (0, id.0),

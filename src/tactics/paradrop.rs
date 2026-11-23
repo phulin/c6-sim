@@ -8,7 +8,7 @@ use crate::{
     query::{self, GreatPersonOccupant, OccupancyLayer, movement},
     rules::{Domain, Ruleset},
     territory,
-    visibility::{self, Observation, intelligence::PlayerEntityKnowledge},
+    visibility::{self, intelligence::PlayerEntityKnowledge},
 };
 use std::collections::BTreeSet;
 
@@ -21,7 +21,6 @@ enum View<'a> {
         game: &'a Game,
         player: &'a Player,
     },
-    Observation(&'a Observation),
     Borrowed {
         game: &'a Game,
         player: &'a Player,
@@ -47,15 +46,6 @@ impl<'a> Assessment<'a> {
         })
     }
 
-    fn observed(rules: &'a Ruleset, o: &'a Observation) -> Option<Self> {
-        Some(Self {
-            rules,
-            actor: o.player_id,
-            geometry: HexGeometry::new(o.width, o.height, o.wrap_x)?,
-            view: View::Observation(o),
-        })
-    }
-
     fn borrowed(
         rules: &'a Ruleset,
         game: &'a Game,
@@ -78,7 +68,6 @@ impl<'a> Assessment<'a> {
     fn visible(&self) -> &BTreeSet<PlotId> {
         match self.view {
             View::KnownGame { player, .. } | View::Borrowed { player, .. } => &player.visible,
-            View::Observation(o) => &o.visible,
         }
     }
 
@@ -90,7 +79,6 @@ impl<'a> Assessment<'a> {
             View::KnownGame { player, .. } | View::Borrowed { player, .. } => {
                 player.known_plots.get(&plot)
             }
-            View::Observation(o) => o.known_tiles.get(&plot),
         }
     }
 
@@ -116,12 +104,6 @@ impl<'a> Assessment<'a> {
                             })
                     })
                 }
-                View::Observation(o) => o.owned_districts.iter().any(|(id, d)| {
-                    *id == district
-                        && d.plot == plot
-                        && d.kind == "aerodrome"
-                        && crate::production::district_operational(d)
-                }),
             }
         } else {
             air::known_airstrip_site(tile, self.actor)
@@ -161,11 +143,6 @@ impl<'a> Assessment<'a> {
                         && visibility::unit_visible(self.rules, game, self.actor, id)
                 })
             }
-            View::Observation(o) => !o.units.iter().any(|(_, u)| {
-                u.plot == plot
-                    && o.known_players.get(&u.owner).is_some_and(|p| p.at_war)
-                    && airfield_blocker(self.rules, u.hp, &u.kind, u.embarked, u.patrolling, shared)
-            }),
         }
     }
 
@@ -218,25 +195,6 @@ impl<'a> Assessment<'a> {
                     return None;
                 }
                 territory::from_visible_border(game, self.actor, player, origin.owner).is_friendly()
-            }
-            View::Observation(o) => {
-                if o.domains
-                    .tactics
-                    .as_ref()?
-                    .units
-                    .get(&id)
-                    .is_some_and(|s| s.escort.is_some())
-                    || movement::observed_zone_of_control(
-                        self.rules,
-                        o,
-                        self.geometry,
-                        u.plot,
-                        false,
-                    )
-                {
-                    return None;
-                }
-                territory::from_observation(o, origin.owner).is_friendly()
             }
         };
         if launch_sites(self.geometry, u.plot).any(|p| self.known_airfield(p)) {
@@ -305,20 +263,6 @@ impl<'a> Assessment<'a> {
                     && !fortified
                     && movement::territorial_entry_allowed(self.rules, game, id, tile.owner)
             }
-            View::Observation(o) => {
-                let wonder_blocked =
-                    o.geography.wonders.values().any(|wonder| {
-                        wonder.tiles.contains(&to) && !definition(wonder.kind).passable
-                    });
-                !wonder_blocked
-                    && !tile
-                        .district
-                        .and_then(|id| o.domains.tactics.as_ref()?.fortified_sites.get(&id))
-                        .is_some_and(|site| site.owner != self.actor && site.inner_hp > 0)
-                    && movement::observed_territorial_entry_allowed(
-                        self.rules, o, id, unit, tile.owner,
-                    )
-            }
         }
     }
 
@@ -368,29 +312,6 @@ impl<'a> Assessment<'a> {
                 })
                 .chain(
                     query::great_person_occupants(game, |plot| player.visible.contains(&plot))
-                        .filter(person_blocks)
-                        .map(|person| person.plot),
-                )
-                .collect(),
-            View::Observation(o) => o
-                .units
-                .iter()
-                .filter_map(|(_, u)| {
-                    (u.hp > 0
-                        && landing_blocker(
-                            self.rules,
-                            &u.kind,
-                            u.embarked,
-                            u.owner == self.actor,
-                            o.known_players.get(&u.owner).is_some_and(|p| p.at_war),
-                            u.patrolling,
-                        ))
-                    .then_some(u.plot)
-                })
-                .chain(
-                    o.great_person_occupants
-                        .iter()
-                        .copied()
                         .filter(person_blocks)
                         .map(|person| person.plot),
                 )
@@ -647,16 +568,6 @@ pub(super) fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> V
                 .units
                 .iter()
                 .filter_map(|&id| Some((id, game.units.get(id)?))),
-        )
-    })
-}
-
-pub(super) fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Command> {
-    Assessment::observed(rules, o).map_or_else(Vec::new, |assessment| {
-        assessment.commands(
-            o.units
-                .iter()
-                .filter_map(|(id, u)| Some((*id, u.owned.as_deref()?))),
         )
     })
 }

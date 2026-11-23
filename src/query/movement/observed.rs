@@ -7,13 +7,10 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-pub(crate) enum Facts<'a> {
-    Snapshot(&'a Observation),
-    Borrowed {
-        game: &'a Game,
-        actor: PlayerId,
-        player: &'a Player,
-    },
+pub(crate) struct Facts<'a> {
+    pub(crate) game: &'a Game,
+    pub(crate) actor: PlayerId,
+    pub(crate) player: &'a Player,
 }
 
 #[derive(Clone, Copy)]
@@ -26,86 +23,48 @@ pub(crate) struct Occupant<'a> {
     pub grounded_at_airfield: bool,
 }
 
-impl<'a> Occupant<'a> {
-    pub fn snapshot(id: UnitId, view: &'a crate::visibility::UnitView) -> Self {
-        Self {
-            id,
-            owner: view.owner,
-            kind: &view.kind,
-            embarked: view.embarked,
-            hp: view.hp,
-            grounded_at_airfield: view.grounded_at_airfield,
-        }
-    }
-}
-
 impl<'a> Facts<'a> {
     pub fn actor(self) -> PlayerId {
-        match self {
-            Self::Snapshot(o) => o.player_id,
-            Self::Borrowed { actor, .. } => actor,
-        }
+        self.actor
     }
 
     pub fn geometry(self) -> Option<HexGeometry> {
-        match self {
-            Self::Snapshot(o) => HexGeometry::new(o.width, o.height, o.wrap_x),
-            Self::Borrowed { game, .. } => Some(game.board.geometry()),
-        }
+        Some(self.game.board.geometry())
     }
 
     pub fn tile(self, plot: PlotId) -> Option<&'a Plot> {
-        match self {
-            Self::Snapshot(o) => o.known_tiles.get(&plot),
-            Self::Borrowed { player, .. } => player.known_plots.get(&plot),
-        }
+        self.player.known_plots.get(&plot)
     }
 
     pub fn visible(self, plot: PlotId) -> bool {
-        match self {
-            Self::Snapshot(o) => o.visible.contains(&plot),
-            Self::Borrowed { player, .. } => player.visible.contains(&plot),
-        }
+        self.player.visible.contains(&plot)
     }
 
     pub fn river(self, from: PlotId, to: PlotId) -> bool {
-        match self {
-            Self::Snapshot(o) => o.known_river_edges.contains(&crate::cliffs::edge(from, to)),
-            Self::Borrowed { game, .. } => {
-                self.tile(from).is_some()
-                    && self.tile(to).is_some()
-                    && game.board.is_river_crossing(from, to)
-            }
-        }
+        let Self { game, .. } = self;
+
+        self.tile(from).is_some()
+            && self.tile(to).is_some()
+            && game.board.is_river_crossing(from, to)
     }
 
     pub fn wonder(self, plot: PlotId) -> Option<NaturalWonder> {
-        match self {
-            Self::Snapshot(o) => o
-                .geography
-                .wonders
-                .values()
-                .find(|w| w.tiles.contains(&plot))
-                .map(|w| w.kind),
-            Self::Borrowed {
-                game,
-                actor,
-                player,
-            } => {
-                if !player.discovered.contains(&plot) {
-                    return None;
-                }
-                let known = game.systems.geography.knowledge.get(&actor)?;
-                let (id, kind) = crate::geography::natural_wonder_at(game, plot)?;
-                known.wonders.contains(&id).then_some(kind)
-            }
+        let Self {
+            game,
+            actor,
+            player,
+        } = self;
+
+        if !player.discovered.contains(&plot) {
+            return None;
         }
+        let known = game.systems.geography.knowledge.get(&actor)?;
+        let (id, kind) = crate::geography::natural_wonder_at(game, plot)?;
+        known.wonders.contains(&id).then_some(kind)
     }
 
     fn visible_or_owned_district(self, plot: PlotId) -> Option<&'a District> {
-        let Self::Borrowed { game, actor, .. } = self else {
-            return None;
-        };
+        let Self { game, actor, .. } = self;
         let district = game.districts.get(self.tile(plot)?.district?)?;
         (district.plot == plot
             && (self.visible(plot)
@@ -117,24 +76,18 @@ impl<'a> Facts<'a> {
     }
 
     fn wonder_site(self, plot: PlotId) -> Option<&'a WonderSite> {
-        match self {
-            Self::Snapshot(o) => o.construction.as_ref()?.wonder_sites.get(&plot),
-            Self::Borrowed { game, actor, .. } => {
-                let site = game.world.wonder_sites.get(&plot)?;
-                (self.visible(plot)
-                    || game
-                        .cities
-                        .get(site.city)
-                        .is_some_and(|city| city.owner == actor))
-                .then_some(site)
-            }
-        }
+        let Self { game, actor, .. } = self;
+
+        let site = game.world.wonder_sites.get(&plot)?;
+        (self.visible(plot)
+            || game
+                .cities
+                .get(site.city)
+                .is_some_and(|city| city.owner == actor))
+        .then_some(site)
     }
 
     pub fn deck(self, rules: &Ruleset, plot: PlotId) -> bool {
-        if let Self::Snapshot(o) = self {
-            return crate::bridges::observed_deck(rules, o, plot);
-        }
         self.tile(plot)
             .zip(self.wonder_site(plot))
             .is_some_and(|(tile, site)| {
@@ -147,18 +100,12 @@ impl<'a> Facts<'a> {
     }
 
     pub fn land_edge(self, rules: &Ruleset, from: PlotId, to: PlotId) -> bool {
-        match self {
-            Self::Snapshot(o) => crate::bridges::observed_land_edge(rules, o, from, to),
-            Self::Borrowed { game, actor, .. } => {
-                crate::bridges::known_land_edge(rules, game, actor, from, to)
-            }
-        }
+        let Self { game, actor, .. } = self;
+
+        crate::bridges::known_land_edge(rules, game, actor, from, to)
     }
 
     pub fn naval_passage(self, rules: &Ruleset, plot: PlotId) -> bool {
-        if let Self::Snapshot(o) = self {
-            return crate::canals::observed_naval_passage(rules, o, plot);
-        }
         let Some(tile) = self.tile(plot) else {
             return false;
         };
@@ -189,9 +136,6 @@ impl<'a> Facts<'a> {
     }
 
     pub fn naval_edge(self, from: PlotId, to: PlotId) -> bool {
-        if let Self::Snapshot(o) = self {
-            return crate::canals::observed_naval_edge(o, from, to);
-        }
         self.naval_ports(from)
             .is_none_or(|ports| ports.contains(&to))
             && self
@@ -200,12 +144,7 @@ impl<'a> Facts<'a> {
     }
 
     pub fn cliff(self, rules: &Ruleset, unit: &Unit, to: PlotId) -> bool {
-        if let Self::Snapshot(o) = self {
-            return crate::cliffs::observed_blocked(rules, o, UnitId(0), unit, to);
-        }
-        let Self::Borrowed { game, player, .. } = self else {
-            unreachable!();
-        };
+        let Self { game, player, .. } = self;
         let from = unit.plot;
         let present = player
             .known_cliff_edges
@@ -231,74 +170,42 @@ impl<'a> Facts<'a> {
     }
 
     pub fn embark_facility(self, plot: PlotId) -> bool {
-        match self {
-            Self::Snapshot(o) => o.embark_facilities.contains(&plot),
-            Self::Borrowed { game, .. } => {
-                self.visible(plot)
-                    && game
-                        .board
-                        .get(plot)
-                        .is_some_and(|tile| super::embark_facility(game, tile))
-            }
-        }
+        let Self { game, .. } = self;
+
+        self.visible(plot)
+            && game
+                .board
+                .get(plot)
+                .is_some_and(|tile| super::embark_facility(game, tile))
     }
 
     pub fn capabilities(self, rules: &Ruleset, id: UnitId) -> Option<MovementCapabilities> {
-        match self {
-            Self::Snapshot(o) => o.unit_movement.get(&id).copied(),
-            Self::Borrowed { game, .. } => query::movement_capabilities(rules, game, id),
-        }
+        query::movement_capabilities(rules, self.game, id)
     }
 
     pub fn profile(self, rules: &Ruleset, id: UnitId) -> Option<MovementCostProfile> {
-        match self {
-            Self::Snapshot(o) => o.movement_cost_profiles.get(&id).copied(),
-            Self::Borrowed { game, .. } => cost_profile(rules, game, id),
-        }
+        cost_profile(rules, self.game, id)
     }
 
     pub fn full_movement(self, rules: &Ruleset, id: UnitId) -> Option<MovementPoints> {
-        match self {
-            Self::Snapshot(o) => o.owned_unit_stats.get(&id).map(|stats| stats.movement),
-            Self::Borrowed { game, .. } => {
-                query::unit_stats(rules, game, id).map(|stats| stats.movement)
-            }
-        }
+        let Self { game, .. } = self;
+
+        query::unit_stats(rules, game, id).map(|stats| stats.movement)
     }
 
     pub fn owned_unit(self, id: UnitId) -> Option<&'a Unit> {
-        let unit = match self {
-            Self::Snapshot(o) => o
-                .units
-                .iter()
-                .find(|(key, view)| *key == id && view.owner == o.player_id)?
-                .1
-                .owned
-                .as_deref(),
-            Self::Borrowed { game, .. } => game.units.get(id),
-        }?;
+        let unit = self.game.units.get(id)?;
         (unit.owner == self.actor()).then_some(unit)
     }
 
     pub fn escort(self, id: UnitId) -> Result<Option<tactics::EscortGroup<'a>>, &'static str> {
-        let units = match self {
-            Self::Snapshot(o) => {
-                &o.domains
-                    .tactics
-                    .as_ref()
-                    .ok_or("escort facts are unavailable")?
-                    .units
-            }
-            Self::Borrowed { game, .. } => &game.systems.tactics.units,
-        };
+        let units = &self.game.systems.tactics.units;
         tactics::escort_group_from(units, id)
     }
 
     pub fn at_war(self, other: PlayerId) -> bool {
-        match self {
-            Self::Snapshot(o) => o.known_players.get(&other).is_some_and(|p| p.at_war),
-            Self::Borrowed { game, actor, .. } => query::at_war(game, actor, other),
-        }
+        let Self { game, actor, .. } = self;
+        query::at_war(game, actor, other)
     }
 
     pub fn territorial_entry(
@@ -311,15 +218,12 @@ impl<'a> Facts<'a> {
         let Some(owner) = owner.filter(|owner| *owner != self.actor()) else {
             return true;
         };
-        let (war, open) = match self {
-            Self::Snapshot(o) => o
-                .known_players
-                .get(&owner)
-                .map_or((true, false), |p| (p.at_war, p.open_borders)),
-            Self::Borrowed { game, actor, .. } => (
+        let (war, open) = {
+            let Self { game, actor, .. } = self;
+            (
                 self.at_war(owner),
                 crate::diplomacy::has_open_borders(rules, game, owner, actor),
-            ),
+            )
         };
         let exempt = rules
             .units
@@ -333,80 +237,52 @@ impl<'a> Facts<'a> {
         let Some(owner) = tile.owner.filter(|owner| *owner != self.actor()) else {
             return false;
         };
-        match self {
-            Self::Snapshot(o) => crate::fortifications::observed_protects(o, owner, plot),
-            Self::Borrowed { game, .. } => {
-                self.visible_or_owned_district(plot)
-                    .is_some_and(|district| {
-                        district
-                            .fortification
-                            .as_ref()
-                            .is_some_and(|fort| fort.inner_hp > 0)
-                            && game
-                                .cities
-                                .get(district.city)
-                                .is_some_and(|city| city.owner == owner)
-                    })
-            }
-        }
+        let Self { game, .. } = self;
+
+        self.visible_or_owned_district(plot)
+            .is_some_and(|district| {
+                district
+                    .fortification
+                    .as_ref()
+                    .is_some_and(|fort| fort.inner_hp > 0)
+                    && game
+                        .cities
+                        .get(district.city)
+                        .is_some_and(|city| city.owner == owner)
+            })
     }
 
     pub fn foreign_city(self, plot: PlotId, published: bool) -> bool {
-        match self {
-            Self::Snapshot(o) => o
-                .cities
-                .iter()
-                .any(|(_, city)| city.plot == plot && city.owner != o.player_id),
-            Self::Borrowed { game, actor, .. } => {
-                if !self.visible(plot) {
-                    return false;
-                }
-                if published
-                    && let Some(knowledge) = game.systems.entity_knowledge.for_player(actor)
-                {
-                    return knowledge
-                        .current_cities_at(plot)
-                        .any(|(_, city)| city.owner != actor);
-                }
-                game.board
-                    .get(plot)
-                    .and_then(|tile| game.cities.get(tile.city?))
-                    .is_some_and(|city| city.plot == plot && city.owner != actor)
-            }
+        let Self { game, actor, .. } = self;
+
+        if !self.visible(plot) {
+            return false;
         }
+        if published && let Some(knowledge) = game.systems.entity_knowledge.for_player(actor) {
+            return knowledge
+                .current_cities_at(plot)
+                .any(|(_, city)| city.owner != actor);
+        }
+        game.board
+            .get(plot)
+            .and_then(|tile| game.cities.get(tile.city?))
+            .is_some_and(|city| city.plot == plot && city.owner != actor)
     }
 
     pub fn visible_village(self, plot: PlotId) -> bool {
-        match self {
-            Self::Snapshot(o) => o
-                .domains
-                .npc
-                .as_ref()
-                .is_some_and(|npc| npc.visible_villages.contains(&plot)),
-            Self::Borrowed { game, .. } => {
-                self.visible(plot) && game.systems.npc.villages.contains(&plot)
-            }
-        }
+        let Self { game, .. } = self;
+
+        self.visible(plot) && game.systems.npc.villages.contains(&plot)
     }
 
     pub fn visible_outpost(self, plot: PlotId) -> bool {
-        match self {
-            Self::Snapshot(o) => o
-                .domains
-                .npc
-                .as_ref()
-                .is_some_and(|npc| npc.visible_outposts.contains(&plot)),
-            Self::Borrowed { game, .. } => {
-                self.visible(plot) && game.world.camps.contains_key(&plot)
-            }
-        }
+        let Self { game, .. } = self;
+
+        self.visible(plot) && game.world.camps.contains_key(&plot)
     }
 
     pub fn player_kind(self) -> PlayerKind {
-        match self {
-            Self::Snapshot(o) => o.player.kind,
-            Self::Borrowed { player, .. } => player.kind,
-        }
+        self.player.kind
     }
 
     pub fn people_at(
@@ -414,18 +290,10 @@ impl<'a> Facts<'a> {
         plot: PlotId,
         mut predicate: impl FnMut(GreatPersonOccupant) -> bool,
     ) -> bool {
-        match self {
-            Self::Snapshot(o) => o
-                .great_person_occupants
-                .iter()
-                .copied()
-                .filter(|person| person.plot == plot)
-                .any(predicate),
-            Self::Borrowed { game, .. } => {
-                self.visible(plot)
-                    && query::great_person_occupants(game, |at| at == plot).any(&mut predicate)
-            }
-        }
+        let Self { game, .. } = self;
+
+        self.visible(plot)
+            && query::great_person_occupants(game, |at| at == plot).any(&mut predicate)
     }
 
     pub(crate) fn units_at_with_publication(
@@ -435,21 +303,11 @@ impl<'a> Facts<'a> {
         published: bool,
         mut predicate: impl FnMut(Occupant<'a>) -> bool,
     ) -> bool {
-        let Self::Borrowed {
+        let Self {
             game,
             actor,
             player,
-        } = self
-        else {
-            let Self::Snapshot(o) = self else {
-                unreachable!();
-            };
-            return o
-                .units
-                .iter()
-                .filter(|(_, view)| view.plot == plot)
-                .any(|(id, view)| predicate(Occupant::snapshot(*id, view)));
-        };
+        } = self;
         let live = |id, unit: &'a Unit| Occupant {
             id,
             owner: unit.owner,
@@ -491,36 +349,33 @@ impl<'a> Facts<'a> {
     }
 
     pub fn movement_delta(self, owner: PlayerId, from: &Plot, to: &Plot) -> Option<i32> {
-        match self {
-            Self::Snapshot(o) => observed_movement_delta(o, owner, from, to),
-            Self::Borrowed { game, .. } => {
-                let bonus = |plot: &Plot| {
-                    game.systems
-                        .congress
-                        .competitions
-                        .iter()
-                        .filter(|c| {
-                            c.announced
-                                && c.started
-                                && !c.resolved
-                                && c.deadline > game.turn
-                                && c.responses.get(&owner) == Some(&true)
-                                && c.kind.aggressor() == plot.owner
-                        })
-                        .map(|c| {
-                            c.kind
-                                .armed()
-                                .map_or(0, crate::congress::ArmedKind::active_movement)
-                        })
-                        .sum::<i32>()
-                };
-                Some(if game.players.get(owner).is_some_and(|p| p.alive) {
-                    bonus(to) - bonus(from)
-                } else {
-                    0
+        let Self { game, .. } = self;
+
+        let bonus = |plot: &Plot| {
+            game.systems
+                .congress
+                .competitions
+                .iter()
+                .filter(|c| {
+                    c.announced
+                        && c.started
+                        && !c.resolved
+                        && c.deadline > game.turn
+                        && c.responses.get(&owner) == Some(&true)
+                        && c.kind.aggressor() == plot.owner
                 })
-            }
-        }
+                .map(|c| {
+                    c.kind
+                        .armed()
+                        .map_or(0, crate::congress::ArmedKind::active_movement)
+                })
+                .sum::<i32>()
+        };
+        Some(if game.players.get(owner).is_some_and(|p| p.alive) {
+            bonus(to) - bonus(from)
+        } else {
+            0
+        })
     }
 
     pub(super) fn projects_zoc(
@@ -529,27 +384,15 @@ impl<'a> Facts<'a> {
         definition: &UnitDef,
         target: ZoneOfControlTarget,
     ) -> bool {
-        match self {
-            Self::Snapshot(o) => {
-                let fact = o.zone_of_control_facts.get(&occupant.id);
-                target.source_projects(
-                    definition,
-                    fact == Some(&ZoneOfControlFact::Suppression),
-                    occupant.embarked,
-                    || self.at_war(occupant.owner),
-                    |religion| matches!(fact, Some(ZoneOfControlFact::OpposesReligions(opposed)) if opposed.contains(&religion)),
-                )
-            }
-            Self::Borrowed { game, .. } => game.units.get(occupant.id).is_some_and(|unit| {
-                target.source_projects(
-                    definition,
-                    unit.promotions.contains("suppression"),
-                    occupant.embarked,
-                    || self.at_war(occupant.owner),
-                    |religion| religious_hostility(unit.religion, religion),
-                )
-            }),
-        }
+        self.game.units.get(occupant.id).is_some_and(|unit| {
+            target.source_projects(
+                definition,
+                unit.promotions.contains("suppression"),
+                occupant.embarked,
+                || self.at_war(occupant.owner),
+                |religion| religious_hostility(unit.religion, religion),
+            )
+        })
     }
 }
 
@@ -569,7 +412,7 @@ impl<'a> Navigation<'a> {
         id: UnitId,
     ) -> Result<Self, &'static str> {
         let player = game.players.get(actor).ok_or("player does not exist")?;
-        let facts = Facts::Borrowed {
+        let facts = Facts {
             game,
             actor,
             player,

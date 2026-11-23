@@ -5,7 +5,6 @@ use crate::{
     ids::*,
     model::*,
     rules::{Domain, Ruleset, UnitClass},
-    visibility::Observation,
 };
 
 pub fn edge(a: PlotId, b: PlotId) -> (PlotId, PlotId) {
@@ -64,20 +63,6 @@ pub(crate) fn surface_blocked(
         harbor(game, owner, from) || harbor(game, owner, to)
     })
 }
-pub(crate) fn observed_surface_blocked(
-    o: &Observation,
-    from: PlotId,
-    to: PlotId,
-    from_sea: bool,
-    to_sea: bool,
-) -> bool {
-    crate::traversal::CliffEdge {
-        present: o.known_cliff_edges.get(&edge(from, to)).copied(),
-    }
-    .blocks(from_sea, to_sea, || {
-        o.cliff_harbors.contains(&from) || o.cliff_harbors.contains(&to)
-    })
-}
 
 /// Local actor knowledge, without constructing an observation or reading the
 /// hidden cliff set. Owned harbor bypasses retain their current-state policy.
@@ -126,28 +111,6 @@ pub(crate) fn blocked_for(rules: &Ruleset, game: &Game, u: &Unit, to: PlotId) ->
     surface_blocked(game, u.owner, u.plot, to, from_water, to_water)
 }
 
-/// Navigation uses remembered edges, never the undisclosed Board edge set.
-pub fn observed_blocked(
-    rules: &Ruleset,
-    o: &Observation,
-    _id: UnitId,
-    u: &Unit,
-    to: PlotId,
-) -> bool {
-    if o.known_cliff_edges.get(&edge(u.plot, to)) != Some(&true) {
-        return false;
-    }
-    disclosed_assault_surfaces(
-        rules,
-        u,
-        o.known_tiles.get(&u.plot),
-        o.known_tiles.get(&to),
-        || crate::bridges::observed_deck(rules, o, u.plot),
-        || crate::bridges::observed_land_edge(rules, o, u.plot, to),
-    )
-    .is_some_and(|(from_sea, to_sea)| observed_surface_blocked(o, u.plot, to, from_sea, to_sea))
-}
-
 pub(crate) fn disclosed_assault_surfaces(
     rules: &Ruleset,
     unit: &Unit,
@@ -170,7 +133,7 @@ pub(crate) fn disclosed_assault_surfaces(
     ))
 }
 
-/// Fog submission uses local remembered facts without building a full observation.
+/// Fog submission uses local remembered cliff and terrain facts.
 pub(crate) fn known_blocked(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
     let Some(u) = game.units.get(id) else {
         return true;
@@ -200,14 +163,6 @@ pub(crate) fn known_blocked(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId
         .is_some_and(crate::query::is_water)
         && !land_edge;
     known_surface_blocked(game, u.owner, u.plot, to, from_water, to_water)
-}
-
-pub(crate) fn own_harbors(game: &Game, owner: PlayerId) -> std::collections::BTreeSet<PlotId> {
-    game.districts
-        .iter()
-        .map(|(_, district)| district.plot)
-        .filter(|&p| harbor(game, owner, p))
-        .collect()
 }
 
 /// Remove impossible physical edges after terrain edits. Ownership, razing and

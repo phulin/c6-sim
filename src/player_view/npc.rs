@@ -244,7 +244,7 @@ impl PlayerView<'_> {
         owner.is_some_and(|owner| self.npc_disclosed_owner(owner))
     }
 
-    // The tactical export discloses access through visible borders and
+    // Tactical choices disclose access through visible borders and
     // occupants as well as established contacts.
     fn npc_disclosed_owner(&self, owner: PlayerId) -> bool {
         self.player.met.contains(&owner)

@@ -106,11 +106,6 @@ impl<'r> CompiledUnits<'r> {
         UnitKind(self.names.bound_key(id))
     }
 
-    pub(crate) fn definition_for(&self, kind: &UnitKind) -> Option<&'r UnitDef> {
-        let id = kind.0.id_for(&self.names)?;
-        Some(self.get(id)?.definition)
-    }
-
     pub(super) fn iter(&self) -> impl Iterator<Item = (UnitTypeId, &UnitType<'r>)> {
         self.entries
             .iter()

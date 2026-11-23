@@ -15,10 +15,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 pub mod adapter;
-mod observation;
 mod resources;
 mod upkeep;
-pub use observation::observed_upgrades;
 pub use resources::resource_income;
 pub(crate) use resources::{
     scale_resource_cost, scale_standard_amount, strategic_offer_limit, trim_stockpile,

@@ -4,24 +4,8 @@ use crate::{
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Player, Unit},
     rules::Ruleset,
-    visibility::{Observation, unit_visible},
+    visibility::unit_visible,
 };
-use std::collections::BTreeMap;
-
-pub(crate) fn unit(command: &Command) -> Option<UnitId> {
-    match command {
-        Command::SkipUnit { unit }
-        | Command::FortifyUnit { unit }
-        | Command::FortifyUntilHealed { unit }
-        | Command::RestAndRepair { unit }
-        | Command::SleepUnit { unit }
-        | Command::AlertUnit { unit }
-        | Command::WakeUnit { unit }
-        | Command::DisbandUnit { unit }
-        | Command::AutomateExploration { unit } => Some(*unit),
-        _ => None,
-    }
-}
 
 pub(crate) fn choices(unit: UnitId, owned: &Unit) -> impl Iterator<Item = Command> + use<> {
     let can_spend = !owned.movement.is_empty();
@@ -38,14 +22,6 @@ pub(crate) fn choices(unit: UnitId, owned: &Unit) -> impl Iterator<Item = Comman
     ]
     .into_iter()
     .flatten()
-}
-
-pub(crate) fn observed_units_by_plot(view: &Observation) -> BTreeMap<PlotId, Vec<UnitId>> {
-    let mut by_plot = BTreeMap::<_, Vec<_>>::new();
-    for (id, unit) in &view.units {
-        by_plot.entry(unit.plot).or_default().push(*id);
-    }
-    by_plot
 }
 
 #[derive(Clone, Copy)]

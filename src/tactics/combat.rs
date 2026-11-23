@@ -398,44 +398,6 @@ pub(super) fn attack_after_movement(
         // Convoy movement is sampled at activation rather than included in UnitStats.
         || convoy()
 }
-pub(super) fn attack_after_movement_observed(
-    d: &crate::rules::UnitDef,
-    u: &Unit,
-    o: &crate::visibility::Observation,
-    id: UnitId,
-) -> bool {
-    u.owner == o.player_id
-        && attack_after_movement(
-            d,
-            u,
-            || o.owned_unit_stats.get(&id).map(|s| s.movement),
-            || {
-                o.units.iter().any(|(_, v)| {
-                    v.owner == u.owner
-                        && v.kind == "supply_convoy"
-                        && crate::action_space::distance(o, u.plot, v.plot).is_some_and(|n| n <= 1)
-                })
-            },
-        )
-}
-pub fn can_attack_after_moving_observed(
-    rules: &Ruleset,
-    o: &crate::visibility::Observation,
-    id: UnitId,
-) -> bool {
-    let Some(u) = o
-        .units
-        .iter()
-        .find(|(i, _)| *i == id)
-        .and_then(|(_, v)| v.owned.as_ref())
-    else {
-        return false;
-    };
-    let Some(d) = rules.units.get(u.kind.as_str()) else {
-        return false;
-    };
-    attack_after_movement_observed(d, u, o, id)
-}
 
 pub fn flanking_multiplier(game: &Game, id: UnitId) -> i32 {
     if has_id(game, id, DoubleEnvelopment) || has_id(game, id, ShadowStrike) {

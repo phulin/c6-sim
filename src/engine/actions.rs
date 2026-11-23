@@ -245,54 +245,6 @@ fn validate_action_actor<'g>(
     Ok(p)
 }
 
-/// Filter actor-owned primitives using obligations projected from this same game.
-pub(super) fn retain_observed_primitives(
-    rules: &Ruleset,
-    game: &Game,
-    view: &Observation,
-    choices: &mut Vec<Command>,
-) {
-    use crate::unit_orders::policy;
-
-    let actor = view.player_id;
-    let Some(player) = game.players.get(actor) else {
-        choices.clear();
-        return;
-    };
-    let observed_obligations = &view.pending_obligations;
-    let blocking = highest_blocking_priority(observed_obligations.iter().map(Obligation::priority));
-    let orders = policy::Orders::new(rules, game, actor, player);
-    let observed_units = policy::observed_units_by_plot(view);
-    choices.retain(|cmd| {
-        if blocking.is_some_and(|(priority, _)| {
-            !observed_obligations
-                .iter()
-                .any(|need| priority.resolved_by(need, cmd))
-        }) {
-            return false;
-        }
-        if let Some(unit) = policy::unit(cmd) {
-            return orders.allows_with_units(unit, cmd, |plot| {
-                observed_units
-                    .get(&plot)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|&id| game.units.get(id))
-            });
-        }
-        prepare_admitted(
-            rules,
-            game,
-            actor,
-            player,
-            cmd,
-            Some(observed_obligations),
-            None,
-        )
-        .is_ok()
-    });
-}
-
 pub(super) fn prepare<'r, C: Borrow<Command>>(
     rules: &'r Ruleset,
     game: &Game,
@@ -2285,19 +2237,19 @@ fn combat(
                     advance = true;
                 } else {
                     let barbarian = game
-                    .players
-                    .get(attacker.owner)
-                    .is_some_and(|p| p.kind == PlayerKind::Barbarian);
-                if barbarian {
-                    if !crate::capital::is_protected(game, c) {
-                        super::capture::raze(rules, game, c).expect("non-capital city");
-                        // The ruined plot no longer provides a city tile for a ship.
-                        advance = rules.units[attacker.kind.as_str()].domain != Domain::Sea;
-                        events.push(format!("Barbarians razed city {}", c.0));
-                    }
-                } else {
-                    let capture_conversion =
-                        crate::civilization::conquest::capture_conversion(rules, game, id, c);
+                        .players
+                        .get(attacker.owner)
+                        .is_some_and(|p| p.kind == PlayerKind::Barbarian);
+                    if barbarian {
+                        if !crate::capital::is_protected(game, c) {
+                            super::capture::raze(rules, game, c).expect("non-capital city");
+                            // The ruined plot no longer provides a city tile for a ship.
+                            advance = rules.units[attacker.kind.as_str()].domain != Domain::Sea;
+                            events.push(format!("Barbarians razed city {}", c.0));
+                        }
+                    } else {
+                        let capture_conversion =
+                            crate::civilization::conquest::capture_conversion(rules, game, id, c);
                         let fortification_capture =
                             crate::fortifications::capture_plan(rules, game, c, attacker.owner);
                         // Combat changes HP and outer-defense damage, leaving
@@ -2319,50 +2271,50 @@ fn combat(
                             &attacking_killer,
                             events,
                         );
-                    let population = crate::civilization::complete::conquest_population(
-                        rules,
-                        game,
-                        attacker.owner,
-                        game.cities.get(c).unwrap().population,
-                    );
-                    let city = game.cities.get_mut(c).unwrap();
-                    city.hp = 100;
-                    city.population = population;
-                    city.occupied = false;
-                    if city.founder != attacker.owner {
-                        crate::diplomacy::reset_loyalty(rules, game, c, 50);
-                    }
-                    if game
-                        .players
-                        .get(attacker.owner)
-                        .is_some_and(|p| p.kind == PlayerKind::Major)
-                    {
-                        game.systems.pending_captures.insert(
-                            c,
-                            crate::systems::PendingCapture {
-                                captor: attacker.owner,
+                        let population = crate::civilization::complete::conquest_population(
+                            rules,
+                            game,
+                            attacker.owner,
+                            game.cities.get(c).unwrap().population,
+                        );
+                        let city = game.cities.get_mut(c).unwrap();
+                        city.hp = 100;
+                        city.population = population;
+                        city.occupied = false;
+                        if city.founder != attacker.owner {
+                            crate::diplomacy::reset_loyalty(rules, game, c, 50);
+                        }
+                        if game
+                            .players
+                            .get(attacker.owner)
+                            .is_some_and(|p| p.kind == PlayerKind::Major)
+                        {
+                            game.systems.pending_captures.insert(
+                                c,
+                                crate::systems::PendingCapture {
+                                    captor: attacker.owner,
+                                    previous_owner: owner,
+                                },
+                            );
+                        }
+                        assign_citizens(rules, game, c);
+                        normalize_followers(game, c);
+                        advance = true;
+                        crate::civilization::conquest::on_military_city_capture(rules, game, id, c);
+                        if let Some(conversion) = capture_conversion {
+                            crate::religion::apply_military_capture_conversion(game, conversion);
+                        }
+
+                        crate::congress::city_captured(rules, game, c, owner, attacker.owner);
+                        emit_game_event(
+                            game,
+                            GameEvent::CityCaptured {
+                                actor: attacker.owner,
+                                city: c,
                                 previous_owner: owner,
                             },
                         );
-                    }
-                    assign_citizens(rules, game, c);
-                    normalize_followers(game, c);
-                    advance = true;
-                    crate::civilization::conquest::on_military_city_capture(rules, game, id, c);
-                    if let Some(conversion) = capture_conversion {
-                        crate::religion::apply_military_capture_conversion(game, conversion);
-                    }
-
-                    crate::congress::city_captured(rules, game, c, owner, attacker.owner);
-                    emit_game_event(
-                        game,
-                        GameEvent::CityCaptured {
-                            actor: attacker.owner,
-                            city: c,
-                            previous_owner: owner,
-                        },
-                    );
-                    events.push(format!("Captured city {}", c.0));
+                        events.push(format!("Captured city {}", c.0));
                     }
                 }
             }

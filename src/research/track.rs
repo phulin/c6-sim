@@ -2,10 +2,12 @@ use std::{
     borrow::Cow,
     collections::BTreeMap,
     fmt,
-    marker::PhantomData,
     ops::{Deref, Index},
     sync::Arc,
 };
+
+#[cfg(test)]
+use std::marker::PhantomData;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeMap};
 
@@ -235,12 +237,14 @@ impl BoundInvestments {
     }
 }
 
+#[cfg(test)]
 pub(super) struct InvestmentLookup<'a, I> {
     investments: &'a ResearchInvestments,
     indexed: Option<&'a BoundInvestments>,
     marker: PhantomData<I>,
 }
 
+#[cfg(test)]
 impl<I: Id> InvestmentLookup<'_, I> {
     pub(super) fn invested<'a>(&self, id: I, key: impl FnOnce() -> &'a str) -> i32 {
         let amount = match self.indexed {
@@ -386,6 +390,7 @@ impl ResearchInvestments {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn lookup_technology(
         &self,
         domain: &Arc<Domain<TechnologyId>>,
@@ -393,6 +398,7 @@ impl ResearchInvestments {
         self.lookup(|own| matches!(own, TrackDomain::Technology(own) if Arc::ptr_eq(own, domain)))
     }
 
+    #[cfg(test)]
     pub(super) fn lookup_civic(
         &self,
         domain: &Arc<Domain<CivicId>>,
@@ -400,6 +406,7 @@ impl ResearchInvestments {
         self.lookup(|own| matches!(own, TrackDomain::Civic(own) if Arc::ptr_eq(own, domain)))
     }
 
+    #[cfg(test)]
     fn lookup<I>(&self, same_domain: impl FnOnce(&TrackDomain) -> bool) -> InvestmentLookup<'_, I> {
         let indexed = match &self.0 {
             InvestmentStorage::Bound(bound) if same_domain(&bound.domain) => Some(bound),

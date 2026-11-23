@@ -904,10 +904,10 @@ pub(crate) mod borrowed;
 mod engineer_scopes;
 pub(crate) mod local_actions;
 mod observation;
-pub use observation::{action_options, concealed, reveals_concealed};
 pub(crate) use observation::{
     attack_availability, attack_options, attack_options_with_entities, attack_sight,
 };
+pub use observation::{concealed, reveals_concealed};
 mod cities;
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
 pub(crate) use cities::{garrisoned_district_base_strength, historical_district_base_strength};
@@ -1232,31 +1232,6 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Observation {
-    pub outer_recovery: BTreeMap<CityId, crate::fortifications::RecoveryView>,
-    pub fortified_sites: BTreeMap<DistrictId, crate::fortifications::FortifiedSiteView>,
-    pub units: BTreeMap<UnitId, UnitTactics>,
-    #[serde(default)]
-    pub promotion_levels: BTreeMap<UnitId, u32>,
-    pub free_promotions: BTreeMap<UnitId, u32>,
-    pub promotion_choices: BTreeMap<UnitId, Vec<String>>,
-    pub city_attacks: BTreeSet<CityId>,
-    #[serde(default)]
-    pub city_attacks_remaining: BTreeMap<CityId, u32>,
-    #[serde(default)]
-    pub formation_limits: BTreeMap<UnitId, u8>,
-    #[serde(default)]
-    pub coastal_raiders: BTreeSet<UnitId>,
-    #[serde(default)]
-    pub visible_districts: BTreeMap<DistrictId, VisibleDistrict>,
-    /// Intact buildings on visible hostile districts reachable by a ready ground/coastal pillager or bomber.
-    /// An empty set means the district has no intact buildings. Missing plots are undisclosed.
-    #[serde(default)]
-    pub local_pillage_buildings: BTreeMap<PlotId, BTreeSet<Key>>,
-    #[serde(default)]
-    pub visible_outposts: BTreeSet<PlotId>,
-}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VisibleDistrict {
     pub layout: crate::model::DistrictLayout,
@@ -1267,158 +1242,7 @@ pub struct VisibleDistrict {
     pub kind: String,
     pub pillaged: bool,
 }
-pub(crate) fn observe_movement(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
-    let Some(player) = game.players.get(actor) else {
-        return Observation::default();
-    };
-    Observation {
-        fortified_sites: game
-            .districts
-            .iter()
-            .filter(|(_, d)| {
-                player.visible.contains(&d.plot)
-                    || game.cities.get(d.city).is_some_and(|c| c.owner == actor)
-            })
-            .filter_map(|(id, _)| {
-                crate::fortifications::observe_site(
-                    rules,
-                    game,
-                    crate::fortifications::FortifiedSiteId::District(id),
-                    actor,
-                )
-                .map(|s| (id, s))
-            })
-            .collect(),
-        visible_districts: game
-            .districts
-            .iter()
-            .filter(|(_, d)| player.visible.contains(&d.plot))
-            .map(|(id, d)| {
-                (
-                    id,
-                    VisibleDistrict {
-                        layout: d.layout.clone(),
-                        construction: d.construction,
-                        city: d.city,
-                        plot: d.plot,
-                        kind: d.kind.to_string(),
-                        pillaged: d.pillaged,
-                    },
-                )
-            })
-            .collect(),
-        units: game
-            .systems
-            .tactics
-            .units
-            .iter()
-            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
-            .map(|(id, s)| (*id, s.clone()))
-            .collect(),
-        ..Default::default()
-    }
-}
 
-pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
-    let Some(player) = game.players.get(actor) else {
-        return Observation::default();
-    };
-    Observation {
-        outer_recovery: player
-            .cities
-            .iter()
-            .copied()
-            .map(|city| {
-                (
-                    city,
-                    crate::fortifications::recovery_view(rules, game, city),
-                )
-            })
-            .collect(),
-        promotion_levels: game
-            .units
-            .iter()
-            .filter(|(_, u)| u.owner == actor)
-            .map(|(id, _)| (id, promotion_level(game, id)))
-            .collect(),
-        city_attacks_remaining: game
-            .cities
-            .iter()
-            .filter(|(_, c)| c.owner == actor)
-            .map(|(id, _)| {
-                (
-                    id,
-                    (1 + crate::diplomacy::extra_city_ranged_attacks(game, id)).saturating_sub(
-                        game.systems
-                            .tactics
-                            .city_attack_counts
-                            .get(&id)
-                            .copied()
-                            .unwrap_or(u32::from(game.systems.tactics.city_attacks.contains(&id))),
-                    ),
-                )
-            })
-            .collect(),
-        formation_limits: game
-            .units
-            .iter()
-            .filter(|(_, u)| u.owner == actor)
-            .map(|(id, u)| {
-                let naval = rules
-                    .units
-                    .get(u.kind.as_str())
-                    .is_some_and(|d| d.domain == Domain::Sea);
-                (id, formation_limit(rules, game, player, id, naval))
-            })
-            .collect(),
-        coastal_raiders: game
-            .units
-            .iter()
-            .filter(|(_, u)| u.owner == actor)
-            .filter(|(id, _)| crate::civilization::complete::can_coastal_raid(rules, game, *id))
-            .map(|(id, _)| id)
-            .collect(),
-        local_pillage_buildings: pillage::observe_buildings(rules, game, actor, player),
-        visible_outposts: game
-            .world
-            .camps
-            .keys()
-            .filter(|plot| player.visible.contains(plot))
-            .copied()
-            .collect(),
-        free_promotions: game
-            .systems
-            .tactics
-            .free_promotions
-            .iter()
-            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
-            .map(|(id, n)| (*id, *n))
-            .collect(),
-        promotion_choices: game
-            .units
-            .iter()
-            .filter(|(_, u)| u.owner == actor)
-            .map(|(id, u)| {
-                (
-                    id,
-                    promotion_choices(rules, u)
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect(),
-                )
-            })
-            .collect(),
-        city_attacks: game
-            .systems
-            .tactics
-            .city_attacks
-            .iter()
-            .filter(|id| game.cities.get(**id).is_some_and(|c| c.owner == actor))
-            .copied()
-            .collect(),
-        ..observe_movement(rules, game, actor)
-    }
-}
 fn formation_limit(rules: &Ruleset, game: &Game, player: &Player, unit: UnitId, naval: bool) -> u8 {
     if player.kind == PlayerKind::CityState || crate::diplomacy::is_levied_unit(game, unit) {
         return 1;
@@ -1757,41 +1581,6 @@ pub(crate) fn hostile_entry_allowed_for(
                 && crate::air::grounded_at_airfield(rules, game, target, v))
 }
 
-pub fn hostile_entry_allowed_observed(
-    rules: &Ruleset,
-    o: &crate::visibility::Observation,
-    mover: UnitId,
-    target: UnitId,
-) -> bool {
-    o.units
-        .iter()
-        .find(|(id, _)| *id == mover)
-        .and_then(|(_, v)| v.owned.as_ref())
-        .zip(o.units.iter().find(|(id, _)| *id == target).map(|(_, v)| v))
-        .is_some_and(|(u, v)| observed_hostile_entry_for(rules, o, mover, u, v))
-}
-
-pub(crate) fn observed_hostile_entry_for(
-    rules: &Ruleset,
-    o: &crate::visibility::Observation,
-    mover: UnitId,
-    unit: &Unit,
-    target: &crate::visibility::UnitView,
-) -> bool {
-    o.known_players.get(&target.owner).is_some_and(|p| p.at_war)
-        && (!unit.embarked
-            || o.known_tiles
-                .get(&target.plot)
-                .is_some_and(|p| !crate::query::is_water(p)))
-        && !crate::cliffs::observed_blocked(rules, o, mover, unit, target.plot)
-        && (hostile_entry_kind(rules, unit, &target.kind)
-            || target.grounded_at_airfield
-                && crate::air::blocking_surface_unit(rules, &unit.kind)
-                && o.known_tiles
-                    .get(&target.plot)
-                    .is_some_and(|p| !crate::query::is_water(p)))
-}
-
 fn targets_guarded_support(rules: &Ruleset, u: &Unit) -> bool {
     rules
         .unique_content
@@ -1824,43 +1613,6 @@ pub fn support_attack_allowed(
         (&v.kind, v.embarked),
         || crate::bridges::deck(rules, game, v.plot),
         game.units
-            .iter()
-            .filter(|(_, guard)| guard.owner == v.owner && guard.plot == v.plot)
-            .map(|(_, guard)| (guard.kind.as_str(), guard.embarked)),
-    )
-}
-pub fn support_attack_allowed_observed(
-    rules: &Ruleset,
-    o: &crate::visibility::Observation,
-    attacker: UnitId,
-    target: UnitId,
-) -> bool {
-    let Some(u) = o
-        .units
-        .iter()
-        .find(|(id, _)| *id == attacker)
-        .and_then(|(_, v)| v.owned.as_ref())
-    else {
-        return false;
-    };
-    let Some((_, v)) = o.units.iter().find(|(id, _)| *id == target) else {
-        return false;
-    };
-    support_attack_allowed_view(rules, o, u, v)
-}
-/// Borrowed-view adapter for enumeration, which already holds both unit views.
-fn support_attack_allowed_view(
-    rules: &Ruleset,
-    o: &crate::visibility::Observation,
-    u: &Unit,
-    v: &crate::visibility::UnitView,
-) -> bool {
-    support_attack_allowed_disclosed(
-        rules,
-        u,
-        (&v.kind, v.embarked),
-        || crate::bridges::observed_deck(rules, o, v.plot),
-        o.units
             .iter()
             .filter(|(_, guard)| guard.owner == v.owner && guard.plot == v.plot)
             .map(|(_, guard)| (guard.kind.as_str(), guard.embarked)),

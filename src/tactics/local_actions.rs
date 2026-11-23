@@ -1,19 +1,17 @@
 //! Disclosure-based admission for defensive strikes and civilian capture.
 use super::{
-    capturable_civilian_kind,
-    combat_assessment::Disclosed,
-    military, military_kind,
-    observation::{attack_discovery::visit_plot_ranges, local_units::LocalUnits},
+    capturable_civilian_kind, combat_assessment::Disclosed, military, military_kind,
+    observation::attack_discovery::visit_plot_ranges,
 };
 use crate::{
-    action_space::{self, Availability},
+    action_space::Availability,
     fortifications::{self, FortifiedSiteId},
     geography::{self, Sight},
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Plot, Terrain, Unit},
     query,
     rules::{Domain, Ruleset, UnitClass},
-    visibility::{Observation, UnitView, intelligence::PublicUnit},
+    visibility::intelligence::PublicUnit,
 };
 
 /// Availability of a defensive strike or civilian capture against a current contact.
@@ -51,18 +49,6 @@ pub(super) struct Contact<'a> {
     patrolling: bool,
 }
 
-impl<'a> From<&'a UnitView> for Contact<'a> {
-    fn from(unit: &'a UnitView) -> Self {
-        Self {
-            owner: unit.owner,
-            plot: unit.plot,
-            kind: &unit.kind,
-            embarked: unit.embarked,
-            patrolling: unit.patrolling,
-        }
-    }
-}
-
 impl<'a> From<&'a PublicUnit> for Contact<'a> {
     fn from(unit: &'a PublicUnit) -> Self {
         Self {
@@ -76,106 +62,68 @@ impl<'a> From<&'a PublicUnit> for Contact<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Knowledge<'a> {
-    Observed(&'a Observation, &'a LocalUnits<'a>),
-    Borrowed {
-        game: &'a Game,
-        actor: PlayerId,
-        disclosed: Disclosed<'a>,
-    },
+struct Knowledge<'a> {
+    game: &'a Game,
+    actor: PlayerId,
+    disclosed: Disclosed<'a>,
 }
 
 impl<'a> Knowledge<'a> {
     fn actor(self) -> PlayerId {
-        match self {
-            Self::Observed(o, _) => o.player_id,
-            Self::Borrowed { actor, .. } => actor,
-        }
+        self.actor
     }
 
     fn at_war(self, owner: PlayerId) -> bool {
-        match self {
-            Self::Observed(o, _) => o.known_players.get(&owner).is_some_and(|p| p.at_war),
-            Self::Borrowed { game, actor, .. } => query::at_war(game, actor, owner),
-        }
+        let Self { game, actor, .. } = self;
+        query::at_war(game, actor, owner)
     }
 
     fn distance(self, from: PlotId, to: PlotId) -> Option<u32> {
-        match self {
-            Self::Observed(o, _) => action_space::distance(o, from, to),
-            Self::Borrowed { game, .. } => game.board.distance(from, to),
-        }
+        self.game.board.distance(from, to)
     }
 
     fn tile(self, plot: PlotId) -> Option<&'a Plot> {
-        match self {
-            Self::Observed(o, _) => o.known_tiles.get(&plot),
-            Self::Borrowed { disclosed, .. } => disclosed.tile(plot),
-        }
+        self.disclosed.tile(plot)
     }
 
     fn deck(self, rules: &Ruleset, plot: PlotId) -> bool {
-        match self {
-            Self::Observed(o, _) => crate::bridges::observed_deck(rules, o, plot),
-            Self::Borrowed { disclosed, .. } => disclosed.deck(rules, plot),
-        }
+        self.disclosed.deck(rules, plot)
     }
 
     fn land_edge(self, rules: &Ruleset, from: PlotId, to: PlotId) -> bool {
-        match self {
-            Self::Observed(o, _) => crate::bridges::observed_land_edge(rules, o, from, to),
-            Self::Borrowed { disclosed, .. } => disclosed.land_edge(rules, from, to),
-        }
+        self.disclosed.land_edge(rules, from, to)
     }
 
-    fn cliff(self, rules: &Ruleset, id: UnitId, unit: &Unit, to: PlotId) -> bool {
-        match self {
-            Self::Observed(o, _) => crate::cliffs::observed_blocked(rules, o, id, unit, to),
-            Self::Borrowed { disclosed, .. } => disclosed.cliff(
-                rules,
-                unit,
-                to,
-                || disclosed.deck(rules, unit.plot),
-                || disclosed.land_edge(rules, unit.plot, to),
-            ),
-        }
+    fn cliff(self, rules: &Ruleset, unit: &Unit, to: PlotId) -> bool {
+        self.disclosed.cliff(
+            rules,
+            unit,
+            to,
+            || self.disclosed.deck(rules, unit.plot),
+            || self.disclosed.land_edge(rules, unit.plot, to),
+        )
     }
 
     fn naval_passage(self, rules: &Ruleset, plot: PlotId) -> bool {
-        match self {
-            Self::Observed(o, _) => crate::canals::observed_naval_passage(rules, o, plot),
-            Self::Borrowed { disclosed, .. } => disclosed.naval_passage(rules, plot),
-        }
+        self.disclosed.naval_passage(rules, plot)
     }
 
     fn naval_edge(self, from: PlotId, to: PlotId) -> bool {
-        match self {
-            Self::Observed(o, _) => crate::canals::observed_naval_edge(o, from, to),
-            Self::Borrowed { disclosed, .. } => disclosed.naval_edge(from, to),
-        }
+        self.disclosed.naval_edge(from, to)
     }
 
     fn protects(self, owner: PlayerId, plot: PlotId) -> bool {
-        match self {
-            Self::Observed(o, _) => fortifications::observed_protects(o, owner, plot),
-            Self::Borrowed { disclosed, .. } => disclosed.protects(owner, plot),
-        }
+        self.disclosed.protects(owner, plot)
     }
 
     fn protected_patrol(self, plot: PlotId) -> bool {
-        match self {
-            Self::Observed(o, _) => crate::air::protected_patrol_observed(o, plot),
-            Self::Borrowed { disclosed, .. } => disclosed.protected_patrol(plot),
-        }
+        self.disclosed.protected_patrol(plot)
     }
 
     fn line_of_sight(self, from: PlotId, to: PlotId) -> Sight {
-        match self {
-            Self::Observed(o, _) => geography::observed_line_of_sight(o, from, to),
-            Self::Borrowed { game, actor, .. } => {
-                geography::actor_line_of_sight(game, actor, from, to)
-            }
-        }
+        let Self { game, actor, .. } = self;
+
+        geography::actor_line_of_sight(game, actor, from, to)
     }
 
     fn any_occupant(
@@ -183,30 +131,25 @@ impl<'a> Knowledge<'a> {
         plot: PlotId,
         mut check: impl FnMut(UnitId, PlayerId, &str, bool) -> bool,
     ) -> bool {
-        match self {
-            Self::Observed(_, units) => units.at(plot).iter().any(|(id, unit)| {
-                unit.plot == plot && check(*id, unit.owner, &unit.kind, unit.embarked)
-            }),
-            Self::Borrowed {
-                game,
-                actor,
-                disclosed,
-            } => {
-                disclosed
-                    .entities
-                    .current_units_at(plot)
-                    .any(|(id, unit)| check(id, unit.owner, &unit.kind, unit.embarked))
-                    || game.players.get(actor).is_some_and(|player| {
-                        player.units.iter().any(|&id| {
-                            game.units.get(id).is_some_and(|unit| {
-                                unit.owner == actor
-                                    && unit.plot == plot
-                                    && check(id, unit.owner, &unit.kind, unit.embarked)
-                            })
-                        })
+        let Self {
+            game,
+            actor,
+            disclosed,
+        } = self;
+
+        disclosed
+            .entities
+            .current_units_at(plot)
+            .any(|(id, unit)| check(id, unit.owner, &unit.kind, unit.embarked))
+            || game.players.get(actor).is_some_and(|player| {
+                player.units.iter().any(|&id| {
+                    game.units.get(id).is_some_and(|unit| {
+                        unit.owner == actor
+                            && unit.plot == plot
+                            && check(id, unit.owner, &unit.kind, unit.embarked)
                     })
-            }
-        }
+                })
+            })
     }
 }
 
@@ -218,25 +161,12 @@ pub(super) struct Strike<'a> {
 }
 
 impl<'a> Strike<'a> {
-    pub(super) fn observed(
-        rules: &'a Ruleset,
-        o: &'a Observation,
-        units: &'a LocalUnits<'a>,
-        origin: PlotId,
-    ) -> Option<Self> {
-        Self::ready(rules, Knowledge::Observed(o, units), origin)
-    }
-
     fn ready(rules: &'a Ruleset, knowledge: Knowledge<'a>, origin: PlotId) -> Option<Self> {
-        let hostile_at_origin = match knowledge {
-            Knowledge::Observed(_, _) => {
-                knowledge.any_occupant(origin, |_, owner, _, _| knowledge.at_war(owner))
-            }
-            Knowledge::Borrowed { disclosed, .. } => disclosed
-                .entities
-                .current_units_at(origin)
-                .any(|(_, unit)| knowledge.at_war(unit.owner)),
-        };
+        let hostile_at_origin = knowledge
+            .disclosed
+            .entities
+            .current_units_at(origin)
+            .any(|(_, unit)| knowledge.at_war(unit.owner));
         (!hostile_at_origin).then_some(Self {
             rules,
             knowledge,
@@ -275,16 +205,6 @@ pub(super) struct Capture<'a> {
 }
 
 impl<'a> Capture<'a> {
-    pub(super) fn observed(
-        rules: &'a Ruleset,
-        o: &'a Observation,
-        units: &'a LocalUnits<'a>,
-        id: UnitId,
-        unit: &'a Unit,
-    ) -> Option<Self> {
-        Self::ready(rules, Knowledge::Observed(o, units), id, unit)
-    }
-
     fn ready(
         rules: &'a Ruleset,
         knowledge: Knowledge<'a>,
@@ -327,7 +247,7 @@ impl<'a> Capture<'a> {
                     == crate::bridges::deck_unit(rules, enemy.kind, enemy.embarked)
         };
         same_surface(&unit.kind, unit.embarked)
-            && !knowledge.cliff(rules, id, unit, plot)
+            && !knowledge.cliff(rules, unit, plot)
             && !knowledge.any_occupant(plot, |other, owner, kind, embarked| {
                 other != id
                     && (military_kind(rules, kind)
@@ -403,7 +323,7 @@ impl<'a> Borrowed<'a> {
     }
 
     fn knowledge(&self) -> Knowledge<'a> {
-        Knowledge::Borrowed {
+        Knowledge {
             game: self.game,
             actor: self.actor,
             disclosed: self.disclosed,

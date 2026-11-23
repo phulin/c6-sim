@@ -1,7 +1,7 @@
 //! Strategic bombing uses public physical targets and automatic air interception.
 use super::decision::Facts;
 use super::*;
-use crate::{tactics::PillageTarget, visibility::Observation};
+use crate::tactics::PillageTarget;
 
 /// Exact infrastructure selected by the external policy. Routes and units are excluded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,34 +30,12 @@ impl BombingTarget {
     }
 }
 
-enum Buildings<'a> {
-    Snapshot(&'a BTreeSet<Key>),
-    Borrowed(&'a BuildingInventory),
-}
-
-impl Buildings<'_> {
-    fn keys(&self) -> impl Iterator<Item = &Key> {
-        let snapshot = match self {
-            Self::Snapshot(buildings) => Some(buildings.iter()),
-            Self::Borrowed(_) => None,
-        };
-        let borrowed = match self {
-            Self::Snapshot(_) => None,
-            Self::Borrowed(buildings) => Some(buildings.unpillaged()),
-        };
-        snapshot
-            .into_iter()
-            .flatten()
-            .chain(borrowed.into_iter().flatten())
-    }
-}
-
 struct TargetPlot<'a> {
     tile: &'a Plot,
     district: Option<(
         DistrictId,
         super::decision::VisibleDistrict<'a>,
-        Buildings<'a>,
+        &'a BuildingInventory,
     )>,
 }
 
@@ -73,30 +51,17 @@ impl<'a> TargetPlot<'a> {
             let district = facts
                 .visible_district(id)
                 .filter(|district| district.plot == plot)?;
-            let buildings = match facts {
-                Facts::Snapshot(o) => Buildings::Snapshot(
-                    o.domains
-                        .tactics
-                        .as_ref()?
-                        .local_pillage_buildings
-                        .get(&plot)?,
-                ),
-                Facts::Borrowed {
-                    game,
-                    actor,
-                    player,
-                    ..
-                } => {
-                    let (building_district, buildings) =
-                        crate::tactics::pillage::bombing_buildings(
-                            rules, game, actor, player, unit, plot,
-                        )?;
-                    if building_district != id {
-                        return None;
-                    }
-                    Buildings::Borrowed(buildings)
-                }
-            };
+            let (building_district, buildings) = crate::tactics::pillage::bombing_buildings(
+                rules,
+                facts.game,
+                facts.actor,
+                facts.player,
+                unit,
+                plot,
+            )?;
+            if building_district != id {
+                return None;
+            }
             Some((id, district, buildings))
         });
         Some(Self { tile, district })
@@ -117,7 +82,7 @@ impl<'a> TargetPlot<'a> {
                             district.kind,
                             district.construction,
                             district.pillaged,
-                            buildings.keys().map(String::as_str),
+                            buildings.unpillaged().map(String::as_str),
                             &target.infrastructure(),
                         )
                 }),
@@ -198,7 +163,7 @@ pub(super) fn for_unit(rules: &Ruleset, facts: Facts<'_>, unit: UnitId) -> Vec<C
         offer(BombingTarget::Improvement(plot));
         if let Some((district, _, buildings)) = &site.district {
             offer(BombingTarget::District(*district));
-            for building in buildings.keys() {
+            for building in buildings.unpillaged() {
                 offer(BombingTarget::Building {
                     district: *district,
                     building: building.clone(),
@@ -207,14 +172,6 @@ pub(super) fn for_unit(rules: &Ruleset, facts: Facts<'_>, unit: UnitId) -> Vec<C
         }
     }
     commands
-}
-
-pub(super) fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Command> {
-    o.air
-        .aircraft
-        .keys()
-        .flat_map(|&id| for_unit(rules, Facts::Snapshot(o), id))
-        .collect()
 }
 
 /// A single-use order admitted using the actor's observation. Hidden land

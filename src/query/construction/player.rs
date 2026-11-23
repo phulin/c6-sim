@@ -243,7 +243,6 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             .get(id)
             .filter(|city| city.owner == self.quotes.actor)
             .ok_or("city is not owned by this player")?;
-        let districts = self.catalog.as_ref().map(ConstructionCatalog::districts);
         let city_id = id;
         let own_districts: BTreeMap<_, _> = city
             .districts
@@ -254,10 +253,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                     .districts
                     .get(district_id)
                     .filter(|district| district.city == city_id)?;
-                Some((
-                    district_id,
-                    DistrictFacts::from_installed(district, true, districts),
-                ))
+                Some((district_id, DistrictFacts::from_district(district, true)))
             })
             .collect();
         let contaminated = own_districts
@@ -283,7 +279,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 natural_wonders: BTreeSet::new(),
                 continents: &game.systems.geography.continents,
                 contaminated,
-                coastal_flood: CoastalFlood::Game(game),
+                game,
                 river_edges: Cow::Borrowed(&game.board.river_edges),
                 rivers: OnceCell::new(),
             },
@@ -650,19 +646,19 @@ impl CityConstruction<'_, '_, '_> {
         &self,
         content: &ContentAccess<'_>,
         category: ConstructionCategory,
-        mut visit: impl FnMut(Production),
+        visit: impl FnMut(Production),
     ) {
         match category {
             ConstructionCategory::Districts
             | ConstructionCategory::Wonders
             | ConstructionCategory::Repairs => self.visit_spatial_items(content, category, visit),
-            _ => non_spatial_catalog(
+            _ => non_spatial_candidates(
                 content.rules,
                 content,
                 self.view.catalog.as_ref(),
                 Some(category),
             )
-            .for_each(|(item, _)| visit(item)),
+            .for_each(visit),
         }
     }
 
@@ -839,9 +835,8 @@ impl CityConstruction<'_, '_, '_> {
             expedition_destination: expedition_destination(game),
             speed_percent,
             fundable_successors: Some(&successors),
-            district_discovery: None,
         };
-        let mut assessment = eligibility(&context, item, method, None)?;
+        let mut assessment = eligibility(&context, item, method)?;
         if disclosed_uncertainty.is_some() {
             assessment.uncertain = disclosed_uncertainty;
         }
@@ -1128,7 +1123,7 @@ impl CityConstruction<'_, '_, '_> {
             natural_wonders,
             continents: self.map.continents,
             contaminated,
-            coastal_flood: CoastalFlood::Game(game),
+            game,
             river_edges,
             rivers: OnceCell::new(),
         }
@@ -1275,7 +1270,6 @@ impl CityConstruction<'_, '_, '_> {
                                 expedition_destination: ExpeditionDestination::STANDARD,
                                 speed_percent: self.view.quotes.speed,
                                 fundable_successors: None,
-                                district_discovery: None,
                             };
                             for plan in canal_plans(&context, plot).0 {
                                 visit(Production::Wonder {

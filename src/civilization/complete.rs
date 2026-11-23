@@ -429,4 +429,4 @@ pub use espionage::*;
 
 #[path = "complete_options.rs"]
 mod options;
-pub use options::*;
+pub(crate) use options::*;

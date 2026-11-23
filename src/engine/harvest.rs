@@ -4,7 +4,6 @@ use crate::{
     civilization,
     model::{City, Player, Plot, Unit},
     rules::{HarvestYield, ResourceAcquisition, ResourceClass, ResourceHarvest},
-    visibility::Observation,
 };
 
 pub(super) struct Plan<'r> {
@@ -263,75 +262,6 @@ pub(super) fn prepare<'r>(
     })
 }
 
-/// Project neutral own-unit and visible local work restrictions once.
-pub(crate) fn observe_work(game: &Game, actor: PlayerId) -> std::collections::BTreeSet<UnitId> {
-    let Some(player) = game.players.get(actor) else {
-        return Default::default();
-    };
-    game.units
-        .iter()
-        .filter_map(|(id, unit)| {
-            (unit.owner == actor
-                && player.visible.contains(&unit.plot)
-                && !restricted(game, id, unit.plot))
-            .then_some(id)
-        })
-        .collect()
-}
-
-pub(crate) fn observed_choices(rules: &Ruleset, view: &Observation) -> Vec<Command> {
-    if view
-        .pending_obligations
-        .iter()
-        .any(|need| matches!(need, Obligation::CapturedCity(_)))
-    {
-        return Vec::new();
-    }
-    let Some(work) = &view.harvest_work else {
-        return Vec::new();
-    };
-    let mut choices = Vec::new();
-    for (builder, observed) in &view.units {
-        let Some(unit) = &observed.owned else {
-            continue;
-        };
-        if !view.visible.contains(&unit.plot) {
-            continue;
-        }
-        let Some(tile) = view.known_tiles.get(&unit.plot) else {
-            continue;
-        };
-        let restricted = !work.contains(builder);
-        if assess_removal(rules, view.player_id, unit, tile, restricted).is_ok() {
-            choices.push(Command::RemoveImprovement { builder: *builder });
-        }
-        for (city, observed_city) in &view.cities {
-            let Some(city_data) = &observed_city.owned else {
-                continue;
-            };
-            if assess(
-                rules,
-                Site {
-                    actor: view.player_id,
-                    player: &view.player,
-                    unit,
-                    tile,
-                    restricted,
-                },
-                || beneficiary(view.player_id, unit.plot, city_data),
-            )
-            .is_ok()
-            {
-                choices.push(Command::HarvestResource {
-                    builder: *builder,
-                    city: *city,
-                });
-            }
-        }
-    }
-    choices
-}
-
 impl<'a> Site<'a> {
     /// Borrow the local work evidence after the unit and its current plot have
     /// passed the actor ownership and visibility gates.
@@ -378,7 +308,7 @@ impl<'a> Site<'a> {
             return;
         }
         // Check city territories only for a harvestable site. Arena order is the
-        // order used by the export, and only the actor's cities can benefit.
+        // order, and only the actor's cities can benefit.
         out.extend(game.cities.iter().filter_map(|(city, data)| {
             beneficiary(self.actor, self.unit.plot, data)
                 .then_some(Command::HarvestResource { builder, city })

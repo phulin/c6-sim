@@ -63,18 +63,6 @@ pub fn production_allowed(rules: &Ruleset, game: &Game, p: &Production) -> bool 
         if building_bans(game).any(|target| blocks_building(rules, kind, target)))
 }
 
-pub(crate) fn blocked_buildings<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
-) -> impl Iterator<Item = &'a Key> {
-    let bans = building_bans(game);
-    let candidates = bans.clone().next().map(|_| rules.buildings.keys());
-    candidates.into_iter().flatten().filter(move |kind| {
-        bans.clone()
-            .any(|target| blocks_building(rules, kind, target))
-    })
-}
-
 pub fn purchase_percent(game: &Game, currency: &str) -> i32 {
     active(game, Resolution::MercenaryCompanies)
         .filter(|e| matches!(&e.target,Target::Currency(c) if c==currency))

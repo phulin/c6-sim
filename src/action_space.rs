@@ -1,17 +1,12 @@
 //! Structured external-policy choices and command constraints.
 //! This is the approximate independent simulator, not native Civ VI rules.
 mod compound;
-mod domains;
-mod economy;
-mod observe;
-mod trade;
 use crate::{
     engine::{Command, Obligation, ObligationPriority},
     ids::*,
     rng::Rng,
 };
 pub use compound::*;
-pub use observe::{distance, from_observation, neighbors};
 use serde::{Deserialize, Serialize};
 
 /// Unknown constraints stay unknown; callers must not interpret them as zero/false.
@@ -48,36 +43,11 @@ impl Family {
         self.resolves.iter().any(|need| need.priority() == priority)
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ActionDomain {
-    Primitive,
-    CityEconomy,
-    Navigation,
-    Government,
-    Trade,
-    Religion,
-    Tactics,
-    Culture,
-    Diplomacy,
-    Environment,
-    Espionage,
-    Air,
-    Civilization,
-    Congress,
-    RockBand,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UnavailableDomain {
-    pub domain: ActionDomain,
-    pub reason: String,
-}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ActionSpace {
     pub families: Vec<Family>,
     /// Pending semantic decisions; absence of a matching family remains explicit.
     pub obligations: Vec<Obligation>,
-    /// Missing observation context is different from a known empty choice set.
-    pub unavailable_domains: Vec<UnavailableDomain>,
 }
 /// Finite domain choices contain complete typed commands, never mutable templates.
 /// Compound families below represent their full parameter space without products.

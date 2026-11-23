@@ -63,7 +63,7 @@ impl RandomPolicy {
 
         let obligations = view.obligations();
         if !obligations.iter().any(|need| matches!(need, Production(_))) {
-            // Direct research choices determine the track order in the export.
+            // Use the advertised track order.
             // Preserve the original two draws on research-only decisions.
             let mut required = [Research, Civic]
                 .into_iter()
@@ -90,7 +90,7 @@ impl RandomPolicy {
         use Obligation::{Civic, Congress, Defection, Production, Research, SpyEscape};
 
         let obligations = view.obligations();
-        // Keep the export's order for system decisions and open research or a
+        // Use the published order for system decisions and open research or a
         // city's construction options only if that choice is drawn.
         let mut families: Vec<_> = obligations
             .iter()

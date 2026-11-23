@@ -4,17 +4,11 @@ use super::{
     *,
 };
 use crate::tactics::{AttackMethod, CombatContext, Experience};
-use crate::visibility::Observation;
 
 fn protected_patrol(game: &Game, plot: PlotId) -> bool {
     game.units
         .iter()
         .any(|(_, u)| u.plot == plot && crate::fortifications::protects(game, u.owner, plot))
-}
-pub fn protected_patrol_observed(o: &Observation, plot: PlotId) -> bool {
-    o.units
-        .iter()
-        .any(|(_, u)| u.plot == plot && crate::fortifications::observed_protects(o, u.owner, plot))
 }
 pub fn direct_target_allowed(
     rules: &Ruleset,
@@ -93,7 +87,7 @@ pub(super) fn strike_target_allowed(
                 && crate::visibility::unit_visible(rules, game, actor, *id)
         })
 }
-/// Disclosed strike admission for one owned aircraft, shared by exported and borrowed choices.
+/// Disclosed strike admission for one owned aircraft.
 pub(super) struct StrikeQuery<'a, 'r> {
     rules: &'r Ruleset,
     facts: Facts<'a>,
@@ -182,12 +176,8 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
     }
 
     fn protected(&self, owner: PlayerId, plot: PlotId) -> bool {
-        match self.facts {
-            Facts::Snapshot(o) => crate::fortifications::observed_protects(o, owner, plot),
-            Facts::Borrowed { game, player, .. } => {
-                player.visible.contains(&plot) && crate::fortifications::protects(game, owner, plot)
-            }
-        }
+        self.facts.visible_plots().contains(&plot)
+            && crate::fortifications::protects(self.facts.game, owner, plot)
     }
 
     fn support_allowed(&self, target: ObservedUnit<'_>) -> bool {
@@ -208,13 +198,12 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
             self.rules,
             self.attacker,
             (target.kind, target.embarked),
-            || match self.facts {
-                Facts::Snapshot(o) => crate::bridges::observed_deck(self.rules, o, target.plot),
-                Facts::Borrowed { game, .. } => crate::bridges::disclosed_deck(
+            || {
+                crate::bridges::disclosed_deck(
                     self.rules,
                     self.facts.visible_tile(target.plot),
-                    game.world.wonder_sites.get(&target.plot),
-                ),
+                    self.facts.game.world.wonder_sites.get(&target.plot),
+                )
             },
             guards.into_iter(),
         )

@@ -73,6 +73,7 @@ impl<I: Id> RuleKey<I> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn id_for(&self, names: &Arc<RuleNames<I>>) -> Option<I> {
         self.bound_id(names)
             .or_else(|| names.resolve(self.as_str()))

@@ -3,7 +3,6 @@ use super::*;
 
 enum Facts<'a> {
     Truth(&'a Game),
-    Observed(&'a crate::visibility::Observation),
     Borrowed(&'a Game, &'a Player),
 }
 
@@ -34,31 +33,6 @@ impl<'a> Assessment<'a> {
         }
     }
 
-    pub(super) fn observed(
-        o: &'a crate::visibility::Observation,
-        id: UnitId,
-        hosts: &BTreeMap<CityId, Option<PlayerId>>,
-    ) -> Self {
-        Self {
-            actor: o.player_id,
-            id,
-            spy: o.espionage.agents.get(&id),
-            facts: Facts::Observed(o),
-            control_changed: o
-                .espionage
-                .agents
-                .get(&id)
-                .and_then(|s| location(&s.status))
-                .is_some_and(|(city, owner)| {
-                    hosts
-                        .get(&city)
-                        .copied()
-                        .flatten()
-                        .is_some_and(|current| current != owner)
-                }),
-        }
-    }
-
     pub(super) fn borrowed(
         game: &'a Game,
         actor: PlayerId,
@@ -84,7 +58,6 @@ impl<'a> Assessment<'a> {
     fn host_allowed(&self, owner: PlayerId) -> bool {
         match self.facts {
             Facts::Truth(g) => allowed_host(g, self.actor, owner),
-            Facts::Observed(o) => !o.espionage.barred_hosts.contains(&owner),
             Facts::Borrowed(g, p) => !p.met.contains(&owner) || allowed_host(g, self.actor, owner),
         }
     }
@@ -130,24 +103,6 @@ impl<'a> Assessment<'a> {
                     g.turn,
                 )
             }
-            Facts::Observed(o) => (
-                o.known_players
-                    .get(&owner)
-                    .map_or(PlayerKind::Major, |p| p.kind),
-                o.espionage.prohibited_missions.contains(&mission),
-                o.domains
-                    .diplomacy
-                    .as_ref()
-                    .and_then(|d| d.eligibility.peers.get(&owner))
-                    .is_some_and(|p| p.relation.friendship),
-                o.domains.diplomacy.as_ref().is_some_and(|d| {
-                    d.governors_citystates
-                        .city_states
-                        .iter()
-                        .any(|s| s.player == owner && s.known_suzerain == Some(self.actor))
-                }),
-                o.turn,
-            ),
         };
         if !self.host_allowed(owner)
             || !host_allows_mission(self.actor, owner, kind, mission)
@@ -170,7 +125,6 @@ impl<'a> Assessment<'a> {
                 .spies
                 .iter()
                 .any(|(&id, s)| duplicate(id, s)),
-            Facts::Observed(o) => o.espionage.agents.iter().any(|(&id, s)| duplicate(id, s)),
         };
         if assigned {
             return Err("mission already assigned in this city".into());
@@ -186,11 +140,6 @@ impl<'a> Assessment<'a> {
                             host.owner == self.actor && host.districts.contains(&id)
                         })
                 }),
-                Facts::Observed(o) => o
-                    .owned_districts
-                    .iter()
-                    .find(|(key, _)| *key == id)
-                    .is_none_or(|(_, d)| !functioning(d)),
             });
             if invalid {
                 return Err("own functioning district required".into());

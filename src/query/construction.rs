@@ -1,25 +1,19 @@
-//! Construction predicates shared by execution and observation-only choices.
+//! Construction predicates shared by execution and player choices.
 use super::*;
-use crate::action_space::{ActionFamily, Availability, Family};
+use crate::action_space::Availability;
 use crate::civilization::ContentAccess;
-use crate::engine::{Command, Currency, Obligation};
+use crate::engine::Currency;
 use crate::environment::{
-    HazardMetadata, RiverEdge, RiverNetwork, edges_sharing_river_vertex, flood_at, floodplain,
+    RiverEdge, RiverNetwork, edges_sharing_river_vertex, flood_at, floodplain,
 };
 use crate::geography::ContinentId;
 use crate::hex::{Board, HexGeometry};
 use crate::model::Terrain as TileTerrain;
 use crate::ordinary_content::WonderPlacement;
 use crate::production::ConstructionStatus;
-use crate::rules::{
-    ProjectDef,
-    compiled_buildings::IndexedBuilding,
-    compiled_construction::ConstructionCatalog,
-    compiled_districts::{CompiledDistricts, DistrictTypeId},
-};
+use crate::rules::{ProjectDef, compiled_construction::ConstructionCatalog};
 use crate::space_race::{ExpeditionDestination, SpaceProject, expedition_destination};
 use crate::unit_economy::{self, ResourcePayment};
-use crate::visibility::Observation;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -718,93 +712,13 @@ fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
     }
 }
 
-/// Projects only own restrictions/prices and globally public wonder completion claims.
-/// This never calls can_produce/can_purchase or validates a spatial target.
-pub fn observe_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> ConstructionFacts {
-    let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
-    observe_facts_with_air_access(rules, game, actor, &air_access)
-}
-
-pub(crate) fn observe_facts_with_air_access(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    air_access: &crate::air::BaseAccessIndex<'_>,
-) -> ConstructionFacts {
-    let mut facts = placement_facts(game, actor);
-    facts.district_pricing = crate::district_pricing::context(rules, game, actor);
-    // All ordinary unit choices share this one owner-wide fact, independent of city count.
-    if rules.units.values().any(|def| def.can_trade) {
-        facts.trader_capacity_available = Some(
-            super::owned_trader_count(rules, game, actor)
-                < super::trade_capacity(rules, game, actor),
-        );
-    }
-    let mut occupied = BTreeMap::new();
-    for aircraft in game.systems.air.aircraft.values() {
-        *occupied.entry(aircraft.base).or_insert(0) += 1;
-    }
-    let quotes = super::PurchaseQuotes::new(rules, game, actor);
-    let items = OnceCell::new();
-    for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
-        let items = items.get_or_init(|| {
-            rules
-                .units
-                .keys()
-                .flat_map(|key| crate::formation_production::orders(key).map(Production::Unit))
-                .chain(rules.buildings.keys().cloned().map(Production::Building))
-                .chain(
-                    rules
-                        .projects
-                        .keys()
-                        .map(|key| Production::Project(key.as_str().into())),
-                )
-                .collect::<Vec<_>>()
-        });
-        if let Some(mut city) = city_facts(&quotes, id, items) {
-            city.district_purchase = district_purchase_terms(rules, game, id);
-            city.air_deployment_plots = crate::air::recruitment_slots(
-                rules,
-                game,
-                id,
-                |base| occupied.get(&base).copied().unwrap_or(0),
-                Some(air_access),
-            )
-            .map(|(_, plot)| plot)
-            .collect();
-            facts.cities.insert(id, city);
-        }
-        facts.protected_plots.extend(
-            c.territory
-                .iter()
-                .copied()
-                .filter(|p| crate::culture::protected_plot(game, *p)),
-        );
-    }
-    facts.blocked_production = crate::congress::blocked_buildings(rules, game)
-        .cloned()
-        .map(PurchaseItem::Building)
-        .collect();
-    facts
-}
-
-enum CatalogDefinition<'a, 'r> {
-    Unit {
-        definition: &'r UnitDef,
-        successors: OnceCell<Vec<UnitOrder>>,
-    },
-    Building(IndexedBuilding<'a, 'r>),
-    Project(&'r ProjectDef),
-    Other,
-}
-
 /// Apply owner-wide prerequisites before expanding nonspatial actions by city.
-fn non_spatial_catalog<'a, 'b>(
+fn non_spatial_candidates<'a, 'b>(
     rules: &'a Ruleset,
     content: &'b ContentAccess<'a>,
     catalog: Option<&'b ConstructionCatalog<'_, 'a>>,
     category: Option<player::ConstructionCategory>,
-) -> impl Iterator<Item = (Production, CatalogDefinition<'b, 'a>)> + 'b
+) -> impl Iterator<Item = Production> + 'b
 where
     'a: 'b,
 {
@@ -826,7 +740,7 @@ where
                 },
                 || content.available(ContentKind::Unit, key),
             )
-            .then_some((key.as_str(), def))
+            .then_some(key.as_str())
         })
     });
     let authored_buildings = (catalog.is_none() && buildings).then(|| {
@@ -842,69 +756,41 @@ where
     authored_units
         .into_iter()
         .flatten()
-        .flat_map(|(key, def)| {
-            crate::formation_production::orders(key).map(move |order| {
-                (
-                    Production::Unit(order),
-                    CatalogDefinition::Unit {
-                        definition: def,
-                        successors: OnceCell::new(),
-                    },
-                )
-            })
-        })
+        .flat_map(crate::formation_production::orders)
+        .map(Production::Unit)
         .chain(
             catalog
                 .into_iter()
                 .filter(move |_| units)
                 .flat_map(|catalog| catalog.eligible_units(owner))
-                .flat_map(|(kind, def)| {
-                    crate::formation_production::orders(kind).map(move |order| {
-                        (
-                            Production::Unit(order),
-                            CatalogDefinition::Unit {
-                                definition: def,
-                                successors: OnceCell::new(),
-                            },
-                        )
-                    })
-                }),
+                .flat_map(|(kind, _)| crate::formation_production::orders(kind))
+                .map(Production::Unit),
         )
         .chain(
             authored_buildings
                 .into_iter()
                 .flatten()
-                .map(|key| (Production::Building(key.into()), CatalogDefinition::Other)),
+                .map(|key| Production::Building(key.into())),
         )
         .chain(
             catalog
                 .into_iter()
                 .filter(move |_| buildings)
                 .flat_map(|catalog| catalog.eligible_buildings(owner))
-                .map(|building| {
-                    (
-                        Production::Building(building.key().into()),
-                        CatalogDefinition::Building(building),
-                    )
-                }),
+                .map(|kind| Production::Building(kind.into())),
         )
         .chain(
             authored_projects
                 .into_iter()
                 .flatten()
-                .map(|key| (Production::Project(key.into()), CatalogDefinition::Other)),
+                .map(|key| Production::Project(key.into())),
         )
         .chain(
             catalog
                 .into_iter()
                 .filter(move |_| projects)
                 .flat_map(|catalog| catalog.eligible_projects(owner))
-                .map(|(kind, definition)| {
-                    (
-                        Production::Project(kind),
-                        CatalogDefinition::Project(definition),
-                    )
-                }),
+                .map(|(kind, _)| Production::Project(kind)),
         )
 }
 
@@ -995,37 +881,23 @@ struct DistrictFacts<'a> {
     construction_cost: Option<i32>,
     city: CityId,
     kind: &'a str,
-    installed_kind: Option<DistrictTypeId>,
     pillaged: bool,
     buildings: Option<&'a BuildingInventory>,
     plot: PlotId,
 }
 impl<'a> DistrictFacts<'a> {
     fn from_district(d: &'a District, owned: bool) -> Self {
-        Self::from_installed(d, owned, None)
-    }
-
-    fn from_installed(
-        d: &'a District,
-        owned: bool,
-        districts: Option<&CompiledDistricts<'_>>,
-    ) -> Self {
         Self {
             layout: &d.layout,
             construction: d.construction,
             construction_cost: owned.then_some(d.construction_cost),
             city: d.city,
             kind: d.kind.as_str(),
-            installed_kind: districts.and_then(|districts| districts.id_for(&d.kind)),
             pillaged: d.pillaged,
             buildings: owned.then_some(&d.buildings),
             plot: d.plot,
         }
     }
-}
-enum CoastalFlood<'a> {
-    Game(&'a Game),
-    Observed(Option<&'a BTreeMap<PlotId, HazardMetadata>>),
 }
 struct PlacementMap<'a> {
     geometry: HexGeometry,
@@ -1034,7 +906,7 @@ struct PlacementMap<'a> {
     natural_wonders: BTreeSet<PlotId>,
     continents: &'a BTreeMap<PlotId, ContinentId>,
     contaminated: BTreeSet<PlotId>,
-    coastal_flood: CoastalFlood<'a>,
+    game: &'a Game,
     river_edges: Cow<'a, BTreeSet<RiverEdge>>,
     rivers: OnceCell<RiverNetwork>,
 }
@@ -1049,14 +921,7 @@ impl<'a> PlacementMap<'a> {
     }
     fn coastal_flooded(&self, id: PlotId) -> Option<bool> {
         self.tile(id)?;
-        match self.coastal_flood {
-            CoastalFlood::Game(game) => Some(flood_at(game, id)),
-            CoastalFlood::Observed(hazards) => Some(
-                hazards?
-                    .get(&id)
-                    .is_some_and(HazardMetadata::coastal_flooded),
-            ),
-        }
+        Some(flood_at(self.game, id))
     }
     fn continent(&self, id: PlotId) -> Option<&ContinentId> {
         if let Tiles::Known { discovered, .. } = self.tiles
@@ -1257,72 +1122,10 @@ fn truth_map(game: &Game) -> PlacementMap<'_> {
             .collect(),
         continents: &game.systems.geography.continents,
         contaminated: active_fallout(game).collect(),
-        coastal_flood: CoastalFlood::Game(game),
+        game,
         river_edges: Cow::Borrowed(&game.board.river_edges),
         rivers: OnceCell::new(),
     }
-}
-fn observed_map<'a>(
-    o: &'a Observation,
-    catalog: Option<&CompiledDistricts<'_>>,
-) -> Option<PlacementMap<'a>> {
-    let mut districts: BTreeMap<_, _> = o
-        .owned_districts
-        .iter()
-        .map(|(id, d)| (*id, DistrictFacts::from_installed(d, true, catalog)))
-        .collect();
-    if let Some(tactics) = &o.domains.tactics {
-        for (id, d) in &tactics.visible_districts {
-            districts.entry(*id).or_insert(DistrictFacts {
-                layout: &d.layout,
-                construction: d.construction,
-                construction_cost: None,
-                city: d.city,
-                kind: &d.kind,
-                installed_kind: catalog.and_then(|catalog| catalog.resolve(&d.kind)),
-                pillaged: d.pillaged,
-                buildings: None,
-                plot: d.plot,
-            });
-        }
-    }
-    let mut contaminated: BTreeSet<_> = o
-        .air
-        .fallout
-        .iter()
-        .filter(|(_, until)| **until > o.turn)
-        .map(|(id, _)| *id)
-        .collect();
-    if let Some(e) = &o.domains.environment {
-        contaminated.extend(
-            e.known_hazards
-                .iter()
-                .filter(|(_, h)| h.fallout_until > o.turn)
-                .map(|(id, _)| *id),
-        );
-    }
-    Some(PlacementMap {
-        geometry: HexGeometry::new(o.width, o.height, o.wrap_x)?,
-        tiles: Tiles::Known {
-            plots: &o.known_tiles,
-            visible: &o.visible,
-            discovered: &o.player.discovered,
-        },
-        districts,
-        natural_wonders: o
-            .geography
-            .wonders
-            .values()
-            .flat_map(|w| w.tiles.iter().copied())
-            .collect(),
-        continents: &o.geography.continents,
-        contaminated,
-        coastal_flood: CoastalFlood::Observed(
-            o.domains.environment.as_ref().map(|e| &e.known_hazards),
-        ),
-        river_edges: Cow::Borrowed(&o.known_river_edges),
-        rivers: OnceCell::new(),
-    })
 }
 
 fn spatial_site(item: &Production) -> Option<PlotId> {
@@ -1434,7 +1237,7 @@ pub(crate) fn confirm_spatial_acquisition(
         contaminated: active_fallout(game)
             .filter(|p| *p == site && player.visible.contains(p))
             .collect(),
-        coastal_flood: CoastalFlood::Game(game),
+        game,
         river_edges,
         rivers: OnceCell::new(),
     };
@@ -1460,14 +1263,13 @@ pub(crate) fn confirm_spatial_acquisition(
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
         fundable_successors: None,
-        district_discovery: None,
     };
     let method = currency.map_or(AcquisitionMethod::Selection, |currency| {
         AcquisitionMethod::Purchase {
             faith: currency == Currency::Faith,
         }
     });
-    let assessment = eligibility(&context, item, method, None)?;
+    let assessment = eligibility(&context, item, method)?;
     match assessment.uncertain {
         Some(reason) => Err(format!("construction placement unconfirmed: {reason}")),
         None => Ok(()),
@@ -1486,91 +1288,6 @@ struct ConstructionContext<'a> {
     speed_percent: u32,
     /// Admission only projects facts for the requested order and these candidates.
     fundable_successors: Option<&'a [UnitOrder]>,
-    district_discovery: Option<&'a CityDistrictDiscovery<'a>>,
-}
-
-struct DistrictDiscovery<'a> {
-    unlocked: BTreeMap<&'a str, DisclosedDistrict<'a>>,
-    hallstatt: bool,
-    religious_convert: bool,
-    preserve_feature: bool,
-    specialty_capacity_bonus: usize,
-}
-
-struct DisclosedDistrict<'a> {
-    id: DistrictTypeId,
-    def: &'a DistrictDef,
-    family: Option<&'a str>,
-}
-
-impl<'a> DistrictDiscovery<'a> {
-    fn new(content: &ContentAccess<'a>, districts: &CompiledDistricts<'a>) -> Self {
-        use civilization::traits::{Trait, has, specialty_district_capacity_bonus};
-        let (rules, player) = (content.rules, content.player);
-        Self {
-            unlocked: districts
-                .iter()
-                .filter(|(_, kind, def)| {
-                    *kind != "city_center"
-                        && district_unlock(content, kind, &def.requirements).is_ok()
-                })
-                .map(|(id, kind, def)| {
-                    let family =
-                        civilization::infrastructure::root(rules, ContentKind::District, kind).ok();
-                    (kind, DisclosedDistrict { id, def, family })
-                })
-                .collect(),
-            hallstatt: has(rules, player, Trait::Hallstatt),
-            religious_convert: has(rules, player, Trait::ReligiousConvert),
-            preserve_feature: has(rules, player, Trait::NineDragonRiverDelta),
-            specialty_capacity_bonus: specialty_district_capacity_bonus(rules, player) as usize,
-        }
-    }
-}
-
-struct CityDistrictDiscovery<'a> {
-    catalog: &'a DistrictDiscovery<'a>,
-    placed: BTreeMap<(PlotId, DistrictTypeId), DistrictId>,
-    present_families: BTreeSet<&'a str>,
-    specialty_count: usize,
-}
-
-impl<'a> CityDistrictDiscovery<'a> {
-    fn new(
-        catalog: &'a DistrictDiscovery<'a>,
-        rules: &'a Ruleset,
-        map: &PlacementMap<'a>,
-        city: CityId,
-        compiled: &CompiledDistricts<'a>,
-    ) -> Self {
-        let mut placed = BTreeMap::new();
-        let mut present_families = BTreeSet::new();
-        let mut specialty_count = 0;
-        for (&id, d) in map.districts.iter().filter(|(_, d)| d.city == city) {
-            if d.construction == ConstructionStatus::Placed
-                && let Some(kind) = d.installed_kind
-            {
-                // Keep the first district in stable ID order, as a scan would.
-                placed.entry((d.plot, kind)).or_insert(id);
-            }
-            if let Ok(family) =
-                civilization::infrastructure::root(rules, ContentKind::District, d.kind)
-            {
-                present_families.insert(family);
-            }
-            if d.installed_kind
-                .is_some_and(|kind| compiled.definition(kind).specialty)
-            {
-                specialty_count += 1;
-            }
-        }
-        Self {
-            catalog,
-            placed,
-            present_families,
-            specialty_count,
-        }
-    }
 }
 
 fn district_unlock(
@@ -1692,19 +1409,11 @@ fn district_placement<'a>(
         city_facts,
         facts,
         map,
-        district_discovery,
         ..
     } = *context;
     let (rules, player) = (content.rules, content.player);
-    let catalog = district_discovery.map(|d| d.catalog);
-    let disclosed = catalog.and_then(|d| d.unlocked.get(kind));
-    let def = if let Some(disclosed) = disclosed {
-        disclosed.def
-    } else {
-        let def = rules.districts.get(kind).ok_or("unknown district")?;
-        district_unlock(content, kind, &def.requirements)?;
-        def
-    };
+    let def = rules.districts.get(kind).ok_or("unknown district")?;
+    district_unlock(content, kind, &def.requirements)?;
     let distance = map.geometry.distance(c.plot, plot);
     if kind == "city_center" || !c.territory.contains(&plot) || distance.is_none_or(|d| d > 3) {
         return Err("invalid district plot".into());
@@ -1713,16 +1422,11 @@ fn district_placement<'a>(
         return Err("national park plot protected".into());
     }
     let existing = || map.districts.iter().filter(|(_, d)| d.city == city);
-    let placed = district_discovery.map_or_else(
-        || {
-            existing()
-                .find(|(_, d)| {
-                    d.plot == plot && d.kind == kind && d.construction == ConstructionStatus::Placed
-                })
-                .map(|(&id, _)| id)
-        },
-        |d| disclosed.and_then(|kind| d.placed.get(&(plot, kind.id)).copied()),
-    );
+    let placed = existing()
+        .find(|(_, d)| {
+            d.plot == plot && d.kind == kind && d.construction == ConstructionStatus::Placed
+        })
+        .map(|(&id, _)| id);
     if let Some(id) = placed {
         if map.contaminated.contains(&plot) {
             return Err("district construction is contaminated by fallout".into());
@@ -1737,20 +1441,12 @@ fn district_placement<'a>(
         }) { return Err("Canal site belongs to a wonder commitment".into()); }
         return Ok((Some(id), def));
     }
-    let family = disclosed.map_or_else(
-        || civilization::infrastructure::root(rules, ContentKind::District, kind).ok(),
-        |d| d.family,
-    );
+    let family = civilization::infrastructure::root(rules, ContentKind::District, kind).ok();
     let has_family = |family| {
-        district_discovery.map_or_else(
-            || {
-                existing().any(|(_, d)| {
-                    civilization::infrastructure::root(rules, ContentKind::District, d.kind).ok()
-                        == Some(family)
-                })
-            },
-            |d| d.present_families.contains(family),
-        )
+        existing().any(|(_, d)| {
+            civilization::infrastructure::root(rules, ContentKind::District, d.kind).ok()
+                == Some(family)
+        })
     };
     if crate::ordinary_content::government_plaza_district(rules, kind)
         && map.districts.values().any(|d| {
@@ -1785,19 +1481,12 @@ fn district_placement<'a>(
         return Err(format!("city already has a {other_name}"));
     }
     if def.specialty
-        && district_discovery.map_or_else(
-            || {
-                existing()
-                    .filter(|(_, d)| rules.districts.get(d.kind).is_some_and(|d| d.specialty))
-                    .count()
-            },
-            |d| d.specialty_count,
-        ) >= crate::city_economy::specialty_district_cap(c.population)
-            + catalog.map_or_else(
-                || civilization::traits::specialty_district_capacity_bonus(rules, player) as usize,
-                |d| d.specialty_capacity_bonus,
-            )
-            + city_facts.extra_specialty_districts as usize
+        && existing()
+            .filter(|(_, d)| rules.districts.get(d.kind).is_some_and(|d| d.specialty))
+            .count()
+            >= crate::city_economy::specialty_district_cap(c.population)
+                + civilization::traits::specialty_district_capacity_bonus(rules, player) as usize
+                + city_facts.extra_specialty_districts as usize
     {
         return Err("specialty district population limit".into());
     }
@@ -1805,24 +1494,15 @@ fn district_placement<'a>(
         return Err("district population requirement unmet".into());
     }
     use crate::civilization::traits::{Trait, has};
-    if def.specialty
-        && distance == Some(1)
-        && catalog.map_or_else(|| has(rules, player, Trait::Hallstatt), |d| d.hallstatt)
-    {
+    if def.specialty && distance == Some(1) && has(rules, player, Trait::Hallstatt) {
         return Err("Gaul specialty districts cannot adjoin a City Center".into());
     }
     civilization::complete::validate_new_district_owner(
         rules,
         kind,
-        catalog.map_or_else(
-            || has(rules, player, Trait::ReligiousConvert),
-            |d| d.religious_convert,
-        ),
+        has(rules, player, Trait::ReligiousConvert),
     )?;
-    let preserve_feature = catalog.map_or_else(
-        || has(rules, player, Trait::NineDragonRiverDelta),
-        |d| d.preserve_feature,
-    );
+    let preserve_feature = has(rules, player, Trait::NineDragonRiverDelta);
     let tile = map.tile(plot);
     check_feature_clearing(player, preserve_feature, facts, tile, uncertain)?;
     require(
@@ -2385,26 +2065,10 @@ fn checks_unit_supersession(city: &City, item: &Production, method: AcquisitionM
         )
 }
 
-/// A catalog unit has passed owner availability and prerequisites.
-#[derive(Clone, Copy)]
-struct ObservedUnit<'a> {
-    def: &'a UnitDef,
-    successors: &'a OnceCell<Vec<UnitOrder>>,
-    recruitment: Option<&'a Result<(), RecruitmentDenial>>,
-}
-
-#[derive(Clone, Copy)]
-enum EligibleCandidate<'a> {
-    Unit(ObservedUnit<'a>),
-    Building(IndexedBuilding<'a, 'a>),
-    Project(&'a ProjectDef),
-}
-
 fn eligibility(
     context: &ConstructionContext<'_>,
     item: &Production,
     method: AcquisitionMethod,
-    eligible_candidate: Option<EligibleCandidate<'_>>,
 ) -> Result<AcquisitionAssessment, String> {
     let ConstructionContext {
         content,
@@ -2416,10 +2080,6 @@ fn eligibility(
         ..
     } = *context;
     let (rules, player) = (content.rules, content.player);
-    let observed_unit = match eligible_candidate {
-        Some(EligibleCandidate::Unit(unit)) => Some(unit),
-        _ => None,
-    };
     let mut assessment = AcquisitionAssessment::default();
     let unknown = &mut assessment.uncertain;
     let scheduled = || {
@@ -2443,10 +2103,7 @@ fn eligibility(
     }
     let requirements = match item {
         Production::Unit(k) => {
-            let d = observed_unit
-                .map(|unit| unit.def)
-                .or_else(|| rules.units.get(k.as_str()))
-                .ok_or("unknown unit")?;
+            let d = rules.units.get(k.as_str()).ok_or("unknown unit")?;
             match (d.acquisition, method) {
                 (UnitAcquisition::Specialized, _) => {
                     return Err("unit requires its specialized acquisition action".into());
@@ -2466,9 +2123,7 @@ fn eligibility(
                 }
                 _ => {}
             }
-            let recruitment =
-                observed_unit.map_or_else(|| cf.unit_recruitment.get(k), |unit| unit.recruitment);
-            gate(recruitment, unknown)?;
+            gate(cf.unit_recruitment.get(k), unknown)?;
             // Selected orders finish even if capacity falls. Switching away retains the
             // bank but resuming is a new selection; simultaneous orders do not reserve slots.
             if d.can_trade
@@ -2488,18 +2143,16 @@ fn eligibility(
                         .into(),
                 );
             }
-            if observed_unit.is_none() {
-                let available = unit_economy::availability_with_content(content, k.as_str())
-                    .ok_or("unknown unit")?;
-                if !available.owned_identity {
-                    return Err("unit unavailable to this civilization".into());
-                }
-                if available.hard_obsolete {
-                    return Err("unit permanently obsolete".into());
-                }
-                if !available.unlocked {
-                    return Err("unit research requirements missing".into());
-                }
+            let available = unit_economy::availability_with_content(content, k.as_str())
+                .ok_or("unknown unit")?;
+            if !available.owned_identity {
+                return Err("unit unavailable to this civilization".into());
+            }
+            if available.hard_obsolete {
+                return Err("unit permanently obsolete".into());
+            }
+            if !available.unlocked {
+                return Err("unit research requirements missing".into());
             }
             if d.can_found && (player.kind != PlayerKind::Major || c.population < 2) {
                 return Err("settler requires major civilization and population two".into());
@@ -2533,8 +2186,6 @@ fn eligibility(
                 let derived;
                 let successors = if let Some(projected) = context.fundable_successors {
                     projected
-                } else if let Some(unit) = observed_unit {
-                    unit.successors.get_or_init(derive)
                 } else {
                     derived = derive();
                     &derived
@@ -2564,18 +2215,8 @@ fn eligibility(
             &d.requirements
         }
         Production::Building(k) => {
-            let indexed = match eligible_candidate {
-                Some(EligibleCandidate::Building(building)) => Some(building),
-                _ => None,
-            };
-            let d = match indexed {
-                Some(building) => building.definition,
-                None => rules.buildings.get(k).ok_or("unknown building")?,
-            };
-            let status = |buildings: &BuildingInventory| match indexed {
-                Some(building) => buildings.indexed_status(building.names, building.id),
-                None => buildings.status(k),
-            };
+            let d = rules.buildings.get(k).ok_or("unknown building")?;
+            let status = |buildings: &BuildingInventory| buildings.status(k);
             gate(cf.building_restrictions.get(k), unknown)?;
             if !content.available(ContentKind::Building, k) {
                 return Err("building unavailable to this civilization".into());
@@ -2758,11 +2399,7 @@ fn eligibility(
         }
         Production::Project(k) => {
             let kind = k.as_str();
-            let d = match eligible_candidate {
-                Some(EligibleCandidate::Project(definition)) => Some(definition),
-                _ => rules.projects.get(kind),
-            }
-            .ok_or("unknown project")?;
+            let d = rules.projects.get(kind).ok_or("unknown project")?;
             if facts.blocked_projects.contains(kind) {
                 return Err("production blocked by world congress".into());
             }
@@ -2844,7 +2481,7 @@ fn eligibility(
             return Ok(assessment);
         }
     };
-    if eligible_candidate.is_none() && !super::requirements_met(player, requirements) {
+    if !super::requirements_met(player, requirements) {
         return Err("acquisition prerequisites unmet".into());
     }
     if let AcquisitionMethod::Purchase { faith } = method
@@ -2981,17 +2618,6 @@ fn truth_deployment_occupants(rules: &Ruleset, game: &Game) -> Vec<DeploymentOcc
     )
 }
 
-fn observed_deployment_occupants(rules: &Ruleset, o: &Observation) -> Vec<DeploymentOccupant> {
-    deployment_occupants(
-        rules,
-        o.units
-            .iter()
-            .map(|(_, u)| (u.owner, u.plot, u.kind.as_str(), u.embarked, u.hp)),
-        o.great_person_occupants.iter().copied(),
-        |plot| crate::bridges::observed_deck(rules, o, plot),
-    )
-}
-
 fn deployment_occupancy_blocks(
     occupants: &[DeploymentOccupant],
     incoming: OccupancyLayer,
@@ -3090,13 +2716,6 @@ impl<'a> GreatPersonPlacement<'a> {
         }
     }
 
-    pub(crate) fn observed(rules: &Ruleset, o: &'a Observation) -> Option<Self> {
-        Some(Self {
-            map: observed_map(o, None)?,
-            occupants: observed_deployment_occupants(rules, o),
-        })
-    }
-
     fn candidates(
         &self,
         rules: &Ruleset,
@@ -3180,17 +2799,6 @@ impl<'a> GreatPersonPlacement<'a> {
             .find_map(|(plot, check)| (check == Check::Yes).then_some(plot))
     }
 
-    /// Some(false) for a known slot, Some(true) for a slot possibly under fog.
-    pub(crate) fn availability(
-        &self,
-        rules: &Ruleset,
-        city: &City,
-        admiral: bool,
-        source: Option<PlotId>,
-    ) -> Option<bool> {
-        Self::candidate_availability(self.candidates(rules, city, admiral, source))
-    }
-
     fn candidate_availability(candidates: impl Iterator<Item = (PlotId, Check)>) -> Option<bool> {
         let check = candidates.fold(Check::No, |prior, (_, check)| prior.or(check));
         match check {
@@ -3199,28 +2807,6 @@ impl<'a> GreatPersonPlacement<'a> {
             Check::No => None,
         }
     }
-}
-
-fn recruitment_deployment(
-    rules: &Ruleset,
-    c: &City,
-    key: &str,
-    air_deployment_plots: &BTreeSet<PlotId>,
-    map: &PlacementMap<'_>,
-    occupants: &[DeploymentOccupant],
-) -> Check {
-    if rules
-        .units
-        .get(key)
-        .is_some_and(|d| d.domain == Domain::Air)
-    {
-        return map.any(air_deployment_plots.iter().copied(), |plot| {
-            air_deployment_slot(c.owner, plot, map.tile(plot), occupants)
-        });
-    }
-    map.any(deployment_candidates(rules, c, key, map, true), |plot| {
-        deployment_slot(rules, c, key, map, occupants, plot)
-    })
 }
 
 pub(crate) fn project_resource_quote(
@@ -3311,9 +2897,8 @@ fn truth_acquisition_assessment(
         expedition_destination: expedition_destination(game),
         speed_percent,
         fundable_successors: Some(&successors),
-        district_discovery: None,
     };
-    let assessment = eligibility(&context, item, method, None)?;
+    let assessment = eligibility(&context, item, method)?;
     if let Some(reason) = assessment.uncertain {
         return Err(format!("incomplete placement context: {reason}"));
     }
@@ -3365,7 +2950,6 @@ pub fn canal_wonder_plans(
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
         fundable_successors: None,
-        district_discovery: None,
     };
     canal_plans(&context, plot).0
 }
@@ -3396,7 +2980,6 @@ pub(crate) fn truth_wonder_placement(
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
         fundable_successors: None,
-        district_discovery: None,
     };
     let mut uncertain = None;
     wonder_placement(&context, plot, kind, &mut uncertain)?;
@@ -3550,437 +3133,6 @@ fn truth_deployment(
             plot,
             air_base: None,
         })
-}
-
-/// Some(false) if a slot is known, Some(true) if one may exist under fog, None if blocked.
-pub(crate) fn observed_deployment(
-    rules: &Ruleset,
-    o: &Observation,
-    city: CityId,
-    c: &City,
-    key: &str,
-) -> Option<bool> {
-    let definition = rules.units.get(key)?;
-    let map = observed_map(o, None)?;
-    let occupants = observed_deployment_occupants(rules, o);
-    let slot = if definition.domain == Domain::Air {
-        let Some(facts) = o
-            .construction
-            .as_ref()
-            .and_then(|facts| facts.cities.get(&city))
-        else {
-            return Some(true);
-        };
-        recruitment_deployment(rules, c, key, &facts.air_deployment_plots, &map, &occupants)
-    } else {
-        map.any(deployment_candidates(rules, c, key, &map, false), |plot| {
-            // Remembered impassable land terrain still rules out Warrior Monk deployment.
-            if definition.domain == Domain::Land
-                && o.known_tiles
-                    .get(&plot)
-                    .is_some_and(|p| !land_deployment_terrain(p))
-            {
-                return Check::No;
-            }
-            deployment_slot(rules, c, key, &map, &occupants, plot)
-        })
-    };
-    match slot {
-        Check::Yes => Some(false),
-        Check::Unknown => Some(true),
-        Check::No => None,
-    }
-}
-
-/// Finite production and purchase choices and unconfirmed placements from actor knowledge.
-pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
-    observed_production_options_with_catalog(rules, o, None)
-}
-
-pub(crate) fn observed_production_options_with_catalog(
-    rules: &Ruleset,
-    o: &Observation,
-    catalog: Option<&ConstructionCatalog<'_, '_>>,
-) -> Vec<Family> {
-    use crate::production::{QueueEdit, can_swap_active, check_append, check_direct_selection};
-    let Some(facts) = o.construction.as_ref() else {
-        return Vec::new();
-    };
-    // Validate imported empire context once, never once per city/plot candidate.
-    let invalid_facts = (!facts
-        .district_pricing
-        .as_ref()
-        .is_some_and(|context| context.valid_for(rules, &o.player, o.player_id)))
-    .then(|| {
-        let mut facts = facts.clone();
-        facts.district_pricing = None;
-        facts
-    });
-    let facts = invalid_facts.as_ref().unwrap_or(facts);
-    let mut cities = o
-        .cities
-        .iter()
-        .filter_map(|(id, view)| {
-            let city = view.owned.as_ref().filter(|c| c.owner == o.player_id)?;
-            Some((id, city, facts.cities.get(id)?))
-        })
-        .peekable();
-    if cities.peek().is_none() {
-        return Vec::new();
-    }
-    let standalone_districts;
-    let compiled_districts = if let Some(catalog) = catalog {
-        catalog.districts()
-    } else {
-        standalone_districts = CompiledDistricts::new(rules, None);
-        &standalone_districts
-    };
-    let Some(map) = observed_map(o, Some(compiled_districts)) else {
-        return Vec::new();
-    };
-    let content = ContentAccess::indexed(rules, &o.player);
-    // Apply the owner-wide prerequisites before expanding the catalog into
-    // per-city candidates.
-    let non_spatial_items: Vec<_> = non_spatial_catalog(rules, &content, catalog, None).collect();
-    let prerequisites_met = |requirements| super::requirements_met(&o.player, requirements);
-    // These gates apply to new sites and to existing commitments. Apply them
-    // once per observation before expanding each catalog key across territory.
-    let district_discovery = DistrictDiscovery::new(&content, compiled_districts);
-    let wonders: Vec<_> = rules
-        .wonders
-        .iter()
-        .filter(|(kind, def)| {
-            !facts.completed_wonders.contains(*kind)
-                && prerequisites_met(&def.requirements)
-                && facts.start_era.allows_wonder(rules, def)
-        })
-        .map(|(kind, _)| {
-            (
-                kind,
-                crate::canals::is_panama(rules, kind),
-                crate::bridges::is_bridge(rules, kind),
-            )
-        })
-        .collect();
-    let occupants = observed_deployment_occupants(rules, o);
-    let expedition_destination = o
-        .expedition_destination_hundredths
-        .unwrap_or(ExpeditionDestination::STANDARD);
-    let mut out = Vec::new();
-    for (city, c, cf) in cities {
-        let city_districts =
-            CityDistrictDiscovery::new(&district_discovery, rules, &map, *city, compiled_districts);
-        let context = ConstructionContext {
-            content: &content,
-            city_id: *city,
-            city: c,
-            city_facts: cf,
-            facts,
-            map: &map,
-            expedition_destination,
-            speed_percent: o.game_speed_percent.unwrap_or(100),
-            fundable_successors: None,
-            district_discovery: Some(&city_districts),
-        };
-        let mut items = Vec::new();
-        for &plot in &c.territory {
-            for (&kind, district) in &district_discovery.unlocked {
-                if !district.def.naval_passage {
-                    items.push(Production::District {
-                        kind: kind.into(),
-                        plot,
-                        layout: DistrictLayout::SinglePlot,
-                    });
-                } else if let Some(d) = map.districts.values().find(|d| {
-                    d.plot == plot && d.city == *city && d.installed_kind == Some(district.id)
-                }) {
-                    items.push(Production::District {
-                        kind: kind.into(),
-                        plot,
-                        layout: d.layout.clone(),
-                    });
-                } else if let Some(pairs) =
-                    crate::canals::ordinary_port_pairs(map.geometry, plot, None, |id| {
-                        map.tile(id).cloned()
-                    })
-                {
-                    items.extend(pairs.into_iter().map(|ports| Production::District {
-                        kind: kind.into(),
-                        plot,
-                        layout: DistrictLayout::NavalPassage { ports },
-                    }));
-                }
-            }
-        }
-        for &plot in &c.territory {
-            for &(kind, panama, bridge) in &wonders {
-                if panama {
-                    items.extend(canal_plans(&context, plot).0.into_iter().map(|plan| {
-                        Production::Wonder {
-                            kind: kind.clone(),
-                            plot,
-                            layout: WonderLayout::Canal(plan),
-                        }
-                    }));
-                } else if bridge && !facts.wonder_sites.contains_key(&plot) {
-                    let axes = crate::bridges::axes(map.geometry, plot, |id| map.tile(id).cloned())
-                        .unwrap_or_else(|| vec![0, 1, 2]);
-                    items.extend(axes.into_iter().map(|axis| Production::Wonder {
-                        kind: kind.clone(),
-                        plot,
-                        layout: WonderLayout::Bridge { axis },
-                    }));
-                } else {
-                    let layout = if bridge {
-                        facts.wonder_sites[&plot].layout.clone()
-                    } else {
-                        WonderLayout::SinglePlot
-                    };
-                    items.push(Production::Wonder {
-                        kind: kind.clone(),
-                        plot,
-                        layout,
-                    });
-                }
-            }
-        }
-        for (id, d) in &map.districts {
-            if d.city == *city && d.pillaged {
-                items.push(Production::Repair(crate::tactics::RepairTarget::District(
-                    *id,
-                )));
-            }
-        }
-        for (id, d) in &map.districts {
-            if d.city == *city
-                && let Some(buildings) = d.buildings
-            {
-                for building in buildings.pillaged() {
-                    items.push(Production::Repair(crate::tactics::RepairTarget::Building {
-                        district: *id,
-                        building: building.clone(),
-                    }));
-                }
-            }
-        }
-        let edit_queue = |edit| Command::EditProductionQueue { city: *city, edit };
-        let queue = &c.production_bank.queue;
-        let mut queue_edits = Vec::new();
-        if c.production.is_some() {
-            queue_edits.push(edit_queue(QueueEdit::RemoveActive));
-        }
-        for index in 0..queue.len() as u8 {
-            queue_edits.push(edit_queue(QueueEdit::Remove { index }));
-            let item = &queue[usize::from(index)];
-            if can_swap_active(rules, c, item)
-                && let Ok(assessment) =
-                    eligibility(&context, item, AcquisitionMethod::QueuePromotion, None)
-                && assessment.uncertain.is_none()
-            {
-                queue_edits.push(edit_queue(QueueEdit::SwapActive { index }));
-            }
-            for to in 0..queue.len() as u8 {
-                if to != index {
-                    queue_edits.push(edit_queue(QueueEdit::Move { from: index, to }));
-                }
-            }
-        }
-        if c.production.is_none()
-            && let Some(head) = queue.first()
-            && let Ok(assessment) =
-                eligibility(&context, head, AcquisitionMethod::QueuePromotion, None)
-            && assessment.uncertain.is_none()
-        {
-            queue_edits.push(edit_queue(QueueEdit::Retry));
-        }
-        let starting = c.production.is_none() && queue.is_empty();
-        let retained = cf.resource_retained_percent.unwrap_or(100);
-        for (item, definition) in non_spatial_items
-            .iter()
-            .map(|(item, definition)| (item, definition))
-            .chain(items.iter().map(|item| (item, &CatalogDefinition::Other)))
-        {
-            // Funding depends on the rank and resource discount. Share the
-            // undiscounted result across cities, and share other results only
-            // across methods for this city and order.
-            let local_successors = OnceCell::new();
-            let eligible_candidate = match (item, definition) {
-                (
-                    Production::Unit(order),
-                    CatalogDefinition::Unit {
-                        definition,
-                        successors: shared_successors,
-                    },
-                ) => {
-                    let recruitment = cf.unit_recruitment.get(order);
-                    if recruitment.is_some_and(Result::is_err) {
-                        continue;
-                    }
-                    Some(EligibleCandidate::Unit(ObservedUnit {
-                        def: definition,
-                        recruitment,
-                        successors: if retained == 100 && !cf.has_military_academy {
-                            shared_successors
-                        } else {
-                            &local_successors
-                        },
-                    }))
-                }
-                (_, CatalogDefinition::Building(building)) => {
-                    Some(EligibleCandidate::Building(*building))
-                }
-                (_, CatalogDefinition::Project(definition)) => {
-                    Some(EligibleCandidate::Project(definition))
-                }
-                _ => None,
-            };
-            let spatial = spatial_site(item).is_some();
-            let can_append = check_append(rules, c, item).is_ok();
-            let append_order = || edit_queue(QueueEdit::Append { item: item.clone() });
-            if can_append
-                && !starting
-                && !spatial
-                && let Ok(assessment) =
-                    eligibility(&context, item, AcquisitionMethod::Queue, eligible_candidate)
-            {
-                if let Some(reason) = assessment.uncertain {
-                    out.push(Family {
-                        availability: Availability::Conditional { reason },
-                        resolves: Vec::new(),
-                        choices: ActionFamily::Base(vec![append_order()]),
-                    });
-                } else {
-                    queue_edits.push(append_order());
-                }
-            }
-            let purchases = match item {
-                Production::District { .. } => {
-                    [cf.district_purchase.map(|terms| terms.currency), None]
-                }
-                Production::Unit(_) | Production::Building(_) => {
-                    let prices = item_key(item).and_then(|key| cf.prices.get(&key));
-                    // Keep both currencies when the quote is missing. Eligibility
-                    // marks those choices conditional if all other checks pass.
-                    [
-                        prices
-                            .is_none_or(|p| p.gold.is_some_and(|cost| cost <= o.player.gold))
-                            .then_some(Currency::Gold),
-                        prices
-                            .is_none_or(|p| p.faith.is_some_and(|cost| cost <= o.player.faith))
-                            .then_some(Currency::Faith),
-                    ]
-                }
-                _ => [None, None],
-            };
-            let methods = std::iter::once(AcquisitionMethod::Selection).chain(
-                purchases
-                    .into_iter()
-                    .flatten()
-                    .map(|currency| AcquisitionMethod::Purchase {
-                        faith: currency == Currency::Faith,
-                    }),
-            );
-            for method in methods {
-                if matches!(method, AcquisitionMethod::Selection)
-                    && (c.production.as_ref() == Some(item)
-                        || check_direct_selection(rules, c, item).is_err())
-                {
-                    continue;
-                }
-                let Ok(assessment) = eligibility(&context, item, method, eligible_candidate) else {
-                    continue;
-                };
-                let mut uncertain = assessment.uncertain;
-                let command = match method {
-                    AcquisitionMethod::Selection => Command::SetProduction {
-                        city: *city,
-                        production: item.clone(),
-                    },
-                    AcquisitionMethod::Production
-                    | AcquisitionMethod::UpdatingUnit
-                    | AcquisitionMethod::Queue
-                    | AcquisitionMethod::QueuePromotion => {
-                        unreachable!("handled outside the selection and purchase choices")
-                    }
-                    AcquisitionMethod::Purchase { faith } => {
-                        let budget = if faith { o.player.faith } else { o.player.gold };
-                        if assessment
-                            .district_purchase
-                            .is_some_and(|plan| plan.currency_cost > budget)
-                        {
-                            continue;
-                        }
-                        if let Production::Unit(key) = item {
-                            match recruitment_deployment(
-                                rules,
-                                c,
-                                key.as_str(),
-                                &cf.air_deployment_plots,
-                                &map,
-                                &occupants,
-                            ) {
-                                Check::No => continue,
-                                Check::Unknown => {
-                                    uncertain.get_or_insert(
-                                        "unit deployment depends on stale or unknown plots".into(),
-                                    );
-                                }
-                                Check::Yes => {}
-                            }
-                        }
-                        Command::Purchase {
-                            city: *city,
-                            item: item.clone(),
-                            currency: if faith {
-                                Currency::Faith
-                            } else {
-                                Currency::Gold
-                            },
-                        }
-                    }
-                };
-                let resolves = if matches!(command, Command::SetProduction { .. })
-                    && o.pending_obligations
-                        .contains(&Obligation::Production(*city))
-                {
-                    vec![Obligation::Production(*city)]
-                } else {
-                    Vec::new()
-                };
-                let mut choices = vec![command];
-                if matches!(method, AcquisitionMethod::Selection)
-                    && can_append
-                    && (starting || spatial)
-                {
-                    if !starting && uncertain.is_none() && !assessment.dam_river_unconfirmed {
-                        queue_edits.push(append_order());
-                    } else {
-                        choices.push(append_order());
-                    }
-                }
-                out.push(Family {
-                    availability: match uncertain {
-                        Some(reason) if spatial => Availability::Unconfirmed { reason },
-                        Some(reason) => Availability::Conditional { reason },
-                        None if assessment.dam_river_unconfirmed => Availability::Conditional {
-                            reason: DAM_RIVER_UNCONFIRMED.into(),
-                        },
-                        None => Availability::Known,
-                    },
-                    resolves,
-                    choices: ActionFamily::Base(choices),
-                });
-            }
-        }
-        if !queue_edits.is_empty() {
-            out.push(Family {
-                availability: Availability::Known,
-                resolves: Vec::new(),
-                choices: ActionFamily::Base(queue_edits),
-            });
-        }
-    }
-    out
 }
 
 #[cfg(test)]
