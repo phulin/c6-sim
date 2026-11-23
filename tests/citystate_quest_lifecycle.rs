@@ -766,12 +766,22 @@ fn world_era_rechecks_the_prophet_pool_and_preserves_an_active_candidate() {
         let mut s = fixture();
         s.game.world.era = Era::Renaissance;
         if !has_active_candidate {
-            s.game
-                .systems
-                .culture
-                .people_effects
-                .races
-                .remove(&Class::Prophet);
+            let class = Class::Prophet;
+            let opening = culture::candidate(&s.game, class).unwrap().id.clone();
+            let pass = Command::System(SystemCommand::Culture(culture::Command::Pass { class }));
+            for actor in [A, B] {
+                s.game.active_player = actor;
+                fund_candidate(&mut s, actor, class);
+                s.execute(actor, pass.clone()).unwrap();
+            }
+            let people = &s.game.systems.culture.people_effects;
+            assert!(s.game.systems.culture.skipped.contains(&opening));
+            assert!(!people.races.contains_key(&class));
+            assert!(people.race_rng.contains_key(&class));
+            assert_eq!(
+                culture::candidate(&s.game, class).unwrap().era,
+                Era::Renaissance
+            );
         }
         let quest = Quest::RecruitGreatPerson(Class::Prophet);
         issue(&mut s, A, quest.clone());
