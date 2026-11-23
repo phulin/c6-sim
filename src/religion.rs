@@ -768,8 +768,8 @@ fn wonder_founding_site(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId
         .get(plot)
         .and_then(|p| p.wonder.as_ref())
         .is_some_and(|key| {
-            game.world.wonders.get(key.as_str()) == Some(&city)
-                && rules.wonders.get(key).is_some_and(|w| {
+            game.world.wonders.get(key) == Some(&city)
+                && rules.wonders.get(key.as_str()).is_some_and(|w| {
                     w.effects
                         .contains(&crate::ordinary_content::WonderEffect::ProphetFoundingSite)
                 })

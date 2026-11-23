@@ -4,7 +4,7 @@ use crate::ids::Id;
 use std::{borrow::Borrow, sync::Arc};
 
 rule_kind!(
-    /// The ruleset key shared by world wonder orders, sites, and ownership.
+    /// The ruleset key shared by world wonder orders, sites, plots, and ownership.
     WonderKind,
     WonderTypeId,
     WonderTypeNames
@@ -79,9 +79,9 @@ mod tests {
     use super::*;
     use crate::{
         action_space::{ActionFamily, Availability},
-        engine::{Command, Simulator, complete_city_production},
+        engine::{Command, Simulator, complete_city_production, transfer_city},
         ids::CityId,
-        model::{Game, Production, WonderLayout},
+        model::{Game, PlayerKind, Plot, Production, WonderLayout},
         production::{self, ConstructionStatus, QueueEdit},
         rules::rule_keys::RuleKey,
         setup::{GameConfig, new_game},
@@ -145,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn wonder_commands_bind_saved_orders_and_their_physical_reservation() {
+    fn wonder_commands_bind_orders_and_live_and_remembered_sites() {
         let key = "authored_world_wonder";
         let mut rules = Ruleset::stock();
         rules.wonders.insert(
@@ -295,6 +295,60 @@ mod tests {
         assert_eq!(
             crate::query::can_produce(&reloaded.rules, &reloaded.game, city, &order).unwrap_err(),
             "wonder already completed",
+        );
+
+        let check_plot = |tile: &Plot, names: &Arc<WonderTypeNames>| {
+            assert_eq!(
+                tile.wonder.as_ref().unwrap().0.bound_id(names),
+                names.resolve(key)
+            );
+        };
+        check_plot(reloaded.game.board.get(plot).unwrap(), names);
+
+        crate::visibility::refresh_visibility(&reloaded.rules, &mut reloaded.game);
+        let remembered = |game: &Game| game.players.get(actor).unwrap().known_plots.clone();
+        let remembered_plots = remembered(&reloaded.game);
+        check_plot(
+            &remembered_plots[&plot],
+            reloaded.game.systems.wonder_types.as_ref().unwrap(),
+        );
+        let _ = reloaded.decision_session();
+        assert!(std::ptr::eq(
+            &*remembered_plots,
+            &*remembered(&reloaded.game)
+        ));
+
+        let json = reloaded.snapshot_json().unwrap();
+        let snapshot: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let named: Game = serde_json::from_value(snapshot["game"].clone()).unwrap();
+        for tile in [named.board.get(plot).unwrap(), &remembered(&named)[&plot]] {
+            assert!(matches!(tile.wonder.as_ref().unwrap().0, RuleKey::Named(_)));
+        }
+        let mut restored =
+            Simulator::from_snapshot_json(Arc::clone(&reloaded.rules), &json).unwrap();
+        assert_eq!(restored.snapshot_json().unwrap(), json);
+        let names = Arc::clone(restored.game.systems.wonder_types.as_ref().unwrap());
+        check_plot(restored.game.board.get(plot).unwrap(), &names);
+        check_plot(&remembered(&restored.game)[&plot], &names);
+
+        let recipient = restored
+            .game
+            .players
+            .iter()
+            .find(|&(id, player)| id != actor && player.kind == PlayerKind::Major)
+            .unwrap()
+            .0;
+        transfer_city(&restored.rules, &mut restored.game, city, recipient).unwrap();
+        let tile = restored.game.board.get(plot).unwrap();
+        assert_eq!(tile.owner, Some(recipient));
+        check_plot(tile, &names);
+        assert_eq!(
+            restored
+                .game
+                .world
+                .wonders
+                .get(tile.wonder.as_ref().unwrap()),
+            Some(&city)
         );
     }
 }

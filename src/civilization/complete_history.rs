@@ -737,7 +737,7 @@ pub(crate) fn culture_bomb_plots(
             || tile
                 .wonder
                 .as_ref()
-                .is_some_and(|key| g.world.wonders.contains_key(key.as_str()))
+                .is_some_and(|key| g.world.wonders.contains_key(key))
         {
             continue;
         }

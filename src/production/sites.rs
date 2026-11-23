@@ -95,7 +95,7 @@ pub(crate) fn complete_wonder_site(
     );
     site.kind = kind.clone();
     site.status = ConstructionStatus::Complete;
-    game.board.get_mut(plot).unwrap().wonder = Some(kind.as_str().to_owned());
+    game.board.get_mut(plot).unwrap().wonder = Some(kind.clone());
 }
 
 /// Destruction removes a physical footprint and its matching commitment. Historical
@@ -156,7 +156,7 @@ pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), 
     // their typed physical connection; terrain and completion alone are insufficient.
     for (index, tile) in game.board.plots.iter().enumerate() {
         if let Some(kind) = &tile.wonder
-            && rules.wonders.get(kind).is_some_and(|definition| {
+            && rules.wonders.get(kind.as_str()).is_some_and(|definition| {
                 definition
                     .effects
                     .contains(&crate::ordinary_content::WonderEffect::Canals)
@@ -166,7 +166,7 @@ pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), 
             if !game.world.wonder_sites.get(&plot).is_some_and(|site| {
                 site.kind == *kind
                     && site.status == ConstructionStatus::Complete
-                    && game.world.wonders.get(kind.as_str()) == Some(&site.city)
+                    && game.world.wonders.get(kind) == Some(&site.city)
                     && matches!(&site.layout, WonderLayout::Canal(_))
             }) {
                 return Err(
@@ -202,7 +202,7 @@ pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), 
                 }
             }
             ConstructionStatus::Complete => {
-                if tile.wonder.as_deref() != Some(site.kind.as_str())
+                if tile.wonder.as_ref() != Some(&site.kind)
                     || game.world.wonders.get(&site.kind) != Some(&site.city)
                     || c.production_bank.investment(&target).is_some()
                 {

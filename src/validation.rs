@@ -152,7 +152,7 @@ fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
             let city = game
                 .world
                 .wonders
-                .get(kind.as_str())
+                .get(kind)
                 .and_then(|id| game.cities.get(*id));
             require(
                 city.is_some_and(|c| plot.owner == Some(c.owner) && c.territory.contains(&id)),
@@ -181,7 +181,7 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
     }
     if let Some(kind) = &plot.wonder {
         require(
-            rules.wonders.contains_key(kind),
+            rules.wonders.contains_key(kind.as_str()),
             format!("unknown wonder {kind}"),
         )?;
     }

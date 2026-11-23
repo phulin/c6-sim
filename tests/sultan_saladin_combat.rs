@@ -443,7 +443,7 @@ fn same_surface_support_follows_bridge_and_canal_connections() {
         );
         let tile = g.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Coast;
-        tile.wonder = Some(kind);
+        tile.wonder = Some(kind.into());
         assert_eq!(c6_sim::bridges::land_edge(&r, &g, plot, target), connects);
         check_strength(r, g, a, b, 1, if connects { 2 } else { 0 });
 

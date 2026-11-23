@@ -624,7 +624,7 @@ impl Simulator {
         let research = Compiled::new(&self.rules, &self.game);
         research.bind_membership(&mut self.game);
         self.game.bind_district_types(&self.rules);
-        self.game.bind_wonder_types(&self.rules);
+        self.game.ensure_wonder_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
         let resource_names = self.game.ensure_resource_types(&self.rules);
         self.game.ensure_improvement_types(&self.rules);

@@ -122,9 +122,9 @@ pub fn naval_passage(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
         .is_some_and(|d| {
             d.plot == plot && is_canal(rules, &d.kind) && crate::production::district_operational(d)
         })
-        || p.wonder.as_ref().is_some_and(|kind| {
-            is_panama(rules, kind) && game.world.wonders.contains_key(kind.as_str())
-        })
+        || p.wonder
+            .as_ref()
+            .is_some_and(|kind| is_panama(rules, kind) && game.world.wonders.contains_key(kind))
 }
 
 pub(crate) fn disclosed_naval_passage(

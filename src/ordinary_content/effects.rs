@@ -501,7 +501,8 @@ pub(crate) fn amenities_without_luxuries_or_modifiers(
         + regional_buildings.unwrap_or_else(|| regional_building_amenities(rules, game, city))
 }
 pub fn wonder_plot(game: &Game, city: CityId, key: &str) -> Option<PlotId> {
-    if game.world.wonders.get(key) != Some(&city) {
+    let (kind, owner) = game.world.wonders.get_key_value(key)?;
+    if *owner != city {
         return None;
     }
     game.cities
@@ -512,7 +513,7 @@ pub fn wonder_plot(game: &Game, city: CityId, key: &str) -> Option<PlotId> {
         .find(|&plot| {
             game.board
                 .get(plot)
-                .is_some_and(|p| p.wonder.as_deref() == Some(key))
+                .is_some_and(|p| p.wonder.as_ref() == Some(kind))
         })
 }
 pub fn district_adjacency_percent(

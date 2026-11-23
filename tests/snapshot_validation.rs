@@ -414,7 +414,7 @@ fn placed_wonders_require_consistent_unique_city_links() {
         .find(|&&p| p != plot && p != city.plot)
         .unwrap();
     let kind = sim.rules.wonders.keys().next().unwrap().clone();
-    sim.game.board.get_mut(plot).unwrap().wonder = Some(kind.clone());
+    sim.game.board.get_mut(plot).unwrap().wonder = Some((&kind).into());
     sim.game.world.wonders.insert((&kind).into(), city_id);
     validate_game(&sim.rules, &sim.game).unwrap();
     let json = sim.snapshot_json().unwrap();
@@ -438,7 +438,7 @@ fn placed_wonders_require_consistent_unique_city_links() {
     validate_game(&sim.rules, &game).unwrap();
 
     let mut game = sim.game.clone();
-    game.board.get_mut(other).unwrap().wonder = Some(kind.clone());
+    game.board.get_mut(other).unwrap().wonder = Some((&kind).into());
     assert!(validate_game(&sim.rules, &game).is_err());
     let mut game = sim.game.clone();
     game.world.wonders.remove(kind.as_str());

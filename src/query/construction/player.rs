@@ -493,8 +493,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                             .is_some_and(WonderDef::has_bridge_layout)
                         && matches!(site.layout, WonderLayout::Bridge { .. })
                         && self.actor.known_plots.get(&plot).is_some_and(|p| {
-                            p.wonder.as_deref() == Some(site.kind.as_str())
-                                && p.terrain == TileTerrain::Coast
+                            p.wonder.as_ref() == Some(&site.kind) && p.terrain == TileTerrain::Coast
                         })
                 })
             },

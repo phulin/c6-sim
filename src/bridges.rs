@@ -71,7 +71,7 @@ pub fn deck(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
     game.world.wonder_sites.get(&plot).is_some_and(|site| {
         site_endpoints(rules, game.board.geometry(), plot, site).is_some()
             && game.board.get(plot).is_some_and(|p| {
-                p.terrain == Terrain::Coast && p.wonder.as_deref() == Some(site.kind.as_str())
+                p.terrain == Terrain::Coast && p.wonder.as_ref() == Some(&site.kind)
             })
             && game.world.wonders.get(&site.kind) == Some(&site.city)
     })
@@ -130,7 +130,7 @@ pub(crate) fn known_land_edge(
             center: player
                 .known_plots
                 .get(&center)
-                .filter(|p| site.is_some_and(|s| p.wonder.as_deref() == Some(s.kind.as_str()))),
+                .filter(|p| site.is_some_and(|s| p.wonder.as_ref() == Some(&s.kind))),
             end: player.known_plots.get(&end),
             endpoints: site.and_then(|s| site_endpoints(rules, game.board.geometry(), center, s)),
         }
@@ -186,7 +186,7 @@ pub(crate) fn disclosed_deck(
         site.status == crate::production::ConstructionStatus::Complete
             && is_bridge(rules, &site.kind)
             && matches!(site.layout, WonderLayout::Bridge { .. })
-            && tile.wonder.as_deref() == Some(site.kind.as_str())
+            && tile.wonder.as_ref() == Some(&site.kind)
             && tile.terrain == Terrain::Coast
     })
 }
@@ -240,7 +240,7 @@ mod traversal_tests {
         };
         *game.board.get_mut(center).unwrap() = Plot {
             terrain: Terrain::Coast,
-            wonder: Some(site.kind.as_str().to_owned()),
+            wonder: Some(site.kind.clone()),
             ..Default::default()
         };
         for end in ends {

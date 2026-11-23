@@ -121,7 +121,7 @@ mod tests {
             let kind = String::from("golden_gate_bridge");
             let tile = game.board.get_mut(plot).unwrap();
             tile.terrain = Terrain::Coast;
-            tile.wonder = Some(kind.clone());
+            tile.wonder = Some((&kind).into());
             game.world.wonders.insert((&kind).into(), CityId(0));
             game.world.wonder_sites.insert(
                 plot,

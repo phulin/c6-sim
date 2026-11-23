@@ -201,7 +201,8 @@ fn slot_plot(game: &Game, actor: PlayerId, city: &City, slot: &Slot) -> PlotId {
         .and_then(|_| {
             game.board.ids().find(|&id| {
                 game.board.get(id).is_some_and(|tile| {
-                    tile.owner == Some(actor) && tile.wonder.as_ref() == Some(&slot.building)
+                    tile.owner == Some(actor)
+                        && tile.wonder.as_deref() == Some(slot.building.as_str())
                 })
             })
         })

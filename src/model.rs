@@ -152,7 +152,7 @@ pub struct Plot {
     pub city: Option<CityId>,
     pub district: Option<DistrictId>,
     pub improvement: Option<Improvement>,
-    pub wonder: Option<Key>,
+    pub wonder: Option<WonderKind>,
     pub road: crate::RouteTier,
     /// Damage to the road or Railroad on this plot.
     #[serde(rename = "pillaged")]
@@ -1487,32 +1487,57 @@ impl Game {
                 names
             }
         };
+        for kind in self.plot_wonders_mut() {
+            kind.bind(&names);
+        }
+        self.bind_wonder_records(&names);
+    }
+
+    // Placement and observation retain the installed identities of live and remembered plots.
+    pub(crate) fn ensure_wonder_types(&mut self, rules: &Ruleset) {
+        let Some(names) = self
+            .systems
+            .wonder_types
+            .as_ref()
+            .filter(|names| names.matches(rules))
+            .cloned()
+        else {
+            self.bind_wonder_types(rules);
+            return;
+        };
+        self.bind_wonder_records(&names);
+    }
+
+    fn bind_wonder_records(&mut self, names: &Arc<WonderTypeNames>) {
         for site in self.world.wonder_sites.values_mut() {
-            site.kind.bind(&names);
+            site.kind.bind(names);
         }
         if self
             .world
             .wonders
             .keys()
-            .any(|kind| !kind.is_bound_to(&names))
+            .any(|kind| !kind.is_bound_to(names))
         {
             self.world.wonders = std::mem::take(&mut self.world.wonders)
                 .into_iter()
                 .map(|(mut kind, city)| {
-                    kind.bind(&names);
+                    kind.bind(names);
                     (kind, city)
                 })
                 .collect();
         }
         for (_, city) in self.cities.iter_mut() {
             for item in city.production_orders_mut() {
-                item.bind_wonder_kind(Some(&names));
+                item.bind_wonder_kind(Some(names));
             }
         }
     }
 
     pub(crate) fn unbind_wonder_types(&mut self) {
         self.systems.wonder_types = None;
+        for kind in self.plot_wonders_mut() {
+            kind.unbind();
+        }
         for site in self.world.wonder_sites.values_mut() {
             site.kind.unbind();
         }
@@ -1530,6 +1555,18 @@ impl Game {
                 }
             }
         }
+    }
+
+    fn plot_wonders_mut(&mut self) -> impl Iterator<Item = &mut WonderKind> {
+        self.board
+            .plots
+            .iter_mut()
+            .chain(
+                self.players
+                    .iter_mut()
+                    .flat_map(|(_, player)| player.known_plots.values_mut()),
+            )
+            .filter_map(|tile| tile.wonder.as_mut())
     }
 
     pub(crate) fn bind_unit_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {

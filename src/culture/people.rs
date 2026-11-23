@@ -2559,7 +2559,7 @@ fn activation_plot(rules: &Ruleset, game: &Game, d: &PersonDef, target: &Target)
             }
             if let Some(plot) = game.board.ids().find(|id| {
                 game.board.get(*id).is_some_and(|t| {
-                    t.owner == Some(city.owner) && t.wonder.as_ref() == Some(&s.building)
+                    t.owner == Some(city.owner) && t.wonder.as_deref() == Some(s.building.as_str())
                 })
             }) {
                 return Some(plot);

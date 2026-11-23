@@ -672,7 +672,7 @@ fn robot_bridge_arrival_matches_authoritative_nonembarking_surface() {
         },
     );
     s.game.board.get_mut(center).unwrap().terrain = Terrain::Coast;
-    s.game.board.get_mut(center).unwrap().wonder = Some(kind);
+    s.game.board.get_mut(center).unwrap().wonder = Some(kind.into());
     for (_, player) in s.game.players.iter_mut() {
         player
             .known_plots
