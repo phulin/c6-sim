@@ -1,7 +1,7 @@
 //! Ordinary unit attention and route orders.
 use crate::{
     engine::Command,
-    ids::{PlayerId, PlotId, UnitId},
+    ids::{PlayerId, UnitId},
     model::{Game, PlayerKind, StandingOrder, Unit},
     rules::{Domain, Ruleset, UnitClass, UnitDef},
     visibility,
@@ -283,9 +283,17 @@ fn prepare_attention(
     Ok(OrderEffect::Exhaust { order, fortify })
 }
 
-fn spots_hostile(game: &Game, unit: &Unit, spots: impl Fn(UnitId, PlotId) -> bool) -> bool {
+fn spots_hostile(
+    game: &Game,
+    owner: PlayerId,
+    sight: &visibility::UnitSight<'_>,
+    spots: impl Fn(UnitId, &Unit) -> bool,
+) -> bool {
+    let candidate_rows = sight.candidate_rows();
     game.units.iter().any(|(target, enemy)| {
-        crate::query::at_war(game, unit.owner, enemy.owner) && spots(target, enemy.plot)
+        candidate_rows.contains(&enemy.plot)
+            && crate::query::at_war(game, owner, enemy.owner)
+            && spots(target, enemy)
     })
 }
 
@@ -300,8 +308,8 @@ fn alert_spots_hostile(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) ->
         visibility::unit_sight(rules, game, id)
     };
     sight.is_some_and(|sight| {
-        spots_hostile(game, unit, |target, _| {
-            sight.spots(target)
+        spots_hostile(game, unit.owner, &sight, |target, enemy| {
+            sight.spots_unit(target, enemy)
                 // A visible change to the aircraft's order must not disclose units in fog.
                 && (!aircraft || visibility::unit_visible(rules, game, unit.owner, target))
         })
@@ -317,8 +325,8 @@ pub(crate) fn exploration_stop_reason(
 ) -> Option<&'static str> {
     let player = game.players.get(unit.owner)?;
     if visibility::unit_sight(rules, game, id).is_some_and(|sight| {
-        spots_hostile(game, unit, |target, plot| {
-            player.visible.contains(&plot) && sight.spots(target)
+        spots_hostile(game, unit.owner, &sight, |target, enemy| {
+            player.visible.contains(&enemy.plot) && sight.spots_unit(target, enemy)
         })
     }) {
         Some("a hostile unit is in sight")

@@ -1309,15 +1309,31 @@ impl<'a> UnitSight<'a> {
             .is_some_and(|distance| distance <= 1 || self.reveals_concealed())
     }
 
+    /// Horizontal wrap can shorten the distance between columns but leaves row distance unchanged.
+    pub(crate) fn candidate_rows(&self) -> std::ops::RangeInclusive<PlotId> {
+        let width = self.game.board.width;
+        let Some(row) = self.source.plot.0.checked_div(width) else {
+            return PlotId(0)..=PlotId(u32::MAX);
+        };
+        let first = row.saturating_sub(self.range) * width;
+        let last = row
+            .saturating_add(self.range)
+            .saturating_mul(width)
+            .saturating_add(width - 1);
+        PlotId(first)..=PlotId(last)
+    }
+
     pub(crate) fn spots(&self, target: UnitId) -> bool {
-        let Some(unit) = self
-            .game
+        self.game
             .units
             .get(target)
-            .filter(|unit| unit.kind != "spy")
-        else {
+            .is_some_and(|unit| self.spots_unit(target, unit))
+    }
+
+    pub(crate) fn spots_unit(&self, target: UnitId, unit: &Unit) -> bool {
+        if unit.kind == "spy" {
             return false;
-        };
+        }
         let Some(distance) = self.visible_distance(unit.plot) else {
             return false;
         };
@@ -1736,6 +1752,38 @@ mod tests {
             current.districts.current(district).unwrap().construction,
             crate::production::ConstructionStatus::Complete
         );
+    }
+
+    #[test]
+    fn sight_candidate_rows_include_wrapped_and_unwrapped_targets() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        for wrap in [false, true] {
+            game.board = crate::hex::Board::new(8, 9, wrap, Plot::default());
+            for from in game.board.ids() {
+                for range in [0, 1, 2, 3, u32::MAX] {
+                    let sight = UnitSight::from_source(
+                        &rules,
+                        &game,
+                        UnitId(0),
+                        SightSource {
+                            plot: from,
+                            line: SightLine::Flying,
+                        },
+                        range,
+                    );
+                    let rows = sight.candidate_rows();
+                    for target in game.board.ids() {
+                        let row_distance =
+                            (from.0 / game.board.width).abs_diff(target.0 / game.board.width);
+                        assert_eq!(rows.contains(&target), row_distance <= range);
+                        if game.board.distance(from, target).unwrap() <= range {
+                            assert!(rows.contains(&target));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
