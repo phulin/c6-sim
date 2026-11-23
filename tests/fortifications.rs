@@ -464,7 +464,7 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
     unit(&mut sim, actor.0, "archer", PlotId(39));
     let target = unit(&mut sim, 0, "warrior", plot);
     activate(&mut sim, actor);
-    sim.game.rng.gameplay.state = 20;
+    sim.game.rng.gameplay.state = 0;
 
     for command in [
         tactics::Command::CityRangedAttack { city, target },
@@ -990,7 +990,7 @@ fn city_melee_draws_retaliation_garrison_and_outer_defenses_in_order() {
         if siege_tower {
             unit(&mut sim, actor.0, "siege_tower", origin);
         }
-        sim.game.rng.gameplay.state = 42;
+        sim.game.rng.gameplay.state = 4640;
         let mut rng = sim.game.rng.clone();
         assert_eq!(
             [0; 3].map(|_| 24 + rng.gameplay.below(12).unwrap()),
@@ -1020,7 +1020,7 @@ fn city_outer_defenses_scale_damage_after_the_garrison_cap() {
     let defense = tactics::city_defense_strength(rules, &sim.game, city);
     rules.units.get_mut("warrior").unwrap().melee = defense + 50;
     let attacker = unit(&mut sim, 0, "warrior", origin);
-    sim.game.rng.gameplay.state = 5;
+    sim.game.rng.gameplay.state = 682;
     let mut expected_rng = sim.game.rng.clone();
     assert_eq!(
         [0; 3].map(|_| 24 + expected_rng.gameplay.below(12).unwrap()),
@@ -1076,7 +1076,7 @@ fn encampment_wall_percent_uses_capped_damage_and_can_round_to_zero() {
         };
 
         let attacker = unit(&mut sim, 0, kind, origin);
-        sim.game.rng.gameplay.state = 1586;
+        sim.game.rng.gameplay.state = 189;
         let mut expected_rng = sim.game.rng.clone();
         for _ in 0..draws {
             assert_eq!(24 + expected_rng.gameplay.below(12).unwrap(), 30);

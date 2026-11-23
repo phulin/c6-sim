@@ -984,11 +984,8 @@ pub fn next_border_tile(rules: &Ruleset, game: &Game, city: CityId) -> Option<Pl
 }
 
 fn select_border_tile(choices: &[PlotId], rng: &mut crate::rng::Rng) -> Option<PlotId> {
-    match choices {
-        [] => None,
-        [plot] => Some(*plot),
-        _ => Some(choices[rng.below(choices.len() as u32).unwrap() as usize]),
-    }
+    let index = rng.below(choices.len() as u32)? as usize;
+    Some(choices[index])
 }
 
 fn border_tile_choices(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> {

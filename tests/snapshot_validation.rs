@@ -30,6 +30,35 @@ fn simulator() -> Simulator {
     .unwrap();
     Simulator::new(rules, game).unwrap()
 }
+
+#[test]
+fn snapshot_preserves_the_current_gameplay_stream() {
+    let mut sim = simulator();
+    sim.game.rng.gameplay.below(216);
+    let mut snapshot: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let game = &snapshot["game"];
+    assert_eq!(game["seed"], 7);
+    assert_eq!(
+        game["rng"]["gameplay"]["native_state"],
+        sim.game.rng.gameplay.state
+    );
+    assert_ne!(sim.game.rng.gameplay.state, sim.game.seed);
+    let mut restored =
+        Simulator::from_snapshot_json(sim.rules.clone(), &snapshot.to_string()).unwrap();
+    assert_eq!(sim.game.rng, restored.game.rng);
+    for bound in [12, 1, 216, 5000] {
+        assert_eq!(
+            sim.game.rng.gameplay.below(bound),
+            restored.game.rng.gameplay.below(bound)
+        );
+    }
+    assert_eq!(sim.game.rng, restored.game.rng);
+
+    snapshot["game"]["rng"]["gameplay"] = serde_json::json!({ "state": 42 });
+    let mut legacy = Simulator::from_snapshot_json(sim.rules, &snapshot.to_string()).unwrap();
+    assert_eq!(legacy.game.rng.gameplay.below(12), Some(1));
+}
+
 #[track_caller]
 fn reject(change: impl FnOnce(&mut Value)) {
     let sim = simulator();

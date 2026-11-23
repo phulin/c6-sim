@@ -809,10 +809,13 @@ fn frontier_prefers_nearby_visible_resources_and_resolves_ties_across_wrap() {
         .technologies
         .insert("animal_husbandry".into());
     assert_eq!(pick(&game), Some(west));
+    assert_eq!(game.rng, initial_rng);
     let mut unique = game.clone();
     economy::grant_border_tiles(&rules, &mut unique, city, 1);
     assert_eq!(unique.board.get(west).unwrap().owner, Some(actor));
-    assert_eq!(unique.rng, initial_rng);
+    let mut after_single_draw = initial_rng.clone();
+    assert_eq!(after_single_draw.gameplay.below(1), Some(0));
+    assert_eq!(unique.rng, after_single_draw);
 
     let tile = game.board.get_mut(west).unwrap();
     tile.hills = true;
@@ -870,6 +873,8 @@ fn frontier_prefers_nearby_visible_resources_and_resolves_ties_across_wrap() {
     game.board.get_mut(ring_five).unwrap().owner = Some(actor);
     assert!(economy::eligible_border_tile(&game, city, ring_six, 6));
     assert_eq!(pick(&game), None);
+    economy::grant_border_tiles(&rules, &mut game, city, 1);
+    assert_eq!(game.rng, initial_rng);
 }
 #[test]
 fn adjacent_natural_wonders_reward_owned_and_unowned_plots_differently() {
@@ -895,7 +900,7 @@ fn adjacent_natural_wonders_reward_owned_and_unowned_plots_differently() {
     for plot in [east, west, wonder] {
         game.board.get_mut(plot).unwrap().owner = None;
     }
-    game.rng.gameplay.state = 0;
+    game.rng.gameplay.state = 2;
     assert_eq!(economy::next_border_tile(&rules, &game, city), Some(west));
     place_wonder(&mut game, NaturalWonder::FountainOfYouth, [wonder].into()).unwrap();
     game.board.get_mut(wonder).unwrap().owner = Some(other);

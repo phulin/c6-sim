@@ -61,7 +61,8 @@ pub struct GameConfig {
     pub disaster_intensity: DisasterIntensity,
     #[serde(default)]
     pub max_religions: Option<u32>,
-    /// Game Random Seed. Also initializes the map stream when `map_seed` is absent.
+    /// Game Random Seed. Gameplay uses the low 32 bits, including an explicit zero.
+    /// The full value initializes the map stream when `map_seed` is absent.
     pub seed: u64,
     /// Map Random Seed. Overrides the seed used to initialize the map stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]

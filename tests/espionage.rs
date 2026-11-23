@@ -159,7 +159,7 @@ fn mission_outcome_precedes_escape_and_interception_needs_no_route() {
     ] {
         let mut game = game.clone();
         game.rng.gameplay = (0..10_000)
-            .map(c6_sim::rng::Rng::new)
+            .map(c6_sim::rng::Rng::stock_gameplay)
             .find(|rng| {
                 let mut candidate = rng.clone();
                 candidate.below(216) == Some(roll) && candidate.below(100).unwrap() < 80

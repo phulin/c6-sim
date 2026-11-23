@@ -277,7 +277,7 @@ fn land_ranged_attacks_apply_the_naval_strength_penalty() {
         if attacker_kind == "quadrireme" {
             game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
         }
-        game.rng.gameplay.state = 42;
+        game.rng.gameplay.state = 4640;
         rules.units.get_mut(attacker_kind).unwrap().ranged = 40;
         rules.units.get_mut(defender_kind).unwrap().melee = 40;
         let attacker = unit(&rules, &mut game, 0, attacker_kind, from);
@@ -315,7 +315,7 @@ fn siege_bombard_strength_penalty_applies_to_land_units() {
         let from = PlotId(0);
         let to = game.board.neighbors(from)[0];
         game.board.get_mut(to).unwrap().terrain = terrain;
-        game.rng.gameplay.state = 42;
+        game.rng.gameplay.state = 4640;
         rules.units.get_mut("catapult").unwrap().bombard = 55;
         rules.units.get_mut(kind).unwrap().melee = 40;
         let attacker = unit(&rules, &mut game, 0, "catapult", from);
@@ -333,7 +333,7 @@ fn siege_bombard_strength_penalty_applies_to_land_units() {
             },
         )
         .unwrap();
-        // Seed 42 rolls 25 with a strength difference of -2 on land and +15 at sea.
+        // The base roll is 25 with a strength difference of -2 on land and +15 at sea.
         assert_eq!(
             sim.game.units.get(defender).unwrap().hp,
             100 - damage,
@@ -378,7 +378,7 @@ fn siege_bombard_uses_full_strength_against_city_and_encampment() {
         };
         // The empire's melee baseline gives both sites 40 Combat Strength on defense.
         rules.units.get_mut("catapult").unwrap().bombard = 40;
-        game.rng.gameplay.state = 42;
+        game.rng.gameplay.state = 4640;
         let attacker = unit(&rules, &mut game, 0, "catapult", from);
         let mut sim = Simulator {
             rules: Arc::new(rules),
@@ -405,7 +405,7 @@ fn siege_unit_defends_against_melee_at_full_strength() {
     let from = PlotId(0);
     let to = game.board.neighbors(from)[0];
     game.board.set_river(from, to, false);
-    game.rng.gameplay.state = 42;
+    game.rng.gameplay.state = 4640;
     rules.units.get_mut("catapult").unwrap().melee = 40;
     rules.units.get_mut("warrior").unwrap().melee = 40;
     let attacker = unit(&rules, &mut game, 0, "warrior", from);

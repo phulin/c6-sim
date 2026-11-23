@@ -149,18 +149,7 @@ fn weighted_choice<'a, T>(
     let total: i128 = entries.iter().map(|(_, weight)| i128::from(*weight)).sum();
     // The unused part of the draw is the final no-event ticket.
     let upper = u64::try_from(total.max(i128::from(total_floor))).ok()?;
-    let draw = if let Ok(upper) = u32::try_from(upper) {
-        u64::from(rng.below(upper)?)
-    } else {
-        let threshold = upper.wrapping_neg() % upper;
-        loop {
-            let draw = rng.next_u64();
-            if draw >= threshold {
-                break draw % upper;
-            }
-        }
-    };
-    let mut ticket = i128::from(draw);
+    let mut ticket = i128::from(rng.below_u64(upper)?);
     for (entry, weight) in entries {
         ticket -= i128::from(*weight);
         if ticket < 0 {
