@@ -186,6 +186,40 @@ pub const CITY_STATE_ROSTER: &[CityStateDefinition] = &[
     cs!("yerevan", "Yerevan", Religious, Yerevan, "base"),
     cs!("zanzibar", "Zanzibar", Trade, Zanzibar, "base"),
 ];
+/// Eligible identities in native Gathering Storm definition order.
+pub(crate) const STOCK_CITY_STATE_KEYS: &[&str] = &[
+    "brussels",
+    "buenos_aires",
+    "geneva",
+    "hattusa",
+    "hong_kong",
+    "bandar_brunei",
+    "jerusalem",
+    "kabul",
+    "kandy",
+    "kumasi",
+    "la_venta",
+    "mogadishu",
+    "mohenjo_daro",
+    "nan_madol",
+    "preslav",
+    "valletta",
+    "vilnius",
+    "yerevan",
+    "zanzibar",
+    "venice",
+    "anshan",
+    "akkad",
+    "bologna",
+    "cahokia",
+    "cardiff",
+    "fez",
+    "mexico_city",
+    "nazca",
+    "ngazargamu",
+    "rapa_nui",
+];
+
 pub fn city_state_definition(key: &str) -> Option<&'static CityStateDefinition> {
     CITY_STATE_ROSTER.iter().find(|d| d.key == key)
 }
@@ -1947,20 +1981,23 @@ pub fn citystate_route_resource_yields(
     }
     let mut y = Yields::ZERO;
     if has_suzerain_ability(game, o.owner, SuzerainAbility::Venice) {
-        y.gold += d
+        let luxuries = d
             .territory
             .iter()
-            .filter_map(|&id| game.board.get(id))
-            .filter_map(|p| p.resource.as_ref())
-            .filter(|k| {
-                rules
-                    .resources
-                    .get(k.as_str())
-                    .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
+            .filter(|&&id| {
+                game.board
+                    .distance(d.plot, id)
+                    .is_some_and(|distance| distance <= 3)
             })
-            .collect::<std::collections::BTreeSet<_>>()
-            .len() as i32
-            * 100;
+            .filter_map(|&id| {
+                game.board
+                    .get(id)
+                    .filter(|plot| plot.owner == Some(d.owner))
+            })
+            .filter_map(|plot| crate::query::revealed_tile_resource(rules, game, d.owner, plot))
+            .filter(|key| rules.resources[*key].class == crate::rules::ResourceClass::Luxury)
+            .count();
+        y.gold += luxuries as i32 * 100;
     }
     y.gold += o
         .territory

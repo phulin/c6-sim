@@ -1573,6 +1573,7 @@ fn assert_map_random_seed_reproduces_geography(rules: &Ruleset, map_profile: Map
         seed: 0,
         map_seed: Some(0),
         map_profile,
+        city_states: 0,
         world_age: WorldAge::Random,
         temperature: Temperature::Random,
         rainfall: Rainfall::Random,

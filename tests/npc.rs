@@ -112,9 +112,12 @@ fn village_moments(game: &Game) -> Vec<(PlayerId, PlotId, i32)> {
 }
 
 #[test]
-fn ordinary_setup_seeds_map_objects_before_research_layout_rng() {
+fn ordinary_setup_keeps_map_objects_separate_from_research_layout_rng() {
     let rules = Ruleset::stock();
-    let cfg = GameConfig::default();
+    let cfg = GameConfig {
+        seed: 591_941,
+        ..GameConfig::default()
+    };
     let game = new_game(&rules, cfg.clone()).unwrap();
     let replay = new_game(&rules, cfg.clone()).unwrap();
     assert!(!game.systems.npc.villages.is_empty());
@@ -132,7 +135,7 @@ fn ordinary_setup_seeds_map_objects_before_research_layout_rng() {
         }));
     }
     assert_eq!(game.rng, replay.rng);
-    let mut expected = RngStreams::new(cfg.seed).gameplay;
+    let mut expected = Rng::stock_gameplay(1_201_474_121);
     assert_eq!(
         game.research_layout,
         c6_sim::research::layout::generate(&rules, &mut expected).unwrap()

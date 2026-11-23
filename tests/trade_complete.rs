@@ -1154,6 +1154,96 @@ fn suzerain(g: &mut Game, key: &str) -> PlayerId {
     id
 }
 #[test]
+fn venice_grants_gold_for_each_revealed_destination_luxury_plot() {
+    let (mut rules, mut game, _, domestic, trader) = fixture(11);
+    let (owner, foreign_owner) = (PlayerId(0), PlayerId(1));
+    let foreign = city(&mut game, foreign_owner, PlotId(5));
+    rules.resources.get_mut("silk").unwrap().reveal_technology = Some("mining".into());
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("mining".into());
+
+    for (destination, plot, resource) in [
+        (foreign, PlotId(5), "diamonds"),
+        (foreign, PlotId(4), "diamonds"),
+        (foreign, PlotId(6), "silk"),
+        (foreign, PlotId(7), "wheat"),
+        (foreign, PlotId(1), "diamonds"), // Beyond the city's radius.
+        (domestic, PlotId(10), "diamonds"),
+    ] {
+        let city = game.cities.get_mut(destination).unwrap();
+        city.territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(city.owner);
+        tile.resource = Some(resource.into());
+    }
+    let unassigned = game.board.get_mut(PlotId(3)).unwrap();
+    unassigned.owner = Some(foreign_owner);
+    unassigned.resource = Some("diamonds".into());
+
+    let gold = |game: &Game, destination| {
+        trade::preview(&rules, game, owner, trader, destination)
+            .unwrap()
+            .yields
+            .gold
+    };
+    let foreign_base = gold(&game, foreign);
+    let domestic_base = gold(&game, domestic);
+    suzerain(&mut game, "venice");
+    assert_eq!(gold(&game, foreign) - foreign_base, 200);
+    assert_eq!(gold(&game, domestic), domestic_base);
+
+    game.players
+        .get_mut(foreign_owner)
+        .unwrap()
+        .technologies
+        .insert("mining".into());
+    assert_eq!(gold(&game, foreign) - foreign_base, 300);
+}
+
+#[test]
+fn mogadishu_protects_traders_from_sea_plunder_and_leaves_land_plunder_available() {
+    let (rules, mut game, _, destination, trader) = fixture(5);
+    let (owner, enemy) = (PlayerId(0), PlayerId(1));
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("celestial_navigation".into());
+    for index in 1..4 {
+        game.board.get_mut(PlotId(index)).unwrap().terrain = Terrain::Coast;
+    }
+    let route = start(&rules, &mut game, trader, destination);
+    let ship = game.units.insert(Unit {
+        owner: enemy,
+        kind: "galley".into(),
+        plot: PlotId(1),
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(3),
+        ..Default::default()
+    });
+    game.diplomacy.relation_mut(owner, enemy).at_war = true;
+    trade::validate_plunder(&rules, &game, enemy, ship, route).unwrap();
+    suzerain(&mut game, "mogadishu");
+    assert!(trade::validate_plunder(&rules, &game, enemy, ship, route).is_err());
+
+    let origin_plot = PlotId(0);
+    game.units.get_mut(trader).unwrap().plot = origin_plot;
+    game.trade_routes.get_mut(route).unwrap().path_index = 0;
+    let soldier = game.units.insert(Unit {
+        owner: enemy,
+        kind: "warrior".into(),
+        plot: origin_plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    trade::validate_plunder(&rules, &game, enemy, soldier, route).unwrap();
+}
+
+#[test]
 fn hunza_trade_bonus_uses_actual_traversal() {
     let (r, mut g, _, b, u) = fixture(11);
     let id = start(&r, &mut g, u, b);

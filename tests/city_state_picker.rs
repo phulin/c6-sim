@@ -1,8 +1,10 @@
 use c6_sim::{
     Simulator,
-    diplomacy::{CITY_STATE_ROSTER, city_state_definition, has_suzerain_ability},
+    diplomacy::{city_state_definition, has_suzerain_ability},
     ids::PlayerId,
     model::{Game, PlayerKind},
+    research::layout,
+    rng::Rng,
     rules::Ruleset,
     setup::{GameConfig, new_game},
 };
@@ -73,7 +75,47 @@ fn picker_creates_named_cities_with_their_catalog_abilities_and_saves_the_roster
 }
 
 #[test]
-fn picker_uses_map_seed_and_is_independent_of_key_order_and_map_generation() {
+fn stock_picker_uses_the_dependent_count_permutation() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            seed: 591_941,
+            city_states: 5,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        identities(&game),
+        ["preslav", "geneva", "brussels", "rapa_nui", "buenos_aires"]
+    );
+    for (&id, state) in &game.systems.diplomacy.city_states {
+        let def = city_state_definition(state.identity.key()).unwrap();
+        let player = game.players.get(id).unwrap();
+        assert_eq!((&*player.name, &*player.civilization), (def.name, def.key));
+        assert_eq!(
+            game.cities.get(player.capital.unwrap()).unwrap().name,
+            def.name
+        );
+    }
+    let mut expected = Rng::stock_gameplay(1_201_474_121);
+    assert_eq!(
+        game.research_layout,
+        layout::generate(&rules, &mut expected).unwrap()
+    );
+    assert_eq!(game.rng.gameplay, expected);
+
+    game.rng.gameplay.next_u64();
+    let sim = Simulator::new(rules.clone(), game).unwrap();
+    let loaded = Simulator::from_snapshot_json(rules, &sim.snapshot_json().unwrap()).unwrap();
+    assert_eq!(identities(&loaded.game), identities(&sim.game));
+    assert_eq!(loaded.game.rng, sim.game.rng);
+    assert_eq!(loaded.game.research_layout, sim.game.research_layout);
+}
+
+#[test]
+fn picker_uses_gameplay_seed_and_is_independent_of_key_order_and_map_seed() {
     let rules = Ruleset::stock();
     let pool = ["zanzibar", "valletta", "geneva", "yerevan", "vatican_city"];
     let config = GameConfig {
@@ -83,12 +125,18 @@ fn picker_uses_map_seed_and_is_independent_of_key_order_and_map_generation() {
         ..GameConfig::default()
     };
     let game = new_game(&rules, config.clone()).unwrap();
-    assert_eq!(identities(&game).len(), 3);
-    assert!(identities(&game).iter().all(|key| pool.contains(key)));
+    assert_eq!(identities(&game), ["vatican_city", "zanzibar", "valletta"]);
+    let mut expected = Rng::stock_gameplay(29_146_735);
+    assert_eq!(
+        game.research_layout,
+        layout::generate(&rules, &mut expected).unwrap()
+    );
+    assert_eq!(game.rng.gameplay, expected);
     let mut reordered = config.clone();
     reordered.city_state_pool.as_mut().unwrap().reverse();
     let same = new_game(&rules, reordered).unwrap();
     assert_eq!(identities(&same), identities(&game));
+    assert_eq!(same.rng, game.rng);
 
     let other_game_seed = new_game(
         &rules,
@@ -98,61 +146,46 @@ fn picker_uses_map_seed_and_is_independent_of_key_order_and_map_generation() {
         },
     )
     .unwrap();
-    assert_eq!(identities(&other_game_seed), identities(&game));
+    assert_eq!(
+        identities(&other_game_seed),
+        ["zanzibar", "valletta", "geneva"]
+    );
     let different_map_seed = new_game(
         &rules,
         GameConfig {
             map_seed: Some(22),
-            ..config.clone()
-        },
-    )
-    .unwrap();
-    assert_ne!(
-        identities(&different_map_seed)
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
-        identities(&game).into_iter().collect::<BTreeSet<_>>()
-    );
-
-    let legacy = new_game(
-        &rules,
-        GameConfig {
-            city_state_pool: None,
             ..config
         },
     )
     .unwrap();
-    let legacy_keys: Vec<_> = CITY_STATE_ROSTER
-        .iter()
-        .take(3)
-        .map(|def| def.key)
-        .collect();
-    assert_eq!(identities(&legacy), legacy_keys);
-    assert_eq!(game.rng, legacy.rng);
-    assert_eq!(
-        serde_json::to_value(&game.board).unwrap(),
-        serde_json::to_value(&legacy.board).unwrap()
-    );
+    assert_eq!(identities(&different_map_seed), identities(&game));
+    assert_eq!(different_map_seed.rng.gameplay, game.rng.gameplay);
+    assert_eq!(different_map_seed.rng.policy, game.rng.policy);
+    assert_ne!(different_map_seed.rng.map, game.rng.map);
 }
 
 #[test]
 fn picker_caps_the_physical_roster_and_validates_keys_even_at_zero_count() {
-    let rules = Ruleset::stock();
-    for (count, pool, expected) in [
-        (u32::MAX, keys(&["geneva"]), vec!["geneva"]),
-        (3, keys(&[]), vec![]),
-        (0, keys(&["geneva"]), vec![]),
+    let mut rules = Ruleset::stock();
+    rules.future_layout = Default::default();
+    for (count, pool, expected, state) in [
+        (u32::MAX, keys(&["geneva"]), vec!["geneva"], 4_259_591_115),
+        (3, keys(&[]), vec![], 591_941),
+        (0, keys(&["geneva"]), vec![], 2_931_538_842),
+        (0, None, vec![], 899_892_879),
     ] {
         let game = new_game(
             &rules,
             GameConfig {
                 city_states: count,
                 city_state_pool: pool,
+                seed: 591_941,
                 ..GameConfig::default()
             },
         )
         .unwrap();
         assert_eq!(identities(&game), expected);
+        assert_eq!(game.rng.gameplay.state, state);
         assert_eq!(game.cities.len(), expected.len());
         assert_eq!(
             game.players
@@ -186,14 +219,11 @@ fn picker_caps_the_physical_roster_and_validates_keys_even_at_zero_count() {
 }
 
 #[test]
-fn game_config_distinguishes_an_omitted_picker_from_an_empty_pool() {
+fn game_config_distinguishes_the_stock_roster_from_an_empty_pool() {
     let config = GameConfig::default();
-    let legacy = serde_json::to_value(&config).unwrap();
-    assert!(legacy.get("city_state_pool").is_none());
-    assert_eq!(
-        serde_json::from_value::<GameConfig>(legacy).unwrap(),
-        config
-    );
+    let stock = serde_json::to_value(&config).unwrap();
+    assert!(stock.get("city_state_pool").is_none());
+    assert_eq!(serde_json::from_value::<GameConfig>(stock).unwrap(), config);
     let config = GameConfig {
         city_state_pool: keys(&[]),
         ..config

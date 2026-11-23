@@ -1,5 +1,5 @@
-//! Deterministic approximate setup. Map generation uses the map RNG; Future
-//! research layouts use gameplay RNG after existing setup generation.
+//! Deterministic approximate setup. City-State selection and Future Era research
+//! use gameplay RNG before map generation uses the separate map stream.
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU32;
@@ -71,7 +71,7 @@ pub struct GameConfig {
     pub height: u32,
     pub major_players: u32,
     pub city_states: u32,
-    /// City-State Picker keys. A supplied pool caps the city-state count at its size.
+    /// Eligible City-State Picker keys. An omitted pool uses the stock Gathering Storm roster.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub city_state_pool: Option<Vec<String>>,
     /// Natural Wonder Picker keys. An omitted pool uses the full catalog.
@@ -151,7 +151,9 @@ impl GameConfig {
 }
 
 use crate::{
-    diplomacy::{CityStateDefinition, city_state_definition},
+    diplomacy::{
+        CITY_STATE_ROSTER, CityStateDefinition, STOCK_CITY_STATE_KEYS, city_state_definition,
+    },
     hex::Board,
     ids::*,
     model::*,
@@ -161,28 +163,48 @@ use crate::{
 };
 
 fn pick_city_states(
-    keys: &[String],
+    keys: Option<&[String]>,
     requested: u32,
-    map: &Rng,
+    rng: &mut Rng,
 ) -> Result<Vec<&'static CityStateDefinition>, String> {
-    let mut definitions = BTreeMap::new();
-    for key in keys {
-        let definition =
-            city_state_definition(key).ok_or_else(|| format!("unknown city-state key {key:?}"))?;
-        if definitions.insert(definition.key, definition).is_some() {
-            return Err(format!("duplicate city-state key {key:?}"));
+    let mut eligible = BTreeSet::new();
+    if let Some(keys) = keys {
+        for key in keys {
+            let definition = city_state_definition(key)
+                .ok_or_else(|| format!("unknown city-state key {key:?}"))?;
+            if !eligible.insert(definition.key) {
+                return Err(format!("duplicate city-state key {key:?}"));
+            }
         }
     }
-    let mut pool: Vec<_> = definitions.into_values().collect();
-    let count = (requested as usize).min(pool.len());
-    // Derive a setup stream so choosing identities does not shift map generation.
-    let mut picker = Rng::new(map.state ^ u64::from_be_bytes(*b"citystat"));
-    for index in 0..count {
-        let offset = picker.below((pool.len() - index) as u32).unwrap() as usize;
+
+    let mut definitions: Vec<_> = STOCK_CITY_STATE_KEYS
+        .iter()
+        .filter(|&&key| keys.is_none() || eligible.remove(key))
+        .map(|key| city_state_definition(key).expect("stock City-State definition"))
+        .collect();
+    definitions.extend(
+        CITY_STATE_ROSTER
+            .iter()
+            .filter(|definition| eligible.contains(definition.key)),
+    );
+
+    // The first resolution pass precedes slot allocation. Dependent count
+    // resolution then seats players from a fresh permutation of the same pool.
+    shuffle_city_states(&mut definitions.clone(), rng);
+    if requested == 0 {
+        return Ok(Vec::new());
+    }
+    shuffle_city_states(&mut definitions, rng);
+    definitions.truncate(requested as usize);
+    Ok(definitions)
+}
+
+fn shuffle_city_states(pool: &mut [&CityStateDefinition], rng: &mut Rng) {
+    for index in 0..pool.len() {
+        let offset = rng.below((pool.len() - index) as u32).unwrap() as usize;
         pool.swap(index, index + offset);
     }
-    pool.truncate(count);
-    Ok(pool)
 }
 
 fn place_ocean_starts(
@@ -452,14 +474,12 @@ pub fn new_game_with_roster(
         crate::civilization::validate_selection(rules, selection)?;
     }
     let mut rng = RngStreams::with_map_seed(config.seed, config.map_seed);
-    let city_states = config
-        .city_state_pool
-        .as_deref()
-        .map(|keys| pick_city_states(keys, config.city_states, &rng.map))
-        .transpose()?;
-    if let Some(picked) = &city_states {
-        config.city_states = picked.len() as u32;
-    }
+    let city_states = pick_city_states(
+        config.city_state_pool.as_deref(),
+        config.city_states,
+        &mut rng.gameplay,
+    )?;
+    config.city_states = city_states.len() as u32;
     let natural_wonders = config
         .natural_wonder_pool
         .as_deref()
@@ -519,6 +539,7 @@ pub fn new_game_with_roster(
             }
         }
     }
+    let research_layout = crate::research::layout::generate(rules, &mut rng.gameplay)?;
     let wrap_x = !inland_sea && config.map_profile != MapProfile::TiltedAxis;
     let mut board = Board::new(config.width, config.height, wrap_x, Plot::default());
     let mask = map_profiles::generate_land_mask(
@@ -606,10 +627,8 @@ pub fn new_game_with_roster(
     {
         return Err("this Start Era requires a Trader for City-States".into());
     }
-    for index in 0..config.city_states as usize {
-        let key = city_states
-            .as_ref()
-            .map_or("city_state", |states| states[index].key);
+    for definition in &city_states {
+        let key = definition.key;
         let player = Player {
             kind: PlayerKind::CityState,
             civilization: key.into(),
@@ -641,7 +660,7 @@ pub fn new_game_with_roster(
         return Err("religion limit must be positive".into());
     }
     let mut game = Game {
-        research_layout: Default::default(),
+        research_layout,
         map_size: config.map_size,
         max_religions: config.max_religions,
         flow: crate::engine::Flow::default(),
@@ -688,12 +707,13 @@ pub fn new_game_with_roster(
                 PlayerKind::Major,
             )
         } else {
-            let index = i - roster.len();
-            let (name, civilization) = match &city_states {
-                Some(picked) => (picked[index].name.into(), picked[index].key.into()),
-                None => (format!("City State {}", index + 1), "city_state".into()),
-            };
-            (name, civilization, String::new(), PlayerKind::CityState)
+            let definition = city_states[i - roster.len()];
+            (
+                definition.name.into(),
+                definition.key.into(),
+                String::new(),
+                PlayerKind::CityState,
+            )
         };
         let owner = game.players.insert(Player {
             name,
@@ -920,11 +940,30 @@ pub fn new_game_with_roster(
     }
     crate::diplomacy::ensure_city_states(&mut game);
     crate::npc::seed_outposts(rules, &mut game);
-    game.research_layout = crate::research::layout::generate(rules, &mut game.rng.gameplay)?;
     crate::district_pricing::initialize(rules, &mut game);
     game.bind_resource_balances(&resource_names);
     crate::engine::initialize_first_activation(rules, &mut game);
     Ok(game)
+}
+
+#[cfg(test)]
+mod city_state_picker_tests {
+    use super::*;
+
+    #[test]
+    fn stock_resolution_first_pass_shuffles_even_without_seats() {
+        let mut pool: Vec<_> = STOCK_CITY_STATE_KEYS
+            .iter()
+            .map(|key| city_state_definition(key).unwrap())
+            .collect();
+        let mut rng = Rng::stock_gameplay(591_941);
+        shuffle_city_states(&mut pool, &mut rng);
+        assert_eq!(rng.state, 899_892_879);
+        assert_eq!(
+            pool[..3].iter().map(|entry| entry.key).collect::<Vec<_>>(),
+            ["anshan", "cardiff", "fez"]
+        );
+    }
 }
 
 #[cfg(test)]

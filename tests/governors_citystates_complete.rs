@@ -46,6 +46,68 @@ fn add_city(g: &mut Game, owner: PlayerId, plot: PlotId, population: u32) -> Cit
     c
 }
 #[test]
+fn anshan_grants_science_to_the_city_displaying_writing_relics_and_artifacts() {
+    use c6_sim::culture::{Slot, Work, WorkKind, WorkLocation};
+
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            city_state_pool: Some(vec!["anshan".into()]),
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let owner = PlayerId(0);
+    let city = add_city(&mut game, owner, PlotId(0), 5);
+    for (kind, building) in [
+        (WorkKind::Writing, "amphitheater"),
+        (WorkKind::Relic, "temple"),
+        (WorkKind::Artifact, "archaeological_museum"),
+        (WorkKind::Music, "broadcast_center"),
+    ] {
+        game.systems.culture.works.push(Work {
+            name: format!("{kind:?}"),
+            creator: String::new(),
+            kind,
+            era: Era::Ancient,
+            origin: owner,
+            location: Slot {
+                city,
+                building: building.into(),
+                index: 0,
+            }
+            .into(),
+        });
+    }
+    game.systems.culture.works.push(Work {
+        name: "Writing in reserve".into(),
+        creator: String::new(),
+        kind: WorkKind::Writing,
+        era: Era::Ancient,
+        origin: owner,
+        location: WorkLocation::Reserve { owner },
+    });
+    let science = |game: &Game| c6_sim::query::city_yields(&rules, game, city).science;
+    let baseline = science(&game);
+    let (&anshan, _) = game
+        .systems
+        .diplomacy
+        .city_states
+        .first_key_value()
+        .unwrap();
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .envoys
+        .insert(anshan, 3);
+    assert_eq!(science(&game) - baseline, 400);
+}
+
+#[test]
 fn every_governor_tree_is_reachable_and_rejects_unowned_titles() {
     for kind in GovernorKind::ALL {
         let (r, mut g, c) = fixture();
