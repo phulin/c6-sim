@@ -156,6 +156,9 @@ fn full_gathering_storm_catalog_and_remaining_belief_consumers() {
 }
 #[test]
 fn apostle_promotion_offer_is_persistent_external_and_serialized() {
+    use c6_sim::{Command as EngineCommand, Simulator, systems::SystemCommand};
+    use std::sync::Arc;
+
     let (r, mut g, a, _) = fixture();
     let faith = found(&r, &mut g, a);
     religion::apply(
@@ -178,9 +181,24 @@ fn apostle_promotion_offer_is_persistent_external_and_serialized() {
         .unwrap();
     let choices = religion::promotion_choices(&g, id);
     assert_eq!(choices.len(), 3);
-    let before = serde_json::to_string(&g).unwrap();
-    let _ = religion::legal_commands(&r, &g, PlayerId(0));
-    assert_eq!(before, serde_json::to_string(&g).unwrap());
+    let sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let before = serde_json::to_string(&sim.game).unwrap();
+    let options = sim.player_view().unwrap().religion_unit_options(id);
+    for promotion in &choices {
+        let command = EngineCommand::System(SystemCommand::Religion(Command::Promote {
+            apostle: id,
+            promotion: promotion.clone(),
+        }));
+        assert!(
+            options
+                .iter()
+                .any(|family| family.choices.contains(&command))
+        );
+    }
+    assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
     let mut loaded: Game = serde_json::from_str(&before).unwrap();
     assert_eq!(choices, religion::promotion_choices(&loaded, id));
     let chosen = choices[0].clone();
@@ -188,12 +206,12 @@ fn apostle_promotion_offer_is_persistent_external_and_serialized() {
         apostle: id,
         promotion: chosen.clone(),
     };
-    assert!(religion::validate(&r, &loaded, PlayerId(0), &cmd).is_ok());
-    religion::apply(&r, &mut loaded, PlayerId(0), cmd);
+    assert!(religion::validate(&sim.rules, &loaded, PlayerId(0), &cmd).is_ok());
+    religion::apply(&sim.rules, &mut loaded, PlayerId(0), cmd);
     assert!(loaded.units.get(id).unwrap().promotions.contains(&chosen));
     assert_eq!(loaded.units.get(id).unwrap().religion, Some(faith));
     assert!(religion::promotion_choices(&loaded, id).is_empty());
-    assert!(religion::purchase_cost(&r, &loaded, a, "apostle").unwrap() > 40000);
+    assert!(religion::purchase_cost(&sim.rules, &loaded, a, "apostle").unwrap() > 40000);
 }
 fn assert_apostle_rejection(
     sim: &mut c6_sim::Simulator,
@@ -1502,7 +1520,6 @@ fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
     g.systems.environment.eras.get_mut(&actor).unwrap().age = c6_sim::environment::Age::Dark;
     configuration_fixture::neutral_government(&mut r, &mut g, actor, [0, 0, 0, 1]);
     assert!(religion::validate(&r, &g, actor, &cmd).is_ok());
-    assert!(religion::legal_commands(&r, &g, actor).contains(&cmd));
     let mut sim = Simulator {
         rules: Arc::new(r),
         game: g,
@@ -1511,9 +1528,14 @@ fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
     let stale = EngineCommand::System(SystemCommand::Religion(Command::LaunchInquisition {
         apostle: reserve,
     }));
-    let space = sim.player_view().unwrap().action_space().unwrap();
-    assert!(space.contains(&command));
-    assert!(space.contains(&stale));
+    let view = sim.player_view().unwrap();
+    for (unit, order) in [(apostle, &command), (reserve, &stale)] {
+        assert!(
+            view.religion_unit_options(unit)
+                .iter()
+                .any(|family| family.choices.contains(order))
+        );
+    }
     let report = sim.execute(actor, command).unwrap();
     assert!(report.events.contains(&"religion command completed".into()));
     assert!(!sim.game.units.contains(apostle));

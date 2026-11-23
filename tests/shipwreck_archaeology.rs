@@ -15,6 +15,7 @@ use c6_sim::{
     ordinary_content,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
 };
 use std::sync::Arc;
 fn fixture() -> (Simulator, CityId, UnitId, PlayerId) {
@@ -169,13 +170,14 @@ fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
         );
         configuration_fixture::repair(&mut sim, actor);
         let command = dig(unit, plot, city, 0);
+        let order = Command::System(SystemCommand::Culture(command.clone()));
         assert!(!culture::site_revealed(&sim.game, actor, plot));
         assert!(culture::site_revealed(&sim.game, other, plot));
         let before = serde_json::to_string(&sim.game).unwrap();
         assert!(!has_choice(&sim, &command));
         assert!(sim.player_view().unwrap().archaeology_site(plot).is_none());
         assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_err());
-        assert!(!culture::legal_commands(&sim.rules, &sim.game, actor).contains(&command));
+        assert!(!sim.player_view().unwrap().allows(&order).unwrap());
         assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
         sim.game.players.get_mut(actor).unwrap().civics.insert(
             if kind == SiteKind::Shipwreck {
@@ -195,7 +197,7 @@ fn revelation_is_actor_local_and_all_choice_paths_agree_without_mutation() {
                 .kind,
             kind
         );
-        assert!(culture::legal_commands(&sim.rules, &sim.game, actor).contains(&command));
+        assert!(sim.player_view().unwrap().allows(&order).unwrap());
         assert!(culture::validate(&sim.rules, &sim.game, actor, &command).is_ok());
         let mut invalid = command.clone();
         if let Dig::Excavate { to, .. } = &mut invalid {

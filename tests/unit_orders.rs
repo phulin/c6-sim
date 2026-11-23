@@ -1067,7 +1067,6 @@ fn condemn_heretic_requires_an_explicit_action_on_the_same_tile() {
     );
     assert!(!view.allows(&condemn).unwrap());
     assert!(view.allows(&step).unwrap());
-    assert!(!religion::legal_commands(&sim.rules, &sim.game, OWNER).contains(&command));
     let before = sim.snapshot_json().unwrap();
     let error = religion::validate(&sim.rules, &sim.game, OWNER, &command).unwrap_err();
     assert_eq!(
@@ -1093,7 +1092,6 @@ fn condemn_heretic_requires_an_explicit_action_on_the_same_tile() {
         .find(|family| family.choices.contains(&condemn))
         .unwrap();
     assert!(matches!(family.availability, Availability::Known));
-    assert!(religion::legal_commands(&sim.rules, &sim.game, OWNER).contains(&command));
     let rng = sim.game.rng.clone();
     let report = sim.execute(OWNER, condemn).unwrap();
     assert_eq!(report.events, ["religion command completed"]);

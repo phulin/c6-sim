@@ -177,25 +177,20 @@ fn both_districts_grant_initialized_apostles_and_external_promotions_once() {
     let loaded = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
     assert_eq!(loaded.snapshot_json().unwrap(), json);
     let id = apostles(&sim)[0];
-    let choice = religion::promotion_choices(&sim.game, id)[0].clone();
+    let promote = Command::System(c6_sim::systems::SystemCommand::Religion(
+        religion::Command::Promote {
+            apostle: id,
+            promotion: religion::promotion_choices(&sim.game, id)[0].clone(),
+        },
+    ));
     assert!(
-        religion::legal_commands(&sim.rules, &sim.game, PlayerId(0)).contains(
-            &religion::Command::Promote {
-                apostle: id,
-                promotion: choice.clone()
-            }
-        )
+        sim.player_view()
+            .unwrap()
+            .religion_unit_options(id)
+            .iter()
+            .any(|family| family.choices.contains(&promote))
     );
-    sim.execute(
-        PlayerId(0),
-        Command::System(c6_sim::systems::SystemCommand::Religion(
-            religion::Command::Promote {
-                apostle: id,
-                promotion: choice,
-            },
-        )),
-    )
-    .unwrap();
+    sim.execute(PlayerId(0), promote).unwrap();
 }
 #[test]
 fn no_majority_no_retroactive_reward_and_other_kongo_leader_excluded() {

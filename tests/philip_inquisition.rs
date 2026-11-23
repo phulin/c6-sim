@@ -9,6 +9,7 @@ use c6_sim::{
     religion::{self, Command},
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
 };
 use std::sync::Arc;
 
@@ -135,7 +136,18 @@ fn unit(
 }
 fn remove(r: &Ruleset, g: &mut Game, u: UnitId, city: CityId) {
     let cmd = Command::RemoveHeresy { unit: u, city };
-    assert!(religion::legal_commands(r, g, OWNER).contains(&cmd));
+    let order = EngineCommand::System(SystemCommand::Religion(cmd.clone()));
+    let sim = Simulator {
+        rules: Arc::new(r.clone()),
+        game: g.clone(),
+    };
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .religion_unit_options(u)
+            .iter()
+            .any(|family| family.choices.contains(&order))
+    );
     assert!(religion::validate(r, g, OWNER, &cmd).is_ok());
     religion::apply(r, g, OWNER, cmd);
 }

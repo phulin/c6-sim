@@ -1,10 +1,15 @@
 use c6_sim::{
+    Simulator,
     content::stock_ruleset,
-    culture::{self, Ability, ArtKind, Class, Command, Payment, Slot, Target, Work, WorkKind},
+    culture::{
+        self, Ability, ArtKind, Class, Command, DecisionScope, Payment, Slot, Target, Work,
+        WorkKind,
+    },
     ids::*,
     model::*,
     setup::{GameConfig, new_game},
 };
+use std::sync::Arc;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId) {
@@ -512,13 +517,27 @@ fn tourism_rounds_each_rival_and_queries_preserve_state() {
     culture::on_player_turn(&r, &mut g, actor);
     assert_eq!(culture::visiting_tourists(&g, actor), 2);
     assert!(culture::has_culture_victory(&g, actor));
-    let before = serde_json::to_string(&g).unwrap();
-    let a = culture::legal_commands(&r, &g, actor);
-    let b = culture::legal_commands(&r, &g, actor);
-    assert_eq!(a, b);
-    assert_eq!(before, serde_json::to_string(&g).unwrap());
     assert!(g.players.get(actor).unwrap().great_people_points["scientist"] > 0);
     assert!(g.players.get(actor).unwrap().great_people_points["writer"] > 0);
+    let sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let before = serde_json::to_string(&sim.game).unwrap();
+    let view = sim.player_view().unwrap();
+    let scope = DecisionScope::Work(0);
+    let choices = view.culture_options(scope);
+    let move_work = Command::MoveWork {
+        work: 0,
+        to: Slot {
+            city,
+            building: "amphitheater".into(),
+            index: 1,
+        },
+    };
+    assert!(choices.iter().any(|choice| choice.command == move_work));
+    assert_eq!(choices, view.culture_options(scope));
+    assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
 }
 #[test]
 fn pass_retains_points_and_all_players_passing_advances_pool() {

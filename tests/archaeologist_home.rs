@@ -329,7 +329,13 @@ fn pillaged_museum_preserves_home_until_city_ownership_changes() {
         origin: actor,
         to: slot(city, 1),
     };
-    assert!(culture::legal_commands(&sim.rules, &sim.game, actor).contains(&dig));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .culture_options(culture::DecisionScope::Unit(id))
+            .iter()
+            .any(|choice| choice.command == dig)
+    );
     let dig = Command::System(c6_sim::systems::SystemCommand::Culture(dig));
     assert!(
         sim.player_view()
@@ -487,14 +493,6 @@ fn choices_use_only_home_even_with_many_compatible_museums_and_no_truth_leak() {
             culture::validate(&sim.rules, &sim.game, actor, &command).unwrap();
         }
     }
-    let legacy = culture::legal_commands(&sim.rules, &sim.game, actor);
-    assert_eq!(
-        legacy
-            .iter()
-            .filter(|c| matches!(c, Culture::Excavate { .. }))
-            .count(),
-        6
-    );
 }
 #[test]
 fn trade_final_fill_retires_collection_at_transaction_boundary() {

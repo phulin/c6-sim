@@ -144,7 +144,6 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
         .visible
         .remove(&PlotId(11));
     assert!(religion::validate(&r, &g, actor, &cmd).is_err());
-    assert!(!religion::legal_commands(&r, &g, actor).contains(&cmd));
 
     let mut typed = Simulator {
         rules: Arc::new(r),
@@ -155,12 +154,20 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
         game: typed.game.clone(),
     };
     let typed_cmd = EngineCommand::System(SystemCommand::Religion(cmd));
+    let offers_spread = |sim: &Simulator| {
+        sim.player_view()
+            .unwrap()
+            .religion_unit_options(unit)
+            .iter()
+            .any(|family| family.choices.contains(&typed_cmd))
+    };
+    assert!(!offers_spread(&typed));
     let legacy_cmd = EngineCommand::System(SystemCommand::SpreadReligion { unit, city: b });
     let initial = serde_json::to_value(&typed.game).unwrap();
     let expected_error =
         Error::Invalid("visible city in reach and religious charge required".into());
     let [typed_report, legacy_report] =
-        [(&mut typed, typed_cmd), (&mut legacy, legacy_cmd)].map(|(sim, command)| {
+        [(&mut typed, typed_cmd.clone()), (&mut legacy, legacy_cmd)].map(|(sim, command)| {
             assert_eq!(sim.validate(actor, &command), Err(expected_error.clone()));
             assert_eq!(
                 sim.execute(actor, command.clone()).unwrap_err(),
@@ -173,6 +180,7 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
                 .unwrap()
                 .visible
                 .insert(PlotId(11));
+            assert!(offers_spread(sim));
             let report = sim.execute(actor, command).unwrap();
             assert!(report.movement.is_none());
             assert_eq!(report.next_player, None);
@@ -277,10 +285,6 @@ fn guru_heal_observation_preserves_private_ally_religion_and_visibility() {
             religion::validate(&rules, game, actor, &command).is_ok(),
             legal
         );
-        assert_eq!(
-            religion::legal_commands(&rules, game, actor).contains(&command),
-            legal
-        );
         let sim = Simulator {
             rules: Arc::clone(&rules),
             game: game.clone(),
@@ -362,10 +366,6 @@ fn spread_from_a_city_center_requires_current_ownership() {
     let check = |sim: &Simulator, expected: bool| {
         assert_eq!(sim.validate(actor, &typed).is_ok(), expected);
         assert_eq!(sim.validate(actor, &legacy).is_ok(), expected);
-        assert_eq!(
-            religion::legal_commands(&sim.rules, &sim.game, actor).contains(&command),
-            expected,
-        );
         let view = sim.player_view().unwrap();
         assert_eq!(
             view.religion_unit_options(unit)
@@ -395,24 +395,40 @@ fn spread_from_a_city_center_requires_current_ownership() {
 
 #[test]
 fn apostle_decision_does_not_auto_select_and_unlocks_inquisition() {
+    use c6_sim::{Command as EngineCommand, systems::SystemCommand};
+
     let (r, mut g, a, _) = fixture();
+    let actor = PlayerId(0);
     let faith = found(&r, &mut g, a);
-    let u = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
+    let u = add_unit(&mut g, actor, PlotId(10), "apostle", Some(faith), 3);
+    let mut sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let evangelize = EngineCommand::System(SystemCommand::Religion(Command::Evangelize {
+        apostle: u,
+        belief: "mosque".into(),
+    }));
     assert!(
-        religion::legal_commands(&r, &g, PlayerId(0))
+        sim.player_view()
+            .unwrap()
+            .religion_unit_options(u)
             .iter()
-            .any(|c| matches!(c, Command::Evangelize { .. }))
+            .any(|family| family.choices.contains(&evangelize))
     );
-    assert_eq!(g.world.religions.get(faith).unwrap().beliefs.len(), 3);
+    assert_eq!(
+        sim.game.world.religions.get(faith).unwrap().beliefs.len(),
+        3
+    );
     religion::apply(
-        &r,
-        &mut g,
-        PlayerId(0),
+        &sim.rules,
+        &mut sim.game,
+        actor,
         Command::LaunchInquisition { apostle: u },
     );
-    assert!(g.systems.religion.inquisitions.contains(&faith));
-    assert!(!g.units.contains(u));
-    assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "inquisitor").is_ok());
+    assert!(sim.game.systems.religion.inquisitions.contains(&faith));
+    assert!(!sim.game.units.contains(u));
+    assert!(religion::purchase_allowed(&sim.rules, &sim.game, actor, a, "inquisitor").is_ok());
 }
 #[test]
 fn theology_at_peace_uses_only_gameplay_rng_and_replays() {
@@ -667,11 +683,6 @@ fn check_theological_engagement(
         religion::validate(rules, game, actor, command).is_ok(),
         expected,
         "checked combat action"
-    );
-    assert_eq!(
-        religion::legal_commands(rules, game, actor).contains(command),
-        expected,
-        "live command enumeration"
     );
 }
 
@@ -928,20 +939,36 @@ fn purchased_units_use_local_faith_and_beliefs_not_owner_faith() {
 }
 #[test]
 fn invalid_command_is_atomic_and_enumeration_is_pure() {
+    use c6_sim::{Command as EngineCommand, systems::SystemCommand};
+
     let (r, mut g, a, b) = fixture();
-    let _ = found(&r, &mut g, a);
-    let before = serde_json::to_string(&g).unwrap();
-    let _ = religion::legal_commands(&r, &g, PlayerId(0));
+    let actor = PlayerId(0);
+    let faith = found(&r, &mut g, a);
+    let unit = add_unit(&mut g, actor, PlotId(10), "missionary", Some(faith), 1);
+    let mut sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let before = serde_json::to_string(&sim.game).unwrap();
+    let spread = EngineCommand::System(SystemCommand::Religion(Command::Spread { unit, city: a }));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .religion_unit_options(unit)
+            .iter()
+            .any(|family| family.choices.contains(&spread))
+    );
+    assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
     religion::apply(
-        &r,
-        &mut g,
+        &sim.rules,
+        &mut sim.game,
         PlayerId(1),
         Command::RemoveHeresy {
             unit: UnitId(99999),
             city: b,
         },
     );
-    assert_eq!(before, serde_json::to_string(&g).unwrap());
+    assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
 }
 #[test]
 fn god_of_craftsmen_requires_revealed_operating_extraction() {
