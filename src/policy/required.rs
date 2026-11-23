@@ -267,13 +267,7 @@ mod tests {
                     .any(|need| need.resolves(&command))
             );
             assert!(view.allows(&command).unwrap());
-            assert!(
-                session
-                    .decision_frame()
-                    .unwrap()
-                    .action_space()
-                    .contains(&command)
-            );
+            assert!(view.action_space().unwrap().contains(&command));
             session.execute(actor, command).unwrap();
         }
         let view = session.player_view().unwrap();
@@ -295,7 +289,7 @@ mod tests {
         let before = sim.game.rng.clone();
         let session = sim.decision_session();
         let view = session.player_view().unwrap();
-        let legacy = session.decision_frame().unwrap();
+        let actions = session.player_view().unwrap().action_space().unwrap();
         let mut seen = [false; 6];
         for seed in 0..48 {
             let mut a = RandomPolicy::new(seed);
@@ -304,7 +298,7 @@ mod tests {
                 let command = a.choose_stock_view(&view).unwrap().unwrap();
                 assert_eq!(b.choose_stock_view(&view).unwrap(), Some(command.clone()));
                 assert_eq!(a.rng, b.rng);
-                assert!(legacy.action_space().contains(&command), "{command:?}");
+                assert!(actions.contains(&command), "{command:?}");
                 assert!(
                     view.obligations()
                         .iter()
@@ -418,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_required_samples_policy_loadout_and_government_in_frame_order() {
+    fn borrowed_required_samples_policy_loadout_and_government_by_family() {
         let (mut sim, city) = first_city();
         let actor = sim.game.active_player;
         sim.game
@@ -442,7 +436,7 @@ mod tests {
                 player.free_configuration = true;
             }
             let view = sim.player_view().unwrap();
-            let frame = sim.decision_frame().unwrap();
+            let actions = view.action_space().unwrap();
             assert!(view.obligations().contains(&Obligation::Production(city)));
             assert!(view.obligations().contains(&Obligation::Dedication));
             assert!(view.obligations().contains(&Obligation::Research));
@@ -451,12 +445,12 @@ mod tests {
             let mut saw_loadout = false;
             for seed in 0..24 {
                 let mut borrowed = RandomPolicy::with_budget(seed, 0);
-                let mut exported = RandomPolicy::with_budget(seed, 0);
+                let mut expected_rng = Rng::new(seed);
                 for _ in 0..2 {
                     let order = borrowed.choose_stock_view(&view).unwrap().unwrap();
-                    assert_eq!(exported.choose_from_snapshot(&frame), Some(order.clone()));
-                    assert_eq!(borrowed.rng, exported.rng);
-                    assert_eq!(borrowed.activation.used, exported.activation.used);
+                    assert_eq!(actions.sample(&mut expected_rng), Some(order.clone()));
+                    assert_eq!(borrowed.rng, expected_rng);
+                    assert_eq!(borrowed.activation.used.last(), Some(&order));
                     assert!(view.allows(&order).unwrap());
                     saw_government |= matches!(order, Command::SetGovernment { .. });
                     saw_loadout |= matches!(order, Command::SetPolicies { .. });
@@ -468,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn captured_city_keeps_priority_over_policy_loadout_without_export() {
+    fn captured_city_keeps_priority_over_policy_loadout() {
         use crate::systems::{CaptureDisposition, SystemCommand};
 
         let (mut sim, city) = first_city();
@@ -485,12 +479,12 @@ mod tests {
             },
         );
         let view = sim.player_view().unwrap();
-        let frame = sim.decision_frame().unwrap();
+        let actions = view.action_space().unwrap();
         assert!(view.obligations().contains(&Obligation::PolicyLoadout));
         assert!(view.government_options().is_empty());
         assert!(view.policy_loadout_options().unwrap().is_none());
         let commands = view.captured_city_options().unwrap();
-        assert_eq!(commands, frame.action_space().representative_commands());
+        assert_eq!(commands, actions.representative_commands());
         for order in &commands {
             assert!(view.allows(order).unwrap());
         }
@@ -502,24 +496,21 @@ mod tests {
             ] {
                 let order =
                     Command::System(SystemCommand::ResolveCapturedCity { city, disposition });
-                assert_eq!(
-                    view.allows(&order).unwrap(),
-                    frame.action_space().contains(&order)
-                );
+                assert_eq!(view.allows(&order).unwrap(), actions.contains(&order));
             }
         }
         for seed in 0..24 {
             let mut borrowed = RandomPolicy::with_budget(seed, 0);
-            let mut exported = RandomPolicy::with_budget(seed, 0);
+            let mut expected_rng = Rng::new(seed);
             let order = borrowed.choose_stock_view(&view).unwrap().unwrap();
             assert!(Obligation::CapturedCity(city).resolves(&order));
-            assert_eq!(exported.choose_from_snapshot(&frame), Some(order));
-            assert_eq!(borrowed.rng, exported.rng);
+            assert_eq!(actions.sample(&mut expected_rng), Some(order));
+            assert_eq!(borrowed.rng, expected_rng);
         }
     }
 
     #[test]
-    fn unavailable_policy_loadout_returns_its_error_without_export_or_rng() {
+    fn unavailable_policy_loadout_returns_error_without_rng() {
         let (mut sim, _) = first_city();
         let actor = sim.game.active_player;
         sim.game.players.get_mut(actor).unwrap().government = "unknown".into();
@@ -578,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_world_congress_matches_exported_families_and_policy_draws() {
+    fn world_congress_admission_and_policy_draws_match_live_families() {
         use crate::{
             congress::{Command as Vote, EmergencyCommand, Side, Target},
             systems::SystemCommand,
@@ -595,10 +586,9 @@ mod tests {
 
         let view = sim.player_view().unwrap();
         assert_eq!(view.obligations(), &[Obligation::Congress]);
-        let frame = sim.decision_frame().unwrap();
+        let actions = view.action_space().unwrap();
         let families = view.congress_options();
-        let exported: Vec<_> = frame
-            .action_space()
+        let advertised: Vec<_> = actions
             .families
             .iter()
             .filter(|family| {
@@ -613,16 +603,16 @@ mod tests {
             .collect();
         assert_eq!(
             serde_json::to_value(&families).unwrap(),
-            serde_json::to_value(exported).unwrap()
+            serde_json::to_value(advertised).unwrap()
         );
 
         for seed in 0..48 {
             let mut borrowed = RandomPolicy::with_budget(seed, 0);
-            let mut exported = RandomPolicy::with_budget(seed, 0);
+            let mut expected_rng = Rng::new(seed);
             let order = borrowed.choose_stock_view(&view).unwrap().unwrap();
             assert!(view.allows(&order).unwrap());
-            assert_eq!(exported.choose_from_snapshot(&frame), Some(order));
-            assert_eq!(borrowed.rng, exported.rng);
+            assert_eq!(actions.sample(&mut expected_rng), Some(order));
+            assert_eq!(borrowed.rng, expected_rng);
         }
 
         let order = |command| Command::System(SystemCommand::Congress(command));
@@ -683,11 +673,7 @@ mod tests {
             (aid(501), false),
         ] {
             assert_eq!(view.allows(&command).unwrap(), allowed, "{command:?}");
-            assert_eq!(
-                frame.action_space().contains(&command),
-                allowed,
-                "{command:?}"
-            );
+            assert_eq!(actions.contains(&command), allowed, "{command:?}");
         }
 
         sim.game.players.get_mut(PlayerId(1)).unwrap().gold = i32::MAX;
@@ -701,7 +687,7 @@ mod tests {
     }
 
     #[test]
-    fn required_spy_escape_matches_export_draws_alone_and_with_congress() {
+    fn required_spy_escape_matches_family_draws_alone_and_with_congress() {
         use crate::{
             espionage::{MissionState, Spy},
             model::Unit,
@@ -748,20 +734,20 @@ mod tests {
                 add_congress_decisions(&mut sim);
             }
             let view = sim.player_view().unwrap();
-            let frame = sim.decision_frame().unwrap();
+            let actions = view.action_space().unwrap();
             assert!(view.obligations().contains(&escape));
             assert_eq!(view.obligations().len(), 1 + usize::from(with_congress));
             let mut saw_escape = false;
             let mut saw_congress = false;
             for seed in 0..48 {
                 let mut borrowed = RandomPolicy::with_budget(seed, 0);
-                let mut exported = RandomPolicy::with_budget(seed, 0);
+                let mut expected_rng = Rng::new(seed);
                 let order = borrowed.choose_stock_view(&view).unwrap().unwrap();
                 saw_escape |= escape.resolves(&order);
                 saw_congress |= Obligation::Congress.resolves(&order);
                 assert!(view.allows(&order).unwrap());
-                assert_eq!(exported.choose_from_snapshot(&frame), Some(order));
-                assert_eq!(borrowed.rng, exported.rng);
+                assert_eq!(actions.sample(&mut expected_rng), Some(order));
+                assert_eq!(borrowed.rng, expected_rng);
             }
             assert!(saw_escape);
             assert_eq!(saw_congress, with_congress);
@@ -769,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn mixed_required_choices_keep_each_local_family_available_without_export() {
+    fn mixed_required_choices_keep_each_local_family_available() {
         use crate::{
             diplomacy::{DefectionIntent, DefectionKind},
             environment::Dedication,
@@ -805,7 +791,7 @@ mod tests {
         ];
         let view = sim.player_view().unwrap();
         assert_eq!(view.obligations(), needs);
-        let frame = sim.decision_frame().unwrap();
+        let actions = view.action_space().unwrap();
         for (need, family) in [
             (
                 Obligation::Defection(city),
@@ -813,8 +799,7 @@ mod tests {
             ),
             (Obligation::Dedication, view.dedication_options().unwrap()),
         ] {
-            let expected = frame
-                .action_space()
+            let expected = actions
                 .families
                 .iter()
                 .find(|f| f.resolves.as_slice() == std::slice::from_ref(&need))
@@ -843,7 +828,7 @@ mod tests {
             (dedication(Dedication::SkyAndStars), false),
         ] {
             assert_eq!(view.allows(&order).unwrap(), allowed, "{order:?}");
-            assert_eq!(frame.action_space().contains(&order), allowed, "{order:?}");
+            assert_eq!(actions.contains(&order), allowed, "{order:?}");
         }
 
         let mut selected = [false; 6];
@@ -851,7 +836,7 @@ mod tests {
             let mut policy = RandomPolicy::with_budget(seed, 0);
             let order = policy.choose_stock_view(&view).unwrap().unwrap();
             assert!(view.allows(&order).unwrap());
-            assert!(frame.action_space().contains(&order));
+            assert!(actions.contains(&order));
             let index = needs.iter().position(|need| need.resolves(&order)).unwrap();
             selected[index] = true;
         }
@@ -892,7 +877,7 @@ mod tests {
             },
         );
         let view = sim.player_view().unwrap();
-        let legacy = sim.decision_frame().unwrap();
+        let actions = view.action_space().unwrap();
         let item = Production::Project(project.into());
         let select = Command::SetProduction {
             city,
@@ -902,8 +887,8 @@ mod tests {
             city,
             edit: QueueEdit::Append { item },
         };
-        assert!(legacy.action_space().contains(&select));
-        assert!(!legacy.action_space().contains(&append));
+        assert!(actions.contains(&select));
+        assert!(!actions.contains(&append));
         for seed in 0..8 {
             assert_eq!(
                 RandomPolicy::new(seed).choose_stock_view(&view).unwrap(),
@@ -913,7 +898,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_required_skips_unconfirmed_placement_without_export() {
+    fn borrowed_required_skips_unconfirmed_placement() {
         let (mut sim, city, site) = district_game("campus");
         let actor = sim.game.active_player;
         sim.game
@@ -923,7 +908,7 @@ mod tests {
             .visible
             .remove(&site);
         let view = sim.player_view().unwrap();
-        let legacy = sim.decision_frame().unwrap();
+        let actions = view.action_space().unwrap();
         let item = Production::District {
             kind: "campus".into(),
             plot: site,
@@ -939,7 +924,7 @@ mod tests {
                 .availability,
             Availability::Unconfirmed { .. }
         ));
-        assert!(!legacy.action_space().contains(&order));
+        assert!(!actions.contains(&order));
         let mut policy = RandomPolicy::new(17);
         let picked = policy.choose_stock_view(&view).unwrap();
         assert_eq!(picked, None);
@@ -1033,10 +1018,10 @@ mod tests {
         let mut policy = RandomPolicy::with_budget(17, 1);
         for attempt in 1..=5 {
             let view = sim.player_view().unwrap();
-            let legacy = sim.decision_frame().unwrap();
+            let actions = view.action_space().unwrap();
             for command in [&select, &append] {
                 assert!(matches!(
-                    legacy.action_space().availability(command),
+                    actions.availability(command),
                     Some(Availability::Conditional { .. })
                 ));
             }

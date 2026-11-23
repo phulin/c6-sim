@@ -152,14 +152,13 @@ mod tests {
             let mut session = managed.decision_session();
             session.execute(actor, founding.clone()).unwrap();
             standalone.execute(actor, founding).unwrap();
-            let managed_frame = session.decision_frame().unwrap();
-            let standalone_frame = standalone.decision_frame().unwrap();
+            let managed_actions = session.player_view().unwrap().action_space().unwrap();
+            let standalone_actions = standalone.player_view().unwrap().action_space().unwrap();
             assert_eq!(
-                serde_json::to_vec(managed_frame.action_space()).unwrap(),
-                serde_json::to_vec(standalone_frame.action_space()).unwrap()
+                serde_json::to_vec(&managed_actions).unwrap(),
+                serde_json::to_vec(&standalone_actions).unwrap()
             );
-            let command = standalone_frame
-                .action_space()
+            let command = standalone_actions
                 .families
                 .iter()
                 .filter_map(|family| match &family.choices {

@@ -606,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_diplomacy_samples_a_received_offer_without_compatibility() {
+    fn stock_optional_diplomacy_samples_a_received_offer() {
         use crate::{
             diplomacy::{self, Command as Diplomatic, Terms},
             ids::PlayerId,
@@ -645,8 +645,8 @@ mod tests {
             offer: 0,
             accept: false,
         }));
-        let full = session.decision_frame().unwrap();
-        assert!(full.action_space().contains(&decline));
+        let full = view.action_space().unwrap();
+        assert!(full.contains(&decline));
         let seed = seed_for_previous_kind(&view, 3, 5);
         let mut first = RandomPolicy::new(seed);
         let mut second = RandomPolicy::new(seed);
@@ -661,7 +661,7 @@ mod tests {
         ));
         assert_eq!(order, choose(&mut second));
         assert!(view.allows(&order).unwrap());
-        assert!(full.action_space().contains(&order));
+        assert!(full.contains(&order));
         assert_eq!(first.rng, second.rng);
         assert_eq!(session.game().rng, before);
     }
@@ -738,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_samples_borrowed_reward_without_environment_projection() {
+    fn stock_optional_samples_borrowed_reward() {
         use crate::environment::{AUTOMATON_WARFARE_REWARD, Command as EnvironmentCommand};
 
         let mut sim = optional_sim(0, true);
@@ -773,7 +773,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_espionage_samples_a_held_prisoner_without_compatibility() {
+    fn stock_optional_espionage_samples_a_held_prisoner() {
         use crate::{
             espionage::{self, MissionState},
             ids::PlayerId,
@@ -815,8 +815,8 @@ mod tests {
             view.optional_espionage_spies().collect::<Vec<_>>(),
             [prisoner]
         );
-        let full = session.decision_frame().unwrap();
-        assert!(full.action_space().contains(&release));
+        let full = view.action_space().unwrap();
+        assert!(full.contains(&release));
         let seed = seed_for_previous_kind(&view, 3, 5);
         let mut first = RandomPolicy::new(seed);
         let mut second = RandomPolicy::new(seed);
@@ -850,7 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_samples_a_missile_silo_without_compatibility() {
+    fn stock_optional_samples_a_missile_silo() {
         use crate::air::{Arsenal, Command as AirCommand, DecisionScope, Device, Launcher};
 
         let mut sim = optional_sim(0, false);
@@ -883,7 +883,7 @@ mod tests {
         let view = session.player_view().unwrap();
         assert!(view.obligations().is_empty());
         assert_eq!(view.air_scopes(), [DecisionScope::MissileSilo(plot)]);
-        let full = session.decision_frame().unwrap();
+        let full = view.action_space().unwrap();
         let seed = seed_for_previous_kind(&view, 3, 5);
         let mut first = RandomPolicy::new(seed);
         let mut second = RandomPolicy::new(seed);
@@ -896,14 +896,14 @@ mod tests {
         })) if origin == plot && origin != target)
         );
         assert!(view.allows(&selected).unwrap());
-        assert!(full.action_space().contains(&selected));
+        assert!(full.contains(&selected));
         assert_eq!(second.choose_stock_view(&view).unwrap(), Some(selected));
         assert_eq!(first.rng, second.rng);
         assert_eq!(session.game().rng, before);
     }
 
     #[test]
-    fn stock_optional_borrowed_kinds_skip_compatibility_export() {
+    fn stock_optional_borrowed_kinds() {
         let sim = optional_sim(0, false);
         let view = sim.player_view().unwrap();
         for kind in [0, 1] {
@@ -956,7 +956,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_civilization_and_end_turn_match_exported_family_order_and_rng() {
+    fn stock_civilization_and_end_turn_preserve_family_order_and_rng() {
         use crate::{
             MovementPoints,
             civilization::complete::{Comandante, Command as Ability, General},
@@ -1102,7 +1102,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_end_turn_and_legacy_alias_admission_need_no_export() {
+    fn stock_end_turn_and_legacy_alias_admission() {
         use crate::ids::{PlayerId, PlotId};
 
         let mut sim = optional_sim(0, false);
@@ -1158,7 +1158,7 @@ mod tests {
 
         sim.game.players.get_mut(actor).unwrap().government = "unknown government".into();
         let view = sim.player_view().unwrap();
-        assert!(view.export().is_err());
+        assert!(view.action_space().is_err());
         for command in &aliases {
             assert!(!view.allows(command).unwrap());
         }
@@ -1173,7 +1173,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_purchase_skips_compatibility_export() {
+    fn stock_optional_purchase() {
         let mut sim = optional_sim(0, true);
         let actor = sim.game.active_player;
         let player = sim.game.players.get(actor).unwrap();
@@ -1300,7 +1300,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_worker_and_city_orders_skip_export_and_replay() {
+    fn stock_optional_worker_and_city_orders_replay() {
         let (sim, worker, city) = optional_worker_city_sim();
         let view = sim.player_view().unwrap();
         let actions = view.action_space().unwrap();
@@ -1394,7 +1394,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_tactics_match_exported_repair_raid_and_plunder() {
+    fn stock_optional_tactics_preserve_repair_raid_and_plunder() {
         let (mut sim, worker, city) = optional_worker_city_sim();
         let (attacker, _) = adjacent_enemy(&mut sim);
         let work_plot = sim.game.units.get(worker).unwrap().plot;
@@ -1481,8 +1481,7 @@ mod tests {
         let session = sim.decision_session();
         let view = session.player_view().unwrap();
         assert!(view.obligations().is_empty());
-        let frame = session.decision_frame().unwrap();
-        let full = frame.action_space();
+        let full = view.action_space().unwrap();
         assert!(full.families.iter().any(|family| matches!(&family.choices, ActionFamily::Attack(attack) if attack.attacker == attacker)));
         assert!(full.contains(&Command::RepairTile { builder: worker }));
         let retained_repair =
@@ -1504,7 +1503,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_paradrop_from_allied_and_suzerain_territory_matches_export() {
+    fn borrowed_paradrop_from_allied_and_suzerain_territory_is_selectable() {
         use crate::{
             diplomacy::{self, Alliance, AllianceKind},
             ids::PlayerId,
@@ -1571,10 +1570,9 @@ mod tests {
                 to: destination,
             });
             let session = sim.decision_session();
-            let frame = session.decision_frame().unwrap();
-            let full = frame.action_space();
-            assert!(full.contains(&order), "city-state = {city_state}");
             let view = session.player_view().unwrap();
+            let full = view.action_space().unwrap();
+            assert!(full.contains(&order), "city-state = {city_state}");
             let borrowed = view.tactical_options(unit).into_iter().find_map(|family| {
                 family
                     .choices
@@ -1644,26 +1642,24 @@ mod tests {
         }));
         assert!(sim.validate(actor, &order).is_ok());
         assert!(sim.validate(actor, &patrol).is_ok());
+        let rules = Arc::clone(&sim.rules);
         let session = sim.decision_session();
-        let frame = session.decision_frame().unwrap();
-        let full = frame.action_space();
-        let full_facts = frame.observation();
+        let view = session.player_view().unwrap();
+        let full = view.action_space().unwrap();
         assert!(full.contains(&order));
-        assert!(session.player_view().unwrap().allows(&order).unwrap());
+        assert!(view.allows(&order).unwrap());
         assert!(full.contains(&patrol));
-        assert!(session.player_view().unwrap().allows(&patrol).unwrap());
-        assert!(
-            full_facts
-                .units
-                .iter()
-                .any(|(id, unit)| *id == fighter && unit.grounded_at_airfield)
-        );
-        let full_city = &full_facts.construction.as_ref().unwrap().cities[&city];
-        assert!(full_city.air_deployment_plots.contains(&plot));
+        assert!(view.allows(&patrol).unwrap());
+        assert!(view.movement_facts().units_at_with_publication(
+            &rules,
+            plot,
+            false,
+            |unit| unit.id == fighter && unit.grounded_at_airfield,
+        ));
     }
 
     #[test]
-    fn stock_optional_culture_and_rock_band_sample_authored_deployment_without_compatibility() {
+    fn stock_optional_culture_and_rock_band_sample_authored_deployment() {
         use crate::{
             culture::{self, Class, DecisionScope},
             model::District,
@@ -1760,10 +1756,7 @@ mod tests {
         assert!(view.religion_scopes().is_empty());
         assert!(view.air_scopes().is_empty());
         assert!(view.diplomatic_scopes().next().is_none());
-        let frame = session.decision_frame().unwrap();
-        let full = frame.action_space();
-        let full_city = &frame.observation().construction.as_ref().unwrap().cities[&city];
-        assert!(full_city.air_deployment_plots.contains(&plot));
+        let full = view.action_space().unwrap();
         for command in [&naturalist, &suggested, &custom] {
             assert!(view.allows(command).unwrap(), "{command:?}");
             assert!(full.contains(command), "{command:?}");
@@ -1856,7 +1849,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_pantheon_skips_compatibility_export() {
+    fn stock_optional_pantheon() {
         use crate::religion;
 
         let mut sim = optional_sim(0, false);
@@ -1892,7 +1885,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_attack_skips_compatibility_export() {
+    fn stock_optional_attack() {
         let mut sim = optional_sim(0, false);
         let (attacker, target) = adjacent_enemy(&mut sim);
 
@@ -2061,7 +2054,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_trade_and_tactics_match_named_export_and_replay() {
+    fn stock_optional_trade_and_tactics_match_action_space_and_replay() {
         let mut sim = optional_trade_and_tactics_sim();
         let view = sim.player_view().unwrap();
         assert!(view.obligations().is_empty(), "{:?}", view.obligations());

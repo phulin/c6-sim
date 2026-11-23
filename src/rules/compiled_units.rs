@@ -227,9 +227,10 @@ mod tests {
         let actor = game.active_player;
         let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
         let found = sim
-            .decision_frame()
+            .player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .representative_commands()
             .into_iter()
             .find(|command| matches!(command, Command::FoundCity { .. }))
@@ -247,15 +248,11 @@ mod tests {
         };
         {
             let mut session = sim.decision_session();
-            let managed_frame = session.decision_frame().unwrap();
-            let authored_frame = named.decision_frame().unwrap();
+            let managed_actions = session.player_view().unwrap().action_space().unwrap();
+            let authored_actions = named.player_view().unwrap().action_space().unwrap();
             assert_eq!(
-                serde_json::to_vec(managed_frame.observation()).unwrap(),
-                serde_json::to_vec(authored_frame.observation()).unwrap()
-            );
-            assert_eq!(
-                serde_json::to_vec(managed_frame.action_space()).unwrap(),
-                serde_json::to_vec(authored_frame.action_space()).unwrap()
+                serde_json::to_vec(&managed_actions).unwrap(),
+                serde_json::to_vec(&authored_actions).unwrap()
             );
             for command in [
                 Command::SetProduction {

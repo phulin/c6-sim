@@ -349,9 +349,10 @@ mod tests {
         let actor = game.active_player;
         let mut managed = Simulator::new(Arc::clone(&rules), game).unwrap();
         let found = managed
-            .decision_frame()
+            .player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .representative_commands()
             .into_iter()
             .find(|command| matches!(command, Command::FoundCity { .. }))
@@ -379,17 +380,13 @@ mod tests {
         let edit = |edit| Command::EditProductionQueue { city, edit };
         let execute = |managed: &mut Simulator, authored: &mut Simulator, command: Command| {
             let mut session = managed.decision_session();
-            let managed_frame = session.decision_frame().unwrap();
-            let authored_frame = authored.decision_frame().unwrap();
+            let managed_actions = session.player_view().unwrap().action_space().unwrap();
+            let authored_actions = authored.player_view().unwrap().action_space().unwrap();
             assert_eq!(
-                serde_json::to_vec(managed_frame.observation()).unwrap(),
-                serde_json::to_vec(authored_frame.observation()).unwrap()
+                serde_json::to_vec(&managed_actions).unwrap(),
+                serde_json::to_vec(&authored_actions).unwrap()
             );
-            assert_eq!(
-                serde_json::to_vec(managed_frame.action_space()).unwrap(),
-                serde_json::to_vec(authored_frame.action_space()).unwrap()
-            );
-            assert!(managed_frame.action_space().contains(&command));
+            assert!(managed_actions.contains(&command));
             let command: Command =
                 serde_json::from_slice(&serde_json::to_vec(&command).unwrap()).unwrap();
             assert_eq!(

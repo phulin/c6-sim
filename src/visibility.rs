@@ -1771,7 +1771,7 @@ mod tests {
     }
 
     #[test]
-    fn observations_share_game_state_and_survive_execution() {
+    fn player_view_borrows_owned_units_and_publishes_sight_after_movement() {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
         let (actor, rival) = (PlayerId(0), PlayerId(1));
@@ -1789,37 +1789,10 @@ mod tests {
         let public_unit = add_sight_unit(&mut game, rival, PlotId(0), "warrior");
         let hidden_unit = add_sight_unit(&mut game, rival, hidden, "warrior");
         refresh_visibility(&rules, &mut game);
-        let player = game.players.get(actor).unwrap();
         let view = PlayerView::new(&rules, &game).unwrap();
-        let before = view.export().unwrap();
-        let basic = observe(&rules, &game, actor).unwrap();
-        for view in [&before, &basic] {
-            let owned = view.units.iter().find(|(id, _)| *id == own_unit).unwrap();
-            assert!(std::ptr::eq(
-                owned.1.owned.as_deref().unwrap(),
-                game.units.get(own_unit).unwrap(),
-            ));
-            assert!(std::ptr::eq(&*view.known_tiles, &*player.known_plots));
-            assert!(std::ptr::eq(
-                &*view.known_cliff_edges,
-                &*player.known_cliff_edges
-            ));
-            assert!(std::ptr::eq(&*view.visible, &*player.visible));
-            assert!(view.player.known_plots.is_empty());
-            assert!(view.player.visible.is_empty());
-            assert!(std::ptr::eq(
-                &*view.known_cliff_edges,
-                &*view.player.known_cliff_edges
-            ));
-            assert!(!view.visible.contains(&frontier));
-            assert!(view.units.iter().all(|(id, _)| *id != hidden_unit));
-        }
-        assert!(
-            before
-                .units
-                .iter()
-                .any(|(id, unit)| *id == public_unit && unit.owned.is_none())
-        );
+        let seen = view.entity_knowledge().unwrap();
+        assert!(seen.units.current(public_unit).is_some());
+        assert!(seen.units.current(hidden_unit).is_none());
         assert!(std::ptr::eq(
             view.owned_unit(own_unit).unwrap(),
             game.units.get(own_unit).unwrap(),
@@ -1831,7 +1804,7 @@ mod tests {
             view.plan_move_to(own_unit, destination),
             Some(vec![destination])
         );
-        let serialized = serde_json::to_string(&before).unwrap();
+        let before = game.clone();
         let mut simulator = crate::engine::Simulator {
             rules: rules.into(),
             game,
@@ -1842,12 +1815,6 @@ mod tests {
             None,
             &BTreeSet::new(),
         );
-        let player = simulator.game.players.get(actor).unwrap();
-        assert!(std::ptr::eq(&*before.known_tiles, &*player.known_plots));
-        assert!(std::ptr::eq(
-            &*before.known_cliff_edges,
-            &*player.known_cliff_edges
-        ));
         simulator
             .execute(
                 actor,
@@ -1857,18 +1824,33 @@ mod tests {
                 },
             )
             .unwrap();
-        let after = observe_with_rules(&simulator.rules, &simulator.game, actor).unwrap();
-        assert_eq!(serde_json::to_string(&before).unwrap(), serialized);
-        assert_eq!(before.units[0].1.owned.as_ref().unwrap().plot, start);
-        assert_eq!(after.units[0].1.owned.as_ref().unwrap().plot, destination);
-        assert!(after.visible.contains(&frontier));
-        assert_eq!(after.known_tiles[&frontier].resource, None);
-        assert_eq!(after.known_cliff_edges.get(&(coast, frontier)), Some(&true));
-        assert!(after.units.iter().all(|(id, _)| *id != hidden_unit));
+        let after = simulator.player_view().unwrap();
+        assert_eq!(before.units.get(own_unit).unwrap().plot, start);
+        assert_eq!(after.owned_unit(own_unit).unwrap().plot, destination);
+        assert!(after.is_visible(frontier));
+        assert_eq!(after.known_plot(frontier).unwrap().resource, None);
+        assert_eq!(
+            simulator
+                .game
+                .players
+                .get(actor)
+                .unwrap()
+                .known_cliff_edges
+                .get(&(coast, frontier)),
+            Some(&true)
+        );
+        assert!(
+            after
+                .entity_knowledge()
+                .unwrap()
+                .units
+                .current(hidden_unit)
+                .is_none()
+        );
     }
 
     #[test]
-    fn shared_observation_and_game_keep_named_wire_fields() {
+    fn game_snapshot_keeps_named_visibility_fields() {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
         let actor = PlayerId(0);
@@ -1889,15 +1871,6 @@ mod tests {
         let remembered_wire = serde_json::to_value(remembered).unwrap();
         let visible_wire = serde_json::to_value(visible).unwrap();
         let unit_wire = serde_json::to_value(game.units.get(unit).unwrap()).unwrap();
-        let view = observe(&rules, &game, actor).unwrap();
-        let view_wire = serde_json::to_value(&view).unwrap();
-        assert_eq!(view_wire["known_tiles"], remembered_wire);
-        assert_eq!(view_wire["visible"], visible_wire);
-        assert_eq!(view_wire["known_cliff_edges"], cliff_wire);
-        assert_eq!(view_wire["player"]["known_plots"], serde_json::json!({}));
-        assert_eq!(view_wire["player"]["visible"], serde_json::json!([]));
-        assert_eq!(view_wire["player"]["known_cliff_edges"], cliff_wire);
-        assert_eq!(view_wire["units"][0][1]["owned"], unit_wire);
         let game_wire = serde_json::to_value(&game).unwrap();
         assert_eq!(game_wire["units"]["slots"][0], unit_wire);
         assert_eq!(
@@ -1908,11 +1881,6 @@ mod tests {
         assert_eq!(
             game_wire["players"]["slots"][0]["known_cliff_edges"],
             cliff_wire
-        );
-        let decoded = serde_json::from_value::<Observation>(view_wire).unwrap();
-        assert_eq!(
-            serde_json::to_string(&decoded).unwrap(),
-            serde_json::to_string(&view).unwrap()
         );
         let decoded = serde_json::from_value::<Game>(game_wire).unwrap();
         assert_eq!(
@@ -2074,35 +2042,30 @@ mod tests {
         game.cities.get_mut(city).unwrap().districts.push(district);
         game.board.get_mut(district_plot).unwrap().district = Some(district);
         refresh_visibility(&rules, &mut game);
-        let exported = |world: &Game| {
-            let observation = observe_with_rules(&rules, world, observer).unwrap();
-            serde_json::from_slice::<Observation>(&serde_json::to_vec(&observation).unwrap())
-                .unwrap()
-        };
-        let observation = exported(&game);
-        let seen = observation.entity_knowledge.unwrap();
+        let seen = PlayerView::new(&rules, &game)
+            .unwrap()
+            .entity_knowledge()
+            .unwrap();
         assert_eq!(seen.units.current(unit).unwrap().plot, plot);
         assert_eq!(seen.cities.current(city).unwrap().population, 3);
         assert_eq!(
             seen.districts.current(district).unwrap().construction,
             crate::production::ConstructionStatus::Placed
         );
-        assert_eq!(
-            observe(&rules, &game, observer).unwrap().entity_knowledge,
-            Some(seen.clone())
-        );
-        assert_eq!(
-            PlayerView::new(&rules, &game).unwrap().entity_knowledge(),
-            Some(&*seen)
-        );
         game.units.get_mut(watcher).unwrap().plot = PlotId(12);
         refresh_visibility(&rules, &mut game);
-        let before_hidden_changes = exported(&game).entity_knowledge.unwrap();
+        let before_hidden_changes = PlayerView::new(&rules, &game)
+            .unwrap()
+            .entity_knowledge()
+            .unwrap()
+            .clone();
         let encoded = serde_json::to_vec(&game).unwrap();
         let mut baseline = serde_json::from_slice::<Game>(&encoded).unwrap();
         assert_eq!(
-            exported(&baseline).entity_knowledge.as_deref(),
-            Some(&*before_hidden_changes)
+            PlayerView::new(&rules, &baseline)
+                .unwrap()
+                .entity_knowledge(),
+            Some(&before_hidden_changes)
         );
         crate::lifecycle::remove_unit(&rules, &mut game, unit);
         game.cities.remove(city);
@@ -2118,13 +2081,8 @@ mod tests {
         improved.construction = crate::production::ConstructionStatus::Complete;
         for world in [&mut game, &mut baseline] {
             refresh_visibility(&rules, world);
-            let observation = exported(world);
-            assert_eq!(
-                observation.entity_knowledge.as_deref(),
-                Some(&*before_hidden_changes)
-            );
-            assert!(!observation.units.iter().any(|(id, _)| *id == unit));
-            assert!(!observation.cities.iter().any(|(id, _)| *id == city));
+            let view = PlayerView::new(&rules, world).unwrap();
+            assert_eq!(view.entity_knowledge(), Some(&before_hidden_changes));
         }
         let known = before_hidden_changes;
         assert!(known.units.current(unit).is_none());
@@ -2142,11 +2100,17 @@ mod tests {
             world.units.get_mut(watcher).unwrap().plot = PlotId(2);
             refresh_visibility(&rules, world);
         }
-        let known = exported(&game).entity_knowledge.unwrap();
+        let known = PlayerView::new(&rules, &game)
+            .unwrap()
+            .entity_knowledge()
+            .unwrap();
         assert!(known.units.last_seen(unit).is_none());
         assert!(known.cities.last_seen(city).is_none());
         assert!(known.districts.last_seen(district).is_none());
-        let current = exported(&baseline).entity_knowledge.unwrap();
+        let current = PlayerView::new(&rules, &baseline)
+            .unwrap()
+            .entity_knowledge()
+            .unwrap();
         assert_eq!(current.units.current(unit).unwrap().hp, 9);
         assert_eq!(current.cities.current(city).unwrap().population, 7);
         assert!(current.districts.current(district).unwrap().pillaged);
@@ -2168,16 +2132,10 @@ mod tests {
         let full_attacks = crate::tactics::attacks_per_turn(&game, raider);
         game.units.get_mut(raider).unwrap().attacks_remaining = full_attacks;
         refresh_visibility(&rules, &mut game);
-        let observation = observe_with_rules(&rules, &game, observer).unwrap();
-        let seen = observation.entity_knowledge.unwrap();
+        let view = PlayerView::new(&rules, &game).unwrap();
+        let seen = view.entity_knowledge().unwrap();
         assert!(seen.units.last_seen(raider).is_none());
         assert!(seen.units.last_seen(spy).is_none());
-        assert!(
-            observation
-                .units
-                .iter()
-                .all(|(id, _)| *id != raider && *id != spy)
-        );
         assert!(game.players.get(observer).unwrap().visible.contains(&plot));
 
         game.units.get_mut(raider).unwrap().attacks_remaining = full_attacks - 1;
@@ -2461,7 +2419,7 @@ mod tests {
     }
 
     #[test]
-    fn observation_modes_preserve_unit_and_district_order_and_disclosure() {
+    fn borrowed_rosters_and_movement_facts_preserve_order_and_disclosure() {
         let rules = crate::rules::Ruleset::stock();
         let mut game = crate::setup::new_game(
             &rules,
@@ -2547,6 +2505,14 @@ mod tests {
         ])
         .into();
 
+        let culture = crate::culture::observation_with_rules(&rules, &game, actor);
+        let rankings = super::world_rankings::observe(&rules, &game, actor, &culture).unwrap();
+        assert_eq!(
+            rankings.civilizations.keys().copied().collect::<Vec<_>>(),
+            [actor],
+            "visible owners without contact stay outside World Rankings"
+        );
+
         for sparse in [false, true] {
             if sparse {
                 let known = &mut game.players.get_mut(actor).unwrap().known_plots;
@@ -2554,49 +2520,18 @@ mod tests {
             }
             let view = PlayerView::new(&rules, &game).unwrap();
             let facts = view.movement_facts();
-            let basic = observe(&rules, &game, actor).unwrap();
-            let full = view.export().unwrap();
-            let expected_units: Vec<_> = own_units.iter().copied().chain([shown]).collect();
-            for export in [&basic, &full] {
-                assert_eq!(
-                    export
-                        .owned_districts
-                        .iter()
-                        .map(|(id, _)| *id)
-                        .collect::<Vec<_>>(),
-                    [center_district, campus]
-                );
-                assert_eq!(
-                    export.known_river_edges,
-                    BTreeSet::from([(center, remembered)])
-                );
-            }
             assert_eq!(
-                basic.units.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-                own_units
-            );
-            assert!(basic.unit_movement.is_empty());
-            assert!(basic.embark_facilities.is_empty());
-            assert!(basic.upgrade_facts.is_empty());
-            assert!(basic.domains.world_rankings.is_none());
-            assert_eq!(
-                full.units.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-                expected_units
+                view.owned_districts().map(|(id, _)| id).collect::<Vec<_>>(),
+                [campus, center_district]
             );
             assert_eq!(
-                full.unit_movement.keys().copied().collect::<Vec<_>>(),
-                own_units
+                view.owned_units().map(|(id, _)| id).collect::<Vec<_>>(),
+                own_units.iter().rev().copied().collect::<Vec<_>>()
             );
-            assert_eq!(full.embark_facilities, BTreeSet::from([center]));
-            assert_eq!(full.known_tiles[&center].owner, Some(border_owner));
-            assert!(full.known_players.contains_key(&border_owner));
-            assert!(!full.known_players.contains_key(&hidden_rival));
-
+            assert!(view.known_player(border_owner).is_none());
+            assert!(view.known_player(hidden_rival).is_none());
             for &unit in &own_units {
-                assert_eq!(
-                    facts.capabilities(&rules, unit),
-                    full.unit_movement.get(&unit).copied()
-                );
+                assert!(facts.capabilities(&rules, unit).is_some());
             }
             assert!(facts.river(center, remembered));
             assert!(!facts.river(remembered, frontier));
@@ -2615,22 +2550,6 @@ mod tests {
             assert_eq!(
                 view.known_plot(remembered).unwrap().owner,
                 Some(hidden_rival)
-            );
-            assert_eq!(
-                full.domains
-                    .world_rankings
-                    .as_ref()
-                    .unwrap()
-                    .civilizations
-                    .keys()
-                    .copied()
-                    .collect::<Vec<_>>(),
-                [actor],
-                "visible owners without contact stay outside World Rankings"
-            );
-            assert_eq!(
-                full.upgrade_facts.keys().copied().collect::<Vec<_>>(),
-                own_units
             );
         }
     }

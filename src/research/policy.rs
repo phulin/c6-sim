@@ -219,9 +219,13 @@ mod tests {
         }
     }
 
-    fn assert_export_parity(sim: &Simulator) -> Vec<Command> {
-        let frame = sim.decision_frame().unwrap();
-        let exported = frame.observation().action_choices.as_ref().unwrap();
+    fn assert_research_admission(sim: &Simulator) -> Vec<Command> {
+        let baseline = sim.player_view().unwrap();
+        let actions = baseline.action_space().unwrap();
+        let advertised = ResearchKind::ALL
+            .into_iter()
+            .flat_map(|kind| baseline.research_options(kind))
+            .collect::<Vec<_>>();
         let mut bound = sim.game.clone();
         let compiled = Compiled::new(&sim.rules, &bound);
         compiled.bind_membership(&mut bound);
@@ -233,12 +237,12 @@ mod tests {
                 view
             };
             for kind in ResearchKind::ALL {
-                let advertised: Vec<_> = exported
+                let track: Vec<_> = advertised
                     .iter()
                     .filter(|command| belongs_to(command, kind))
                     .cloned()
                     .collect();
-                assert_eq!(view.research_options(kind), advertised);
+                assert_eq!(view.research_options(kind), track);
                 let keys = kind
                     .definitions(&sim.rules)
                     .keys()
@@ -256,22 +260,18 @@ mod tests {
                     })
                     .chain([Command::CancelResearchDestination { kind }])
                 {
-                    let expected = advertised.contains(&command);
+                    let expected = track.contains(&command);
                     assert_eq!(view.allows(&command).unwrap(), expected, "{command:?}");
+                    assert_eq!(actions.contains(&command), expected, "{command:?}");
                     assert_eq!(
-                        frame.action_space().contains(&command),
-                        expected,
-                        "{command:?}"
-                    );
-                    assert_eq!(
-                        sim.validate(frame.player(), &command).is_ok(),
+                        sim.validate(view.player(), &command).is_ok(),
                         expected,
                         "{command:?}"
                     );
                 }
             }
         }
-        exported.clone()
+        advertised
     }
 
     #[test]
@@ -287,7 +287,7 @@ mod tests {
         };
         let cancel = Command::CancelResearchDestination { kind: Technology };
 
-        let opening = assert_export_parity(&sim);
+        let opening = assert_research_admission(&sim);
         assert!(opening.contains(&custom_destination));
         assert!(opening.contains(&custom_direct));
         assert!(!opening.contains(&future_destination));
@@ -295,14 +295,14 @@ mod tests {
         assert!(!opening.contains(&destination(Civic, "future_civic")));
 
         sim.execute(actor, custom_destination.clone()).unwrap();
-        let queued = assert_export_parity(&sim);
+        let queued = assert_research_admission(&sim);
         assert!(!queued.contains(&custom_destination));
         assert!(!queued.contains(&custom_direct));
         assert!(queued.contains(&cancel));
 
         let player = sim.game.players.get_mut(actor).unwrap();
         player.boosted_techs.insert("future_tech".into());
-        let revealed = assert_export_parity(&sim);
+        let revealed = assert_research_admission(&sim);
         assert!(revealed.contains(&future_destination));
         assert!(revealed.contains(&child_destination));
         let repeat = Command::ChooseResearch {
@@ -313,12 +313,12 @@ mod tests {
         let player = sim.game.players.get_mut(actor).unwrap();
         player.technologies.insert("pottery".into());
         player.technologies.insert("future_tech".into());
-        let completed = assert_export_parity(&sim);
+        let completed = assert_research_admission(&sim);
         assert!(completed.contains(&repeat));
         assert!(!completed.contains(&future_destination));
         let player = sim.game.players.get_mut(actor).unwrap();
         player.research.additional_completions = u32::MAX;
-        assert!(!assert_export_parity(&sim).contains(&repeat));
+        assert!(!assert_research_admission(&sim).contains(&repeat));
 
         let other_actor = sim.game.players.ids().find(|&id| id != actor).unwrap();
         sim.game.systems.pending_captures.insert(
@@ -328,7 +328,7 @@ mod tests {
                 previous_owner: other_actor,
             },
         );
-        assert!(!assert_export_parity(&sim).iter().any(|command| {
+        assert!(!assert_research_admission(&sim).iter().any(|command| {
             ResearchKind::ALL
                 .into_iter()
                 .any(|kind| belongs_to(command, kind))
@@ -338,21 +338,22 @@ mod tests {
     #[test]
     fn mandatory_research_groups_preserve_family_and_member_draws() {
         let sim = authored_simulator();
-        let frame = sim.decision_frame().unwrap();
+        let view = sim.player_view().unwrap();
+        let actions = view.action_space().unwrap();
         assert_eq!(
-            frame.obligations(),
+            view.obligations(),
             &[Obligation::Research, Obligation::Civic]
         );
         let borrowed = Choices::new(
             &sim.rules,
             &sim.game,
-            frame.player(),
-            frame.obligations(),
+            view.player(),
+            view.obligations(),
             None,
         );
         let groups: Vec<Vec<_>> = ResearchKind::ALL
             .into_iter()
-            .zip(frame.obligations())
+            .zip(view.obligations())
             .map(|(kind, need)| {
                 borrowed
                     .track(kind)
@@ -360,8 +361,7 @@ mod tests {
                     .collect()
             })
             .collect();
-        let legacy: Vec<_> = frame
-            .action_space()
+        let advertised: Vec<_> = actions
             .families
             .iter()
             .filter_map(|family| {
@@ -374,14 +374,14 @@ mod tests {
                 Some(commands.clone())
             })
             .collect();
-        assert_eq!(legacy, groups);
+        assert_eq!(advertised, groups);
         for seed in 0..32 {
             let mut direct_rng = Rng::new(seed);
-            let mut legacy_rng = direct_rng.clone();
+            let mut space_rng = direct_rng.clone();
             let family = &groups[direct_rng.below(groups.len() as u32).unwrap() as usize];
             let command = family[direct_rng.below(family.len() as u32).unwrap() as usize].clone();
-            assert_eq!(frame.action_space().sample(&mut legacy_rng), Some(command));
-            assert_eq!(legacy_rng, direct_rng);
+            assert_eq!(actions.sample(&mut space_rng), Some(command));
+            assert_eq!(space_rng, direct_rng);
         }
     }
 }
