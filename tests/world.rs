@@ -679,9 +679,18 @@ fn unit_modifiers_include_owned_wonders_and_unpillaged_buildings_once() {
     game.districts.get_mut(district).unwrap().pillaged = true;
     assert_eq!(
         query::unit_stats(&rules, &game, unit).unwrap().movement,
-        baseline.with_whole_bonus(2)
+        baseline.with_whole_bonus(3)
     );
     game.world.wonders.clear();
+    assert_eq!(
+        query::unit_stats(&rules, &game, unit).unwrap().movement,
+        baseline.with_whole_bonus(1)
+    );
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("market", true);
     assert_eq!(
         query::unit_stats(&rules, &game, unit).unwrap().movement,
         baseline

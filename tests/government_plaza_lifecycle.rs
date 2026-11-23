@@ -1274,6 +1274,7 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
         .unwrap()
         .buildings
         .install("intelligence_agency".into());
+    c6_sim::city_economy::assign_citizens(&s.rules, &mut s.game, city);
     assert_roundtrip(&s);
     assert!(!engine::grant_building(&s.rules, &mut s.game, city, "intelligence_agency").unwrap());
     flush(&mut s, city);
