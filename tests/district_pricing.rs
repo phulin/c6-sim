@@ -1234,6 +1234,7 @@ fn diplomatic_quarter_reservation_blocks_other_cities_and_production_awards_one_
             city: host,
             item: quarter,
             source: c6_sim::engine::ProductionSource::Production,
+            plaza_legacy_resolved: false,
         },
     );
     assert_eq!(envoys(&restored), before + 1);

@@ -128,6 +128,7 @@ fn completion(s: &mut Simulator, city: CityId, d: DistrictId, source: Production
             layout: district.layout.clone(),
         },
         source,
+        plaza_legacy_resolved: false,
     };
     civ::on_event(&s.rules, &mut s.game, event);
 }

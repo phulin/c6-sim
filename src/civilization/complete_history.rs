@@ -133,6 +133,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             city,
             item,
             source,
+            ..
         } => {
             let Some(c) = g.cities.get(city).cloned() else {
                 return log;

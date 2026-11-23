@@ -1483,6 +1483,7 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
                 kind: "aerodrome".into(),
                 plot: away, layout: Default::default() },
             source: ProductionSource::Production,
+            plaza_legacy_resolved: false,
         },
     );
     assert!(has_boost(&r, &g, p, "rapid_deployment", true));

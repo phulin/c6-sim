@@ -575,6 +575,7 @@ fn credit_outer_repair(
                 city,
                 item,
                 source: crate::engine::ProductionSource::Production,
+                plaza_legacy_resolved: false,
             },
         );
     } else if invested != 0 {

@@ -1118,6 +1118,7 @@ fn statue_of_zeus_archers_respect_earlier_research_cancellation() {
                     layout: Default::default(),
                 },
                 source: engine::ProductionSource::Production,
+                plaza_legacy_resolved: false,
             },
         );
         if cancel {

@@ -72,6 +72,8 @@ pub enum GameEvent {
         city: CityId,
         item: Production,
         source: ProductionSource,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        plaza_legacy_resolved: bool,
     },
     ResearchCompleted {
         actor: PlayerId,

@@ -708,6 +708,7 @@ pub(crate) fn remove_district(rules: &Ruleset, game: &mut Game, id: DistrictId) 
     let Some(district) = game.districts.remove(id) else {
         return;
     };
+    crate::ordinary_content::plaza_buildings_destroyed(rules, game, &district);
     crate::culture::on_district_removed(game, &district);
     crate::production::district_removed(rules, game, id, &district);
     if let Some(city) = game.cities.get_mut(district.city) {

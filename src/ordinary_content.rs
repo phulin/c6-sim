@@ -438,8 +438,10 @@ pub enum WonderGrant {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub completed_wonder_grants: BTreeSet<Key>,
-    /// Approximate lifetime title eligibility: slot 0 district, slots 1–3 buildings.
+    /// Authored lifetime title eligibility and old stock records with no source identity.
     pub government_plaza_titles: BTreeSet<(PlayerId, u8)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub government_plaza_title_sources: BTreeSet<(PlayerId, PlazaTitleSource)>,
     /// Physical Districts that already awarded their adjacent City Center Envoy.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub diplomatic_quarter_envoys: BTreeSet<DistrictId>,
@@ -447,7 +449,14 @@ pub struct State {
     #[serde(default)]
     pub builder_charged_units: std::collections::BTreeMap<Key, BTreeSet<UnitId>>,
     pub capture_production_until: std::collections::BTreeMap<PlayerId, u32>,
+    /// Legacy cards unlocked for each player. Stock teardown can lock them again.
     pub legacy_cards: std::collections::BTreeMap<PlayerId, BTreeSet<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PlazaTitleSource {
+    District,
+    Building(Key),
 }
 
 pub fn install_rules(rules: &mut Ruleset) {
@@ -503,6 +512,21 @@ pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), S
             return Err("invalid Plaza title eligibility".into());
         }
     }
+    for (actor, source) in &state.government_plaza_title_sources {
+        let valid_source = match source {
+            PlazaTitleSource::District => true,
+            PlazaTitleSource::Building(key) => {
+                rules.buildings.contains_key(key)
+                    && infrastructure_rule(key).is_some_and(|def| def.tier > 0)
+            }
+        };
+        if !crate::government::uses_stock_access(rules)
+            || !game.players.contains(*actor)
+            || !valid_source
+        {
+            return Err("invalid Government Plaza title source".into());
+        }
+    }
     for (actor, cards) in &state.legacy_cards {
         if !game.players.contains(*actor) {
             return Err("unknown legacy card owner".into());
@@ -519,8 +543,11 @@ pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), S
                 .get(identity)
                 .ok_or("unknown earned government")?
                 .tier;
-            if !(1..=3).contains(&tier)
-                || identities
+            if !(1..=3).contains(&tier) {
+                return Err("invalid legacy government tier".into());
+            }
+            if !crate::government::uses_stock_access(rules)
+                && identities
                     .insert(tier, identity)
                     .is_some_and(|old| old != identity)
             {

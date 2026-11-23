@@ -408,6 +408,7 @@ fn free_grants_do_not_receive_city_instruction() {
                 kind: "training_grant".into(),
                 plot, layout: Default::default() },
             source: engine::ProductionSource::Grant,
+            plaza_legacy_resolved: false,
         },
     );
     let (_, u) = sim

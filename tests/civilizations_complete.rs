@@ -102,6 +102,7 @@ fn babylon_off_selection_eureka_discovers_and_first_district_reward_is_once_per_
             kind: "campus".into(),
             plot: g.districts.get(d).unwrap().plot, layout: Default::default() },
         source: ProductionSource::Production,
+        plaza_legacy_resolved: false,
     };
     civ::on_event(&r, &mut g, event.clone());
     assert!(
@@ -127,6 +128,7 @@ fn scythian_training_double_excludes_purchases_and_ramses_uses_actual_build_cost
             city: c,
             item: item.clone(),
             source: ProductionSource::Purchase,
+            plaza_legacy_resolved: false,
         },
     );
     assert!(g.players.get(a).unwrap().units.is_empty());
@@ -138,6 +140,7 @@ fn scythian_training_double_excludes_purchases_and_ramses_uses_actual_build_cost
             city: c,
             item,
             source: ProductionSource::Production,
+            plaza_legacy_resolved: false,
         },
     );
     assert_eq!(g.players.get(a).unwrap().units.len(), 1);
@@ -152,6 +155,7 @@ fn scythian_training_double_excludes_purchases_and_ramses_uses_actual_build_cost
             city: c,
             item: Production::Building("monument".into()),
             source: ProductionSource::Production,
+            plaza_legacy_resolved: false,
         },
     );
     assert_eq!(

@@ -519,6 +519,7 @@ fn ordinary_free_grants_receive_no_instruction_and_queries_are_pure() {
                 kind: "naval_grant".into(),
                 plot, layout: Default::default() },
             source: engine::ProductionSource::Grant,
+            plaza_legacy_resolved: false,
         },
     );
     let (id, unit) = sim

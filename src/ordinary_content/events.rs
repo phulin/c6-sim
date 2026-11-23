@@ -371,15 +371,35 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             actor,
             city,
             item: Production::Building(kind),
+            plaza_legacy_resolved,
             ..
         } => {
             if let Some(d) = installed_infrastructure_rule(rules, kind)
                 && d.tier > 0
             {
-                plaza_title(game, *actor, d.tier);
-                let unlocked_legacy = award_legacy(rules, game, *actor, d.tier);
-                if unlocked_legacy || !crate::government::uses_stock_access(rules) {
+                plaza_title(
+                    rules,
+                    game,
+                    *actor,
+                    d.tier,
+                    PlazaTitleSource::Building(d.key.into()),
+                );
+                if !crate::government::uses_stock_access(rules) {
+                    award_authored_legacy(rules, game, *actor, d.tier);
                     crate::government::grant_policy_configuration(rules, game, *actor);
+                } else if !plaza_legacy_resolved
+                    && game.cities.get(*city).is_some_and(|state| {
+                        state.owner == *actor
+                            && state.districts.iter().any(|id| {
+                                game.districts
+                                    .get(*id)
+                                    .is_some_and(|district| district.buildings.is_installed(kind))
+                            })
+                    })
+                {
+                    // Older saves can contain completion events queued before installation
+                    // settled stock legacy cards.
+                    award_stock_legacy(rules, game, *actor, d.tier);
                 }
                 // Separate physical-completion callback, even after lifetime rewards.
                 if d.key == "intelligence_agency" {
@@ -391,12 +411,15 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             actor,
             item: Production::District { kind, .. },
             ..
-        } if government_plaza_district(rules, kind) => plaza_title(game, *actor, 0),
+        } if government_plaza_district(rules, kind) => {
+            plaza_title(rules, game, *actor, 0, PlazaTitleSource::District);
+        }
         GameEvent::ProductionCompleted {
             actor,
             city,
             item: Production::District { kind, plot, .. },
             source: ProductionSource::Production | ProductionSource::Purchase,
+            ..
         } if diplomatic_quarter_district(rules, kind) => {
             diplomatic_quarter_envoy(game, *actor, *city, *plot, kind);
         }
@@ -406,6 +429,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             city,
             item: Production::Unit(kind),
             source: ProductionSource::Production,
+            ..
         } => {
             if rules
                 .units
@@ -618,40 +642,140 @@ fn diplomatic_quarter_envoy(
     }
 }
 
-fn plaza_title(game: &mut Game, actor: PlayerId, slot: u8) {
-    if let Some(player) = game.players.get_mut(actor)
-        && game
-            .systems
-            .ordinary_content
-            .government_plaza_titles
-            .insert((actor, slot))
-    {
+fn plaza_title(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    tier: u8,
+    source: PlazaTitleSource,
+) {
+    let Some(player) = game.players.get_mut(actor) else {
+        return;
+    };
+    let state = &mut game.systems.ordinary_content;
+    let new_title = if crate::government::uses_stock_access(rules) {
+        // Older snapshots recorded one title per tier without identifying the
+        // source building. Retain that claim because the Plaza can be rebuilt.
+        !state.government_plaza_titles.contains(&(actor, tier))
+            && state.government_plaza_title_sources.insert((actor, source))
+    } else {
+        state.government_plaza_titles.insert((actor, tier))
+    };
+    if new_title {
         player.governor_titles += 1;
     }
 }
-fn award_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u8) -> bool {
-    let Some(player) = game.players.get(actor) else {
-        return false;
-    };
-    if !(1..=3).contains(&tier) || government_tier(rules, &player.government) < tier {
+
+/// Settle stock card availability while the building and its original owner
+/// are both present, even when the other completion effects are still queued.
+pub(crate) fn plaza_building_installed(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    building: &str,
+) -> bool {
+    if !crate::government::uses_stock_access(rules) {
         return false;
     }
-    let Some(identity) = player.last_adopted_government_by_tier.get(&tier) else {
+    let Some(definition) =
+        installed_infrastructure_rule(rules, building).filter(|definition| definition.tier > 0)
+    else {
         return false;
+    };
+    award_stock_legacy(rules, game, actor, definition.tier);
+    true
+}
+
+fn award_stock_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u8) {
+    let player = game.players.get(actor).unwrap();
+    let identity = player
+        .last_adopted_government_by_tier
+        .get(&tier)
+        .unwrap_or(&player.government);
+    if let Some((key, _)) = rules
+        .policies
+        .iter()
+        .find(|(_, policy)| policy.eligibility.legacy_government.as_ref() == Some(identity))
+        && game
+            .systems
+            .ordinary_content
+            .legacy_cards
+            .entry(actor)
+            .or_default()
+            .insert(key.clone())
+    {
+        crate::government::grant_policy_configuration(rules, game, actor);
+    }
+}
+
+pub(crate) fn plaza_buildings_destroyed(rules: &Ruleset, game: &mut Game, district: &District) {
+    if !crate::government::uses_stock_access(rules)
+        || !government_plaza_district(rules, &district.kind)
+    {
+        return;
+    }
+    let Some(city) = game.cities.get(district.city) else {
+        return;
+    };
+    let actor = city.owner;
+    let ownership = &mut game.systems.ordinary_content.legacy_cards;
+    let Some(owned) = ownership.get_mut(&actor) else {
+        return;
+    };
+    let tiers: BTreeSet<_> = district
+        .buildings
+        .installed()
+        .filter_map(|key| installed_infrastructure_rule(rules, key))
+        .map(|definition| definition.tier)
+        .filter(|tier| *tier > 0)
+        .collect();
+    if tiers.is_empty() {
+        return;
+    }
+    let retired: BTreeSet<_> = owned
+        .extract_if(.., |key| {
+            legacy_policy_tier(rules, key).is_some_and(|tier| tiers.contains(&tier))
+        })
+        .collect();
+    if owned.is_empty() {
+        ownership.remove(&actor);
+    }
+    if !retired.is_empty() {
+        let player = game.players.get_mut(actor).unwrap();
+        if player.policies.retire(&rules.policies, &retired) {
+            player.last_policy_change_turn = None;
+        }
+    }
+}
+
+fn legacy_policy_tier(rules: &Ruleset, key: &str) -> Option<u8> {
+    let government = rules
+        .policies
+        .get(key)?
+        .eligibility
+        .legacy_government
+        .as_ref()?;
+    Some(government_tier(rules, government))
+}
+
+fn award_authored_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u8) {
+    let Some(player) = game.players.get(actor) else {
+        return;
+    };
+    if !(1..=3).contains(&tier) || government_tier(rules, &player.government) < tier {
+        return;
+    }
+    let Some(identity) = player.last_adopted_government_by_tier.get(&tier) else {
+        return;
     };
     let state = &mut game.systems.ordinary_content;
     let earned = state.legacy_cards.entry(actor).or_default();
-    if earned.iter().any(|key| {
-        rules
-            .policies
-            .get(key)
-            .and_then(|p| p.eligibility.legacy_government.as_ref())
-            .and_then(|key| rules.governments.get(key))
-            .is_some_and(|d| d.tier == tier)
-    }) {
-        return false;
+    if earned
+        .iter()
+        .any(|key| legacy_policy_tier(rules, key) == Some(tier))
+    {
+        return;
     }
-    let previous_count = earned.len();
     earned.extend(
         rules
             .policies
@@ -659,5 +783,4 @@ fn award_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u8) -> 
             .filter(|(_, p)| p.eligibility.legacy_government.as_ref() == Some(identity))
             .map(|(k, _)| k.clone()),
     );
-    earned.len() != previous_count
 }

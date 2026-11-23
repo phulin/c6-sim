@@ -204,6 +204,7 @@ pub(crate) fn complete_sides(rules: &Ruleset, game: &mut Game, city: CityId, pla
                 city,
                 item,
                 source: crate::engine::ProductionSource::Grant,
+                plaza_legacy_resolved: false,
             },
         );
     }

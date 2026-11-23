@@ -948,6 +948,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
             city,
             item,
             source,
+            ..
         } => match item {
             Production::Repair(_) => (),
             Production::Unit(key) => {

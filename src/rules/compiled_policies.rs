@@ -269,6 +269,51 @@ impl InstalledPolicies {
         }
     }
 
+    /// Remove policy flags and vacate their positions, preserving all other slot assignments.
+    pub(crate) fn retire(&mut self, catalog: &PolicyCatalog, retired: &BTreeSet<Key>) -> bool {
+        let slotted = self.iter().any(|key| retired.contains(key));
+        let unassigned = self
+            .unassigned_active()
+            .iter()
+            .any(|key| retired.contains(key));
+        let buffered = self.buffered_slots().is_some_and(|groups| {
+            groups
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|key| retired.contains(key))
+        });
+        if !slotted && !unassigned && !buffered {
+            return false;
+        }
+        let unassigned_active = self
+            .unassigned_active()
+            .iter()
+            .filter(|key| !retired.contains(*key))
+            .cloned()
+            .collect();
+        if let Some(groups) = self.buffered_slots() {
+            let slots = groups.each_ref().map(|group| {
+                group
+                    .iter()
+                    .map(|key| key.as_ref().filter(|key| !retired.contains(*key)))
+                    .collect()
+            });
+            *self = Self::buffer_slots(catalog, slots, unassigned_active);
+        } else if let Some(slots) = self.slotted_keys() {
+            let slots = slots.map(|group| {
+                group
+                    .into_iter()
+                    .map(|key| key.filter(|key| !retired.contains(*key)))
+                    .collect()
+            });
+            *self = Self::from_slots(catalog, slots, self.effects_detached(), unassigned_active);
+        } else {
+            self.retain(|key| !retired.contains(key));
+        }
+        slotted
+    }
+
     pub fn len(&self) -> usize {
         self.ids.len() + self.named.len()
     }

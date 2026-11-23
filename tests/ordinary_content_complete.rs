@@ -115,6 +115,7 @@ fn completion(game: &mut Game, rules: &Ruleset, city: CityId, key: &str, plot: P
                 kind: key.into(),
                 plot, layout: Default::default() },
             source: ProductionSource::Production,
+            plaza_legacy_resolved: false,
         },
     );
 }
@@ -581,6 +582,7 @@ fn hippodrome_district_and_building_grants_record_training_strength() {
                 city,
                 item,
                 source: ProductionSource::Production,
+                plaza_legacy_resolved: false,
             },
         );
         let (_, unit) = game.units.iter().next().unwrap();
@@ -595,6 +597,8 @@ fn hippodrome_district_and_building_grants_record_training_strength() {
 #[test]
 fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
     let (mut r, mut g, c) = fixture();
+    r.id = "authored-plaza-fixture".into();
+    g.ruleset_id = r.id.clone();
     let legacy = r.policies["gov_classical_republic"].clone();
     r.policies.insert("custom_legacy".into(), legacy);
     district(&mut g, c, "government_plaza", PlotId(64), &[]);
@@ -609,6 +613,7 @@ fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
         city: c,
         item: Production::Building("ancestral_hall".into()),
         source: ProductionSource::Production,
+        plaza_legacy_resolved: false,
     };
     ordinary::on_event(&r, &mut g, &e);
     ordinary::on_event(&r, &mut g, &e);
@@ -655,6 +660,7 @@ fn free_wonder_units_use_grant_origin_and_do_not_retrigger_training_rewards() {
             city: c,
             item: Production::Unit("galley".into()),
             source: ProductionSource::Production,
+            plaza_legacy_resolved: false,
         },
     );
     assert_eq!(
@@ -669,6 +675,7 @@ fn free_wonder_units_use_grant_origin_and_do_not_retrigger_training_rewards() {
             city: c,
             item: Production::Unit("galley".into()),
             source: ProductionSource::Grant,
+            plaza_legacy_resolved: false,
         },
     );
     assert_eq!(
@@ -901,6 +908,7 @@ fn custom_wonder_history_survives_raze_and_still_triggers_apadana() {
                 kind: "fixture_wonder".into(),
                 plot: PlotId(4), layout: Default::default() },
             source: ProductionSource::Production,
+            plaza_legacy_resolved: false,
         },
     );
     assert_eq!(g.players.get(PlayerId(0)).unwrap().unassigned_envoys, 2);

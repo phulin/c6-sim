@@ -2622,6 +2622,7 @@ pub(super) fn complete_production(
     let c = game.cities.get(city).unwrap();
     let actor = c.owner;
     let completed_item = item.clone();
+    let mut plaza_legacy_resolved = false;
     match item {
         Production::Repair(target) => {
             crate::tactics::complete_repair(game, target);
@@ -2683,6 +2684,8 @@ pub(super) fn complete_production(
                 .unwrap()
                 .buildings
                 .install_kind(&k);
+            plaza_legacy_resolved =
+                crate::ordinary_content::plaza_building_installed(rules, game, actor, &k);
             // Capacity derives from inventory; construction preserves absolute injury.
             crate::religion::building_completed(game, city, &k);
             crate::environment::refresh_city_free_power(rules, game, city);
@@ -2846,6 +2849,7 @@ pub(super) fn complete_production(
             city,
             item: completed_item,
             source,
+            plaza_legacy_resolved,
         },
     );
 }
