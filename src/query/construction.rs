@@ -3985,9 +3985,17 @@ pub(crate) fn observed_production_options_with_catalog(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        player::{ConstructionCategory, ConstructionMethod},
+        *,
+    };
     use crate::{
-        engine::Simulator,
+        action_space::{ActionSpace, Availability},
+        engine::{Command, Currency, Simulator},
+        model::{District, Governor},
+        ordinary_content::PolicyEffect,
+        player_view::PlayerView,
+        production::QueueEdit,
         research::membership::Domains,
         resources::ResourceTypeNames,
         rules::{
@@ -3995,8 +4003,46 @@ mod tests {
             compiled_units::UnitTypeNames,
         },
         setup::{GameConfig, StartEra, new_game},
+        visibility::refresh_visibility,
     };
     use std::sync::Arc;
+
+    fn founded_city(rules: Ruleset) -> (Simulator, PlayerId, CityId) {
+        let rules = Arc::new(rules);
+        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let mut sim = Simulator::new(rules, game).unwrap();
+        let actor = sim.game.active_player;
+        let settler = sim
+            .player_view()
+            .unwrap()
+            .owned_units()
+            .find(|(_, unit)| unit.kind.as_str() == "settler")
+            .unwrap()
+            .0;
+        sim.execute(
+            actor,
+            Command::FoundCity {
+                settler,
+                name: "Test City".into(),
+            },
+        )
+        .unwrap();
+        let city = sim.game.players.get(actor).unwrap().capital.unwrap();
+        (sim, actor, city)
+    }
+
+    fn select(city: CityId, production: Production) -> Command {
+        Command::SetProduction { city, production }
+    }
+
+    fn assert_known(view: &PlayerView<'_>, actions: &ActionSpace, command: &Command, known: bool) {
+        assert_eq!(
+            actions.availability(command),
+            known.then_some(&Availability::Known),
+            "{command:?}"
+        );
+        assert_eq!(view.allows(command).unwrap(), known, "{command:?}");
+    }
 
     #[test]
     fn managed_building_construction_matches_named_and_foreign_inventories() {
@@ -4011,23 +4057,22 @@ mod tests {
                 ..BuildingDef::default()
             },
         );
-        let game = new_game(&rules, GameConfig::default()).unwrap();
-        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-        let actor = sim.game.active_player;
-        let founding = sim
-            .decision()
-            .legal_commands
-            .into_iter()
-            .find(|command| matches!(command, Command::FoundCity { .. }))
-            .unwrap();
-        sim.decision_session().execute(actor, founding).unwrap();
-        let city = sim.game.players.get(actor).unwrap().capital.unwrap();
+        let (sim, _, city) = founded_city(rules);
+        let rules = &sim.rules;
         let district = sim.game.cities.get(city).unwrap().districts[0];
-        let mut foreign_rules = (*sim.rules).clone();
+        let mut foreign_rules = (**rules).clone();
         foreign_rules
             .buildings
             .insert("aaa_foreign_building".into(), BuildingDef::default());
 
+        let build = |key: &str| select(city, Production::Building(key.into()));
+        let repair = select(
+            city,
+            Production::Repair(crate::tactics::RepairTarget::Building {
+                district,
+                building: "monument".into(),
+            }),
+        );
         for status in [
             None,
             Some(BuildingStatus::Intact),
@@ -4040,37 +4085,7 @@ mod tests {
                 buildings.install("monument".into());
                 buildings.set_pillaged("monument", status == BuildingStatus::Pillaged);
             }
-
-            let rules = &sim.rules;
-            let expected = crate::visibility::observe_with_rules(rules, &named, actor).unwrap();
-            let expected = observed_production_options(rules, &expected);
             let snapshot = serde_json::to_vec(&named).unwrap();
-
-            let includes = |command| {
-                expected.iter().any(|family| {
-                    matches!(&family.choices, ActionFamily::Base(commands) if commands.contains(&command))
-                })
-            };
-            let build = |key: &str| Command::SetProduction {
-                city,
-                production: Production::Building(key.into()),
-            };
-            assert_eq!(includes(build("monument")), status.is_none());
-            assert_eq!(
-                includes(build(extension)),
-                status == Some(BuildingStatus::Intact)
-            );
-            assert_eq!(
-                includes(Command::SetProduction {
-                    city,
-                    production: Production::Repair(crate::tactics::RepairTarget::Building {
-                        district,
-                        building: "monument".into(),
-                    }),
-                }),
-                status == Some(BuildingStatus::Pillaged)
-            );
-
             let mut bound = named.clone();
             let names = bound.bind_building_types(rules);
             let compiled = DecisionRules::new(
@@ -4084,18 +4099,41 @@ mod tests {
             );
             let mut foreign = named.clone();
             foreign.bind_building_types(&foreign_rules);
+            let expected = PlayerView::new(rules, &named)
+                .unwrap()
+                .construction_candidates(
+                    city,
+                    ConstructionCategory::Buildings,
+                    ConstructionMethod::Select,
+                )
+                .unwrap();
             for game in [&named, &bound, &foreign] {
                 assert_eq!(serde_json::to_vec(game).unwrap(), snapshot);
-                let observed = crate::visibility::observe_with_rules(rules, game, actor).unwrap();
-                let catalog = ConstructionCatalog::new(&compiled);
+                let view = PlayerView::new(rules, game)
+                    .unwrap()
+                    .with_decision_rules(&compiled);
+                let actions = view.action_space().unwrap();
+                assert_known(&view, &actions, &build("monument"), status.is_none());
+                assert_known(
+                    &view,
+                    &actions,
+                    &build(extension),
+                    status == Some(BuildingStatus::Intact),
+                );
+                assert_known(
+                    &view,
+                    &actions,
+                    &repair,
+                    status == Some(BuildingStatus::Pillaged),
+                );
                 assert_eq!(
-                    serde_json::to_vec(&observed_production_options_with_catalog(
-                        rules,
-                        &observed,
-                        Some(&catalog),
-                    ))
+                    view.construction_candidates(
+                        city,
+                        ConstructionCategory::Buildings,
+                        ConstructionMethod::Select
+                    )
                     .unwrap(),
-                    serde_json::to_vec(&expected).unwrap()
+                    expected,
                 );
             }
         }
@@ -4103,24 +4141,20 @@ mod tests {
 
     #[test]
     fn production_options_preserve_local_orders_and_resource_unlocks() {
-        let rules = Arc::new(Ruleset::stock());
-        let game = new_game(&rules, GameConfig::default()).unwrap();
-        let mut sim = Simulator::new(rules, game).unwrap();
-        let actor = sim.game.active_player;
-        let founding = sim
-            .decision()
-            .legal_commands
-            .into_iter()
-            .find(|c| matches!(c, Command::FoundCity { .. }))
-            .unwrap();
-        sim.execute(actor, founding).unwrap();
-        let player = sim.game.players.get(actor).unwrap();
-        let city = player.capital.unwrap();
-        assert!(!player.resources.contains_key("silk"));
-
-        let active = UnitOrder::new("swordsman", UnitFormation::CorpsOrFleet);
+        let (mut sim, actor, city) = founded_city(Ruleset::stock());
+        assert!(
+            !sim.game
+                .players
+                .get(actor)
+                .unwrap()
+                .resources
+                .contains_key("silk")
+        );
         let c = sim.game.cities.get_mut(city).unwrap();
-        c.production = Some(Production::Unit(active.clone()));
+        c.production = Some(Production::Unit(UnitOrder::new(
+            "swordsman",
+            UnitFormation::CorpsOrFleet,
+        )));
         c.production_bank.queue = vec![
             Production::Building("shipyard".into()),
             Production::Project("launch_moon_landing".into()),
@@ -4135,95 +4169,58 @@ mod tests {
             .resource = Some("silk".into());
         rules.units.get_mut("scout").unwrap().requirements.resource = Some("silk".into());
         rules.units.get_mut("warrior").unwrap().upgrades_to = Some("scout".into());
-
-        let resource_names = sim.game.bind_resource_types(rules);
-        let compare = |game: &Game| {
-            let full = crate::visibility::observe_with_rules(rules, game, actor).unwrap();
-            assert!(full.player.resources["silk"] > 0);
-            let options = observed_production_options(rules, &full);
-            let compiled = DecisionRules::new(
-                rules,
-                crate::rules::compiled_districts::DistrictTypeNames::new(rules),
-                UnitTypeNames::new(rules),
-                Domains::new(rules),
-                Arc::clone(&resource_names),
-                BuildingNames::new(rules),
-                ProjectNames::new(rules),
-            );
-            let catalog = ConstructionCatalog::new(&compiled);
-            assert_eq!(
-                serde_json::to_vec(&observed_production_options_with_catalog(
-                    rules,
-                    &full,
-                    Some(&catalog),
-                ))
-                .unwrap(),
-                serde_json::to_vec(&options).unwrap()
-            );
-            let view = crate::player_view::PlayerView::new(rules, game).unwrap();
-            for command in options
-                .iter()
-                .filter(|family| matches!(family.availability, Availability::Known))
-                .flat_map(|family| match &family.choices {
-                    ActionFamily::Base(commands) => commands.as_slice(),
-                    _ => &[],
-                })
-            {
-                assert!(view.allows(command).unwrap(), "{command:?}");
-            }
-            options
-        };
-        compare(&sim.game);
-
-        let c = sim.game.cities.get_mut(city).unwrap();
-        c.production = None;
-        let options = compare(&sim.game);
         let builder = Production::Unit("builder".into());
-        let available = |families: &[Family], command| {
-            families.iter().any(|family| {
-                family.availability == Availability::Known
-                    && matches!(&family.choices, ActionFamily::Base(commands) if commands.contains(&command))
-            })
-        };
-        assert!(available(
-            &options,
-            Command::SetProduction {
-                city,
-                production: builder.clone()
+        let queue = |edit| Command::EditProductionQueue { city, edit };
+        {
+            let view = sim.player_view().unwrap();
+            let actions = view.action_space().unwrap();
+            let edits = actions
+                .representative_commands()
+                .into_iter()
+                .filter(|command| {
+                    matches!(command, Command::EditProductionQueue { edit, .. } if
+                    !matches!(edit, QueueEdit::Append { .. }))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                edits,
+                [
+                    queue(QueueEdit::RemoveActive),
+                    queue(QueueEdit::Remove { index: 0 }),
+                    queue(QueueEdit::Move { from: 0, to: 1 }),
+                    queue(QueueEdit::Remove { index: 1 }),
+                    queue(QueueEdit::Move { from: 1, to: 0 }),
+                ]
+            );
+            for command in edits {
+                assert_known(&view, &actions, &command, true);
             }
-        ));
-        assert!(!available(
-            &options,
-            Command::SetProduction {
-                city,
-                production: Production::Unit("warrior".into())
-            }
-        ));
+        }
+
+        sim.game.cities.get_mut(city).unwrap().production = None;
+        let view = sim.player_view().unwrap();
+        let actions = view.action_space().unwrap();
+        assert_known(&view, &actions, &select(city, builder.clone()), true);
+        assert_known(
+            &view,
+            &actions,
+            &select(city, Production::Unit("warrior".into())),
+            false,
+        );
+
         sim.game.cities.get_mut(city).unwrap().production_bank.queue = vec![builder];
-        let options = compare(&sim.game);
-        assert!(available(
-            &options,
-            Command::EditProductionQueue {
-                city,
-                edit: crate::production::QueueEdit::Retry
-            }
-        ));
+        let view = sim.player_view().unwrap();
+        assert_known(
+            &view,
+            &view.action_space().unwrap(),
+            &queue(QueueEdit::Retry),
+            true,
+        );
     }
 
     #[test]
     fn compiled_resource_prerequisites_preserve_ordered_custom_actions() {
-        let rules = Arc::new(Ruleset::stock());
-        let game = new_game(&rules, GameConfig::default()).unwrap();
-        let mut sim = Simulator::new(rules, game).unwrap();
-        let actor = sim.game.active_player;
-        let founding = sim
-            .decision()
-            .legal_commands
-            .into_iter()
-            .find(|command| matches!(command, Command::FoundCity { .. }))
-            .unwrap();
-        sim.execute(actor, founding).unwrap();
-        let city = sim.game.players.get(actor).unwrap().capital.unwrap();
+        let (mut sim, actor, city) = founded_city(Ruleset::stock());
         let plot = sim.game.cities.get(city).unwrap().plot;
         let rules = Arc::make_mut(&mut sim.rules);
         rules.units.get_mut("scout").unwrap().requirements.resource = Some("silk".into());
@@ -4257,6 +4254,11 @@ mod tests {
             BuildingNames::new(rules),
             ProjectNames::new(rules),
         );
+        let commands = [
+            select(city, Production::Unit("scout".into())),
+            select(city, Production::Building("monument".into())),
+            select(city, Production::Project(project.into())),
+        ];
         for (connected_silk, iron, custom_stock) in [
             (true, Some(1), Some(2)),
             (false, Some(0), Some(-1)),
@@ -4274,175 +4276,208 @@ mod tests {
             }
             sim.game.board.get_mut(plot).unwrap().resource = connected_silk.then(|| "silk".into());
 
-            let authored = crate::visibility::observe_with_rules(rules, &sim.game, actor).unwrap();
-            assert_eq!(
-                super::super::has_resource(&authored.player, "silk"),
-                connected_silk
-            );
-            let expected = observed_production_options(rules, &authored);
-            let catalog = ConstructionCatalog::new(&compiled);
-            let actual = observed_production_options_with_catalog(rules, &authored, Some(&catalog));
-            assert_eq!(
-                serde_json::to_vec(&actual).unwrap(),
-                serde_json::to_vec(&expected).unwrap()
-            );
-
-            let view = crate::player_view::PlayerView::new(rules, &sim.game).unwrap();
-            for (production, available) in [
-                (Production::Unit("scout".into()), connected_silk),
-                (
-                    Production::Building("monument".into()),
-                    iron.is_some_and(|stock| stock > 0),
-                ),
-                (
-                    Production::Project(project.into()),
-                    custom_stock.is_some_and(|stock| stock > 0),
-                ),
+            let available = [
+                connected_silk,
+                iron.is_some_and(|stock| stock > 0),
+                custom_stock.is_some_and(|stock| stock > 0),
+            ];
+            let expected: Vec<_> = commands
+                .iter()
+                .zip(available)
+                .filter(|&(_, available)| available)
+                .map(|(command, _)| command.clone())
+                .collect();
+            let view = PlayerView::new(rules, &sim.game).unwrap();
+            for view in [
+                view,
+                PlayerView::new(rules, &sim.game)
+                    .unwrap()
+                    .with_decision_rules(&compiled),
             ] {
-                let command = Command::SetProduction { city, production };
-                assert_eq!(
-                    actual
-                        .iter()
-                        .any(|family| family.choices.contains(&command)),
-                    available
-                );
-                assert_eq!(view.allows(&command).unwrap(), available);
+                let actions = view.action_space().unwrap();
+                for (command, available) in commands.iter().zip(available) {
+                    assert_known(&view, &actions, command, available);
+                }
+                let advertised = actions
+                    .representative_commands()
+                    .into_iter()
+                    .filter(|command| commands.contains(command))
+                    .collect::<Vec<_>>();
+                assert_eq!(advertised, expected);
             }
         }
     }
 
     #[test]
-    fn district_discovery_preserves_placed_order_and_city_limits() {
-        let rules = Ruleset::stock();
-        let game = new_game(&rules, GameConfig::default()).unwrap();
-        let player = game.players.get(game.active_player).unwrap();
-        let content = ContentAccess::indexed(&rules, player);
-        let compiled = CompiledDistricts::new(&rules, None);
-        let catalog = DistrictDiscovery::new(&content, &compiled);
-        let mut map = truth_map(&game);
-        let city = CityId(0);
-        let plot = PlotId(5);
-        let district = |city, kind, construction| DistrictFacts {
-            layout: &DistrictLayout::SinglePlot,
-            construction,
-            construction_cost: None,
+    fn district_choices_preserve_placed_order_and_city_limits() {
+        let (mut sim, actor, city) = founded_city(Ruleset::stock());
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.civilization = "rome".into();
+        player.leader = "trajan".into();
+        player
+            .technologies
+            .extend(["writing".into(), "currency".into()]);
+        player.gold = 100_000;
+        player.governors.push(Governor {
+            kind: "reyna".into(),
+            city: Some(city),
+            promotions: ["contractor".into()].into(),
+            ..Default::default()
+        });
+        let c = sim.game.cities.get_mut(city).unwrap();
+        c.population = 4;
+        c.governor = Some("reyna".into());
+        let plots: Vec<_> = c
+            .territory
+            .iter()
+            .copied()
+            .filter(|&plot| plot != c.plot)
+            .take(2)
+            .collect();
+        let [placed_plot, vacant_plot] = plots.try_into().unwrap();
+        for plot in [placed_plot, vacant_plot] {
+            *sim.game.board.get_mut(plot).unwrap() = Plot {
+                owner: Some(actor),
+                terrain: TileTerrain::Grassland,
+                ..Default::default()
+            };
+        }
+        let district = |cost| District {
             city,
-            kind,
-            installed_kind: compiled.resolve(kind),
-            pillaged: false,
-            buildings: None,
-            plot,
+            kind: "campus".into(),
+            plot: placed_plot,
+            construction: ConstructionStatus::Placed,
+            construction_cost: cost,
+            ..Default::default()
         };
-        map.districts = BTreeMap::from([
-            (
-                DistrictId(4),
-                district(city, "campus", ConstructionStatus::Placed),
-            ),
-            (
-                DistrictId(2),
-                district(city, "campus", ConstructionStatus::Placed),
-            ),
-            (
-                DistrictId(1),
-                district(city, "campus", ConstructionStatus::Complete),
-            ),
-            (
-                DistrictId(3),
-                district(city, "seowon", ConstructionStatus::Complete),
-            ),
-            (
-                DistrictId(0),
-                district(CityId(1), "campus", ConstructionStatus::Placed),
-            ),
-        ]);
-        let discovery = CityDistrictDiscovery::new(&catalog, &rules, &map, city, &compiled);
+        let first = sim.game.insert_district(district(7_000));
+        let duplicate = sim.game.insert_district(district(8_000));
+        // Preserve a fixture with two records at one placement. The lower ID
+        // controls the locked price even when ownership lists the records in reverse.
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .extend([duplicate, first]);
+        sim.game.board.get_mut(placed_plot).unwrap().district = Some(first);
+        refresh_visibility(&sim.rules, &mut sim.game);
+
+        let item = |kind: &str, plot| Production::District {
+            kind: kind.into(),
+            plot,
+            layout: DistrictLayout::SinglePlot,
+        };
+        let placed = item("campus", placed_plot);
+        let other_campus = item("campus", vacant_plot);
+        let hub = item("commercial_hub", vacant_plot);
+        let select_method = ConstructionMethod::Select;
+        let buy_method = ConstructionMethod::Purchase(Currency::Gold);
+        let view = sim.player_view().unwrap();
+        let choices = view
+            .construction_candidates(city, ConstructionCategory::Districts, select_method)
+            .unwrap();
+        let campuses: Vec<_> = choices
+            .into_iter()
+            .filter_map(|(choice, _)| {
+                matches!(&choice, Production::District { kind, .. } if kind.as_str() == "campus")
+                    .then_some(choice)
+            })
+            .collect();
+        assert_eq!(campuses, [placed.clone()]);
         assert_eq!(
-            discovery.placed,
-            BTreeMap::from([((plot, compiled.resolve("campus").unwrap()), DistrictId(2))])
+            view.assess_construction(city, &other_campus, select_method)
+                .unwrap_err(),
+            "district already present"
         );
-        assert_eq!(discovery.present_families, BTreeSet::from(["campus"]));
-        assert_eq!(discovery.specialty_count, 4);
+        assert_eq!(
+            view.assess_construction(city, &hub, select_method)
+                .unwrap_err(),
+            "specialty district population limit"
+        );
+        let quote = view.assess_construction(city, &placed, buy_method).unwrap();
+        assert_eq!(quote.purchase_cost, Some(28_000));
+        assert_eq!(quote.availability, Availability::Known);
+        let truth = truth_purchase_assessment(&sim.rules, &sim.game, city, &placed, false)
+            .unwrap()
+            .district_purchase
+            .unwrap();
+        assert!(matches!(truth.site, DistrictPurchaseSite::Placed(id) if id == first));
+        assert_eq!(truth.currency_cost, 28_000);
+
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .retain(|&id| id != duplicate);
+        sim.game.districts.remove(duplicate).unwrap();
+        let view = sim.player_view().unwrap();
+        let actions = view.action_space().unwrap();
+        assert_known(&view, &actions, &select(city, hub), true);
+        assert_known(&view, &actions, &select(city, other_campus), false);
     }
 
     #[test]
-    fn observed_purchases_preserve_missing_quotes_and_currency_order() {
-        let rules = Arc::new(Ruleset::stock());
-        let game = new_game(&rules, GameConfig::default()).unwrap();
-        let mut sim = Simulator::new(rules.clone(), game).unwrap();
-        let actor = sim.game.active_player;
-        let founding = sim
-            .decision()
-            .legal_commands
-            .into_iter()
-            .find(|c| matches!(c, Command::FoundCity { .. }))
-            .unwrap();
-        sim.execute(actor, founding).unwrap();
-        let mut observed = crate::visibility::observe_with_rules(&rules, &sim.game, actor).unwrap();
-        observed.player.gold = 50;
-        observed.player.faith = 10;
-        let city = observed.player.capital.unwrap();
-        let order = UnitOrder::from("builder");
-        let key = PurchaseItem::Unit(order.clone());
-        let options = |observed: &Observation| {
-            observed_production_options(&rules, observed)
+    fn live_purchases_preserve_price_boundaries_and_currency_order() {
+        let mut rules = Ruleset::stock();
+        let builder = rules.units.get_mut("builder").unwrap();
+        builder.gold_cost = 50;
+        builder.faith_cost = 10;
+        rules
+            .policies
+            .get_mut("god_king")
+            .unwrap()
+            .effects
+            .push(PolicyEffect::FaithCivilianPurchase);
+        let (mut sim, actor, city) = founded_city(rules);
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.civics.insert("code_of_laws".into());
+        player
+            .policies
+            .extend(["discipline".into(), "god_king".into()]);
+        let item = Production::Unit("builder".into());
+        let currencies = [Currency::Gold, Currency::Faith];
+        for (gold, faith, expected) in [
+            (49, 9, [].as_slice()),
+            (50, 9, &[Currency::Gold]),
+            (49, 10, &[Currency::Faith]),
+            (50, 10, &currencies),
+        ] {
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player.gold = gold;
+            player.faith = faith;
+            let view = sim.player_view().unwrap();
+            let actions = view.action_space().unwrap();
+            for (currency, price) in currencies.into_iter().zip([50, 10]) {
+                let command = Command::Purchase {
+                    city,
+                    item: item.clone(),
+                    currency,
+                };
+                assert_known(&view, &actions, &command, expected.contains(&currency));
+                let assessment =
+                    view.assess_construction(city, &item, ConstructionMethod::Purchase(currency));
+                if expected.contains(&currency) {
+                    assert_eq!(assessment.unwrap().purchase_cost, Some(price));
+                } else {
+                    assert_eq!(assessment.unwrap_err(), "insufficient funds");
+                }
+            }
+            let offered = actions
+                .representative_commands()
                 .into_iter()
-                .filter_map(|family| {
-                    let ActionFamily::Base(commands) = family.choices else {
-                        return None;
-                    };
-                    match commands.as_slice() {
-                        [
-                            Command::Purchase {
-                                item: Production::Unit(unit),
-                                currency,
-                                ..
-                            },
-                        ] if *unit == order => Some((*currency, family.availability)),
-                        _ => None,
-                    }
+                .filter_map(|command| match command {
+                    Command::Purchase {
+                        item: order,
+                        currency,
+                        ..
+                    } if order == item => Some(currency),
+                    _ => None,
                 })
-                .collect::<Vec<_>>()
-        };
-        let set_prices = |observed: &mut Observation, gold, faith| {
-            observed
-                .construction
-                .as_mut()
-                .unwrap()
-                .cities
-                .get_mut(&city)
-                .unwrap()
-                .prices
-                .insert(key.clone(), PurchasePrices { gold, faith });
-        };
-        set_prices(&mut observed, Some(51), None);
-        assert!(options(&observed).is_empty());
-        set_prices(&mut observed, Some(50), Some(10));
-        assert_eq!(
-            options(&observed),
-            vec![
-                (Currency::Gold, Availability::Known),
-                (Currency::Faith, Availability::Known)
-            ]
-        );
-        observed
-            .construction
-            .as_mut()
-            .unwrap()
-            .cities
-            .get_mut(&city)
-            .unwrap()
-            .prices
-            .remove(&key);
-        let conditional = Availability::Conditional {
-            reason: "purchase price unavailable".into(),
-        };
-        assert_eq!(
-            options(&observed),
-            vec![
-                (Currency::Gold, conditional.clone()),
-                (Currency::Faith, conditional)
-            ]
-        );
+                .collect::<Vec<_>>();
+            assert_eq!(offered, expected);
+        }
     }
 
     #[test]
