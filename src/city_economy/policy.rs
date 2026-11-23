@@ -105,9 +105,14 @@ impl<'g> Choices<'g> {
     }
 
     pub(crate) fn options(&self) -> Vec<EngineCommand> {
+        let mut commands: Vec<_> = self.primitive_options().collect();
+        self.append_system_options(&mut commands);
+        commands
+    }
+
+    pub(crate) fn append_system_options(&self, commands: &mut Vec<EngineCommand>) {
         let geometry = self.game.board.geometry();
         let city = self.city;
-        let mut commands: Vec<_> = self.primitive_options().collect();
         let mut push =
             |command| commands.push(EngineCommand::System(SystemCommand::CityEconomy(command)));
         let lots = local_plots(
@@ -147,7 +152,6 @@ impl<'g> Choices<'g> {
                     .for_each(&mut push);
             }
         }
-        commands
     }
 
     fn purchase_cost(

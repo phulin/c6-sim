@@ -57,21 +57,18 @@ impl PlayerView<'_> {
     pub(crate) fn npc_city_economy_orders(&self, domain: bool) -> Vec<Command> {
         let mut cities: Vec<_> = self.owned_cities().map(|(city, _)| city).collect();
         cities.sort_unstable();
-        cities
+        let mut commands = Vec::new();
+        for choices in cities
             .into_iter()
             .filter_map(|city| self.city_economy_choices(city))
-            .flat_map(|choices| {
-                if domain {
-                    choices
-                        .options()
-                        .into_iter()
-                        .filter(is_city_economy)
-                        .collect()
-                } else {
-                    choices.primitive_options().collect::<Vec<_>>()
-                }
-            })
-            .collect()
+        {
+            if domain {
+                choices.append_system_options(&mut commands);
+            } else {
+                commands.extend(choices.primitive_options());
+            }
+        }
+        commands
     }
 
     pub(crate) fn npc_construction_orders(&self) -> Vec<Command> {
@@ -290,8 +287,4 @@ impl PlayerView<'_> {
             || crate::query::great_person_occupants(self.game, |plot| self.is_visible(plot))
                 .any(|person| person.owner == owner)
     }
-}
-
-fn is_city_economy(command: &Command) -> bool {
-    matches!(command, Command::System(SystemCommand::CityEconomy(_)))
 }
