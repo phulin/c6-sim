@@ -268,10 +268,10 @@ fn hit(rng: &mut Rng, chance: u8, override_chance: Option<u8>, strength: StormSt
 
 pub(super) struct DisasterPlot {
     plot: PlotId,
-    owner: Option<PlayerId>,
-    city: Option<CityId>,
+    pub(super) owner: Option<PlayerId>,
+    pub(super) city: Option<CityId>,
     eligible_district: Option<DistrictId>,
-    protected_property: bool,
+    pub(super) protected_property: bool,
     lowland: bool,
     passable_land: bool,
     passable: bool,
@@ -324,11 +324,7 @@ impl DisasterPlot {
         }
         let tile = game.board.get_mut(self.plot).unwrap();
         let improvement = tile.improvement.as_mut()?;
-        let resistant = matches!(
-            improvement.kind.as_str(),
-            "ski_resort" | "mountain_tunnel" | "great_wall" | "qhapaq_nan" | "rock_hewn_church"
-        );
-        if destroy && !resistant {
+        if destroy && !disaster_resistant_improvement(improvement.kind.as_str()) {
             tile.improvement = None;
             return Some(true);
         }
@@ -464,6 +460,13 @@ impl DisasterPlot {
     }
 }
 
+pub(super) fn disaster_resistant_improvement(kind: &str) -> bool {
+    matches!(
+        kind,
+        "ski_resort" | "mountain_tunnel" | "great_wall" | "qhapaq_nan" | "rock_hewn_church"
+    )
+}
+
 fn pillage_storm_building(district: &mut District, key: &str) -> bool {
     if matches!(key, "flood_barrier" | "dar_e_mehr") {
         return false;
@@ -510,21 +513,29 @@ fn apply_fertility(
     if !site.passable_land {
         return;
     }
-    let state = &mut game.systems.environment;
-    match state.climate_phase {
+    match game.systems.environment.climate_phase {
         0..=3 => {
             for &(channel, chance) in effects.fertility {
                 if hit(&mut game.rng.gameplay, chance, None, strength) {
-                    let hazard = state.hazards.entry(site.plot).or_default();
-                    let (total, weather) = yield_amounts(hazard, channel);
-                    *total = total.saturating_add(100);
-                    *weather = weather.saturating_add(100);
+                    let hazard = game
+                        .systems
+                        .environment
+                        .hazards
+                        .entry(site.plot)
+                        .or_default();
+                    credit_weather_yield(hazard, channel);
                 }
             }
         }
         5..=7 => remove_climate_fertility(game, site.plot),
         _ => (),
     }
+}
+
+pub(super) fn credit_weather_yield(hazard: &mut HazardMetadata, channel: YieldChannel) {
+    let (total, weather) = yield_amounts(hazard, channel);
+    *total = total.saturating_add(100);
+    *weather = weather.saturating_add(100);
 }
 
 pub(super) fn remove_climate_fertility(game: &mut Game, plot: PlotId) {

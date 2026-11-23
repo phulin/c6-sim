@@ -117,6 +117,7 @@ fn a_site_can_erupt_on_its_activation_turn_then_deactivate() {
         ));
     }
     assert_eq!(current_eruptions(&game), current_eruptions(&hot));
+    assert_eq!(current_eruptions(&game)[0].1, 3);
     let mut expected = Rng::stock_gameplay(0);
     for _ in 0..3 {
         expected.next_u64();
@@ -128,7 +129,7 @@ fn a_site_can_erupt_on_its_activation_turn_then_deactivate() {
     game.turn += 1;
     assert_eq!(
         environment::volcano_activity(&game, SITE),
-        Some(VolcanoActivity::Active)
+        Some(VolcanoActivity::Erupting)
     );
     assert!(environment::disaster_eligible(
         &game,
@@ -137,10 +138,21 @@ fn a_site_can_erupt_on_its_activation_turn_then_deactivate() {
     ));
     environment::on_round(&rules, &mut game);
     assert_eq!(
+        game.systems.environment.volcano_sites.as_ref().unwrap()[0].active_since,
+        None
+    );
+    assert!(current_eruptions(&game).is_empty());
+    for _ in 0..2 {
+        assert_eq!(
+            environment::volcano_activity(&game, SITE),
+            Some(VolcanoActivity::Erupting)
+        );
+        game.turn += 1;
+    }
+    assert_eq!(
         environment::volcano_activity(&game, SITE),
         Some(VolcanoActivity::Dormant)
     );
-    assert!(current_eruptions(&game).is_empty());
 }
 
 #[test]
@@ -321,7 +333,7 @@ fn both_eyjafjallajokull_tiles_share_one_authored_eruption() {
 }
 
 #[test]
-fn major_eruption_can_reach_the_wrapped_outer_ring_at_minimal_intensity() {
+fn authored_vesuvius_eruption_can_reach_the_wrapped_outer_ring_at_minimal_intensity() {
     let rules = Ruleset::stock();
     let mut game = fixture(&rules);
     game.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
@@ -344,32 +356,81 @@ fn major_eruption_can_reach_the_wrapped_outer_ring_at_minimal_intensity() {
     );
 
     let rng = game.rng.clone();
-    for _ in 0..2200 {
+    for _ in 0..50 {
         game.turn += 1;
-        environment::on_round(&rules, &mut game);
-        let eruptions = current_eruptions(&game);
-        if eruptions.is_empty() {
-            continue;
-        }
-        let [(source, severity, affected)] = eruptions[..] else {
-            panic!("expected one natural eruption");
-        };
-        assert_eq!(
-            DisasterKind::Volcano.eruption_name(severity),
-            Some("Megacolossal Eruption")
-        );
-        assert_eq!(source, site);
+        environment::resolve_disaster(&rules, &mut game, DisasterKind::Volcano, site, 3);
+        let affected = current_eruptions(&game)[0].2;
         assert!(affected.windows(2).all(|ids| ids[0] < ids[1]));
         assert!(
             affected
                 .iter()
                 .all(|&plot| matches!(game.board.distance(site, plot), Some(1 | 2)))
         );
-        assert_eq!(rng.map, game.rng.map);
-        assert_eq!(rng.policy, game.rng.policy);
+        assert_eq!(rng, game.rng);
         if affected.contains(&wrapped_outer) {
             return;
         }
     }
     panic!("expected a wrapped second-ring impact");
+}
+
+#[test]
+fn scheduled_vesuvius_eruption_uses_adjacent_effects_and_can_add_culture() {
+    let rules = Ruleset::stock();
+    let mut game = fixture(&rules);
+    game.systems.environment.disaster_intensity = DisasterIntensity::Heavy;
+    let site = PlotId(6 * WIDTH);
+    geography::place_wonder(
+        &mut game,
+        NaturalWonder::MountVesuvius,
+        BTreeSet::from([site]),
+    )
+    .unwrap();
+    let (near, far) = (PlotId(site.0 + WIDTH - 1), PlotId(site.0 + WIDTH - 2));
+    for plot in [near, far] {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.resource = Some("wheat".into());
+    }
+
+    game.rng.gameplay = Rng::stock_gameplay(0);
+    let mut expected = game.rng.clone();
+    for _ in 0..14 {
+        expected.gameplay.next_u64();
+    }
+    game.turn += 1;
+    environment::on_round(&rules, &mut game);
+
+    // One world draw, nine adjacent damage rolls and four fertility rolls.
+    assert_eq!(game.rng, expected);
+    assert_eq!(current_eruptions(&game), [(site, 3, &[near][..])]);
+    assert_eq!(
+        DisasterKind::Volcano.eruption_name(3),
+        Some("Megacolossal Eruption")
+    );
+    assert_eq!(game.board.get(near).unwrap().resource, None);
+    assert_eq!(
+        game.board.get(far).unwrap().resource.as_deref(),
+        Some("wheat")
+    );
+    let hazard = &game.systems.environment.hazards[&near];
+    assert!(hazard.volcanic_soil);
+    assert_eq!(hazard.fertility.culture, 100);
+    assert_eq!(
+        hazard.fertility.food + hazard.fertility.production + hazard.fertility.science,
+        0
+    );
+
+    let mut loaded: Game = serde_json::from_value(serde_json::to_value(&game).unwrap()).unwrap();
+    loaded.turn += 2;
+    assert_eq!(
+        environment::volcano_activity(&loaded, site),
+        Some(VolcanoActivity::Erupting)
+    );
+    assert!(current_eruptions(&loaded).is_empty());
+    loaded.turn += 1;
+    assert_eq!(
+        environment::volcano_activity(&loaded, site),
+        Some(VolcanoActivity::Active)
+    );
 }

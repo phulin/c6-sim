@@ -116,7 +116,7 @@ pub struct HazardMetadata {
     #[serde(default)]
     pub volcanic_soil: bool,
     pub fertility: Yields,
-    /// Actual Food and Production granted by floods, volcanoes and storms.
+    /// Actual yields granted by floods, volcanoes and storms that climate can erode.
     #[serde(
         default,
         rename = "weather_fertility",
@@ -293,6 +293,9 @@ pub struct State {
     /// Authored and legacy exclusive activity end turns.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub volcano_active_until: BTreeMap<PlotId, u32>,
+    /// Last erupting turn for each scheduled eruption, keyed by its source.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub volcano_erupting_through: BTreeMap<PlotId, u32>,
     pub emissions: BTreeMap<PlayerId, i32>,
     #[serde(skip_serializing_if = "CarbonLedger::is_empty")]
     pub carbon: CarbonLedger,
@@ -479,6 +482,7 @@ pub(crate) fn init_game_with_hazard_density(game: &mut Game, density: InitialHaz
     game.systems.environment.hazards = hazards;
     game.systems.environment.volcano_sites = Some(volcano_sites);
     game.systems.environment.volcano_active_until.clear();
+    game.systems.environment.volcano_erupting_through.clear();
     // Custom dimensions use nearest stock map area; explicit setup may override.
     let area = game.board.width * game.board.height;
     game.systems.environment.co2_per_point = [
@@ -1820,6 +1824,8 @@ fn apply_scheduled_disaster(rules: &Ruleset, game: &mut Game, occurrence: Disast
         resolve_drought(game, plot, severity, true);
     } else if kind == DisasterKind::NuclearAccident {
         reactors::resolve_scheduled_accident(rules, game, occurrence);
+    } else if kind == DisasterKind::Volcano {
+        volcanoes::resolve_scheduled_eruption(rules, game, occurrence);
     } else if let Some(profile) = kind.storm_profile(severity) {
         storm_tracks::begin(rules, game, occurrence, profile);
     } else {

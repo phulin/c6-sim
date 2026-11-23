@@ -1,6 +1,9 @@
 use super::*;
 use crate::geography::{NaturalWonder, VolcanoProfile, WonderInstance};
 
+mod effects;
+pub(super) use effects::resolve_scheduled_eruption;
+
 const OUTER_RING_SALT: u64 = 0xfda8_8920_127e_6aa7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +185,21 @@ pub(crate) fn discover_volcano(game: &mut Game, actor: PlayerId, plot: PlotId) {
 }
 
 pub(super) fn validate_sites(game: &Game) -> Result<(), String> {
+    if game
+        .systems
+        .environment
+        .volcano_erupting_through
+        .iter()
+        .any(|(&plot, &through)| {
+            through == 0
+                || through > game.turn.saturating_add(2)
+                || !(ordinary_volcano(game, plot)
+                    || volcanic_wonder(game, plot)
+                        .is_some_and(|wonder| wonder.tiles.first() == Some(&plot)))
+        })
+    {
+        return Err("invalid volcanic eruption deadline".into());
+    }
     let mut plots = BTreeSet::new();
     let mut names = BTreeSet::new();
     for site in game.systems.environment.volcano_sites.iter().flatten() {
@@ -233,27 +251,28 @@ fn current_eruptions(game: &Game) -> impl Iterator<Item = PlotId> + '_ {
         })
 }
 
-/// Current status of a volcanic site, including eruptions resolved this turn.
-pub fn volcano_activity(game: &Game, plot: PlotId) -> Option<VolcanoActivity> {
-    activity_with_eruptions(game, plot, |source| {
-        current_eruptions(game).any(|epicenter| epicenter == source)
-    })
+fn is_erupting(game: &Game, plot: PlotId) -> bool {
+    game.systems
+        .environment
+        .volcano_erupting_through
+        .get(&plot)
+        .is_some_and(|&through| game.turn <= through)
+        || current_eruptions(game).any(|source| source == plot)
 }
 
-fn activity_with_eruptions(
-    game: &Game,
-    plot: PlotId,
-    erupting: impl Fn(PlotId) -> bool,
-) -> Option<VolcanoActivity> {
+/// Current status of a volcanic site, including ongoing eruptions.
+pub fn volcano_activity(game: &Game, plot: PlotId) -> Option<VolcanoActivity> {
     if let Some(wonder) = volcanic_wonder(game, plot) {
-        return Some(if wonder.tiles.iter().copied().any(erupting) {
-            VolcanoActivity::Erupting
-        } else {
-            VolcanoActivity::Active
-        });
+        return Some(
+            if wonder.tiles.iter().any(|&plot| is_erupting(game, plot)) {
+                VolcanoActivity::Erupting
+            } else {
+                VolcanoActivity::Active
+            },
+        );
     }
     ordinary_volcano(game, plot).then(|| {
-        if erupting(plot) {
+        if is_erupting(game, plot) {
             VolcanoActivity::Erupting
         } else if legacy_active(&game.systems.environment, plot, game.turn)
             || ordinary_site(game, plot).is_some_and(|site| site.active_since.is_some())
@@ -282,6 +301,10 @@ fn roll(seed: u64, turn: u32, plot: PlotId, salt: u64) -> u64 {
 }
 
 pub(super) fn update_volcano_activity(game: &mut Game, expected_turns: u32) {
+    game.systems
+        .environment
+        .volcano_erupting_through
+        .retain(|_, through| game.turn <= *through);
     register_authored_sites(game);
     let environment = &game.systems.environment;
     let ordinary: Vec<_> = environment
@@ -495,8 +518,11 @@ mod tests {
     use super::*;
     use crate::{
         hex::Board,
+        rng::Rng,
         setup::{GameConfig, new_game},
     };
+
+    const ERUPTION_SOURCE: PlotId = PlotId(96);
 
     fn fixture(plots: &[PlotId]) -> Game {
         let rules = Ruleset::stock();
@@ -527,6 +553,330 @@ mod tests {
                 .volcano = true;
         }
         game
+    }
+
+    fn impact_fixture(seed: u64) -> Game {
+        let mut game = fixture(&[ERUPTION_SOURCE]);
+        game.board = Board::new(
+            16,
+            12,
+            true,
+            Plot {
+                terrain: Terrain::Mountain,
+                ..Plot::default()
+            },
+        );
+        game.rng.gameplay = Rng::stock_gameplay(seed);
+        game.systems.environment.disaster_intensity = DisasterIntensity::Heavy;
+        game.units = Default::default();
+        for (_, player) in game.players.iter_mut() {
+            player.units.clear();
+        }
+        game
+    }
+
+    fn run_eruption(rules: &Ruleset, game: &mut Game, severity: u32, draws: usize) -> Vec<PlotId> {
+        let mut expected = game.rng.clone();
+        for _ in 0..draws {
+            expected.gameplay.next_u64();
+        }
+        resolve_scheduled_eruption(
+            rules,
+            game,
+            DisasterOccurrence::new(DisasterKind::Volcano, ERUPTION_SOURCE, severity),
+        );
+        assert_eq!(game.rng, expected);
+        let Some(Event::Disaster {
+            turn,
+            kind: DisasterKind::Volcano,
+            epicenter: ERUPTION_SOURCE,
+            severity: recorded_severity,
+            affected,
+            river: None,
+        }) = game.systems.environment.events.last()
+        else {
+            panic!("expected scheduled eruption");
+        };
+        assert_eq!((*turn, *recorded_severity), (game.turn, severity));
+        affected.clone()
+    }
+
+    fn add_eruption_unit(game: &mut Game, plot: PlotId, kind: &str) -> UnitId {
+        let owner = game.active_player;
+        let unit = game.units.insert(Unit {
+            owner,
+            kind: kind.into(),
+            plot,
+            hp: 100,
+            standing_order: StandingOrder::MoveTo {
+                destination: ERUPTION_SOURCE,
+            },
+            ..Unit::default()
+        });
+        game.players.get_mut(owner).unwrap().units.push(unit);
+        unit
+    }
+
+    #[test]
+    fn gentle_eruption_rolls_by_row_and_converts_only_eligible_land() {
+        let rules = Ruleset::stock();
+        let mut game = impact_fixture(1);
+        let (woods, coast, floodplain, soil, oasis, outer) = (
+            PlotId(112),
+            PlotId(97),
+            PlotId(80),
+            PlotId(111),
+            PlotId(127),
+            PlotId(110),
+        );
+        game.systems.environment.climate_phase = 7;
+        for (plot, terrain, feature, resource) in [
+            (woods, Terrain::Grassland, Some(Feature::Woods), "deer"),
+            (coast, Terrain::Coast, None, "fish"),
+            (
+                floodplain,
+                Terrain::Grassland,
+                Some(Feature::Floodplains),
+                "wheat",
+            ),
+            (soil, Terrain::Grassland, None, "diamonds"),
+            (oasis, Terrain::Desert, Some(Feature::Oasis), "wheat"),
+            (outer, Terrain::Desert, Some(Feature::Oasis), "wheat"),
+        ] {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.terrain = terrain;
+            tile.feature = feature;
+            tile.resource = Some(resource.into());
+            tile.original_vegetation = crate::vegetation::initial(feature);
+        }
+        game.board.get_mut(woods).unwrap().improvement = Some(Improvement {
+            kind: "lumber_mill".into(),
+            pillaged: false,
+        });
+        game.systems.environment.hazards.insert(
+            soil,
+            HazardMetadata {
+                volcanic_soil: true,
+                fertility: Yields {
+                    food: 500,
+                    ..Yields::ZERO
+                },
+                ..HazardMetadata::default()
+            },
+        );
+
+        // Six adjacent damage rolls, two zero-chance outer rolls, four fertility rolls.
+        assert_eq!(run_eruption(&rules, &mut game, 1, 12), [coast, soil, woods]);
+        let tile = game.board.get(woods).unwrap();
+        assert_eq!(tile.feature, None);
+        assert_eq!(tile.improvement, None);
+        assert_eq!(
+            tile.original_vegetation,
+            OriginalVegetation::Removed(VegetationKind::Woods)
+        );
+        assert_eq!(tile.resource, None);
+        assert_eq!(game.board.get(coast).unwrap().resource, None);
+        for plot in [floodplain, oasis, outer] {
+            let tile = game.board.get(plot).unwrap();
+            assert_eq!(tile.resource.as_deref(), Some("wheat"));
+            assert!(!game.systems.environment.hazards.contains_key(&plot));
+        }
+        let hazards = &game.systems.environment.hazards;
+        assert!(!hazards.contains_key(&coast));
+        assert!(hazards[&woods].volcanic_soil);
+        assert_eq!(hazards[&woods].fertility.food, 0);
+        assert_eq!(hazards[&woods].fertility.production, 100);
+        assert_eq!(
+            hazards[&woods].fertility,
+            hazards[&woods].desertifiable_fertility
+        );
+        assert_eq!(hazards[&soil].fertility.food, 600);
+        assert_eq!(hazards[&soil].desertifiable_fertility.food, 100);
+        assert_eq!(
+            game.board.get(soil).unwrap().resource.as_deref(),
+            Some("diamonds")
+        );
+        assert!(!hazards[&ERUPTION_SOURCE].volcanic_soil);
+    }
+
+    #[test]
+    fn catastrophic_eruption_rolls_separate_unit_garrison_and_wall_damage() {
+        let rules = Ruleset::stock();
+        let mut game = impact_fixture(0);
+        let plot = PlotId(112);
+        let owner = game.active_player;
+        let city = game.cities.insert(City {
+            owner,
+            plot,
+            territory: [plot].into(),
+            population: 5,
+            hp: 30,
+            ..City::default()
+        });
+        let district = game.districts.insert(District {
+            city,
+            kind: "city_center".into(),
+            plot,
+            buildings: ["ancient_walls".into()].into_iter().collect(),
+            ..District::default()
+        });
+        game.players.get_mut(owner).unwrap().cities.push(city);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.owner = Some(owner);
+        tile.city = Some(city);
+        tile.district = Some(district);
+        let city_state = game.cities.get_mut(city).unwrap();
+        city_state.districts.push(district);
+        let food = city_state.food;
+        let capacity = crate::fortifications::capacity(&rules, &game, city);
+        let city_state = game.cities.get_mut(city).unwrap();
+        city_state.outer_defense.damage = capacity - 12;
+        city_state.outer_defense.last_attack_round = Some(game.turn - 1);
+        let military = add_eruption_unit(&mut game, plot, "warrior");
+        let civilian = add_eruption_unit(&mut game, plot, "builder");
+        let mut reinforced = game.clone();
+        reinforced
+            .players
+            .get_mut(owner)
+            .unwrap()
+            .governors
+            .push(Governor {
+                kind: "liang".into(),
+                city: Some(city),
+                promotions: ["reinforced_materials".into()].into(),
+                ..Governor::default()
+            });
+
+        // Nine damage rolls, three successful HP magnitudes, three fertility rolls.
+        assert_eq!(run_eruption(&rules, &mut game, 2, 15), [plot]);
+        let city_state = game.cities.get(city).unwrap();
+        assert_eq!(city_state.population, 4);
+        assert_eq!(city_state.food, food);
+        assert_eq!(city_state.hp, 0);
+        assert_eq!(city_state.outer_defense.damage, capacity);
+        assert_eq!(
+            city_state.outer_defense.last_attack_round,
+            Some(game.turn - 1)
+        );
+        let unit = game.units.get(military).unwrap();
+        assert_eq!(unit.hp, 44);
+        assert_eq!(unit.standing_order, StandingOrder::None);
+        assert_eq!(unit.recovery_eligible, Some(false));
+        assert_eq!(game.units.get(civilian).unwrap().hp, 100);
+        assert_eq!(
+            game.systems.environment.hazards[&plot].fertility.production,
+            100
+        );
+        assert!(game.systems.congress.opportunities.is_empty());
+
+        // Reinforced Materials prevents the two defensive magnitude draws.
+        assert_eq!(run_eruption(&rules, &mut reinforced, 2, 13), [plot]);
+        let city_state = reinforced.cities.get(city).unwrap();
+        assert_eq!(city_state.population, 4);
+        assert_eq!(city_state.hp, 30);
+        assert_eq!(city_state.outer_defense.damage, capacity - 12);
+        assert_eq!(reinforced.units.get(military).unwrap().hp, 44);
+    }
+
+    #[test]
+    fn megacolossal_eruption_rolls_outer_plots_in_axial_order_without_fertility() {
+        let rules = Ruleset::stock();
+        let mut game = impact_fixture(0);
+        let (west, east) = (PlotId(110), PlotId(98));
+        for plot in [west, east] {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.terrain = Terrain::Desert;
+            tile.feature = Some(Feature::Oasis);
+            tile.resource = Some("wheat".into());
+        }
+        let western = add_eruption_unit(&mut game, west, "warrior");
+        let eastern = add_eruption_unit(&mut game, east, "warrior");
+
+        assert_eq!(run_eruption(&rules, &mut game, 3, 19), [west]);
+        assert_eq!(game.units.get(western).unwrap().hp, 24);
+        assert_eq!(game.units.get(eastern).unwrap().hp, 100);
+        for plot in [west, east] {
+            assert_eq!(
+                game.board.get(plot).unwrap().resource.as_deref(),
+                Some("wheat")
+            );
+            assert!(!game.systems.environment.hazards.contains_key(&plot));
+        }
+    }
+
+    #[test]
+    fn vesuvius_counts_outlying_population_and_civilian_deaths_toward_aid() {
+        let rules = Ruleset::stock();
+        let mut game = impact_fixture(0);
+        geography::place_wonder(
+            &mut game,
+            NaturalWonder::MountVesuvius,
+            [ERUPTION_SOURCE].into(),
+        )
+        .unwrap();
+        let (city_plot, east, northeast) = (PlotId(98), PlotId(97), PlotId(112));
+        let owner = game.active_player;
+        let city = game.cities.insert(City {
+            owner,
+            plot: city_plot,
+            territory: [city_plot, east, northeast].into(),
+            population: 3,
+            hp: 200,
+            ..City::default()
+        });
+        game.players.get_mut(owner).unwrap().cities.push(city);
+        for plot in [city_plot, east, northeast] {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.terrain = Terrain::Grassland;
+            tile.owner = Some(owner);
+        }
+        game.board.get_mut(city_plot).unwrap().city = Some(city);
+        let first = add_eruption_unit(&mut game, east, "builder");
+        let second = add_eruption_unit(&mut game, northeast, "builder");
+
+        let mut fewer_casualties = game.clone();
+        crate::lifecycle::remove_unit(&rules, &mut fewer_casualties, second);
+        assert_eq!(
+            run_eruption(&rules, &mut fewer_casualties, 3, 26),
+            [east, northeast]
+        );
+        assert!(fewer_casualties.systems.congress.opportunities.is_empty());
+
+        assert_eq!(run_eruption(&rules, &mut game, 3, 26), [east, northeast]);
+        assert_eq!(game.cities.get(city).unwrap().population, 1);
+        assert_eq!(game.cities.get(city).unwrap().hp, 200);
+        assert!(game.units.get(first).is_none() && game.units.get(second).is_none());
+        assert!(
+            game.systems
+                .congress
+                .opportunities
+                .iter()
+                .any(|opportunity| {
+                    opportunity.kind == crate::congress::EmergencyKind::Aid { victim: owner }
+                })
+        );
+    }
+
+    #[test]
+    fn a_new_gentle_eruption_replaces_a_longer_ongoing_eruption() {
+        let rules = Ruleset::stock();
+        let mut game = impact_fixture(0);
+        assert!(run_eruption(&rules, &mut game, 3, 0).is_empty());
+        game.turn += 1;
+        assert_eq!(
+            volcano_activity(&game, ERUPTION_SOURCE),
+            Some(VolcanoActivity::Erupting)
+        );
+        assert!(run_eruption(&rules, &mut game, 1, 0).is_empty());
+        game.turn += 1;
+        update_volcano_activity(&mut game, 0);
+        assert_eq!(
+            volcano_activity(&game, ERUPTION_SOURCE),
+            Some(VolcanoActivity::Dormant)
+        );
+        assert!(game.systems.environment.volcano_erupting_through.is_empty());
+        assert_eq!(game.systems.environment.events.len(), 2);
     }
 
     #[test]
