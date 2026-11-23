@@ -96,6 +96,188 @@ fn patrol(g: &mut Game, id: UnitId, plot: u32) {
     g.systems.air.aircraft.get_mut(&id).unwrap().patrol = Some(PlotId(plot));
 }
 
+#[test]
+fn stock_reactions_prioritize_center_then_direction_and_plot_entry_after_save() {
+    let (mut rules, mut game) = fixture();
+    rules.units.get_mut("bomber").unwrap().melee = 125;
+    city(&mut game, 0, 0);
+    city(&mut game, 1, 1);
+    city(&mut game, 2, 5);
+    city(&mut game, 2, 6);
+    let bomber = unit(&mut game, 0, "bomber", 0);
+    let first_id = unit(&mut game, 1, "fighter", 1);
+    let first_entry = unit(&mut game, 2, "fighter", 5);
+    let other_direction = unit(&mut game, 2, "fighter", 6);
+    let target_plot = PlotId(3);
+    let target = unit(&mut game, 1, "tank", target_plot.0);
+    air::reconcile(&rules, &mut game);
+    let hex = game.board.hex(target_plot).unwrap();
+    let earlier = game.board.id_at(hex.neighbor(5)).unwrap();
+    let later = game.board.id_at(hex.neighbor(0)).unwrap();
+    let (actor, teammate) = (PlayerId(0), PlayerId(2));
+    game.players.get_mut(actor).unwrap().team = Some(4);
+    game.players.get_mut(teammate).unwrap().team = Some(4);
+
+    for (center_wins, expected) in [(true, first_id), (false, first_entry)] {
+        let mut game = game.clone();
+        for (unit, plot) in [
+            (first_entry, earlier),
+            (first_id, if center_wins { target_plot } else { earlier }),
+            (other_direction, later),
+        ] {
+            let owner = game.units.get(unit).unwrap().owner;
+            air::apply(&rules, &mut game, owner, Command::Patrol { unit, plot });
+            assert_eq!(game.systems.air.aircraft[&unit].patrol, Some(plot));
+        }
+        if center_wins {
+            game.units.get_mut(first_id).unwrap().kind = "biplane".into();
+        }
+        let saved = serde_json::to_vec(&game).unwrap();
+        let mut restored: Game = serde_json::from_slice(&saved).unwrap();
+        let cmd = Command::Strike {
+            unit: bomber,
+            target: Target::Unit(target),
+        };
+        let outcome = air::apply(&rules, &mut game, actor, cmd.clone());
+        assert_eq!(outcome, air::apply(&rules, &mut restored, actor, cmd));
+        assert_eq!(
+            serde_json::to_value(&game).unwrap(),
+            serde_json::to_value(&restored).unwrap()
+        );
+        for id in [first_id, first_entry, other_direction] {
+            assert_eq!(
+                game.units.get(id).is_none_or(|unit| unit.hp < 100),
+                id == expected
+            );
+        }
+        assert!(game.units.get(target).unwrap().hp < 100);
+    }
+}
+
+#[test]
+fn stock_reaction_exchange_applies_bomber_attack_and_anti_air_defense_promotions() {
+    let (mut rules, mut game, bomber, tank, sam) = aa_fixture();
+    rules.units.get_mut("bomber").unwrap().melee = 100;
+    city(&mut game, 2, 5);
+    let fighter = unit(&mut game, 2, "fighter", 5);
+    air::reconcile(&rules, &mut game);
+    patrol(&mut game, fighter, 4);
+    for (id, promotion) in [(bomber, "box_formation"), (sam, "proximity_fuses")] {
+        game.units
+            .get_mut(id)
+            .unwrap()
+            .promotions
+            .insert(promotion.into());
+    }
+    let mut expected = game.rng.clone();
+    let fighter_roll = 24 + expected.gameplay.below(12).unwrap();
+    let striker_roll = 24 + expected.gameplay.below(12).unwrap();
+    let ground_roll = 24 + expected.gameplay.below(12).unwrap();
+    expected.gameplay.below(12).unwrap();
+    air::apply(
+        &rules,
+        &mut game,
+        PlayerId(0),
+        Command::Strike {
+            unit: bomber,
+            target: Target::Unit(tank),
+        },
+    );
+    assert_eq!(game.rng, expected);
+    assert_eq!(
+        game.units.get(fighter).unwrap().hp,
+        100 - combat_damage(7, striker_roll)
+    );
+    assert_eq!(
+        game.units.get(bomber).unwrap().hp,
+        100 - combat_damage(-7, fighter_roll) - combat_damage(7, ground_roll)
+    );
+}
+
+#[test]
+fn stock_unit_and_city_strikes_land_after_lethal_fighter_and_consume_later_rolls() {
+    let (mut rules, mut game) = fixture();
+    rules.units.get_mut("bomber").unwrap().melee = 100;
+    city(&mut game, 0, 0);
+    city(&mut game, 2, 5);
+    let city_target = city(&mut game, 1, 3);
+    let bomber = unit(&mut game, 0, "bomber", 0);
+    let interceptor = unit(&mut game, 2, "fighter", 5);
+    let tank = unit(&mut game, 1, "tank", 2);
+    let reaction_plot = game
+        .board
+        .neighbors(PlotId(3))
+        .into_iter()
+        .find(|&plot| game.board.distance(plot, PlotId(2)) == Some(1))
+        .unwrap();
+    unit(&mut game, 2, "mobile_sam", reaction_plot.0);
+    air::reconcile(&rules, &mut game);
+    patrol(&mut game, interceptor, reaction_plot.0);
+    game.units.get_mut(bomber).unwrap().hp = 1;
+    for (target, draw_count) in [(Target::Unit(tank), 4), (Target::City(city_target), 5)] {
+        let mut game = game.clone();
+        let mut expected = game.rng.clone();
+        for _ in 0..draw_count {
+            expected.gameplay.below(12).unwrap();
+        }
+        let events = air::apply(
+            &rules,
+            &mut game,
+            PlayerId(0),
+            Command::Strike {
+                unit: bomber,
+                target,
+            },
+        );
+        assert!(!game.units.contains(bomber), "{events:?}");
+        assert!(game.units.get(interceptor).unwrap().hp < 100);
+        assert_eq!(game.rng, expected);
+        match target {
+            Target::Unit(id) => assert!(game.units.get(id).unwrap().hp < 100),
+            Target::City(id) => assert!(game.cities.get(id).unwrap().hp < 200),
+            Target::District(_) => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn stock_anti_air_uses_fractional_embarked_support_and_excludes_direct_defender() {
+    let (mut rules, mut game, bomber, tank, sam) = aa_fixture();
+    rules.units.get_mut("bomber").unwrap().melee = 100;
+    let supporter = unit(&mut game, 1, "anti_air_gun", 2);
+    let unit = game.units.get_mut(supporter).unwrap();
+    unit.embarked = true;
+    unit.hp = 70;
+    game.rng.gameplay = (0..100)
+        .map(c6_sim::rng::Rng::stock_gameplay)
+        .find(|rng| rng.clone().below(12) == Some(3))
+        .unwrap();
+    let mut expected = game.rng.clone();
+    expected.gameplay.below(12).unwrap();
+    expected.gameplay.below(12).unwrap();
+    let attack = |game: &mut Game, target| {
+        air::apply(
+            &rules,
+            game,
+            PlayerId(0),
+            Command::Strike {
+                unit: bomber,
+                target: Target::Unit(target),
+            },
+        );
+        assert_eq!(game.rng, expected);
+    };
+    let mut direct = game.clone();
+    attack(&mut game, tank);
+    // A 70-HP contributor gives 900/256 strength. A base roll of 27
+    // gives 31 damage with this fraction and 30 or 32 at 3 or 4 strength.
+    assert_eq!(game.units.get(bomber).unwrap().hp, 69);
+    assert_eq!(game.units.get(supporter).unwrap().hp, 70);
+    attack(&mut direct, sam);
+    assert!(direct.units.get(sam).unwrap().hp < 100);
+    assert!(direct.units.get(bomber).unwrap().hp < 100);
+}
+
 fn printing(game: &mut Game, owner: PlayerId) {
     game.players
         .get_mut(owner)
@@ -153,8 +335,9 @@ fn dogfight_counts_each_visibility_advantage_once() {
 }
 
 #[test]
-fn fighter_interception_counts_alliance_strength_only_in_a_shared_war() {
-    let (r, mut g) = fixture();
+fn authored_fighter_interception_counts_alliance_strength_only_in_a_shared_war() {
+    let (mut r, mut g) = fixture();
+    r.id = "authored-air-combat".into();
     city(&mut g, 0, 0);
     city(&mut g, 1, 4);
     let attacker = unit(&mut g, 0, "fighter", 0);
@@ -193,8 +376,9 @@ fn fighter_interception_counts_alliance_strength_only_in_a_shared_war() {
 }
 
 #[test]
-fn fighter_interception_selects_by_live_strength_before_support() {
-    let (r, mut g) = fixture();
+fn authored_fighter_interception_selects_by_live_strength_before_support() {
+    let (mut r, mut g) = fixture();
+    r.id = "authored-air-combat".into();
     city(&mut g, 0, 0);
     let target = city(&mut g, 1, 3);
     city(&mut g, 1, 4);
@@ -314,6 +498,10 @@ fn aa_interception_and_bombardment_each_apply_their_own_diplomatic_strength() {
         assert!(report.movement.is_none());
 
         let wounds = combat_damage(-advantage, interception_roll);
+        let wound_fraction = (wounds as f32 * 0.01_f32 * 256.0).floor() as i32;
+        let strength_difference = (advantage - 17) * 256 - 10 * wound_fraction;
+        let exponent = ((strength_difference * 10) >> 8) as f32 / 256.0;
+        let bombardment_damage = (bombardment_roll as f32 * exponent.exp()).round() as i32;
         for game in [&direct, &sim.game] {
             let aircraft = game.units.get(bomber).unwrap();
             assert_eq!(game.units.get(aa).unwrap().hp, 100);
@@ -321,10 +509,7 @@ fn aa_interception_and_bombardment_each_apply_their_own_diplomatic_strength() {
             assert_eq!(aircraft.attacks_remaining, 0);
             assert_eq!(aircraft.movement, c6_sim::MovementPoints::ZERO);
             assert_eq!(aircraft.activity, UnitActivity::Attacked);
-            assert_eq!(
-                game.units.get(target).unwrap().hp,
-                100 - combat_damage(advantage - wounds / 10 - 17, bombardment_roll)
-            );
+            assert_eq!(game.units.get(target).unwrap().hp, 100 - bombardment_damage);
             assert_eq!(game.rng, expected_rng);
         }
     }
@@ -429,8 +614,11 @@ fn air_strike_strength_distinguishes_land_units_from_ships() {
         ("jet_fighter", 0),
     ] {
         let def = r.units.get_mut(kind).unwrap();
-        def.ranged = 80;
-        def.bombard = 80;
+        if def.class == c6_sim::rules::UnitClass::AirFighter {
+            def.ranged = 80;
+        } else {
+            def.bombard = 80;
+        }
         for (target, modifier) in [(land, land_modifier), (ship, 0)] {
             let mut game = g.clone();
             let attacker = unit(&mut game, 0, kind, 0);
@@ -503,19 +691,22 @@ fn air_strikes_resolve_city_and_encampment_defense_layers_separately() {
                     Target::Unit(_) => unreachable!(),
                 };
                 let def = rules.units.get_mut(kind).unwrap();
-                def.ranged = defense;
-                def.bombard = defense;
+                if def.class == c6_sim::rules::UnitClass::AirFighter {
+                    def.ranged = defense;
+                } else {
+                    def.bombard = defense;
+                }
                 let attacker = unit(&mut game, 0, kind, 0);
                 air::reconcile(&rules, &mut game);
                 let before = fortifications::site(&rules, &game, site).unwrap();
                 assert_eq!(before.capacity, capacity);
                 let mut expected_rng = game.rng.clone();
                 let inner_roll = 24 + expected_rng.gameplay.below(12).unwrap();
+                let wall_roll = 24 + expected_rng.gameplay.below(12).unwrap();
                 let raw_inner = combat_damage(modifier, inner_roll);
                 let (outer, inner) = if prior_damage == capacity {
                     (0, raw_inner.min(before.inner_max))
                 } else {
-                    let wall_roll = 24 + expected_rng.gameplay.below(12).unwrap();
                     let raw_outer = combat_damage(modifier, wall_roll);
                     let wall_protection = (256 * before.remaining / capacity) as i32;
                     (
@@ -660,7 +851,7 @@ fn fighter_and_aa_are_distinct_and_depleted_patrol_intercepts_repeatedly() {
     let before = sim.game.rng.clone();
     sim.execute(PlayerId(0), order(a, target)).unwrap();
     let mut expected = before.gameplay;
-    // AA damage, fighter damage, reciprocal fighter damage, surviving bomber strike.
+    // Fighter damage, reciprocal fighter damage, AA damage, and bomber strike.
     for _ in 0..4 {
         expected.below(12).unwrap();
     }
@@ -676,7 +867,7 @@ fn fighter_and_aa_are_distinct_and_depleted_patrol_intercepts_repeatedly() {
     assert_eq!(sim.game.units.get(a).unwrap().attacks_remaining, 0);
 }
 #[test]
-fn fighter_interception_diverts_ground_strike_and_hidden_interceptor_does_not_leak() {
+fn stock_hidden_fighter_reacts_without_diverting_or_changing_admission() {
     let (r, mut g) = fixture();
     city(&mut g, 0, 0);
     city(&mut g, 1, 4);
@@ -698,7 +889,7 @@ fn fighter_interception_diverts_ground_strike_and_hidden_interceptor_does_not_le
         game: g,
     };
     sim.execute(PlayerId(0), cmd).unwrap();
-    assert_eq!(sim.game.units.get(target).unwrap().hp, 100);
+    assert!(sim.game.units.get(target).unwrap().hp < 100);
     assert_eq!(sim.game.units.get(a).unwrap().attacks_remaining, 0);
     assert!(sim.game.units.get(d).unwrap().hp < 100);
 }
@@ -748,33 +939,51 @@ fn visible_patrol_guards_underlying_unit_and_protected_city_hides_patrol_target(
     assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
 }
 #[test]
-fn neutral_and_allied_aa_fire_but_nonhostile_fighters_do_not() {
+fn stock_neutral_and_allied_fighters_and_aa_can_fire() {
     for allied in [false, true] {
-        let (r, mut g) = fixture();
+        let (mut r, mut g) = fixture();
+        r.units.get_mut("bomber").unwrap().melee = 110;
         city(&mut g, 0, 0);
         city(&mut g, 2, 4);
         let a = unit(&mut g, 0, "bomber", 0);
         let fighter = unit(&mut g, 2, "fighter", 4);
         let target = unit(&mut g, 1, "tank", 3);
         unit(&mut g, 2, "anti_air_gun", 2);
-        g.diplomacy.relation_mut(PlayerId(0), PlayerId(2)).alliance = allied;
+        if allied {
+            let (a, b) = (PlayerId(0), PlayerId(2));
+            g.systems.diplomacy.alliances.insert(
+                Diplomacy::key(a, b),
+                Alliance {
+                    a,
+                    b,
+                    kind: AllianceKind::Research,
+                    experience: 0,
+                    until: g.turn + 30,
+                    boost_elapsed: 0,
+                },
+            );
+        }
         air::reconcile(&r, &mut g);
         patrol(&mut g, fighter, 3);
         let cmd = order(a, target);
         assert!(advertised(&r, &g, &cmd));
+        let mut expected = g.rng.clone();
+        for _ in 0..4 {
+            expected.gameplay.below(12).unwrap();
+        }
         let mut sim = c6_sim::engine::Simulator {
             rules: r.into(),
             game: g,
         };
         sim.execute(PlayerId(0), cmd).unwrap();
+        assert_eq!(sim.game.rng, expected);
         assert!(sim.game.units.get(a).unwrap().hp < 100);
-        assert_eq!(sim.game.units.get(fighter).unwrap().hp, 100);
+        assert!(sim.game.units.get(fighter).unwrap().hp < 100);
         assert!(
-            !sim.game
+            sim.game
                 .diplomacy
                 .relation(PlayerId(0), PlayerId(2))
-                .unwrap()
-                .at_war
+                .is_none_or(|relation| !relation.at_war)
         );
         // Basing remains an explicit ownership restriction, even with an alliance.
         let foreign = sim.game.systems.air.aircraft[&fighter].base;
@@ -917,7 +1126,7 @@ fn low_health_surviving_bomber_keeps_ordinary_strike_and_uses_bombard() {
     city(&mut g, 0, 0);
     let a = unit(&mut g, 0, "bomber", 0);
     let target = unit(&mut g, 1, "tank", 3);
-    r.units.get_mut("bomber").unwrap().ranged = 1000;
+    r.units.get_mut("bomber").unwrap().ranged = 1;
     air::reconcile(&r, &mut g);
     g.units.get_mut(a).unwrap().hp = 20;
     let mut sim = c6_sim::engine::Simulator {
@@ -975,10 +1184,10 @@ fn aa_support_is_same_owner_adjacent_and_embarked_units_only_support() {
     assert_eq!(bomber_hp_after(&r, alone, bomber, target), 100);
 }
 #[test]
-fn strongest_selection_includes_only_each_owners_legitimate_support() {
+fn stock_anti_air_ranks_without_adjacency_support() {
     let (r, mut g, bomber, target, main) = aa_fixture();
-    // The 90-strength Destroyer and its three adjacent AA supporters beat the
-    // other owner's unsupported 100-strength Mobile SAM.
+    // Support raises the 90-strength Destroyer's attack above the Mobile SAM's
+    // 100, but it does not affect the ranking between the two center units.
     let naval = unit(&mut g, 2, "destroyer", 3);
     let adjacent: Vec<_> = g.board.neighbors(PlotId(3)).into_iter().take(3).collect();
     for plot in adjacent {
@@ -990,13 +1199,14 @@ fn strongest_selection_includes_only_each_owners_legitimate_support() {
     let naval_result = bomber_hp_after(&r, naval_only, bomber, target);
     let mut sam_only = g.clone();
     sam_only.units.get_mut(naval).unwrap().embarked = true;
-    assert!(naval_result < bomber_hp_after(&r, sam_only, bomber, target));
+    let sam_result = bomber_hp_after(&r, sam_only, bomber, target);
+    assert!(naval_result < sam_result);
     let mut sim = c6_sim::engine::Simulator {
         rules: r.into(),
         game: g,
     };
     sim.execute(PlayerId(0), order(bomber, target)).unwrap();
-    assert_eq!(sim.game.units.get(bomber).unwrap().hp, naval_result);
+    assert_eq!(sim.game.units.get(bomber).unwrap().hp, sam_result);
     assert_eq!(sim.game.units.get(naval).unwrap().experience, 0);
     assert_eq!(sim.game.units.get(main).unwrap().experience, 0);
 }
@@ -1018,10 +1228,12 @@ fn directly_targeted_aa_shares_support_and_gdr_upgrade_strength() {
     support.units.get_mut(helper).unwrap().embarked = true;
     assert!(target_hp(support) > baseline);
     let mut foreign = g.clone();
-    unit(&mut foreign, 2, "anti_air_gun", 2);
+    let helper = unit(&mut foreign, 2, "anti_air_gun", 2);
+    foreign.units.get_mut(helper).unwrap().embarked = true;
     assert_eq!(target_hp(foreign), baseline);
     let mut same_hex = g.clone();
-    unit(&mut same_hex, 1, "anti_air_gun", 3);
+    let helper = unit(&mut same_hex, 1, "anti_air_gun", 3);
+    same_hex.units.get_mut(helper).unwrap().embarked = true;
     assert_eq!(target_hp(same_hex), baseline);
     // The upgraded GDR must strengthen both its interception and direct defense.
     let (mut r, mut g, bomber, target, _) = aa_fixture();
@@ -1052,14 +1264,16 @@ fn directly_targeted_aa_shares_support_and_gdr_upgrade_strength() {
         low.execute(PlayerId(0), order(bomber, gdr)).unwrap();
         high.execute(PlayerId(0), order(bomber, gdr)).unwrap();
         assert!(high.game.units.get(gdr).unwrap().hp > low.game.units.get(gdr).unwrap().hp);
-        assert!(high.game.units.get(bomber).unwrap().hp < low.game.units.get(bomber).unwrap().hp);
+        let high_bomber_hp = high.game.units.get(bomber).map_or(0, |unit| unit.hp);
+        assert!(high_bomber_hp < low.game.units.get(bomber).unwrap().hp);
         assert_eq!(high.game.units.get(target).unwrap().hp, 100);
     }
 }
 
 #[test]
-fn interception_diverts_direct_dogfight_from_intended_patrol() {
+fn authored_interception_diverts_direct_dogfight_from_intended_patrol() {
     let (mut r, mut g) = fixture();
+    r.id = "authored-air-combat".into();
     r.units.get_mut("fighter").unwrap().melee = 110;
     r.units.get_mut("jet_fighter").unwrap().melee = 120;
     city(&mut g, 0, 0);

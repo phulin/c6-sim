@@ -65,6 +65,16 @@ impl CombatContext {
     }
 }
 pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatContext) -> i32 {
+    combat_modifier_at(rules, game, id, ctx, game.units.get(id).map(|u| u.plot))
+}
+
+pub(crate) fn combat_modifier_at(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    ctx: &CombatContext,
+    defense_plot: Option<PlotId>,
+) -> i32 {
     let Some(u) = game.units.get(id) else {
         return 0;
     };
@@ -77,7 +87,11 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
         class,
         Some(UnitClass::LightCavalry | UnitClass::HeavyCavalry)
     );
-    let tile = game.board.get(if ctx.attacking { ctx.to } else { u.plot });
+    let tile = if ctx.attacking {
+        game.board.get(ctx.to)
+    } else {
+        defense_plot.and_then(|plot| game.board.get(plot))
+    };
     let district =
         ctx.attacking && ctx.site().is_some() || tile.is_some_and(|p| p.district.is_some());
     let own_tile = game.board.get(u.plot);
@@ -209,7 +223,12 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             Interceptor if class == Some(UnitClass::AirBomber) => 7,
             Strafe if ctx.attacking && land && !cavalry => 17,
             TankBuster if ctx.attacking && cavalry => 17,
-            BoxFormation if !ctx.attacking && class == Some(UnitClass::AirFighter) => 7,
+            BoxFormation
+                if class == Some(UnitClass::AirFighter)
+                    && (!ctx.attacking || rules.id == crate::content::STOCK_RULESET_ID) =>
+            {
+                7
+            }
             TorpedoBomber if ctx.attacking && sea => 17,
             CloseAirSupport if ctx.attacking && land => 12,
             _ => 0,
@@ -653,6 +672,10 @@ impl CombatStrength {
 
     pub(crate) fn with_modifiers(self, points: i64) -> Self {
         Self(self.0 + Self::whole(points).0)
+    }
+
+    pub(crate) fn with_fixed_modifiers(self, raw_q8: i64) -> Self {
+        Self(self.0 + raw_q8)
     }
 
     pub(crate) fn with_injury(self, damage_percent: i32, reduction_percent: i32) -> Self {

@@ -618,39 +618,67 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
     u.attacks_remaining -= 1;
     u.mark_attack();
     u.movement = crate::MovementPoints::ZERO;
-    let interception = intercept(
-        rules,
-        game,
-        actor,
-        unit,
-        plot,
-        match target {
-            Target::Unit(id) => Some(id),
-            _ => None,
-        },
-        &mut combat_events,
-    );
-    if dogfight && !interception.fighter && game.units.contains(unit) {
+    let target_unit = match target {
+        Target::Unit(id) => Some(id),
+        _ => None,
+    };
+    let stock = combat::stock_conventional(rules);
+    let reactions = stock.then(|| combat::Reactions::roll(rules, game, unit, plot, target_unit));
+    let diverted = !stock
+        && intercept(
+            rules,
+            game,
+            actor,
+            unit,
+            plot,
+            target_unit,
+            &mut combat_events,
+        )
+        .fighter;
+    if !stock && dogfight && !diverted && game.units.contains(unit) {
         if let Target::Unit(id) = target {
             combat::dogfight(rules, game, unit, id, true, &mut combat_events);
         }
-    } else if let Some(u) = game
-        .units
-        .get(unit)
-        .filter(|_| !(fighter && interception.fighter))
-    {
+    } else if let Some(u) = game.units.get(unit).filter(|_| !(fighter && diverted)) {
         let killer = crate::engine::defeat::Killer::unit(game, unit);
         let attacker_owner = u.owner;
         // Read the defender's current owner after interception and its defeat callbacks.
         let defender_owner = target_info(game, &target).unwrap().0;
+        let stats = crate::query::unit_stats(rules, game, unit).unwrap();
+        let definition = &rules.units[u.kind.as_str()];
+        let (attack, attack_base, method) = if stock && dogfight {
+            (
+                stats.melee,
+                definition.melee,
+                crate::tactics::AttackMethod::AirInterception,
+            )
+        } else if stock && stats.ranged == stats.bombard {
+            (
+                stats.melee,
+                definition.melee,
+                crate::tactics::AttackMethod::Melee,
+            )
+        } else if if stock {
+            stats.ranged > stats.bombard
+        } else {
+            fighter
+        } {
+            (
+                stats.ranged,
+                definition.ranged,
+                crate::tactics::AttackMethod::AirRanged,
+            )
+        } else {
+            (
+                stats.bombard,
+                definition.bombard,
+                crate::tactics::AttackMethod::AirBombard,
+            )
+        };
         let ctx = crate::tactics::CombatContext {
             opponent: Some(target.into()),
             attacking: true,
-            method: if fighter {
-                crate::tactics::AttackMethod::AirRanged
-            } else {
-                crate::tactics::AttackMethod::AirBombard
-            },
+            method,
             from: u.plot,
             to: plot,
         };
@@ -691,7 +719,6 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             _ => None,
         };
         let opponent_kind = game.players.get(defender_owner).unwrap().kind;
-        let stats = crate::query::unit_stats(rules, game, unit).unwrap();
         let diplomacy = match target {
             Target::Unit(_) => combat::diplomatic_strength(game, actor, defender_owner),
             Target::City(_) | Target::District(_) => {
@@ -709,36 +736,79 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             }
             _ => 0,
         };
-        let attack = if fighter { stats.ranged } else { stats.bombard }
+        let attack = attack
             + target_modifier
             + diplomacy
             + crate::tactics::combat_modifier(rules, game, unit, &ctx);
+        let attack = reactions.as_ref().map_or_else(
+            || attack.into(),
+            |reactions| {
+                let unwounded = attack + crate::query::unit_injury_penalty(rules, game, unit, u);
+                let initial = combat::with_injury(rules, game, unit, unwounded.into(), 0);
+                combat::with_injury(rules, game, unit, initial, reactions.damage())
+            },
+        );
+        let direct_aa = target_unit
+            .filter(|_| stock)
+            .and_then(|id| combat::direct_aa_strength(rules, game, id));
         let defense = match target {
-            Target::Unit(id) => (combat::strike_defense(rules, game, id)
-                + combat::diplomatic_strength(game, defender_owner, actor)
-                + crate::tactics::combat_modifier(
-                    rules,
-                    game,
-                    id,
-                    &crate::tactics::CombatContext {
-                        opponent: Some(crate::engine::AttackTarget::Unit(unit)),
-                        attacking: false,
-                        ..ctx
-                    },
-                ))
-            .into(),
+            Target::Unit(id) => {
+                let defense_ctx = crate::tactics::CombatContext {
+                    opponent: Some(crate::engine::AttackTarget::Unit(unit)),
+                    attacking: false,
+                    ..ctx
+                };
+                if stock {
+                    combat::stock_direct_defense(rules, game, id, &defense_ctx, direct_aa)
+                } else {
+                    (combat::strike_defense(rules, game, id)
+                        + combat::diplomatic_strength(game, defender_owner, actor)
+                        + crate::tactics::combat_modifier(rules, game, id, &defense_ctx))
+                    .into()
+                }
+            }
             Target::City(id) => crate::tactics::city_defense_in_combat(rules, game, id, unit, &ctx),
             Target::District(id) => fortifications::district_defense(rules, game, id).into(),
         };
-        let rolled_damage = if matches!(target, Target::Unit(id) if rules.units[game.units.get(id).unwrap().kind.as_str()].class == UnitClass::Support)
-        {
-            CombatDamageRoll::Rounded(65)
+        let rolled_damage = if let Some(id) = target_unit {
+            let defender = game.units.get(id).unwrap();
+            let definition = &rules.units[defender.kind.as_str()];
+            let base = if stock {
+                direct_aa.unwrap_or_else(|| {
+                    crate::query::unit_base_melee_defense(game, defender, definition)
+                })
+            } else {
+                // Authored Support units take fixed damage under the legacy exchange.
+                i32::from(definition.class != UnitClass::Support)
+            };
+            combat::roll_unit_damage(&mut game.rng.gameplay, attack, defense, base)
         } else {
             let roll = roll_damage_base(&mut game.rng.gameplay);
-            CombatDamageRoll::from_fixed_strengths(attack.into(), defense, roll)
+            CombatDamageRoll::from_fixed_strengths(attack, defense, roll)
         };
+        let counterattack = target_unit
+            .filter(|&id| {
+                stock
+                    && (rules.units[game.units.get(id).unwrap().kind.as_str()].class
+                        == UnitClass::AirFighter
+                        || direct_aa.is_some())
+            })
+            .map_or(0, |_| {
+                combat::roll_unit_damage(&mut game.rng.gameplay, defense, attack, attack_base)
+                    .against_unit()
+            });
+        let wall_amount = target_site
+            .as_ref()
+            .filter(|site| stock || site.remaining > 0)
+            .map(|_| {
+                let roll = roll_damage_base(&mut game.rng.gameplay);
+                CombatDamageRoll::from_fixed_strengths(attack, defense, roll)
+            });
         let damage = rolled_damage.against_unit();
         let defender_lost = matches!(target, Target::Unit(id) if game.units.get(id).is_some_and(|u| u.hp <= damage));
+        let attacker_lost = reactions
+            .as_ref()
+            .is_some_and(|reactions| u.hp <= reactions.damage() + counterattack);
         let location = match target {
             Target::City(_) => crate::diplomacy::BattleLocation::CityCenter {
                 target_plot: plot,
@@ -752,13 +822,32 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             actor,
             defender_owner,
             location,
-            false,
+            attacker_lost,
             defender_lost,
         );
         match target {
             Target::Unit(id) => {
                 game.units.get_mut(id).unwrap().hp -= damage;
-                crate::npc::on_unit_combat(game, unit, id);
+                if dogfight {
+                    mark_patrol_combat(game, id);
+                    mark_patrol_combat(game, unit);
+                    research_boosts::record(
+                        game,
+                        defender_owner,
+                        ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
+                    );
+                }
+                if let Some(reactions) = reactions {
+                    reactions.apply(
+                        rules,
+                        game,
+                        unit,
+                        Some((id, counterattack)),
+                        &mut combat_events,
+                    );
+                } else {
+                    crate::npc::on_unit_combat(game, unit, id);
+                }
                 if game.units.get(id).unwrap().hp <= 0 {
                     crate::engine::defeat::resolve(rules, game, id, &killer, &mut combat_events);
                     if fighter {
@@ -772,16 +861,9 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             }
             Target::City(_) | Target::District(_) => {
                 let site = target_site.as_ref().unwrap();
-                let wall_amount = if site.remaining > 0 {
-                    let roll = roll_damage_base(&mut game.rng.gameplay);
-                    Some(CombatDamageRoll::from_fixed_strengths(
-                        attack.into(),
-                        defense,
-                        roll,
-                    ))
-                } else {
-                    None
-                };
+                if let Some(reactions) = reactions {
+                    reactions.apply(rules, game, unit, None, &mut combat_events);
+                }
                 fortifications::damage_rolled(
                     rules,
                     game,
@@ -789,7 +871,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                     Some(attacker_owner),
                     fortifications::Damage {
                         inner_amount: Some(rolled_damage),
-                        wall_amount,
+                        wall_amount: wall_amount.filter(|_| site.remaining > 0),
                         wall_percent: if fighter { 50 } else { 100 },
                         bypass: false,
                         full_inner: false,

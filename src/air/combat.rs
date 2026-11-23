@@ -1,9 +1,23 @@
-//! Public-documentation-inspired air encounters. No policies are selected here.
+//! Direct and automatic air encounters.
 use super::{
     decision::{Facts, ObservedUnit},
     *,
 };
-use crate::tactics::{AttackMethod, CombatContext, Experience};
+use crate::tactics::{AttackMethod, CombatContext, CombatStrength, Experience};
+
+pub(super) fn stock_conventional(rules: &Ruleset) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+}
+
+fn can_strike_air(rules: &Ruleset, game: &Game, striker: UnitId) -> bool {
+    if stock_conventional(rules) {
+        crate::query::unit_stats(rules, game, striker)
+            .is_some_and(|stats| stats.bombard <= stats.ranged)
+    } else {
+        let unit = game.units.get(striker).unwrap();
+        rules.units[unit.kind.as_str()].class == UnitClass::AirFighter
+    }
+}
 
 fn protected_patrol(game: &Game, plot: PlotId) -> bool {
     game.units
@@ -70,7 +84,7 @@ pub(super) fn strike_target_allowed(
         return false;
     }
     if d.domain == Domain::Air {
-        return fighter
+        return can_strike_air(rules, game, attacker)
             && game
                 .systems
                 .air
@@ -91,6 +105,7 @@ pub(super) fn strike_target_allowed(
 pub(super) struct StrikeQuery<'a, 'r> {
     rules: &'r Ruleset,
     facts: Facts<'a>,
+    id: UnitId,
     attacker: &'a Unit,
     range: u32,
     fighter: bool,
@@ -107,6 +122,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
         .then(|| Self {
             rules,
             facts,
+            id,
             attacker,
             range: facts.range(rules, id, definition.range),
             fighter: definition.class == UnitClass::AirFighter,
@@ -162,7 +178,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
             return false;
         }
         if definition.domain == Domain::Air {
-            self.fighter
+            can_strike_air(self.rules, self.facts.game, self.id)
                 && target.patrolling
                 && !self.facts.any_unit_at(self.rules, target.plot, |_, other| {
                     self.protected(other.owner, target.plot)
@@ -301,9 +317,431 @@ fn can_intercept_with_aa(rules: &Ruleset, unit: &Unit) -> bool {
         && aa_strength(rules, unit) > 0
 }
 
+fn stock_aa_definition(rules: &Ruleset, unit: &Unit) -> i32 {
+    match unit.kind.as_str() {
+        "battleship" => 90,
+        "minas_geraes" => 95,
+        _ => aa_strength(rules, unit),
+    }
+}
+
+fn effective_aa(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+    let unit = game.units.get(id).unwrap();
+    let base = stock_aa_definition(rules, unit);
+    if base <= 0 {
+        return base;
+    }
+    let unit_bonus = 40 * i32::from(crate::tactics::gdr_upgrade(rules, game, id, "advanced_ai"))
+        + crate::diplomacy::anti_air_bonus(game, unit.owner, unit.plot);
+    base + crate::tactics::formation_anti_air_bonus(game, id) + unit_bonus.max(0)
+}
+
+#[derive(Clone, Copy)]
+enum ReactionKind {
+    Fighter,
+    AntiAir,
+}
+
+impl ReactionKind {
+    fn method(self) -> AttackMethod {
+        match self {
+            Self::Fighter => AttackMethod::AirInterception,
+            Self::AntiAir => AttackMethod::AntiAir,
+        }
+    }
+
+    fn supports(self, rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
+        let definition = &rules.units[unit.kind.as_str()];
+        match self {
+            Self::Fighter => {
+                definition.domain == Domain::Air
+                    && definition.melee > 0
+                    && game
+                        .systems
+                        .air
+                        .aircraft
+                        .get(&id)
+                        .is_some_and(|a| a.patrol == Some(unit.plot))
+            }
+            Self::AntiAir => effective_aa(rules, game, id) > 0,
+        }
+    }
+
+    fn eligible(self, rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
+        unit.hp > 0
+            && match self {
+                Self::Fighter => self.supports(rules, game, id, unit),
+                Self::AntiAir => {
+                    stock_aa_definition(rules, unit) > 0
+                        && (!unit.embarked
+                            || rules.units[unit.kind.as_str()].can_fight_while_embarked)
+                }
+            }
+    }
+}
+
+fn reaction_neighbors(game: &Game, plot: PlotId) -> Vec<PlotId> {
+    let geometry = game.board.geometry();
+    let center = geometry.hex(plot).expect("prepared air mission target");
+    let mut neighbors = Vec::with_capacity(6);
+    for direction in [5, 0, 1, 2, 3, 4] {
+        if let Some(neighbor) = geometry.id_at(center.neighbor(direction))
+            && neighbor != plot
+            && !neighbors.contains(&neighbor)
+        {
+            neighbors.push(neighbor);
+        }
+    }
+    neighbors
+}
+
+fn reaction_rank(rules: &Ruleset, game: &Game, id: UnitId, kind: ReactionKind) -> CombatStrength {
+    let unit = game.units.get(id).unwrap();
+    let base = match kind {
+        ReactionKind::Fighter => rules.units[unit.kind.as_str()].melee,
+        ReactionKind::AntiAir => effective_aa(rules, game, id),
+    };
+    let modifier = crate::tactics::combat_modifier_at(
+        rules,
+        game,
+        id,
+        &CombatContext {
+            opponent: None,
+            attacking: false,
+            method: kind.method(),
+            from: unit.plot,
+            to: unit.plot,
+        },
+        None,
+    );
+    with_injury(rules, game, id, (base + modifier).into(), 0)
+}
+
+fn select_reaction(
+    rules: &Ruleset,
+    game: &Game,
+    striker: UnitId,
+    center: PlotId,
+    neighbors: &[PlotId],
+    target: Option<UnitId>,
+    kind: ReactionKind,
+) -> Option<UnitId> {
+    let owner = game.units.get(striker).unwrap().owner;
+    let strongest = |plots: &[PlotId]| {
+        let mut best = None;
+        // Plot entry order resolves ties. The simulator stores one map layer.
+        for plot in plots {
+            for id in game.units.ids_at_plot_in_entry_order(*plot) {
+                let unit = game.units.get(id).unwrap();
+                if unit.owner == owner
+                    || Some(id) == target
+                    || !kind.eligible(rules, game, id, unit)
+                {
+                    continue;
+                }
+                let rank = reaction_rank(rules, game, id, kind);
+                if best.is_none_or(|(_, strength)| rank > strength) {
+                    best = Some((id, rank));
+                }
+            }
+        }
+        best.map(|(id, _)| id)
+    };
+    strongest(&[center]).or_else(|| strongest(neighbors))
+}
+
+fn reaction_support(
+    rules: &Ruleset,
+    game: &Game,
+    interceptor: UnitId,
+    neighbors: &[PlotId],
+    kind: ReactionKind,
+) -> i64 {
+    let owner = game.units.get(interceptor).unwrap().owner;
+    game.units
+        .iter()
+        .filter(|(id, unit)| {
+            *id != interceptor
+                && unit.owner == owner
+                && neighbors.contains(&unit.plot)
+                && kind.supports(rules, game, *id, unit)
+        })
+        .map(|(_, unit)| {
+            let damage = 100_i64 - i64::from(unit.hp);
+            let fraction = (damage as f32 * 0.01_f32 * 256.0_f32).floor() as i64;
+            (256 - fraction) * 5
+        })
+        .sum()
+}
+
+struct FighterReaction {
+    unit: UnitId,
+    dealt: i32,
+    received: i32,
+}
+
+pub(super) struct Reactions {
+    fighter: Option<FighterReaction>,
+    anti_air: Option<(UnitId, i32)>,
+}
+
+impl Reactions {
+    pub fn roll(
+        rules: &Ruleset,
+        game: &mut Game,
+        striker: UnitId,
+        center: PlotId,
+        target: Option<UnitId>,
+    ) -> Self {
+        let neighbors = reaction_neighbors(game, center);
+        let mut rng = game.rng.gameplay.clone();
+        let mut encounter = |kind| {
+            let id = select_reaction(rules, game, striker, center, &neighbors, target, kind)?;
+            let aa = matches!(kind, ReactionKind::AntiAir);
+            let context = CombatContext {
+                opponent: Some(crate::engine::AttackTarget::Unit(id)),
+                attacking: true,
+                method: kind.method(),
+                from: game.units.get(striker).unwrap().plot,
+                to: center,
+            };
+            let interceptor_strength = reaction_strength(
+                rules,
+                game,
+                id,
+                &CombatContext {
+                    opponent: Some(crate::engine::AttackTarget::Unit(striker)),
+                    attacking: false,
+                    ..context
+                },
+                aa,
+            )
+            .with_fixed_modifiers(reaction_support(rules, game, id, &neighbors, kind));
+            let striker_strength = reaction_strength(rules, game, striker, &context, false);
+            let striker_base = rules.units[game.units.get(striker).unwrap().kind.as_str()].melee;
+            let dealt = roll_unit_damage(
+                &mut rng,
+                interceptor_strength,
+                striker_strength,
+                striker_base,
+            )
+            .against_unit();
+            let received = if aa {
+                0
+            } else {
+                let fighter_base = rules.units[game.units.get(id).unwrap().kind.as_str()].melee;
+                roll_unit_damage(
+                    &mut rng,
+                    striker_strength,
+                    interceptor_strength,
+                    fighter_base,
+                )
+                .against_unit()
+            };
+            Some(FighterReaction {
+                unit: id,
+                dealt,
+                received,
+            })
+        };
+        let fighter = encounter(ReactionKind::Fighter);
+        let anti_air = encounter(ReactionKind::AntiAir).map(|r| (r.unit, r.dealt));
+        game.rng.gameplay = rng;
+        Self { fighter, anti_air }
+    }
+
+    pub fn damage(&self) -> i32 {
+        self.fighter.as_ref().map_or(0, |r| r.dealt) + self.anti_air.map_or(0, |(_, d)| d)
+    }
+
+    pub fn apply(
+        self,
+        rules: &Ruleset,
+        game: &mut Game,
+        striker: UnitId,
+        direct_target: Option<(UnitId, i32)>,
+        trace: &mut Vec<String>,
+    ) {
+        let attacker = game.units.get(striker).unwrap().clone();
+        let fighter = self.fighter.as_ref();
+        let mut remaining = attacker.hp;
+        let mut killer = None;
+        for (id, damage) in fighter
+            .map(|r| (r.unit, r.dealt))
+            .into_iter()
+            .chain(self.anti_air)
+            .chain(direct_target)
+        {
+            let lethal = remaining > 0 && remaining <= damage;
+            remaining -= damage;
+            if lethal {
+                killer = Some(crate::engine::defeat::Killer::unit(game, id));
+            }
+        }
+        let striker_killer = crate::engine::defeat::Killer::unit(game, striker);
+        game.units.get_mut(striker).unwrap().hp = remaining;
+        if let Some((target, _)) = direct_target {
+            crate::npc::on_unit_combat(game, striker, target);
+        }
+        if let Some(reaction) = fighter {
+            let id = reaction.unit;
+            let interceptor = game.units.get(id).unwrap().clone();
+            mark_patrol_combat(game, striker);
+            mark_patrol_combat(game, id);
+            game.units.get_mut(id).unwrap().hp -= reaction.received;
+            research_boosts::record(
+                game,
+                interceptor.owner,
+                ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
+            );
+            let experience_strength = |id, unit: &Unit| {
+                crate::tactics::unit_experience_strength(
+                    game,
+                    id,
+                    unit,
+                    &rules.units[unit.kind.as_str()],
+                    AttackMethod::Melee,
+                )
+            };
+            let own_strength = experience_strength(id, &interceptor);
+            let enemy_strength = experience_strength(striker, &attacker);
+            let shared = crate::civilization::enkidu::recipient(rules, game, id, attacker.owner);
+            xp(
+                rules,
+                game,
+                id,
+                shared,
+                Experience::Unit {
+                    own_strength,
+                    enemy_strength,
+                    ranged: false,
+                    initiated: false,
+                    defeated_enemy: false,
+                    opponent: game.players.get(attacker.owner).unwrap().kind,
+                },
+            );
+            defeat_air_combatant(rules, game, id, &striker_killer, trace);
+        }
+        if let Some(killer) = killer {
+            defeat_air_combatant(rules, game, striker, &killer, trace);
+        }
+    }
+}
+
+pub(super) fn roll_unit_damage(
+    rng: &mut crate::rng::Rng,
+    attack: CombatStrength,
+    defense: CombatStrength,
+    receiving_base: i32,
+) -> CombatDamageRoll {
+    if receiving_base <= 0 {
+        CombatDamageRoll::Rounded(65)
+    } else {
+        CombatDamageRoll::from_fixed_strengths(attack, defense, roll_damage_base(rng))
+    }
+}
+
+fn defeat_air_combatant(
+    rules: &Ruleset,
+    game: &mut Game,
+    victim: UnitId,
+    killer: &crate::engine::defeat::Killer,
+    trace: &mut Vec<String>,
+) {
+    if crate::engine::defeat::resolve(rules, game, victim, killer, trace)
+        && killer
+            .unit
+            .as_ref()
+            .is_some_and(|(_, unit)| rules.units[unit.kind.as_str()].class == UnitClass::AirFighter)
+    {
+        research_boosts::record(
+            game,
+            killer.actor,
+            ResearchEvent::Occurred(Historical::FighterKill),
+        );
+    }
+}
+
 pub(super) fn diplomatic_strength(game: &Game, owner: PlayerId, opponent: PlayerId) -> i32 {
     crate::diplomacy::visibility_combat_bonus(game, owner, opponent)
         + crate::diplomacy::alliance_combat_bonus(game, owner, opponent)
+}
+
+pub(super) fn direct_aa_strength(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
+    let unit = game.units.get(id).unwrap();
+    if rules.units[unit.kind.as_str()].class == UnitClass::AirFighter {
+        return None;
+    }
+    let base = effective_aa(rules, game, id);
+    (base > 0).then_some(base)
+}
+
+pub(super) fn stock_direct_defense(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    ctx: &CombatContext,
+    effective_aa: Option<i32>,
+) -> CombatStrength {
+    let defender = game.units.get(id).unwrap();
+    if rules.units[defender.kind.as_str()].domain == Domain::Air {
+        return reaction_strength(rules, game, id, ctx, false).with_fixed_modifiers(
+            reaction_support(
+                rules,
+                game,
+                id,
+                &reaction_neighbors(game, defender.plot),
+                ReactionKind::Fighter,
+            ),
+        );
+    }
+    let base = effective_aa.unwrap_or_else(|| {
+        crate::query::unit_defensive_strength(rules, game, id).unwrap()
+            + crate::query::unit_injury_penalty(rules, game, id, defender)
+    });
+    let defense = base + air_strength_modifier(rules, game, id, ctx, true, Some(defender.plot));
+    let support = effective_aa.map_or(0, |_| {
+        reaction_support(
+            rules,
+            game,
+            id,
+            &reaction_neighbors(game, defender.plot),
+            ReactionKind::AntiAir,
+        )
+    });
+    with_injury(rules, game, id, defense.into(), 0).with_fixed_modifiers(support)
+}
+
+pub(super) fn with_injury(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    strength: CombatStrength,
+    additional_damage: i32,
+) -> CombatStrength {
+    let unit = game.units.get(id).unwrap();
+    if crate::tactics::ignores_wounded_penalty(game, id) {
+        return strength;
+    }
+    let reduction = crate::query::injury_reduction_percent(rules, game, unit.owner);
+    strength.with_injury(100 - unit.hp + additional_damage, reduction)
+}
+
+fn reaction_strength(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    ctx: &CombatContext,
+    aa: bool,
+) -> CombatStrength {
+    let base = if aa {
+        effective_aa(rules, game, id)
+    } else {
+        crate::query::unit_stats(rules, game, id).unwrap().melee
+            + crate::query::unit_injury_penalty(rules, game, id, game.units.get(id).unwrap())
+    };
+    let strength = base + air_strength_modifier(rules, game, id, ctx, aa, Some(ctx.to));
+    with_injury(rules, game, id, strength.into(), 0)
 }
 
 fn strength(
@@ -325,21 +763,36 @@ fn strength(
             .melee
             .max(10)
     };
-    base + crate::civilization::enkidu::strength(rules, game, u.owner, v.owner)
+    base + air_strength_modifier(
+        rules,
+        game,
+        id,
+        &CombatContext {
+            opponent: Some(crate::engine::AttackTarget::Unit(opponent)),
+            attacking,
+            method,
+            from: u.plot,
+            to: v.plot,
+        },
+        aa,
+        Some(u.plot),
+    )
+}
+
+fn air_strength_modifier(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    ctx: &CombatContext,
+    aa: bool,
+    defense_plot: Option<PlotId>,
+) -> i32 {
+    let u = game.units.get(id).unwrap();
+    let v = game.units.get(ctx.unit().unwrap()).unwrap();
+    crate::civilization::enkidu::strength(rules, game, u.owner, v.owner)
         + diplomatic_strength(game, u.owner, v.owner)
-        + crate::tactics::combat_modifier(
-            rules,
-            game,
-            id,
-            &CombatContext {
-                opponent: Some(crate::engine::AttackTarget::Unit(opponent)),
-                attacking,
-                method,
-                from: u.plot,
-                to: v.plot,
-            },
-        )
-        + if !aa && method == AttackMethod::AntiAir {
+        + crate::tactics::combat_modifier_at(rules, game, id, ctx, defense_plot)
+        + if !aa && ctx.method == AttackMethod::AntiAir {
             crate::tactics::anti_air_defense_bonus(game, id)
         } else {
             0

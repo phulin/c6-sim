@@ -360,8 +360,8 @@ fn patrol_intercepts_and_queries_preserve_rng() {
     assert_eq!(history(&sim.game, 1, AircraftUsedInCombat), 1);
     assert_eq!(history(&sim.game, 0, FighterKill), 0);
     assert_eq!(history(&sim.game, 1, FighterKill), 1);
-    assert!(sim.game.units.contains(target));
-    assert!(sim.game.units.get(bomber).is_none_or(|u| u.hp < 100));
+    assert!(sim.game.units.get(target).is_none_or(|u| u.hp < 100));
+    assert!(!sim.game.units.contains(bomber));
     air::on_player_turn(&sim.rules, &mut sim.game, PlayerId(1));
 }
 

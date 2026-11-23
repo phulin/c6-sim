@@ -622,6 +622,77 @@ fn fighter_and_ground_aa_each_resolve_then_threshold_is_checked() {
 }
 
 #[test]
+fn stock_strategic_bombing_still_rolls_both_reactions_after_lethal_interception() {
+    let (r, mut g, bomber) = fixture();
+    let fighter = unit(&mut g, 1, "fighter", 8);
+    air::reconcile(&r, &mut g);
+    g.units.get_mut(fighter).unwrap().plot = PlotId(5);
+    g.systems.air.aircraft.get_mut(&fighter).unwrap().patrol = Some(PlotId(5));
+    unit(&mut g, 1, "anti_air_gun", 5);
+    g.units.get_mut(bomber).unwrap().hp = 1;
+    g.units
+        .get_mut(bomber)
+        .unwrap()
+        .promotions
+        .insert("superfortress".into());
+    let plot = PlotId(4);
+    let cmd = command(bomber, BombingTarget::Improvement(plot));
+    let mut expected = g.rng.clone();
+    for _ in 0..3 {
+        expected.gameplay.below(12).unwrap();
+    }
+    let events = air::apply(&r, &mut g, PlayerId(0), cmd);
+    assert_eq!(g.rng, expected);
+    assert!(!g.units.contains(bomber));
+    assert!(g.units.get(fighter).unwrap().hp < 100);
+    assert!(
+        !g.board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event.contains("Strategic bombing failed"))
+    );
+}
+
+#[test]
+fn stock_strategic_bombing_checks_mission_damage_before_kill_healing() {
+    let (mut rules, mut game, bomber) = fixture();
+    let player = game.players.get_mut(PlayerId(0)).unwrap();
+    player.civilization = "scythia".into();
+    player.leader = "tomyris".into();
+    rules.units.get_mut("bomber").unwrap().melee = 100;
+    rules.units.get_mut("fighter").unwrap().melee = 85;
+    let fighter = unit(&mut game, 1, "fighter", 8);
+    air::reconcile(&rules, &mut game);
+    let interceptor = game.units.get_mut(fighter).unwrap();
+    interceptor.hp = 1;
+    interceptor.plot = PlotId(5);
+    game.systems.air.aircraft.get_mut(&fighter).unwrap().patrol = Some(PlotId(5));
+    game.units.get_mut(bomber).unwrap().hp = 60;
+    let plot = PlotId(4);
+    let events = air::apply(
+        &rules,
+        &mut game,
+        PlayerId(0),
+        command(bomber, BombingTarget::Improvement(plot)),
+    );
+    assert!(!game.units.contains(fighter));
+    assert!(game.units.get(bomber).unwrap().hp >= 50);
+    assert!(
+        events
+            .iter()
+            .any(|event| event.contains("Strategic bombing failed"))
+    );
+}
+
+#[test]
 fn gathering_storm_aerodrome_capacity_controls_rebase_permissions() {
     let (r, mut g, _) = fixture();
     let actor = PlayerId(1);
