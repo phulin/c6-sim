@@ -218,6 +218,7 @@ mod tests {
             .get_mut("future_civic")
             .unwrap()
             .prerequisites = vec!["code_of_laws".into()];
+        crate::research::initialize_graphs(&rules, &mut game);
         Simulator {
             rules: Arc::new(rules),
             game,

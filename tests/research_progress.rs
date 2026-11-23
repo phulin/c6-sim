@@ -1193,7 +1193,13 @@ fn future_tech_requires_a_new_choice_and_stacks_project_production() {
         .get_mut(actor)
         .unwrap()
         .technologies
-        .insert("offworld_mission".into());
+        .extend(
+            sim.rules
+                .technologies
+                .keys()
+                .filter(|item| item.as_str() != key)
+                .cloned(),
+        );
 
     research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 2 * price + 19).unwrap();
     assert!(!research::grant_boost(&sim.rules, &mut sim.game, actor, key, Technology).unwrap());
@@ -1206,6 +1212,10 @@ fn future_tech_requires_a_new_choice_and_stacks_project_production() {
     assert!(player.research.destination.is_none());
     assert_eq!(player.research.overflow, price + 19);
     assert!(sim.validate(actor, &first_cycle).is_err());
+    assert!(
+        sim.validate(actor, &append_destination(Technology, key))
+            .is_err()
+    );
     assert_eq!(
         research::remaining_cost(&sim.rules, &sim.game, actor, Technology, key),
         Some(price),

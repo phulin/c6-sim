@@ -80,7 +80,8 @@ impl NpcPolicy {
             },
             Command::ChooseResearch { .. }
             | Command::ChooseCivic { .. }
-            | Command::ChooseResearchDestination { .. } => 7500,
+            | Command::ChooseResearchDestination { .. }
+            | Command::AppendResearchDestination { .. } => 7500,
             Command::MoveUnit { unit, to } => {
                 let Some((origin, kind)) = facts.unit_identity(*unit) else {
                     return -10000;
