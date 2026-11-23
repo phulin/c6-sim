@@ -2241,7 +2241,7 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
     use c6_sim::{
         capital::CapitalIdentity,
         engine::transfer_city,
-        model::{PlayerKind, Terrain},
+        model::{Player, PlayerKind, Terrain},
     };
 
     for (attacker_kind, defender_kind, unit_kind) in [
@@ -2251,33 +2251,40 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
         (PlayerKind::FreeCities, PlayerKind::Barbarian, "warrior"),
     ] {
         let (mut sim, _, target, _, _) = fixture();
-        let actor = PlayerId(0);
-        let defender = PlayerId(1);
-        let spare = sim.game.players.get(defender).unwrap().cities[1];
-        let spare_plot = sim.game.cities.get(spare).unwrap().plot;
-        transfer_city(&sim.rules, &mut sim.game, spare, actor).unwrap();
-        sim.game.players.get_mut(actor).unwrap().kind = attacker_kind;
+        let major = PlayerId(1);
+        let actor = sim.game.players.insert(Player {
+            alive: true,
+            kind: attacker_kind,
+            government: "chiefdom".into(),
+            ..Default::default()
+        });
         let site = S::City(target);
         let plot = view(&sim, site).plot;
+        let (defender, original_city) = if defender_kind == PlayerKind::Major {
+            // A major retains its original capital claim after losing it.
+            let original_city = sim.game.players.get(major).unwrap().cities[1];
+            transfer_city(&sim.rules, &mut sim.game, original_city, PlayerId(0)).unwrap();
+            (major, original_city)
+        } else {
+            let defender = sim.game.players.insert(Player {
+                alive: true,
+                kind: defender_kind,
+                government: "chiefdom".into(),
+                ..Default::default()
+            });
+            transfer_city(&sim.rules, &mut sim.game, target, defender).unwrap();
+            sim.game.cities.get_mut(target).unwrap().founder = defender;
+            (defender, target)
+        };
+        let first_founded_plot = sim.game.cities.get(original_city).unwrap().plot;
         let player = sim.game.players.get_mut(defender).unwrap();
-        player.kind = defender_kind;
         player.capital = Some(target);
-        // A major retains its original capital claim after losing it to someone else.
         player.capital_identity = Some(CapitalIdentity {
-            first_founded_plot: if defender_kind == PlayerKind::Major {
-                spare_plot
-            } else {
-                plot
-            },
-            domination_city: if defender_kind == PlayerKind::Major {
-                spare
-            } else {
-                target
-            },
+            first_founded_plot,
+            domination_city: original_city,
         });
+        sim.game.diplomacy.relation_mut(actor, defender).at_war = true;
 
-        // The fixture started with two majors before assigning these roles.
-        sim.game.systems.environment.carbon = Default::default();
         let from = sim.game.board.neighbors(plot)[0];
         if unit_kind == "galley" {
             sim.game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
@@ -2315,13 +2322,10 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
                 .capital_identity
                 .unwrap()
                 .domination_city,
-            if defender_kind == PlayerKind::Major {
-                spare
-            } else {
-                target
-            }
+            original_city
         );
-        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+            .unwrap_or_else(|error| panic!("{attacker_kind:?} vs {defender_kind:?}: {error}"));
     }
 }
 
