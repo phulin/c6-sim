@@ -489,9 +489,31 @@ fn imported_hidden_identity_quests_are_untouched_by_round_reconciliation() {
     }
 }
 
+fn vacate_starting_warrior(s: &mut Simulator, actor: PlayerId, city: CityId) {
+    let home = s.game.cities.get(city).unwrap();
+    let reserve = home
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            plot != home.plot
+                && s.game
+                    .board
+                    .get(plot)
+                    .is_some_and(c6_sim::query::is_passable_land)
+        })
+        .unwrap();
+    for (_, unit) in s.game.units.iter_mut() {
+        if unit.owner == actor && unit.kind == "warrior" && unit.plot == home.plot {
+            unit.plot = reserve;
+        }
+    }
+}
+
 #[test]
 fn strategic_stock_switches_production_and_purchase_but_is_irrelevant_to_quest_cancellation() {
     let (mut s, actor, city, cs) = fixture();
+    vacate_starting_warrior(&mut s, actor, city);
     import_train_unit_quest(&mut s, actor, cs, "warrior");
     unlock(&mut s, actor, "swordsman");
     let warrior = Production::Unit("warrior".into());
@@ -1533,6 +1555,9 @@ fn actual_production_purchase_and_upgrade_fulfill_exact_kind_once() {
         s.game.players.get_mut(actor).unwrap().era = s.rules.units[kind].era;
         issue(&mut s, actor, cs, kind);
         let item = Production::Unit(kind.into());
+        if method != "upgrade" {
+            vacate_starting_warrior(&mut s, actor, city);
+        }
         match method {
             "production" => {
                 production::select(&s.rules, &mut s.game, city, item.clone()).unwrap();

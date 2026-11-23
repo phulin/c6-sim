@@ -473,6 +473,20 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         c6_sim::MovementPoints::from_whole(0)
     );
     s.game.players.get_mut(actor).unwrap().gold = 100_000;
+    let home = s.game.cities.get(city).unwrap();
+    let reserve = home
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            plot != home.plot
+                && s.game
+                    .board
+                    .get(plot)
+                    .is_some_and(c6_sim::query::is_passable_land)
+        })
+        .unwrap();
+    s.game.units.get_mut(warrior).unwrap().plot = reserve;
     let old = s.game.units.ids().collect::<Vec<_>>();
     s.execute(
         actor,
@@ -544,5 +558,5 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         s.game.units.get(purchased).unwrap().movement,
         c6_sim::MovementPoints::from_whole(base)
     );
-    assert_eq!(s.game.units.get(purchased).unwrap().hp, 95);
+    assert_eq!(s.game.units.get(purchased).unwrap().hp, 100);
 }

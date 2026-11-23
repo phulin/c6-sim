@@ -583,6 +583,25 @@ fn queued_wonder_race_loss_releases_only_its_site_and_refunds_banked_work() {
 #[test]
 fn purchases_consume_unique_queue_entries_and_capture_discards_directives() {
     let (mut sim, actor, city) = fixture(Ruleset::stock());
+    let home = sim.game.cities.get(city).unwrap();
+    let reserve = home
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            plot != home.plot
+                && sim
+                    .game
+                    .board
+                    .get(plot)
+                    .is_some_and(c6_sim::query::is_passable_land)
+        })
+        .unwrap();
+    for (_, unit) in sim.game.units.iter_mut() {
+        if unit.owner == actor && unit.kind == "warrior" && unit.plot == home.plot {
+            unit.plot = reserve;
+        }
+    }
     let scout = unit("scout");
     let monument = building("monument");
     sim.game.players.get_mut(actor).unwrap().gold = 100_000;

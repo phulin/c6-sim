@@ -167,6 +167,25 @@ fn discovery_and_checked_execution_use_the_scaled_quote_for_both_currencies() {
                 Production::Building("market".into()),
             ] {
                 let (mut sim, actor, city) = fixture();
+                let home = sim.game.cities.get(city).unwrap();
+                let reserve = home
+                    .territory
+                    .iter()
+                    .copied()
+                    .find(|&plot| {
+                        plot != home.plot
+                            && sim
+                                .game
+                                .board
+                                .get(plot)
+                                .is_some_and(c6_sim::query::is_passable_land)
+                    })
+                    .unwrap();
+                for (_, unit) in sim.game.units.iter_mut() {
+                    if unit.owner == actor && unit.kind == "warrior" && unit.plot == home.plot {
+                        unit.plot = reserve;
+                    }
+                }
                 sim.game.systems.environment.speed_percent = speed;
                 let cost = quoted(&sim, actor, city, &item, faith).unwrap();
                 let currency = if faith {

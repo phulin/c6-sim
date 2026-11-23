@@ -1218,9 +1218,22 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
             .representative_commands()
         {
             let mut candidate = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
-            candidate
-                .execute(a, command.clone())
-                .unwrap_or_else(|error| panic!("offered {command:?}: {error:?}"));
+            match candidate.execute(a, command.clone()) {
+                Ok(_) => {}
+                Err(c6_sim::engine::Error::Invalid(reason))
+                    if matches!(
+                        command,
+                        Command::Purchase {
+                            item: Production::Unit(_),
+                            ..
+                        }
+                    ) && reason == "no room for purchased unit" =>
+                {
+                    // Stock purchase preview leaves occupancy to the execution preflight.
+                    assert_eq!(candidate.snapshot_json().unwrap(), before);
+                }
+                Err(error) => panic!("offered {command:?}: {error:?}"),
+            }
         }
         assert_eq!(
             investment,

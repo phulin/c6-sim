@@ -473,9 +473,32 @@ fn training_payment_survives_switch_snapshot_and_completion_at_zero_stock() {
     assert!(sim.execute(actor, train).is_err());
 }
 
+fn vacate_starting_warrior(sim: &mut Simulator, actor: PlayerId, city: CityId) {
+    let home = sim.game.cities.get(city).unwrap();
+    let reserve = home
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            plot != home.plot
+                && sim
+                    .game
+                    .board
+                    .get(plot)
+                    .is_some_and(c6_sim::query::is_passable_land)
+        })
+        .unwrap();
+    for (_, unit) in sim.game.units.iter_mut() {
+        if unit.owner == actor && unit.kind == "warrior" && unit.plot == home.plot {
+            unit.plot = reserve;
+        }
+    }
+}
+
 #[test]
 fn purchasing_a_separate_copy_requires_its_own_stock_and_gold() {
     let (mut sim, actor, city) = fixture();
+    vacate_starting_warrior(&mut sim, actor, city);
     let item = Production::Unit("swordsman".into());
     set_funds(&mut sim, actor, 100_000, 20);
     sim.execute(
@@ -517,6 +540,7 @@ fn purchasing_a_separate_copy_requires_its_own_stock_and_gold() {
 #[test]
 fn unit_fuel_records_each_nonpositive_work_update_and_successful_acquisition() {
     let (mut sim, actor, city) = fixture();
+    vacate_starting_warrior(&mut sim, actor, city);
     let rules = Arc::make_mut(&mut sim.rules);
     rules
         .units
@@ -1283,6 +1307,27 @@ fn mixed_orders_consume_their_prepared_operation_only() {
     sim.game.units.get_mut(warrior).unwrap().plot = destination;
     refresh_visibility(&sim.rules, &mut sim.game);
     sim.game.units.get_mut(warrior).unwrap().plot = center;
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    let site = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            plot != center
+                && plot != destination
+                && sim
+                    .game
+                    .board
+                    .get(plot)
+                    .is_some_and(c6_sim::query::is_passable_land)
+        })
+        .unwrap();
+    add_district(&mut sim, city, site, "encampment", "barracks");
     refresh_visibility(&sim.rules, &mut sim.game);
 
     let item = Production::Unit("swordsman".into());
