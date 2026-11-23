@@ -300,6 +300,7 @@ pub(super) struct PublicationState {
     full_count: u64,
     scoped_count: u64,
     sites: Option<crate::visibility::intelligence::Sites>,
+    boost_catalog: Option<crate::research_boosts::IndexedTriggers>,
 }
 
 #[derive(Default)]
@@ -361,6 +362,14 @@ impl PublicationState {
             sites: managed.then(crate::visibility::intelligence::Sites::default),
             ..Self::default()
         }
+    }
+
+    pub(super) fn with_boost_catalog(
+        mut self,
+        catalog: crate::research_boosts::IndexedTriggers,
+    ) -> Self {
+        self.boost_catalog = Some(catalog);
+        self
     }
 
     pub(super) fn has_published_sightings(&self) -> bool {
@@ -516,6 +525,7 @@ impl PublicationState {
                 PublicationChanges::full()
             },
             self.sites.as_mut(),
+            self.boost_catalog.as_ref(),
         );
         self.settled = self.managed && !followup_full;
         if full {
@@ -539,7 +549,15 @@ fn boost_quest_can_change_improvement_sources(game: &Game) -> bool {
 /// Reconcile and refresh knowledge before evaluating research triggers. Any
 /// effects from the refresh or triggers settle before publishing the decision.
 pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
-    publish(rules, game, trace, None, PublicationChanges::full(), None);
+    publish(
+        rules,
+        game,
+        trace,
+        None,
+        PublicationChanges::full(),
+        None,
+        None,
+    );
 }
 
 fn publish(
@@ -549,6 +567,7 @@ fn publish(
     mut passage: Option<&crate::visibility::PassageSight>,
     mut changes: PublicationChanges,
     mut sites: Option<&mut crate::visibility::intelligence::Sites>,
+    boost_catalog: Option<&crate::research_boosts::IndexedTriggers>,
 ) -> (bool, bool) {
     if !changes.full
         && let Some(plot) = changes.changed_plot
@@ -620,7 +639,11 @@ fn publish(
             // The full pass freezes its improvement candidates when it first
             // reads them. A quest can expand borders while granting a boost.
             crate::research_boosts::begin_full_pass(game);
-            let pass = crate::research_boosts::TriggerPass::new(rules);
+            use crate::research_boosts::TriggerPass;
+            let pass = boost_catalog.map_or_else(
+                || TriggerPass::new(rules),
+                |catalog| TriggerPass::indexed(rules, catalog),
+            );
             let players: Vec<_> = game.players.ids().collect();
             for owner in players {
                 for boost in pass.apply(game, owner) {

@@ -618,6 +618,8 @@ impl Simulator {
         let building_names = self.game.bind_building_types(&self.rules);
         self.game.bind_policy_types(&self.rules);
         let project_names = self.game.bind_project_types(&self.rules);
+        let boost_catalog =
+            crate::research_boosts::IndexedTriggers::new(&self.rules, research.domains());
         DecisionSession {
             rules: &self.rules,
             game: &mut self.game,
@@ -630,7 +632,8 @@ impl Simulator {
                 project_names,
                 district_names,
             ),
-            publication: events::PublicationState::managed(!force_full),
+            publication: events::PublicationState::managed(!force_full)
+                .with_boost_catalog(boost_catalog),
             verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),
             research,
         }

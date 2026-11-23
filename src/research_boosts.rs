@@ -1,5 +1,13 @@
 //! Typed, deterministic research triggers for the approximate Gathering Storm rules.
-use crate::{ids::PlayerId, model::Game, rules::Ruleset};
+use crate::{
+    ids::PlayerId,
+    model::{Game, Player},
+    research::{
+        ResearchKind,
+        membership::{CivicId, Domains, TechnologyId},
+    },
+    rules::Ruleset,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -249,26 +257,96 @@ fn eligible_with_sources(
         return vec![];
     };
     let evaluation = evaluate::Evaluation::new(rules, game, actor, player, sources);
+    matching_boosts(
+        &evaluation,
+        automatic.filter(|entry| entry.kind.can_receive_boost(player, entry.key)),
+    )
+}
+
+fn matching_boosts(
+    evaluation: &evaluate::Evaluation<'_>,
+    automatic: impl Iterator<Item = catalog::Automatic>,
+) -> Vec<Boost> {
     automatic
-        .filter(|entry| {
-            entry.kind.can_receive_boost(player, entry.key)
-                && evaluate::matches(&evaluation, entry.condition)
-        })
+        .filter(|entry| evaluate::matches(evaluation, entry.condition))
         .map(|entry| Boost {
             key: entry.key.into(),
             civic: entry.kind.is_civic(),
         })
         .collect()
 }
+
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
     let boosts = eligible(rules, game, actor);
     grant_eligible(rules, game, actor, boosts)
 }
 
+#[derive(Clone, Copy)]
+enum TriggerId {
+    Technology(TechnologyId),
+    Civic(CivicId),
+}
+
+/// Automatic triggers for the research catalogs installed in a decision session.
+pub(crate) struct IndexedTriggers {
+    domains: Domains,
+    entries: Vec<(catalog::Automatic, TriggerId)>,
+}
+
+impl IndexedTriggers {
+    pub(crate) fn new(rules: &Ruleset, domains: Domains) -> Self {
+        let entries = catalog::automatic(rules)
+            .filter(|entry| entry.key != entry.kind.repeatable_key())
+            .map(|entry| {
+                let id = match entry.kind {
+                    ResearchKind::Technology => TriggerId::Technology(
+                        domains
+                            .technologies
+                            .id(entry.key)
+                            .expect("installed technology trigger"),
+                    ),
+                    ResearchKind::Civic => TriggerId::Civic(
+                        domains
+                            .civics
+                            .id(entry.key)
+                            .expect("installed civic trigger"),
+                    ),
+                };
+                (entry, id)
+            })
+            .collect();
+        Self { domains, entries }
+    }
+
+    fn pending<'a>(&'a self, player: &'a Player) -> impl Iterator<Item = catalog::Automatic> + 'a {
+        let technologies = player.technologies.lookup(&self.domains.technologies);
+        let technology_boosts = player.boosted_techs.lookup(&self.domains.technologies);
+        let civics = player.civics.lookup(&self.domains.civics);
+        let civic_boosts = player.boosted_civics.lookup(&self.domains.civics);
+        self.entries.iter().filter_map(move |&(entry, id)| {
+            let pending = match id {
+                TriggerId::Technology(id) => {
+                    !technologies.contains(id, || entry.key)
+                        && !technology_boosts.contains(id, || entry.key)
+                }
+                TriggerId::Civic(id) => {
+                    !civics.contains(id, || entry.key) && !civic_boosts.contains(id, || entry.key)
+                }
+            };
+            pending.then_some(entry)
+        })
+    }
+}
+
+enum TriggerEntries<'a> {
+    Named(Vec<catalog::Automatic>),
+    Indexed(&'a IndexedTriggers),
+}
+
 /// Inputs shared across all players during one pass of automatic research triggers.
 pub(crate) struct TriggerPass<'a> {
     rules: &'a Ruleset,
-    automatic: Vec<catalog::Automatic>,
+    automatic: TriggerEntries<'a>,
     improvements: ImprovementSources,
 }
 
@@ -278,19 +356,34 @@ impl<'a> TriggerPass<'a> {
         automatic.extend(catalog::automatic(rules));
         Self {
             rules,
-            automatic,
+            automatic: TriggerEntries::Named(automatic),
+            improvements: ImprovementSources::default(),
+        }
+    }
+
+    pub(crate) fn indexed(rules: &'a Ruleset, triggers: &'a IndexedTriggers) -> Self {
+        Self {
+            rules,
+            automatic: TriggerEntries::Indexed(triggers),
             improvements: ImprovementSources::default(),
         }
     }
 
     pub(crate) fn apply(&self, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
-        let boosts = eligible_with_sources(
-            self.rules,
-            game,
-            actor,
-            self.automatic.iter().copied(),
-            PlotSources::FullPass(&self.improvements),
-        );
+        let sources = PlotSources::FullPass(&self.improvements);
+        let boosts = match &self.automatic {
+            TriggerEntries::Named(entries) => {
+                eligible_with_sources(self.rules, game, actor, entries.iter().copied(), sources)
+            }
+            TriggerEntries::Indexed(triggers) => {
+                let Some(player) = game.players.get(actor) else {
+                    return Vec::new();
+                };
+                let evaluation =
+                    evaluate::Evaluation::new(self.rules, game, actor, player, sources);
+                matching_boosts(&evaluation, triggers.pending(player))
+            }
+        };
         grant_eligible(self.rules, game, actor, boosts)
     }
 }
@@ -418,4 +511,67 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
         _ => None,
     };
     absent.into_iter().map(str::to_string).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        research::planning::Compiled,
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn indexed_full_pass_preserves_installed_triggers_and_grant_order() {
+        let mut rules = Ruleset::stock();
+        let mut original = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = original.active_player;
+        rules.technologies.remove("masonry");
+        rules
+            .technologies
+            .insert("a_custom_technology".into(), Default::default());
+        for event in [
+            Event::Occurred(Historical::CampCleared),
+            Event::Occurred(Historical::ContinentDiscovered),
+            Event::Occurred(Historical::NaturalWonderDiscovered),
+            Event::Occurred(Historical::QuarryBuilt),
+            Event::Occurred(Historical::ResourceFarmBuilt),
+            Event::WonderCompleted {
+                era: crate::model::Era::Classical,
+            },
+        ] {
+            record(&mut original, actor, event);
+        }
+        let player = original.players.get_mut(actor).unwrap();
+        player.boosted_techs.insert("buttress".into());
+        player.civics.insert("drama_and_poetry".into());
+
+        let mut named = original.clone();
+        let expected = TriggerPass::new(&rules).apply(&mut named, actor);
+        assert_eq!(
+            expected
+                .iter()
+                .map(|boost| boost.key.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "astrology",
+                "irrigation",
+                "foreign_trade",
+                "military_tradition"
+            ]
+        );
+
+        let compiled = Compiled::new(&rules, &original);
+        let triggers = IndexedTriggers::new(&rules, compiled.domains());
+        let mut bound = original.clone();
+        compiled.bind_membership(&mut bound);
+        let expected_state = serde_json::to_vec(&named).unwrap();
+        for mut game in [original, bound] {
+            assert_eq!(
+                TriggerPass::indexed(&rules, &triggers).apply(&mut game, actor),
+                expected
+            );
+            assert_eq!(serde_json::to_vec(&game).unwrap(), expected_state);
+        }
+    }
 }
