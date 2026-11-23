@@ -838,7 +838,8 @@ fn colonial_district_production_uses_original_capital_current_owner_and_known_co
 fn founding_colony_commands_grant_builder_and_stack_ancestral_hall() {
     for (cross, hall) in [(false, false), (true, false), (true, true)] {
         let (r, mut g, c) = scenario();
-        let plot = PlotId(11); // Far enough from the fixture's three cities.
+        let plot = PlotId(17);
+        assert_eq!(g.board.neighbors(plot).len(), 6);
         let from = g.cities.get(c[0]).unwrap().plot;
         assert!(g.board.distance(plot, from).unwrap() >= 4);
         if cross {
