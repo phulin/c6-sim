@@ -69,6 +69,13 @@ fn plot(game: &Game, q: i32, r: i32) -> PlotId {
     game.board.id_at(Hex { q, r }).unwrap()
 }
 
+fn ocean_row(game: &mut Game, columns: std::ops::Range<i32>, row: i32) {
+    for q in columns {
+        let id = plot(game, q, row);
+        game.board.get_mut(id).unwrap().terrain = Terrain::Ocean;
+    }
+}
+
 fn city(game: &mut Game, owner: PlayerId, q: i32, r: i32) -> CityId {
     let center = plot(game, q, r);
     let id = game.cities.insert(City {
@@ -641,8 +648,8 @@ fn select_statue_of_liberty(rules: &Ruleset, game: &mut Game, host: CityId) -> P
     game.board.get_mut(harbor).unwrap().terrain = Terrain::Coast;
     let site = plot(game, 11, 4);
     claim(game, host, site).terrain = Terrain::Coast;
-    let sea = plot(game, 12, 4);
-    game.board.get_mut(sea).unwrap().terrain = Terrain::Ocean;
+    ocean_row(game, 12..14, 4);
+    ocean_row(game, 9..15, 3);
     game.players
         .get_mut(OWNER)
         .unwrap()
@@ -910,8 +917,7 @@ fn colossus_adds_host_gold_and_grants_one_trader_on_completion() {
     game.board.get_mut(harbor).unwrap().terrain = Terrain::Coast;
     let site = plot(&game, 10, 4);
     claim(&mut game, host, site).terrain = Terrain::Coast;
-    let sea = plot(&game, 11, 4);
-    game.board.get_mut(sea).unwrap().terrain = Terrain::Ocean;
+    ocean_row(&mut game, 11..19, 4);
     game.players
         .get_mut(OWNER)
         .unwrap()
@@ -1674,6 +1680,99 @@ fn wonder_neighborhood_amenity_rules_require_host_scope_range_and_flat_values() 
 }
 
 #[test]
+fn huey_placement_uses_charted_water_without_disclosing_hidden_connections() {
+    use c6_sim::action_space::Availability;
+
+    let (rules, mut game) = fixture();
+    let host = city(&mut game, OWNER, 4, 4);
+    let center = game.cities.get(host).unwrap().plot;
+    let site = plot(&game, 5, 4);
+    let hidden = plot(&game, 14, 4);
+    claim(&mut game, host, site).terrain = Terrain::Ocean;
+    for q in 6..=13 {
+        let water = plot(&game, q, 4);
+        game.board.get_mut(water).unwrap().terrain = Terrain::Coast;
+    }
+
+    let charted: std::collections::BTreeMap<_, _> = game
+        .board
+        .ids()
+        .filter(|&id| id != hidden)
+        .map(|id| (id, game.board.get(id).unwrap().clone()))
+        .collect();
+    let player = game.players.get_mut(OWNER).unwrap();
+    player.technologies.insert("military_tactics".into());
+    player.visible = [site, center].into_iter().collect();
+    player.discovered = charted.keys().copied().collect();
+    player.known_plots = charted.into();
+
+    let mut sim = Simulator {
+        rules: std::sync::Arc::new(rules),
+        game,
+    };
+    let kind = "huey_teocalli";
+    let command = Command::SetProduction {
+        city: host,
+        production: Production::Wonder {
+            kind: kind.into(),
+            plot: site,
+            layout: WonderLayout::SinglePlot,
+        },
+    };
+    let offer = |sim: &Simulator| {
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .availability(&command)
+            .cloned()
+    };
+    let truth =
+        |sim: &Simulator| ordinary_content::wonder_allowed(&sim.rules, &sim.game, host, kind, site);
+    let remember_hidden = |sim: &mut Simulator| {
+        let terrain = sim.game.board.get(hidden).unwrap().clone();
+        let player = sim.game.players.get_mut(OWNER).unwrap();
+        player.discovered.insert(hidden);
+        player.known_plots.insert(hidden, terrain);
+    };
+
+    let conditional = offer(&sim);
+    assert!(matches!(
+        conditional,
+        Some(Availability::Conditional { .. })
+    ));
+    assert!(truth(&sim).is_ok());
+
+    sim.validate(OWNER, &command).unwrap();
+
+    for terrain in [Terrain::Coast, Terrain::Ocean] {
+        sim.game.board.get_mut(hidden).unwrap().terrain = terrain;
+        assert_eq!(offer(&sim), conditional);
+        assert!(truth(&sim).unwrap_err().contains("requirement Lake unmet"));
+        assert!(sim.validate(OWNER, &command).is_err());
+    }
+
+    remember_hidden(&mut sim);
+    assert_eq!(offer(&sim), None);
+
+    sim.game.board.get_mut(hidden).unwrap().terrain = Terrain::Grassland;
+    remember_hidden(&mut sim);
+    assert_eq!(offer(&sim), Some(Availability::Known));
+    assert!(truth(&sim).is_ok());
+
+    sim.game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .visible
+        .remove(&site);
+    assert!(matches!(
+        offer(&sim),
+        Some(Availability::Unconfirmed { .. })
+    ));
+}
+
+#[test]
 fn huey_lake_amenities_count_the_site_locally_and_yields_follow_the_owner() {
     let (mut rules, mut game) = fixture();
     let host = city(&mut game, OWNER, 9, 4);
@@ -1684,7 +1783,7 @@ fn huey_lake_amenities_count_the_site_locally_and_yields_follow_the_owner() {
     let unassigned = plot(&game, 10, 3);
     game.board.get_mut(unassigned).unwrap().terrain = Terrain::Coast;
     let foreign_adjacent = plot(&game, 11, 4);
-    claim(&mut game, rival, foreign_adjacent).terrain = Terrain::Coast;
+    claim(&mut game, rival, foreign_adjacent).terrain = Terrain::Ocean;
     let distant_lake = plot(&game, 12, 4);
     game.board.get_mut(distant_lake).unwrap().terrain = Terrain::Coast;
     let friendly_lake = plot(&game, 5, 4);
@@ -1787,8 +1886,7 @@ fn huey_lake_amenities_count_the_site_locally_and_yields_follow_the_owner() {
         ordinary_content::plot_yields(&rules, &game, rival, foreign_adjacent),
         Yields::ZERO
     );
-    let open_water = plot(&game, 5, 3);
-    game.board.get_mut(open_water).unwrap().terrain = Terrain::Ocean;
+    ocean_row(&mut game, 0..9, 3);
     assert_eq!(
         ordinary_content::plot_yields(&rules, &game, friendly, friendly_lake),
         Yields::ZERO

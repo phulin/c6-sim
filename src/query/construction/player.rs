@@ -216,7 +216,12 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             )?;
             return match choice.availability {
                 Availability::Known => Ok(choice),
-                Availability::Conditional { ref reason } if reason == DAM_RIVER_UNCONFIRMED => {
+                Availability::Conditional { ref reason }
+                    if matches!(
+                        reason.as_str(),
+                        DAM_RIVER_UNCONFIRMED | LAKE_BOUNDARY_UNCONFIRMED
+                    ) =>
+                {
                     Ok(ConstructionChoice {
                         availability: Availability::Known,
                         purchase_cost: None,
@@ -901,6 +906,9 @@ impl CityConstruction<'_, '_, '_> {
             Some(reason) => Availability::Conditional { reason },
             None if assessment.dam_river_unconfirmed => Availability::Conditional {
                 reason: DAM_RIVER_UNCONFIRMED.into(),
+            },
+            None if assessment.lake_boundary_unconfirmed => Availability::Conditional {
+                reason: LAKE_BOUNDARY_UNCONFIRMED.into(),
             },
             None => Availability::Known,
         };

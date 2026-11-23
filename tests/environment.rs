@@ -39,8 +39,8 @@ fn lake_only_shores_are_excluded_but_dual_shores_qualify() {
             ..Plot::default()
         },
     );
-    for x in 0..7 {
-        game.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Ocean;
+    for id in (0..7).chain([7, 11, 14]) {
+        game.board.get_mut(PlotId(id)).unwrap().terrain = Terrain::Ocean;
     }
     let lake = PlotId(17);
     game.board.get_mut(lake).unwrap().terrain = Terrain::Coast;

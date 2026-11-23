@@ -617,7 +617,7 @@ fn palgum_uses_shared_lake_sources_and_operational_state() {
         .into_iter()
         .find(|&p| p != center && s.game.board.distance(p, center).unwrap() > 1)
         .unwrap();
-    // Normalize only this tiny water fixture; a Coast component must actually be inland.
+    // Isolate the water component and its receiving freshwater tile.
     for id in s.game.board.ids().collect::<Vec<_>>() {
         let p = s.game.board.get_mut(id).unwrap();
         if matches!(p.terrain, Terrain::Coast | Terrain::Ocean) {
@@ -655,19 +655,31 @@ fn palgum_uses_shared_lake_sources_and_operational_state() {
         .unwrap()
         .buildings
         .set_pillaged("palgum", false);
-    let sea = s
-        .game
-        .board
-        .neighbors(lake)
-        .into_iter()
-        .find(|&p| p != tile)
-        .unwrap();
-    s.game.board.get_mut(sea).unwrap().terrain = Terrain::Ocean;
+    make_sea_around(&mut s.game, lake, &[center, tile]);
     assert!(!c6_sim::geography::has_freshwater(&s.game, tile));
     assert_eq!(
         query::worked_plot_yields(&s.rules, &s.game, city, tile).food,
         before
     );
+}
+
+fn make_sea_around(game: &mut Game, coast: PlotId, keep_land: &[PlotId]) {
+    let sea: Vec<_> = game
+        .board
+        .ids()
+        .filter(|&id| {
+            id != coast
+                && !keep_land.contains(&id)
+                && game
+                    .board
+                    .distance(coast, id)
+                    .is_some_and(|distance| distance <= 3)
+        })
+        .collect();
+    assert!(sea.len() >= 9);
+    for id in sea {
+        game.board.get_mut(id).unwrap().terrain = Terrain::Ocean;
+    }
 }
 
 fn scientific_city_state(s: &mut Simulator, name: &str) -> PlayerId {
@@ -1148,14 +1160,7 @@ fn shared_freshwater_lake_housing_distinguishes_inland_lake_from_sea() {
             .iter()
             .any(|c| c.source == HousingSource::Water(WaterHousing::Lake) && c.hundredths == 500)
     );
-    let sea = s
-        .game
-        .board
-        .neighbors(coast)
-        .into_iter()
-        .find(|&p| p != center)
-        .unwrap();
-    s.game.board.get_mut(sea).unwrap().terrain = Terrain::Ocean;
+    make_sea_around(&mut s.game, coast, &[center]);
     assert!(
         breakdown(&s.rules, &s.game, city)
             .contributions

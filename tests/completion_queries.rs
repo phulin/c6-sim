@@ -1396,9 +1396,8 @@ fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
     );
     assert!(game.board.set_river(site, center, true));
     assert!(can_place(&game, site).unwrap_err().contains("river edge"));
-    game.board.get_mut(source).unwrap().terrain = Terrain::Ocean;
-    assert!(can_place(&game, site).is_err());
     for (terrain, feature) in [
+        (Terrain::Ocean, None),
         (Terrain::Coast, None),
         (Terrain::Desert, Some(Feature::Oasis)),
         (Terrain::Mountain, None),
@@ -1408,15 +1407,74 @@ fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
         tile.feature = feature;
         assert!(can_place(&game, site).is_ok());
     }
-    let sea = game
-        .board
-        .neighbors(source)
-        .into_iter()
-        .find(|&plot| !game.board.neighbors(site).contains(&plot) && plot != site)
-        .unwrap();
-    game.board.get_mut(source).unwrap().terrain = Terrain::Coast;
-    game.board.get_mut(sea).unwrap().terrain = Terrain::Ocean;
+    let source_hex = game.board.hex(source).unwrap();
+    let at = |(q, r)| {
+        game.board
+            .id_at(c6_sim::hex::Hex {
+                q: source_hex.q + q,
+                r: source_hex.r + r,
+            })
+            .unwrap()
+    };
+    let basin = [
+        (1, 0),
+        (2, 0),
+        (3, 0),
+        (4, 0),
+        (3, 1),
+        (2, 1),
+        (1, 1),
+        (1, 2),
+    ]
+    .map(at);
+    let boundary = at((2, 2));
+    for id in basin {
+        game.board.get_mut(id).unwrap().terrain = Terrain::Ocean;
+    }
+    let source_plot = game.board.get_mut(source).unwrap();
+    source_plot.terrain = Terrain::Coast;
+    assert!(can_place(&game, site).is_ok());
+    let selection = Command::SetProduction {
+        city,
+        production: Production::District {
+            kind: "aqueduct".into(),
+            plot: site,
+            layout: Default::default(),
+        },
+    };
+    let mut partial = Simulator {
+        rules: Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    partial.game.active_player = actor;
+    reveal_construction_fixture(&mut partial.game, actor);
+    let player = partial.game.players.get_mut(actor).unwrap();
+    player.visible.remove(&boundary);
+    player.discovered.remove(&boundary);
+    player.known_plots.remove(&boundary);
+    let offer = |sim: &Simulator| {
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .availability(&selection)
+            .cloned()
+    };
+    let conditional = offer(&partial);
+    assert!(matches!(
+        conditional,
+        Some(Availability::Conditional { .. })
+    ));
+    partial.validate(actor, &selection).unwrap();
+    partial.game.board.get_mut(boundary).unwrap().terrain = Terrain::Ocean;
+    assert_eq!(offer(&partial), conditional);
+    assert!(partial.validate(actor, &selection).is_err());
+
+    game.board.get_mut(boundary).unwrap().terrain = Terrain::Ocean;
     assert!(can_place(&game, site).is_err());
+    for id in basin.into_iter().chain([boundary]) {
+        game.board.get_mut(id).unwrap().terrain = Terrain::Grassland;
+    }
     game.board.get_mut(source).unwrap().terrain = Terrain::Grassland;
     assert!(game.board.set_river(site, source, true));
     assert!(can_place(&game, site).is_ok());
@@ -1428,14 +1486,6 @@ fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,
-    };
-    let selection = Command::SetProduction {
-        city,
-        production: Production::District {
-            kind: "aqueduct".into(),
-            plot: site,
-            layout: Default::default(),
-        },
     };
     assert!(
         sim.player_view()

@@ -670,12 +670,7 @@ fn generated_coastal_lowlands_fill_a_map_wide_quota() {
 fn eligible_coastal_land(board: &Board) -> BTreeSet<PlotId> {
     let seas: BTreeSet<_> = connected_components(board, is_water)
         .into_iter()
-        .filter(|basin| {
-            basin.len() > 9
-                || basin
-                    .iter()
-                    .any(|&p| board.get(p).unwrap().terrain == Terrain::Ocean)
-        })
+        .filter(|basin| basin.len() > 9)
         .flatten()
         .collect();
     board

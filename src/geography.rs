@@ -1,5 +1,6 @@
 //! Publicly documented geography with independent deterministic map geometry and LOS.
 mod catalog;
+mod water;
 use crate::{
     hex::{Board, Hex, HexGeometry},
     ids::*,
@@ -12,6 +13,8 @@ use crate::{
 pub use catalog::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+pub use water::is_lake;
+pub(crate) use water::lake_from_water_knowledge;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ContinentId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -343,8 +346,7 @@ pub(crate) fn oasis_freshwater(game: &Game, plot: PlotId) -> bool {
         })
 }
 
-/// Shared freshwater sources: river, oasis, freshwater natural wonder, or an inland lake.
-/// Coast alone is insufficient; reuse the bounded existing lake classifier.
+/// Freshwater comes from a river, oasis, freshwater natural wonder, or lake.
 pub fn has_freshwater(game: &Game, plot: PlotId) -> bool {
     if game.board.get(plot).is_some_and(|p| p.river)
         || freshwater(game, plot)
@@ -356,12 +358,7 @@ pub fn has_freshwater(game: &Game, plot: PlotId) -> bool {
         .neighbors(plot)
         .into_iter()
         .chain([plot])
-        .any(|id| {
-            game.board
-                .get(id)
-                .is_some_and(|p| p.terrain == Terrain::Coast)
-                && crate::ordinary_content::is_lake(game, id)
-        })
+        .any(|id| is_lake(game, id))
 }
 
 fn adjacent_instances(

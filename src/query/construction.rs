@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 pub(crate) mod player;
 
+const LAKE_BOUNDARY_UNCONFIRMED: &str = "Lake status depends on unexplored water connections";
 const DAM_RIVER_UNCONFIRMED: &str = "Dam river availability depends on unexplored or fogged banks";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1176,33 +1177,17 @@ impl<'a> PlacementMap<'a> {
         ids.into_iter()
             .fold(Check::No, |result, id| result.or(predicate(id)))
     }
+    fn charted_water(&self, plot: PlotId) -> Option<bool> {
+        match self.tiles {
+            Tiles::Truth(board) => Some(board.get(plot).is_some_and(super::is_water)),
+            Tiles::Known { plots, .. } => plots.get(&plot).map(super::is_water),
+        }
+    }
     fn lake(&self, plot: PlotId) -> Check {
-        match self.check(plot, |p| p.terrain == TileTerrain::Coast) {
-            Check::No => return Check::No,
-            Check::Unknown => return Check::Unknown,
-            Check::Yes => {}
-        }
-        let mut seen = BTreeSet::from([plot]);
-        let mut pending = vec![plot];
-        let mut unknown = false;
-        while let Some(at) = pending.pop() {
-            for next in self.geometry.neighbors(at) {
-                let Some(tile) = self.tile(next) else {
-                    unknown = true;
-                    continue;
-                };
-                if tile.terrain == TileTerrain::Ocean {
-                    return Check::No;
-                }
-                if tile.terrain == TileTerrain::Coast && seen.insert(next) {
-                    if seen.len() > 9 {
-                        return Check::No;
-                    }
-                    pending.push(next);
-                }
-            }
-        }
-        if unknown { Check::Unknown } else { Check::Yes }
+        crate::geography::lake_from_water_knowledge(self.geometry, plot, |id| {
+            self.charted_water(id)
+        })
+        .map_or(Check::Unknown, Check::from)
     }
     fn district(
         &self,
@@ -1457,6 +1442,7 @@ fn ordinary_district_site(
     center: PlotId,
     family: &str,
     uncertain: &mut Option<String>,
+    lake_boundary_unconfirmed: &mut bool,
 ) -> Result<(), String> {
     match family {
         "aqueduct" => {
@@ -1468,19 +1454,26 @@ fn ordinary_district_site(
                 .neighbors(plot)
                 .into_iter()
                 .filter(|&p| p != center);
+            let mut possible_lake = false;
+            let check = map.any(sources, |p| {
+                let river = map.river_edge(plot, p);
+                let spring = map.check(p, |tile| {
+                    tile.terrain == TileTerrain::Mountain || tile.feature == Some(Feature::Oasis)
+                });
+                let alternate = river.or(spring);
+                if alternate == Check::Yes {
+                    return Check::Yes;
+                }
+                let lake = map.lake(p);
+                possible_lake |= lake == Check::Unknown && map.charted_water(p) == Some(true);
+                alternate.or(lake)
+            });
+            if check == Check::Unknown && possible_lake {
+                *lake_boundary_unconfirmed = true;
+                return Ok(());
+            }
             require(
-                map.any(sources, |p| {
-                    let river = map.river_edge(plot, p);
-                    let spring = map.check(p, |tile| {
-                        tile.terrain == TileTerrain::Mountain
-                            || tile.feature == Some(Feature::Oasis)
-                    });
-                    if river == Check::Yes || spring == Check::Yes {
-                        Check::Yes
-                    } else {
-                        river.or(spring).or(map.lake(p))
-                    }
-                }),
+                check,
                 "Aqueduct requires an adjacent Mountain, Oasis, Lake, or river edge away from the City Center",
                 uncertain,
             )
@@ -1530,6 +1523,7 @@ fn district_placement<'a>(
     plot: PlotId,
     kind: &DistrictKind,
     uncertain: &mut Option<String>,
+    lake_boundary_unconfirmed: &mut bool,
     virtual_water: Option<PlotId>,
     bonus: bool,
 ) -> Result<(Option<DistrictId>, &'a DistrictDef), String> {
@@ -1682,7 +1676,14 @@ fn district_placement<'a>(
         uncertain,
     )?;
     if let Some(family) = family {
-        ordinary_district_site(map, plot, c.plot, family, uncertain)?;
+        ordinary_district_site(
+            map,
+            plot,
+            c.plot,
+            family,
+            uncertain,
+            lake_boundary_unconfirmed,
+        )?;
     }
     if preserve_feature && def.specialty && !def.coastal && kind != "thanh" {
         require(
@@ -1821,11 +1822,13 @@ fn canal_plans(
                 continue;
             }
             let mut uncertain = None;
+            let mut lake_boundary_unconfirmed = false;
             if district_placement(
                 context,
                 side,
                 &district_kind,
                 &mut uncertain,
+                &mut lake_boundary_unconfirmed,
                 Some(plot),
                 true,
             )
@@ -1834,7 +1837,7 @@ fn canal_plans(
                 combinations.clear();
                 break;
             }
-            if uncertain.is_some() {
+            if uncertain.is_some() || lake_boundary_unconfirmed {
                 unknown = true;
                 combinations.clear();
                 break;
@@ -1890,6 +1893,7 @@ fn wonder_placement(
     kind: &str,
     def: &WonderDef,
     uncertain: &mut Option<String>,
+    lake_boundary_unconfirmed: &mut bool,
 ) -> Result<(), String> {
     let ConstructionContext {
         content,
@@ -1991,6 +1995,7 @@ fn wonder_placement(
     let adjacent = map.geometry.neighbors(plot);
     for placement in &def.placement {
         use WonderPlacement::*;
+        let mut lake_boundary = false;
         let check = match placement {
             FoundedReligion => Check::from(player.religion.is_some()),
             Land => check_tile(tile, |p| {
@@ -2000,15 +2005,25 @@ fn wonder_placement(
             Hills => check_tile(tile, |p| p.hills),
             Water => check_tile(tile, super::is_water),
             Coast => {
-                check_tile(tile, |p| p.terrain == TileTerrain::Coast).and(map.lake(plot).not())
+                let coast = check_tile(tile, |p| p.terrain == TileTerrain::Coast);
+                let lake = map.lake(plot);
+                lake_boundary = coast == Check::Yes && lake == Check::Unknown;
+                coast.and(lake.not())
             }
-            Lake => map.lake(plot),
+            Lake => {
+                let lake = map.lake(plot);
+                lake_boundary = lake == Check::Unknown && map.charted_water(plot) == Some(true);
+                lake
+            }
             Mountain => check_tile(tile, |p| p.terrain == TileTerrain::Mountain),
             AdjacentLand => map.any(adjacent.iter().copied(), |id| {
                 map.check(id, |p| !super::is_water(p))
             }),
             AdjacentCoast => map.any(adjacent.iter().copied(), |id| {
-                map.check(id, super::is_water).and(map.lake(id).not())
+                let water = map.charted_water(id).map_or(Check::Unknown, Check::from);
+                let lake = map.lake(id);
+                lake_boundary |= water == Check::Yes && lake == Check::Unknown;
+                water.and(lake.not())
             }),
             River | AdjacentRiver => check_tile(tile, |p| p.river),
             AdjacentMountain => map.any(adjacent.iter().copied(), |id| {
@@ -2115,6 +2130,10 @@ fn wonder_placement(
                 None => Check::Unknown,
             },
         };
+        if check == Check::Unknown && lake_boundary {
+            *lake_boundary_unconfirmed = true;
+            continue;
+        }
         require_with(
             check,
             || format!("wonder {kind} placement requirement {placement:?} unmet"),
@@ -2137,6 +2156,7 @@ fn item_key(item: &Production) -> Option<PurchaseItem> {
 pub(crate) struct AcquisitionAssessment {
     uncertain: Option<String>,
     dam_river_unconfirmed: bool,
+    lake_boundary_unconfirmed: bool,
     pub(crate) resource_payment: Option<ResourcePayment>,
     pub(crate) district_purchase: Option<DistrictPurchasePlan>,
 }
@@ -2450,7 +2470,15 @@ fn eligibility(
             &d.requirements
         }
         Production::District { kind, plot, layout } => {
-            let (placed, def) = district_placement(context, *plot, kind, unknown, None, false)?;
+            let (placed, def) = district_placement(
+                context,
+                *plot,
+                kind,
+                unknown,
+                &mut assessment.lake_boundary_unconfirmed,
+                None,
+                false,
+            )?;
             // Completing a placed Dam resolves the race without rechecking
             // the river's placement veto. Selection and purchase still recheck.
             if kind == "dam"
@@ -2513,7 +2541,14 @@ fn eligibility(
                 return Err("city is already constructing this wonder on another plot".into());
             }
             let def = wonder_definition(rules, context.catalog, kind).ok_or("unknown wonder")?;
-            wonder_placement(context, *plot, kind, def, unknown)?;
+            wonder_placement(
+                context,
+                *plot,
+                kind,
+                def,
+                unknown,
+                &mut assessment.lake_boundary_unconfirmed,
+            )?;
             if def.has_canal_layout() {
                 let WonderLayout::Canal(plan) = layout else {
                     return Err("Canal wonder requires an explicit layout".into());
@@ -3142,7 +3177,7 @@ pub(crate) fn truth_wonder_placement(
     };
     let mut uncertain = None;
     let def = rules.wonders.get(kind).ok_or("unknown wonder")?;
-    wonder_placement(&context, plot, kind, def, &mut uncertain)?;
+    wonder_placement(&context, plot, kind, def, &mut uncertain, &mut false)?;
     if let Some(reason) = uncertain {
         return Err(format!("incomplete placement context: {reason}"));
     }

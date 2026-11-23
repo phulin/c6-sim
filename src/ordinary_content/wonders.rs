@@ -1207,33 +1207,8 @@ pub(super) fn install(rules: &mut Ruleset) {
         }));
 }
 
-/// Lakes are connected inland Coast components of at most nine tiles. Ocean edges are seas.
-pub fn is_lake(game: &Game, plot: PlotId) -> bool {
-    if !game
-        .board
-        .get(plot)
-        .is_some_and(|p| p.terrain == crate::model::Terrain::Coast)
-    {
-        return false;
-    }
-    let mut seen = BTreeSet::from([plot]);
-    let mut pending = vec![plot];
-    while let Some(p) = pending.pop() {
-        for n in game.board.neighbors(p) {
-            let Some(t) = game.board.get(n) else { continue };
-            if t.terrain == crate::model::Terrain::Ocean {
-                return false;
-            }
-            if t.terrain == crate::model::Terrain::Coast && seen.insert(n) {
-                if seen.len() > 9 {
-                    return false;
-                }
-                pending.push(n)
-            }
-        }
-    }
-    true
-}
+pub use crate::geography::is_lake;
+
 pub fn wonder_allowed(
     rules: &Ruleset,
     game: &Game,
