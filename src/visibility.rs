@@ -1213,10 +1213,13 @@ fn reveal_radius(
     let Some(hex) = geometry.hex(center) else {
         return;
     };
-    let mut visit = |target| {
+    // The nearest wrapped image is no farther than this raw coordinate, so
+    // the center and adjacent plots can bypass the blocker test.
+    let mut visit = |target, adjacent| {
         if let Some(p) = geometry.id_at(target)
             && !visible.contains(p)
-            && (matches!(line, SightLine::Flying)
+            && (adjacent
+                || matches!(line, SightLine::Flying)
                 || ground_sight.unobstructed_in_radius(
                     board,
                     (center, hex),
@@ -1233,29 +1236,36 @@ fn reveal_radius(
         // Stock unit sight starts each ring one raw step from the preceding
         // ring's last coordinate, even when that coordinate is off the board.
         let mut target = hex;
-        visit(target);
+        visit(target, true);
         for distance in 1..=radius {
             target = target.neighbor(5);
-            visit(target);
-            let mut direction = 0;
-            for _ in 1..6 * i64::from(distance) {
-                let next = target.neighbor(direction);
-                target = if hex.distance(next) > distance as u32 {
-                    direction += 1;
-                    target.neighbor(direction)
-                } else {
-                    next
-                };
-                visit(target);
+            let adjacent = distance == 1;
+            visit(target, adjacent);
+            // The starting coordinate is already one step along side zero.
+            for _ in 1..distance {
+                target = target.neighbor(0);
+                visit(target, adjacent);
+            }
+            for direction in 1..6 {
+                for _ in 0..distance {
+                    target = target.neighbor(direction);
+                    visit(target, adjacent);
+                }
             }
         }
     } else {
         for dq in -radius..=radius {
             for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
-                visit(crate::hex::Hex {
-                    q: hex.q + dq,
-                    r: hex.r + dr,
-                });
+                let adjacent = (-1..=1).contains(&dq)
+                    && (-1..=1).contains(&dr)
+                    && (-1..=1).contains(&(dq + dr));
+                visit(
+                    crate::hex::Hex {
+                        q: hex.q + dq,
+                        r: hex.r + dr,
+                    },
+                    adjacent,
+                );
             }
         }
     }
@@ -2441,20 +2451,28 @@ mod tests {
     fn ordered_unit_sight_visits_native_row_major_tiles_with_wrapping_and_clipping() {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
-        let cases: [(u32, u32, bool, &[u32]); 4] = [
+        let cases: [(u32, u32, bool, u32, &[u32]); 5] = [
             (
                 10,
                 55,
                 false,
+                2,
                 &[
                     55, 66, 56, 46, 45, 54, 65, 75, 76, 67, 57, 47, 36, 35, 34, 44, 53, 64, 74,
                 ],
             ),
-            (10, 0, false, &[0, 10, 1, 20, 21, 11, 2]),
-            (10, 0, true, &[0, 10, 1, 9, 19, 20, 21, 11, 2, 8, 18, 29]),
-            (1, 5, true, &[5, 6, 4, 7, 3]),
+            (10, 0, false, 2, &[0, 10, 1, 20, 21, 11, 2]),
+            (10, 0, true, 2, &[0, 10, 1, 9, 19, 20, 21, 11, 2, 8, 18, 29]),
+            (1, 5, true, 2, &[5, 6, 4, 7, 3]),
+            (
+                2,
+                7,
+                true,
+                3,
+                &[7, 8, 6, 4, 5, 9, 11, 10, 2, 3, 13, 12, 1, 0],
+            ),
         ];
-        for (width, center, wrap_x, expected) in cases {
+        for (width, center, wrap_x, radius, expected) in cases {
             game.board = crate::hex::Board::new(width, 8, wrap_x, Plot::default());
             let ground = GroundSight::new(&game);
             let mut sight = SightPlots::new(game.board.plots.len());
@@ -2462,7 +2480,7 @@ mod tests {
                 ground.as_ref(),
                 &game.board,
                 PlotId(center),
-                2,
+                radius,
                 SightLine::Ground,
                 &mut sight,
                 true,
