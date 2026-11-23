@@ -119,6 +119,7 @@ pub(crate) fn place_wonder(
     if !preserve_feature {
         crate::vegetation::set_feature(game, plot, None);
     }
+    crate::movement::portals::detach(rules, game, plot);
     let tile = game.board.get_mut(plot).unwrap();
     if !crate::query::is_water(tile) {
         tile.upgrade_route(road);

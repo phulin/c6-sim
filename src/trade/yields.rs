@@ -140,6 +140,7 @@ fn calculate_origin_yields(
     };
     let foreign = a.owner != b.owner;
     let mut out = districts(rules, game, route.destination, foreign);
+    let district_gold = out.gold;
     if foreign && let Some(state) = game.systems.diplomacy.city_states.get(&b.owner) {
         use crate::diplomacy::CityStateCategory::*;
         let yield_amount = match state.category {
@@ -161,9 +162,16 @@ fn calculate_origin_yields(
             .skip(1)
             .filter_map(|(index, id)| game.board.get(*id).map(|tile| (index, *id, tile)))
             .map(|(index, plot, t)| {
-                if t.improvement.as_ref().is_some_and(|i| {
-                    !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
-                }) {
+                let tunnel_use = if rules.id == crate::content::STOCK_RULESET_ID {
+                    game.board
+                        .distance(route.path[index - 1], plot)
+                        .is_some_and(|distance| distance > 1)
+                } else {
+                    t.improvement.as_ref().is_some_and(|i| {
+                        !i.pillaged && matches!(i.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
+                    })
+                };
+                if tunnel_use {
                     15
                 } else if crate::bridges::deck(rules, game, plot)
                     || matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
@@ -177,8 +185,14 @@ fn calculate_origin_yields(
                 }
             })
             .sum();
-        let percent = (100 * score / (route.path.len() - 1).max(1)).min(100) as i32;
-        out.gold = out.gold * (100 + percent) / 100;
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            let ratio_q8 = (score.saturating_mul(256) / route.path.len()).min(256) as i64;
+            let bonus = (i64::from(district_gold) * ratio_q8 / 256) as i32;
+            out.gold = out.gold.saturating_add(bonus);
+        } else {
+            let percent = (100 * score / (route.path.len() - 1).max(1)).min(100) as i32;
+            out.gold = out.gold * (100 + percent) / 100;
+        }
     }
     // A post contributes once per distinct visited city, including the destination.
     let posts: BTreeSet<_> = route

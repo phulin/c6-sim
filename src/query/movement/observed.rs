@@ -391,7 +391,7 @@ impl<'a> Facts<'a> {
 pub(crate) struct Navigation<'a> {
     query: StepQuery<'a, 'a>,
     player: &'a Player,
-    tunnels: OnceCell<BTreeSet<PlotId>>,
+    tunnels: OnceCell<Vec<PlotId>>,
     cost_profile: OnceCell<Option<MovementCostProfile>>,
 }
 
@@ -443,16 +443,10 @@ impl<'a> Navigation<'a> {
         self
     }
 
-    fn tunnels(&self) -> &BTreeSet<PlotId> {
+    fn tunnels(&self) -> &[PlotId] {
         self.tunnels.get_or_init(|| {
             let query = self.query;
-            fact_tunnel_exits(
-                query.facts,
-                query.geometry,
-                query.unit.plot,
-                query.rules,
-                query.id,
-            )
+            fact_tunnel_exits(query.facts, query.unit.plot, query.rules, query.id)
         })
     }
 

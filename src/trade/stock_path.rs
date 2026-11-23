@@ -117,7 +117,10 @@ impl<'a> Search<'a> {
     }
 
     fn price(&self, plot: PlotId, tile: &crate::model::Plot, domain: Option<bool>) -> i32 {
-        if tile.city.is_some() || domain.is_none() || crate::movement::tunnel_portal(tile) {
+        if tile.city.is_some()
+            || domain.is_none()
+            || crate::movement::portals::legacy_tunnel_plot(tile)
+        {
             return 100;
         }
         if tile.road == crate::RouteTier::Railroad {
@@ -182,13 +185,24 @@ impl<'a> Search<'a> {
         departure: Departure,
         destination: Option<CityId>,
         next: PlotId,
+        portal: bool,
     ) -> Option<Label> {
+        if portal
+            && (label.sea
+                || [current, next].into_iter().any(|plot| {
+                    self.player.visible.contains(&plot)
+                        && !crate::geography::passable(self.game, plot)
+                }))
+        {
+            return None;
+        }
         let tile = self.game.board.get(next)?;
         let modes = modes(self.rules, self.game, next);
         // For a plot that supports both domains, preserve the incoming travel mode
         // when the edge admits it. The persisted itinerary needs one mode per plot.
         let sea = [label.sea, !label.sea].into_iter().find(|&sea| {
-            modes.contains(&sea)
+            (!portal || !sea)
+                && modes.contains(&sea)
                 && !cliff_blocked(
                     self.rules,
                     self.game,
@@ -273,16 +287,36 @@ impl<'a> Search<'a> {
                 ports.insert(city);
             }
             if let Some(hex) = geometry.hex(plot) {
-                for next in NEIGHBOR_ORDER
+                let portals = crate::movement::portals::known_exits(
+                    self.rules,
+                    self.game,
+                    self.actor,
+                    plot,
+                    |id| {
+                        if self.player.visible.contains(&id) {
+                            self.game.board.get(id)
+                        } else {
+                            self.player.known_plots.get(&id)
+                        }
+                    },
+                );
+                let adjacent = NEIGHBOR_ORDER
                     .into_iter()
                     .filter_map(|direction| geometry.id_at(hex.neighbor(direction)))
                     .filter(|&next| next != plot)
-                {
+                    .map(|next| (next, false));
+                let jumps = portals
+                    .into_iter()
+                    .filter(|&next| geometry.distance(plot, next) != Some(1))
+                    .map(|next| (next, true));
+                for (next, portal) in adjacent.chain(jumps) {
                     let discovered = self.player.discovered.contains(&next) || Some(next) == target;
                     if !discovered && !undiscovered_goals.contains(&next) {
                         continue;
                     }
-                    if let Some(candidate) = self.step(plot, label, departure, destination, next) {
+                    if let Some(candidate) =
+                        self.step(plot, label, departure, destination, next, portal)
+                    {
                         if discovered {
                             self.relax(next, candidate);
                         } else {

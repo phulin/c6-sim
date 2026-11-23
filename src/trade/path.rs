@@ -95,6 +95,16 @@ pub(super) fn step_allowed(
     current: (PlotId, bool),
     next: (PlotId, bool),
 ) -> bool {
+    if game.board.distance(current.0, next.0) != Some(1)
+        && (rules.id != crate::content::STOCK_RULESET_ID
+            || current.1
+            || next.1
+            || !crate::geography::passable(game, current.0)
+            || !crate::geography::passable(game, next.0)
+            || !crate::movement::portals::truth_exits(rules, game, current.0).contains(&next.0))
+    {
+        return false;
+    }
     step_access(rules, game, actor, from, current, next, false)
         .is_some_and(|access| access.allows(to))
 }
@@ -133,7 +143,12 @@ fn step_access(
     }
     let tile = game.board.get(next)?;
     let player = game.players.get(actor)?;
-    if tile.terrain == Terrain::Mountain && !crate::movement::tunnel_portal(tile) {
+    if tile.terrain == Terrain::Mountain
+        && (!crate::movement::portals::legacy_tunnel_plot(tile)
+            || disclosed
+                && rules.id == crate::content::STOCK_RULESET_ID
+                && !crate::movement::portals::is_qhapaq_nan(tile))
+    {
         return None;
     }
     if sea
@@ -323,7 +338,7 @@ pub fn find_itinerary(
             if !player.discovered.contains(&next) && next != goal {
                 continue;
             }
-            let tunnel = crate::movement::tunnel_portal(tile);
+            let tunnel = crate::movement::portals::legacy_tunnel_plot(tile);
             for &next_sea in modes(rules, game, next) {
                 if cliff_blocked(rules, game, actor, (plot, sea), (next, next_sea), true) {
                     continue;

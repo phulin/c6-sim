@@ -38,6 +38,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
         "intact vegetation history mismatches current feature",
     )?;
     validate_players(rules, game)?;
+    crate::movement::portals::validate(rules, game)?;
     validate_entities(rules, game)?;
     crate::ordinary_content::validate_plaza_state(rules, game)?;
     validate_world(rules, game)?;

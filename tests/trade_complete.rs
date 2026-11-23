@@ -3350,6 +3350,118 @@ fn pillaged_tunnel_interrupts_a_live_route_and_returns_its_trader() {
     assert!(!trade::has_post(&g, b, PlayerId(0)));
     assert!(events.iter().any(|e| e.contains("interrupted")));
 }
+
+#[test]
+fn stock_route_skips_the_mountain_and_checks_the_live_tunnel_leg() {
+    let (rules, mut game, _, destination, trader) = fixture(7);
+    let actor = PlayerId(0);
+    c6_sim::engine::transfer_city(&rules, &mut game, destination, PlayerId(1)).unwrap();
+    let source = PlotId(3);
+    let tile = game.board.get_mut(source).unwrap();
+    tile.owner = Some(actor);
+    tile.terrain = Terrain::Mountain;
+    let engineer = game.units.insert(Unit {
+        owner: actor,
+        kind: "military_engineer".into(),
+        plot: PlotId(2),
+        hp: 100,
+        charges: 2,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    let player = game.players.get_mut(actor).unwrap();
+    player.units.push(engineer);
+    player.technologies.insert("chemistry".into());
+    player.known_plots.extend(
+        game.board
+            .ids()
+            .map(|plot| (plot, game.board.get(plot).unwrap().clone())),
+    );
+    let command = c6_sim::tactics::Command::Engineer {
+        unit: engineer,
+        work: c6_sim::tactics::EngineerWork::MountainTunnel { plot: source },
+    };
+    c6_sim::tactics::validate(&rules, &game, actor, &command).unwrap();
+    c6_sim::tactics::apply(&rules, &mut game, actor, command);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let route = trade::preview(&rules, &game, actor, trader, destination).unwrap();
+    assert_eq!(
+        route.path,
+        [
+            PlotId(0),
+            PlotId(1),
+            PlotId(2),
+            PlotId(4),
+            PlotId(5),
+            PlotId(6)
+        ]
+    );
+    assert_eq!(route.path_domains, [trade::RouteDomain::Land; 6]);
+
+    let id = start(&rules, &mut game, trader, destination);
+    trade::validate_state(&game).unwrap();
+    let live = game.trade_routes.get(id).unwrap();
+    let jump_gold = trade::route_yields(&rules, &game, live).gold;
+    let mut adjacent = live.clone();
+    adjacent.path.insert(3, source);
+    adjacent.path_domains.insert(3, trade::RouteDomain::Land);
+    let adjacent_gold = trade::route_yields(&rules, &game, &adjacent).gold;
+    let mut bare_mountain = game.clone();
+    bare_mountain.board.get_mut(source).unwrap().improvement = None;
+    assert_eq!(
+        trade::route_yields(&rules, &bare_mountain, &adjacent).gold,
+        adjacent_gold
+    );
+    assert!(jump_gold > adjacent_gold);
+    let mut snapshot = serde_json::to_value(&game).unwrap();
+    let mut restored: Game = serde_json::from_value(snapshot.clone()).unwrap();
+    advance_trade_turn(&rules, &mut restored, actor);
+    advance_trade_turn(&rules, &mut restored, actor);
+    assert_eq!(restored.units.get(trader).unwrap().plot, PlotId(4));
+    trade::validate_state(&restored).unwrap();
+
+    snapshot["systems"]["trade"]
+        .as_object_mut()
+        .unwrap()
+        .remove("portal_legs");
+    let invalid = serde_json::from_value(snapshot).unwrap();
+    assert!(trade::validate_state(&invalid).is_err());
+    c6_sim::geography::place_wonder(
+        &mut game,
+        c6_sim::geography::NaturalWonder::MountVesuvius,
+        [PlotId(4)].into(),
+    )
+    .unwrap();
+    trade::validate_state(&game).unwrap();
+    advance_trade_turn(&rules, &mut game, actor);
+    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(2));
+    advance_trade_turn(&rules, &mut game, actor);
+    assert!(!game.trade_routes.contains(id));
+    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(0));
+    trade::validate_state(&game).unwrap();
+}
+
+#[test]
+fn stock_tunnel_efficiency_counts_the_origin_and_needs_district_gold() {
+    let (rules, mut game, origin, destination, trader) = fixture(18);
+    let actor = PlayerId(0);
+    c6_sim::engine::transfer_city(&rules, &mut game, destination, PlayerId(1)).unwrap();
+    let route = trade::TradeRoute {
+        owner: actor,
+        origin,
+        destination,
+        trader,
+        path: (0..18).filter(|&plot| plot != 3).map(PlotId).collect(),
+        path_domains: vec![trade::RouteDomain::Land; 17],
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
+        started_turn: None,
+    };
+    assert_eq!(trade::route_yields(&rules, &game, &route).gold, 563);
+    game.cities.get_mut(destination).unwrap().owner = actor;
+    assert_eq!(trade::route_yields(&rules, &game, &route).gold, 0);
+}
 #[test]
 fn active_route_trader_cannot_be_captured_as_an_idle_civilian() {
     let (r, mut g, _, b, u) = fixture(5);

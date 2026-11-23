@@ -362,6 +362,26 @@ impl CityTransfer {
         });
         crate::production::owner_changed(rules, game, city);
         let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
+        let tunnels: Vec<_> = if rules.id == crate::content::STOCK_RULESET_ID {
+            game.cities
+                .get(city)
+                .unwrap()
+                .territory
+                .iter()
+                .copied()
+                .filter(|&plot| {
+                    game.board.get(plot).is_some_and(|tile| {
+                        tile.owner == Some(old_owner)
+                            && crate::movement::portals::source_active(tile)
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for &plot in &tunnels {
+            crate::movement::portals::detach(rules, game, plot);
+        }
 
         // Recall Traders while their former home and the previous owner still exist.
         crate::trade::city_owner_changed(game, city);
@@ -415,6 +435,9 @@ impl CityTransfer {
             .collect();
         for plot in remove {
             game.board.get_mut(plot).unwrap().improvement = None;
+        }
+        for plot in tunnels {
+            crate::movement::portals::attach(rules, game, plot);
         }
         if transfers_free_power_wonder {
             crate::environment::refresh_owner_free_power(rules, game, old_owner);

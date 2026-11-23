@@ -15,7 +15,7 @@ use crate::{
 use std::{
     cell::Cell,
     cmp::Reverse,
-    collections::{BTreeMap, BTreeSet, BinaryHeap},
+    collections::{BTreeMap, BinaryHeap},
 };
 
 const MAX_EXPANDED_STATES: usize = 4_096;
@@ -225,23 +225,23 @@ fn plan_route(
             break;
         }
         expanded += 1;
-        let tunnel_exits = if can_use_tunnels
-            && adjacent.iter().any(|plot| {
-                facts
-                    .tile(*plot)
-                    .is_some_and(crate::movement::tunnel_portal)
-            })
-            && facts
-                .tile(position.plot)
-                .is_some_and(|p| !crate::query::is_water(p) && p.terrain != Terrain::Mountain)
-        {
-            crate::movement::tunnel_exits(geometry, position.plot, |plot| {
-                let remaining = tunnel_reads.get().checked_sub(1)?;
-                tunnel_reads.set(remaining);
-                facts.tile(plot)
-            })
+        let tunnel_exits = if can_use_tunnels {
+            crate::movement::portals::known_exits(
+                rules,
+                facts.game,
+                facts.actor(),
+                position.plot,
+                |plot| {
+                    let tile = facts.tile(plot)?;
+                    if tile.terrain == Terrain::Mountain {
+                        let remaining = tunnel_reads.get().checked_sub(1)?;
+                        tunnel_reads.set(remaining);
+                    }
+                    Some(tile)
+                },
+            )
         } else {
-            BTreeSet::new()
+            Vec::new()
         };
         for to in adjacent.iter().copied().chain(
             tunnel_exits

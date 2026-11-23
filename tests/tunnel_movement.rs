@@ -3,7 +3,7 @@ use c6_sim::{
     content::stock_ruleset,
     engine::MovementResult,
     ids::{PlayerId, PlotId, UnitId},
-    model::{Improvement, Terrain, Unit},
+    model::{City, District, Improvement, Production, Terrain, Unit, WonderLayout},
     query,
     setup::{GameConfig, new_game},
     tactics, visibility,
@@ -92,6 +92,124 @@ fn offered(sim: &Simulator, unit: UnitId, to: PlotId) -> bool {
         .unwrap()
         .allows(&command(unit, to))
         .unwrap()
+}
+
+fn build_stock_tunnels(sim: &mut Simulator, from: PlotId, to: PlotId, mountains: &[PlotId]) {
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .technologies
+        .insert("chemistry".into());
+    for source in [mountains[3], mountains[0]] {
+        let plot = sim.game.board.get_mut(source).unwrap();
+        plot.improvement = None;
+        plot.owner = Some(ACTOR);
+    }
+    for (source, position) in [(mountains[3], to), (mountains[0], from)] {
+        let engineer = sim.game.units.insert(Unit {
+            owner: ACTOR,
+            kind: "military_engineer".into(),
+            plot: position,
+            hp: 100,
+            charges: 2,
+            movement: Mp::from_whole(2),
+            ..Default::default()
+        });
+        sim.game
+            .players
+            .get_mut(ACTOR)
+            .unwrap()
+            .units
+            .push(engineer);
+        know(sim);
+        sim.execute(
+            ACTOR,
+            Command::System(c6_sim::systems::SystemCommand::Tactics(
+                tactics::Command::Engineer {
+                    unit: engineer,
+                    work: tactics::EngineerWork::MountainTunnel { plot: source },
+                },
+            )),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn engineer_built_tunnels_connect_player_view_checked_steps_and_move_to() {
+    let (mut sim, unit, from, to, mountains) = fixture();
+    build_stock_tunnels(&mut sim, from, to, &mountains);
+    assert!(offered(&sim, unit, to));
+    assert_eq!(
+        sim.player_view().unwrap().plan_move_to(unit, to),
+        Some(vec![to])
+    );
+    assert_eq!(
+        query::movement_cost(&sim.rules, &sim.game, unit, to).unwrap(),
+        Mp::from_whole(2)
+    );
+    assert_eq!(
+        sim.execute(ACTOR, command(unit, to))
+            .unwrap()
+            .movement
+            .unwrap()
+            .result,
+        MovementResult::Moved { to }
+    );
+}
+
+#[test]
+fn machu_picchu_replaces_a_tunnel_source() {
+    let (mut sim, unit, from, to, mountains) = fixture();
+    build_stock_tunnels(&mut sim, from, to, &mountains);
+    let source = mountains[0];
+    let city = sim.game.cities.insert(City {
+        owner: ACTOR,
+        founder: ACTOR,
+        plot: from,
+        population: 1,
+        hp: 200,
+        territory: [from, source].into(),
+        ..Default::default()
+    });
+    let center = sim.game.districts.insert(District {
+        city,
+        plot: from,
+        kind: "city_center".into(),
+        ..Default::default()
+    });
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(center);
+    let tile = sim.game.board.get_mut(from).unwrap();
+    tile.city = Some(city);
+    tile.district = Some(center);
+    tile.owner = Some(ACTOR);
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.cities.push(city);
+    player.capital = Some(city);
+    player.technologies.insert("engineering".into());
+    assert!(offered(&sim, unit, to));
+
+    sim.execute(
+        ACTOR,
+        Command::SetProduction {
+            city,
+            production: Production::Wonder {
+                kind: "machu_picchu".into(),
+                plot: source,
+                layout: WonderLayout::SinglePlot,
+            },
+        },
+    )
+    .unwrap();
+    assert!(sim.game.board.get(source).unwrap().improvement.is_none());
+    assert!(!offered(&sim, unit, to));
+    assert!(query::movement_cost(&sim.rules, &sim.game, unit, to).is_err());
 }
 fn reject_unchanged(sim: &mut Simulator, id: UnitId, to: PlotId) {
     let before = sim.snapshot_json().unwrap();

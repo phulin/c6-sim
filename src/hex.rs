@@ -197,6 +197,8 @@ pub struct Board {
     pub height: u32,
     pub wrap_x: bool,
     pub plots: Vec<crate::model::Plot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mountain_portals: Option<crate::movement::portals::MountainPortals>,
     #[serde(default)]
     pub cliff_edges: BTreeSet<(PlotId, PlotId)>,
     /// Physical crossings. Use the river methods to keep registrations and plot flags aligned.
@@ -221,6 +223,7 @@ impl Board {
             height,
             wrap_x,
             plots: vec![plot; len],
+            mountain_portals: None,
             river_edges: Default::default(),
             cliff_edges: Default::default(),
             rivers: Vec::new(),

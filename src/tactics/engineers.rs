@@ -354,6 +354,7 @@ impl Plan {
                     kind: game.improvement_kind_for_key(kind),
                     pillaged: false,
                 });
+                crate::movement::portals::attach(rules, game, plot);
                 crate::engine::emit_game_event(
                     game,
                     crate::engine::GameEvent::ImprovementBuilt {

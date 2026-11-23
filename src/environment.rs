@@ -1543,16 +1543,27 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
         {
             crate::religion::on_natural_disaster_district_pillaged(game, did);
         }
-        let state = &mut game.systems.environment;
-        let h = state.hazards.get_mut(&id).unwrap();
-        if h.submerged {
+        let hazard = &game.systems.environment.hazards[&id];
+        if hazard.submerged {
             continue;
         }
+        // City Centers cannot be submerged.
+        let submerges = phase >= submerge_phase(hazard.lowland.unwrap())
+            && game.board.get(id).is_some_and(|tile| tile.city.is_none());
+        if submerges {
+            crate::movement::portals::detach(rules, game, id);
+            crate::movement::portals::remove_entrance(game, id);
+        }
+        let state = &mut game.systems.environment;
+        let h = state.hazards.get_mut(&id).unwrap();
         h.flooded = true;
         affected.push(id);
         let p = game.board.get_mut(id).unwrap();
         p.route_pillaged = p.road.exists();
-        if let Some(i) = p.improvement.as_mut() {
+        if !(rules.id == crate::content::STOCK_RULESET_ID
+            && crate::movement::portals::source_active(p))
+            && let Some(i) = p.improvement.as_mut()
+        {
             i.pillaged = true;
         }
         if let Some(d) = p.district.and_then(|d| game.districts.get_mut(d))
@@ -1560,8 +1571,7 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
         {
             d.pillaged = true;
         }
-        // Public rules: City Centers cannot be submerged.
-        if phase >= submerge_phase(h.lowland.unwrap()) && p.city.is_none() {
+        if submerges {
             h.submerged = true;
             h.fertility = Yields::ZERO;
             h.desertifiable_fertility = Yields::ZERO;

@@ -10,7 +10,7 @@ use crate::{
     tactics,
 };
 use serde::{Deserialize, Serialize};
-use std::{cell::OnceCell, collections::BTreeSet};
+use std::cell::OnceCell;
 
 pub(crate) mod observed;
 pub(crate) use observed::Navigation;
@@ -507,7 +507,7 @@ pub(crate) fn prepare_step(
     if group.is_some() && tactics::active_escort(rules, game, id).is_none() {
         return Err("invalid movement formation".into());
     }
-    let observed_tunnel = known_tunnel(game, unit.owner, unit.plot, to);
+    let observed_tunnel = known_tunnel(rules, game, unit.owner, unit.plot, to);
     if game.board.distance(unit.plot, to) != Some(1) && !observed_tunnel {
         return Err("destination is neither adjacent nor a known tunnel exit".into());
     }
@@ -518,7 +518,7 @@ pub(crate) fn prepare_step(
                 .units
                 .get(participant.kind.as_str())
                 .is_some_and(|def| def.domain == Domain::Land)
-                || !known_tunnel(game, unit.owner, participant.plot, to)
+                || !known_tunnel(rules, game, unit.owner, participant.plot, to)
             {
                 return Err("tunnel traversal requires a land unit and a known exit".into());
             }
@@ -529,7 +529,7 @@ pub(crate) fn prepare_step(
             let member_unit = game.units.get(member).ok_or("missing escort")?;
             if member_unit.movement.is_empty()
                 || game.board.distance(member_unit.plot, to) != Some(1)
-                    && !known_tunnel(game, unit.owner, member_unit.plot, to)
+                    && !known_tunnel(rules, game, unit.owner, member_unit.plot, to)
             {
                 return Err("movement participant cannot reach destination".into());
             }
@@ -557,7 +557,7 @@ pub(crate) fn prepare_step(
     }
     match resolve_step(rules, game, id, to, visible, group) {
         Ok(plan) => Ok(plan),
-        Err(_) if !visible || observed_tunnel && !truth_tunnel(game, unit.plot, to) => {
+        Err(_) if !visible || observed_tunnel && !truth_tunnel(rules, game, unit.plot, to) => {
             Ok(stopped_step(game, id))
         }
         Err(error) => Err(error),
@@ -738,7 +738,8 @@ fn member_cost_for(
         .ok_or("unknown unit kind")?;
     let adjacent = game.board.distance(unit.plot, to) == Some(1);
     if !adjacent
-        && (definition.domain != Domain::Land || !known_tunnel(game, unit.owner, unit.plot, to))
+        && (definition.domain != Domain::Land
+            || !known_tunnel(rules, game, unit.owner, unit.plot, to))
     {
         return Err("destination is not adjacent".into());
     }
@@ -762,9 +763,9 @@ fn member_cost_for(
             let ordinary = step_cost(unit, profile, &step, zone_of_control);
             if (!adjacent || ordinary.price > MovementPoints::from_whole(2))
                 && definition.domain == Domain::Land
-                && known_tunnel(game, unit.owner, unit.plot, to)
+                && known_tunnel(rules, game, unit.owner, unit.plot, to)
             {
-                if !truth_tunnel(game, unit.plot, to) {
+                if !truth_tunnel(rules, game, unit.plot, to) {
                     return Err("known tunnel route is obstructed".into());
                 }
                 StepCost {
@@ -1193,7 +1194,7 @@ pub(crate) fn fact_affordability(
         published: true,
     };
     let adjacent = geometry.distance(unit.plot, to) == Some(1);
-    let tunnels = fact_tunnel_exits(facts, geometry, unit.plot, rules, id);
+    let tunnels = fact_tunnel_exits(facts, unit.plot, rules, id);
     let assessed = query
         .affordability(
             RouteEdge {
@@ -1244,7 +1245,7 @@ impl<'a> StepQuery<'a, '_> {
         to: PlotId,
         own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
         occupants: impl Fn(&mut OccupantTest<'a, '_>) -> bool,
-        tunnels: &BTreeSet<PlotId>,
+        tunnels: &[PlotId],
         quote_remaining: bool,
         cost_profile: &OnceCell<Option<MovementCostProfile>>,
     ) -> StepAssessment {
@@ -1525,52 +1526,35 @@ impl StepAssessment {
     }
 }
 
-fn truth_tunnel(game: &Game, from: PlotId, to: PlotId) -> bool {
-    game.board
-        .get(from)
-        .is_some_and(|p| !super::is_water(p) && p.terrain != crate::model::Terrain::Mountain)
-        && crate::movement::tunnel_exits(game.board.geometry(), from, |id| game.board.get(id))
-            .contains(&to)
+fn truth_tunnel(rules: &Ruleset, game: &Game, from: PlotId, to: PlotId) -> bool {
+    crate::movement::portals::truth_exits(rules, game, from).contains(&to)
 }
-fn known_tunnel(game: &Game, owner: crate::ids::PlayerId, from: PlotId, to: PlotId) -> bool {
+fn known_tunnel(
+    rules: &Ruleset,
+    game: &Game,
+    owner: crate::ids::PlayerId,
+    from: PlotId,
+    to: PlotId,
+) -> bool {
     game.players.get(owner).is_some_and(|player| {
-        let from_tile = if player.visible.contains(&from) {
-            game.board.get(from)
-        } else {
-            player.known_plots.get(&from)
-        };
-        from_tile
-            .is_some_and(|p| !super::is_water(p) && p.terrain != crate::model::Terrain::Mountain)
-            && crate::movement::tunnel_exits(game.board.geometry(), from, |id| {
-                if player.visible.contains(&id) {
-                    game.board.get(id)
-                } else {
-                    player.known_plots.get(&id)
-                }
-            })
-            .contains(&to)
+        crate::movement::portals::known_exits(rules, game, owner, from, |id| {
+            if player.visible.contains(&id) {
+                game.board.get(id)
+            } else {
+                player.known_plots.get(&id)
+            }
+        })
+        .contains(&to)
     })
 }
-fn fact_tunnel_exits(
-    facts: Facts<'_>,
-    geometry: HexGeometry,
-    origin: PlotId,
-    rules: &Ruleset,
-    id: UnitId,
-) -> BTreeSet<PlotId> {
-    let mut adjacent = [PlotId(0); 6];
-    if !geometry
-        .neighbors_into(origin, &mut adjacent)
-        .iter()
-        .any(|&plot| facts.tile(plot).is_some_and(crate::movement::tunnel_portal))
-        || !facts
-            .capabilities(rules, id)
-            .is_some_and(|caps| caps.domain == Domain::Land)
-        || !facts.tile(origin).is_some_and(|tile| {
-            !super::is_water(tile) && tile.terrain != crate::model::Terrain::Mountain
-        })
+fn fact_tunnel_exits(facts: Facts<'_>, origin: PlotId, rules: &Ruleset, id: UnitId) -> Vec<PlotId> {
+    if !facts
+        .capabilities(rules, id)
+        .is_some_and(|caps| caps.domain == Domain::Land)
     {
-        return BTreeSet::new();
+        return Vec::new();
     }
-    crate::movement::tunnel_exits(geometry, origin, |id| facts.tile(id))
+    crate::movement::portals::known_exits(rules, facts.game, facts.actor, origin, |id| {
+        facts.tile(id)
+    })
 }

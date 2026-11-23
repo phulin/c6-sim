@@ -2,6 +2,8 @@
 use crate::model::Era;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+pub(crate) mod portals;
+
 /// A nonnegative movement allowance, remaining budget, or cost.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MovementPoints(u64);
@@ -150,59 +152,4 @@ impl TryFrom<u8> for RouteTier {
             _ => Err("unknown route tier"),
         }
     }
-}
-
-/// Shared infrastructure identity; malformed pillaged captures are unusable.
-pub(crate) fn tunnel_portal(plot: &crate::model::Plot) -> bool {
-    plot.terrain == crate::model::Terrain::Mountain
-        && plot.improvement.as_ref().is_some_and(|improvement| {
-            !improvement.pillaged
-                && matches!(improvement.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
-        })
-}
-
-/// Profile interpretation of a mountain range: an adjacent mountain component.
-/// Only improved endpoints provide access; bare intervening mountains connect
-/// the range but never become destinations. Owners do not restrict the portals.
-pub(crate) fn tunnel_exits<'a>(
-    geometry: crate::hex::HexGeometry,
-    from: crate::ids::PlotId,
-    tile: impl Fn(crate::ids::PlotId) -> Option<&'a crate::model::Plot>,
-) -> std::collections::BTreeSet<crate::ids::PlotId> {
-    use crate::model::Terrain;
-    use std::collections::BTreeSet;
-    let mut visited = BTreeSet::new();
-    let mut pending: Vec<_> = geometry
-        .neighbors(from)
-        .into_iter()
-        .filter(|&id| tile(id).is_some_and(tunnel_portal))
-        .collect();
-    let mut exits = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
-        let Some(plot) = tile(id) else {
-            continue;
-        };
-        if plot.terrain != Terrain::Mountain {
-            continue;
-        }
-        let neighbors = geometry.neighbors(id);
-        if tunnel_portal(plot) {
-            exits.extend(neighbors.iter().copied().filter(|&next| {
-                next != from
-                    && tile(next).is_some_and(|p| {
-                        !matches!(
-                            p.terrain,
-                            Terrain::Mountain | Terrain::Coast | Terrain::Ocean
-                        )
-                    })
-            }));
-        }
-        pending.extend(neighbors.into_iter().filter(|&next| {
-            !visited.contains(&next) && tile(next).is_some_and(|p| p.terrain == Terrain::Mountain)
-        }));
-    }
-    exits
 }

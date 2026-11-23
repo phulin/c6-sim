@@ -17,6 +17,9 @@ pub struct State {
     // The establishment command already spent this activation's movement.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     launched_this_activation: BTreeSet<TradeRouteId>,
+    /// Nonadjacent leg indexes admitted at launch. Live traversal checks the directed map edge.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    portal_legs: BTreeMap<TradeRouteId, BTreeSet<usize>>,
 }
 pub fn has_post(game: &Game, city: CityId, actor: PlayerId) -> bool {
     game.systems
@@ -356,6 +359,14 @@ pub(crate) fn apply_plan(
             itinerary,
         } => {
             crate::tactics::detach_unit(rules, game, trader);
+            let portal_legs: BTreeSet<_> = itinerary
+                .path
+                .windows(2)
+                .enumerate()
+                .filter_map(|(index, edge)| {
+                    (game.board.distance(edge[0], edge[1]) != Some(1)).then_some(index)
+                })
+                .collect();
             let id = game.trade_routes.insert(TradeRoute {
                 owner: actor,
                 origin: from,
@@ -368,6 +379,9 @@ pub(crate) fn apply_plan(
                 elapsed_turns: 0,
                 started_turn: (rules.id == crate::content::STOCK_RULESET_ID).then_some(game.turn),
             });
+            if !portal_legs.is_empty() {
+                game.systems.trade.portal_legs.insert(id, portal_legs);
+            }
             crate::engine::emit_game_event(
                 game,
                 crate::engine::GameEvent::TradeEstablished {
@@ -388,6 +402,7 @@ pub fn cancel(game: &mut Game, id: TradeRouteId) {
 }
 fn remove_route(game: &mut Game, id: TradeRouteId) -> Option<TradeRoute> {
     game.systems.trade.launched_this_activation.remove(&id);
+    game.systems.trade.portal_legs.remove(&id);
     game.trade_routes.remove(id)
 }
 fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
@@ -640,9 +655,17 @@ pub fn validate_state(game: &Game) -> Result<(), String> {
             return Err("invalid trading post references".into());
         }
     }
+    for (id, legs) in &game.systems.trade.portal_legs {
+        if game.ruleset_id != crate::content::STOCK_RULESET_ID
+            || legs.is_empty()
+            || !game.trade_routes.contains(*id)
+        {
+            return Err("invalid trade portal leg reference".into());
+        }
+    }
     let mut traders = BTreeSet::new();
     let mut pairs = BTreeSet::new();
-    for (_, r) in game.trade_routes.iter() {
+    for (id, r) in game.trade_routes.iter() {
         let u = game.units.get(r.trader).ok_or("route Trader missing")?;
         if r.started_turn.is_some_and(|turn| turn > game.turn) {
             return Err("trade route starts after the current turn".into());
@@ -669,6 +692,13 @@ pub fn validate_state(game: &Game) -> Result<(), String> {
             return Err("transport route lacks its chosen leg domains".into());
         }
         let length = r.path.len() - 1;
+        let portal_legs = game.systems.trade.portal_legs.get(&id);
+        if portal_legs
+            .and_then(|legs| legs.last())
+            .is_some_and(|&leg| leg >= length)
+        {
+            return Err("trade portal leg outside route path".into());
+        }
         let progress = if r.returning {
             2 * length - r.path_index.min(2 * length)
         } else {
@@ -686,9 +716,19 @@ pub fn validate_state(game: &Game) -> Result<(), String> {
             || r.path[r.path_index] != u.plot
             || r.path.first().copied() != game.cities.get(r.origin).map(|c| c.plot)
             || r.path.last().copied() != game.cities.get(r.destination).map(|c| c.plot)
-            || r.path
-                .windows(2)
-                .any(|w| !game.board.neighbors(w[0]).contains(&w[1]))
+            || r.path.windows(2).enumerate().any(|(index, edge)| {
+                let portal = portal_legs.is_some_and(|legs| legs.contains(&index));
+                game.board.get(edge[0]).is_none()
+                    || game.board.get(edge[1]).is_none()
+                    || if portal {
+                        game.board
+                            .distance(edge[0], edge[1])
+                            .is_none_or(|distance| distance < 2)
+                            || r.path_domains.get(index..index + 2) != Some(&[RouteDomain::Land; 2])
+                    } else {
+                        game.board.distance(edge[0], edge[1]) != Some(1)
+                    }
+            })
         {
             return Err("invalid trade route unit/path references".into());
         }

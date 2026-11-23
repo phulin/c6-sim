@@ -84,6 +84,7 @@ pub(crate) fn reveal_attempted_plot(
                 .insert(edge, game.board.has_cliff(plot, next));
         }
     }
+    crate::movement::portals::refresh_knowledge(rules, game, actor);
     if circumnavigated {
         historic_moment(game, actor, HistoricMoment::Circumnavigated);
     }
@@ -891,6 +892,7 @@ fn refresh(
             }
             player.met.extend(new_contacts.iter().copied());
         }
+        crate::movement::portals::refresh_knowledge(rules, game, id);
         if discovering_sites {
             for addition in unit_transitions
                 .iter()
