@@ -168,7 +168,7 @@ fn minority_purchase_unlocks_agree_with_player_choices_and_checked_execution() {
     let jesuit = faith(&mut game, INDIA, "Education faith", &["jesuit_education"]);
     game.cities.get_mut(city).unwrap().religious_pressure =
         [(majority, 2000), (monks, 300), (jesuit, 300)].into();
-    religion::on_population_changed(&mut game, city, 6);
+    religion::add_pressure(&mut game, city, majority, 0);
     let monk = Command::System(SystemCommand::Religion(ReligionCommand::Purchase {
         city,
         kind: "warrior_monk".into(),
@@ -212,7 +212,7 @@ fn minority_purchase_unlocks_agree_with_player_choices_and_checked_execution() {
         .unwrap()
         .religious_pressure
         .remove(&majority);
-    religion::on_population_changed(&mut sim.game, city, 6);
+    religion::add_pressure(&mut sim.game, city, majority, 0);
     assert!(!offered(&sim, &monk));
     assert!(sim.validate(INDIA, &monk).is_err());
     assert!(offered(&sim, &library));
@@ -224,7 +224,7 @@ fn minority_purchase_unlocks_agree_with_player_choices_and_checked_execution() {
         .unwrap()
         .religious_pressure
         .insert(majority, 2000);
-    religion::on_population_changed(&mut sim.game, city, 6);
+    religion::add_pressure(&mut sim.game, city, majority, 0);
     sim.execute(INDIA, monk).unwrap();
     let unit = sim
         .game

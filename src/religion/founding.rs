@@ -184,14 +184,30 @@ impl FoundReligionPlan {
         command: &Command,
     ) -> Result<Self, String> {
         let selection = assess_founding(rules, game, actor, command)?;
-        let conversions = game
-            .cities
-            .iter()
-            .filter(|(id, city)| {
-                city.owner == actor && (*id == selection.city || holy_site(rules, game, *id))
-            })
-            .map(|(id, _)| id)
-            .collect();
+        let conversions = if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+            game.players
+                .get(actor)
+                .unwrap()
+                .cities
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    game.cities.get(id).is_some_and(|city| {
+                        city.owner == actor
+                            && (has_completed_holy_site(rules, game, city)
+                                || has_prophet_founding_wonder(rules, game, id, true))
+                    })
+                })
+                .collect()
+        } else {
+            game.cities
+                .iter()
+                .filter(|(id, city)| {
+                    city.owner == actor && (*id == selection.city || holy_site(rules, game, *id))
+                })
+                .map(|(id, _)| id)
+                .collect()
+        };
         Ok(Self {
             actor,
             prophet: selection.prophet,
@@ -220,8 +236,13 @@ impl FoundReligionPlan {
             holy_city: Some(city),
         });
         game.players.get_mut(actor).unwrap().religion = Some(religion);
+        let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
         for city in conversions {
-            force_majority(game, city, religion);
+            if stock {
+                establish_founded_religion(game, city, religion);
+            } else {
+                force_majority(game, city, religion);
+            }
         }
         remove_unit(rules, game, prophet);
         crate::culture::on_person_expenditure(rules, game, actor, prophet_plot);
@@ -236,4 +257,24 @@ impl FoundReligionPlan {
         crate::environment::historic_moment(game, actor, HistoricMoment::ReligionFounded);
         vec!["religion command completed".into()]
     }
+}
+
+fn establish_founded_religion(game: &mut Game, city: CityId, religion: ReligionId) {
+    initialize_population(game, city);
+    let secular = game.systems.religion.secular_pressure[&city];
+    let state = game.cities.get_mut(city).unwrap();
+    let before = majority(state);
+    evict_competing_pressure(state, religion, 100, true);
+    let population = i64::from(state.population);
+    if population > 0 {
+        let existing = pressure_raw(state, religion);
+        let total = i64::from(secular) * PRESSURE_SCALE + existing;
+        // Twice the rounded-up half is the population plus one for odd populations.
+        let threshold = total + (population % 2) * (total / population) + PRESSURE_SCALE;
+        let added = (200 * population * PRESSURE_SCALE).max(threshold - existing);
+        set_pressure_raw(state, religion, existing + added);
+    }
+    clear_competing_pressure_carry(game, city, religion);
+    recompute_city_followers(game, city, secular, before);
+    notify_majority_changed(game, city, before);
 }

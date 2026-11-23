@@ -2417,6 +2417,7 @@ fn combat(
                     events.push(format!("City {} destroyed in combat", c.0));
                 } else if let Some(CityDefeat::Capture(transfer)) = city_defeat {
                     let city = game.cities.get(c).unwrap();
+                    let old_population = city.population;
                     let before_occupation = if city.occupied {
                         crate::diplomacy::owner_before_occupation(game, c, owner)
                     } else {
@@ -2445,7 +2446,7 @@ fn combat(
                         rules,
                         game,
                         attacker.owner,
-                        game.cities.get(c).unwrap().population,
+                        old_population,
                     );
                     let city = game.cities.get_mut(c).unwrap();
                     city.hp = 100;
@@ -2465,7 +2466,7 @@ fn combat(
                         );
                     }
                     assign_citizens(rules, game, c);
-                    normalize_followers(game, c);
+                    normalize_followers(game, c, old_population);
                     advance = true;
                     crate::civilization::conquest::on_military_city_capture(rules, game, id, c);
                     if let Some(conversion) = capture_conversion {
@@ -2681,7 +2682,7 @@ pub(super) fn complete_production(
                 } else if !defer_citizens {
                     assign_citizens(rules, game, city);
                 }
-                normalize_followers(game, city);
+                normalize_followers(game, city, previous);
             }
             let unit = spawn_unit_with_origin(
                 rules,
@@ -2892,14 +2893,17 @@ pub(super) fn complete_production(
         },
     );
 }
-pub(super) fn normalize_followers(game: &mut Game, city: CityId) {
-    let old = game
-        .systems
-        .religion
-        .population
-        .get(&city)
-        .copied()
-        .unwrap_or_else(|| game.cities.get(city).unwrap().population);
+fn normalize_followers(game: &mut Game, city: CityId, previous: u32) {
+    let old = if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        previous
+    } else {
+        game.systems
+            .religion
+            .population
+            .get(&city)
+            .copied()
+            .unwrap_or_else(|| game.cities.get(city).unwrap().population)
+    };
     crate::religion::on_population_changed(game, city, old);
 }
 

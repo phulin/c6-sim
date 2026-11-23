@@ -264,6 +264,9 @@ pub fn on_city_founded(game: &mut Game, city: CityId) {
         return;
     };
     let owner = c.owner;
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        initialize_population(game, city);
+    }
     let mut counts = BTreeMap::new();
     for (_, c) in game.cities.iter().filter(|(_, c)| c.owner == owner) {
         if let Some(r) = majority(c) {
@@ -305,7 +308,7 @@ pub(super) fn initialize_population(game: &mut Game, city: CityId) {
         .religion
         .secular_pressure
         .entry(city)
-        .or_insert((pop as i32).saturating_mul(50));
+        .or_insert_with(|| population_secular_pressure(pop));
     game.systems.religion.population.entry(city).or_insert(pop);
 }
 pub fn on_population_changed(game: &mut Game, city: CityId, old: u32) {
@@ -313,6 +316,9 @@ pub fn on_population_changed(game: &mut Game, city: CityId, old: u32) {
         return;
     };
     let pop = c.population;
+    if pop == old && game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        return;
+    }
     let owner = c.owner;
     let religion = majority_at_population(c, old);
     initialize_city_religion_status(game, city, religion);
@@ -320,9 +326,9 @@ pub fn on_population_changed(game: &mut Game, city: CityId, old: u32) {
         .religion
         .secular_pressure
         .entry(city)
-        .or_insert((old as i32).saturating_mul(50));
+        .or_insert_with(|| population_secular_pressure(old));
     if pop > old {
-        let amount = ((pop - old) as i32).saturating_mul(50);
+        let amount = population_secular_pressure(pop - old);
         if let Some(r) = religion {
             let city = game.cities.get_mut(city).unwrap();
             let raw = pressure_raw(city, r);

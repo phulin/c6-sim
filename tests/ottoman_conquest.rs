@@ -69,19 +69,13 @@ fn fixture_with_population(population: u32) -> (Simulator, CityId) {
         name: "Fixture faith".into(),
         ..Default::default()
     });
-    s.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .religion_followers
-        .insert(religion, population);
-    s.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .religious_pressure
-        .insert(religion, i32::try_from(population).unwrap() * 100);
     s.game.systems.religion.secular_pressure.insert(city, 0);
+    c6_sim::religion::add_pressure(
+        &mut s.game,
+        city,
+        religion,
+        i32::try_from(population).unwrap() * 100,
+    );
     s.game.active_player = O;
     (s, city)
 }

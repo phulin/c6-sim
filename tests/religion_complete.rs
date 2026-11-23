@@ -451,7 +451,7 @@ fn stock_followers_use_truncated_pressure_per_follower_and_allow_exact_half() {
     city.religious_pressure = [(first, 20), (second, 7)].into();
     city.religious_pressure_order = vec![first, second];
     game.systems.religion.secular_pressure.insert(target, 75);
-    religion::on_population_changed(&mut game, target, 9);
+    religion::add_pressure(&mut game, target, first, 0);
     let city = game.cities.get(target).unwrap();
     assert_eq!(city.religion_followers, [(first, 2), (second, 0)].into());
     assert_eq!(religion::majority(city), None);
@@ -459,8 +459,9 @@ fn stock_followers_use_truncated_pressure_per_follower_and_allow_exact_half() {
     let city = game.cities.get_mut(target).unwrap();
     city.population = 4;
     city.religious_pressure = [(first, 100)].into();
+    game.systems.religion.population.insert(target, 4);
     game.systems.religion.secular_pressure.insert(target, 99);
-    religion::on_population_changed(&mut game, target, 4);
+    religion::add_pressure(&mut game, target, first, 0);
     let city = game.cities.get(target).unwrap();
     assert_eq!(city.religion_followers[&first], 2);
     assert_eq!(religion::majority(city), Some(first));
@@ -473,6 +474,67 @@ fn stock_followers_use_truncated_pressure_per_follower_and_allow_exact_half() {
     assert_eq!(city.religion_followers[&first], 2);
     assert_eq!(religion::majority(city), None);
     assert!(religion::validate_state(&rules, &game).is_ok());
+}
+
+#[test]
+fn stock_city_founding_initializes_secular_pressure_for_starting_population() {
+    use c6_sim::setup::GameSpeed;
+
+    let (_, mut game, _, city) = fixture();
+    game.systems.environment.speed_percent = GameSpeed::Online.percent();
+    religion::on_city_founded(&mut game, city);
+    assert_eq!(game.systems.religion.population[&city], 4);
+    assert_eq!(game.systems.religion.secular_pressure[&city], 200);
+    let state = game.cities.get(city).unwrap();
+    assert_eq!(religion::majority(state), None);
+    assert!(state.religion_followers.is_empty());
+    assert!(state.religious_pressure.is_empty());
+}
+
+#[test]
+fn stock_population_changes_add_pressure_to_the_previous_majority_bucket() {
+    use c6_sim::setup::GameSpeed;
+
+    let (_, mut game, _, city) = fixture();
+    game.systems.environment.speed_percent = GameSpeed::Epic.percent();
+    let religion = game.world.religions.insert(Religion::default());
+    game.systems.religion.secular_pressure.insert(city, 100);
+    religion::add_pressure(&mut game, city, religion, 50);
+    let state = game.cities.get_mut(city).unwrap();
+    state.population = 6;
+    assert_eq!(religion::majority(state), None);
+    religion::on_population_changed(&mut game, city, 4);
+    assert_eq!(game.systems.religion.secular_pressure[&city], 200);
+
+    religion::add_pressure(&mut game, city, religion, 400);
+    let state = game.cities.get_mut(city).unwrap();
+    assert_eq!(religion::majority(state), Some(religion));
+    state.religious_pressure_subunits.insert(religion, 17);
+    state.population = 7;
+    religion::on_population_changed(&mut game, city, 6);
+    let state = game.cities.get_mut(city).unwrap();
+    assert_eq!(state.religious_pressure[&religion], 500);
+    assert_eq!(state.religious_pressure_subunits[&religion], 17);
+    assert_eq!(state.religion_followers[&religion], 5);
+    assert_eq!(game.systems.religion.secular_pressure[&city], 200);
+
+    game.cities.get_mut(city).unwrap().population = 3;
+    religion::on_population_changed(&mut game, city, 7);
+    let state = game.cities.get(city).unwrap();
+    assert_eq!(state.religious_pressure[&religion], 500);
+    assert_eq!(state.religious_pressure_subunits[&religion], 17);
+    assert_eq!(state.religion_followers[&religion], 2);
+    assert_eq!(game.systems.religion.secular_pressure[&city], 200);
+    assert_eq!(game.systems.religion.population[&city], 3);
+
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .religious_pressure
+        .insert(religion, 1);
+    let before = serde_json::to_value(&game).unwrap();
+    religion::on_population_changed(&mut game, city, 3);
+    assert_eq!(serde_json::to_value(&game).unwrap(), before);
 }
 
 #[test]
@@ -3019,6 +3081,85 @@ fn founding_choices_expose_full_additional_categories_and_name_constraints() {
 }
 
 #[test]
+fn stock_prophet_founding_settles_completed_sites_against_remaining_pressure() {
+    use c6_sim::{production::ConstructionStatus, setup::GameSpeed};
+
+    let (rules, mut game, home, foreign) = fixture();
+    let actor = PlayerId(0);
+    let mut other_city = |plot, population| {
+        let city = game.cities.insert(City {
+            owner: actor,
+            founder: actor,
+            plot: PlotId(plot),
+            population,
+            ..Default::default()
+        });
+        game.players.get_mut(actor).unwrap().cities.push(city);
+        city
+    };
+    let lavra = other_city(12, 3);
+    let stonehenge = other_city(13, 4);
+    let unfinished = other_city(14, 3);
+    for (city, kind, construction) in [
+        (lavra, "lavra", ConstructionStatus::Complete),
+        (unfinished, "holy_site", ConstructionStatus::Placed),
+    ] {
+        let plot = game.cities.get(city).unwrap().plot;
+        let district = game.districts.insert(District {
+            city,
+            kind: kind.into(),
+            plot,
+            construction,
+            pillaged: city == lavra,
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+    }
+    game.world.wonders.insert("stonehenge".into(), stonehenge);
+    game.world.pillaged_wonders.insert("stonehenge".into());
+    game.systems.environment.speed_percent = GameSpeed::Marathon.percent();
+    let rival = game.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        ..Default::default()
+    });
+    for (city, secular) in [(home, 200), (lavra, 901), (stonehenge, 875)] {
+        game.systems.religion.secular_pressure.insert(city, secular);
+        religion::add_pressure(&mut game, city, rival, 4000);
+        let state = game.cities.get_mut(city).unwrap();
+        state.religious_pressure_subunits.insert(rival, 127);
+        assert_eq!(religion::majority(state), Some(rival));
+    }
+
+    let founded = found(&rules, &mut game, home);
+    for (city, expected, subunits, secular) in [
+        (home, 800, 0, 200),
+        (lavra, 1202, 85, 901),
+        (stonehenge, 876, 0, 875),
+    ] {
+        let state = game.cities.get(city).unwrap();
+        assert_eq!(state.religious_pressure, [(founded, expected)].into());
+        assert_eq!(
+            state
+                .religious_pressure_subunits
+                .get(&founded)
+                .copied()
+                .unwrap_or(0),
+            subunits
+        );
+        assert_eq!(state.religious_pressure_order, [founded]);
+        assert_eq!(religion::majority(state), Some(founded));
+        assert_eq!(
+            state.religion_status.as_ref().unwrap().initiated,
+            [founded].into()
+        );
+        assert_eq!(game.systems.religion.secular_pressure[&city], secular);
+    }
+    for city in [foreign, unfinished] {
+        assert!(game.cities.get(city).unwrap().religious_pressure.is_empty());
+    }
+}
+
+#[test]
 fn founding_converts_selected_cities_in_order_and_expends_the_prophet() {
     use c6_sim::{
         Command as EngineCommand, Simulator,
@@ -3036,7 +3177,7 @@ fn founding_converts_selected_cities_in_order_and_expends_the_prophet() {
         population: 4,
         ..Default::default()
     });
-    game.players.get_mut(actor).unwrap().cities.push(holy_city);
+    game.players.get_mut(actor).unwrap().cities = vec![holy_city, operating_site];
     let prophet_plot = PlotId(14);
     game.world.wonders.insert("stonehenge".into(), holy_city);
     game.board.get_mut(prophet_plot).unwrap().wonder = Some("stonehenge".into());
@@ -3058,7 +3199,7 @@ fn founding_converts_selected_cities_in_order_and_expends_the_prophet() {
     );
     let faith = standalone.players.get(actor).unwrap().religion.unwrap();
     let mut events = standalone.flow.pending_events.iter();
-    for city in [operating_site, holy_city] {
+    for city in [holy_city, operating_site] {
         assert!(matches!(events.next(), Some(GameEvent::ReligionConverted {
             actor: None, source: religion::ConversionSource::Passive, city: actual_city,
             city_owner, religion: actual_faith,

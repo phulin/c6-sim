@@ -279,6 +279,37 @@ fn holy_site(rules: &Ruleset, game: &Game, city: CityId) -> bool {
         })
     })
 }
+
+fn has_completed_holy_site(rules: &Ruleset, game: &Game, city: &City) -> bool {
+    city.districts.iter().any(|id| {
+        game.districts.get(*id).is_some_and(|district| {
+            district_is(rules, &district.kind, "holy_site")
+                && crate::production::district_completed(district)
+        })
+    })
+}
+
+fn has_prophet_founding_wonder(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    include_pillaged: bool,
+) -> bool {
+    game.world.wonders.iter().any(|(key, &owner_city)| {
+        owner_city == city
+            && (include_pillaged || !game.world.pillaged_wonders.contains(key))
+            && is_prophet_founding_wonder(rules, key.as_str())
+    })
+}
+
+fn is_prophet_founding_wonder(rules: &Ruleset, key: &str) -> bool {
+    rules.wonders.get(key).is_some_and(|wonder| {
+        wonder
+            .effects
+            .contains(&crate::ordinary_content::WonderEffect::ProphetFoundingSite)
+    })
+}
+
 pub(crate) fn religious_kind(kind: &str) -> bool {
     matches!(kind, "apostle" | "missionary" | "inquisitor" | "guru")
 }
@@ -646,6 +677,10 @@ pub(crate) fn recompute_followers_after_population_loss(
     city: CityId,
     old_population: u32,
 ) {
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        on_population_changed(game, city, old_population);
+        return;
+    }
     let state = game.cities.get(city).unwrap();
     let before = majority_at_population(state, old_population);
     recompute_city_followers(
@@ -1072,10 +1107,7 @@ fn wonder_founding_site(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId
         .and_then(|p| p.wonder.as_ref())
         .is_some_and(|key| {
             game.world.operational_wonder(key) == Some(city)
-                && rules.wonders.get(key.as_str()).is_some_and(|w| {
-                    w.effects
-                        .contains(&crate::ordinary_content::WonderEffect::ProphetFoundingSite)
-                })
+                && is_prophet_founding_wonder(rules, key.as_str())
         })
 }
 
@@ -1755,21 +1787,8 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
         } else {
             0
         };
-        let has_district = city.districts.iter().any(|district| {
-            game.districts.get(*district).is_some_and(|district| {
-                district_is(rules, &district.kind, "holy_site")
-                    && crate::production::district_completed(district)
-            })
-        });
-        let has_site = has_district
-            || game.world.wonders.iter().any(|(key, &city)| {
-                city == source
-                    && (stock || !game.world.pillaged_wonders.contains(key))
-                    && rules.wonders.get(key.as_str()).is_some_and(|w| {
-                        w.effects
-                            .contains(&crate::ordinary_content::WonderEffect::ProphetFoundingSite)
-                    })
-            });
+        let has_district = has_completed_holy_site(rules, game, city);
+        let has_site = has_district || has_prophet_founding_wonder(rules, game, source, stock);
         let jerusalem = (has_district || (stock && has_site))
             && crate::diplomacy::has_suzerain_ability(
                 game,
