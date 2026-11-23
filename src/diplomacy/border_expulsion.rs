@@ -65,7 +65,8 @@ impl AccessLoss<'_> {
             return !unit_ignores_closed_borders(rules, game, unit, class);
         }
         if matches!(self, Self::CityFounding { .. }) {
-            return legal_landing(rules, game, self, id, unit.plot).is_none();
+            return founding_aircraft(rules, unit)
+                || legal_landing(rules, game, self, id, unit.plot).is_none();
         }
         self.forbids_landing(rules, game, unit, unit.plot, owner)
             || !territorial_entry_allowed(rules, game, id, Some(owner))
@@ -165,17 +166,16 @@ pub(crate) fn relocate(
     };
     let founding = match loss {
         AccessLoss::CityFounding { plot, center } => {
-            let residents = game.units.ids_at_plot_in_entry_order(plot);
-            if !center
-                && !residents.iter().any(|&id| {
-                    game.units
-                        .get(id)
-                        .is_some_and(|unit| unit.hp > 0 && !separate_founding_layer(&unit.kind))
-                })
-            {
+            let layers = founding_layers(rules, game, plot);
+            if !center && layers[0].1.is_empty() {
                 return;
             }
-            Some(residents)
+            Some(
+                layers
+                    .into_iter()
+                    .flat_map(|(_, residents)| residents)
+                    .collect::<Vec<_>>(),
+            )
         }
         _ => None,
     };
@@ -186,14 +186,7 @@ pub(crate) fn relocate(
             let owner = game.board.get(unit.plot)?.owner?;
             (loss.affects(game, unit.plot, owner, unit.owner)
                 && unit.hp > 0
-                && if founding.is_some() {
-                    rules
-                        .units
-                        .get_kind(&unit.kind)
-                        .is_some_and(|def| def.domain != Domain::Air)
-                } else {
-                    crate::unit_orders::has_route_domain(rules, unit)
-                }
+                && (founding.is_some() || crate::unit_orders::has_route_domain(rules, unit))
                 && loss.requires_displacement(rules, game, id, unit, owner))
             .then_some(id)
         })
@@ -206,11 +199,19 @@ pub(crate) fn relocate(
     } else {
         displaced.pop_first()
     } {
-        let unit = game.units.get(id).unwrap();
+        let Some(unit) = game.units.get(id) else {
+            continue;
+        };
         let origin = unit.plot;
         let owner = unit.owner;
-        if founding.is_some() && legal_landing(rules, game, &loss, id, origin).is_some() {
-            continue;
+        if founding.is_some() {
+            if founding_aircraft(rules, unit) {
+                relocate_founding_air(rules, game, id, owner, origin, events);
+                continue;
+            }
+            if legal_landing(rules, game, &loss, id, origin).is_some() {
+                continue;
+            }
         }
         if !individual.contains(&id)
             && let Some(group) = tactics::active_escort(rules, game, id)
@@ -257,9 +258,6 @@ pub(crate) fn relocate(
         } else {
             events.push(blocked.into());
         }
-    }
-    if let Some(residents) = founding {
-        relocate_founding_air(rules, game, &loss, residents, events);
     }
     if moved_carrier {
         // Disasters and NPCs read unit positions before normal entity reconciliation.
@@ -359,72 +357,107 @@ fn founding_area(game: &Game, origin: PlotId) -> BTreeSet<PlotId> {
     area
 }
 
-fn separate_founding_layer(kind: &str) -> bool {
-    crate::trade::is_trader(kind) || kind == "spy" || crate::religion::religious_kind(kind)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FoundingLayer {
+    Main,
+    Trader,
+    Spy,
+    Religious,
+}
+
+fn founding_layer(kind: &str) -> FoundingLayer {
+    if crate::trade::is_trader(kind) {
+        FoundingLayer::Trader
+    } else if kind == "spy" {
+        FoundingLayer::Spy
+    } else if crate::religion::religious_kind(kind) {
+        FoundingLayer::Religious
+    } else {
+        FoundingLayer::Main
+    }
+}
+
+fn founding_layers(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+) -> Vec<(FoundingLayer, Vec<UnitId>)> {
+    let mut layers = vec![(FoundingLayer::Main, Vec::new())];
+    // The simulator tracks resident entry order. A previously emptied specialized
+    // layer's original creation position is unavailable.
+    for id in game.units.ids_at_plot_in_entry_order(plot) {
+        let unit = game.units.get(id).unwrap();
+        if unit.hp <= 0 {
+            continue;
+        }
+        let layer = founding_layer(&unit.kind);
+        if let Some((_, residents)) = layers.iter_mut().find(|(kind, _)| *kind == layer) {
+            residents.push(id);
+        } else {
+            layers.push((layer, vec![id]));
+        }
+    }
+    for (_, residents) in &mut layers {
+        residents.sort_by_key(|&id| founding_aircraft(rules, game.units.get(id).unwrap()));
+    }
+    layers
+}
+
+fn founding_aircraft(rules: &Ruleset, unit: &Unit) -> bool {
+    rules
+        .units
+        .get_kind(&unit.kind)
+        .is_some_and(|def| def.domain == Domain::Air)
 }
 
 fn relocate_founding_air(
     rules: &Ruleset,
     game: &mut Game,
-    loss: &AccessLoss<'_>,
-    residents: Vec<UnitId>,
+    id: UnitId,
+    owner: PlayerId,
+    origin: PlotId,
     events: &mut Vec<String>,
 ) {
-    for id in residents {
-        let Some(unit) = game.units.get(id).filter(|unit| {
-            unit.hp > 0
-                && rules
-                    .units
-                    .get_kind(&unit.kind)
-                    .is_some_and(|def| def.domain == Domain::Air)
-        }) else {
-            continue;
-        };
-        let owner = unit.owner;
-        let origin = unit.plot;
-        if let Some(aircraft) = game.systems.air.aircraft.get(&id)
-            && crate::air::base_access(rules, game, owner, aircraft.base)
-            && (aircraft.patrol.is_none()
-                || game.board.get(origin).unwrap().owner.is_none_or(|other| {
-                    other == owner || crate::diplomacy::alliance(game, owner, other).is_some()
-                }))
+    if let Some(aircraft) = game.systems.air.aircraft.get(&id)
+        && crate::air::base_access(rules, game, owner, aircraft.base)
+        && (aircraft.patrol.is_none()
+            || game.board.get(origin).unwrap().owner.is_none_or(|other| {
+                other == owner || crate::diplomacy::alliance(game, owner, other).is_some()
+            }))
+    {
+        return;
+    }
+    let mut destinations = BTreeMap::new();
+    for base in crate::air::bases(rules, game, owner) {
+        if let Some((_, plot, capacity)) = crate::air::base_info(rules, game, base)
+            && (crate::air::occupancy(game, base) < capacity
+                || game
+                    .systems
+                    .air
+                    .aircraft
+                    .get(&id)
+                    .is_some_and(|aircraft| aircraft.base == base))
         {
-            continue;
+            destinations.entry(plot).or_insert(base);
         }
-        let mut destinations = BTreeMap::new();
-        for base in crate::air::bases(rules, game, owner) {
-            if let Some((_, plot, capacity)) = crate::air::base_info(rules, game, base)
-                && (crate::air::occupancy(game, base) < capacity
-                    || game
-                        .systems
-                        .air
-                        .aircraft
-                        .get(&id)
-                        .is_some_and(|aircraft| aircraft.base == base))
-            {
-                destinations.entry(plot).or_insert(base);
-            }
-        }
-        let alternate = destinations
-            .get(&origin)
-            .copied()
-            .map(|base| (origin, base))
-            .or_else(|| {
-                nearest(loss, game, origin, owner, |plot| {
-                    destinations.get(&plot).copied()
-                })
-            });
-        if let Some((plot, base)) = alternate {
-            game.units.relocate(id, plot).unwrap().mark_activity();
-            game.systems
-                .air
-                .aircraft
-                .insert(id, Aircraft { base, patrol: None });
-            events.push("An aircraft was displaced by city founding".into());
-        } else {
-            crate::lifecycle::remove_unit(rules, game, id);
-            events.push("An aircraft was lost during city founding".into());
-        }
+    }
+    let alternate = destinations
+        .get(&origin)
+        .copied()
+        .map(|base| (origin, base))
+        .or_else(|| {
+            nearest_founding_landing(game, origin, owner, |plot| destinations.get(&plot).copied())
+        });
+    if let Some((plot, base)) = alternate {
+        game.units.relocate(id, plot).unwrap().mark_activity();
+        game.systems
+            .air
+            .aircraft
+            .insert(id, Aircraft { base, patrol: None });
+        events.push("An aircraft was displaced by city founding".into());
+    } else {
+        crate::lifecycle::remove_unit(rules, game, id);
+        events.push("An aircraft was lost during city founding".into());
     }
 }
 
@@ -443,8 +476,9 @@ fn legal_landing(
     let water = query::is_water(tile);
     let passage = crate::canals::naval_passage(rules, game, to);
     let founding = matches!(loss, AccessLoss::CityFounding { .. });
-    let covert_or_trader = founding && (unit.kind == "spy" || crate::trade::is_trader(&unit.kind));
-    let religious = founding && crate::religion::religious_kind(&unit.kind);
+    let layer = founding_layer(&unit.kind);
+    let covert_or_trader = founding && matches!(layer, FoundingLayer::Spy | FoundingLayer::Trader);
+    let religious = founding && layer == FoundingLayer::Religious;
     if !query::terrain_entry_allowed_with_passage(&capabilities, tile, passage)
         || !crate::geography::passable(game, to)
         || (!covert_or_trader && !territorial_entry_allowed(rules, game, id, tile.owner))
@@ -490,10 +524,7 @@ fn legal_landing(
             };
             other != id
                 && occupied_plot == to
-                && (!founding
-                    || (religious == crate::religion::religious_kind(&occupant.kind)
-                        && !crate::trade::is_trader(&occupant.kind)
-                        && occupant.kind != "spy"))
+                && (!founding || layer == founding_layer(&occupant.kind))
                 && (!deck
                     || landing_on_deck
                         == crate::bridges::deck_unit(rules, &occupant.kind, occupant.embarked))

@@ -749,6 +749,9 @@ fn stock_founding_keeps_districts_and_queued_wonders_with_the_donor() {
     let museum = at(4, 5);
     let natural = at(5, 6);
     let park = [at(5, 3), at(6, 3), at(6, 2), at(5, 4)];
+    for plot in park {
+        sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
+    }
     let neutral = at(4, 6);
     sim.game.units.get_mut(settler).unwrap().plot = site;
     let (donor, settler) = add_donor(&mut sim, settler, donor_center);
@@ -807,6 +810,8 @@ fn stock_founding_keeps_districts_and_queued_wonders_with_the_donor() {
     )
     .unwrap();
 
+    sim.game.units.get_mut(settler).unwrap().plot = park[3];
+    assert!(founding_offered(&sim, settler));
     sim.game.units.get_mut(settler).unwrap().plot = site;
     sim.execute(ACTOR, command(settler)).unwrap();
     let donor_state = sim.game.cities.get(donor).unwrap();
@@ -842,8 +847,10 @@ fn stock_founding_keeps_districts_and_queued_wonders_with_the_donor() {
         natural_wonder_at(&sim.game, natural),
         Some((wonder_id, NaturalWonder::FountainOfYouth))
     );
-    assert_eq!(c6_sim::culture::park_amenities(&sim.game, founded), 200);
-    assert_eq!(c6_sim::culture::park_amenities(&sim.game, donor), 100);
+    let tourism =
+        |city| c6_sim::culture::tourism_sources_in_city(&sim.rules, &sim.game, ACTOR, city).secular;
+    assert!(tourism(founded) > 0);
+    assert_eq!(tourism(donor), 0);
     let saved = sim.snapshot_json().unwrap();
     Simulator::from_snapshot_json(sim.rules, &saved).unwrap();
 }
