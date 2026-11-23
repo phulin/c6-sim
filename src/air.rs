@@ -1068,12 +1068,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     events
 }
 
-pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    let events = reconcile(rules, game);
-    apply_fallout_damage(rules, game, actor);
-    events
-}
-
 pub(crate) fn settle_arsenal_maintenance(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let maintenance = arsenal_gold_maintenance(rules, game, actor);
     if let Some(p) = game.players.get_mut(actor) {
@@ -1103,20 +1097,22 @@ pub(crate) fn apply_fallout_damage(rules: &Ruleset, game: &mut Game, actor: Play
     let Some(player) = game.players.get(actor) else {
         return;
     };
-    let mut affected: Vec<_> = player
-        .units
-        .iter()
-        .copied()
-        .filter(|&id| fallout_at(game, game.units.get(id).unwrap().plot))
-        .collect();
-    affected.sort_unstable();
-    for id in affected {
-        let u = game.units.get_mut(id).unwrap();
-        u.hp -= 50;
-        u.recovery_eligible = Some(false);
-        if u.hp <= 0 {
-            remove_unit(rules, game, id)
-        }
+    let mut units = player.units.clone();
+    units.sort_unstable();
+    for id in units {
+        apply_unit_fallout(rules, game, id);
+    }
+}
+
+pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    if !game.units.get(id).is_some_and(|u| fallout_at(game, u.plot)) {
+        return;
+    }
+    let u = game.units.get_mut(id).unwrap();
+    u.hp -= 50;
+    u.recovery_eligible = Some(false);
+    if u.hp <= 0 {
+        remove_unit(rules, game, id);
     }
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {

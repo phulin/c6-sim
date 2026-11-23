@@ -5,7 +5,10 @@ use c6_sim::{
     diplomacy::{Alliance, AllianceKind},
     engine::{Command, Simulator},
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
-    model::{Diplomacy, District, Improvement, Production, Terrain, Unit, UnitActivity},
+    model::{
+        Diplomacy, District, Improvement, Player, PlayerKind, Production, Terrain, Unit,
+        UnitActivity,
+    },
     modifier::{Operation, RecipientCondition, Value},
     query,
     rules::Ruleset,
@@ -217,6 +220,76 @@ fn all_owners_heal_at_round_close_and_refresh_movement_on_their_activation() {
 }
 
 #[test]
+fn barbarians_skip_round_recovery_even_with_stored_eligibility() {
+    let (mut sim, _, _, plot) = fixture();
+    let barbarian = sim.game.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        ..Default::default()
+    });
+    let barbarian_plot = sim.game.board.neighbors(plot)[0];
+    sim.game.board.get_mut(barbarian_plot).unwrap().owner = None;
+    let warrior = unit(&mut sim, OWNER, "warrior", plot, 40);
+    let barbarian_warrior = unit(&mut sim, barbarian, "warrior", barbarian_plot, 40);
+    for id in [warrior, barbarian_warrior] {
+        sim.game.units.get_mut(id).unwrap().recovery_eligible = Some(true);
+    }
+    sim.game.active_player = barbarian;
+
+    sim.execute(barbarian, Command::EndTurn).unwrap();
+
+    assert_eq!(sim.game.active_player, OWNER);
+    assert_eq!(sim.game.units.get(warrior).unwrap().hp, 55);
+    assert_eq!(sim.game.units.get(barbarian_warrior).unwrap().hp, 40);
+}
+
+#[test]
+fn civilian_capture_spends_recovery_eligibility_only_when_advancing() {
+    for (advances, eligibility, after_capture, hp) in [
+        (true, Some(true), Some(false), 40),
+        (false, None, Some(true), 55),
+        (false, Some(true), Some(true), 55),
+        (false, Some(false), Some(false), 40),
+    ] {
+        let (mut sim, _, _, from) = fixture();
+        let target_plot = if advances {
+            sim.game
+                .board
+                .neighbors(from)
+                .into_iter()
+                .find(|&plot| {
+                    let tile = sim.game.board.get(plot).unwrap();
+                    tile.owner == Some(OWNER) && tile.city.is_none() && tile.district.is_none()
+                })
+                .unwrap()
+        } else {
+            from
+        };
+        let captor = unit(&mut sim, OWNER, "warrior", from, 40);
+        let target = unit(&mut sim, OTHER, "builder", target_plot, 100);
+        sim.game.units.get_mut(captor).unwrap().recovery_eligible = eligibility;
+        sim.game.diplomacy.relation_mut(OWNER, OTHER).at_war = true;
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        sim.execute(
+            OWNER,
+            Command::System(c6_sim::systems::SystemCommand::Tactics(
+                c6_sim::tactics::Command::CaptureCivilian {
+                    unit: captor,
+                    target,
+                },
+            )),
+        )
+        .unwrap();
+
+        let warrior = sim.game.units.get(captor).unwrap();
+        assert_eq!(warrior.plot, target_plot);
+        assert_eq!(warrior.recovery_eligible, after_capture);
+        activate(&mut sim, OWNER);
+        assert_eq!(sim.game.units.get(captor).unwrap().hp, hp);
+    }
+}
+
+#[test]
 fn stationary_pillage_and_promotion_preserve_recovery_eligibility() {
     let (mut sim, city, _, plot) = fixture();
     let moved = sim
@@ -387,20 +460,22 @@ fn healing_support_uses_deserialized_custom_definitions_and_caps_recovery() {
 }
 
 #[test]
-fn signed_land_healing_applies_to_a_full_health_unit() {
-    let (mut sim, _, _, plot) = fixture();
-    let id = unit(&mut sim, OWNER, "warrior", plot, 100);
-    sim.game
-        .systems
-        .culture
-        .people_effects
-        .empire
-        .entry(OWNER)
-        .or_default()
-        .insert(c6_sim::culture::EmpireBonusKind::LandHealing, -30);
+fn recovery_only_applies_positive_combined_healing() {
+    for (hp, bonus, expected) in [(100, -30, 100), (40, -30, 40), (40, -15, 40), (40, -5, 50)] {
+        let (mut sim, _, _, plot) = fixture();
+        let id = unit(&mut sim, OWNER, "warrior", plot, hp);
+        sim.game
+            .systems
+            .culture
+            .people_effects
+            .empire
+            .entry(OWNER)
+            .or_default()
+            .insert(c6_sim::culture::EmpireBonusKind::LandHealing, bonus);
 
-    activate(&mut sim, OWNER);
-    assert_eq!(sim.game.units.get(id).unwrap().hp, 85);
+        activate(&mut sim, OWNER);
+        assert_eq!(sim.game.units.get(id).unwrap().hp, expected);
+    }
 }
 
 #[test]

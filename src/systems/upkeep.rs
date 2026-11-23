@@ -1,5 +1,6 @@
 use super::*;
 /// Run both owner system hooks for standalone callers.
+/// The engine applies fallout at round close instead.
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let mut events = Vec::new();
     if active_major(game, actor) {
@@ -18,14 +19,20 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         game,
         actor,
         crate::espionage::on_player_turn,
+        true,
     ));
     events
 }
 
 /// Recurring systems settled when the owner ends their activation.
 pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    let mut events =
-        settle_closing_systems(rules, game, actor, crate::espionage::settle_closing_spies);
+    let mut events = settle_closing_systems(
+        rules,
+        game,
+        actor,
+        crate::espionage::settle_closing_spies,
+        false,
+    );
     if active_major(game, actor) {
         events.extend(crate::trade::settle_end_turn(rules, game, actor));
     }
@@ -37,6 +44,7 @@ fn settle_closing_systems(
     game: &mut Game,
     actor: PlayerId,
     advance_spies: fn(&Ruleset, &mut Game, PlayerId) -> Vec<String>,
+    standalone_fallout: bool,
 ) -> Vec<String> {
     let Some(p) = game.players.get(actor) else {
         return vec![];
@@ -44,16 +52,21 @@ fn settle_closing_systems(
     if !p.alive {
         return vec![];
     }
-    if p.kind != PlayerKind::Major {
-        crate::air::apply_fallout_damage(rules, game, actor);
-        return vec![];
+    let major = p.kind == PlayerKind::Major;
+    let mut events = Vec::new();
+    if major {
+        crate::geography::turn(rules, game, actor);
+        events.extend(crate::culture::settle_end_turn(rules, game, actor));
+        crate::religion::settle_end_turn(rules, game);
+        events.extend(crate::air::reconcile(rules, game));
     }
-    crate::geography::turn(rules, game, actor);
-    let mut events = crate::culture::settle_end_turn(rules, game, actor);
-    crate::religion::settle_end_turn(rules, game);
-    events.extend(crate::air::settle_end_turn(rules, game, actor));
-    events.extend(advance_spies(rules, game, actor));
-    events.extend(crate::diplomacy::on_player_turn(rules, game, actor));
+    if standalone_fallout {
+        crate::air::apply_fallout_damage(rules, game, actor);
+    }
+    if major {
+        events.extend(advance_spies(rules, game, actor));
+        events.extend(crate::diplomacy::on_player_turn(rules, game, actor));
+    }
     events
 }
 

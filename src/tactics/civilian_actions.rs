@@ -93,6 +93,12 @@ impl CapturePlan {
             Some((self.actor, self.unit)),
             &mut events,
         );
+        let captor = game.units.get_mut(self.unit).unwrap();
+        if captor.plot == self.plot {
+            captor.preserve_legacy_recovery_eligibility();
+        } else {
+            update_recovery_after_action(game, self.unit);
+        }
         move_escort(
             rules,
             game,

@@ -57,7 +57,7 @@ fn unit(game: &Game, owner: PlayerId, kind: &str) -> UnitId {
 }
 
 #[test]
-fn fallout_damages_only_the_ending_owner_and_units_that_stay() {
+fn fallout_damages_units_that_stay_when_the_round_closes() {
     let mut sim = fixture(0, false);
     let escaping = unit(&sim.game, FIRST, "settler");
     let staying = unit(&sim.game, FIRST, "warrior");
@@ -65,7 +65,7 @@ fn fallout_damages_only_the_ending_owner_and_units_that_stay() {
     let other = unit(&sim.game, SECOND, "settler");
     let overlap = sim.game.units.get(escaping).unwrap().plot;
     let reactor_only = sim.game.units.get(vulnerable).unwrap().plot;
-    let until = sim.game.turn + 3;
+    let until = sim.game.turn + 1;
     sim.game.systems.air.fallout.insert(overlap, until);
     reactor_fallout(&mut sim.game, overlap, until);
     reactor_fallout(&mut sim.game, reactor_only, until);
@@ -100,7 +100,7 @@ fn fallout_damages_only_the_ending_owner_and_units_that_stay() {
     sim.execute(FIRST, Command::EndTurn).unwrap();
 
     assert_eq!(sim.game.units.get(escaping).unwrap().hp, 100);
-    assert_eq!(sim.game.units.get(staying).unwrap().hp, 50);
+    assert_eq!(sim.game.units.get(staying).unwrap().hp, 100);
     assert_eq!(sim.game.units.get(vulnerable).unwrap().hp, 50);
     assert_eq!(sim.game.units.get(other).unwrap().hp, 100);
     for _ in initial_names..name_draw_count(&sim.game) {
@@ -111,6 +111,8 @@ fn fallout_damages_only_the_ending_owner_and_units_that_stay() {
     let turn = sim.game.turn;
     sim.execute(SECOND, Command::EndTurn).unwrap();
     assert_eq!(sim.game.turn, turn + 1);
+    assert!(!air::fallout_at(&sim.game, overlap));
+    assert!(!air::fallout_at(&sim.game, reactor_only));
     assert_eq!(sim.game.units.get(staying).unwrap().hp, 50);
     assert_eq!(sim.game.units.get(other).unwrap().hp, 50);
     assert!(!sim.game.units.contains(vulnerable));
@@ -125,7 +127,7 @@ fn fallout_damages_only_the_ending_owner_and_units_that_stay() {
 }
 
 #[test]
-fn each_npc_faction_takes_fallout_damage_on_its_own_turn() {
+fn fallout_damages_city_states_and_free_cities_and_spares_barbarians() {
     let mut sim = fixture(1, true);
     let city_state = PlayerId(2);
     let barbarians = PlayerId(3);
@@ -176,16 +178,14 @@ fn each_npc_faction_takes_fallout_damage_on_its_own_turn() {
 
     for actor in [FIRST, SECOND, city_state, barbarians, free_cities] {
         assert_eq!(sim.game.active_player, actor);
-        for &(owner, id) in &watched {
-            assert_eq!(
-                sim.game.units.get(id).unwrap().hp,
-                if owner < actor { 50 } else { 100 }
-            );
+        for &(_, id) in &watched {
+            assert_eq!(sim.game.units.get(id).unwrap().hp, 100);
         }
         sim.execute(actor, Command::EndTurn).unwrap();
     }
-    for (_, id) in watched {
-        assert_eq!(sim.game.units.get(id).unwrap().hp, 50);
+    for (owner, id) in watched {
+        let expected = if owner == barbarians { 100 } else { 50 };
+        assert_eq!(sim.game.units.get(id).unwrap().hp, expected);
     }
 }
 
