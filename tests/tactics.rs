@@ -66,6 +66,255 @@ fn act(r: &Ruleset, g: &mut Game, c: Command) {
     assert!(tactics::validate(r, g, PlayerId(0), &c).is_ok(), "{c:?}");
     tactics::apply(r, g, PlayerId(0), c);
 }
+
+fn repair(unit: UnitId, target: PillageTarget) -> c6_sim::Command {
+    c6_sim::Command::System(c6_sim::systems::SystemCommand::Tactics(Command::Repair {
+        unit,
+        target,
+    }))
+}
+
+#[test]
+fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
+    use c6_sim::{MovementPoints, engine::Simulator};
+
+    let (mut rules, mut game) = fixture();
+    rules.units.get_mut("builder").unwrap().worker.repair = false;
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let city_state = game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    let plot = PlotId(0);
+    let worker = unit(&mut game, 0, "builder", plot.0);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let tactical = repair(worker, PillageTarget::Improvement);
+    let alias = c6_sim::Command::RepairTile { builder: worker };
+    let home = (Some(actor), 0);
+    let neutral = (None, 0);
+    let city_state_minor_envoys = (Some(city_state), 2);
+    let city_state_suzerain = (Some(city_state), 3);
+    let cases = [
+        ("builder", 1, 1, home, "farm", false, false, true),
+        (
+            "military_engineer",
+            0,
+            1,
+            neutral,
+            "farm",
+            false,
+            false,
+            false,
+        ),
+        ("legion", 1, 0, neutral, "farm", false, false, false),
+        ("legion", 1, 1, neutral, "farm", false, false, true),
+        ("toa", 1, 1, (Some(rival), 0), "farm", false, false, false),
+        (
+            "toa",
+            1,
+            1,
+            city_state_minor_envoys,
+            "farm",
+            false,
+            false,
+            false,
+        ),
+        ("toa", 1, 1, city_state_suzerain, "farm", true, false, true),
+        ("builder", 1, 1, home, "farm", true, false, false),
+        ("builder", 1, 1, neutral, "farm", true, false, false),
+        ("builder", 1, 1, neutral, "mine", true, false, true),
+        (
+            "builder",
+            1,
+            1,
+            city_state_suzerain,
+            "farm",
+            false,
+            true,
+            false,
+        ),
+        ("builder", 1, 1, home, "farm", false, true, false),
+        ("nau", 1, 1, neutral, "fishing_boats", false, false, true),
+        (
+            "builder",
+            1,
+            1,
+            neutral,
+            "fishing_boats",
+            false,
+            false,
+            true,
+        ),
+        ("great_prophet", 1, 1, neutral, "farm", false, false, false),
+        ("missionary", 1, 1, neutral, "farm", false, false, false),
+        ("archaeologist", 1, 1, neutral, "farm", false, false, false),
+        ("naturalist", 1, 1, neutral, "farm", false, false, false),
+        ("mountie", 1, 1, neutral, "farm", false, false, false),
+    ];
+    for case @ (kind, charges, quarters, (owner, envoys), improvement, drought, flooded, allowed) in
+        cases
+    {
+        let game = &mut sim.game;
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .envoys
+            .insert(city_state, envoys);
+        let worker = game.units.get_mut(worker).unwrap();
+        worker.kind = kind.into();
+        worker.charges = charges;
+        worker.movement = MovementPoints::from_quarters(quarters);
+        worker.embarked = kind == "builder" && improvement == "fishing_boats";
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = if improvement == "fishing_boats" {
+            Terrain::Coast
+        } else {
+            Terrain::Grassland
+        };
+        tile.owner = owner;
+        tile.improvement = Some(Improvement {
+            kind: improvement.into(),
+            pillaged: true,
+        });
+        let hazard = game.systems.environment.hazards.entry(plot).or_default();
+        hazard.drought_until = if drought { game.turn + 1 } else { 0 };
+        hazard.flooded = flooded;
+        hazard.fallout_until = game.turn + 1;
+        c6_sim::visibility::refresh_visibility(&sim.rules, game);
+
+        let view = sim.player_view().unwrap();
+        for command in [&tactical, &alias] {
+            assert_eq!(sim.validate(actor, command).is_ok(), allowed, "{case:?}");
+            assert_eq!(view.allows(command).unwrap(), allowed, "{case:?}");
+        }
+    }
+}
+
+#[test]
+fn repair_road_and_improvement_are_independent_and_cost_no_charge() {
+    use c6_sim::{MovementPoints, RouteTier, engine::Simulator};
+
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let plot = PlotId(0);
+    let worker = unit(&mut game, 0, "military_engineer", plot.0);
+    game.units.get_mut(worker).unwrap().charges = 1;
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.road = RouteTier::Railroad;
+    tile.route_pillaged = true;
+    tile.improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: true,
+    });
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let improvement = repair(worker, PillageTarget::Improvement);
+    let road = repair(worker, PillageTarget::Route);
+    let options = sim.player_view().unwrap().tactical_options(worker);
+    for command in [&improvement, &road] {
+        assert!(
+            options
+                .iter()
+                .any(|family| family.choices.contains(command))
+        );
+    }
+
+    sim.execute(actor, c6_sim::Command::RepairTile { builder: worker })
+        .unwrap();
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    assert!(!tile.improvement.as_ref().unwrap().pillaged);
+    assert!(tile.route_is_pillaged());
+    tile.improvement.as_mut().unwrap().pillaged = true;
+    tile.owner = Some(PlayerId(1));
+    sim.game
+        .systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .flooded = true;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(!sim.player_view().unwrap().allows(&road).unwrap());
+    assert!(sim.validate(actor, &road).is_err());
+
+    let unit = sim.game.units.get_mut(worker).unwrap();
+    unit.movement = MovementPoints::from_quarters(1);
+    unit.charges = 0;
+    assert!(!sim.player_view().unwrap().allows(&road).unwrap());
+    assert!(sim.validate(actor, &road).is_err());
+    let unit = sim.game.units.get_mut(worker).unwrap();
+    unit.charges = 1;
+    unit.kind = "great_prophet".into();
+    assert!(!sim.player_view().unwrap().allows(&road).unwrap());
+    assert!(sim.validate(actor, &road).is_err());
+    sim.game.units.get_mut(worker).unwrap().kind = "military_engineer".into();
+
+    assert!(sim.player_view().unwrap().allows(&road).unwrap());
+    sim.execute(actor, road).unwrap();
+    let tile = sim.game.board.get(plot).unwrap();
+    assert_eq!(tile.operational_route(), RouteTier::Railroad);
+    assert!(tile.improvement.as_ref().unwrap().pillaged);
+    let unit = sim.game.units.get(worker).unwrap();
+    assert_eq!(unit.movement, MovementPoints::ZERO);
+    assert_eq!(unit.charges, 1);
+}
+
+#[test]
+fn repair_finishes_linked_movement_even_when_the_improvement_setter_refuses() {
+    use c6_sim::MovementPoints;
+
+    let (rules, mut game) = fixture();
+    let plot = PlotId(0);
+    let worker = unit(&mut game, 0, "military_engineer", plot.0);
+    let escort = unit(&mut game, 0, "warrior", plot.0);
+    act(
+        &rules,
+        &mut game,
+        Command::LinkEscort {
+            military: escort,
+            civilian: worker,
+        },
+    );
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Mountain;
+    tile.improvement = Some(Improvement {
+        kind: "mountain_tunnel".into(),
+        pillaged: true,
+    });
+
+    act(
+        &rules,
+        &mut game,
+        Command::Repair {
+            unit: worker,
+            target: PillageTarget::Improvement,
+        },
+    );
+    assert!(
+        game.board
+            .get(plot)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .pillaged
+    );
+    for member in [worker, escort] {
+        let unit = game.units.get(member).unwrap();
+        assert_eq!(unit.movement, MovementPoints::ZERO);
+        assert_eq!(unit.activity, UnitActivity::Idle);
+        assert_eq!(unit.charges, 3);
+    }
+}
+
 #[test]
 fn pillage_rewards_cost_and_repair_preserve_rng() {
     let (r, mut g) = fixture();

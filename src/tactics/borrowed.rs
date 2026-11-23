@@ -577,21 +577,8 @@ impl<'a> Orders<'a> {
     }
 
     fn repair_allowed(&self, unit: &Unit, tile: &Plot, target: &PillageTarget) -> bool {
-        unit.charges > 0
-            && crate::engine::workers::capabilities(self.rules, unit).repair
-            && match target {
-                PillageTarget::Improvement => {
-                    (tile.owner == Some(self.actor)
-                        || pillage::neutral_engineer_infrastructure(tile))
-                        && crate::engine::workers::improvement_repair_available(
-                            tile,
-                            self.visible(unit.plot)
-                                && crate::environment::drought_at(self.game, unit.plot),
-                        )
-                }
-                PillageTarget::Route => tile.owner == Some(self.actor) && tile.route_is_pillaged(),
-                _ => false,
-            }
+        self.visible(unit.plot)
+            && pillage::repair_allowed(self.rules, self.game, self.actor, unit, tile, target)
     }
 
     fn direct_targets(

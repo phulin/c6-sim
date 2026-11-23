@@ -301,7 +301,7 @@ pub(crate) struct Plan {
 enum Operation {
     Pillage(InfrastructurePillage, PillageEffects),
     PillageRoute(PlotId, crate::MovementPoints),
-    Repair(InfrastructureDamage),
+    Repair(PlotId, PillageTarget),
 }
 
 pub(crate) fn prepare(
@@ -334,7 +334,7 @@ pub(super) fn prepare_for_player(
         if !repair_allowed(rules, game, actor, u, tile, target) {
             return None;
         }
-        Operation::Repair(InfrastructureDamage::on_tile(u.plot, tile, target.clone()))
+        Operation::Repair(u.plot, target.clone())
     } else {
         let movement_cost = direct_pillage_cost(rules, game, unit, u, tile, |owner| {
             crate::systems::is_at_war(game, actor, owner)
@@ -391,12 +391,8 @@ impl Plan {
                 game.board.get_mut(plot).unwrap().route_pillaged = true;
                 spend_pillage_movement(game, unit, cost);
             }
-            Operation::Repair(damage) => {
-                set_infrastructure_damage(rules, game, &damage, true);
-                let worker = game.units.get_mut(unit).unwrap();
-                // A charge is required to qualify. Repair consumes movement.
-                worker.resume_attention();
-                worker.movement = crate::MovementPoints::ZERO;
+            Operation::Repair(plot, target) => {
+                apply_repair(rules, game, unit, plot, target);
             }
         }
         cleanup(game);
@@ -404,7 +400,7 @@ impl Plan {
     }
 }
 
-fn repair_allowed(
+pub(crate) fn repair_allowed(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
@@ -412,22 +408,67 @@ fn repair_allowed(
     tile: &Plot,
     target: &PillageTarget,
 ) -> bool {
-    if !crate::engine::workers::capabilities(rules, unit).repair
-        || unit.charges == 0
-        || (tile.owner != Some(actor)
-            && !(matches!(target, PillageTarget::Improvement)
-                && neutral_engineer_infrastructure(tile)))
+    if unit.owner != actor
+        || unit.hp <= 0
+        || unit.movement.is_empty()
+        || !crate::engine::workers::has_build_charge(rules, unit)
     {
         return false;
     }
     match target {
-        PillageTarget::Improvement => crate::engine::workers::improvement_repair_available(
-            tile,
-            crate::environment::drought_at(game, unit.plot),
-        ),
-        PillageTarget::Route => tile.route_is_pillaged(),
+        PillageTarget::Improvement => {
+            let Some(improvement) = tile.improvement.as_ref().filter(|i| i.pillaged) else {
+                return false;
+            };
+            if crate::environment::flood_at(game, unit.plot) {
+                return false;
+            }
+            match tile.owner {
+                Some(owner) if owner != actor => {
+                    game.players
+                        .get(owner)
+                        .is_some_and(|player| player.kind == PlayerKind::CityState)
+                        && crate::diplomacy::suzerain(game, owner) == Some(actor)
+                }
+                _ => {
+                    !(crate::environment::drought_affects_improvement(&improvement.kind)
+                        && crate::environment::drought_at(game, unit.plot))
+                }
+            }
+        }
+        // The Great Prophet is the only Great Person represented as a Unit.
+        PillageTarget::Route => unit.kind != "great_prophet" && tile.route_is_pillaged(),
         _ => false,
     }
+}
+
+pub(crate) fn apply_repair(
+    rules: &Ruleset,
+    game: &mut Game,
+    unit: UnitId,
+    plot: PlotId,
+    target: PillageTarget,
+) -> bool {
+    let tile = game.board.get(plot).unwrap();
+    // The improvement setter checks the underlying plot even if a passage
+    // lets the worker stand on it.
+    let repair_blocked = target == PillageTarget::Improvement
+        && (tile.terrain == Terrain::Mountain
+            || tile.feature == Some(Feature::Ice)
+            || crate::geography::natural_wonder_at(game, plot)
+                .is_some_and(|(_, wonder)| !crate::geography::definition(wonder).passable));
+    if !repair_blocked {
+        let damage = InfrastructureDamage::on_tile(plot, tile, target);
+        set_infrastructure_damage(rules, game, &damage, true);
+    }
+    let members: Vec<_> = movement_participants(game, unit).collect();
+    for member in members {
+        if let Some(member) = game.units.get_mut(member) {
+            member.movement = crate::MovementPoints::ZERO;
+        }
+    }
+    game.units.get_mut(unit).unwrap().resume_attention();
+    !repair_blocked
 }
 
 pub(super) fn direct_pillage_cost(

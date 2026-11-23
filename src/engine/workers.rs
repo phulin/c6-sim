@@ -5,9 +5,9 @@ use crate::{
     civilization::{self, ContentKind},
     model::{ImprovementKind, Player, Plot},
     rules::{
-        ImprovementDef, WorkTarget, WorkerCapabilities,
-        compiled_improvements::{self, CompiledImprovements},
+        ImprovementDef, WorkTarget, WorkerCapabilities, compiled_improvements::CompiledImprovements,
     },
+    tactics::{PillageTarget, pillage},
 };
 use std::{cell::OnceCell, collections::BTreeMap};
 
@@ -17,12 +17,6 @@ pub(crate) fn unrestricted(game: &Game, plot: PlotId) -> bool {
         && !crate::culture::protected_plot(game, plot)
         && !crate::air::fallout_at(game, plot)
 }
-pub(crate) fn improvement_repair_available(tile: &Plot, drought: bool) -> bool {
-    tile.improvement.as_ref().is_some_and(|i| {
-        i.pillaged && !(drought && crate::environment::drought_affects_improvement(&i.kind))
-    })
-}
-
 pub(crate) fn revealed_resource<'a>(
     rules: &Ruleset,
     game: &'a Game,
@@ -61,6 +55,26 @@ pub(crate) fn capabilities(rules: &Ruleset, unit: &Unit) -> WorkerCapabilities {
     out
 }
 
+pub(crate) fn has_build_charge(rules: &Ruleset, unit: &Unit) -> bool {
+    if unit.charges == 0 {
+        return false;
+    }
+    let kind = unit.kind.as_str();
+    // Unit::charges also represents spreads, artifacts, parks and founding a religion.
+    match kind {
+        "builder" | "military_engineer" | "legion" | "toa" | "nau" => true,
+        "archaeologist" | "great_prophet" | "naturalist" | "mountie" => false,
+        _ if crate::religion::religious_kind(kind) => false,
+        _ => {
+            unit.inherited_worker.repair
+                || rules
+                    .units
+                    .get(kind)
+                    .is_some_and(|definition| definition.can_improve || definition.worker.repair)
+        }
+    }
+}
+
 pub(super) enum Plan {
     Construct {
         unit: UnitId,
@@ -70,7 +84,6 @@ pub(super) enum Plan {
     Repair {
         unit: UnitId,
         plot: PlotId,
-        repair_improvement: bool,
     },
     Clear {
         unit: UnitId,
@@ -83,7 +96,6 @@ pub(super) enum Plan {
 #[derive(Clone, Copy)]
 struct Input<'a> {
     game: &'a Game,
-    compiled: Option<&'a CompiledImprovements<'a>>,
     actor: PlayerId,
     player: &'a Player,
     unit: &'a Unit,
@@ -93,7 +105,6 @@ struct Input<'a> {
     geometry: crate::hex::HexGeometry,
     ready: bool,
     unrestricted: bool,
-    drought: bool,
     clear_allowed: bool,
 }
 
@@ -263,7 +274,6 @@ fn assess_core<'a>(
 ) -> Result<Plan, &'static str> {
     let Input {
         game,
-        compiled,
         actor,
         player,
         unit: u,
@@ -273,9 +283,19 @@ fn assess_core<'a>(
         geometry,
         ready,
         unrestricted,
-        drought,
         clear_allowed,
     } = input;
+    if matches!(work, Work::Repair) {
+        if !ready
+            || !pillage::repair_allowed(rules, game, actor, u, tile, &PillageTarget::Improvement)
+        {
+            return Err("improvement repair prerequisites unmet");
+        }
+        return Ok(Plan::Repair {
+            unit: builder,
+            plot: target,
+        });
+    }
     if !ready || u.owner != actor || u.movement.is_empty() || u.charges == 0 {
         return Err("worker needs a charge and movement without pending orders");
     }
@@ -283,9 +303,7 @@ fn assess_core<'a>(
         return Err("wait for vegetation to regrow before working this tile");
     }
     if !unrestricted
-        || (tile.owner != Some(actor)
-            && !(matches!(work, Work::Repair)
-                && crate::tactics::pillage::neutral_engineer_infrastructure(tile)))
+        || tile.owner != Some(actor)
         || tile.city.is_some()
         || tile.district.is_some()
         || tile.wonder.is_some()
@@ -367,23 +385,7 @@ fn assess_core<'a>(
                 improvement: kind,
             })
         }
-        Work::Repair => {
-            if !capabilities(rules, u).repair {
-                return Err("unit cannot repair improvements");
-            }
-            let repair_improvement = improvement_repair_available(tile, drought)
-                && tile.improvement.as_ref().is_some_and(|improvement| {
-                    compiled_improvements::definition(rules, compiled, &improvement.kind).is_some()
-                });
-            if !tile.route_is_pillaged() && !repair_improvement {
-                return Err("nothing to repair");
-            }
-            Ok(Plan::Repair {
-                unit: builder,
-                plot: u.plot,
-                repair_improvement,
-            })
-        }
+        Work::Repair => unreachable!("repair has its own prerequisites"),
         Work::Clear => {
             let feature = tile.feature.ok_or("feature cannot be removed")?;
             if !capabilities(rules, u).clear_features.contains(&feature) {
@@ -489,7 +491,6 @@ pub(super) fn prepare(
         rules,
         Input {
             game,
-            compiled,
             actor,
             player,
             unit,
@@ -499,7 +500,6 @@ pub(super) fn prepare(
             geometry: game.board.geometry(),
             ready: !crate::trade::is_active_trader(game, id),
             unrestricted: unrestricted(game, target),
-            drought: crate::environment::drought_at(game, target),
             clear_allowed: tile
                 .feature
                 .is_some_and(|f| crate::congress::feature_clear_allowed(game, f)),
@@ -625,7 +625,6 @@ impl<'a> Orders<'a> {
         let tile = self.player.known_plots.get(&target)?;
         Some(Input {
             game: self.game,
-            compiled: self.compiled,
             actor: self.actor,
             player: self.player,
             unit,
@@ -635,7 +634,6 @@ impl<'a> Orders<'a> {
             geometry: self.game.board.geometry(),
             ready: true,
             unrestricted: unrestricted(self.game, target),
-            drought: crate::environment::drought_at(self.game, target),
             clear_allowed: tile.feature.is_some_and(|feature| {
                 matches!(
                     feature,
@@ -796,23 +794,10 @@ impl Plan {
                     events,
                 );
             }
-            Self::Repair {
-                unit,
-                plot,
-                repair_improvement,
-            } => {
-                let tile = game.board.get_mut(plot).unwrap();
-                tile.route_pillaged = false;
-                if repair_improvement {
-                    tile.improvement.as_mut().unwrap().pillaged = false;
-                    if crate::environment::plot_has_renewable_improvement(game, plot) {
-                        crate::environment::refresh_plot_free_power(rules, game, plot);
-                    }
+            Self::Repair { unit, plot } => {
+                if pillage::apply_repair(rules, game, unit, plot, PillageTarget::Improvement) {
+                    events.push("Repaired plot".into());
                 }
-                let unit = game.units.get_mut(unit).unwrap();
-                unit.resume_attention();
-                unit.movement = crate::MovementPoints::ZERO;
-                events.push("Repaired plot".into());
             }
             Self::Clear {
                 unit,

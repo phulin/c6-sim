@@ -185,7 +185,7 @@ impl<'g> PlayerView<'g> {
         let removal = capabilities.remove_improvements
             && (!capabilities.survives_last_charge || unit.charges > 0);
         let charged_work = unit.charges > 0
-            && (capabilities.repair
+            && (workers::has_build_charge(self.rules, unit)
                 || !capabilities.clear_features.is_empty()
                 || self
                     .rules
