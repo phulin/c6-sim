@@ -62,6 +62,7 @@ fn fixture_with_population(population: u32) -> (Simulator, CityId) {
     found(&mut s, R, PlotId(200));
     let city = found(&mut s, R, PlotId(350));
     s.game.cities.get_mut(city).unwrap().population = population;
+    c6_sim::city_economy::assign_citizens(&s.rules, &mut s.game, city);
     s.game.systems.religion.population.insert(city, population);
     let religion = s.game.world.religions.insert(c6_sim::model::Religion {
         founder: R,

@@ -535,8 +535,10 @@ fn air_strike_and_interception_rewards_belong_to_actual_killer() {
         let mut expected = g.rng.clone();
         expected.gameplay.below(12);
         if intercepted {
+            // Both patrol reaction rolls occur before the principal attack.
             expected.gameplay.below(12);
-        } // Simultaneous fighter retaliation.
+            expected.gameplay.below(12);
+        }
         let mut s = sim(r, g);
         execute(
             &mut s,
@@ -547,7 +549,6 @@ fn air_strike_and_interception_rewards_belong_to_actual_killer() {
         );
         if intercepted {
             assert_clean(&s.game, a);
-            assert!(s.game.units.contains(target));
             assert_eq!(kill_count(&s.game, 1, "fighter"), 1);
             assert_eq!(
                 gold(&s.game, 1),
@@ -555,12 +556,15 @@ fn air_strike_and_interception_rewards_belong_to_actual_killer() {
             );
             assert!(s.game.units.get(interceptor.unwrap()).unwrap().experience > 0);
         } else {
-            assert_clean(&s.game, target);
-            assert_eq!(kill_count(&s.game, 0, "bomber"), 1);
-            assert_eq!(gold(&s.game, 0), before[0] + 2000);
             assert!(s.game.units.get(a).unwrap().experience > 0);
         }
-        assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
+        assert_clean(&s.game, target);
+        assert_eq!(kill_count(&s.game, 0, "bomber"), 1);
+        assert_eq!(gold(&s.game, 0), before[0] + 2000);
+        assert_eq!(
+            s.game.systems.environment.next_moment_event,
+            moment + 1 + u64::from(intercepted)
+        );
         assert_eq!(s.game.rng, expected);
     }
 }

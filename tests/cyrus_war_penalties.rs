@@ -377,6 +377,7 @@ fn defeated_major_grievances_follow_disposition_and_city_size() {
     let spare = sim.game.players.get(victim).unwrap().cities[1];
     c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, spare, observer).unwrap();
     sim.game.cities.get_mut(spare).unwrap().population = 11;
+    c6_sim::city_economy::assign_citizens(&sim.rules, &mut sim.game, spare);
     sim.game
         .players
         .get_mut(observer)

@@ -133,6 +133,11 @@ fn bank(g: &mut Game, city: CityId, item: Production, invested: i32) {
 #[test]
 fn surviving_sites_preserve_identity_damage_quotes_every_commitment_and_rng() {
     let (r, mut g, city, d) = fixture("mongolia", "rome", "encampment");
+    g.players
+        .get_mut(NEW)
+        .unwrap()
+        .technologies
+        .insert("horseback_riding".into());
     g.districts
         .get_mut(d)
         .unwrap()
@@ -340,7 +345,7 @@ fn compatible_work_rekeys_and_lost_capacity_is_private_zero_income_movable_reser
     let mut snapshot_rules = r.clone();
     configuration_fixture::repair_state(&mut snapshot_rules, &mut g, OLD);
     configuration_fixture::repair_state(&mut snapshot_rules, &mut g, NEW);
-    let simulator = Simulator::new(Arc::new(snapshot_rules), g.clone()).unwrap();
+    let simulator = Simulator::new(Arc::new(snapshot_rules), g).unwrap();
     let snapshot = simulator.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(simulator.rules.clone(), &snapshot).unwrap();
     assert_eq!(
@@ -348,6 +353,7 @@ fn compatible_work_rekeys_and_lost_capacity_is_private_zero_income_movable_reser
         WorkLocation::Reserve { owner: NEW }
     );
     let r = (*simulator.rules).clone();
+    let mut g = simulator.game;
     let mut resumed = restored.game;
     // Reserve ownership is independent of its former city and survives another transfer.
     engine::transfer_city(&r, &mut g, city, OLD).unwrap();

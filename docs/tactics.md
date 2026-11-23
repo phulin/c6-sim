@@ -34,7 +34,7 @@ Ranged, bombard and air attacks can reduce an eligible City Center to zero Garri
 
 Against these attackers, a protected City Center retains at least 1 Garrison HP while its Outer Defenses can still be exhausted. Protection applies to an original capital founded by a major civilization, a city whose founder or saved owner before occupation is the attacker, or a city whose current owner has an active Alliance with either of those historical owners.
 
-Stock military battles accrue War Weariness once for the two principal major civilizations after damage, retreat and any territory transfer. The current World Era and war type determine the attacking base. The defending base uses the defender's war type percentage. A participating unit uses a territory factor of one on its own or an ally's tile and two elsewhere, with three added on its defeat. City Centers and other districts use a factor of two.
+Stock military battles can accrue War Weariness for the two principal major civilizations after damage, retreat and any territory transfer. The current World Era and war type determine the attacking base. The defending base uses the defender's war type percentage. A participating unit uses a territory factor of one when its civilization or an ally owns the battle plot and two elsewhere, with three added on its defeat. City Centers and other districts use a factor of two.
 
 ## Air and nuclear operations
 

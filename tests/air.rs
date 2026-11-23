@@ -846,13 +846,15 @@ fn nuclear_population_loss_uses_workers_and_specialists_outside_the_city_center(
     let c = game.cities.get_mut(city).unwrap();
     c.religious_pressure.insert(religion, 100_000);
     c.religion_followers.insert(religion, 8);
+    c.workforce = Some(c6_sim::city_economy::Workforce {
+        unassigned: 4,
+        ..Default::default()
+    });
     let mut low = game.clone();
-    low.cities.get_mut(city).unwrap().population = 3;
-    low.cities
-        .get_mut(city)
-        .unwrap()
-        .religion_followers
-        .insert(religion, 3);
+    let low_city = low.cities.get_mut(city).unwrap();
+    low_city.population = 3;
+    low_city.workforce.as_mut().unwrap().unassigned = 0;
+    low_city.religion_followers.insert(religion, 3);
 
     act(&rules, &mut game, silo_launch(Device::Nuclear));
     let c = game.cities.get(city).unwrap();
@@ -997,7 +999,7 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
 #[test]
 fn nuclear_damage_hits_all_unit_layers_without_splash_weariness() {
     use c6_sim::espionage::{MissionState, Spy};
-    let (mut rules, mut game) = fixture_with_players(3);
+    let (rules, mut game) = fixture_with_players(3);
     let actor = PlayerId(0);
     let ally = PlayerId(2);
     let home = city(&mut game, 0, 8);
@@ -1007,8 +1009,7 @@ fn nuclear_damage_hits_all_unit_layers_without_splash_weariness() {
     game.players.get_mut(ally).unwrap().capital = Some(allied_home);
     game.diplomacy.relation_mut(actor, ally).alliance = true;
     stock_silo(&mut game);
-    rules.units.get_mut("slinger").unwrap().ranged = 200;
-    unit(&mut game, 0, "slinger", 11);
+    game.systems.tactics.strongest_ranged.insert(actor, 200);
     let robot = unit(&mut game, 1, "giant_death_robot", 3);
     let support = unit(&mut game, 0, "battering_ram", 3);
     let religious = unit(&mut game, 1, "missionary", 4);

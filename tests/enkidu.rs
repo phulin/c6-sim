@@ -337,6 +337,10 @@ fn actual_city_attack_and_air_encounter_share_without_extra_rng() {
     let target = unit(&mut g, 2, 44);
     g.units.get_mut(target).unwrap().kind = "fighter".into();
     let b = unit(&mut g, 1, 41);
+    g.players.get_mut(PlayerId(2)).unwrap().leader = "gilgamesh".into();
+    g.diplomacy.relation_mut(PlayerId(3), PlayerId(2)).at_war = false;
+    g.diplomacy.relation_mut(PlayerId(3), PlayerId(0)).at_war = true;
+    let defending_ally = unit(&mut g, 3, 45);
     c6_sim::air::reconcile(&r, &mut g);
     g.units.get_mut(target).unwrap().plot = PlotId(43);
     g.systems.air.aircraft.get_mut(&target).unwrap().patrol = Some(PlotId(43));
@@ -344,6 +348,9 @@ fn actual_city_attack_and_air_encounter_share_without_extra_rng() {
         rules: r.into(),
         game: g,
     };
+    let mut expected_rng = sim.game.rng.clone();
+    expected_rng.gameplay.below(12);
+    expected_rng.gameplay.below(12);
     sim.execute(
         PlayerId(0),
         c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(
@@ -359,6 +366,12 @@ fn actual_city_attack_and_air_encounter_share_without_extra_rng() {
         sim.game.units.get(a).unwrap().experience,
         sim.game.units.get(b).unwrap().experience
     );
+    assert!(sim.game.units.get(target).unwrap().experience > 0);
+    assert_eq!(
+        sim.game.units.get(target).unwrap().experience,
+        sim.game.units.get(defending_ally).unwrap().experience
+    );
+    assert_eq!(sim.game.rng, expected_rng);
 }
 #[test]
 fn coastal_infrastructure_raid_shares_base_and_scaled_loot_once() {

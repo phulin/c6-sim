@@ -2170,7 +2170,7 @@ fn simultaneous_lethal_city_stays_melee_target_and_owner_settlement_recovers_inn
     assert!(f::protects(&s.game, PlayerId(1), plot));
 }
 #[test]
-fn intercepted_air_strike_and_bomber_device_do_not_stamp_or_damage_sites() {
+fn intercepted_air_strike_damages_defenses_while_an_intercepted_bomber_device_does_not() {
     use c6_sim::air::{Aircraft, Base, Command as A, Device, Launcher, Target};
     for nuclear in [false, true] {
         let (mut s, home, c, d, _) = fixture();
@@ -2178,7 +2178,7 @@ fn intercepted_air_strike_and_bomber_device_do_not_stamp_or_damage_sites() {
         let origin = s.game.cities.get(home).unwrap().plot;
         let plot = s.game.districts.get(d).unwrap().plot;
         let a = unit(&mut s, 0, "bomber", origin);
-        s.game.units.get_mut(a).unwrap().hp = 1;
+        s.game.units.get_mut(a).unwrap().hp = if nuclear { 50 } else { 1 };
         s.game.systems.air.aircraft.insert(
             a,
             Aircraft {
@@ -2204,9 +2204,15 @@ fn intercepted_air_strike_and_bomber_device_do_not_stamp_or_damage_sites() {
         s.execute(PlayerId(0), Command::System(SystemCommand::Air(command)))
             .unwrap();
         let after = view(&s, S::District(d));
-        assert_eq!(after.inner_hp, before.inner_hp);
-        assert_eq!(after.damage, before.damage);
-        assert_eq!(after.last_damage_turn, before.last_damage_turn);
+        if nuclear {
+            assert_eq!(after.inner_hp, before.inner_hp);
+            assert_eq!(after.damage, before.damage);
+            assert_eq!(after.last_damage_turn, before.last_damage_turn);
+        } else {
+            assert_eq!(after.inner_hp, before.inner_hp - 1);
+            assert!(after.damage > before.damage);
+            assert_eq!(after.last_damage_turn, Some(s.game.turn));
+        }
         assert_eq!(s.game.systems.air.detonations, 0);
     }
 }
@@ -2392,6 +2398,12 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
         .unwrap()
         .buildings
         .install("research_lab".into());
+    // Keep this comparison about infrastructure yields rather than specialist jobs.
+    let city = s.game.cities.get_mut(c).unwrap();
+    city.workforce = Some(c6_sim::city_economy::Workforce {
+        unassigned: city.population,
+        ..Default::default()
+    });
     let before_power = environment::preview_power(&s.rules, &s.game, PlayerId(1)).0[&c].supplied;
     assert!(before_power > 0);
     let before_production = query::city_yields(&s.rules, &s.game, c).production;

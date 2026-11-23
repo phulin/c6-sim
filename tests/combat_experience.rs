@@ -565,11 +565,16 @@ fn air_kills_and_fighter_interception_preserve_opponent_kind() {
             target: Target::Unit(target),
         };
         air::validate(&r, &g, PlayerId(1), &strike).unwrap();
+        let mut expected = g.rng.clone();
+        for _ in 0..3 {
+            expected.gameplay.below(12);
+        }
         air::apply(&r, &mut g, PlayerId(1), strike);
         assert!(!g.units.contains(bomber));
         let gain = g.units.get(fighter).unwrap().experience - 15;
         assert_eq!(gain, if kind == PlayerKind::FreeCities { 1 } else { 7 });
-        assert_eq!(g.units.get(target).unwrap().hp, 100);
+        assert!(!g.units.contains(target));
+        assert_eq!(g.rng, expected);
     }
 }
 

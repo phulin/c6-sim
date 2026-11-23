@@ -428,6 +428,18 @@ fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
             .players
             .get_mut(actor)
             .unwrap()
+            .met
+            .insert(city_state);
+        sim.game
+            .players
+            .get_mut(city_state)
+            .unwrap()
+            .met
+            .insert(actor);
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
             .envoys
             .insert(city_state, 3);
         sim.game
