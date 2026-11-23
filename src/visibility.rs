@@ -413,7 +413,9 @@ pub(crate) fn refresh_visibility_for_owners(
 }
 
 /// Changed entity plots update observers whose own visibility stays fixed.
-/// The caller also ensures board geometry and natural wonder placement are unchanged.
+/// The caller starts from published discovery records and supplies every owner
+/// whose sight or home-continent source may have changed. Board geometry,
+/// continent assignments, and Natural Wonder placement must be unchanged.
 pub(crate) fn refresh_visibility_for_changes(
     rules: &crate::rules::Ruleset,
     game: &mut Game,
@@ -750,6 +752,7 @@ fn refresh(
     let mut passage_players = BTreeSet::new();
     let mut cliff_sight = None;
     let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
+    let mut geography_observers = Vec::with_capacity(observers.len());
     for sight in observers {
         let id = sight.actor;
         let detects_in_passage =
@@ -757,6 +760,10 @@ fn refresh(
         let partners = sight.partners();
         let passage_for_player =
             passage.filter(|p| id == p.actor || partners.clone().any(|partner| partner == p.actor));
+        // A moved unit can supply a home continent even when its sight stays fixed.
+        if changed_entities.is_none() || sight.recalculate || passage_for_player.is_some() {
+            geography_observers.push(id);
+        }
         let new_visible = sight.recalculate.then(|| {
             let base = base_sight.get_mut(&id).expect("recalculated sight owner");
             // Partners can still need the frozen base after its owner publishes sight.
@@ -963,6 +970,7 @@ fn refresh(
     crate::geography::refresh_discoveries_with_passage(
         rules,
         game,
+        geography_observers,
         passage,
         &passage_players,
         &journey_sight,
@@ -1854,6 +1862,170 @@ mod tests {
         move_and_compare(&mut game, &mut sites, destination, start);
         move_and_compare(&mut game, &mut sites, start, destination);
         assert!(!game.players.get(actor).unwrap().visible.contains(&beyond));
+    }
+
+    #[test]
+    fn scoped_discovery_sets_a_moved_home_source_without_new_sight() {
+        use crate::geography::ContinentId;
+
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let actor = PlayerId(0);
+        let (from, to) = (PlotId(1), PlotId(2));
+        let continent = ContinentId(0);
+        game.systems.geography.continents.insert(to, continent);
+        game.systems
+            .geography
+            .continent_names
+            .insert(continent, "Home".into());
+        let unit = add_sight_unit(&mut game, actor, from, "spy");
+        let mut sites = intelligence::Sites::default();
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
+        assert!(game.players.get(actor).unwrap().visible.is_empty());
+        assert_eq!(
+            game.systems.geography.knowledge[&actor].home_continent,
+            None
+        );
+
+        game.units.get_mut(unit).unwrap().plot = to;
+        let mut full = game.clone();
+        refresh_visibility_with_passage(&rules, &mut full, None, &[unit]);
+        assert!(refresh_visibility_for_changes(
+            &rules,
+            &mut game,
+            None,
+            &BTreeSet::from([actor]),
+            &BTreeSet::from([from, to]),
+            &[unit],
+            &mut sites,
+        ));
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&full).unwrap()
+        );
+        assert!(game.players.get(actor).unwrap().visible.is_empty());
+        assert_eq!(
+            game.systems.geography.knowledge[&actor].home_continent,
+            Some(continent)
+        );
+    }
+
+    #[test]
+    fn scoped_geography_preserves_discovery_order_and_retired_memory_during_passage() {
+        use crate::geography::{Discovery, NaturalWonder, WonderId, WonderInstance};
+
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (actor, ally, rival) = (PlayerId(0), PlayerId(1), PlayerId(2));
+        let (from, to, waypoint) = (PlotId(1), PlotId(2), PlotId(9));
+        let (retired, discovered) = (WonderId(0), WonderId(1));
+        let (retired_plot, discovered_plot) = (PlotId(10), PlotId(8));
+        let scout = add_sight_unit(&mut game, actor, retired_plot, "scout");
+        add_sight_unit(&mut game, ally, PlotId(0), "warrior");
+        add_sight_unit(&mut game, rival, PlotId(17), "warrior");
+        game.systems.diplomacy.alliances.insert(
+            1,
+            crate::diplomacy::Alliance {
+                a: actor,
+                b: ally,
+                kind: crate::diplomacy::AllianceKind::Military,
+                experience: 8000,
+                until: game.turn + 5,
+                boost_elapsed: 0,
+            },
+        );
+        game.systems.geography.wonders.insert(
+            retired,
+            WonderInstance {
+                kind: NaturalWonder::FountainOfYouth,
+                tiles: BTreeSet::from([retired_plot]),
+            },
+        );
+        refresh_visibility(&rules, &mut game);
+
+        game.units.get_mut(scout).unwrap().plot = from;
+        crate::geography::remove_wonder(&mut game, retired);
+        game.systems.geography.wonders.insert(
+            discovered,
+            WonderInstance {
+                kind: NaturalWonder::ChocolateHills,
+                tiles: BTreeSet::from([discovered_plot]),
+            },
+        );
+        let mut sites = intelligence::Sites::default();
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
+        let history = game.systems.geography.discoveries.len();
+        let experience = game.units.get(scout).unwrap().experience;
+        for observer in [actor, ally] {
+            assert_eq!(
+                crate::geography::known_natural_wonder_at(&game, observer, retired_plot),
+                Some((retired, NaturalWonder::FountainOfYouth))
+            );
+        }
+
+        game.units.get_mut(scout).unwrap().plot = to;
+        let passage = PassageSight {
+            actor,
+            participants: vec![scout],
+            waypoints: vec![crate::query::movement::TransitWaypoint {
+                plot: waypoint,
+                embarked: 0,
+            }],
+        };
+        let mut full = game.clone();
+        refresh_visibility_with_passage(&rules, &mut full, Some(&passage), &[scout]);
+        assert!(refresh_visibility_for_changes(
+            &rules,
+            &mut game,
+            Some(&passage),
+            &BTreeSet::from([actor]),
+            &BTreeSet::from([from, to]),
+            &[scout],
+            &mut sites,
+        ));
+
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&full).unwrap()
+        );
+        assert_eq!(
+            &game.systems.geography.discoveries[history..],
+            &[
+                Discovery::NaturalWonder {
+                    player: actor,
+                    wonder: discovered,
+                    first: true
+                },
+                Discovery::NaturalWonder {
+                    player: ally,
+                    wonder: discovered,
+                    first: false
+                },
+            ],
+        );
+        assert!(game.units.get(scout).unwrap().experience > experience);
+        for observer in [actor, ally] {
+            assert_eq!(
+                crate::geography::known_natural_wonder_at(&game, observer, retired_plot),
+                None
+            );
+            assert!(
+                !game
+                    .players
+                    .get(observer)
+                    .unwrap()
+                    .visible
+                    .contains(&discovered_plot)
+            );
+            assert_eq!(
+                crate::geography::known_natural_wonder_at(&game, observer, discovered_plot),
+                Some((discovered, NaturalWonder::ChocolateHills))
+            );
+        }
+        assert_eq!(
+            crate::geography::known_natural_wonder_at(&game, rival, discovered_plot),
+            None
+        );
     }
 
     #[test]

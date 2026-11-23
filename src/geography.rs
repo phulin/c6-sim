@@ -1567,7 +1567,15 @@ fn grant_unit_abilities(
         .extend(gifts);
 }
 pub fn refresh_discoveries(rules: &Ruleset, game: &mut Game) {
-    refresh_discoveries_with_passage(rules, game, None, &BTreeSet::new(), &BTreeSet::new());
+    let observers = game.players.ids().collect();
+    refresh_discoveries_with_passage(
+        rules,
+        game,
+        observers,
+        None,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+    );
 }
 
 /// The satellite charts every Natural Wonder in stable ID order.
@@ -1631,6 +1639,7 @@ fn register_natural_wonder_discovery(
 pub(crate) fn refresh_discoveries_with_passage(
     rules: &Ruleset,
     game: &mut Game,
+    observers: Vec<PlayerId>,
     passage: Option<&crate::visibility::PassageSight>,
     passage_players: &BTreeSet<PlayerId>,
     journey_sight: &BTreeSet<PlotId>,
@@ -1650,8 +1659,7 @@ pub(crate) fn refresh_discoveries_with_passage(
         .geography
         .fjord_visits
         .retain(|id, _| game.units.get(*id).is_some());
-    let players: Vec<_> = game.players.ids().collect();
-    for actor in players {
+    for actor in observers {
         let p = game.players.get(actor).unwrap();
         let major = p.kind == PlayerKind::Major;
         let journey = passage_players.contains(&actor).then_some(journey_sight);
