@@ -1391,24 +1391,42 @@ pub(crate) fn apply_fallout_damage(rules: &Ruleset, game: &mut Game, actor: Play
     }
 }
 
-pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) {
-    let plot = game.units.get(id).and_then(|unit| {
-        if unit.kind == "spy" {
-            crate::espionage::deployed_plot(game, id)
-        } else {
-            Some(unit.plot)
-        }
-    });
-    if !plot.is_some_and(|plot| fallout_at(game, plot)) {
-        return;
+pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) -> bool {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let Some(unit) = game.units.get(id) else {
+        return false;
+    };
+    let plot = if unit.kind == "spy" {
+        crate::espionage::deployed_plot(game, id)
+    } else if stock && let Some(aircraft) = game.systems.air.aircraft.get(&id) {
+        aircraft
+            .patrol
+            .or_else(|| base_details(rules, game, aircraft.base, true).map(|(_, plot, _)| plot))
+    } else {
+        Some(unit.plot)
+    };
+    if !plot
+        .is_some_and(|plot| (!stock || game.board.get(plot).is_some()) && fallout_at(game, plot))
+    {
+        return false;
     }
-    let u = game.units.get_mut(id).unwrap();
-    u.hp -= 50;
-    u.recovery_eligible = Some(false);
-    if u.hp <= 0 {
+    let unit = game.units.get_mut(id).unwrap();
+    unit.recovery_eligible = Some(false);
+    if stock && unit.kind == "giant_death_robot" {
+        return false;
+    }
+    unit.hp -= 50;
+    if unit.hp > 0 {
+        return false;
+    }
+    if stock {
+        crate::lifecycle::mark_fallout_casualty(rules, game, id);
+    } else {
         remove_unit(rules, game, id);
     }
+    true
 }
+
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     if rules.id == crate::content::STOCK_RULESET_ID {
         let expired: Vec<_> = game

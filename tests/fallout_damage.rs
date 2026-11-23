@@ -2,7 +2,7 @@ use c6_sim::{
     MovementPoints, Simulator, air,
     engine::Command,
     ids::{PlayerId, PlotId, UnitId},
-    model::{Game, Player, PlayerKind, Unit},
+    model::{District, Game, Player, PlayerKind, Production, StandingOrder, Terrain, Unit},
     query::is_passable_land,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -30,6 +30,7 @@ fn fixture(city_states: u32, barbarians: bool) -> Simulator {
         .iter_mut()
         .filter(|(_, p)| p.kind == PlayerKind::Major)
     {
+        player.gold = 100_000;
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
     }
@@ -176,8 +177,18 @@ fn fallout_damages_city_states_and_free_cities_and_spares_barbarians() {
         watched.push((owner, id));
     }
 
+    let barbarian_guard = watched
+        .iter()
+        .find(|&&(owner, _)| owner == barbarians)
+        .unwrap()
+        .1;
     for actor in [FIRST, SECOND, city_state, barbarians, free_cities] {
         assert_eq!(sim.game.active_player, actor);
+        if actor == free_cities {
+            let guard = sim.game.units.get_mut(barbarian_guard).unwrap();
+            guard.standing_order = StandingOrder::Hold;
+            guard.fortified_turns = 0;
+        }
         for &(_, id) in &watched {
             assert_eq!(sim.game.units.get(id).unwrap().hp, 100);
         }
@@ -187,6 +198,10 @@ fn fallout_damages_city_states_and_free_cities_and_spares_barbarians() {
         let expected = if owner == barbarians { 100 } else { 50 };
         assert_eq!(sim.game.units.get(id).unwrap().hp, expected);
     }
+    assert_eq!(
+        sim.game.units.get(barbarian_guard).unwrap().standing_order,
+        StandingOrder::Hold
+    );
 }
 
 #[test]
@@ -206,4 +221,292 @@ fn either_source_can_outlast_the_other() {
         air::on_player_turn(&sim.rules, &mut sim.game, FIRST);
         assert_eq!(sim.game.units.get(guard).unwrap().hp, expected_hp);
     }
+}
+
+fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId, hp: i32) -> UnitId {
+    let id = game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot,
+        hp,
+        ..Unit::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn close_round(sim: &mut Simulator) {
+    sim.execute(FIRST, Command::EndTurn).unwrap();
+    sim.execute(SECOND, Command::EndTurn).unwrap();
+}
+
+#[test]
+fn carrier_death_reclaims_only_cargo_slots_still_ahead_in_the_pass() {
+    let mut sim = fixture(0, false);
+    let coast = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| sim.game.board.get(plot).unwrap().terrain == Terrain::Coast)
+        .unwrap();
+    let patrol = sim.game.board.neighbors(coast)[0];
+    let placeholder = add_unit(&mut sim.game, SECOND, "builder", patrol, 100);
+    let carrier = add_unit(&mut sim.game, SECOND, "aircraft_carrier", coast, 50);
+    let deployed = add_unit(&mut sim.game, SECOND, "fighter", patrol, 100);
+    sim.game.units.remove(placeholder).unwrap();
+    sim.game
+        .players
+        .get_mut(SECOND)
+        .unwrap()
+        .units
+        .retain(|&id| id != placeholder);
+    let parked = add_unit(&mut sim.game, SECOND, "fighter", coast, 100);
+    assert!(parked > deployed);
+    for (id, patrol) in [(parked, None), (deployed, Some(patrol))] {
+        sim.game.systems.air.aircraft.insert(
+            id,
+            air::Aircraft {
+                base: air::Base::Carrier(carrier),
+                patrol,
+            },
+        );
+    }
+    let before = serde_json::to_value(&sim.game.units).unwrap();
+    let slots = before["owner_rosters"]["1"]["slots"].as_array().unwrap();
+    let slot_of = |id| {
+        slots
+            .iter()
+            .position(|value| value == &serde_json::json!(id))
+            .unwrap()
+    };
+    let (parked_slot, carrier_slot, deployed_slot) =
+        (slot_of(parked), slot_of(carrier), slot_of(deployed));
+    assert!(parked_slot < carrier_slot && carrier_slot < deployed_slot);
+    let until = sim.game.turn + 1;
+    reactor_fallout(&mut sim.game, coast, until);
+
+    close_round(&mut sim);
+
+    for id in [parked, carrier, deployed] {
+        assert!(!sim.game.units.contains(id));
+        assert!(!sim.game.players.get(SECOND).unwrap().units.contains(&id));
+        assert!(!sim.game.systems.air.aircraft.contains_key(&id));
+    }
+    let after = serde_json::to_value(&sim.game.units).unwrap();
+    let roster = &after["owner_rosters"]["1"];
+    assert_eq!(
+        roster["slots"][parked_slot]["id"],
+        serde_json::json!(parked)
+    );
+    assert_eq!(roster["slots"][parked_slot]["unit"]["hp"], 50);
+    assert_eq!(
+        roster["slots"][carrier_slot]["id"],
+        serde_json::json!(carrier)
+    );
+    assert!(roster["slots"][deployed_slot].is_null());
+    assert_eq!(roster["released"], serde_json::json!([deployed_slot]));
+
+    let replacement = add_unit(&mut sim.game, SECOND, "builder", patrol, 100);
+    let after_replacement = serde_json::to_value(&sim.game.units).unwrap();
+    assert_eq!(
+        after_replacement["owner_rosters"]["1"]["slots"][deployed_slot],
+        serde_json::json!(replacement)
+    );
+
+    let saved = serde_json::to_vec(&sim.game).unwrap();
+    sim.game = serde_json::from_slice(&saved).unwrap();
+    close_round(&mut sim);
+    let later = serde_json::to_value(&sim.game.units).unwrap();
+    let roster = &later["owner_rosters"]["1"];
+    assert!(roster["slots"][parked_slot].is_null());
+    assert!(roster["slots"][carrier_slot].is_null());
+    assert_eq!(
+        roster["released"],
+        serde_json::json!([parked_slot, carrier_slot])
+    );
+}
+
+#[test]
+fn stock_fallout_clears_giant_death_robot_healing_despite_full_resistance() {
+    let mut sim = fixture(0, false);
+    let plots: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&id| {
+            let plot = sim.game.board.get(id).unwrap();
+            plot.owner.is_none()
+                && is_passable_land(plot)
+                && !sim.game.units.iter().any(|(_, unit)| unit.plot == id)
+        })
+        .take(2)
+        .collect();
+    let exposed = add_unit(&mut sim.game, SECOND, "giant_death_robot", plots[0], 75);
+    let safe = add_unit(&mut sim.game, SECOND, "giant_death_robot", plots[1], 75);
+    for id in [exposed, safe] {
+        let unit = sim.game.units.get_mut(id).unwrap();
+        unit.recovery_eligible = Some(true);
+        unit.standing_order = StandingOrder::Hold;
+    }
+    sim.game
+        .players
+        .get_mut(SECOND)
+        .unwrap()
+        .resources
+        .insert("uranium".into(), 100);
+    let until = sim.game.turn + 1;
+    reactor_fallout(&mut sim.game, plots[0], until);
+
+    close_round(&mut sim);
+
+    let unit = sim.game.units.get(exposed).unwrap();
+    assert_eq!(unit.hp, 75);
+    assert_eq!(unit.recovery_eligible, Some(false));
+    assert_eq!(unit.standing_order, StandingOrder::None);
+    assert!(sim.game.units.get(safe).unwrap().hp > 75);
+}
+
+#[test]
+fn fallout_exposes_aircraft_at_their_current_base_or_patrol_plot() {
+    let mut sim = fixture(0, false);
+    let coast = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| sim.game.board.get(plot).unwrap().terrain == Terrain::Coast)
+        .unwrap();
+    let neighbors = sim.game.board.neighbors(coast);
+    let clean = *neighbors
+        .iter()
+        .find(|&&plot| {
+            matches!(
+                sim.game.board.get(plot).unwrap().terrain,
+                Terrain::Coast | Terrain::Ocean
+            )
+        })
+        .unwrap();
+    let irradiated = neighbors.into_iter().find(|&plot| plot != clean).unwrap();
+    let carrier = add_unit(&mut sim.game, SECOND, "aircraft_carrier", coast, 100);
+    let carrier_two = add_unit(&mut sim.game, SECOND, "aircraft_carrier", clean, 100);
+    let parked = add_unit(&mut sim.game, SECOND, "fighter", coast, 100);
+    let deployed_from_fallout = add_unit(&mut sim.game, SECOND, "fighter", clean, 100);
+    let deployed_into_fallout = add_unit(&mut sim.game, SECOND, "fighter", irradiated, 100);
+    for (id, base, patrol) in [
+        (parked, carrier, None),
+        (deployed_from_fallout, carrier, Some(clean)),
+        (deployed_into_fallout, carrier_two, Some(irradiated)),
+    ] {
+        sim.game.systems.air.aircraft.insert(
+            id,
+            air::Aircraft {
+                base: air::Base::Carrier(base),
+                patrol,
+            },
+        );
+    }
+    let until = sim.game.turn + 1;
+    reactor_fallout(&mut sim.game, coast, until);
+    reactor_fallout(&mut sim.game, irradiated, until);
+
+    close_round(&mut sim);
+
+    assert_eq!(sim.game.units.get(parked).unwrap().hp, 50);
+    assert_eq!(sim.game.units.get(deployed_from_fallout).unwrap().hp, 100);
+    assert_eq!(sim.game.units.get(deployed_into_fallout).unwrap().hp, 50);
+}
+
+#[test]
+fn fallout_exposes_a_spy_at_the_mission_district_and_spares_a_traveling_spy() {
+    use c6_sim::espionage::{self, Mission, MissionState, Spy};
+
+    let mut sim = fixture(0, false);
+    let settler = unit(&sim.game, FIRST, "settler");
+    sim.execute(
+        FIRST,
+        Command::FoundCity {
+            settler,
+            name: "Spy target".into(),
+        },
+    )
+    .unwrap();
+    let city = sim.game.players.get(FIRST).unwrap().capital.unwrap();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let district_plot = sim
+        .game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .find(|&plot| {
+            let tile = sim.game.board.get(plot).unwrap();
+            tile.owner == Some(FIRST) && is_passable_land(tile)
+        })
+        .unwrap();
+    let district = sim.game.districts.insert(District {
+        city,
+        plot: district_plot,
+        kind: "commercial_hub".into(),
+        ..District::default()
+    });
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    sim.game.board.get_mut(district_plot).unwrap().district = Some(district);
+    c6_sim::production::select(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        Production::Unit("warrior".into()),
+    )
+    .unwrap();
+
+    let active = add_unit(&mut sim.game, SECOND, "spy", center, 100);
+    let traveling = add_unit(&mut sim.game, SECOND, "spy", district_plot, 100);
+    sim.game.units.get_mut(traveling).unwrap().movement = MovementPoints::ONE;
+    let observed_city = sim.game.board.get(center).unwrap().clone();
+    let guest = sim.game.players.get_mut(SECOND).unwrap();
+    guest.met.insert(FIRST);
+    guest.known_plots.insert(center, observed_city);
+    let due = sim.game.turn + 4;
+    sim.game.systems.espionage.spies.insert(
+        active,
+        Spy {
+            owner: SECOND,
+            level: 1,
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            promotion_offers: Default::default(),
+            status: MissionState::Active {
+                city,
+                owner: FIRST,
+                district: Some(district),
+                mission: Mission::SiphonFunds,
+                due,
+            },
+            intel: Vec::new(),
+        },
+    );
+    espionage::apply(
+        &sim.rules,
+        &mut sim.game,
+        SECOND,
+        espionage::Command::Travel {
+            spy: traveling,
+            city,
+        },
+    );
+    let until = sim.game.turn + 1;
+    reactor_fallout(&mut sim.game, district_plot, until);
+
+    close_round(&mut sim);
+
+    assert_eq!(sim.game.units.get(active).unwrap().hp, 50);
+    assert_eq!(sim.game.units.get(traveling).unwrap().hp, 100);
+    assert!(matches!(
+        sim.game.systems.espionage.spies[&traveling].status,
+        MissionState::Traveling { .. }
+    ));
 }

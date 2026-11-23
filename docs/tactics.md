@@ -48,6 +48,8 @@ The simulator offers landings based on disclosed occupants. A concealed first bl
 
 In stock play a conventional strike or strategic bombing mission can draw both a Fighter patrol and anti-air fire from land units or ships. Each reaction favors eligible units on the target plot, then considers strength on the six neighboring plots. Units from other players can react even in peacetime. Adjacent units of the responder's owner and reaction type contribute based on their remaining health. Fighter patrols can respond repeatedly. A conventional strike still hits its selected target if the aircraft is destroyed. Strategic bombing of improvements, districts and buildings requires the bomber to survive with at least half health, or with any remaining health with Superfortress.
 
+Fatal stock Fallout damage removes units from the map immediately. If a carrier dies, its paired aircraft are also lost, including aircraft still paired while deployed. The round-close pass visits units in owner slot order and releases only slots already marked for destruction when visited.
+
 Nuclear projects unlock and stock devices. Launch consumes the relevant inventory and resolves interception, damage, fallout and any diplomatic consequences. Appropriate worker operations can clean fallout.
 
 An intercepted nuclear delivery can accrue War Weariness. Detonation can declare war before the battle result is recorded. The target tile's owner supplies the defending side, and units and owners elsewhere in the blast do not contribute to the battle's War Weariness.

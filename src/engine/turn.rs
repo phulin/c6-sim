@@ -1047,53 +1047,62 @@ fn settle_fortification(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
 }
 
 fn settle_round_end(rules: &Ruleset, game: &mut Game) {
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let players: Vec<_> = living_players(game).collect();
-    let mut changed_sight = BTreeSet::new();
-    for owner in players {
-        if stock {
-            game.units.release_delayed_owner_slots(owner);
-        }
-        let player = game.players.get(owner).unwrap();
-        let kind = player.kind;
-        for id in player.units.clone() {
-            if kind != PlayerKind::Barbarian {
-                let at_risk_sight_source = stock
-                    && game
-                        .units
-                        .get(id)
-                        .is_some_and(|unit| crate::air::fallout_at(game, unit.plot))
-                    && crate::visibility::unit_sight(rules, game, id).is_some();
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        for owner in living_players(game).collect::<Vec<_>>() {
+            let player = game.players.get(owner).unwrap();
+            if player.kind == PlayerKind::Barbarian {
+                continue;
+            }
+            for id in player.units.clone() {
                 crate::air::apply_unit_fallout(rules, game, id);
-                if at_risk_sight_source && !game.units.contains(id) {
-                    changed_sight.insert(owner);
-                }
                 if let Some(hp) = recovered_unit_health(rules, game, id) {
-                    let unit = game.units.get_mut(id).unwrap();
-                    unit.hp = hp;
-                    if stock && hp == 100 {
-                        crate::unit_orders::wake_after_round_healing(rules, unit);
-                    }
+                    game.units.get_mut(id).unwrap().hp = hp;
                 }
-            }
-            if stock && let Some(unit) = game.units.get_mut(id) {
-                crate::unit_orders::release_round_waiting(unit, kind == PlayerKind::Major);
             }
         }
-        if stock {
-            let sites = crate::fortifications::stock_garrison_recovery_sites(game, owner);
-            if !sites.is_empty() && !changed_sight.is_empty() {
-                crate::visibility::refresh_visibility_for_owners(
-                    rules,
-                    game,
-                    None,
-                    &std::mem::take(&mut changed_sight),
-                    &[],
-                );
+        return;
+    }
+
+    let mut changed_sight = BTreeSet::new();
+    for owner in game.players.ids().collect::<Vec<_>>() {
+        let player = game.players.get(owner).unwrap();
+        if !player.alive {
+            continue;
+        }
+        let kind = player.kind;
+        let mut close = game.units.begin_owner_unit_close(owner);
+        while let Some(id) = close.next_live(&game.units) {
+            if kind == PlayerKind::Barbarian {
+                continue;
             }
-            for site in sites {
-                crate::fortifications::recover_inner(rules, game, site);
+            if crate::air::apply_unit_fallout(rules, game, id) {
+                changed_sight.insert(owner);
+                continue;
             }
+            if let Some(hp) = recovered_unit_health(rules, game, id) {
+                let unit = game.units.get_mut(id).unwrap();
+                unit.hp = hp;
+                if hp == 100 {
+                    crate::unit_orders::wake_after_round_healing(rules, unit);
+                }
+            }
+            let unit = game.units.get_mut(id).unwrap();
+            crate::unit_orders::release_round_waiting(unit, kind == PlayerKind::Major);
+        }
+        close.finish(&mut game.units);
+
+        let sites = crate::fortifications::stock_garrison_recovery_sites(game, owner);
+        if !sites.is_empty() && !changed_sight.is_empty() {
+            crate::visibility::refresh_visibility_for_owners(
+                rules,
+                game,
+                None,
+                &std::mem::take(&mut changed_sight),
+                &[],
+            );
+        }
+        for site in sites {
+            crate::fortifications::recover_inner(rules, game, site);
         }
     }
 }

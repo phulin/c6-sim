@@ -1348,13 +1348,42 @@ impl OwnerUnitRoster {
         }
         true
     }
+}
 
-    fn release_held(&mut self) {
-        for (slot, entry) in self.slots.iter_mut().enumerate() {
-            if matches!(entry, Some(OwnerUnitSlot::Held { .. })) {
-                *entry = None;
-                self.released.push(slot);
+/// One bounded owner pass, with reclamation deferred until after its final slot.
+pub(crate) struct OwnerUnitClose {
+    owner: PlayerId,
+    remaining: std::ops::Range<usize>,
+    delayed: Vec<usize>,
+}
+
+impl OwnerUnitClose {
+    /// Check each slot against current state because visiting a unit can kill its cargo.
+    pub(crate) fn next_live(&mut self, units: &UnitStore) -> Option<UnitId> {
+        let roster = units.owner_rosters.get(&self.owner)?;
+        for slot in self.remaining.by_ref() {
+            match &roster.slots[slot] {
+                Some(OwnerUnitSlot::Live(id)) => return Some(*id),
+                Some(OwnerUnitSlot::Held { .. }) => self.delayed.push(slot),
+                None => {}
             }
+        }
+        None
+    }
+
+    pub(crate) fn finish(self, units: &mut UnitStore) {
+        debug_assert!(self.remaining.is_empty());
+        if self.delayed.is_empty() {
+            return;
+        }
+        let roster = units.owner_rosters.get_mut(&self.owner).unwrap();
+        for slot in self.delayed {
+            debug_assert!(matches!(
+                roster.slots[slot],
+                Some(OwnerUnitSlot::Held { .. })
+            ));
+            roster.slots[slot] = None;
+            roster.released.push(slot);
         }
     }
 }
@@ -1686,15 +1715,15 @@ impl UnitStore {
         }
     }
 
-    /// Round-close cleanup releases this owner's delayed records in ascending slot order.
-    pub(crate) fn release_delayed_owner_slots(&mut self, owner: PlayerId) {
-        if self.owner_rosters.get(&owner).is_some_and(|roster| {
-            roster
-                .slots
-                .iter()
-                .any(|slot| matches!(slot, Some(OwnerUnitSlot::Held { .. })))
-        }) {
-            self.owner_rosters.get_mut(&owner).unwrap().release_held();
+    pub(crate) fn begin_owner_unit_close(&self, owner: PlayerId) -> OwnerUnitClose {
+        let end = self
+            .owner_rosters
+            .get(&owner)
+            .map_or(0, |roster| roster.slots.len());
+        OwnerUnitClose {
+            owner,
+            remaining: 0..end,
+            delayed: Vec::new(),
         }
     }
 
@@ -2934,14 +2963,20 @@ mod owner_unit_roster_tests {
                 (replacement, owner, false, 0)
             ],
         );
-        units.release_delayed_owner_slots(recipient);
+        let mut close = units.begin_owner_unit_close(recipient);
+        assert_eq!(close.next_live(&units), Some(third));
+        assert_eq!(close.next_live(&units), None);
+        close.finish(&mut units);
         assert_eq!(
             units
                 .units_for_owner_in_slot_order_including_held(owner)
                 .count(),
             4
         );
-        units.release_delayed_owner_slots(owner);
+        let mut close = units.begin_owner_unit_close(owner);
+        assert_eq!(close.next_live(&units), Some(replacement));
+        assert_eq!(close.next_live(&units), None);
+        close.finish(&mut units);
         let reused_last = units.insert(resident(owner));
         let reused_second = units.insert(resident(owner));
         assert_eq!(

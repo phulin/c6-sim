@@ -41,6 +41,28 @@ pub(crate) fn remove_unit_with_delayed_owner_slot(rules: &Ruleset, game: &mut Ga
     remove_unit_core(rules, game, unit, held);
 }
 
+/// Stock Fallout destroys same-owner pairing children before marking their carrier.
+pub(crate) fn mark_fallout_casualty(rules: &Ruleset, game: &mut Game, unit: UnitId) {
+    let Some(owner) = game.units.get(unit).map(|unit| unit.owner) else {
+        return;
+    };
+    let cargo: Vec<_> = game
+        .systems
+        .air
+        .aircraft
+        .iter()
+        .filter_map(|(&id, aircraft)| {
+            (aircraft.base == crate::air::Base::Carrier(unit)
+                && game.units.get(id).is_some_and(|child| child.owner == owner))
+            .then_some(id)
+        })
+        .collect();
+    for child in cargo {
+        mark_fallout_casualty(rules, game, child);
+    }
+    remove_unit_with_delayed_owner_slot(rules, game, unit);
+}
+
 pub(crate) fn stock_held_unit_facts(
     rules: &Ruleset,
     game: &Game,
