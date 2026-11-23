@@ -185,12 +185,34 @@ impl<'de> Deserialize<'de> for PolicyCatalog {
     }
 }
 
-/// Installed cards serialized as a lexical array of policy keys.
+/// Installed cards stored as catalog IDs when bound and serialized by policy key.
 #[derive(Clone, Default)]
 pub struct InstalledPolicies {
     names: Option<Arc<PolicyNames>>,
     ids: Vec<PolicyId>,
     named: Vec<Key>,
+    layout: Option<PolicyLayout>,
+}
+
+#[derive(Clone, Debug)]
+struct PolicyLayout {
+    /// Military, Economic, Diplomatic, and Wildcard positions with trailing vacancies omitted.
+    /// Occupied positions point into the lexical key order of the installed cards.
+    slots: [Vec<Option<usize>>; 4],
+    effects_detached: bool,
+    unassigned_active: Vec<Key>,
+    buffered_slots: Option<[Vec<Option<Key>>; 4]>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SlottedPolicies<K> {
+    slots: [Vec<Option<K>>; 4],
+    #[serde(default)]
+    effects_detached: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unassigned_active: Vec<Key>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    buffered_slots: Option<[Vec<Option<Key>>; 4]>,
 }
 
 impl InstalledPolicies {
@@ -208,27 +230,36 @@ impl InstalledPolicies {
     }
 
     pub fn insert(&mut self, key: Key) -> bool {
-        match self.id(&key) {
+        let inserted = match self.id(&key) {
             Some(id) => insert_sorted(&mut self.ids, id),
             None => insert_sorted(&mut self.named, key),
+        };
+        if inserted {
+            self.layout = None;
         }
+        inserted
     }
 
     pub fn remove<Q: Ord + ?Sized>(&mut self, key: &Q) -> bool
     where
         Key: Borrow<Q>,
     {
-        match self.id(key) {
+        let removed = match self.id(key) {
             Some(id) => remove_at(&mut self.ids, |ids| ids.binary_search(&id)),
             None => remove_at(&mut self.named, |names| {
                 names.binary_search_by(|name| name.borrow().cmp(key))
             }),
+        };
+        if removed {
+            self.layout = None;
         }
+        removed
     }
 
     pub fn clear(&mut self) {
         self.ids.clear();
         self.named.clear();
+        self.layout = None;
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&Key) -> bool) {
@@ -275,10 +306,7 @@ impl InstalledPolicies {
             .is_some_and(|domain| Arc::ptr_eq(domain, &catalog.names))
     }
 
-    pub(crate) fn from_keys<'a>(
-        catalog: &PolicyCatalog,
-        keys: impl IntoIterator<Item = &'a Key>,
-    ) -> Self {
+    fn from_keys<'a>(catalog: &PolicyCatalog, keys: impl IntoIterator<Item = &'a Key>) -> Self {
         let mut bound = Self {
             names: Some(Arc::clone(&catalog.names)),
             ..Self::default()
@@ -296,9 +324,112 @@ impl InstalledPolicies {
         bound
     }
 
+    pub(crate) fn from_slots(
+        catalog: &PolicyCatalog,
+        slots: [Vec<Option<&Key>>; 4],
+        effects_detached: bool,
+        unassigned_active: Vec<Key>,
+    ) -> Self {
+        let mut installed = Self::from_keys(catalog, slots.iter().flatten().flatten().copied());
+        installed.record_slots(slots, effects_detached, unassigned_active);
+        installed
+    }
+
+    fn record_slots(
+        &mut self,
+        slots: [Vec<Option<&Key>>; 4],
+        effects_detached: bool,
+        mut unassigned_active: Vec<Key>,
+    ) {
+        let lexical: Vec<_> = self.iter().collect();
+        let mut slots = slots.map(|group| {
+            group
+                .into_iter()
+                .map(|key| {
+                    key.map(|key| {
+                        lexical
+                            .binary_search(&key)
+                            .expect("assigned policy is installed")
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        for group in &mut slots {
+            while group.last() == Some(&None) {
+                group.pop();
+            }
+        }
+        unassigned_active.sort_unstable();
+        self.layout = Some(PolicyLayout {
+            slots,
+            effects_detached,
+            unassigned_active,
+            buffered_slots: None,
+        });
+    }
+
+    pub(crate) fn buffer_slots(
+        catalog: &PolicyCatalog,
+        buffered: [Vec<Option<&Key>>; 4],
+        unassigned_active: Vec<Key>,
+    ) -> Self {
+        if buffered.iter().flatten().all(Option::is_none) && unassigned_active.is_empty() {
+            return Self::default();
+        }
+        let mut installed = Self::from_slots(catalog, Default::default(), false, unassigned_active);
+        installed.layout.as_mut().unwrap().buffered_slots =
+            Some(buffered.map(|group| group.into_iter().map(|card| card.cloned()).collect()));
+        installed
+    }
+
+    pub(crate) fn buffered_slots(&self) -> Option<&[Vec<Option<Key>>; 4]> {
+        self.layout.as_ref()?.buffered_slots.as_ref()
+    }
+
+    pub(crate) fn slotted_keys(&self) -> Option<[Vec<Option<&Key>>; 4]> {
+        let layout = self.layout.as_ref()?;
+        let lexical: Vec<_> = self.iter().collect();
+        Some(std::array::from_fn(|i| {
+            layout.slots[i]
+                .iter()
+                .map(|rank| rank.map(|rank| lexical[rank]))
+                .collect()
+        }))
+    }
+
+    pub(crate) fn unassigned_active(&self) -> &[Key] {
+        self.layout
+            .as_ref()
+            .map_or(&[], |layout| layout.unassigned_active.as_slice())
+    }
+
+    pub(crate) fn has_unassigned_active(&self, key: &str) -> bool {
+        self.unassigned_active()
+            .binary_search_by(|name| name.as_str().cmp(key))
+            .is_ok()
+    }
+
+    pub(crate) fn fits_slots(&self, capacity: [u32; 4]) -> bool {
+        self.layout.as_ref().is_none_or(|layout| {
+            layout
+                .slots
+                .iter()
+                .zip(capacity)
+                .all(|(group, capacity)| group.len() <= capacity as usize)
+        })
+    }
+
+    pub(crate) fn effects_detached(&self) -> bool {
+        self.layout
+            .as_ref()
+            .is_some_and(|layout| layout.effects_detached)
+    }
+
     pub(crate) fn bind(&mut self, catalog: &PolicyCatalog) {
         if !self.matches(catalog) {
-            *self = Self::from_keys(catalog, self.iter());
+            let mut rebound = Self::from_keys(catalog, self.iter());
+            rebound.layout = self.layout.take();
+            *self = rebound;
         }
     }
 
@@ -374,12 +505,22 @@ impl<'a> IntoIterator for &'a InstalledPolicies {
 
 impl fmt::Debug for InstalledPolicies {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(slots) = self.slotted_keys() {
+            return f
+                .debug_struct("InstalledPolicies")
+                .field("slots", &slots)
+                .field("effects_detached", &self.effects_detached())
+                .field("unassigned_active", &self.unassigned_active())
+                .field("buffered_slots", &self.buffered_slots())
+                .finish();
+        }
         f.debug_set().entries(self).finish()
     }
 }
 
 impl PartialEq for InstalledPolicies {
     fn eq(&self, other: &Self) -> bool {
+        // This collection compares the assigned key set, independent of its slot layout.
         self.len() == other.len() && self.iter().eq(other)
     }
 }
@@ -423,6 +564,15 @@ impl Extend<Key> for InstalledPolicies {
 
 impl Serialize for InstalledPolicies {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(slots) = self.slotted_keys() {
+            return SlottedPolicies {
+                slots,
+                effects_detached: self.effects_detached(),
+                unassigned_active: self.unassigned_active().to_vec(),
+                buffered_slots: self.buffered_slots().cloned(),
+            }
+            .serialize(serializer);
+        }
         let mut sequence = serializer.serialize_seq(Some(self.len()))?;
         for key in self {
             sequence.serialize_element(key)?;
@@ -433,7 +583,42 @@ impl Serialize for InstalledPolicies {
 
 impl<'de> Deserialize<'de> for InstalledPolicies {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Vec::<Key>::deserialize(deserializer)?.into_iter().collect())
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Keys(Vec<Key>),
+            Slotted(SlottedPolicies<Key>),
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::Keys(keys) => Ok(keys.into_iter().collect()),
+            Wire::Slotted(SlottedPolicies {
+                slots,
+                effects_detached,
+                unassigned_active,
+                buffered_slots,
+            }) => {
+                let assigned = slots.iter().flatten().flatten();
+                let mut installed: Self = assigned.clone().cloned().collect();
+                if installed.len() != assigned.count() {
+                    return Err(serde::de::Error::custom("a policy occupies multiple slots"));
+                }
+                if unassigned_active.iter().collect::<BTreeSet<_>>().len()
+                    != unassigned_active.len()
+                    || unassigned_active.iter().any(|key| installed.contains(key))
+                {
+                    return Err(serde::de::Error::custom("duplicate active policy"));
+                }
+                installed.record_slots(
+                    slots
+                        .each_ref()
+                        .map(|group| group.iter().map(Option::as_ref).collect()),
+                    effects_detached,
+                    unassigned_active,
+                );
+                installed.layout.as_mut().unwrap().buffered_slots = buffered_slots;
+                Ok(installed)
+            }
+        }
     }
 }
 

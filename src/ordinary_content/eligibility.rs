@@ -2,6 +2,8 @@
 use super::*;
 use crate::action_space::{PolicyLoadoutOptions, PolicyOption};
 use crate::culture::{self, Class};
+use crate::model::InstalledPolicies;
+use std::cmp::Reverse;
 
 pub(crate) fn city_condition_references_valid(rules: &Ruleset, condition: &CityCondition) -> bool {
     match condition {
@@ -212,6 +214,15 @@ impl<'a> PolicyAssessment<'a> {
         key: &str,
         definition: Option<&'a PolicyDef>,
     ) -> Result<(), PolicyRejection<'a>> {
+        self.assess_in_context(key, definition, false)
+    }
+
+    fn assess_in_context(
+        &mut self,
+        key: &str,
+        definition: Option<&'a PolicyDef>,
+        carrying: bool,
+    ) -> Result<(), PolicyRejection<'a>> {
         let Self {
             rules,
             game,
@@ -230,8 +241,13 @@ impl<'a> PolicyAssessment<'a> {
                 "policy research or resource requirements unmet",
             ));
         }
-        if !crate::congress::policy_allowed(game, key) {
-            return Err(PolicyRejection::Message("policy blocked by World Congress"));
+        if !carrying {
+            if p.policies.has_unassigned_active(key) {
+                return Err(PolicyRejection::Message("policy already active"));
+            }
+            if !crate::congress::policy_allowed(game, key) {
+                return Err(PolicyRejection::Message("policy blocked by World Congress"));
+            }
         }
         let card = &definition.eligibility;
         if game.world.era < card.min_era || game.world.era > card.max_era {
@@ -263,17 +279,18 @@ impl<'a> PolicyAssessment<'a> {
         if card.government.as_ref().is_some_and(|k| p.government != *k) {
             return Err(PolicyRejection::Message("policy requires its government"));
         }
-        if card
-            .obsolete_by
-            .iter()
-            .filter_map(|k| rules.policies.get(k))
-            .any(|successor| {
-                successor
-                    .requirements
-                    .civic
-                    .as_ref()
-                    .is_some_and(|k| p.civics.contains(k))
-            })
+        if !carrying
+            && card
+                .obsolete_by
+                .iter()
+                .filter_map(|k| rules.policies.get(k))
+                .any(|successor| {
+                    successor
+                        .requirements
+                        .civic
+                        .as_ref()
+                        .is_some_and(|k| p.civics.contains(k))
+                })
         {
             return Err(PolicyRejection::Message("policy is obsolete"));
         }
@@ -322,6 +339,31 @@ pub struct PolicyLoadoutView {
 pub fn policy_slots(rules: &Ruleset, game: &Game, actor: PlayerId) -> Result<[u32; 4], String> {
     policy_slots_at_turn(rules, game, actor, game.turn)
 }
+
+const POLICY_SLOT_KINDS: [PolicySlot; 4] = [
+    PolicySlot::Military,
+    PolicySlot::Economic,
+    PolicySlot::Diplomatic,
+    PolicySlot::Wildcard,
+];
+
+fn government_slot_counts(government: &crate::rules::GovernmentDef) -> [u32; 4] {
+    [
+        government.military_slots,
+        government.economic_slots,
+        government.diplomatic_slots,
+        government.wildcard_slots,
+    ]
+}
+
+fn generic_trait_slots(rules: &Ruleset, player: &Player) -> [u32; 4] {
+    let mut counts = crate::civilization::traits::extra_policy_slots(rules, player);
+    counts[3] -= u32::from(crate::civilization::traits::convert_military_slot(
+        rules, player,
+    ));
+    counts
+}
+
 pub(crate) fn policy_slots_at_turn(
     rules: &Ruleset,
     game: &Game,
@@ -336,38 +378,224 @@ pub(crate) fn policy_slots_at_turn(
         .governments
         .get(&p.government)
         .ok_or("unknown government")?;
-    let extra = crate::civilization::traits::extra_policy_slots(rules, p);
-    let kinds = [
-        PolicySlot::Military,
-        PolicySlot::Economic,
-        PolicySlot::Diplomatic,
-        PolicySlot::Wildcard,
-    ];
-    let mut slots = [
-        gov.military_slots,
-        gov.economic_slots,
-        gov.diplomatic_slots,
-        gov.wildcard_slots,
-    ];
+    let extra = generic_trait_slots(rules, p);
+    let mut slots = government_slot_counts(gov);
     for i in 0..4 {
         slots[i] = slots[i]
             .saturating_add(extra[i])
-            .saturating_add(policy_slot_bonus(rules, game, actor, kinds[i]));
-    }
-    if crate::civilization::traits::convert_military_slot(rules, p) && slots[0] > 0 {
-        slots[0] -= 1;
-    }
-    if crate::civilization::traits::convert_diplomatic_slots(rules, p) {
-        slots[3] = slots[3].saturating_add(slots[2]);
-        slots[2] = 0;
+            .saturating_add(policy_slot_bonus(rules, game, actor, POLICY_SLOT_KINDS[i]));
     }
     slots[3] = slots[3].saturating_add_signed(crate::congress::government_wildcard_delta_at_turn(
         game,
         &p.government,
         turn,
     ));
+    if crate::civilization::traits::convert_military_slot(rules, p) && slots[0] > 0 {
+        slots[0] -= 1;
+        slots[3] = slots[3].saturating_add(1);
+    }
+    if crate::civilization::traits::convert_diplomatic_slots(rules, p) {
+        slots[3] = slots[3].saturating_add(slots[2]);
+        slots[2] = 0;
+    }
     Ok(slots)
 }
+
+fn policy_slot_order(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<(usize, u32)> {
+    let player = game.players.get(actor).unwrap();
+    let Some(government) = player
+        .active_government()
+        .and_then(|key| rules.governments.get(key))
+    else {
+        return Vec::new();
+    };
+    let mut order: Vec<_> = government_slot_counts(government)
+        .into_iter()
+        .enumerate()
+        .collect();
+    order.extend(generic_trait_slots(rules, player).into_iter().enumerate());
+    // Old saves and current wonder ownership do not encode attachment order.
+    order.extend(
+        wonder_effects(rules, game, actor).filter_map(|(_, _, effect)| match effect {
+            WonderEffect::PolicySlot(slot) => Some((policy_slot_index(*slot), 1)),
+            _ => None,
+        }),
+    );
+
+    let wildcard_delta = crate::congress::government_wildcard_delta(game, &player.government);
+    if wildcard_delta > 0 {
+        order.push((3, wildcard_delta as u32));
+    } else {
+        let mut removed = wildcard_delta.unsigned_abs();
+        for (_, count) in order.iter_mut().filter(|(kind, _)| *kind == 3) {
+            let take = (*count).min(removed);
+            *count -= take;
+            removed -= take;
+        }
+    }
+
+    if crate::civilization::traits::convert_military_slot(rules, player)
+        && let Some((_, count)) = order
+            .iter_mut()
+            .rev()
+            .find(|(kind, count)| *kind == 0 && *count > 0)
+    {
+        *count -= 1;
+        order.push((3, 1));
+    }
+    if crate::civilization::traits::convert_diplomatic_slots(rules, player) {
+        let wildcards = order
+            .iter_mut()
+            .filter(|(kind, _)| *kind == 2)
+            .fold(0u32, |sum, (_, count)| {
+                sum.saturating_add(std::mem::take(count))
+            });
+        order.push((3, wildcards));
+    }
+    order
+}
+
+/// Reconstruct physical slots for old saves and assign new name-only commands.
+/// Fill each card's matching slot when available, then use Wildcards.
+fn assign_policy_slots<'a>(
+    rules: &Ruleset,
+    slots: [u32; 4],
+    keys: impl IntoIterator<Item = &'a Key>,
+) -> [Vec<Option<&'a Key>>; 4] {
+    let mut assigned = Default::default();
+    fill_policy_slots(rules, slots, &mut assigned, keys);
+    assigned
+}
+
+fn fill_policy_slots<'a>(
+    rules: &Ruleset,
+    slots: [u32; 4],
+    assigned: &mut [Vec<Option<&'a Key>>; 4],
+    keys: impl IntoIterator<Item = &'a Key>,
+) {
+    for key in keys {
+        let Some(card) = rules.policies.get(key) else {
+            continue;
+        };
+        let slot = policy_slot_index(card.slot);
+        if !slot_policy(&mut assigned[slot], slots[slot], key) && slot != 3 {
+            slot_policy(&mut assigned[3], slots[3], key);
+        }
+    }
+}
+
+fn slot_policy<'a>(group: &mut Vec<Option<&'a Key>>, capacity: u32, key: &'a Key) -> bool {
+    if let Some(vacancy) = group.iter_mut().find(|position| position.is_none()) {
+        *vacancy = Some(key);
+        return true;
+    }
+    if group.len() < capacity as usize {
+        group.push(Some(key));
+        return true;
+    }
+    false
+}
+
+pub(crate) fn confirm_policy_loadout(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    keys: &[Key],
+) -> Result<InstalledPolicies, String> {
+    let slots = validated_policy_loadout_slots(rules, game, actor, keys)?;
+    let player = game.players.get(actor).ok_or("unknown policy player")?;
+    let mut assigned = previous_policy_slots(rules, &player.policies, slots);
+    for card in assigned.iter_mut().flatten() {
+        *card = card.filter(|key| keys.contains(key));
+    }
+    let retained: BTreeSet<_> = assigned.iter().flatten().flatten().copied().collect();
+    fill_policy_slots(
+        rules,
+        slots,
+        &mut assigned,
+        keys.iter().filter(|key| !retained.contains(key)),
+    );
+    if assigned.iter().flatten().flatten().count() != keys.len() {
+        // A retained card can occupy a Wildcard required by a new selection.
+        assigned = assign_policy_slots(rules, slots, keys);
+    }
+    Ok(InstalledPolicies::from_slots(
+        &rules.policies,
+        assigned,
+        false,
+        player.policies.unassigned_active().to_vec(),
+    ))
+}
+
+pub(crate) fn previous_policy_slots<'a>(
+    rules: &Ruleset,
+    previous: &'a InstalledPolicies,
+    previous_slots: [u32; 4],
+) -> [Vec<Option<&'a Key>>; 4] {
+    let mut old = previous
+        .slotted_keys()
+        .unwrap_or_else(|| assign_policy_slots(rules, previous_slots, previous));
+    for (group, capacity) in old.iter_mut().zip(previous_slots) {
+        group.truncate(capacity as usize);
+    }
+    old
+}
+
+pub(crate) fn carry_policy_loadout(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    previous: [Vec<Option<&Key>>; 4],
+    mut unassigned_active: Vec<Key>,
+) -> InstalledPolicies {
+    let player = game.players.get(actor).unwrap();
+    let mut assessment = PolicyAssessment::new(rules, game, actor, player);
+    let mut assigned: [Vec<_>; 4] = Default::default();
+    let mut candidates = previous.map(|old_group| {
+        let mut candidates: Vec<_> = old_group
+            .into_iter()
+            .flatten()
+            .filter_map(|key| rules.policies.get(key).map(|card| (key, card)))
+            .collect();
+        candidates.sort_by_key(|(_, card)| {
+            Reverse(
+                card.requirements
+                    .civic
+                    .as_ref()
+                    .and_then(|civic| rules.civics.get(civic))
+                    .map_or(0, |civic| civic.cost),
+            )
+        });
+        candidates.into_iter()
+    });
+    let order = policy_slot_order(rules, game, actor);
+    let mut vacancies: u64 = order.iter().map(|&(_, count)| u64::from(count)).sum();
+    'slots: for (slot, capacity) in order {
+        for (key, card) in candidates[slot].by_ref().take(capacity as usize) {
+            if vacancies < 2 {
+                break 'slots;
+            }
+            if assessment.assess_in_context(key, Some(card), true).is_ok() {
+                assigned[slot].push(Some(key));
+                vacancies -= 1;
+            } else {
+                assigned[slot].push(None);
+                unassigned_active.push(key.clone());
+            }
+        }
+    }
+    let effects_detached = assigned.iter().flatten().any(Option::is_some);
+    if !effects_detached && unassigned_active.is_empty() {
+        return InstalledPolicies::default();
+    }
+    InstalledPolicies::from_slots(
+        &rules.policies,
+        assigned,
+        effects_detached,
+        unassigned_active,
+    )
+}
+
 /// Own-player projection only. No other player's private policy, city or RNG state is exposed.
 pub fn policy_loadout(
     rules: &Ruleset,
@@ -408,6 +636,7 @@ pub fn policy_loadout(
         maximum_cards,
         repair_required,
         effects_enabled: !p.in_anarchy()
+            && !p.policies.effects_detached()
             && (p.kind != PlayerKind::Major || installed_policies_fit(rules, p, slots)),
         policy_quote: crate::government::quote_with_repair(
             rules,
@@ -503,7 +732,8 @@ fn policy_repair_required(
 ) -> bool {
     player.kind == PlayerKind::Major
         && !player.in_anarchy()
-        && (player.policies.len() != maximum_cards
+        && (player.policies.effects_detached()
+            || player.policies.len() != maximum_cards
             || !player.policies.iter().all(eligible)
             || !installed_policies_fit(rules, player, slots))
 }
@@ -524,6 +754,22 @@ fn policy_slot_index(slot: PolicySlot) -> usize {
         PolicySlot::Wildcard => 3,
     }
 }
+
+pub(crate) fn validate_policy_slots(
+    rules: &Ruleset,
+    slots: [Vec<Option<&Key>>; 4],
+) -> Result<(), String> {
+    let mut keys = BTreeSet::new();
+    for (slot, group) in slots.into_iter().enumerate() {
+        for key in group.into_iter().flatten() {
+            let card = rules.policies.get(key).ok_or("unknown slotted policy")?;
+            if !keys.insert(key) || slot != 3 && policy_slot_index(card.slot) != slot {
+                return Err("invalid physical policy slot assignment".into());
+            }
+        }
+    }
+    Ok(())
+}
 fn maximum_policy_count(slots: [u32; 4], counts: [usize; 4]) -> usize {
     let typed: usize = (0..3).map(|i| counts[i].min(slots[i] as usize)).sum();
     typed + (counts.iter().sum::<usize>() - typed).min(slots[3] as usize)
@@ -535,6 +781,15 @@ pub fn policy_loadout_allowed(
     actor: PlayerId,
     keys: &[Key],
 ) -> Result<(), String> {
+    validated_policy_loadout_slots(rules, game, actor, keys).map(|_| ())
+}
+
+fn validated_policy_loadout_slots(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    keys: &[Key],
+) -> Result<[u32; 4], String> {
     if game.players.get(actor).is_some_and(|p| p.in_anarchy()) {
         return Err("policy slotting unavailable during anarchy".into());
     }
@@ -544,7 +799,12 @@ pub fn policy_loadout_allowed(
     if unique.len() != keys.len() {
         return Err("duplicate policy".into());
     }
-    if unique.len() == current.len() && unique.iter().eq(current) {
+    let slots = policy_slots(rules, game, actor)?;
+    if !current.effects_detached()
+        && current.fits_slots(slots)
+        && unique.len() == current.len()
+        && unique.iter().eq(current)
+    {
         return Err("policies unchanged".into());
     }
     let mut assessment = PolicyAssessment::new(rules, game, actor, player);
@@ -553,7 +813,6 @@ pub fn policy_loadout_allowed(
             .assess(key, rules.policies.get(key))
             .map_err(PolicyRejection::into_string)?;
     }
-    let slots = policy_slots(rules, game, actor)?;
     if !policies_fit(
         keys.iter().filter_map(|key| rules.policies.get(key)),
         keys.len(),
@@ -572,7 +831,7 @@ pub fn policy_loadout_allowed(
     if keys.len() != maximum {
         return Err("policy loadout must be maximum-feasible complete".into());
     }
-    Ok(())
+    Ok(slots)
 }
 
 pub(crate) fn policy_loadout_ready(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
@@ -586,7 +845,8 @@ pub(crate) fn policy_loadout_ready(rules: &Ruleset, game: &Game, actor: PlayerId
         return false;
     };
     let mut assessment = PolicyAssessment::new(rules, game, actor, p);
-    if !installed_policies_fit(rules, p, slots)
+    if p.policies.effects_detached()
+        || !installed_policies_fit(rules, p, slots)
         || p.policies
             .definitions(&rules.policies)
             .any(|(key, definition)| assessment.assess(key, Some(definition)).is_err())
@@ -613,14 +873,15 @@ pub(crate) fn policy_loadout_ready(rules: &Ruleset, game: &Game, actor: PlayerId
 }
 
 fn installed_policies_fit(rules: &Ruleset, player: &Player, slots: [u32; 4]) -> bool {
-    policies_fit(
-        player
-            .policies
-            .definitions(&rules.policies)
-            .map(|(_, definition)| definition),
-        player.policies.len(),
-        slots,
-    )
+    player.policies.fits_slots(slots)
+        && policies_fit(
+            player
+                .policies
+                .definitions(&rules.policies)
+                .map(|(_, definition)| definition),
+            player.policies.len(),
+            slots,
+        )
 }
 
 fn policies_fit<'a>(
@@ -640,12 +901,22 @@ fn policies_fit<'a>(
 pub fn policy_effects_enabled(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
     game.players.get(actor).is_some_and(|p| {
         !p.in_anarchy()
+            && !p.policies.effects_detached()
             && (p.policies.is_empty()
                 || p.kind != PlayerKind::Major
                 || policy_slots(rules, game, actor)
                     .is_ok_and(|slots| installed_policies_fit(rules, p, slots)))
     })
 }
+
+/// The policy flag can remain set while its ordinary ongoing modifiers are detached.
+pub fn policy_has_active_bit(game: &Game, actor: PlayerId, key: &str) -> bool {
+    game.players.get(actor).is_some_and(|player| {
+        player.policies.contains(key) || player.policies.has_unassigned_active(key)
+    })
+}
+
+/// Keys whose ordinary ongoing effects are enabled and eligible.
 pub fn active_policy_keys<'a>(
     rules: &'a Ruleset,
     game: &'a Game,

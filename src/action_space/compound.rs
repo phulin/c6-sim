@@ -15,7 +15,7 @@ pub struct PolicyOption {
     pub key: String,
     pub slot: PolicySlot,
 }
-/// All changed maximum-feasible complete loadouts; no Cartesian products are stored.
+/// All selectable maximum-feasible complete loadouts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyLoadoutOptions {
     /// Military, economic, diplomatic, wildcard after civilization effects.
@@ -47,7 +47,7 @@ impl PolicyLoadoutOptions {
         if !self.quote.affordable
             || policies.len() != self.maximum_cards
             || unique.len() != policies.len()
-            || unique == self.current
+            || (unique == self.current && !self.quote.repair_required)
         {
             return false;
         }
@@ -83,8 +83,7 @@ impl PolicyLoadoutOptions {
         selected.sort();
         selected
     }
-    /// A different base, if one exists, includes an element outside the current base.
-    /// Putting each such element first finds one without enumerating subsets.
+    /// If the first base is unchanged, try a base containing a card outside the current base.
     pub fn first_change(&self) -> Option<Vec<String>> {
         if !self.quote.affordable {
             return None;

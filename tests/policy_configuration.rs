@@ -157,7 +157,175 @@ fn government_quote_ignores_repair_and_accompanying_cards_are_free() {
     )
     .unwrap();
     assert_eq!(s.game.players.get(A).unwrap().gold, 29_000);
+    let loadout = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
+    assert_eq!(loadout.current, BTreeSet::from(["m1".into()]));
+    assert!(loadout.repair_required && !loadout.effects_enabled);
+}
+
+#[test]
+fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
+    use ordinary_content::PolicyEffect;
+
+    let mut r = rules();
+    let old = r.governments.get_mut("chiefdom").unwrap();
+    old.military_slots = 3;
+    old.wildcard_slots = 1;
+    r.governments.get_mut("gov_a").unwrap().wildcard_slots = 3;
+    r.policies.get_mut("m2").unwrap().requirements.civic = Some("craftsmanship".into());
+    let mut m3 = r.policies["m2"].clone();
+    m3.effects.push(PolicyEffect::NoSettlers);
+    r.policies.insert("m3".into(), m3);
+    r.policies.insert("m4".into(), r.policies["m1"].clone());
+    let mut s = fixture(r);
+    grant(&mut s, "code_of_laws", true);
+    grant(&mut s, "craftsmanship", true);
+    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    set(&mut s, &["m3", "m1", "m2", "m4", "e1"]);
+    assert!(
+        ordinary_content::active_policy_effects(&s.rules, &s.game, A)
+            .next()
+            .is_some()
+    );
+
+    s.execute(
+        A,
+        Command::SetGovernment {
+            government: "gov_a".into(),
+        },
+    )
+    .unwrap();
+    let snapshot = s.snapshot_json().unwrap();
+    let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    assert_eq!(s.snapshot_json().unwrap(), snapshot);
+    let loadout = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
+    assert_eq!(
+        loadout.current,
+        BTreeSet::from(["m3".into(), "e1".into(), "m4".into()])
+    );
+    assert!(ordinary_content::policy_has_active_bit(&s.game, A, "m3"));
+    assert!(!ordinary_content::policy_has_active_bit(&s.game, A, "m2"));
+    assert!(
+        ordinary_content::active_policy_effects(&s.rules, &s.game, A)
+            .next()
+            .is_none()
+    );
+    assert!(!ordinary_content::no_settlers_for_player(
+        &s.rules,
+        s.game.players.get(A).unwrap(),
+    ));
+    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+
+    set(&mut s, &["m3", "e1", "m4", "m2", "m1"]);
+    assert!(
+        ordinary_content::active_policy_effects(&s.rules, &s.game, A)
+            .any(|effect| effect == &PolicyEffect::NoSettlers)
+    );
+    assert!(ordinary_content::no_settlers_for_player(
+        &s.rules,
+        s.game.players.get(A).unwrap(),
+    ));
+    assert!(!s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+}
+
+#[test]
+fn adoption_visits_base_slots_before_a_leader_slot_grant() {
+    let mut s = fixture(rules());
+    grant(&mut s, "code_of_laws", true);
+    let player = s.game.players.get_mut(A).unwrap();
+    player.civilization = "germany".into();
+    player.leader = "frederick_barbarossa".into();
+    player.gold = 50_000;
+    set(&mut s, &["m1", "m2", "e1"]);
+    s.execute(
+        A,
+        Command::SetGovernment {
+            government: "gov_a".into(),
+        },
+    )
+    .unwrap();
+    let loadout = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
+    assert_eq!(loadout.slots, [2, 1, 0, 0]);
+    assert_eq!(loadout.current, BTreeSet::from(["m1".into(), "e1".into()]));
+    assert!(!ordinary_content::policy_has_active_bit(&s.game, A, "m2"));
+}
+
+#[test]
+fn rejected_carry_leaves_a_hole_and_keeps_the_active_bit_after_confirmation() {
+    let mut r = rules();
+    r.governments.get_mut("chiefdom").unwrap().military_slots = 2;
+    r.governments.get_mut("gov_a").unwrap().military_slots = 2;
+    r.policies.get_mut("m1").unwrap().eligibility.government = Some("chiefdom".into());
+    let mut s = fixture(r);
+    grant(&mut s, "code_of_laws", true);
+    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    set(&mut s, &["m1", "m2", "e1"]);
+    s.execute(
+        A,
+        Command::SetGovernment {
+            government: "gov_a".into(),
+        },
+    )
+    .unwrap();
+    let policies = &s.game.players.get(A).unwrap().policies;
+    assert!(!policies.contains("m1"));
+    assert_eq!(
+        serde_json::to_value(policies).unwrap()["slots"][0],
+        serde_json::json!([null, "m2"])
+    );
+    assert!(ordinary_content::policy_has_active_bit(&s.game, A, "m1"));
+    assert_eq!(
+        ordinary_content::policy_allowed(&s.rules, &s.game, A, "m1"),
+        Err("policy already active".into())
+    );
+
+    let options = s
+        .player_view()
+        .unwrap()
+        .policy_loadout_options()
+        .unwrap()
+        .unwrap();
+    assert_eq!(options.first_change(), Some(vec!["e1".into(), "m2".into()]));
+    set(&mut s, &["m2", "e1"]);
+    assert!(ordinary_content::policy_has_active_bit(&s.game, A, "m1"));
+    assert!(!s.game.players.get(A).unwrap().policies.contains("m1"));
+    assert!(ordinary_content::policy_effects_enabled(
+        &s.rules, &s.game, A
+    ));
+}
+
+#[test]
+fn return_adoption_buffers_legacy_assignments_through_anarchy() {
+    let mut s = fixture(rules());
+    grant(&mut s, "code_of_laws", true);
+    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    for key in ["gov_a", "gov_b", "gov_a"] {
+        s.execute(
+            A,
+            Command::SetGovernment {
+                government: key.into(),
+            },
+        )
+        .unwrap();
+        if !s.game.players.get(A).unwrap().in_anarchy() {
+            // Authored arrays and older snapshots carry without physical slot metadata.
+            s.game.players.get_mut(A).unwrap().policies = ["m2".into(), "e1".into()].into();
+        }
+    }
     assert!(s.game.players.get(A).unwrap().policies.is_empty());
+    assert!(!ordinary_content::policy_has_active_bit(&s.game, A, "m2"));
+    let snapshot = s.snapshot_json().unwrap();
+    let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    for _ in 0..6 {
+        let actor = s.game.active_player;
+        ready_end(&mut s, actor);
+        s.execute(actor, Command::EndTurn).unwrap();
+    }
+    assert!(!s.game.players.get(A).unwrap().in_anarchy());
+    assert!(s.game.players.get(A).unwrap().policies.contains("m2"));
+    assert!(!ordinary_content::policy_effects_enabled(
+        &s.rules, &s.game, A
+    ));
+    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
 }
 #[test]
 fn government_unlock_stays_free_after_confirming_policies_in_chiefdom() {
@@ -553,7 +721,7 @@ fn maximum_matching_and_fallback_find_only_complete_changes() {
                 gold_cost: 0,
                 affordable: true,
                 free_opportunity: false,
-                repair_required: true,
+                repair_required: false,
             },
         };
         let mut targets = Vec::new();
@@ -737,12 +905,26 @@ fn end_turn_expires_old_opportunity_and_incoming_completion_opens_new_one() {
         .investments
         .insert("craftsmanship".into(), cost - 1);
     s.execute(A, Command::EndTurn).unwrap();
-    assert!(!s.game.players.get(A).unwrap().civics.contains("craftsmanship"));
+    assert!(
+        !s.game
+            .players
+            .get(A)
+            .unwrap()
+            .civics
+            .contains("craftsmanship")
+    );
     assert!(!s.game.players.get(A).unwrap().free_configuration);
     let other = s.game.active_player;
     s.execute(other, Command::EndTurn).unwrap();
     assert_eq!(s.game.active_player, A);
-    assert!(s.game.players.get(A).unwrap().civics.contains("craftsmanship"));
+    assert!(
+        s.game
+            .players
+            .get(A)
+            .unwrap()
+            .civics
+            .contains("craftsmanship")
+    );
     assert!(s.game.players.get(A).unwrap().free_configuration);
     set(&mut s, &["m2", "e1"]);
     for (destination, price) in [("gov_a", 11_500), ("gov_b", 0)] {

@@ -62,7 +62,13 @@ pub fn initial_tier_history(rules: &Ruleset, key: &str) -> BTreeMap<u8, String> 
         .unwrap_or_default()
 }
 pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, destination: String) {
+    use crate::ordinary_content::{carry_policy_loadout, policy_slots, previous_policy_slots};
+
+    let capacity = policy_slots(rules, game, actor).unwrap_or_default();
     let p = game.players.get_mut(actor).unwrap();
+    let old = std::mem::take(&mut p.policies);
+    let previous = previous_policy_slots(rules, &old, capacity);
+    let unassigned_active = old.unassigned_active().to_vec();
     let prior = p.government_history.get(&destination).copied().unwrap_or(0);
     p.government_phase = if prior == 0 {
         GovernmentPhase::Stable
@@ -79,7 +85,12 @@ pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, destinati
             .insert(tier, destination.clone());
     }
     p.government = destination;
-    p.policies.clear();
+    let policies = if p.in_anarchy() {
+        crate::model::InstalledPolicies::buffer_slots(&rules.policies, previous, unassigned_active)
+    } else {
+        carry_policy_loadout(rules, game, actor, previous, unassigned_active)
+    };
+    game.players.get_mut(actor).unwrap().policies = policies;
     crate::research_boosts::mark(game, actor, crate::research_boosts::Source::Government);
 }
 pub(crate) fn finish_settlement(game: &mut Game, actor: PlayerId) {
@@ -98,10 +109,55 @@ pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId
         })
     {
         p.government_phase = GovernmentPhase::Stable;
+        let old = std::mem::take(&mut p.policies);
+        let previous = old
+            .buffered_slots()
+            .map_or_else(Default::default, |groups| {
+                groups
+                    .each_ref()
+                    .map(|group| group.iter().map(Option::as_ref).collect())
+            });
+        let policies = crate::ordinary_content::carry_policy_loadout(
+            rules,
+            game,
+            actor,
+            previous,
+            old.unassigned_active().to_vec(),
+        );
+        game.players.get_mut(actor).unwrap().policies = policies;
         crate::environment::refresh_owner_free_power(rules, game, actor);
     }
 }
 pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player, turn: u32) -> Result<(), String> {
+    if p.policies
+        .unassigned_active()
+        .iter()
+        .any(|key| !rules.policies.contains_key(key))
+    {
+        return Err("unknown unassigned active policy".into());
+    }
+    if let Some(groups) = p.policies.slotted_keys() {
+        crate::ordinary_content::validate_policy_slots(rules, groups)?;
+    }
+    if let Some(groups) = p.policies.buffered_slots() {
+        if !p.in_anarchy() || p.policies.effects_detached() {
+            return Err("invalid policies buffered for anarchy".into());
+        }
+        if groups
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|key| p.policies.has_unassigned_active(key))
+        {
+            return Err("buffered policy also has an unassigned active flag".into());
+        }
+        crate::ordinary_content::validate_policy_slots(
+            rules,
+            groups
+                .each_ref()
+                .map(|group| group.iter().map(Option::as_ref).collect()),
+        )?;
+    }
     if p.kind != crate::model::PlayerKind::Major
         && (p.free_configuration || !p.free_government_destinations.is_empty())
     {
@@ -170,7 +226,11 @@ pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player, turn: u32) -> 
     {
         return Err("anarchy interval exceeds adoption profile".into());
     }
-    if p.in_anarchy() && (!p.policies.is_empty() || p.government_history[&p.government] < 2) {
+    if p.in_anarchy()
+        && (!p.policies.is_empty()
+            || p.policies.effects_detached()
+            || p.government_history[&p.government] < 2)
+    {
         return Err("invalid government anarchy state".into());
     }
     Ok(())

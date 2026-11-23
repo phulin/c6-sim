@@ -478,7 +478,7 @@ pub(crate) fn player_policy_effects<'a>(
     rules: &'a Ruleset,
     player: &'a Player,
 ) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
-    (!player.in_anarchy())
+    (!player.in_anarchy() && !player.policies.effects_detached())
         .then(|| player.policies.definitions(&rules.policies))
         .into_iter()
         .flatten()

@@ -543,7 +543,8 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 p.kind == PlayerKind::Major,
                 "policies require a major player",
             )?;
-            crate::ordinary_content::policy_loadout_allowed(rules, game, actor, policies)?;
+            let policies =
+                crate::ordinary_content::confirm_policy_loadout(rules, game, actor, policies)?;
             let quote = crate::government::configuration_quote(
                 rules,
                 game,
@@ -555,10 +556,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 "insufficient Gold for political configuration",
             )?;
             return Ok(PreparedAction::Configuration {
-                target: ConfigurationTarget::Policies(crate::model::InstalledPolicies::from_keys(
-                    &rules.policies,
-                    policies,
-                )),
+                target: ConfigurationTarget::Policies(policies),
                 gold_cost: quote.gold_cost,
             });
         }

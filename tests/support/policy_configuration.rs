@@ -66,8 +66,10 @@ pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[&str]) {
             .sum::<u32>();
     for i in 0..4 {
         let used = if i == 3 { wildcard_used } else { counts[i] };
-        for n in used..slots[i] {
-            let key = format!("fixture_neutral_{}_{i}_{n}", actor.0);
+        let unused = (0..)
+            .map(|n| format!("fixture_neutral_{}_{i}_{n}", actor.0))
+            .filter(|key| !requested.contains(&key.as_str()));
+        for key in unused.take(slots[i].saturating_sub(used) as usize) {
             let catalog = &mut std::sync::Arc::make_mut(&mut s.rules).policies;
             if !catalog.contains_key(&key) {
                 catalog.insert(
@@ -90,6 +92,8 @@ pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[&str]) {
         .cloned()
         .collect::<c6_sim::model::InstalledPolicies>()
         != s.game.players.get(actor).unwrap().policies
+        || ordinary_content::policy_loadout(&s.rules, &s.game, actor)
+            .is_ok_and(|loadout| loadout.repair_required)
     {
         s.execute(actor, Command::SetPolicies { policies: target })
             .unwrap();
