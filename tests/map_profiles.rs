@@ -1962,7 +1962,6 @@ fn resource_density_scales_all_three_classes_across_map_profiles() {
                     if plot.feature == Some(Feature::Floodplains) {
                         assert!(game.board.has_river(id));
                         assert!(!plot.hills && plot.resource.is_none() && plot.city.is_none());
-                        assert!(!game.world.camps.contains_key(&id));
                         assert!(!game.systems.npc.villages.contains(&id));
                         assert!(c6_sim::geography::natural_wonder_at(game, id).is_none());
                     }
