@@ -26,6 +26,7 @@ mod meteors;
 mod power;
 mod reactors;
 mod scheduler;
+mod volcano_names;
 mod volcanoes;
 pub use ages::*;
 pub use carbon::{
@@ -40,8 +41,9 @@ pub use meteors::has_meteor_site;
 pub(crate) use meteors::{collect_meteor_site, collect_meteor_site_on_entry};
 pub use power::*;
 use scheduler::{SelectedEvent, draw_world_event};
-pub use volcanoes::{VolcanoActivity, volcano_activity};
-use volcanoes::{advance_volcanoes, volcanic_footprint};
+use volcanoes::volcanic_footprint;
+pub use volcanoes::{VolcanoActivity, VolcanoSite, volcano_activity};
+pub(crate) use volcanoes::{discover_volcano, pending_volcanoes};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Age {
@@ -250,7 +252,10 @@ pub struct State {
     /// Cumulative resolved flood events for each explicit river.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub explicit_river_flood_history: Option<BTreeMap<RiverId, u32>>,
-    /// Exclusive end turn of an ordinary volcano's active period.
+    /// Ordinary volcanoes in map registration order. Absent in older saves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volcano_sites: Option<Vec<VolcanoSite>>,
+    /// Authored and legacy exclusive activity end turns.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub volcano_active_until: BTreeMap<PlotId, u32>,
     pub emissions: BTreeMap<PlayerId, i32>,
@@ -380,6 +385,7 @@ pub(crate) fn init_game_with_hazard_density(game: &mut Game, density: InitialHaz
     let seed = game.map_seed.unwrap_or(game.seed);
     let protected = protected_volcano_plots(game);
     let mut volcanic_continents = BTreeSet::new();
+    let mut volcano_sites = Vec::new();
     let mut mountain_candidates = BTreeMap::new();
     let mut coastal_candidates = Vec::new();
     for id in game.board.ids() {
@@ -387,11 +393,14 @@ pub(crate) fn init_game_with_hazard_density(game: &mut Game, density: InitialHaz
         let hash = hazard_hash(seed, id);
         let mountain =
             p.terrain == Terrain::Mountain && !protected.contains(&id) && bare_volcano_plot(p);
-        let volcano = geography::volcano_profile(game, id).is_some()
-            || mountain
-                && (hash.is_multiple_of(11)
-                    || matches!(density, InitialHazardDensity::Elevated)
-                        && mix_u64(hash ^ EXTRA_VOLCANO_SALT).is_multiple_of(4));
+        let ordinary_volcano = mountain
+            && (hash.is_multiple_of(11)
+                || matches!(density, InitialHazardDensity::Elevated)
+                    && mix_u64(hash ^ EXTRA_VOLCANO_SALT).is_multiple_of(4));
+        if ordinary_volcano {
+            volcano_sites.push(VolcanoSite::new(id));
+        }
+        let volcano = ordinary_volcano || geography::volcano_profile(game, id).is_some();
         if let Some(continent) = geography::continent(game, id) {
             if volcano {
                 volcanic_continents.insert(continent);
@@ -429,9 +438,11 @@ pub(crate) fn init_game_with_hazard_density(game: &mut Game, density: InitialHaz
     for (continent, (_, id)) in mountain_candidates {
         if !volcanic_continents.contains(&continent) {
             hazards.get_mut(&id).unwrap().volcano = true;
+            volcano_sites.push(VolcanoSite::new(id));
         }
     }
     game.systems.environment.hazards = hazards;
+    game.systems.environment.volcano_sites = Some(volcano_sites);
     game.systems.environment.volcano_active_until.clear();
     // Custom dimensions use nearest stock map area; explicit setup may override.
     let area = game.board.width * game.board.height;
@@ -1733,7 +1744,6 @@ pub(crate) fn settle_round_random_events(rules: &Ruleset, game: &mut Game, sea_l
         }
     }
     advance_weather(rules, game);
-    advance_volcanoes(rules, game);
     match draw_world_event(game, sea_level) {
         Some(SelectedEvent::SeaLevel(phase)) => apply_climate_phase(rules, game, phase),
         Some(SelectedEvent::Disaster(occurrence)) => {
@@ -1818,6 +1828,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     {
         return Err("invalid volcano activity metadata".into());
     }
+    volcanoes::validate_sites(game)?;
     if game.board.ids().any(|id| {
         game.board
             .get(id)

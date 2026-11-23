@@ -1,13 +1,6 @@
 use super::*;
-use crate::{
-    geography::{NaturalWonder, VolcanoProfile, WonderInstance},
-    rng::Rng,
-};
+use crate::geography::{NaturalWonder, VolcanoProfile, WonderInstance};
 
-const ACTIVATION_SALT: u64 = 0x51ba_239c_8de7_a140;
-const DURATION_SALT: u64 = 0x8ef4_0d28_76a5_cb13;
-const ERUPTION_SALT: u64 = 0x425d_b7f9_3c06_ea81;
-const SEVERITY_SALT: u64 = 0xbb28_df16_56c9_1972;
 const OUTER_RING_SALT: u64 = 0xfda8_8920_127e_6aa7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,12 +44,168 @@ pub(super) fn ordinary_volcano(game: &Game, plot: PlotId) -> bool {
         && geography::natural_wonder_at(game, plot).is_none()
 }
 
-fn ordinary_volcano_active(game: &Game, plot: PlotId) -> bool {
-    game.systems
-        .environment
+/// Map registration order determines the order of sites in the activity and eruption draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolcanoSite {
+    pub plot: PlotId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discoverer: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_ordinal: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_since: Option<u32>,
+}
+
+impl VolcanoSite {
+    pub(super) fn new(plot: PlotId) -> Self {
+        Self {
+            plot,
+            discoverer: None,
+            name_ordinal: None,
+            active_since: None,
+        }
+    }
+
+    fn active(self, environment: &State, turn: u32) -> bool {
+        self.active_since.is_some_and(|turn| turn > 0)
+            || legacy_active(environment, self.plot, turn)
+    }
+}
+
+fn legacy_active(environment: &State, plot: PlotId, turn: u32) -> bool {
+    environment
         .volcano_active_until
         .get(&plot)
-        .is_some_and(|&until| game.turn < until)
+        .is_some_and(|&until| turn < until)
+}
+
+fn ordinary_site(game: &Game, plot: PlotId) -> Option<VolcanoSite> {
+    game.systems
+        .environment
+        .volcano_sites
+        .iter()
+        .flatten()
+        .find(|site| site.plot == plot)
+        .copied()
+}
+
+/// Board-authored and older saves may only carry the hazard flag. Append these
+/// sites in plot order when their original placement order is unavailable.
+pub(super) fn register_authored_sites(game: &mut Game) {
+    let registered: BTreeSet<_> = game
+        .systems
+        .environment
+        .volcano_sites
+        .iter()
+        .flatten()
+        .map(|site| site.plot)
+        .collect();
+    let new_sites: Vec<_> = game
+        .systems
+        .environment
+        .hazards
+        .iter()
+        .filter_map(|(&plot, hazard)| {
+            (hazard.volcano && !registered.contains(&plot) && ordinary_volcano(game, plot))
+                .then(|| VolcanoSite::new(plot))
+        })
+        .collect();
+    game.systems
+        .environment
+        .volcano_sites
+        .get_or_insert_with(Vec::new)
+        .extend(new_sites);
+}
+
+pub(crate) fn pending_volcanoes(rules: &Ruleset, game: &mut Game) -> BTreeSet<PlotId> {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return BTreeSet::new();
+    }
+    if game.systems.environment.volcano_sites.is_none() {
+        register_authored_sites(game);
+    }
+    game.systems
+        .environment
+        .volcano_sites
+        .iter()
+        .flatten()
+        .filter(|site| site.discoverer.is_none() && ordinary_volcano(game, site.plot))
+        .map(|site| site.plot)
+        .collect()
+}
+
+pub(crate) fn discover_volcano(game: &mut Game, actor: PlayerId, plot: PlotId) {
+    let Some(player) = game.players.get(actor) else {
+        return;
+    };
+    if !player.alive || player.kind != PlayerKind::Major || !ordinary_volcano(game, plot) {
+        return;
+    }
+    let Some(sites) = &mut game.systems.environment.volcano_sites else {
+        return;
+    };
+    let Some(index) = sites
+        .iter()
+        .position(|site| site.plot == plot && site.discoverer.is_none())
+    else {
+        return;
+    };
+    let used: BTreeSet<_> = sites.iter().filter_map(|site| site.name_ordinal).collect();
+    let available = |name: &u8| !used.contains(name);
+    let mut names: Vec<_> = super::volcano_names::reservations(&player.civilization)
+        .iter()
+        .copied()
+        .filter(available)
+        .collect();
+    if names.is_empty() {
+        let reserved: BTreeSet<_> = game
+            .players
+            .iter()
+            // The roster retains eliminated majors and their reservations.
+            .filter(|(id, player)| *id != actor && player.kind == PlayerKind::Major)
+            .flat_map(|(_, player)| super::volcano_names::reservations(&player.civilization))
+            .copied()
+            .collect();
+        names.extend(
+            (0..super::volcano_names::COUNT)
+                .filter(available)
+                .filter(|name| !reserved.contains(name)),
+        );
+    }
+    let site = &mut sites[index];
+    site.discoverer = Some(actor);
+    site.name_ordinal = game
+        .rng
+        .gameplay
+        .below(names.len() as u32)
+        .map(|index| names[index as usize]);
+}
+
+pub(super) fn validate_sites(game: &Game) -> Result<(), String> {
+    let mut plots = BTreeSet::new();
+    let mut names = BTreeSet::new();
+    for site in game.systems.environment.volcano_sites.iter().flatten() {
+        if game.board.get(site.plot).is_none()
+            || !plots.insert(site.plot)
+            || site
+                .active_since
+                .is_some_and(|turn| turn == 0 || turn > game.turn)
+            || site.name_ordinal.is_some_and(|name| {
+                site.discoverer.is_none()
+                    || name >= super::volcano_names::COUNT
+                    || !names.insert(name)
+            })
+            || site.discoverer.is_some_and(|id| {
+                !game
+                    .players
+                    .get(id)
+                    .is_some_and(|player| player.kind == PlayerKind::Major)
+            })
+        {
+            return Err("invalid volcano site metadata".into());
+        }
+    }
+    Ok(())
 }
 
 fn current_eruptions(game: &Game) -> impl Iterator<Item = PlotId> + '_ {
@@ -104,7 +253,9 @@ fn activity_with_eruptions(
     ordinary_volcano(game, plot).then(|| {
         if erupting(plot) {
             VolcanoActivity::Erupting
-        } else if ordinary_volcano_active(game, plot) {
+        } else if legacy_active(&game.systems.environment, plot, game.turn)
+            || ordinary_site(game, plot).is_some_and(|site| site.active_since.is_some())
+        {
             VolcanoActivity::Active
         } else {
             VolcanoActivity::Dormant
@@ -117,8 +268,9 @@ pub(super) fn natural_eruption_eligible(game: &Game, plot: PlotId) -> bool {
         return wonder.tiles.first() == Some(&plot)
             && !current_eruptions(game).any(|source| wonder.tiles.contains(&source));
     }
-    ordinary_volcano_active(game, plot)
-        && ordinary_volcano(game, plot)
+    ordinary_site(game, plot).is_some_and(|site| {
+        site.name_ordinal.is_some() && site.active(&game.systems.environment, game.turn)
+    }) && ordinary_volcano(game, plot)
         && !current_eruptions(game).any(|source| source == plot)
 }
 
@@ -127,69 +279,170 @@ fn roll(seed: u64, turn: u32, plot: PlotId, salt: u64) -> u64 {
     mix_u64(seed ^ time_and_place ^ salt)
 }
 
-pub(super) fn advance_volcanoes(rules: &Ruleset, game: &mut Game) {
-    let ordinary_sites: Vec<_> = game
-        .systems
-        .environment
-        .hazards
+pub(super) fn update_volcano_activity(game: &mut Game, expected_turns: u32) {
+    register_authored_sites(game);
+    let environment = &game.systems.environment;
+    let ordinary: Vec<_> = environment
+        .volcano_sites
         .iter()
-        .filter_map(|(&plot, hazard)| {
-            (hazard.volcano && ordinary_volcano(game, plot)).then_some(plot)
+        .flatten()
+        .enumerate()
+        .filter(|(_, site)| ordinary_volcano(game, site.plot))
+        .map(|(index, site)| {
+            (
+                index,
+                site.name_ordinal.is_some(),
+                site.active(environment, game.turn),
+            )
         })
         .collect();
-    let erupting: BTreeSet<_> = current_eruptions(game).collect();
-    let intensity = game.systems.environment.disaster_intensity;
-    let level = u32::from(u8::from(intensity));
-    let speed = speed_percent(game);
-    // At Standard speed, the thresholds are chances per thousand.
-    let roll_scale = 10 * u64::from(speed);
-    let seed = game.seed;
-    let turn = game.turn;
-    let activity = &mut game.systems.environment.volcano_active_until;
-    activity.retain(|plot, _| ordinary_sites.binary_search(plot).is_ok());
+    let named = ordinary.iter().filter(|&&(_, named, _)| named).count() as u64;
+    if named == 0 || expected_turns == 0 {
+        return;
+    }
+    let active = ordinary.iter().filter(|&&(_, _, active)| active).count() as u64;
+    let total = ordinary.len() as u64;
+    let wonders = game
+        .systems
+        .geography
+        .wonders
+        .values()
+        .filter(|wonder| VolcanoProfile::for_wonder(wonder.kind).is_some())
+        .count() as u64;
+    let percent = 100 * (active + wonders) / (total + wonders);
+    let intensity = usize::from(u8::from(environment.disaster_intensity));
+    let target = [45, 60, 70, 80, 95][intensity];
+    let activating = percent < target;
+    let mut bound = u64::from(expected_turns) / (2 * total);
+    let choices = if activating {
+        if named <= active {
+            return;
+        }
+        let deficit = (target - percent) * named / 100;
+        if deficit >= 2 {
+            bound /= deficit;
+        }
+        named - active
+    } else if active > 0 {
+        active
+    } else {
+        return;
+    };
+    if game.rng.gameplay.native_below(bound as u16) != 0 {
+        return;
+    }
+    let selected = game.rng.gameplay.native_below(choices as u16);
+    let Some((index, _, _)) = ordinary
+        .into_iter()
+        .filter(|&(_, named, active)| named && active != activating)
+        .nth(selected as usize)
+    else {
+        return;
+    };
+    let environment = &mut game.systems.environment;
+    let site = &mut environment.volcano_sites.as_mut().unwrap()[index];
+    site.active_since = activating.then_some(game.turn);
+    environment.volcano_active_until.remove(&site.plot);
+}
 
-    let mut eligible = BTreeMap::new();
-    for plot in ordinary_sites {
-        match activity.get(&plot) {
-            Some(&until) if until <= turn => {
-                activity.remove(&plot);
-            }
-            Some(_) if !erupting.contains(&plot) => {
-                eligible.insert(plot, None);
-            }
-            // A newly active site will have been visible for a round before its first roll.
-            None if !erupting.contains(&plot)
-                && roll(seed, turn, plot, ACTIVATION_SALT) % roll_scale
-                    < u64::from(10 * (level + 1)) =>
-            {
-                let jitter = (roll(seed, turn, plot, DURATION_SALT) % 13) as u32;
-                let duration = ((12 + 6 * level + jitter) * speed / 100).max(1);
-                activity.insert(plot, turn.saturating_add(duration));
-            }
-            _ => (),
+#[derive(Clone, Copy)]
+pub(super) struct EruptionDefinition {
+    pub(super) wonder: Option<NaturalWonder>,
+    pub(super) severity: u32,
+    occurrence_tenths: [u32; 5],
+}
+
+pub(super) const ERUPTIONS: [EruptionDefinition; 6] = [
+    EruptionDefinition {
+        wonder: Some(NaturalWonder::MountKilimanjaro),
+        severity: 1,
+        occurrence_tenths: [20, 30, 40, 60, 40],
+    },
+    EruptionDefinition {
+        wonder: Some(NaturalWonder::MountKilimanjaro),
+        severity: 2,
+        occurrence_tenths: [10, 20, 25, 40, 60],
+    },
+    EruptionDefinition {
+        wonder: Some(NaturalWonder::MountVesuvius),
+        severity: 3,
+        occurrence_tenths: [30, 50, 70, 90, 90],
+    },
+    EruptionDefinition {
+        wonder: None,
+        severity: 1,
+        occurrence_tenths: [20, 30, 40, 60, 20],
+    },
+    EruptionDefinition {
+        wonder: None,
+        severity: 2,
+        occurrence_tenths: [10, 20, 25, 40, 40],
+    },
+    EruptionDefinition {
+        wonder: None,
+        severity: 3,
+        occurrence_tenths: [5, 10, 15, 20, 60],
+    },
+];
+
+pub(super) fn eruption_tickets(game: &Game) -> Vec<(PlotId, u32, i64)> {
+    let intensity = usize::from(u8::from(game.systems.environment.disaster_intensity));
+    let environment = &game.systems.environment;
+    let previous: BTreeSet<_> = environment
+        .events
+        .iter()
+        .filter_map(|event| match *event {
+            Event::Disaster {
+                kind: DisasterKind::Volcano,
+                epicenter,
+                severity,
+                ..
+            } => Some((epicenter, severity)),
+            _ => None,
+        })
+        .collect();
+    let ordinary: Vec<_> = environment
+        .volcano_sites
+        .iter()
+        .flatten()
+        .filter_map(|site| {
+            (site.name_ordinal.is_some()
+                && site.active(environment, game.turn)
+                && ordinary_volcano(game, site.plot))
+            .then_some(site.plot)
+        })
+        .collect();
+    let mut tickets = Vec::new();
+    for definition in ERUPTIONS {
+        let base = definition.occurrence_tenths[intensity];
+        let grade = definition.severity;
+        let weight = |erupted| i64::from(if erupted { base } else { base * 130 / 100 });
+        if let Some(kind) = definition.wonder {
+            // Wonder IDs are allocated in the order the map places them.
+            tickets.extend(
+                game.systems
+                    .geography
+                    .wonders
+                    .values()
+                    .filter(|wonder| wonder.kind == kind)
+                    .filter_map(|wonder| {
+                        let &plot = wonder.tiles.first()?;
+                        let erupted = wonder
+                            .tiles
+                            .iter()
+                            .any(|&tile| previous.contains(&(tile, grade)));
+                        Some((plot, grade, weight(erupted)))
+                    }),
+            );
+        } else {
+            tickets.extend(
+                ordinary
+                    .iter()
+                    .map(|&plot| (plot, grade, weight(previous.contains(&(plot, grade))))),
+            );
         }
     }
-
-    for wonder in game.systems.geography.wonders.values() {
-        if let Some(profile) = VolcanoProfile::for_wonder(wonder.kind)
-            && let Some(&plot) = wonder.tiles.first()
-            && wonder.tiles.is_disjoint(&erupting)
-        {
-            eligible.insert(plot, Some(profile));
-        }
-    }
-
-    for (plot, profile) in eligible {
-        let chance = intensity.base_chance() * profile.map_or(1, |profile| profile.eruption_weight);
-        if roll(seed, turn, plot, ERUPTION_SALT) % roll_scale < u64::from(chance) {
-            let mut local_rng = Rng::new(roll(seed, turn, plot, SEVERITY_SALT));
-            let severity = intensity.roll_severity(&mut local_rng);
-            let severity = profile.map_or(severity, |profile| {
-                severity.clamp(profile.minimum_severity, profile.maximum_severity)
-            });
-            resolve_disaster(rules, game, DisasterKind::Volcano, plot, severity);
-        }
-    }
+    tickets
 }
 
 pub(super) fn volcanic_footprint(game: &Game, epicenter: PlotId, severity: u32) -> Vec<PlotId> {
@@ -242,6 +495,178 @@ mod tests {
         hex::Board,
         setup::{GameConfig, new_game},
     };
+
+    fn fixture(plots: &[PlotId]) -> Game {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        game.turn = 10;
+        game.board = Board::new(16, 12, false, Plot::default());
+        game.systems.geography.wonders.clear();
+        game.systems.environment.hazards.clear();
+        game.systems.environment.events.clear();
+        game.systems.environment.volcano_sites =
+            Some(plots.iter().copied().map(VolcanoSite::new).collect());
+        for &plot in plots {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+            game.systems
+                .environment
+                .hazards
+                .entry(plot)
+                .or_default()
+                .volcano = true;
+        }
+        game
+    }
+
+    #[test]
+    fn a_discovered_site_with_no_available_name_consumes_no_draw_or_retry() {
+        let plots: Vec<_> = (0..=u32::from(super::super::volcano_names::COUNT))
+            .map(PlotId)
+            .collect();
+        let mut game = fixture(&plots);
+        let actor = game.active_player;
+        let site = *plots.last().unwrap();
+        let sites = game.systems.environment.volcano_sites.as_mut().unwrap();
+        for (ordinal, other) in sites.iter_mut().enumerate().take(plots.len() - 1) {
+            other.name_ordinal = Some(ordinal as u8);
+            other.discoverer = Some(actor);
+        }
+        let before = game.rng.gameplay.clone();
+        discover_volcano(&mut game, actor, site);
+        assert_eq!(game.rng.gameplay, before);
+        assert_eq!(ordinary_site(&game, site).unwrap().discoverer, Some(actor));
+        assert_eq!(ordinary_site(&game, site).unwrap().name_ordinal, None);
+        game.systems.environment.volcano_sites.as_mut().unwrap()[0].name_ordinal = None;
+        discover_volcano(&mut game, actor, site);
+        assert_eq!(game.rng.gameplay, before);
+        assert_eq!(ordinary_site(&game, site).unwrap().name_ordinal, None);
+        assert!(!pending_volcanoes(&Ruleset::stock(), &mut game).contains(&site));
+    }
+
+    #[test]
+    fn exhausted_civilization_pool_falls_back_to_ascending_unreserved_ordinals() {
+        let mut game = fixture(&[PlotId(90), PlotId(20)]);
+        let actor = game.active_player;
+        let rival = game.players.ids().find(|&id| id != actor).unwrap();
+        game.players.get_mut(actor).unwrap().civilization = "india".into();
+        let rival = game.players.get_mut(rival).unwrap();
+        rival.civilization = "rome".into();
+        rival.alive = false;
+        let mut expected = game.rng.gameplay.clone();
+        expected.below(1).unwrap();
+        discover_volcano(&mut game, actor, PlotId(90));
+        assert_eq!(
+            ordinary_site(&game, PlotId(90)).unwrap().name_ordinal,
+            Some(10)
+        );
+        let fallback: Vec<_> = (0..118)
+            .filter(|name| ![10, 25, 47, 77, 101, 113].contains(name))
+            .collect();
+        let index = expected.below(fallback.len() as u32).unwrap() as usize;
+        discover_volcano(&mut game, actor, PlotId(20));
+        assert_eq!(
+            ordinary_site(&game, PlotId(20)).unwrap().name_ordinal,
+            Some(fallback[index])
+        );
+        assert_eq!(game.rng.gameplay, expected);
+    }
+
+    #[test]
+    fn activation_indexes_only_named_dormant_sites_in_placement_order() {
+        let mut game = fixture(&[PlotId(90), PlotId(20), PlotId(70)]);
+        let before = game.rng.gameplay.clone();
+        update_volcano_activity(&mut game, 500);
+        assert_eq!(game.rng.gameplay, before);
+        let sites = game.systems.environment.volcano_sites.as_mut().unwrap();
+        for (index, ordinal) in [(0, 0), (2, 1)] {
+            sites[index].name_ordinal = Some(ordinal);
+            sites[index].discoverer = Some(game.active_player);
+        }
+        update_volcano_activity(&mut game, 0);
+        assert_eq!(game.rng.gameplay, before);
+
+        game.rng.gameplay = crate::rng::Rng::stock_gameplay(0);
+        let mut expected = game.rng.gameplay.clone();
+        assert_eq!(expected.native_below(0), 0);
+        assert_eq!(expected.native_below(2), 1);
+        update_volcano_activity(&mut game, 5);
+        assert_eq!(game.rng.gameplay, expected);
+        assert_eq!(ordinary_site(&game, PlotId(90)).unwrap().active_since, None);
+        assert_eq!(ordinary_site(&game, PlotId(20)).unwrap().active_since, None);
+        assert_eq!(
+            ordinary_site(&game, PlotId(70)).unwrap().active_since,
+            Some(game.turn)
+        );
+    }
+
+    #[test]
+    fn deactivation_index_can_exceed_named_active_sites() {
+        let mut game = fixture(&[PlotId(90), PlotId(20)]);
+        let sites = game.systems.environment.volcano_sites.as_mut().unwrap();
+        sites[0].name_ordinal = Some(0);
+        sites[0].discoverer = Some(game.active_player);
+        for site in sites {
+            site.active_since = Some(game.turn);
+        }
+        game.rng.gameplay = crate::rng::Rng::stock_gameplay(0);
+        let mut expected = game.rng.gameplay.clone();
+        assert_eq!(expected.native_below(0), 0);
+        assert_eq!(expected.native_below(2), 1);
+        update_volcano_activity(&mut game, 3);
+        assert_eq!(game.rng.gameplay, expected);
+        for plot in [PlotId(90), PlotId(20)] {
+            assert_eq!(
+                ordinary_site(&game, plot).unwrap().active_since,
+                Some(game.turn)
+            );
+        }
+    }
+
+    #[test]
+    fn eruption_weights_use_the_history_of_each_site_and_exact_grade() {
+        let (first, second, unnamed) = (PlotId(90), PlotId(20), PlotId(70));
+        let mut game = fixture(&[first, second, unnamed]);
+        let rules = Ruleset::stock();
+        let environment = &mut game.systems.environment;
+        environment.disaster_intensity = DisasterIntensity::Moderate;
+        let sites = environment.volcano_sites.as_mut().unwrap();
+        for (ordinal, site) in sites.iter_mut().enumerate() {
+            site.active_since = Some(1);
+            if site.plot != unnamed {
+                site.discoverer = Some(game.active_player);
+                site.name_ordinal = Some(ordinal as u8);
+            }
+        }
+        resolve_disaster(&rules, &mut game, DisasterKind::Volcano, first, 2);
+        assert_eq!(
+            eruption_tickets(&game),
+            [
+                (first, 1, 52),
+                (second, 1, 52),
+                (first, 2, 25),
+                (second, 2, 32),
+                (first, 3, 19),
+                (second, 3, 19)
+            ],
+        );
+        game.systems.environment.climate_phase = 7;
+        game.world.co2 = i32::MAX;
+        assert_eq!(eruption_tickets(&game)[2], (first, 2, 25));
+        game.turn += 1;
+        game.systems.environment.volcano_sites.as_mut().unwrap()[0].active_since = None;
+        assert_eq!(
+            eruption_tickets(&game),
+            [(second, 1, 52), (second, 2, 32), (second, 3, 19)],
+        );
+    }
 
     #[test]
     fn mountainless_island_gains_an_inland_volcano_and_tiny_island_stays_passable() {

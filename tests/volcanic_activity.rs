@@ -2,11 +2,12 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use c6_sim::{
     Simulator,
-    environment::{self, DisasterKind, Event, VolcanoActivity},
+    environment::{self, DisasterKind, Event, VolcanoActivity, VolcanoSite},
     geography::{self, NaturalWonder},
     hex::Board,
     ids::PlotId,
     model::{Game, Plot, Terrain},
+    rng::Rng,
     rules::Ruleset,
     setup::{DisasterIntensity, GameConfig, new_game},
 };
@@ -44,6 +45,7 @@ fn fixture(rules: &Ruleset) -> Game {
     game.systems.npc.villages.clear();
     game.systems.geography.wonders.clear();
     game.systems.environment.hazards.clear();
+    game.systems.environment.volcano_sites = None;
     game.systems.environment.events.clear();
     game.systems.environment.disaster_intensity = DisasterIntensity::Hyperreal;
     game
@@ -69,15 +71,24 @@ fn current_eruptions(game: &Game) -> Vec<(PlotId, u32, &[PlotId])> {
 }
 
 #[test]
-fn ordinary_site_warns_before_erupting_and_returns_to_dormant() {
+fn a_site_can_erupt_on_its_activation_turn_then_deactivate() {
     let rules = Ruleset::stock();
     let mut game = fixture(&rules);
+    let actor = game.active_player;
     game.systems
         .environment
         .hazards
         .entry(SITE)
         .or_default()
         .volcano = true;
+    game.systems.environment.volcano_sites = Some(vec![VolcanoSite {
+        plot: SITE,
+        discoverer: Some(actor),
+        name_ordinal: Some(0),
+        active_since: None,
+    }]);
+    // One expected round forces the activity gate to use its zero bound.
+    game.world.turn_limit = game.turn + 1;
     assert_eq!(
         environment::volcano_activity(&game, SITE),
         Some(VolcanoActivity::Dormant)
@@ -87,69 +98,49 @@ fn ordinary_site_warns_before_erupting_and_returns_to_dormant() {
         DisasterKind::Volcano,
         SITE
     ));
-
     let mut hot = game.clone();
     hot.systems.environment.climate_phase = 7;
-    let mut activation = None;
-    let mut eruption = false;
-    let mut expiration = false;
-    for _ in 0..1200 {
-        let previous = environment::volcano_activity(&game, SITE).unwrap();
-        let expected_expiry = game
-            .systems
-            .environment
-            .volcano_active_until
-            .get(&SITE)
-            .copied();
-        let prior_rng = game.rng.clone();
-        let mut gameplay = prior_rng.gameplay.clone();
-        gameplay.below(4_990).unwrap();
-        for state in [&mut game, &mut hot] {
-            state.turn += 1;
-            environment::on_round(&rules, state);
-        }
-        assert_eq!(game.rng.gameplay, gameplay);
-        assert_eq!(game.rng.map, prior_rng.map);
-        assert_eq!(game.rng.policy, prior_rng.policy);
-        assert_eq!(current_eruptions(&game), current_eruptions(&hot));
-        let current = environment::volcano_activity(&game, SITE).unwrap();
-        assert_eq!(environment::volcano_activity(&hot, SITE), Some(current));
-        if expected_expiry == Some(game.turn) {
-            assert_eq!(current, VolcanoActivity::Dormant);
-            assert!(
-                !game
-                    .systems
-                    .environment
-                    .volcano_active_until
-                    .contains_key(&SITE)
-            );
-            expiration = true;
-        }
-        if previous == VolcanoActivity::Dormant && current == VolcanoActivity::Active {
-            activation = Some(game.turn);
-            assert!(current_eruptions(&game).is_empty());
-            assert!(environment::disaster_eligible(
-                &game,
-                DisasterKind::Volcano,
-                SITE
-            ));
-        }
-        if current == VolcanoActivity::Erupting {
-            assert!(game.turn > activation.unwrap());
-            assert!(previous != VolcanoActivity::Dormant);
-            assert_eq!(current_eruptions(&game).len(), 1);
-            assert!(!environment::disaster_eligible(
-                &game,
-                DisasterKind::Volcano,
-                SITE
-            ));
-            eruption = true;
-        }
-        if eruption && expiration {
-            return;
-        }
+    for state in [&mut game, &mut hot] {
+        state.rng.gameplay = Rng::stock_gameplay(0);
+        state.turn += 1;
+        environment::on_round(&rules, state);
+        let site = state.systems.environment.volcano_sites.as_ref().unwrap()[0];
+        assert_eq!(site.active_since, Some(state.turn));
+        assert_eq!(
+            environment::volcano_activity(state, SITE),
+            Some(VolcanoActivity::Erupting)
+        );
+        assert!(!environment::disaster_eligible(
+            state,
+            DisasterKind::Volcano,
+            SITE
+        ));
     }
-    panic!("expected warning, eruption and expiration within 1200 rounds");
+    assert_eq!(current_eruptions(&game), current_eruptions(&hot));
+    let mut expected = Rng::stock_gameplay(0);
+    for _ in 0..3 {
+        expected.next_u64();
+    }
+    assert_eq!(game.rng.gameplay, expected);
+    assert_eq!(game.rng.map, hot.rng.map);
+    assert_eq!(game.rng.policy, hot.rng.policy);
+
+    game.turn += 1;
+    assert_eq!(
+        environment::volcano_activity(&game, SITE),
+        Some(VolcanoActivity::Active)
+    );
+    assert!(environment::disaster_eligible(
+        &game,
+        DisasterKind::Volcano,
+        SITE
+    ));
+    environment::on_round(&rules, &mut game);
+    assert_eq!(
+        environment::volcano_activity(&game, SITE),
+        Some(VolcanoActivity::Dormant)
+    );
+    assert!(current_eruptions(&game).is_empty());
 }
 
 #[test]
@@ -224,7 +215,7 @@ fn activity_round_trips_and_missing_metadata_keeps_old_sites_dormant() {
 }
 
 #[test]
-fn both_eyjafjallajokull_tiles_share_one_natural_eruption() {
+fn both_eyjafjallajokull_tiles_share_one_authored_eruption() {
     let rules = Arc::new(Ruleset::stock());
     let mut sim = Simulator {
         game: fixture(&rules),
@@ -281,44 +272,34 @@ fn both_eyjafjallajokull_tiles_share_one_natural_eruption() {
     sim.game.board.get_mut(fertile_plot).unwrap().terrain = Terrain::Grassland;
     sim.game.systems.environment.climate_phase = 4;
     sim.game.players.get_mut(actor).unwrap().visible = footprint.clone().into();
-    for _ in 0..2500 {
-        sim.game.turn += 1;
-        environment::on_round(&sim.rules, &mut sim.game);
-        let eruptions = current_eruptions(&sim.game);
-        if let [(source, severity, plots)] = eruptions.as_slice() {
-            assert_eq!(*source, SITE);
-            assert!((2..=3).contains(severity));
-            assert_eq!(*plots, affected);
-            let view = sim.player_view().unwrap();
-            for plot in footprint {
-                assert_eq!(
-                    view.visible_volcano_activity_at(plot),
-                    Some(VolcanoActivity::Erupting)
-                );
-                assert!(!environment::disaster_eligible(
-                    &sim.game,
-                    DisasterKind::Volcano,
-                    plot
-                ));
-            }
-            let hazard = &sim.game.systems.environment.hazards[&fertile_plot];
-            assert!(hazard.volcanic_soil);
-            assert_eq!(hazard.fertility, hazard.desertifiable_fertility);
-            assert_eq!(
-                (hazard.fertility.food, hazard.fertility.production),
-                (100, 100)
-            );
-            assert!(sim.game.systems.environment.volcano_active_until.is_empty());
-            sim.game.turn += 1;
-            assert_eq!(
-                environment::volcano_activity(&sim.game, SITE),
-                Some(VolcanoActivity::Active)
-            );
-            return;
-        }
-        assert!(eruptions.is_empty());
+    environment::resolve_disaster(&sim.rules, &mut sim.game, DisasterKind::Volcano, SITE, 2);
+    let eruptions = current_eruptions(&sim.game);
+    assert_eq!(eruptions, [(SITE, 2, affected.as_slice())]);
+    let view = sim.player_view().unwrap();
+    for plot in footprint {
+        assert_eq!(
+            view.visible_volcano_activity_at(plot),
+            Some(VolcanoActivity::Erupting)
+        );
+        assert!(!environment::disaster_eligible(
+            &sim.game,
+            DisasterKind::Volcano,
+            plot
+        ));
     }
-    panic!("expected a natural eruption at Eyjafjallajökull");
+    let hazard = &sim.game.systems.environment.hazards[&fertile_plot];
+    assert!(hazard.volcanic_soil);
+    assert_eq!(hazard.fertility, hazard.desertifiable_fertility);
+    assert_eq!(
+        (hazard.fertility.food, hazard.fertility.production),
+        (100, 100)
+    );
+    assert!(sim.game.systems.environment.volcano_active_until.is_empty());
+    sim.game.turn += 1;
+    assert_eq!(
+        environment::volcano_activity(&sim.game, SITE),
+        Some(VolcanoActivity::Active)
+    );
 }
 
 #[test]

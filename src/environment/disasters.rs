@@ -52,32 +52,6 @@ impl DisasterIntensity {
     pub(crate) fn is_moderate(&self) -> bool {
         *self == Self::Moderate
     }
-
-    pub(super) fn base_chance(self) -> u32 {
-        match self {
-            Self::Minimal => 2,
-            Self::Light => 5,
-            Self::Moderate => 8,
-            Self::Heavy => 12,
-            Self::Hyperreal => 16,
-        }
-    }
-
-    pub(super) fn roll_severity(self, rng: &mut crate::rng::Rng) -> u32 {
-        let (mild, up_to_medium) = match self {
-            Self::Minimal => (9, 11),
-            Self::Light => (6, 10),
-            // Preserve the original bounded draw for existing games.
-            Self::Moderate => return rng.below(3).unwrap() + 1,
-            Self::Heavy => (2, 6),
-            Self::Hyperreal => (1, 4),
-        };
-        match rng.below(12).unwrap() {
-            roll if roll < mild => 1,
-            roll if roll < up_to_medium => 2,
-            _ => 3,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

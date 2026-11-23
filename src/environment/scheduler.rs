@@ -20,38 +20,22 @@ fn weather_definitions() -> impl Iterator<Item = WeatherDefinition> {
         (Hurricane, [4, 10, 15, 20, 10], [0, 2, 3, 10, 20]),
         (Drought, [6, 15, 23, 30, 15], [0, 3, 5, 15, 30]),
     ];
-    variants
-        .into_iter()
-        .flat_map(|(kind, weak, strong)| {
-            [
-                WeatherDefinition {
-                    kind,
-                    severity: 1,
-                    occurrence_tenths: weak.map(|n| n * 10),
-                    warming_per_degree: 0,
-                },
-                WeatherDefinition {
-                    kind,
-                    severity: 3,
-                    occurrence_tenths: strong.map(|n| n * 10),
-                    warming_per_degree: 50,
-                },
-            ]
-        })
-        .chain([
+    variants.into_iter().flat_map(|(kind, weak, strong)| {
+        [
             WeatherDefinition {
-                kind: ForestFire,
+                kind,
                 severity: 1,
-                occurrence_tenths: [20, 50, 80, 120, 160],
+                occurrence_tenths: weak.map(|n| n * 10),
                 warming_per_degree: 0,
             },
             WeatherDefinition {
-                kind: MeteorShower,
-                severity: 1,
-                occurrence_tenths: [20, 50, 80, 120, 160],
-                warming_per_degree: 0,
+                kind,
+                severity: 3,
+                occurrence_tenths: strong.map(|n| n * 10),
+                warming_per_degree: 50,
             },
-        ])
+        ]
+    })
 }
 
 fn flood_definitions() -> impl Iterator<Item = WeatherDefinition> {
@@ -157,6 +141,7 @@ impl WeatherDefinition {
 enum WorldEvent {
     Weather(WeatherDefinition),
     Flood { river: usize, severity: u32 },
+    Eruption { plot: PlotId, severity: u32 },
     Reactor { severity: u32, plot: PlotId },
     SeaLevel(u8),
 }
@@ -187,11 +172,33 @@ fn weighted_choice<'a, T>(
     None
 }
 
+fn draw_world_ticket<'a>(
+    rng: &mut Rng,
+    entries: &'a [(WorldEvent, i64)],
+    total_floor: i64,
+) -> Option<&'a WorldEvent> {
+    if entries.is_empty() {
+        return None;
+    }
+    let total: i128 = entries.iter().map(|(_, weight)| i128::from(*weight)).sum();
+    // The positive unused part is the final no-event ticket.
+    let upper = total.max(i128::from(total_floor));
+    let mut ticket = i128::from(rng.native_below(upper as u16));
+    for (entry, weight) in entries {
+        ticket -= i128::from(*weight);
+        if ticket < 0 {
+            return Some(entry);
+        }
+    }
+    None
+}
+
 fn ordinary_entries(game: &Game, rivers: &[FloodSites]) -> Vec<(WorldEvent, i64)> {
     let temperature = temperature_change(game);
-    let mut entries: Vec<_> = weather_definitions()
-        .filter_map(|event| Some((WorldEvent::Weather(event), event.weight(game, temperature)?)))
-        .collect();
+    let weather_entry = |event: WeatherDefinition| {
+        Some((WorldEvent::Weather(event), event.weight(game, temperature)?))
+    };
+    let mut entries = Vec::new();
     for event in flood_definitions() {
         if let Some(weight) = event.weight(game, temperature) {
             entries.extend((0..rivers.len()).map(|river| {
@@ -205,6 +212,15 @@ fn ordinary_entries(game: &Game, rivers: &[FloodSites]) -> Vec<(WorldEvent, i64)
             }));
         }
     }
+    entries.extend(
+        volcanoes::eruption_tickets(game)
+            .map(|(plot, severity, weight)| (WorldEvent::Eruption { plot, severity }, weight)),
+    );
+    entries.extend(
+        weather_definitions()
+            .filter(|event| event.kind != DisasterKind::Drought)
+            .filter_map(weather_entry),
+    );
     for severity in 1..=3 {
         entries.extend(game.districts.iter().filter_map(|(id, district)| {
             if !district.buildings.is_unpillaged(reactors::NUCLEAR_PLANT) {
@@ -220,6 +236,11 @@ fn ordinary_entries(game: &Game, rivers: &[FloodSites]) -> Vec<(WorldEvent, i64)
             ))
         }));
     }
+    entries.extend(
+        weather_definitions()
+            .filter(|event| event.kind == DisasterKind::Drought)
+            .filter_map(weather_entry),
+    );
     entries
 }
 
@@ -229,16 +250,18 @@ pub(super) fn draw_world_event(game: &mut Game, sea_level: Option<u8>) -> Option
     if game.turn <= opening {
         return None;
     }
+    let expected_turns = expected_game_turns(game, speed, opening);
+    volcanoes::update_volcano_activity(game, expected_turns);
     let (entries, rivers, total_floor) = if let Some(phase) = sea_level {
         // No ordinary candidates or no-event tickets compete with a due rise.
         (vec![(WorldEvent::SeaLevel(phase), 1)], Vec::new(), 0)
     } else {
         let rivers = flood_rivers(game);
         let entries = ordinary_entries(game, &rivers);
-        let total_floor = i64::from(expected_game_turns(game, speed, opening)) * 10;
+        let total_floor = i64::from(expected_turns) * 10;
         (entries, rivers, total_floor)
     };
-    let occurrence = match *weighted_choice(&mut game.rng.gameplay, &entries, total_floor)? {
+    let occurrence = match *draw_world_ticket(&mut game.rng.gameplay, &entries, total_floor)? {
         WorldEvent::Weather(event) => {
             let plot = event.find_location(game)?;
             DisasterOccurrence::new(event.kind, plot, event.severity)
@@ -252,6 +275,9 @@ pub(super) fn draw_world_event(game: &mut Game, sea_level: Option<u8>) -> Option
                 severity,
                 river: locations.river,
             }
+        }
+        WorldEvent::Eruption { plot, severity } => {
+            DisasterOccurrence::new(DisasterKind::Volcano, plot, severity)
         }
         WorldEvent::Reactor { severity, plot } => {
             DisasterOccurrence::new(DisasterKind::NuclearAccident, plot, severity)
@@ -287,9 +313,112 @@ fn expected_game_turns(game: &Game, speed: GameSpeed, opening: u32) -> u32 {
 mod tests {
     use super::*;
     use crate::{
+        geography::NaturalWonder,
         hex::Board,
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn world_ticket_narrows_the_complete_signed_weight_and_skips_empty_pools() {
+        let mut rng = Rng::stock_gameplay(0);
+        assert!(draw_world_ticket(&mut rng, &[], 5000).is_none());
+        assert_eq!(rng.state, 0);
+        let entries = [
+            (WorldEvent::SeaLevel(1), -4),
+            (WorldEvent::SeaLevel(2), 5),
+            (WorldEvent::SeaLevel(3), 65_535),
+        ];
+        assert!(matches!(
+            draw_world_ticket(&mut rng, &entries, 10),
+            Some(WorldEvent::SeaLevel(2))
+        ));
+        assert_eq!(rng.state, 0x3039);
+    }
+
+    #[test]
+    fn base_world_definitions_keep_flood_eruption_storm_reactor_and_drought_order() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(84, 54, false, Plot::default());
+        game.systems.geography.wonders.clear();
+        game.systems.environment.hazards.clear();
+        game.systems.environment.events.clear();
+        game.systems.environment.disaster_intensity = DisasterIntensity::Moderate;
+        assert!(
+            geography::place_wonder(
+                &mut game,
+                NaturalWonder::MountKilimanjaro,
+                [PlotId(7)].into()
+            )
+            .is_ok()
+        );
+        assert!(
+            geography::place_wonder(&mut game, NaturalWonder::MountVesuvius, [PlotId(8)].into())
+                .is_ok()
+        );
+        let plot = PlotId(4);
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+        game.systems
+            .environment
+            .hazards
+            .entry(plot)
+            .or_default()
+            .volcano = true;
+        let mut site = VolcanoSite::new(plot);
+        site.discoverer = Some(game.active_player);
+        site.name_ordinal = Some(0);
+        site.active_since = Some(1);
+        game.systems.environment.volcano_sites = Some(vec![site]);
+
+        let mut district = District {
+            plot: PlotId(11),
+            ..Default::default()
+        };
+        district.buildings.install(reactors::NUCLEAR_PLANT.into());
+        let reactor = game.districts.insert(district);
+        game.systems.environment.reactor_age.insert(reactor, 31);
+        let rivers = [FloodSites {
+            river: None,
+            epicenters: vec![PlotId(0)],
+        }];
+        use DisasterKind::*;
+        assert_eq!(
+            ordinary_entries(&game, &rivers)
+                .into_iter()
+                .map(|(event, _)| match event {
+                    WorldEvent::Weather(event) => (event.kind, event.severity),
+                    WorldEvent::Flood { severity, .. } => (Flood, severity),
+                    WorldEvent::Eruption { severity, .. } => (Volcano, severity),
+                    WorldEvent::Reactor { severity, .. } => (NuclearAccident, severity),
+                    WorldEvent::SeaLevel(_) => unreachable!(),
+                })
+                .collect::<Vec<_>>(),
+            [
+                (Flood, 1),
+                (Flood, 2),
+                (Flood, 3),
+                (Volcano, 1),
+                (Volcano, 2),
+                (Volcano, 3),
+                (Volcano, 1),
+                (Volcano, 2),
+                (Volcano, 3),
+                (Blizzard, 1),
+                (Blizzard, 3),
+                (Sandstorm, 1),
+                (Sandstorm, 3),
+                (Tornado, 1),
+                (Tornado, 3),
+                (Hurricane, 1),
+                (Hurricane, 3),
+                (NuclearAccident, 1),
+                (NuclearAccident, 2),
+                (NuclearAccident, 3),
+                (Drought, 1),
+                (Drought, 3),
+            ],
+        );
+    }
 
     #[test]
     fn scheduled_flood_keeps_the_selected_identity_at_a_shared_epicenter() {
@@ -430,20 +559,11 @@ mod tests {
             .ids()
             .find(|&plot| volcanoes::ordinary_volcano(&game, plot))
             .unwrap();
-        game.systems
-            .environment
-            .volcano_active_until
-            .insert(volcano, game.turn + 3);
-        let eruption = |event: &Event| matches!(event, Event::Disaster { kind: DisasterKind::Volcano, epicenter, .. } if *epicenter == volcano);
-        game.seed = (0..1000)
-            .find(|&seed| {
-                let mut trial = game.clone();
-                trial.turn += 1;
-                trial.seed = seed;
-                advance_volcanoes(&rules, &mut trial);
-                trial.systems.environment.events.iter().any(eruption)
-            })
-            .expect("an active volcano can erupt on the first advanced turn");
+        let mut site = VolcanoSite::new(volcano);
+        site.name_ordinal = Some(5);
+        site.discoverer = Some(actor);
+        game.systems.environment.volcano_sites = Some(vec![site]);
+        game.world.turn_limit = disaster_opening_turn(&game) + 1;
         let mut expected = game.rng.gameplay.clone();
         crate::systems::settle_round_start(&rules, &mut game, true);
         assert_eq!(game.systems.environment.climate_phase, 0);
@@ -457,7 +577,9 @@ mod tests {
             assert_eq!(game.systems.environment.climate_phase, next - 1);
             assert_eq!(game.systems.environment.events.len(), before);
             assert_eq!(game.rng.gameplay, expected);
-            assert_eq!(expected.below(1), Some(0));
+            assert_eq!(expected.native_below(0), 0);
+            assert_eq!(expected.native_below(1), 0);
+            assert_eq!(expected.native_below(1), 0);
             settle_round_random_events(&rules, &mut game, phase);
             assert_eq!(game.systems.environment.climate_phase, next);
             assert_eq!(game.rng.gameplay, expected);
@@ -466,13 +588,12 @@ mod tests {
                 events.last(),
                 Some(Event::SeaRise { phase, .. }) if *phase == next
             ));
-            if next == 1 {
-                // Independent volcano status and effects settle before the weighted draw.
-                assert!(events[..events.len() - 1].iter().any(eruption));
-            }
-            assert!(events.iter().all(|event| {
-                !matches!(event, Event::Disaster { kind, .. } if *kind != DisasterKind::Volcano)
-            }));
+            assert_eq!(events.len(), 1);
+            let site = game.systems.environment.volcano_sites.as_ref().unwrap()[0];
+            assert_eq!(
+                site.active_since,
+                if next == 1 { Some(game.turn) } else { None }
+            );
         }
 
         on_round(&rules, &mut game);

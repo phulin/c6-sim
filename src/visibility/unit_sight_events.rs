@@ -104,7 +104,7 @@ pub(super) fn collect_moved_unit_sight(
     moved_units: impl Iterator<Item = UnitId>,
     ground_sight: Option<&GroundSight>,
     carrier_ranges: &BTreeMap<UnitId, u32>,
-    pending_rivers: &river_names::PendingPlots,
+    interests: &SightInterests,
 ) -> BTreeMap<PlayerId, PublishedSight> {
     let mut seen = BTreeSet::new();
     let mut owners = BTreeMap::<_, SightPlots>::new();
@@ -114,7 +114,7 @@ pub(super) fn collect_moved_unit_sight(
         };
         let relevant_owner = game.players.get(unit.owner).is_some_and(|player| {
             player.kind == PlayerKind::Barbarian
-                || player.kind == PlayerKind::Major && !pending_rivers.is_empty()
+                || player.kind == PlayerKind::Major && interests.has_discoveries()
         });
         if !relevant_owner {
             continue;
@@ -128,7 +128,7 @@ pub(super) fn collect_moved_unit_sight(
         owners
             .entry(unit.owner)
             .or_insert_with(|| SightPlots::new(game.board.plots.len()))
-            .reveal_unit(ground_sight, game, id, source, range, Some(pending_rivers));
+            .reveal_unit(ground_sight, game, id, source, range, Some(interests));
     }
     owners
         .into_iter()

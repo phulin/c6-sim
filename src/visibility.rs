@@ -404,6 +404,21 @@ pub(crate) fn refresh_visibility_for_changes(
     true
 }
 
+struct SightInterests {
+    rivers: river_names::PendingPlots,
+    volcanoes: BTreeSet<PlotId>,
+}
+
+impl SightInterests {
+    fn has_discoveries(&self) -> bool {
+        !self.rivers.is_empty() || !self.volcanoes.is_empty()
+    }
+
+    fn contains(&self, plot: &PlotId) -> bool {
+        self.volcanoes.contains(plot) || self.rivers.contains_key(plot)
+    }
+}
+
 struct PlayerSight {
     actor: PlayerId,
     emergency_partners: Vec<PlayerId>,
@@ -411,7 +426,7 @@ struct PlayerSight {
     recalculate: bool,
 }
 
-/// Visibility membership for publication and river banks in sight-source order.
+/// Visibility membership for publication and discovery plots in sight-source order.
 #[derive(Clone)]
 struct PublishedSight {
     plots: BTreeSet<PlotId>,
@@ -451,7 +466,7 @@ fn collect_base_sight(
     carrier_ranges: &BTreeMap<UnitId, u32>,
     sites: &intelligence::Sites,
     excluded_units: &[UnitId],
-    sight_interests: Option<&river_names::PendingPlots>,
+    sight_interests: Option<&SightInterests>,
 ) -> BTreeMap<PlayerId, PublishedSight> {
     if needed_bases.is_empty() {
         return BTreeMap::new();
@@ -575,14 +590,18 @@ fn refresh(
         .flat_map(|observer| std::iter::once(observer.actor).chain(observer.partners()))
         .filter(|id| game.players.get(*id).is_some())
         .collect();
-    let pending_rivers = river_names::pending_plots(rules, game);
+    let interests = SightInterests {
+        rivers: river_names::pending_plots(rules, game),
+        volcanoes: crate::environment::pending_volcanoes(rules, game),
+    };
+    let discoveries = interests.has_discoveries();
     let scout_reports = game
         .systems
         .npc
         .units
         .keys()
         .any(|&unit| crate::npc::observes_unit_sight(game, unit));
-    let sight_interests = (!pending_rivers.is_empty() || scout_reports).then_some(&pending_rivers);
+    let sight_interests = (discoveries || scout_reports).then_some(&interests);
     let ground_sight = sites.ground_sight();
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
     let base_sight = collect_base_sight(
@@ -619,7 +638,7 @@ fn refresh(
     let stationary_sight = passage
         .filter(|p| {
             !waypoint_sight.is_empty()
-                && (!pending_rivers.is_empty()
+                && (discoveries
                     || scout_reports
                         && p.participants
                             .iter()
@@ -708,11 +727,11 @@ fn refresh(
         });
         let observed = glimpsed.as_ref().unwrap_or(visible);
         let major_observer = observer.alive && observer.kind == PlayerKind::Major;
-        let naming_rivers = major_observer && !pending_rivers.is_empty();
+        let discovering_sites = major_observer && discoveries;
         let reporting_scouts = scout_reports && observer.kind == PlayerKind::Barbarian;
         let unit_transitions = sight_events
             .as_ref()
-            .filter(|_| naming_rivers || reporting_scouts)
+            .filter(|_| discovering_sites || reporting_scouts)
             .map(|events| {
                 let waypoints = if passage.is_some_and(|p| id == p.actor) {
                     &waypoint_sight[..]
@@ -724,7 +743,7 @@ fn refresh(
                     waypoints,
                     new_visible.as_ref(),
                     &suzerain_sight,
-                    naming_rivers,
+                    discovering_sites,
                 )
             })
             .unwrap_or_default();
@@ -822,14 +841,18 @@ fn refresh(
             }
             player.met.extend(new_contacts.iter().copied());
         }
-        if naming_rivers {
-            let new_rivers = unit_transitions
+        if discovering_sites {
+            for addition in unit_transitions
                 .iter()
                 .filter(|addition| addition.owner == id)
-                .filter_map(|addition| pending_rivers.get(&addition.plot))
-                .flat_map(|ids| ids.iter().copied())
-                .collect();
-            river_names::discover(rules, game, id, new_rivers);
+            {
+                if interests.volcanoes.contains(&addition.plot) {
+                    crate::environment::discover_volcano(game, id, addition.plot);
+                }
+                if let Some(rivers) = interests.rivers.get(&addition.plot) {
+                    river_names::discover(rules, game, id, rivers.clone());
+                }
+            }
         }
         if reporting_scouts {
             for addition in unit_transitions {
@@ -1050,14 +1073,14 @@ impl SightPlots {
         unit: UnitId,
         source: SightSource,
         range: u32,
-        interests: Option<&river_names::PendingPlots>,
+        interests: Option<&SightInterests>,
     ) {
         let first = self.plots.len();
         let scout = interests.is_some() && crate::npc::observes_unit_sight(game, unit);
         let owner = interests
             .and_then(|_| game.units.get(unit))
             .map(|unit| unit.owner);
-        let major = interests.is_some_and(|rivers| !rivers.is_empty())
+        let major = interests.is_some_and(SightInterests::has_discoveries)
             && owner
                 .and_then(|owner| game.players.get(owner))
                 .is_some_and(|p| p.alive && p.kind == PlayerKind::Major);
@@ -1076,9 +1099,7 @@ impl SightPlots {
             self.additions.extend(
                 self.plots[first..]
                     .iter()
-                    .filter(|plot| {
-                        scout || interests.is_some_and(|pending| pending.contains_key(plot))
-                    })
+                    .filter(|plot| scout || interests.is_some_and(|pending| pending.contains(plot)))
                     .map(|&plot| UnitSightAddition { unit, owner, plot }),
             );
         }
@@ -1356,6 +1377,7 @@ mod tests {
     }
 
     mod river_discovery;
+    mod volcano_discovery;
 
     #[test]
     fn player_view_borrows_owned_units_and_publishes_sight_after_movement() {

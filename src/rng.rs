@@ -82,6 +82,18 @@ impl Rng {
         ((self.next_stock_state() >> 16) * u32::from(upper)) >> 16
     }
 
+    /// Use a native 16-bit bound, consuming a draw even when narrowed to zero.
+    pub(crate) fn native_below(&mut self, upper: u16) -> u32 {
+        match self.algorithm {
+            Algorithm::StockGameplay => self.stock_below(upper),
+            Algorithm::SplitMix64 if upper == 0 => {
+                self.next_u64();
+                0
+            }
+            Algorithm::SplitMix64 => self.below(u32::from(upper)).unwrap(),
+        }
+    }
+
     /// Advance once. A stock stream yields its new 32-bit state widened to u64.
     pub fn next_u64(&mut self) -> u64 {
         match self.algorithm {
