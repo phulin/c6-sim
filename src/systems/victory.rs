@@ -267,6 +267,12 @@ fn religious_opponents(game: &Game, candidate: MajorTeam) -> BTreeMap<PlayerId, 
         .collect()
 }
 
+fn has_living_team_member(game: &Game, team: MajorTeam) -> bool {
+    game.players
+        .iter()
+        .any(|(id, player)| player.alive && MajorTeam::of(id, player) == team)
+}
+
 fn living_major_teams(game: &Game) -> Vec<(MajorTeam, PlayerId)> {
     let mut registered = BTreeSet::new();
     major_players(game)
@@ -366,11 +372,11 @@ fn initialize_religious_team(game: &mut Game, team: MajorTeam) {
     });
 }
 
-fn cull_religious_teams(game: &mut Game, living: &[(MajorTeam, PlayerId)]) {
-    update_religious_victory(game, |_game, state| {
-        state.requirements.retain(|requirement| {
-            living.len() > 1 && living.iter().any(|&(team, _)| team == requirement.team)
-        });
+fn cull_religious_teams(game: &mut Game, competing: bool) {
+    update_religious_victory(game, |game, state| {
+        state
+            .requirements
+            .retain(|requirement| competing && has_living_team_member(game, requirement.team));
     });
 }
 

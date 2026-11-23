@@ -1,9 +1,9 @@
 use super::{
     MajorTeam, cull_religious_teams, cultural, diplomatic_team_satisfied, domination_enabled,
-    initialize_domination_team, initialize_religious_team, living_major_teams, major_players,
-    other_stock_victory_pending, religious_victory_enabled, retest_domination_after_player_removed,
-    score_victor, stock_diplomatic_victory_enabled, update_religious_member,
-    update_religious_opponent,
+    has_living_team_member, initialize_domination_team, initialize_religious_team,
+    living_major_teams, major_players, other_stock_victory_pending, religious_victory_enabled,
+    retest_domination_after_player_removed, score_victor, stock_diplomatic_victory_enabled,
+    update_religious_member, update_religious_opponent,
 };
 use crate::{
     content::STOCK_RULESET_ID,
@@ -263,7 +263,7 @@ pub(crate) fn initialize_stock_activation_victory(game: &mut Game) {
     let tourists = cultural::enabled(game).then(|| TouristSettlement::new(game));
     if let Some(legacy) = legacy {
         for requirement in legacy.requirements {
-            if teams.iter().any(|&(team, _)| team == requirement.team)
+            if has_living_team_member(game, requirement.team)
                 && !state.teams.contains(&requirement.team)
             {
                 state.register_team(
@@ -406,12 +406,12 @@ impl StockActivationVictoryState {
 
     fn remove(&mut self, game: &mut Game, subject: PlayerId, team: MajorTeam, major: bool) {
         // The manager culls whole roots before the surviving collections receive Removed.
-        let living = living_major_teams(game);
+        let competing = living_major_teams(game).len() > 1;
         self.teams
-            .retain(|team| living.iter().any(|(live, _)| live == team));
+            .retain(|&team| has_living_team_member(game, team));
         self.requirements.retain(|requirement| {
             self.teams.contains(&requirement.team())
-                && (living.len() > 1 || !requirement.requires_competing_teams())
+                && (competing || !requirement.requires_competing_teams())
         });
         if !game
             .world
@@ -424,7 +424,7 @@ impl StockActivationVictoryState {
                     .any(|requirement| requirement.team() == team)
             });
         }
-        cull_religious_teams(game, &living);
+        cull_religious_teams(game, competing);
         if let Some(state) = game.world.domination.as_mut() {
             state.satisfied.retain(|team| self.teams.contains(team));
         }

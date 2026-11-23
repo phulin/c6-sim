@@ -328,3 +328,49 @@ fn migrating_a_diplomatic_cache_preserves_its_pending_crossing() {
         Some((A, VictoryKind::Diplomacy))
     );
 }
+
+#[test]
+fn a_living_npc_teammate_preserves_registration_order_when_the_last_major_revives() {
+    let (rules, mut game) = fixture(
+        3,
+        [
+            VictoryKind::Culture,
+            VictoryKind::Religion,
+            VictoryKind::Diplomacy,
+            VictoryKind::Score,
+        ],
+    );
+    game.players.get_mut(A).unwrap().team = Some(7);
+    game.players.insert(Player {
+        team: Some(7),
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Player::default()
+    });
+    game.world.religious_victory = None;
+    initialize_religious_victory(&mut game);
+    register(&mut game);
+
+    game.players.get_mut(A).unwrap().alive = false;
+    retest_victory_after_player_change(&mut game, A);
+    assert!(
+        game.world
+            .religious_victory
+            .as_ref()
+            .unwrap()
+            .requirements
+            .iter()
+            .any(|requirement| requirement.team == MajorTeam::Explicit(7))
+    );
+    assert!(take_pending_stock_victory(&mut game).is_none());
+
+    game.players.get_mut(A).unwrap().alive = true;
+    retest_victory_after_player_change(&mut game, A);
+    game.turn = game.world.finite_turn_limit().unwrap().get();
+    game.players.get_mut(A).unwrap().diplomatic_victory_points = 20;
+    game.players.get_mut(B).unwrap().era_score = 100;
+    assert_eq!(
+        activate(&rules, &mut game, A),
+        Some((A, VictoryKind::Diplomacy))
+    );
+}
