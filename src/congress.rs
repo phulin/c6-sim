@@ -124,6 +124,8 @@ pub struct State {
     pub last_any_session: u32,
     last_special_session: Option<u32>,
     regular_clock: Option<RegularClock>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    previous_ordinary_resolutions: Vec<Resolution>,
     /// The stock target validator keeps these choices until the match is reloaded.
     #[serde(skip)]
     luxury_targets: Option<Vec<Target>>,

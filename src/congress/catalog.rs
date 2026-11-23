@@ -29,26 +29,26 @@ pub enum Resolution {
     /// A yes/no proposal to start the specifically targeted competition.
     ScoredCompetition(ScoredKind),
 }
-/// Stock ordinary resolutions, excluding the separately scheduled victory and competition ballots.
+/// Stock ordinary resolutions in database order.
 pub const ROSTER: &[Resolution] = &[
-    Resolution::MilitaryAdvisory,
-    Resolution::UrbanDevelopment,
-    Resolution::MercenaryCompanies,
-    Resolution::Patronage,
-    Resolution::TradePolicy,
     Resolution::LuxuryPolicy,
-    Resolution::PublicWorks,
+    Resolution::TradePolicy,
     Resolution::WorldReligion,
+    Resolution::MercenaryCompanies,
     Resolution::ArmsControl,
     Resolution::HeritageOrganization,
     Resolution::WorldIdeology,
+    Resolution::UrbanDevelopment,
     Resolution::BorderControl,
+    Resolution::PublicWorks,
+    Resolution::Patronage,
     Resolution::GlobalEnergyTreaty,
     Resolution::Sovereignty,
     Resolution::MigrationTreaty,
     Resolution::DeforestationTreaty,
     Resolution::PublicRelations,
     Resolution::EspionagePact,
+    Resolution::MilitaryAdvisory,
 ];
 impl Resolution {
     /// Implemented resolutions, including those retained for authored and saved agendas.
@@ -82,7 +82,7 @@ impl Resolution {
                 | Self::EspionagePact
         )
     }
-    /// Public Wiki era ranges; selection weights remain an explicit approximation.
+    /// Inclusive era ranges for agenda eligibility.
     pub fn available_in(self, era: Era) -> bool {
         use Era::*;
         use Resolution::*;
@@ -95,9 +95,10 @@ impl Resolution {
             PublicWorks | DeforestationTreaty => (Atomic, Information),
             MigrationTreaty => (Industrial, Future),
             EspionagePact => (Industrial, Atomic),
-            WorldReligion => (Medieval, Industrial),
-            UrbanDevelopment | BorderControl | Patronage | Sovereignty => (Medieval, Modern),
-            PublicRelations | MilitaryAdvisory => (Medieval, Atomic),
+            WorldReligion => (Ancient, Industrial),
+            UrbanDevelopment | BorderControl | Patronage | Sovereignty => (Ancient, Modern),
+            PublicRelations | MilitaryAdvisory => (Ancient, Atomic),
+            LuxuryPolicy | TradePolicy | MercenaryCompanies => (Ancient, Future),
             _ => (Medieval, Future),
         };
         era >= min && era <= max

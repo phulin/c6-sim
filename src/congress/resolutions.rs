@@ -250,36 +250,74 @@ pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Targ
         Resolution::ScoredCompetition(kind) => vec![Target::Competition(kind)],
     }
 }
+fn ordinary_candidates(game: &Game, has_map_luxuries: bool) -> Vec<Resolution> {
+    ROSTER
+        .iter()
+        .copied()
+        .filter(|resolution| {
+            resolution.available_in(game.world.era)
+                && match resolution {
+                    Resolution::LuxuryPolicy => has_map_luxuries,
+                    Resolution::WorldReligion => !game.world.religions.is_empty(),
+                    _ => true,
+                }
+        })
+        .collect()
+}
+
+fn select_ordinary(
+    rng: &mut crate::rng::Rng,
+    mut candidates: Vec<Resolution>,
+    previous: &[Resolution],
+) -> Vec<Resolution> {
+    let draw_count = candidates.len().min(3);
+    let mut drawn: Vec<_> = (0..draw_count)
+        .map(|_| {
+            let index = rng.below(candidates.len() as u32).unwrap() as usize;
+            candidates.remove(index)
+        })
+        .collect();
+    if draw_count == 3
+        && let Some(index) = drawn
+            .iter()
+            .position(|resolution| previous.contains(resolution))
+    {
+        drawn.remove(index);
+    }
+    drawn.truncate(2);
+    drawn
+}
+
 pub(super) fn regular_agenda(rules: &Ruleset, game: &mut Game) -> Vec<Agenda> {
     let era = game.world.era;
     // Agenda eligibility reads the current map even after ballot choices have been cached.
     let current_luxuries = map_luxury_targets(rules, game);
-    let mut roster: Vec<_> = ROSTER
+    let candidates = ordinary_candidates(game, !current_luxuries.is_empty());
+    let state = &mut game.systems.congress;
+    let ordinary = select_ordinary(
+        &mut game.rng.gameplay,
+        candidates,
+        &state.previous_ordinary_resolutions,
+    );
+    if ordinary.contains(&Resolution::LuxuryPolicy) && state.luxury_targets.is_none() {
+        state.luxury_targets = Some(current_luxuries);
+    }
+    let mut agenda: Vec<_> = ordinary
         .iter()
-        .copied()
-        .filter(|resolution| {
-            resolution.supported()
-                && resolution.available_in(era)
-                && match resolution {
-                    Resolution::LuxuryPolicy => !current_luxuries.is_empty(),
-                    _ => !targets(rules, game, *resolution).is_empty(),
-                }
-        })
-        .collect();
-    let mut agenda = vec![];
-    for _ in 0..2.min(roster.len()) {
-        let n = game.rng.gameplay.below(roster.len() as u32).unwrap() as usize;
-        let resolution = roster.remove(n);
-        if resolution == Resolution::LuxuryPolicy && game.systems.congress.luxury_targets.is_none()
-        {
-            game.systems.congress.luxury_targets = Some(current_luxuries.clone());
-        }
-        agenda.push(Agenda {
+        .map(|&resolution| Agenda {
             resolution,
             ballots: BTreeMap::new(),
-        });
-    }
-    if era >= Era::Modern {
+        })
+        .collect();
+    state.previous_ordinary_resolutions = ordinary;
+    if Resolution::DiplomaticVictory.available_in(era)
+        && game
+            .world
+            .victory_conditions
+            .is_enabled(VictoryKind::Diplomacy)
+    {
+        // The separate victory resolution pool has one candidate.
+        let _ = game.rng.gameplay.below(1);
         agenda.push(Agenda {
             resolution: Resolution::DiplomaticVictory,
             ballots: BTreeMap::new(),
@@ -366,6 +404,7 @@ mod tests {
     use super::*;
     use crate::{
         culture::{ArtKind, WorkKind},
+        rng::Rng,
         setup::{GameConfig, new_game},
     };
 
@@ -380,6 +419,206 @@ mod tests {
         )
         .unwrap();
         (rules, game)
+    }
+
+    #[test]
+    fn ordinary_candidates_follow_stock_order_and_inclusive_era_ranges() {
+        use Era::*;
+        use Resolution::*;
+
+        let (mut rules, mut game) = fixture();
+        let stock_ranges = [
+            (LuxuryPolicy, Ancient, Future),
+            (TradePolicy, Ancient, Future),
+            (WorldReligion, Ancient, Industrial),
+            (MercenaryCompanies, Ancient, Future),
+            (ArmsControl, Atomic, Future),
+            (HeritageOrganization, Modern, Future),
+            (WorldIdeology, Modern, Future),
+            (UrbanDevelopment, Ancient, Modern),
+            (BorderControl, Ancient, Modern),
+            (PublicWorks, Atomic, Information),
+            (Patronage, Ancient, Modern),
+            (GlobalEnergyTreaty, Modern, Future),
+            (Sovereignty, Ancient, Modern),
+            (MigrationTreaty, Industrial, Future),
+            (DeforestationTreaty, Atomic, Information),
+            (PublicRelations, Ancient, Atomic),
+            (EspionagePact, Industrial, Atomic),
+            (MilitaryAdvisory, Ancient, Atomic),
+        ];
+        game.world.religions.insert(Religion::default());
+        for era in [
+            Ancient,
+            Classical,
+            Medieval,
+            Renaissance,
+            Industrial,
+            Modern,
+            Atomic,
+            Information,
+            Future,
+        ] {
+            game.world.era = era;
+            let expected: Vec<_> = stock_ranges
+                .into_iter()
+                .filter_map(|(resolution, min, max)| {
+                    (min <= era && era <= max).then_some(resolution)
+                })
+                .collect();
+            assert_eq!(ordinary_candidates(&game, true), expected, "{era:?}");
+        }
+
+        game.world.era = Medieval;
+        game.world.religions = Default::default();
+        rules.districts.clear();
+        assert!(targets(&rules, &game, UrbanDevelopment).is_empty());
+        let candidates = ordinary_candidates(&game, false);
+        assert!(candidates.contains(&UrbanDevelopment));
+        assert!(!candidates.contains(&WorldReligion));
+        assert!(!candidates.contains(&LuxuryPolicy));
+    }
+
+    #[test]
+    fn small_ordinary_pools_keep_repeats_and_consume_singleton_draws() {
+        use Resolution::*;
+
+        let roster = [TradePolicy, MercenaryCompanies];
+        for count in 0..=roster.len() {
+            let mut rng = Rng::new(9);
+            let mut expected_rng = rng.clone();
+            let expected = match count {
+                0 => vec![],
+                1 => {
+                    expected_rng.below(1);
+                    vec![roster[0]]
+                }
+                2 => {
+                    let first = expected_rng.below(2).unwrap() as usize;
+                    expected_rng.below(1);
+                    vec![roster[first], roster[1 - first]]
+                }
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                select_ordinary(&mut rng, roster[..count].to_vec(), &roster),
+                expected
+            );
+            assert_eq!(rng, expected_rng);
+        }
+    }
+
+    #[test]
+    fn ordinary_selection_draws_three_and_skips_at_most_one_recent_repeat() {
+        use Resolution::*;
+
+        let candidates = vec![LuxuryPolicy, TradePolicy, WorldReligion, MercenaryCompanies];
+        let (start, after) = (0..)
+            .map(Rng::new)
+            .find_map(|start| {
+                let mut after = start.clone();
+                let indices = [after.below(4), after.below(3), after.below(2)];
+                (indices == [Some(1), Some(2), Some(0)]).then_some((start, after))
+            })
+            .unwrap();
+        for (previous, expected) in [
+            (vec![], [TradePolicy, MercenaryCompanies]),
+            (
+                vec![MercenaryCompanies, TradePolicy],
+                [MercenaryCompanies, LuxuryPolicy],
+            ),
+            (vec![MercenaryCompanies], [TradePolicy, LuxuryPolicy]),
+            (vec![LuxuryPolicy], [TradePolicy, MercenaryCompanies]),
+            (vec![WorldReligion], [TradePolicy, MercenaryCompanies]),
+        ] {
+            let mut rng = start.clone();
+            assert_eq!(
+                select_ordinary(&mut rng, candidates.clone(), &previous),
+                expected
+            );
+            assert_eq!(rng, after);
+        }
+    }
+
+    #[test]
+    fn diplomatic_victory_adds_one_draw_before_scored_competitions_when_enabled() {
+        use Resolution::*;
+
+        let (rules, mut game) = fixture();
+        game.world.era = Era::Modern;
+        for (_, player) in game.players.iter_mut() {
+            player.civilization = "rome".into();
+        }
+        let count = ordinary_candidates(&game, !map_luxury_targets(&rules, &game).is_empty()).len();
+        let mut after_ordinary = game.rng.clone();
+        for bound in (count - 2..=count).rev() {
+            after_ordinary.gameplay.below(bound as u32);
+        }
+        let mut disabled = game.clone();
+        disabled
+            .world
+            .victory_conditions
+            .disable(VictoryKind::Diplomacy);
+        let enabled_agenda = regular_agenda(&rules, &mut game);
+        let disabled_agenda = regular_agenda(&rules, &mut disabled);
+
+        assert_eq!(enabled_agenda[..2], disabled_agenda[..2]);
+        assert_eq!(enabled_agenda[2].resolution, DiplomaticVictory);
+        assert_eq!(
+            enabled_agenda[3].resolution,
+            ScoredCompetition(ScoredKind::WorldsFair)
+        );
+        assert_eq!(disabled_agenda[2..], enabled_agenda[3..]);
+
+        // World's Fair is the sole existing competition candidate in this fixture.
+        after_ordinary.gameplay.below(1);
+        assert_eq!(disabled.rng, after_ordinary);
+        after_ordinary.gameplay.below(1);
+        assert_eq!(game.rng, after_ordinary);
+    }
+
+    #[test]
+    fn ordinary_agenda_replays_with_the_immediately_preceding_agenda_after_load() {
+        use Resolution::*;
+
+        let (rules, mut game) = fixture();
+        game.world.era = Era::Medieval;
+        game.systems.congress.previous_ordinary_resolutions = vec![TradePolicy, MercenaryCompanies];
+        let eligible = ordinary_candidates(&game, !map_luxury_targets(&rules, &game).is_empty());
+        let seed = (0..)
+            .find(|&seed| {
+                select_ordinary(
+                    &mut Rng::new(seed),
+                    eligible.clone(),
+                    &game.systems.congress.previous_ordinary_resolutions,
+                ) != select_ordinary(&mut Rng::new(seed), eligible.clone(), &[])
+            })
+            .unwrap();
+        game.rng.gameplay = Rng::new(seed);
+
+        let mut snapshot = serde_json::to_value(&game).unwrap();
+        let mut replay: Game = serde_json::from_value(snapshot.clone()).unwrap();
+        snapshot["systems"]["congress"]
+            .as_object_mut()
+            .unwrap()
+            .remove("previous_ordinary_resolutions");
+        let mut older: Game = serde_json::from_value(snapshot).unwrap();
+        assert!(
+            older
+                .systems
+                .congress
+                .previous_ordinary_resolutions
+                .is_empty()
+        );
+
+        let agenda = regular_agenda(&rules, &mut game);
+        assert_eq!(regular_agenda(&rules, &mut replay), agenda);
+        assert_eq!(replay.rng, game.rng);
+        assert_ne!(regular_agenda(&rules, &mut older), agenda);
+        assert_eq!(
+            game.systems.congress.previous_ordinary_resolutions,
+            agenda.iter().map(|a| a.resolution).collect::<Vec<_>>()
+        );
     }
 
     #[test]
