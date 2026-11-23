@@ -140,13 +140,15 @@ pub(crate) fn has(r: &Ruleset, p: &Player, t: Trait) -> bool {
 /// Resolve the player's ability sources at most once across related checks.
 pub(crate) fn trait_check<'a>(r: &'a Ruleset, p: &'a Player) -> impl Fn(Trait) -> bool + 'a {
     let sources = std::cell::LazyCell::new(|| super::ability_sources(r, p));
-    move |t| {
-        sources
-            .iter()
-            .flat_map(|source| source.iter())
-            .any(|a| matches!(a, Ability::Rule(rule) if *rule == t))
-    }
+    move |t| has_in_sources(&sources, t)
 }
+fn has_in_sources(sources: &[&[Ability]; 2], t: Trait) -> bool {
+    sources
+        .iter()
+        .flat_map(|source| source.iter())
+        .any(|ability| matches!(ability, Ability::Rule(rule) if *rule == t))
+}
+
 /// The player's rule traits, for passes that check several without repeated lookups.
 pub(crate) fn rule_traits(r: &Ruleset, p: &Player) -> Vec<Trait> {
     rule_traits_from_abilities(abilities(r, p))
@@ -368,6 +370,7 @@ pub(crate) fn district_adjacency_with_sources(
     let Some(def) = r.districts.get(kind) else {
         return base;
     };
+    let has = trait_check(r, owner);
     let fam = family(r, kind);
     let neighbors: Vec<_> = g
         .board
@@ -378,20 +381,20 @@ pub(crate) fn district_adjacency_with_sources(
     let districts = neighbors.iter().filter(|p| p.district.is_some()).count() as i32;
     let contribution = sources.map_or(0, |s| s.contribution);
     let mut out = base;
-    if has(r, owner, Trait::MeijiRestoration) {
+    if has(Trait::MeijiRestoration) {
         out += def
             .adjacency
             .scale_percent(sources.map_or(districts * 50, |s| {
                 (s.districts * 100).saturating_sub(s.district_amount)
             }));
     }
-    if has(r, owner, Trait::GroteRivieren)
+    if has(Trait::GroteRivieren)
         && p.river
         && matches!(fam, "campus" | "theater_square" | "industrial_zone")
     {
         out += def.adjacency.scale_percent(200);
     }
-    if has(r, owner, Trait::LandDownUnder)
+    if has(Trait::LandDownUnder)
         && matches!(
             fam,
             "campus" | "commercial_hub" | "holy_site" | "theater_square"
@@ -407,7 +410,7 @@ pub(crate) fn district_adjacency_with_sources(
                 0
             });
     }
-    if has(r, owner, Trait::Amazon)
+    if has(Trait::Amazon)
         && matches!(
             fam,
             "campus" | "commercial_hub" | "holy_site" | "theater_square"
@@ -430,7 +433,7 @@ pub(crate) fn district_adjacency_with_sources(
         );
         out += def.adjacency.scale_percent(amount);
     }
-    if has(r, owner, Trait::GreatNusantara)
+    if has(Trait::GreatNusantara)
         && matches!(
             fam,
             "campus" | "holy_site" | "industrial_zone" | "theater_square"
@@ -444,11 +447,11 @@ pub(crate) fn district_adjacency_with_sources(
                 * 50,
         );
     }
-    if has(r, owner, Trait::Seowon) && kind == "seowon" {
+    if has(Trait::Seowon) && kind == "seowon" {
         out = y(0, 0, 0, 4 - districts, 0, 0) + def.adjacency.scale_percent(contribution);
         out.science = out.science.max(0);
     }
-    if has(r, owner, Trait::Observatory) && kind == "observatory" {
+    if has(Trait::Observatory) && kind == "observatory" {
         let mut amount = districts * 50;
         for n in &neighbors {
             if let Some(i) = &n.improvement
@@ -465,7 +468,7 @@ pub(crate) fn district_adjacency_with_sources(
             .adjacency
             .scale_percent(amount.saturating_add(contribution));
     }
-    if has(r, owner, Trait::Acropolis) && kind == "acropolis" {
+    if has(Trait::Acropolis) && kind == "acropolis" {
         out += def.adjacency.scale_percent(
             sources.map_or(districts * 50, |s| {
                 (districts * 100).saturating_sub(s.district_amount)
@@ -476,7 +479,7 @@ pub(crate) fn district_adjacency_with_sources(
                 .sum::<i32>(),
         );
     }
-    if has(r, owner, Trait::Hansa) && kind == "hansa" {
+    if has(Trait::Hansa) && kind == "hansa" {
         let mut amount = districts * 50;
         for n in &neighbors {
             if n.resource.is_some() {
@@ -494,7 +497,7 @@ pub(crate) fn district_adjacency_with_sources(
             .adjacency
             .scale_percent(amount.saturating_add(contribution));
     }
-    super::complete::district_adjacency_with_sources(r, g, plot, kind, out, sources)
+    super::complete::district_adjacency_with_sources(r, g, plot, kind, out, sources, &has)
 }
 
 /// Additional tile yields only; never recursively queries tile or city yields.
@@ -624,15 +627,49 @@ pub(crate) fn contextual_plot_yields_for(
     }
     out
 }
-pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
-    let Some(c) = g.cities.get(id) else {
-        return Yields::ZERO;
-    };
-    let Some(p) = g.players.get(c.owner) else {
-        return Yields::ZERO;
-    };
-    let mut out = super::complete::city_yields(r, g, id);
-    if has(r, p, Trait::SongsOfJeli) {
+/// Resolve the owner once for the city yields and percentages in one read.
+pub(crate) struct CityYieldTraits<'a> {
+    pub(super) rules: &'a Ruleset,
+    pub(super) game: &'a Game,
+    pub(super) id: CityId,
+    pub(super) city: &'a City,
+    pub(super) owner: &'a Player,
+    abilities: [&'a [Ability]; 2],
+}
+
+impl<'a> CityYieldTraits<'a> {
+    pub(crate) fn new(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        id: CityId,
+        city: &'a City,
+    ) -> Option<Self> {
+        let owner = game.players.get(city.owner)?;
+        Some(Self {
+            rules,
+            game,
+            id,
+            city,
+            owner,
+            abilities: super::ability_sources(rules, owner),
+        })
+    }
+
+    pub(super) fn from_game(rules: &'a Ruleset, game: &'a Game, id: CityId) -> Option<Self> {
+        Self::new(rules, game, id, game.cities.get(id)?)
+    }
+
+    pub(super) fn has(&self, trait_kind: Trait) -> bool {
+        has_in_sources(&self.abilities, trait_kind)
+    }
+}
+
+pub(crate) fn city_yields_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
+    let CityYieldTraits {
+        game: g, city: c, ..
+    } = *traits;
+    let mut out = super::complete::city_yields_with_traits(traits);
+    if traits.has(Trait::SongsOfJeli) {
         let deserts = g
             .board
             .neighbors(c.plot)
@@ -645,14 +682,14 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
             .count() as i32;
         out += y(deserts, 0, 0, 0, 0, deserts);
     }
-    if has(r, p, Trait::ExaltedGoddess) && coastal(g, c.plot) {
+    if traits.has(Trait::ExaltedGoddess) && coastal(g, c.plot) {
         out += y(0, 0, 0, 0, 0, 2);
     }
-    if has(r, p, Trait::Yongle) && c.population >= 10 {
+    if traits.has(Trait::Yongle) && c.population >= 10 {
         let n = c.population.min(i32::MAX as u32) as i32;
         out += y(0, 0, n.saturating_mul(2), n, n, 0);
     }
-    if has(r, p, Trait::NineDragonRiverDelta) {
+    if traits.has(Trait::NineDragonRiverDelta) {
         for id in &c.districts {
             if let Some(d) = g.districts.get(*id)
                 && !d.pillaged
@@ -669,6 +706,11 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
     }
     out
 }
+
+pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
+    CityYieldTraits::from_game(r, g, id)
+        .map_or(Yields::ZERO, |traits| city_yields_with_traits(&traits))
+}
 fn coastal(g: &Game, id: PlotId) -> bool {
     g.board.neighbors(id).iter().any(|n| {
         g.board
@@ -676,12 +718,15 @@ fn coastal(g: &Game, id: PlotId) -> bool {
             .is_some_and(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
     })
 }
-pub fn city_yield_percent(r: &Ruleset, g: &Game, id: CityId) -> i32 {
-    let Some(c) = g.cities.get(id) else { return 0 };
-    let Some(p) = g.players.get(c.owner) else {
-        return 0;
-    };
-    if has(r, p, Trait::IxMutalAjaw) && p.capital != Some(id) {
+pub(crate) fn city_yield_percent_with_traits(traits: &CityYieldTraits<'_>) -> i32 {
+    let CityYieldTraits {
+        game: g,
+        id,
+        city: c,
+        owner: p,
+        ..
+    } = *traits;
+    if traits.has(Trait::IxMutalAjaw) && p.capital != Some(id) {
         return if p
             .capital
             .and_then(|id| g.cities.get(id))
@@ -694,6 +739,10 @@ pub fn city_yield_percent(r: &Ruleset, g: &Game, id: CityId) -> i32 {
         };
     }
     0
+}
+
+pub fn city_yield_percent(r: &Ruleset, g: &Game, id: CityId) -> i32 {
+    CityYieldTraits::from_game(r, g, id).map_or(0, |traits| city_yield_percent_with_traits(&traits))
 }
 pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>) {
     use crate::query::housing::{HousingEffect, HousingSource};
@@ -929,14 +978,20 @@ pub fn contextual_trade_yields(
 
 /// Per-yield percentages applied by the city query before additive production-specific bonuses.
 pub fn city_yield_percent_by_type(r: &Ruleset, g: &Game, id: CityId) -> Yields {
-    let Some(c) = g.cities.get(id) else {
-        return Yields::ZERO;
-    };
-    let Some(p) = g.players.get(c.owner) else {
-        return Yields::ZERO;
-    };
-    let mut out = super::complete::city_percent(r, g, id);
-    if has(r, p, Trait::AgeOfSteam) {
+    CityYieldTraits::from_game(r, g, id).map_or(Yields::ZERO, |traits| {
+        city_yield_percent_by_type_with_traits(&traits)
+    })
+}
+
+pub(crate) fn city_yield_percent_by_type_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
+    let CityYieldTraits {
+        rules: r,
+        game: g,
+        city: c,
+        ..
+    } = *traits;
+    let mut out = super::complete::city_percent_with_traits(traits);
+    if traits.has(Trait::AgeOfSteam) {
         out.production += 10
             * c.districts
                 .iter()

@@ -983,6 +983,12 @@ fn city_yield_inputs<'a>(
     query_context: CityYieldContext<'_, 'a>,
     all_yields: bool,
 ) -> CityYieldInputs<'a> {
+    use crate::civilization::traits::{
+        CityYieldTraits, city_yield_percent_by_type_with_traits, city_yield_percent_with_traits,
+        city_yields_with_traits,
+    };
+
+    let owner_traits = CityYieldTraits::new(rules, game, id, c);
     let project = match &c.production {
         Some(Production::Project(key)) => rules.projects.get(key.as_str()),
         _ => None,
@@ -1053,7 +1059,9 @@ fn city_yield_inputs<'a>(
         ..Yields::ZERO
     };
     additions += crate::government::city_yields(rules, game, id);
-    additions += crate::civilization::traits::city_yields(rules, game, id);
+    additions += owner_traits
+        .as_ref()
+        .map_or(Yields::ZERO, city_yields_with_traits);
     additions += crate::culture::city_yields(rules, game, id);
     additions += crate::environment::city_yield_adjustment_with_power(
         rules,
@@ -1063,7 +1071,9 @@ fn city_yield_inputs<'a>(
         yield_amenities.powered.power_lookup(),
     );
     let context = city_context(game, c);
-    let mut percent = crate::civilization::traits::city_yield_percent_by_type(rules, game, id)
+    let mut percent = owner_traits
+        .as_ref()
+        .map_or(Yields::ZERO, city_yield_percent_by_type_with_traits)
         + crate::ordinary_content::city_yield_percent_without_wonder_modifiers(rules, game, id)
         + wonder_modifiers.percent.yields;
     percent.production += crate::government::city_production_percent(rules, game, id);
@@ -1152,7 +1162,10 @@ fn city_yield_inputs<'a>(
         initial,
         additions,
         percent,
-        city_yield_percent: 100 + crate::civilization::traits::city_yield_percent(rules, game, id),
+        city_yield_percent: 100
+            + owner_traits
+                .as_ref()
+                .map_or(0, city_yield_percent_with_traits),
         loyalty_percent: 100 + crate::diplomacy::loyalty_yield_percent(game, id),
         difficulty_production_percent: crate::setup::game_difficulty::modifiers(game, c.owner)
             .production_gold,

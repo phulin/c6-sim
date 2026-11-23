@@ -1,5 +1,6 @@
 //! Contextual civilization economy rules.
 use super::*;
+use crate::civilization::traits::{CityYieldTraits, trait_check};
 use std::cell::LazyCell;
 
 pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
@@ -403,14 +404,21 @@ pub(crate) fn plot_yields_for(
 
 /// City effects which require authoritative territory, population, religion, or governor state.
 pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
-    let Some(c) = g.cities.get(id) else {
-        return Yields::ZERO;
-    };
-    let Some(p) = g.players.get(c.owner) else {
-        return Yields::ZERO;
-    };
+    CityYieldTraits::from_game(r, g, id)
+        .map_or(Yields::ZERO, |traits| city_yields_with_traits(&traits))
+}
+
+pub(crate) fn city_yields_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
+    let CityYieldTraits {
+        rules: r,
+        game: g,
+        id,
+        city: c,
+        owner: p,
+        ..
+    } = *traits;
     let mut out = Yields::ZERO;
-    if has(r, p, Trait::LastProphet)
+    if traits.has(Trait::LastProphet)
         && let Some(religion) = p.religion
         && p.capital == Some(id)
     {
@@ -423,7 +431,7 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
             .count() as i32;
         out += y(0, 0, 0, cities, 0, 0);
     }
-    if has(r, p, Trait::AksumiteLegacy) {
+    if traits.has(Trait::AksumiteLegacy) {
         let mut copies = BTreeMap::<&str, i32>::new();
         for tile in c.territory.iter().filter_map(|id| g.board.get(*id)) {
             if let Some(key) = tile.resource.as_deref()
@@ -439,7 +447,7 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
         }
         out.faith += copies.values().map(|n| n * n * 100).sum::<i32>();
     }
-    if has(r, p, Trait::Satyagraha) && p.capital == Some(id) {
+    if traits.has(Trait::Satyagraha) && p.capital == Some(id) {
         out.faith += 500
             * g.players
                 .iter()
@@ -453,7 +461,7 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
                 })
                 .count() as i32;
     }
-    if has(r, p, Trait::SwanKing) {
+    if traits.has(Trait::SwanKing) {
         let wonder_plots = c
             .territory
             .iter()
@@ -485,13 +493,13 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
             continue;
         };
         let fam = family(r, &d.kind);
-        if has(r, p, Trait::GrandBarays) && fam == "aqueduct" {
+        if traits.has(Trait::GrandBarays) && fam == "aqueduct" {
             out += y(0, 0, 0, 0, 0, c.population as i32);
         }
         if d.building_operational("madrasa") {
             out.faith += crate::query::district_adjacency(r, g, d.plot, &d.kind).science;
         }
-        if has(r, p, Trait::MonasteriesKing) && fam == "holy_site" {
+        if traits.has(Trait::MonasteriesKing) && fam == "holy_site" {
             out.food += crate::query::district_adjacency(r, g, d.plot, &d.kind).faith;
         }
         if d.building_operational("tsikhe") && golden(g, c.owner) {
@@ -505,14 +513,21 @@ pub fn city_yields(r: &Ruleset, g: &Game, id: CityId) -> Yields {
 }
 
 pub fn city_percent(r: &Ruleset, g: &Game, id: CityId) -> Yields {
-    let Some(c) = g.cities.get(id) else {
-        return Yields::ZERO;
-    };
-    let Some(p) = g.players.get(c.owner) else {
-        return Yields::ZERO;
-    };
+    CityYieldTraits::from_game(r, g, id)
+        .map_or(Yields::ZERO, |traits| city_percent_with_traits(&traits))
+}
+
+pub(crate) fn city_percent_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
+    let CityYieldTraits {
+        rules: r,
+        game: g,
+        id,
+        city: c,
+        owner: p,
+        ..
+    } = *traits;
     let mut out = Yields::ZERO;
-    if has(r, p, Trait::ScottishEnlightenment) {
+    if traits.has(Trait::ScottishEnlightenment) {
         use crate::city_economy::HappinessLevel;
         let n = match crate::query::happiness(r, g, id) {
             HappinessLevel::Ecstatic => 10,
@@ -522,7 +537,7 @@ pub fn city_percent(r: &Ruleset, g: &Game, id: CityId) -> Yields {
         out.science += n;
         out.production += n;
     }
-    if has(r, p, Trait::NdongoMatamba) {
+    if traits.has(Trait::NdongoMatamba) {
         let n = if same_home_continent(g, c.owner, c.plot) {
             10
         } else {
@@ -537,11 +552,11 @@ pub fn city_percent(r: &Ruleset, g: &Game, id: CityId) -> Yields {
             faith: n,
         };
     }
-    if has(r, p, Trait::Magnificent) && golden(g, c.owner) {
+    if traits.has(Trait::Magnificent) && golden(g, c.owner) {
         out.science += 15;
         out.culture += 15;
     }
-    if has(r, p, Trait::Hwarang)
+    if traits.has(Trait::Hwarang)
         && let Some(gov) = p
             .governors
             .iter()
@@ -551,7 +566,7 @@ pub fn city_percent(r: &Ruleset, g: &Game, id: CityId) -> Yields {
         out.science += n;
         out.culture += n;
     }
-    if has(r, p, Trait::SurroundedGlory) {
+    if traits.has(Trait::SurroundedGlory) {
         out.culture += 5 * g
             .players
             .iter()
@@ -561,7 +576,7 @@ pub fn city_percent(r: &Ruleset, g: &Game, id: CityId) -> Yields {
             })
             .count() as i32;
     }
-    if has(r, p, Trait::Toqui)
+    if traits.has(Trait::Toqui)
         && p.governors
             .iter()
             .any(|gov| gov.city == Some(id) && gov.established_turn <= g.turn)
@@ -570,7 +585,7 @@ pub fn city_percent(r: &Ruleset, g: &Game, id: CityId) -> Yields {
         out.production += n;
         out.culture += n;
     }
-    if has(r, p, Trait::Righteousness)
+    if traits.has(Trait::Righteousness)
         && c.districts
             .iter()
             .filter_map(|id| g.districts.get(*id))
@@ -739,7 +754,15 @@ pub fn validate_district(
 }
 
 pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base: Yields) -> Yields {
-    district_adjacency_with_sources(r, g, plot, kind, base, None)
+    let Some(owner) = g
+        .board
+        .get(plot)
+        .and_then(|tile| tile.owner)
+        .and_then(|id| g.players.get(id))
+    else {
+        return base;
+    };
+    district_adjacency_with_sources(r, g, plot, kind, base, None, &trait_check(r, owner))
 }
 
 pub(crate) fn district_adjacency_with_sources(
@@ -749,16 +772,14 @@ pub(crate) fn district_adjacency_with_sources(
     kind: &str,
     base: Yields,
     sources: Option<crate::query::district_adjacency::OrdinaryAdjacency>,
+    has: &impl Fn(Trait) -> bool,
 ) -> Yields {
     let Some(t) = g.board.get(plot) else {
         return base;
     };
-    let Some(p) = t.owner.and_then(|id| g.players.get(id)) else {
-        return base;
-    };
     let fam = family(r, kind);
     let mut out = base;
-    if has(r, p, Trait::MonasteriesKing) && fam == "holy_site" && t.river {
+    if has(Trait::MonasteriesKing) && fam == "holy_site" && t.river {
         out.faith += 200;
     }
     if fam == "holy_site"
@@ -779,7 +800,7 @@ pub(crate) fn district_adjacency_with_sources(
                 })
                 .count() as i32;
     }
-    if has(r, p, Trait::Metanoia) && matches!(fam, "holy_site" | "entertainment_complex") {
+    if has(Trait::Metanoia) && matches!(fam, "holy_site" | "entertainment_complex") {
         let farms = g
             .board
             .neighbors(plot)
@@ -799,7 +820,7 @@ pub(crate) fn district_adjacency_with_sources(
             out.faith += farms * 100;
         }
     }
-    if has(r, p, Trait::LithuanianUnion) && fam == "holy_site" {
+    if has(Trait::LithuanianUnion) && fam == "holy_site" {
         out.faith = out.faith.saturating_add(sources.map_or_else(
             || {
                 50 * g
@@ -846,7 +867,7 @@ pub(crate) fn district_adjacency_with_sources(
             .count() as i32;
         out = Yields {
             production: 200 * (quarries + strategic)
-                + if has(r, p, Trait::Hallstatt) {
+                + if has(Trait::Hallstatt) {
                     50 * mines
                 } else {
                     50 * ns.iter().filter(|t| t.district.is_some()).count() as i32
@@ -884,7 +905,7 @@ pub(crate) fn district_adjacency_with_sources(
     if kind == "royal_navy_dockyard" && !same_home_continent(g, t.owner.unwrap(), plot) {
         out.gold += 200;
     }
-    if kind != "oppidum" && has(r, p, Trait::Hallstatt) {
+    if kind != "oppidum" && has(Trait::Hallstatt) {
         // Mines grant minor adjacency to every specialty district; ordinary district adjacency is removed.
         if let Some(def) = r.districts.get(kind) {
             let adjacent = g.board.neighbors(plot);

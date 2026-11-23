@@ -182,6 +182,57 @@ fn seowon_observatory_hansa_and_acropolis_override_their_actual_context() {
     );
 }
 #[test]
+fn city_and_district_yields_combine_civilization_and_leader_traits() {
+    use civilization::{Ability, traits::Trait};
+
+    let (mut rules, mut g, owner, city) = fixture("japan", "hojo_tokimune");
+    let center = g.cities.get(city).unwrap().plot;
+    let neighbors = g.board.neighbors(center);
+    g.board.get_mut(neighbors[0]).unwrap().terrain = Terrain::Desert;
+    g.cities.get_mut(city).unwrap().workforce = Some(Default::default());
+    let capital = g.cities.insert(City {
+        owner,
+        plot: neighbors[1],
+        ..City::default()
+    });
+    g.players.get_mut(owner).unwrap().capital = Some(capital);
+    let food = query::city_yields(&rules, &g, city).food;
+
+    rules
+        .civilizations
+        .get_mut("japan")
+        .unwrap()
+        .abilities
+        .push(Ability::Rule(Trait::SongsOfJeli));
+    rules
+        .leaders
+        .get_mut("hojo_tokimune")
+        .unwrap()
+        .abilities
+        .push(Ability::Rule(Trait::IxMutalAjaw));
+    assert_eq!(
+        query::city_yields(&rules, &g, city).food,
+        (food + 100) * 110 / 100
+    );
+
+    let holy_site = neighbors[2];
+    district(&mut g, city, holy_site, "holy_site");
+    g.board.get_mut(holy_site).unwrap().river = true;
+    let faith = query::district_adjacency(&rules, &g, holy_site, "holy_site").faith;
+    assert_eq!(faith, 100);
+    rules
+        .leaders
+        .get_mut("hojo_tokimune")
+        .unwrap()
+        .abilities
+        .push(Ability::Rule(Trait::MonasteriesKing));
+    assert_eq!(
+        query::district_adjacency(&rules, &g, holy_site, "holy_site").faith,
+        faith + 200
+    );
+}
+
+#[test]
 fn mali_production_desert_and_mine_effects_are_conditional() {
     let (rules, mut g, p, c) = fixture("mali", "mansa_musa");
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
