@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use travel::{Journey, TravelMode, TravelQuote, TravelQuoteCertainty};
 pub use turns::{on_player_turn, on_round, reconcile, success_probability, validate_state};
 pub(crate) use turns::{
-    settle_closing_spies, settle_opening_deployments, settle_opening_siphons,
-    settle_siphoned_city_gold, unit_removed,
+    settle_closing_spies, settle_opening_counterspies, settle_opening_deployments,
+    settle_opening_siphons, settle_siphoned_city_gold, unit_removed,
 };
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]

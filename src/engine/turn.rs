@@ -443,6 +443,9 @@ fn settle_opening_readiness(
     events: &mut Vec<String>,
 ) {
     events.extend(crate::espionage::settle_opening_siphons(rules, game, actor));
+    events.extend(crate::espionage::settle_opening_counterspies(
+        rules, game, actor,
+    ));
     settle_semantic_effects(rules, game, events);
     crate::congress::refresh_stock_emergency_proposals(game, actor);
     ready_player(rules, game, actor, early_aircraft);
@@ -1032,6 +1035,9 @@ fn settle_round_end(rules: &Ruleset, game: &mut Game) {
     let players: Vec<_> = living_players(game).collect();
     let mut changed_sight = BTreeSet::new();
     for owner in players {
+        if stock {
+            game.units.release_delayed_owner_slots(owner);
+        }
         let player = game.players.get(owner).unwrap();
         let kind = player.kind;
         for id in player.units.clone() {
@@ -1073,9 +1079,6 @@ fn settle_round_end(rules: &Ruleset, game: &mut Game) {
                 crate::fortifications::recover_inner(rules, game, site);
             }
         }
-    }
-    if stock {
-        game.units.release_delayed_owner_slots();
     }
 }
 

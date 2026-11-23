@@ -555,6 +555,48 @@ fn zero_turn_stock_deployment_to_own_city_waits_for_next_opening() {
 }
 
 #[test]
+fn due_stock_counterspy_finishes_before_the_owners_decisions() {
+    let owner = PlayerId(0);
+    let (mut sim, home, district) = siphon_fixture(2, owner);
+    sim.game.districts.get_mut(district).unwrap().kind = "aerodrome".into();
+    let opening = sim.game.turn + 1;
+    let spy = deploy_spy(&mut sim, home);
+    before_spy_opening(&mut sim, owner, opening);
+    end_activation(&mut sim);
+    let order = EngineCommand::System(SystemCommand::Espionage(Command::Start {
+        spy,
+        mission: Mission::Counterspy,
+        district: None,
+    }));
+    sim.execute(owner, order.clone()).unwrap();
+    let MissionState::Active { due, .. } = sim.game.systems.espionage.spies[&spy].status else {
+        panic!("Counterspy must be active");
+    };
+    before_spy_opening(&mut sim, owner, due);
+    assert!(matches!(
+        sim.game.systems.espionage.spies[&spy].status,
+        MissionState::Active {
+            mission: Mission::Counterspy,
+            ..
+        }
+    ));
+    let completed = end_activation(&mut sim);
+    assert_eq!((sim.game.active_player, sim.game.turn), (owner, due));
+    assert_eq!(
+        sim.game.systems.espionage.spies[&spy].status,
+        MissionState::Ready { city: home, owner },
+    );
+    assert!(
+        completed
+            .events
+            .iter()
+            .any(|event| event == &format!("spy {} completed Counterspy", spy.0))
+    );
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    assert!(sim.validate(owner, &order).is_ok());
+}
+
+#[test]
 fn stock_deployment_handles_lost_destination_before_due() {
     let actor = PlayerId(0);
     let (rules, mut game, spy, home, away, _) = fixture();

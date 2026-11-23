@@ -460,12 +460,46 @@ pub(crate) fn settle_opening_siphons(
     advance_spies(rules, game, actor, active_siphon)
 }
 
+fn counterspy_due_turn(spy: &Spy) -> Option<u32> {
+    match spy.status {
+        MissionState::Active {
+            mission: Mission::Counterspy,
+            due,
+            ..
+        } => Some(due),
+        _ => None,
+    }
+}
+
+pub(crate) fn settle_opening_counterspies(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+) -> Vec<String> {
+    let turn = game.turn;
+    let ready = |spy: &Spy| counterspy_due_turn(spy).is_some_and(|due| due <= turn);
+    if !travel::stock(rules)
+        || !game
+            .systems
+            .espionage
+            .spies
+            .values()
+            .any(|spy| spy.owner == actor && ready(spy))
+    {
+        return vec![];
+    }
+    advance_spies(rules, game, actor, ready)
+}
+
 pub(crate) fn settle_closing_spies(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
 ) -> Vec<String> {
-    advance_spies(rules, game, actor, |spy| siphon_target(spy).is_none())
+    advance_spies(rules, game, actor, |spy| {
+        siphon_target(spy).is_none()
+            && (!travel::stock(rules) || counterspy_due_turn(spy).is_none())
+    })
 }
 
 fn advance_spies(

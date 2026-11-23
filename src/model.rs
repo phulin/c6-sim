@@ -1682,20 +1682,14 @@ impl UnitStore {
         }
     }
 
-    /// Delayed records are destroyed in ascending slot order at round close.
-    pub(crate) fn release_delayed_owner_slots(&mut self) {
-        let owners: Vec<_> = self
-            .owner_rosters
-            .iter()
-            .filter_map(|(&owner, roster)| {
-                roster
-                    .slots
-                    .iter()
-                    .any(|slot| matches!(slot, Some(OwnerUnitSlot::Held { .. })))
-                    .then_some(owner)
-            })
-            .collect();
-        for owner in owners {
+    /// Round-close cleanup releases this owner's delayed records in ascending slot order.
+    pub(crate) fn release_delayed_owner_slots(&mut self, owner: PlayerId) {
+        if self.owner_rosters.get(&owner).is_some_and(|roster| {
+            roster
+                .slots
+                .iter()
+                .any(|slot| matches!(slot, Some(OwnerUnitSlot::Held { .. })))
+        }) {
             self.owner_rosters.get_mut(&owner).unwrap().release_held();
         }
     }
@@ -2920,7 +2914,14 @@ mod owner_unit_roster_tests {
                 (replacement, owner, false)
             ],
         );
-        units.release_delayed_owner_slots();
+        units.release_delayed_owner_slots(recipient);
+        assert_eq!(
+            units
+                .units_for_owner_in_slot_order_including_held(owner)
+                .count(),
+            4
+        );
+        units.release_delayed_owner_slots(owner);
         let reused_last = units.insert(resident(owner));
         let reused_second = units.insert(resident(owner));
         assert_eq!(
