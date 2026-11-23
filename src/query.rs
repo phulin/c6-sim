@@ -16,7 +16,8 @@ use crate::city_economy::{CityJobs, HappinessLevel, amenity_demand};
 use crate::civilization::{self, ContentKind};
 use crate::engine::Currency;
 use crate::formation_production::pricing::{
-    MercenaryCompanies, ProductionBasis, uses_stock_formations,
+    MercenaryCompanies, ProductionBasis, nihang_purchase_basis, uses_stock_formations,
+    uses_stock_nihang_basis,
 };
 use crate::modifier::{
     Adjustments, Context, Effect, Modifier, PoweredBuildingAmenities, RegionalBuildingAmenities,
@@ -2979,7 +2980,8 @@ pub fn purchase_percent(
             let retained = match unit {
                 Some(unit)
                     if order.formation != UnitFormation::Single
-                        && uses_stock_formations(rules, unit) =>
+                        && (uses_stock_formations(rules, unit)
+                            || faith && uses_stock_nihang_basis(rules, kind, unit)) =>
                 {
                     100 - city_quotes.formation_discount_percent(unit.domain)
                 }
@@ -3038,6 +3040,7 @@ struct PurchaseQuotes<'a> {
     land_faith_purchase: OnceCell<bool>,
     military_percent: [OnceCell<i32>; 2],
     mercenary_companies: OnceCell<Option<MercenaryCompanies>>,
+    research_progress_percent: OnceCell<i32>,
 }
 
 impl<'a> PurchaseQuotes<'a> {
@@ -3054,6 +3057,7 @@ impl<'a> PurchaseQuotes<'a> {
             land_faith_purchase: OnceCell::new(),
             military_percent: Default::default(),
             mercenary_companies: OnceCell::new(),
+            research_progress_percent: OnceCell::new(),
         }
     }
 
@@ -3086,6 +3090,14 @@ impl<'a> PurchaseQuotes<'a> {
     fn military_percent(&self, faith: bool) -> i32 {
         *self.military_percent[usize::from(faith)].get_or_init(|| {
             crate::congress::purchase_percent(self.game, if faith { "faith" } else { "gold" })
+        })
+    }
+
+    fn research_progress_percent(&self) -> i32 {
+        *self.research_progress_percent.get_or_init(|| {
+            self.player.map_or(0, |player| {
+                crate::city_economy::research_progress_percent(self.rules, player)
+            })
         })
     }
 
@@ -3136,26 +3148,43 @@ impl<'a> PurchaseQuotes<'a> {
 
 enum UnitPurchaseTerms {
     Fixed(i32),
+    Stock {
+        terms: StockUnitPurchaseTerms,
+        percent: i32,
+    },
     Formation {
         base: i32,
         percent: i32,
         academy_discount: bool,
-        stock_formation: Option<StockFormationPurchaseTerms>,
+        stock_formation: Option<StockUnitPurchaseTerms>,
     },
 }
 
 #[derive(Clone, Copy)]
-struct StockFormationPurchaseTerms {
+struct StockUnitPurchaseTerms {
     unit_production: i32,
     currency: Currency,
     facility_discount_percent: i32,
     mercenary_companies: Option<MercenaryCompanies>,
 }
 
+impl StockUnitPurchaseTerms {
+    fn cost(self, order: &UnitOrder, speed: u32, percent: i32) -> i32 {
+        ProductionBasis::new(
+            self.unit_production,
+            speed,
+            order.formation,
+            self.facility_discount_percent,
+        )
+        .purchase(self.currency, percent, self.mercenary_companies)
+    }
+}
+
 impl UnitPurchaseTerms {
     fn cost(&self, order: &UnitOrder, speed: u32) -> i32 {
         match *self {
             Self::Fixed(cost) => cost,
+            Self::Stock { terms, percent } => terms.cost(order, speed, percent),
             Self::Formation {
                 base,
                 percent,
@@ -3165,17 +3194,7 @@ impl UnitPurchaseTerms {
                 if let Some(stock) = stock_formation
                     && order.formation != UnitFormation::Single
                 {
-                    return ProductionBasis::new(
-                        stock.unit_production,
-                        speed,
-                        order.formation,
-                        stock.facility_discount_percent,
-                    )
-                    .purchase(
-                        stock.currency,
-                        percent,
-                        stock.mercenary_companies,
-                    );
+                    return stock.cost(order, speed, percent);
                 }
                 let base = crate::formation_production::purchase_cost(base, order);
                 let retained = formation_purchase_retained(order, academy_discount);
@@ -3338,6 +3357,27 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         apply_percent(percent, policy_cost)
     }
 
+    fn stock_unit_terms(
+        &self,
+        unit_production: i32,
+        domain: Domain,
+        faith: bool,
+    ) -> StockUnitPurchaseTerms {
+        StockUnitPurchaseTerms {
+            unit_production,
+            currency: if faith {
+                Currency::Faith
+            } else {
+                Currency::Gold
+            },
+            facility_discount_percent: self.formation_discount_percent(domain),
+            mercenary_companies: *self
+                .owner
+                .mercenary_companies
+                .get_or_init(|| MercenaryCompanies::active(self.owner.game)),
+        }
+    }
+
     fn unit_terms(
         &self,
         kind: &str,
@@ -3362,6 +3402,16 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
             }
         }
         let unit = unit?;
+        if uses_stock_nihang_basis(rules, kind, unit) {
+            return faith.then(|| UnitPurchaseTerms::Stock {
+                terms: self.stock_unit_terms(
+                    nihang_purchase_basis(unit.cost, owner.research_progress_percent()),
+                    unit.domain,
+                    faith,
+                ),
+                percent: self.unit_percent(kind, Some(unit), faith),
+            });
+        }
         if faith && (unit.class == UnitClass::Religious || kind == "warrior_monk") {
             return crate::religion::purchase_cost(rules, game, self.id, kind)
                 .map(UnitPurchaseTerms::Fixed);
@@ -3381,20 +3431,8 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
             base,
             percent: self.unit_percent(kind, Some(unit), faith),
             academy_discount: self.academy_gold_discount(Some(unit), faith),
-            stock_formation: uses_stock_formations(rules, unit).then(|| {
-                StockFormationPurchaseTerms {
-                    unit_production: unit.cost,
-                    currency: if faith {
-                        Currency::Faith
-                    } else {
-                        Currency::Gold
-                    },
-                    facility_discount_percent: self.formation_discount_percent(unit.domain),
-                    mercenary_companies: *owner
-                        .mercenary_companies
-                        .get_or_init(|| MercenaryCompanies::active(game)),
-                }
-            }),
+            stock_formation: uses_stock_formations(rules, unit)
+                .then(|| self.stock_unit_terms(unit.cost, unit.domain, faith)),
         })
     }
 

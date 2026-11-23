@@ -1409,6 +1409,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
                 ..crate::rules::ResourceDef::default()
             });
     }
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     rules.units.entry("nihang".into()).or_insert(UnitDef {
         can_fortify: true,
         can_alert: true,
@@ -1416,8 +1417,9 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
         attack_modes: vec![crate::rules::AttackMode::Melee],
         name: "Nihang".into(),
         class: UnitClass::Melee,
-        cost: 20000,
+        cost: if stock { 10000 } else { 20000 },
         gold_cost: 0,
+        // This reference price is also inherited by authored rules cloned from stock.
         faith_cost: 20000,
         acquisition: crate::rules::UnitAcquisition::PurchaseOnly,
         maintenance: 200,

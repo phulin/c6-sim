@@ -221,6 +221,221 @@ fn formation_gates_costs_and_atomic_purchase() {
 }
 
 #[test]
+fn nihang_faith_recruitment_uses_the_stock_basis_at_every_rank() {
+    use c6_sim::{
+        diplomacy::{Alliance, AllianceKind},
+        player_view::{ConstructionCategory, ConstructionMethod},
+    };
+
+    let (mut s, city, _) = fixture();
+    let actor = s.game.active_player;
+    let lahore = add_purchase_city_state(&mut s.game, "lahore");
+    let partner = s
+        .game
+        .players
+        .iter()
+        .find(|&(id, player)| id != actor && player.kind == PlayerKind::Major)
+        .unwrap()
+        .0;
+    let single = order("nihang", UnitFormation::Single);
+    let mut opening = s.game.clone();
+    let opening_player = opening.players.get_mut(actor).unwrap();
+    opening_player.technologies.clear();
+    opening_player.civics.clear();
+    assert_eq!(
+        query::purchase_cost(&s.rules, &opening, actor, city, &single, true),
+        Some(20_000)
+    );
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.technologies = s
+        .rules
+        .technologies
+        .keys()
+        .take(s.rules.technologies.len().div_ceil(2))
+        .cloned()
+        .collect();
+    assert_eq!(
+        c6_sim::city_economy::research_progress_percent(&s.rules, player),
+        50
+    );
+    assert_eq!(s.rules.units["nihang"].cost, 10_000);
+    let mut authored = (*s.rules).clone();
+    authored.id = "authored_nihang_prices".into();
+    let mut authored_game = s.game.clone();
+    authored_game.ruleset_id.clone_from(&authored.id);
+    assert_eq!(
+        query::purchase_cost(&authored, &authored_game, actor, city, &single, true),
+        Some(20_000)
+    );
+    let mut quick = s.game.clone();
+    quick.systems.environment.speed_percent = 67;
+    assert_eq!(
+        query::purchase_cost(&s.rules, &quick, actor, city, &single, true),
+        Some(33_000)
+    );
+
+    let method = ConstructionMethod::Purchase(Currency::Faith);
+    let purchase = |item: &Production| Command::Purchase {
+        city,
+        item: item.clone(),
+        currency: Currency::Faith,
+    };
+    assert!(!s.player_view().unwrap().allows(&purchase(&single)).unwrap());
+    assert!(s.execute(actor, purchase(&single)).is_err());
+
+    s.game
+        .players
+        .get_mut(partner)
+        .unwrap()
+        .envoys
+        .insert(lahore, 3);
+    s.game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(actor, partner),
+        Alliance {
+            a: actor.min(partner),
+            b: actor.max(partner),
+            kind: AllianceKind::Economic,
+            experience: 24_000,
+            until: s.game.turn + 10,
+            boost_elapsed: 0,
+        },
+    );
+    assert!(s.player_view().unwrap().allows(&purchase(&single)).unwrap());
+    s.game.systems.diplomacy.alliances.clear();
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .envoys
+        .insert(lahore, 4);
+
+    let initial = s.game.clone();
+    for (formation, price) in [
+        (UnitFormation::Single, 50_000),
+        (UnitFormation::CorpsOrFleet, 75_000),
+        (UnitFormation::ArmyOrArmada, 112_500),
+    ] {
+        s.game = initial.clone();
+        let item = order("nihang", formation);
+        let command = purchase(&item);
+        assert_eq!(
+            query::purchase_cost(&s.rules, &s.game, actor, city, &item, true),
+            Some(price)
+        );
+        assert_eq!(
+            query::purchase_cost(&s.rules, &s.game, actor, city, &item, false),
+            None
+        );
+        assert!(
+            !s.player_view()
+                .unwrap()
+                .allows(&Command::SetProduction {
+                    city,
+                    production: item.clone(),
+                })
+                .unwrap()
+        );
+        s.game.players.get_mut(actor).unwrap().faith = price - 1;
+        assert!(!s.player_view().unwrap().allows(&command).unwrap());
+        assert!(s.execute(actor, command.clone()).is_err());
+        assert_eq!(s.game.players.get(actor).unwrap().faith, price - 1);
+
+        s.game.players.get_mut(actor).unwrap().faith = price;
+        let view = s.player_view().unwrap();
+        assert_eq!(
+            view.construction_candidates(city, ConstructionCategory::Units, method)
+                .unwrap()
+                .into_iter()
+                .find(|(candidate, _)| candidate == &item)
+                .and_then(|(_, choice)| choice.purchase_cost),
+            Some(price)
+        );
+        assert_eq!(
+            view.assess_construction(city, &item, method)
+                .unwrap()
+                .purchase_cost,
+            Some(price)
+        );
+        s.execute(actor, command).unwrap();
+        assert_eq!(s.game.players.get(actor).unwrap().faith, 0);
+        let id = s
+            .game
+            .units
+            .ids()
+            .find(|id| !initial.units.contains(*id))
+            .unwrap();
+        assert_eq!(s.game.units.get(id).unwrap().kind, "nihang");
+        assert_eq!(tactics::formation(&s.game, id), formation.size());
+    }
+}
+
+#[test]
+fn nihang_faith_recruitment_applies_speed_facility_and_currency_modifiers() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+
+    let (mut s, city, _) = fixture();
+    let actor = s.game.active_player;
+    let lahore = add_purchase_city_state(&mut s.game, "lahore");
+    let ngazargamu = add_purchase_city_state(&mut s.game, "ngazargamu");
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.envoys.extend([(lahore, 3), (ngazargamu, 3)]);
+    player.civics.extend(s.rules.civics.keys().cloned());
+    assert_eq!(
+        c6_sim::city_economy::research_progress_percent(&s.rules, player),
+        100
+    );
+    Arc::make_mut(&mut s.rules)
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .abilities
+        .faith_purchase_discount = 25;
+    s.game.systems.environment.speed_percent = 67;
+    let item = order("nihang", UnitFormation::CorpsOrFleet);
+    // Quick scales the single basis to 268. The Academy saves 134 of 536.
+    // The resulting 804 Faith is reduced to 120 after the city and government discounts.
+    assert_eq!(
+        query::purchase_cost(&s.rules, &s.game, actor, city, &item, true),
+        Some(12_000)
+    );
+    s.game.systems.congress.active.push(Enactment {
+        resolution: Resolution::MercenaryCompanies,
+        side: Side::B,
+        target: Target::Currency("faith".into()),
+        expires: s.game.turn + 1,
+    });
+    assert_eq!(
+        query::purchase_cost(&s.rules, &s.game, actor, city, &item, true),
+        Some(6_000)
+    );
+    s.game.systems.congress.active[0].target = Target::Currency("production".into());
+    assert_eq!(
+        query::purchase_cost(&s.rules, &s.game, actor, city, &item, true),
+        Some(12_000)
+    );
+}
+
+fn add_purchase_city_state(game: &mut Game, key: &str) -> PlayerId {
+    use c6_sim::diplomacy::{CityState, CityStateIdentity, city_state_definition};
+
+    let definition = city_state_definition(key).unwrap();
+    let player = game.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::CityState,
+        ..Default::default()
+    });
+    game.systems.diplomacy.city_states.insert(
+        player,
+        CityState {
+            identity: CityStateIdentity::Other(definition.key.into()),
+            category: definition.category,
+            quests: Default::default(),
+        },
+    );
+    player
+}
+
+#[test]
 fn intact_academy_admits_formations_through_the_city_center() {
     use c6_sim::player_view::{ConstructionCategory, ConstructionMethod};
     use production::QueueEdit;
@@ -826,8 +1041,8 @@ fn stock_formation_mercenary_yield_changes_the_threshold_or_quote_without_changi
         200
     );
     for (side, yield_kind, expected_work, expected_gold) in [
-        (Side::B, "production", 211, 3_365),
-        (Side::A, "production", 842, 840),
+        (Side::B, "production", 211, 1_685),
+        (Side::A, "production", 842, 1_680),
         (Side::B, "gold", 421, 840),
         (Side::A, "gold", 421, 3_365),
         (Side::B, "faith", 421, 1_680),

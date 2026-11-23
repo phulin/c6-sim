@@ -54,10 +54,22 @@ impl MercenaryCompanies {
 }
 
 pub(crate) fn uses_stock_formations(rules: &Ruleset, unit: &UnitDef) -> bool {
-    // Purchase-only units such as the Nihang use their own acquisition prices.
     rules.id == crate::content::STOCK_RULESET_ID
         && unit.acquisition == UnitAcquisition::Trainable
         && super::eligible(unit)
+}
+
+pub(crate) fn uses_stock_nihang_basis(rules: &Ruleset, kind: &str, unit: &UnitDef) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+        && kind == "nihang"
+        && unit.acquisition == UnitAcquisition::PurchaseOnly
+}
+
+pub(crate) fn nihang_purchase_basis(base: i32, research_progress_percent: i32) -> i32 {
+    // The stock cost progression reaches 400% of base at full research progress.
+    let percent = HUNDREDTHS + 3 * i128::from(research_progress_percent);
+    let whole = i128::from(base) * percent / (HUNDREDTHS * HUNDREDTHS);
+    to_hundredths(whole)
 }
 
 /// Stock city Production before the acquisition yield's own modifiers.
@@ -100,10 +112,13 @@ impl ProductionBasis {
             Currency::Gold => 4,
             Currency::Faith => 2,
         };
-        let mut cost = self.0 * multiplier * i128::from(percent) / HUNDREDTHS;
+        let production = mercenary
+            .filter(|m| m.favored_yield == FavoredYield::Production)
+            .map_or(self.0, |m| m.modify(self.0));
+        let mut cost = production * multiplier * i128::from(percent) / HUNDREDTHS;
         if let Some(mercenary) = mercenary {
             cost = match mercenary.favored_yield {
-                // Favoring Production changes the currency exchange rate.
+                // Undo the Production modifier after conversion and purchase modifiers round.
                 FavoredYield::Production => cost * Q8_ONE / (Q8_ONE - mercenary.modifier()),
                 FavoredYield::Currency(favored) if favored == currency => mercenary.modify(cost),
                 FavoredYield::Currency(_) => cost,
