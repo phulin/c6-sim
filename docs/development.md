@@ -19,7 +19,7 @@ The [architecture](design.md) describes the state and query boundaries. The [lib
 
 ## Implement a gameplay rule
 
-1. Identify the rule from public descriptions and choose an explicit simulator interpretation for ambiguous details. Use [AGENTS.md](../AGENTS.md) for repository conventions and the [subsystem guides](README.md#gameplay) for current behavior.
+1. Use verified stock game behavior for the rule and consult public documentation where that evidence is unavailable. Use [AGENTS.md](../AGENTS.md) for repository conventions and the [subsystem guides](README.md#gameplay) for current behavior.
 2. Put durable facts on their owning entity or system. Use installed definitions for reusable capabilities, rates and conditions. Preserve stable keys, consistent units and deterministic traversal.
 3. Wire the rule through queries, checked command preparation, execution and upkeep as applicable. For a player choice, expose actor-safe facts through `PlayerView` and provide a matching action-space family. Keep decisions with the external policy.
 4. Validate the normal gameplay entry point and relevant failure paths. Consider rejected-command and query purity, replay, hidden information, capture or removal, and snapshot continuation. When changing persisted structure or rules behavior, account for the [snapshot format and mechanics fingerprint](api-contract.md#snapshots-and-replay).
