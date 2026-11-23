@@ -426,8 +426,11 @@ fn adjacent_harbor_grants_lysefjord_promotion_at_alternate_deployment() {
             .iter()
             .any(|p| footprint.contains(p))
     );
-    game.board.get_mut(deployment).unwrap().terrain = Terrain::Coast;
-    let settler = unit(&mut game, actor, "settler", (3, 6));
+    // The occupied Harbor can send the Galley to a City Center on open sea.
+    let coast = at(&game, 5, 4);
+    game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    assert!(!is_lake(&game, visit));
+    let settler = unit(&mut game, actor, "settler", (4, 5));
     let blocker = unit(&mut game, actor, "galley", (3, 5));
     let mut sim = Simulator {
         rules: Arc::new(rules),
