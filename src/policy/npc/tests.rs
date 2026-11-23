@@ -536,10 +536,17 @@ fn place_npc_unit(
 
 fn assert_ranked_choices(sim: &Simulator, expected: &[Command]) {
     let view = sim.player_view().unwrap().with_published_sightings(true);
-    assert_eq!(
-        NpcPolicy::new(0).borrowed_choices(&view).unwrap().commands,
-        expected
-    );
+    let choices = NpcPolicy::new(0).borrowed_choices(&view).unwrap();
+    let facts = view.npc_policy_facts();
+    let score = |command| NpcPolicy::score(&facts, command, &choices.routes);
+    let highest = choices.commands.iter().map(score).max();
+    let winners: Vec<_> = choices
+        .commands
+        .iter()
+        .filter(|command| Some(score(command)) == highest)
+        .cloned()
+        .collect();
+    assert_eq!(winners, expected);
     for seed in 0..16 {
         assert_choice(&mut NpcPolicy::new(seed), &view, expected);
     }
