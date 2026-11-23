@@ -1584,10 +1584,20 @@ fn only_unseen_sites_are_eligible_for_round_respawn() {
     let mut expected = sim.game.rng.clone();
     assert_eq!(expected.gameplay.below(1), Some(0));
     assert_eq!(expected.gameplay.below(1), Some(0));
+    let variant = expected.gameplay.below(10).unwrap() + 1;
     npc::on_round(&sim.rules, &mut sim.game);
     assert_eq!(
         sim.game.world.camps.keys().copied().collect::<Vec<_>>(),
         [site]
+    );
+    assert_eq!(
+        u32::from(
+            npc::camp_tribe_name(&sim.game, site)
+                .unwrap()
+                .variant
+                .ordinal()
+        ),
+        variant
     );
     assert_eq!(sim.game.rng, expected);
 }
