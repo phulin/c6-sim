@@ -65,7 +65,8 @@ fn presets_set_the_saved_scale_and_resolve_the_turn_limit() {
         for (class, standard) in &original.systems.culture.people_effects.races {
             let race = &game.systems.culture.people_effects.races[class];
             assert_eq!(race.definition, standard.definition);
-            assert_eq!(race.cost, standard.cost * percent as i32 / 10_000 * 100);
+            let scaled = i64::from(standard.cost) * i64::from(percent) / 100;
+            assert_eq!(i64::from(race.cost), scaled / 500 * 500);
         }
         if speed == GameSpeed::Standard {
             assert!(

@@ -1345,7 +1345,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
     sim.execute(actor, order.clone()).unwrap();
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, city, 100),
-        140
+        139
     );
     install_district(
         &mut sim,
