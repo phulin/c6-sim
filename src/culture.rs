@@ -344,29 +344,57 @@ pub fn candidate(game: &Game, class: Class) -> Option<&'static PersonDef> {
 fn owned(game: &Game, actor: PlayerId, city: CityId) -> bool {
     game.cities.get(city).is_some_and(|c| c.owner == actor)
 }
-fn building(game: &Game, city: CityId, key: &str) -> bool {
+fn work_building_present(game: &Game, city: CityId, key: &str) -> bool {
     if key == "palace" {
         return crate::capital::has_palace(game, city);
     }
-    if game.world.wonders.get(key) == Some(&city) {
-        return true;
-    }
-    game.cities.get(city).is_some_and(|c| {
-        c.districts.iter().any(|d| {
-            game.districts
-                .get(*d)
-                .is_some_and(|d| d.building_operational(key))
+    game.world.wonders.get(key) == Some(&city)
+        || installed_building_district(game, city, key).is_some()
+}
+
+fn installed_building_district<'a>(
+    game: &'a Game,
+    city: CityId,
+    key: &str,
+) -> Option<&'a District> {
+    game.cities
+        .get(city)?
+        .districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .find(|district| {
+            district.city == city
+                && crate::production::district_completed(district)
+                && district.buildings.is_installed(key)
         })
-    })
 }
+
+fn work_slot_plot(game: &Game, slot: &Slot) -> Option<PlotId> {
+    let city = game.cities.get(slot.city)?;
+    let key = slot.building.as_str();
+    if key == "palace" {
+        return Some(city.plot);
+    }
+    if game.world.wonders.get(key) == Some(&slot.city) {
+        return game
+            .board
+            .ids()
+            .find(|&id| {
+                game.board.get(id).is_some_and(|tile| {
+                    tile.owner == Some(city.owner) && tile.wonder.as_deref() == Some(key)
+                })
+            })
+            .or(Some(city.plot));
+    }
+    installed_building_district(game, slot.city, key).map(|district| district.plot)
+}
+
+fn building_operational(game: &Game, city: CityId, key: &str) -> bool {
+    installed_building_district(game, city, key).is_some_and(|d| d.building_operational(key))
+}
+
+/// Great Work capacity survives pillage of its completed storage site.
 pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
-    city_slots(game, city, false)
-}
-/// Physical inventory survives a building's temporary pillage status.
-pub(super) fn inventory_slots(game: &Game, city: CityId) -> Vec<Slot> {
-    city_slots(game, city, true)
-}
-fn city_slots(game: &Game, city: CityId, include_pillaged: bool) -> Vec<Slot> {
     let mut out = vec![];
     for (key, n) in [
         (
@@ -440,16 +468,7 @@ fn city_slots(game: &Game, city: CityId, include_pillaged: bool) -> Vec<Slot> {
             },
         ),
     ] {
-        if building(game, city, key)
-            || (include_pillaged
-                && game.cities.get(city).is_some_and(|c| {
-                    c.districts.iter().any(|id| {
-                        game.districts
-                            .get(*id)
-                            .is_some_and(|d| d.buildings.is_installed(key))
-                    })
-                }))
-        {
+        if n > 0 && work_building_present(game, city, key) {
             for index in 0..n {
                 out.push(Slot {
                     city,
@@ -842,7 +861,7 @@ pub(crate) fn normalize_captured_works(
     game: &mut Game, city: CityId, owner: PlayerId,
     keys: &BTreeMap<String, String>,
 ) {
-    let capacity = inventory_slots(game, city);
+    let capacity = slots(game, city);
     for (index, work) in game.systems.culture.works.iter_mut().enumerate() {
         if game.systems.culture.destroyed_works.contains(&(index as u32)) { continue; }
         let Some(slot) = work.location.slot() else { continue; };
@@ -862,7 +881,7 @@ pub(crate) fn normalize_captured_works(
 pub(crate) fn preflight_captured_works(
     game: &Game, city: CityId, keys: &BTreeMap<String, String>, removed: &BTreeSet<String>,
 ) -> Result<(), String> {
-    let slots = inventory_slots(game, city);
+    let slots = slots(game, city);
     let mut destinations = BTreeSet::new();
     for (id, work) in game.systems.culture.works.iter().enumerate() {
         if game.systems.culture.destroyed_works.contains(&(id as u32)) { continue; }

@@ -1203,9 +1203,20 @@ fn art_museum_yields_use_physical_slot_order_and_live_theming() {
     assert_eq!(yields(&game), (1400, 1000, 1000));
 
     let district = game.board.get(plot).unwrap().district.unwrap();
-    game.districts.get_mut(district).unwrap().pillaged = true;
-    assert!(culture::themed(&game, city, museum));
-    assert_eq!(yields(&game), (0, 0, 0));
+    let intact_culture = c6_sim::query::city_yields(&rules, &game, city).culture;
+    let intact_points = culture::city_great_people_points(&rules, &game, city);
+    for (district_pillaged, museum_pillaged) in [(false, true), (true, false), (true, true)] {
+        let theater = game.districts.get_mut(district).unwrap();
+        theater.pillaged = district_pillaged;
+        theater.buildings.set_pillaged(museum, museum_pillaged);
+        assert!(culture::themed(&game, city, museum));
+        assert_eq!(yields(&game), (1400, 1000, 1000));
+        assert!(c6_sim::query::city_yields(&rules, &game, city).culture < intact_culture);
+        assert!(
+            culture::city_great_people_points(&rules, &game, city)[&culture::Class::Artist]
+                < intact_points[&culture::Class::Artist]
+        );
+    }
 }
 #[test]
 fn artifacts_must_fill_museum_and_distinct_origins_theme() {
@@ -1217,6 +1228,12 @@ fn artifacts_must_fill_museum_and_distinct_origins_theme() {
         PlotId(102),
         &["archaeological_museum"],
     );
+    let district = g.board.get(PlotId(102)).unwrap().district.unwrap();
+    let theater = g.districts.get_mut(district).unwrap();
+    theater.pillaged = true;
+    theater
+        .buildings
+        .set_pillaged("archaeological_museum", true);
     for i in 0..2 {
         g.systems.culture.works.push(work(
             c,

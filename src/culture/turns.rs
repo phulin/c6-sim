@@ -164,7 +164,7 @@ pub fn validate_state(game: &Game) -> Vec<String> {
                 if !used.insert(slot.clone()) {
                     errors.push("duplicate great work slot".into());
                 }
-                if !inventory_slots(game, slot.city).contains(slot) || !accepts(slot, w.kind) {
+                if !slots(game, slot.city).contains(slot) || !accepts(slot, w.kind) {
                     errors.push("invalid great work location".into());
                 }
             }

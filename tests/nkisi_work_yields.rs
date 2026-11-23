@@ -155,7 +155,7 @@ fn themed_museums_double_all_nkisi_yields_without_relic_multipliers() {
     }
 }
 #[test]
-fn replacement_storage_and_damage_suspend_the_complete_work_bonus() {
+fn replacement_storage_retains_work_bonuses_when_pillaged() {
     let (r, mut g, city) = fixture();
     let id = district(&mut g, city, "holy_site", "stave_church");
     work(&mut g, city, "stave_church", 0, WorkKind::Relic);
@@ -164,26 +164,34 @@ fn replacement_storage_and_damage_suspend_the_complete_work_bonus() {
             .iter()
             .any(|s| s.building == "stave_church")
     );
-    assert_eq!(bonus(&r, &g, city), expected(1, 100));
+    let assert_relic_yields = |g: &Game| {
+        assert_eq!(bonus(&r, g, city), expected(1, 100));
+        assert_eq!(culture::city_yields(&r, g, city).faith, 500);
+        assert_eq!(
+            culture::tourism_sources_in_city(&r, g, PlayerId(0), city).religious,
+            800
+        );
+    };
+    assert_relic_yields(&g);
     g.districts
         .get_mut(id)
         .unwrap()
         .buildings
         .set_pillaged("stave_church", true);
-    assert_eq!(bonus(&r, &g, city), Yields::ZERO);
+    assert_relic_yields(&g);
     g.districts
         .get_mut(id)
         .unwrap()
         .buildings
         .set_pillaged("stave_church", false);
     g.districts.get_mut(id).unwrap().pillaged = true;
-    assert_eq!(bonus(&r, &g, city), Yields::ZERO);
+    assert_relic_yields(&g);
     g.districts.get_mut(id).unwrap().pillaged = false;
     g.districts.get_mut(id).unwrap().construction = c6_sim::production::ConstructionStatus::Placed;
     assert_eq!(bonus(&r, &g, city), Yields::ZERO);
     g.districts.get_mut(id).unwrap().construction =
         c6_sim::production::ConstructionStatus::Complete;
-    assert_eq!(bonus(&r, &g, city), expected(1, 100));
+    assert_relic_yields(&g);
 }
 #[test]
 fn reliquaries_triples_total_relic_faith_and_st_basil_changes_only_tourism() {

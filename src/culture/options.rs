@@ -156,12 +156,11 @@ impl<'a> ActivationFacts<'a> {
     }
 
     pub(super) fn slot_plot(self, slot: &Slot) -> Option<PlotId> {
-        let Self { game, actor, .. } = self;
-
-        let city = self.city(slot.city)?;
-        slots(game, slot.city)
+        self.city(slot.city)?;
+        slots(self.game, slot.city)
             .contains(slot)
-            .then(|| slot_plot(game, actor, city, slot))
+            .then(|| work_slot_plot(self.game, slot))
+            .flatten()
     }
 
     fn target_plot(
@@ -192,28 +191,6 @@ impl<'a> ActivationFacts<'a> {
             .then(|| people::activation_site_context(rules, game, actor, current))
             .flatten()
     }
-}
-
-fn slot_plot(game: &Game, actor: PlayerId, city: &City, slot: &Slot) -> PlotId {
-    game.world
-        .wonders
-        .get(slot.building.as_str())
-        .and_then(|_| {
-            game.board.ids().find(|&id| {
-                game.board.get(id).is_some_and(|tile| {
-                    tile.owner == Some(actor)
-                        && tile.wonder.as_deref() == Some(slot.building.as_str())
-                })
-            })
-        })
-        .or_else(|| {
-            city.districts
-                .iter()
-                .filter_map(|id| game.districts.get(*id))
-                .find(|district| district.building_operational(&slot.building))
-                .map(|district| district.plot)
-        })
-        .unwrap_or(city.plot)
 }
 
 /// Evaluate target restrictions using own snapshots and observed geography only.

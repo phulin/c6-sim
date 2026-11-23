@@ -8,6 +8,9 @@ use crate::ordinary_content::{
 use std::{borrow::Cow, cell::OnceCell};
 
 pub fn themed(game: &Game, city: CityId, building: &str) -> bool {
+    if !work_building_present(game, city, building) {
+        return false;
+    }
     let works: Vec<_> = game
         .systems
         .culture
@@ -102,7 +105,7 @@ fn work_base_yields(w: &Work) -> (i32, i32, i32) {
 }
 #[derive(Default)]
 struct WorkCollection<'a> {
-    operational: bool,
+    present: bool,
     live: Vec<&'a Work>,
     first_creator_slot: BTreeMap<&'a str, u8>,
     themed: bool,
@@ -131,10 +134,10 @@ fn work_yield_facts(
         let collection = collections
             .entry((slot.city, key))
             .or_insert_with(|| WorkCollection {
-                operational: building(game, slot.city, key),
+                present: work_building_present(game, slot.city, key),
                 ..Default::default()
             });
-        if !collection.operational {
+        if !collection.present {
             continue;
         }
         // The same-artist reduction uses earlier physical slots, including
@@ -511,7 +514,7 @@ fn tourism_sources_in(
                 ("medieval_walls", 200),
                 ("renaissance_walls", 300),
             ] {
-                if building(game, c, wall) {
+                if building_operational(game, c, wall) {
                     out.secular += n;
                 }
             }
@@ -804,7 +807,7 @@ pub(super) fn tourism_pressure(
         sources.film.get_or_init(|| {
             let mut bonus_output = TourismOutput::default();
             for &city in &p.cities {
-                if building(game, city, "film_studio") {
+                if building_operational(game, city, "film_studio") {
                     let bonus = tourism_sources_in_city(rules, game, actor, city);
                     bonus_output.secular += bonus.secular;
                     bonus_output.religious_by_city.insert(city, bonus.religious);

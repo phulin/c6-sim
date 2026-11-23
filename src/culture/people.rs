@@ -1041,7 +1041,7 @@ fn city_artifacts(game: &Game, actor: PlayerId, city: CityId) -> usize {
     if !owned(game, actor, city) {
         return 0;
     }
-    let available_slots = inventory_slots(game, city);
+    let available_slots = slots(game, city);
     game.systems
         .culture
         .works
@@ -2628,25 +2628,7 @@ pub fn regional_bonuses(game: &Game, city: CityId) -> (i32, i32) {
 }
 fn activation_plot(rules: &Ruleset, game: &Game, d: &PersonDef, target: &Target) -> Option<PlotId> {
     match target {
-        Target::Slot(s) => {
-            let city = game.cities.get(s.city)?;
-            if s.building == "palace" {
-                return Some(city.plot);
-            }
-            if let Some(plot) = game.board.ids().find(|id| {
-                game.board.get(*id).is_some_and(|t| {
-                    t.owner == Some(city.owner) && t.wonder.as_deref() == Some(s.building.as_str())
-                })
-            }) {
-                return Some(plot);
-            }
-            city.districts
-                .iter()
-                .filter_map(|id| game.districts.get(*id))
-                .find(|d| d.building_operational(&s.building))
-                .map(|d| d.plot)
-                .or(Some(city.plot))
-        }
+        Target::Slot(slot) => work_slot_plot(game, slot),
         Target::City(_) => required_district(d)
             .and_then(|kind| target_district(rules, game, target, kind))
             .and_then(|id| game.districts.get(id))

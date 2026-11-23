@@ -242,7 +242,7 @@ fn works_validate_slots_swaps_and_theming() {
     );
 }
 #[test]
-fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state() {
+fn great_work_relocation_uses_pillaged_slots_and_preserves_rejected_state() {
     use c6_sim::{Simulator, action_space::Availability, engine::Error, systems::SystemCommand};
     use std::sync::Arc;
 
@@ -368,11 +368,10 @@ fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state()
         .set_pillaged("art_museum", true);
     check_scoped(&sim, &swap);
     check_scoped(&sim, &move_work);
-    assert_eq!(availability(&sim, &swap), None);
+    assert_eq!(availability(&sim, &swap), Some(Availability::Known));
     assert_eq!(availability(&sim, &move_work), Some(Availability::Known));
     sim.validate(actor, &wrap(move_work.clone())).unwrap();
     for invalid in [
-        swap.clone(),
         Command::SwapWorks {
             first: 0,
             second: u32::MAX,
@@ -392,12 +391,7 @@ fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state()
         assert_rejected(&mut sim, invalid);
     }
 
-    sim.game
-        .districts
-        .get_mut(theater)
-        .unwrap()
-        .buildings
-        .set_pillaged("art_museum", false);
+    sim.game.districts.get_mut(theater).unwrap().pillaged = true;
     assert_eq!(availability(&sim, &swap), Some(Availability::Known));
     check_scoped(&sim, &swap);
     check_scoped(&sim, &move_work);
@@ -430,6 +424,94 @@ fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state()
         sim.game.turn
     );
 }
+#[test]
+fn great_writer_uses_a_pillaged_amphitheater_at_its_own_plot() {
+    use c6_sim::{
+        action_space::Availability, production::ConstructionStatus, systems::SystemCommand,
+    };
+
+    let (rules, mut game, city) = fixture();
+    let actor = PlayerId(0);
+    let city_center = game.cities.get(city).unwrap().plot;
+    let theater = game.cities.get(city).unwrap().districts[0];
+    let plot = game.board.neighbors(city_center)[0];
+    game.cities.get_mut(city).unwrap().territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(actor);
+    tile.district = Some(theater);
+    let district = game.districts.get_mut(theater).unwrap();
+    district.plot = plot;
+    district.pillaged = true;
+    district.buildings.set_pillaged("amphitheater", true);
+    game.systems.culture.people.push(culture::Person {
+        definition: "homer".into(),
+        owner: actor,
+        charges: 2,
+        location: culture::PersonLocation::OnMap {
+            embarked: false,
+            plot: city_center,
+            movement: c6_sim::MovementPoints::from_whole(4),
+        },
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    let slot = Slot {
+        city,
+        building: "amphitheater".into(),
+        index: 0,
+    };
+    let activate = Command::Activate {
+        person: 0,
+        target: Target::Slot(slot.clone()),
+    };
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    configuration_fixture::repair(&mut sim, actor);
+    let order = c6_sim::Command::System(SystemCommand::Culture(activate.clone()));
+    assert!(sim.validate(actor, &order).is_err());
+    assert_eq!(
+        sim.player_view().unwrap().culture_availability(&activate),
+        None
+    );
+
+    sim.game.systems.culture.people[0].location = culture::PersonLocation::OnMap {
+        embarked: false,
+        plot,
+        movement: c6_sim::MovementPoints::from_whole(4),
+    };
+    sim.game.districts.get_mut(theater).unwrap().construction = ConstructionStatus::Placed;
+    assert!(!culture::slots(&sim.game, city).contains(&slot));
+    assert!(sim.validate(actor, &order).is_err());
+    assert_eq!(
+        sim.player_view().unwrap().culture_availability(&activate),
+        None
+    );
+
+    sim.game.districts.get_mut(theater).unwrap().construction = ConstructionStatus::Complete;
+    assert!(culture::slots(&sim.game, city).contains(&slot));
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.culture_availability(&activate),
+        Some(Availability::Known)
+    );
+    assert!(
+        view.culture_options(DecisionScope::Person(0))
+            .iter()
+            .any(|choice| choice.command == activate)
+    );
+    sim.execute(actor, order).unwrap();
+    assert_eq!(
+        sim.game.systems.culture.works[0].location.slot(),
+        Some(&slot)
+    );
+    assert_eq!(
+        culture::city_yields(&sim.rules, &sim.game, city).culture,
+        200
+    );
+}
+
 #[test]
 fn named_work_yield_exceptions_preserve_ordinary_gathering_storm_values() {
     for (creator, kind, culture_yield, tourism_yield) in [
