@@ -88,7 +88,12 @@ fn game_speed_preserves_ordinary_cost_precision_and_floors_district_projects() {
         .unwrap()
         .buildings
         .install("ancient_walls".into());
-    sim.game.cities.get_mut(city).unwrap().outer_defense.damage = 2;
+    sim.game.cities.get_mut(city).unwrap().outer_defense.damage = 9;
+    assert_eq!(
+        query::production_cost_in_city(&sim.rules, &sim.game, city, &outer_defenses),
+        Some(0)
+    );
+    sim.game.cities.get_mut(city).unwrap().outer_defense.damage = 39;
     let price = |sim: &Simulator, item: &Production| {
         query::production_cost_in_city(&sim.rules, &sim.game, city, item)
     };
@@ -123,7 +128,7 @@ fn game_speed_preserves_ordinary_cost_precision_and_floors_district_projects() {
             Some(satellite_basis * resolved / 100)
         );
         assert_eq!(price(&sim, &process), None);
-        assert_eq!(price(&sim, &outer_defenses), Some(200));
+        assert_eq!(price(&sim, &outer_defenses), Some(3 * resolved / 100 * 100));
     }
 }
 

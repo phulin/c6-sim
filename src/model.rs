@@ -342,7 +342,6 @@ pub struct City {
     pub worked_plots: BTreeSet<PlotId>,
     pub hp: i32,
     pub outer_defense: crate::fortifications::OuterDefense,
-    pub outer_repair_remainder: u32,
     /// Whole Loyalty points. The fraction below is the remainder of this same value.
     pub loyalty: i32,
     #[serde(default, skip_serializing_if = "is_zero")]

@@ -694,11 +694,10 @@ fn settle_cities(
         let recovering = opening_order
             .as_ref()
             .is_some_and(|item| crate::fortifications::recovery(rules, item));
-        if (opening_order
+        if opening_order
             .as_ref()
             .is_some_and(|item| !crate::production::continuous(rules, item))
-            || contaminated_repair && opening_order.is_none())
-            && (!recovering || crate::fortifications::recovery_gate(rules, game, id).is_ok())
+            || contaminated_repair && opening_order.is_none()
         {
             let percent = query::production_percent(rules, game, id);
             let generic_production = yields.production.max(0);

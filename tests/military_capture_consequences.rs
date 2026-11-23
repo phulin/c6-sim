@@ -117,12 +117,7 @@ fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
                             .is_unpillaged("barracks")
                     );
                     assert_eq!(
-                        s.game
-                            .cities
-                            .get(c)
-                            .unwrap()
-                            .outer_defense
-                            .last_attack_round,
+                        s.game.cities.get(c).unwrap().outer_defense.last_damage_turn,
                         Some(s.game.turn)
                     );
                 }
@@ -146,14 +141,12 @@ fn peaceful_transfer_capacity_down_up_preserves_damage_history_and_inventory() {
         .get_mut(c)
         .unwrap()
         .outer_defense
-        .last_attack_round = Some(0);
-    s.game.cities.get_mut(c).unwrap().outer_repair_remainder = 17;
+        .last_damage_turn = Some(0);
     f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 230;
     // Existing common transfer API underlies peaceful command families.
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(0)).unwrap();
     assert_eq!(f::site(&s.rules, &s.game, S::City(c)).unwrap().remaining, 0);
     assert_eq!(s.game.cities.get(c).unwrap().outer_defense.damage, 250);
-    assert_eq!(s.game.cities.get(c).unwrap().outer_repair_remainder, 17);
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(1)).unwrap();
     assert_eq!(
         f::site(&s.rules, &s.game, S::City(c)).unwrap().remaining,
@@ -166,12 +159,7 @@ fn peaceful_transfer_capacity_down_up_preserves_damage_history_and_inventory() {
         170
     );
     assert_eq!(
-        s.game
-            .cities
-            .get(c)
-            .unwrap()
-            .outer_defense
-            .last_attack_round,
+        s.game.cities.get(c).unwrap().outer_defense.last_damage_turn,
         Some(0)
     );
     assert!(
@@ -303,7 +291,7 @@ fn actual_peaceful_trade_and_external_loyalty_acceptance_preserve_damage() {
         .damage = 80;
     f::outer_mut(&mut s.game, S::District(district))
         .unwrap()
-        .last_attack_round = Some(0);
+        .last_damage_turn = Some(0);
     s.game
         .diplomacy
         .relation_mut(PlayerId(0), PlayerId(1))

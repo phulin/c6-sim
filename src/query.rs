@@ -2364,7 +2364,18 @@ pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
 /// Production-only bonuses are evaluated against the selected item, so unit policies
 /// cannot multiply unrelated city yields or district construction.
 pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -> i32 {
-    crate::production_rules::production_amount(base, production_percent(rules, game, city))
+    let percent = production_percent(rules, game, city);
+    if game
+        .cities
+        .get(city)
+        .and_then(|c| c.production.as_ref())
+        .is_some_and(|item| crate::fortifications::recovery(rules, item))
+    {
+        let work = crate::fortifications::modified_repair_work(rules, game, city, base, percent);
+        crate::fortifications::repair_work_hundredths(work)
+    } else {
+        crate::production_rules::production_amount(base, percent)
+    }
 }
 
 pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> i64 {
@@ -2479,6 +2490,10 @@ pub fn production_cost_in_city(
     city: CityId,
     item: &Production,
 ) -> Option<i32> {
+    if crate::fortifications::recovery(rules, item) {
+        game.cities.get(city)?;
+        return Some(crate::fortifications::remaining_work(rules, game, city));
+    }
     let cost = production_cost_basis(rules, game, city, item)?;
     let speed = crate::environment::speed_percent(game);
     if let Production::Project(key) = item
@@ -2486,7 +2501,6 @@ pub fn production_cost_in_city(
             .projects
             .get(key.as_str())
             .is_some_and(|p| p.district_economy.is_some())
-        && !crate::fortifications::recovery(rules, item)
     {
         let whole_cost = scale_production_cost(cost / 100, speed);
         return Some(whole_cost.min(i32::MAX / 100) * 100);
@@ -2502,7 +2516,7 @@ pub fn production_cost_in_city(
                 )
         }
         Production::Building(key) => key.as_str() != "flood_barrier",
-        Production::Project(_) => !crate::fortifications::recovery(rules, item),
+        Production::Project(_) => true,
         Production::Repair(_) => false,
     };
     Some(if scaled {
@@ -2534,7 +2548,10 @@ pub(crate) fn production_cost_basis(
     item: &Production,
 ) -> Option<i32> {
     if crate::fortifications::recovery(rules, item) {
-        return Some(crate::fortifications::remaining_work(rules, game, city));
+        game.cities.get(city)?;
+        return Some(crate::fortifications::unscaled_repair_cost(
+            rules, game, city,
+        ));
     }
     if let Production::Repair(target) = item {
         crate::tactics::repair_cost(rules, game, city, target)

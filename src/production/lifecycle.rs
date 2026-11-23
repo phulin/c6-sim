@@ -453,22 +453,13 @@ fn add_credit(
         work = work.map(|(raw, _)| (raw, crate::query::production_percent(rules, game, city)));
         c = game.cities.get(city).unwrap();
     }
-    if c.production
+    if let Some(item) = c
+        .production
         .as_ref()
-        .is_some_and(|p| crate::fortifications::recovery(rules, p))
+        .filter(|item| crate::fortifications::recovery(rules, item))
+        .cloned()
     {
-        let amount = if let Some((_, percent)) = work
-            && crate::fortifications::recovery_gate(rules, game, city).is_ok()
-        {
-            let remaining = crate::fortifications::remaining_work(rules, game, city);
-            let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
-            let total = base.saturating_add(std::mem::take(&mut bank.overflow));
-            recovery_work_with_modifier(total, remaining, percent)
-        } else {
-            base
-        };
-        crate::fortifications::credit(rules, game, city, amount)?;
-        return Ok(amount);
+        return credit_outer_repair(rules, game, city, item, base, work);
     }
     if let Some(credited) = update_unit_progress(rules, game, city, base)? {
         return Ok(credited);
@@ -529,19 +520,73 @@ fn record_historical_unit_carbon(game: &mut Game, city: CityId, item: &Productio
     }
 }
 
-/// Outer defense repair spends a separately tracked work budget.
-fn recovery_work_with_modifier(base: i32, remaining: i32, percent: i64) -> i32 {
-    if remaining == 0 {
-        return base;
+fn credit_outer_repair(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    item: Production,
+    base: i32,
+    work: Option<(i32, i64)>,
+) -> Result<i32, String> {
+    use crate::fortifications;
+
+    if fortifications::recovery_gate(rules, game, city).is_err() {
+        retire_active(rules, game, city);
+        let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
+        bank.remove(&item);
+        bank.overflow = 0;
+        return Ok(0);
     }
-    let scaled = crate::production_rules::production_amount(base, percent).max(0);
-    if scaled < remaining {
-        return scaled;
+    let cost = fortifications::remaining_work(rules, game, city);
+    let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
+    let invested = bank
+        .investment(&item)
+        .ok_or("selected Outer Defenses repair has no investment")?
+        .invested;
+    let (healed, credited, overflow_eligible) = if let Some((eligible, percent)) = work {
+        let total = base.saturating_add(std::mem::take(&mut bank.overflow));
+        let effective = fortifications::modified_repair_work(rules, game, city, total, percent);
+        let healed = (effective.saturating_mul(10) / 256).min(i128::from(u32::MAX)) as u32;
+        (
+            healed,
+            fortifications::repair_work_hundredths(effective),
+            eligible,
+        )
+    } else {
+        // Authored grants are already effective work in hundredths.
+        ((base / 10) as u32, base, base)
+    };
+    if fortifications::repair_outer(rules, game, city, healed) {
+        retire_active(rules, game, city);
+        let c = game.cities.get_mut(city).unwrap();
+        c.production_bank.remove(&item);
+        let carry = base
+            .min(overflow_eligible)
+            .saturating_sub(cost.saturating_sub(invested).max(0));
+        c.production_bank.overflow = c.production_bank.overflow.saturating_add(carry.max(0));
+        if let Production::Project(key) = &item {
+            *c.completed_projects.entry(key.clone()).or_default() += 1;
+        }
+        let actor = c.owner;
+        crate::engine::emit_game_event(
+            game,
+            crate::engine::GameEvent::ProductionCompleted {
+                actor,
+                city,
+                item,
+                source: crate::engine::ProductionSource::Production,
+            },
+        );
+    } else if invested != 0 {
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .production_bank
+            .investment_mut(&item)
+            .unwrap()
+            .invested = 0;
     }
-    // Round the raw work up to the smallest credit that covers the repair.
-    let multiplier = 100 + i128::from(percent);
-    let needed = (i128::from(remaining) * 100 + multiplier - 1) / multiplier;
-    remaining.saturating_add(base - needed as i32)
+    Ok(credited)
 }
 
 /// Make deferred Wonder salvage available to the city's next finite order.
@@ -889,7 +934,9 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     || entry.completion_overflow.is_some()
                     || !entry.upfront_resources.is_empty())
             {
-                return Err("outer recovery stores only its unspent fixed-point remainder".into());
+                return Err(
+                    "repair outer defenses does not store production progress or payments".into(),
+                );
             }
             if entry.started_turn > game.turn {
                 return Err("production investment starts in the future".into());
@@ -981,4 +1028,71 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ids::{PlayerId, PlotId},
+        model::City,
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn outer_repair_uses_separate_q8_layers_and_awards_carry_from_unmodified_production() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                city_states: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let actor = PlayerId(0);
+        let player = game.players.get_mut(actor).unwrap();
+        player.government = "synthetic_technocracy".into();
+        player.technologies.insert("steel".into());
+        player.technologies.insert("future_tech".into());
+        let city = game.cities.insert(City {
+            owner: actor,
+            plot: PlotId(0),
+            outer_defense: crate::fortifications::OuterDefense {
+                damage: 35,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let item = Production::Project("repair_outer_defenses".into());
+        select(&rules, &mut game, city, item.clone()).unwrap();
+        game.cities.get_mut(city).unwrap().production_bank.overflow = 100;
+
+        let percent = crate::query::production_percent(&rules, &game, city);
+        assert_eq!(percent, 35);
+        assert_eq!(
+            add_recurring(&rules, &mut game, city, 125, 100, percent),
+            Ok(305)
+        );
+        let c = game.cities.get(city).unwrap();
+        assert_eq!(c.outer_defense.damage, 5);
+        assert_eq!(c.production.as_ref(), Some(&item));
+        assert_eq!(c.production_bank.overflow, 0);
+        assert_eq!(c.production_bank.invested(&item), 0);
+
+        // A pre-update cost of 2 and raw Production of 2.25 leave only
+        // 0.10 to carry when generic Production is 2.10.
+        let c = game.cities.get_mut(city).unwrap();
+        c.outer_defense.damage = 29;
+        c.production_bank.overflow = 100;
+        assert_eq!(
+            add_recurring(&rules, &mut game, city, 225, 210, percent),
+            Ok(441)
+        );
+        let c = game.cities.get(city).unwrap();
+        assert_eq!(c.outer_defense.damage, 0);
+        assert_eq!(c.production, None);
+        assert_eq!(c.completed_projects["repair_outer_defenses"], 1);
+        assert_eq!(c.production_bank.overflow, 10);
+    }
 }

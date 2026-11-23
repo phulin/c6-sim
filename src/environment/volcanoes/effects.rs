@@ -434,12 +434,10 @@ fn damage_fortification(
     }
     let damage = min + game.rng.gameplay.native_below(20) as i32;
     if outer {
-        let damage = (damage as u32).min(site.remaining);
-        fortifications::outer_mut(game, id).unwrap().damage = site.damage + damage;
+        fortifications::apply_site_damage(game, &site, damage as u32, 0, 0);
         damage > 0
     } else {
-        let hp = (site.inner_hp - damage).max(0);
-        fortifications::set_inner(game, id, hp);
-        hp != site.inner_hp
+        fortifications::apply_site_damage(game, &site, 0, damage, 0);
+        damage > 0 && site.inner_hp > 0
     }
 }

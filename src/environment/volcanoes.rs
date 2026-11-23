@@ -732,9 +732,13 @@ mod tests {
         let capacity = crate::fortifications::capacity(&rules, &game, city);
         let city_state = game.cities.get_mut(city).unwrap();
         city_state.outer_defense.damage = capacity - 12;
-        city_state.outer_defense.last_attack_round = Some(game.turn - 1);
+        city_state.outer_defense.last_damage_turn = Some(game.turn - 1);
         let military = add_eruption_unit(&mut game, plot, "warrior");
         let civilian = add_eruption_unit(&mut game, plot, "builder");
+        let mut fully_damaged = game.clone();
+        let damaged_city = fully_damaged.cities.get_mut(city).unwrap();
+        damaged_city.hp = 0;
+        damaged_city.outer_defense.damage = capacity;
         let mut reinforced = game.clone();
         reinforced
             .players
@@ -755,10 +759,7 @@ mod tests {
         assert_eq!(city_state.food, food);
         assert_eq!(city_state.hp, 0);
         assert_eq!(city_state.outer_defense.damage, capacity);
-        assert_eq!(
-            city_state.outer_defense.last_attack_round,
-            Some(game.turn - 1)
-        );
+        assert_eq!(city_state.outer_defense.last_damage_turn, Some(game.turn));
         let unit = game.units.get(military).unwrap();
         assert_eq!(unit.hp, 44);
         assert_eq!(unit.standing_order, StandingOrder::None);
@@ -776,7 +777,22 @@ mod tests {
         assert_eq!(city_state.population, 4);
         assert_eq!(city_state.hp, 30);
         assert_eq!(city_state.outer_defense.damage, capacity - 12);
+        assert_eq!(
+            city_state.outer_defense.last_damage_turn,
+            Some(reinforced.turn - 1)
+        );
         assert_eq!(reinforced.units.get(military).unwrap().hp, 44);
+
+        // Saturated walls skip their draw. A positive Garrison damage roll
+        // still updates the clock when the Garrison is already at 0 HP.
+        assert_eq!(run_eruption(&rules, &mut fully_damaged, 2, 14), [plot]);
+        let city_state = fully_damaged.cities.get(city).unwrap();
+        assert_eq!(city_state.hp, 0);
+        assert_eq!(city_state.outer_defense.damage, capacity);
+        assert_eq!(
+            city_state.outer_defense.last_damage_turn,
+            Some(fully_damaged.turn)
+        );
     }
 
     #[test]

@@ -547,7 +547,7 @@ fn air_strikes_resolve_city_and_encampment_defense_layers_separately() {
                     "{case}"
                 );
                 assert_eq!(after.inner_hp, before.inner_hp - inner, "{case}");
-                assert_eq!(after.last_attack_round, Some(sim.game.turn), "{case}");
+                assert_eq!(after.last_damage_turn, Some(sim.game.turn), "{case}");
                 assert_eq!(sim.game.rng, expected_rng, "{case}");
             }
         }

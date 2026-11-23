@@ -414,9 +414,8 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             c.population > 0
                 && c.population <= i32::MAX as u32
                 && (0..=200).contains(&c.hp)
-                && c.outer_repair_remainder < 100
                 && c.outer_defense
-                    .last_attack_round
+                    .last_damage_turn
                     .is_none_or(|t| t <= game.turn)
                 && c.food.raw_q8() >= 0,
             "invalid city population or health",
@@ -513,7 +512,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
         if let Some(f) = &d.fortification {
             require(
                 (0..=100).contains(&f.inner_hp)
-                    && f.outer.last_attack_round.is_none_or(|t| t <= game.turn)
+                    && f.outer.last_damage_turn.is_none_or(|t| t <= game.turn)
                     && f.shots_used <= 1,
                 "invalid district fortification",
             )?;

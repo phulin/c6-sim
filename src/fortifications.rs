@@ -19,7 +19,9 @@ pub enum FortifiedSiteId {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OuterDefense {
     pub damage: u32,
-    pub last_attack_round: Option<u32>,
+    /// Last positive damage change to either Garrison health or Outer Defenses.
+    #[serde(alias = "last_attack_round")]
+    pub last_damage_turn: Option<u32>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DistrictFortification {
@@ -51,7 +53,8 @@ pub struct FortifiedSite {
     pub capacity: u32,
     pub remaining: u32,
     pub damage: u32,
-    pub last_attack_round: Option<u32>,
+    #[serde(alias = "last_attack_round")]
+    pub last_damage_turn: Option<u32>,
     pub completed: bool,
     pub shots_used: u32,
 }
@@ -141,7 +144,7 @@ pub fn site(rules: &Ruleset, game: &Game, id: FortifiedSiteId) -> Option<Fortifi
         capacity,
         remaining: capacity.saturating_sub(outer.damage),
         damage: outer.damage,
-        last_attack_round: outer.last_attack_round,
+        last_damage_turn: outer.last_damage_turn,
         completed,
         shots_used,
     })
@@ -172,10 +175,10 @@ pub fn outer_mut(game: &mut Game, id: FortifiedSiteId) -> Option<&mut OuterDefen
         }
     }
 }
-pub fn record_attack(game: &mut Game, id: FortifiedSiteId) {
+pub(crate) fn record_attack(game: &mut Game, id: FortifiedSiteId) {
     let turn = game.turn;
     if let Some(f) = outer_mut(game, id) {
-        f.last_attack_round = Some(turn);
+        f.last_damage_turn = Some(turn);
     }
 }
 pub fn set_inner(game: &mut Game, id: FortifiedSiteId, hp: i32) {
@@ -246,7 +249,7 @@ pub(crate) fn damage_rolled(
     let inner = inner_amount.map_or(0, |amount| amount.resolve(s.inner_max, wall_protection));
     let outer = if has_wall_layer && let Some(amount) = wall_amount {
         let capped = amount.resolve(s.inner_max, 0);
-        (i64::from(capped) * i64::from(wall_percent) / 100).clamp(0, i64::from(s.remaining)) as u32
+        (i64::from(capped) * i64::from(wall_percent) / 100).clamp(0, i64::from(u32::MAX)) as u32
     } else {
         0
     };
@@ -261,7 +264,7 @@ pub(crate) fn damage_rolled(
         ),
         _ => i32::from(!melee),
     };
-    apply_site_damage(game, s, outer, inner, minimum_inner_hp)
+    apply_site_damage(game, &s, outer, inner, minimum_inner_hp)
 }
 pub fn apply_layers(
     rules: &Ruleset,
@@ -272,23 +275,25 @@ pub fn apply_layers(
     melee: bool,
 ) -> bool {
     let s = site(rules, game, id).expect("validated site");
-    apply_site_damage(game, s, outer_damage, inner, i32::from(!melee))
+    apply_site_damage(game, &s, outer_damage, inner, i32::from(!melee))
 }
 
-fn apply_site_damage(
+pub(crate) fn apply_site_damage(
     game: &mut Game,
-    s: FortifiedSite,
+    s: &FortifiedSite,
     outer_damage: u32,
     inner: i32,
     minimum_inner_hp: i32,
 ) -> bool {
+    if outer_damage > 0 || inner > 0 {
+        record_attack(game, s.id);
+    }
     let outer_damage = outer_damage.min(s.remaining);
     if outer_damage > 0 {
         outer_mut(game, s.id).unwrap().damage = s.damage + outer_damage;
     }
     let hp = s.inner_hp.saturating_sub(inner).max(minimum_inner_hp);
     set_inner(game, s.id, hp);
-    record_attack(game, s.id);
     hp == 0
 }
 pub fn initialize_district(rules: &Ruleset, game: &mut Game, id: DistrictId) {
@@ -472,101 +477,94 @@ pub(crate) fn recover_districts(rules: &Ruleset, game: &mut Game, owner: PlayerI
 pub fn recovery(rules: &Ruleset, item: &Production) -> bool {
     matches!(item, Production::Project(k) if rules.projects.get(k.as_str()).is_some_and(|p| p.recovery == Some(RecoveryProcess::OuterDefenses)))
 }
-pub fn missing(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
+fn completed_sites(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> impl Iterator<Item = FortifiedSite> {
     sites(game, city)
         .into_iter()
         .filter_map(|id| site(rules, game, id))
-        .map(|s| s.capacity - s.remaining)
-        .fold(0u32, u32::saturating_add)
+        .filter(|site| site.completed)
 }
-pub fn newest_attack(rules: &Ruleset, game: &Game, city: CityId) -> Option<u32> {
-    sites(game, city)
-        .into_iter()
-        .filter_map(|id| site(rules, game, id)?.last_attack_round)
+
+/// Highest raw Outer Defenses damage among the city’s completed sites.
+pub fn missing(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
+    completed_sites(rules, game, city)
+        .map(|site| site.damage)
+        .max()
+        .unwrap_or(0)
+}
+
+pub fn newest_damage_turn(rules: &Ruleset, game: &Game, city: CityId) -> Option<u32> {
+    completed_sites(rules, game, city)
+        .filter_map(|site| site.last_damage_turn)
         .max()
 }
+
 pub fn recovery_gate(rules: &Ruleset, game: &Game, city: CityId) -> Result<(), String> {
-    if missing(rules, game, city) == 0 {
+    if capacity(rules, game, city) == 0 || missing(rules, game, city) == 0 {
         return Err("no damaged outer defenses".into());
     }
-    if newest_attack(rules, game, city).is_some_and(|t| game.turn.saturating_sub(t) < 3) {
-        return Err("outer defenses require three rounds without attack".into());
+    if newest_damage_turn(rules, game, city).is_some_and(|turn| game.turn.saturating_sub(turn) < 3)
+    {
+        return Err(
+            "Repair Outer Defenses requires three turns without Garrison or Outer Defenses damage"
+                .into(),
+        );
     }
     Ok(())
 }
+
+fn repair_cost_at_speed(rules: &Ruleset, game: &Game, city: CityId, speed: u32) -> i32 {
+    let whole = i64::from(missing(rules, game, city) / 10) * i64::from(speed) / 100;
+    whole.min(i64::from(i32::MAX / 100)) as i32 * 100
+}
+
+pub(crate) fn unscaled_repair_cost(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    repair_cost_at_speed(rules, game, city, 100)
+}
+
 pub fn remaining_work(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let remainder = game
-        .cities
-        .get(city)
-        .map_or(0, |c| c.outer_repair_remainder);
-    (i64::from(missing(rules, game, city)) * 100 - i64::from(remainder))
-        .clamp(0, i64::from(i32::MAX)) as i32
+    repair_cost_at_speed(rules, game, city, crate::environment::speed_percent(game))
 }
-/// Consume each actual production credit exactly once. Blocked explicit credits become overflow.
-pub(crate) fn credit(
+
+pub(crate) fn modified_repair_work(
     rules: &Ruleset,
-    game: &mut Game,
+    game: &Game,
     city: CityId,
-    amount: i32,
-) -> Result<(), String> {
-    if amount < 0 {
-        return Err("negative production credit".into());
-    }
-    if amount == 0 {
-        return Ok(());
-    }
-    if recovery_gate(rules, game, city).is_err() && missing(rules, game, city) > 0 {
-        let c = game.cities.get_mut(city).ok_or("unknown city")?;
-        c.production_bank.overflow = c.production_bank.overflow.saturating_add(amount);
-        return Ok(());
-    }
-    let mut work = i64::from(amount)
-        + i64::from(
-            game.cities
-                .get(city)
-                .ok_or("unknown city")?
-                .outer_repair_remainder,
-        );
-    for id in sites(game, city) {
-        let s = site(rules, game, id).unwrap();
-        if s.capacity == 0 {
-            continue;
-        }
-        let f = outer_mut(game, id).unwrap();
-        f.damage = f.damage.min(s.capacity);
-        let hp = (work / 100).min(i64::from(f.damage)) as u32;
-        f.damage -= hp;
-        work -= i64::from(hp) * 100;
-    }
-    let done = missing(rules, game, city) == 0;
-    let c = game.cities.get_mut(city).unwrap();
-    if done {
-        let mut item = c.production.take().ok_or("recovery selection missing")?;
-        item.bind_project_kind(game.systems.project_names.as_ref());
-        c.production_bank.remove(&item);
-        c.production_bank.overflow = c
-            .production_bank
-            .overflow
-            .saturating_add(work.min(i64::from(i32::MAX)) as i32);
-        c.outer_repair_remainder = 0;
-        if let Production::Project(k) = &item {
-            *c.completed_projects.entry(k.clone()).or_default() += 1;
-        }
-        let actor = c.owner;
-        crate::engine::emit_game_event(
-            game,
-            crate::engine::GameEvent::ProductionCompleted {
-                actor,
-                city,
-                item,
-                source: crate::engine::ProductionSource::Production,
-            },
-        );
-    } else {
-        c.outer_repair_remainder = work as u32;
-    }
-    Ok(())
+    base: i32,
+    percent: i64,
+) -> i128 {
+    let government = game.cities.get(city).map_or(0, |c| {
+        crate::government::abilities(rules, game, c.owner).map_or(0, |abilities| {
+            i64::from(abilities.project_production_percent)
+        })
+    });
+    // Work and both factors use eight fractional bits. Keep that precision
+    // through the HP conversion so rounding the displayed yield cannot add HP.
+    let work = (i128::from(base.max(0)) * 256 + 50) / 100;
+    let apply = |work: i128, percent: i64| {
+        let factor = (100 + i128::from(percent)).max(0) * 256 / 100;
+        work.saturating_mul(factor) / 256
+    };
+    apply(apply(work, government), percent - government)
 }
+
+pub(crate) fn repair_work_hundredths(work: i128) -> i32 {
+    (work.saturating_mul(100).saturating_add(128) / 256).min(i128::from(i32::MAX)) as i32
+}
+
+pub(crate) fn repair_outer(rules: &Ruleset, game: &mut Game, city: CityId, amount: u32) -> bool {
+    let mut done = true;
+    for site in completed_sites(rules, game, city).collect::<Vec<_>>() {
+        let outer = outer_mut(game, site.id).unwrap();
+        outer.damage = outer.damage.saturating_sub(amount).min(site.capacity);
+        done &= outer.damage == 0;
+    }
+    done
+}
+
 #[derive(Clone, Debug)]
 pub struct CapturePlan {
     pub city: CityId,
@@ -657,9 +655,6 @@ pub fn military_aftermath(rules: &Ruleset, game: &mut Game, plan: &CapturePlan) 
         if let Some(f) = outer_mut(game, id) {
             f.damage = if modern { old_capacity } else { 0 };
         }
-    }
-    if !modern {
-        game.cities.get_mut(city).unwrap().outer_repair_remainder = 0;
     }
 }
 
@@ -819,8 +814,7 @@ pub(crate) fn ready_shot<'g>(
     Some((site, defender))
 }
 
-/// Clear a selected recovery whose extant pools no longer need work. This is
-/// invalidation, not a produced completion; only its unspent fraction is returned.
+/// Remove dormant recovery investments when the city no longer needs repairs.
 pub fn reconcile_recovery(rules: &Ruleset, game: &mut Game, city: CityId) {
     if missing(rules, game, city) != 0 {
         return;
@@ -832,30 +826,19 @@ pub fn reconcile_recovery(rules: &Ruleset, game: &mut Game, city: CityId) {
         .production_bank
         .investments
         .iter()
-        .filter(|entry| recovery(rules, &entry.item))
+        .filter(|entry| c.production.as_ref() != Some(&entry.item) && recovery(rules, &entry.item))
         .map(|entry| entry.item.clone())
         .collect();
-    let selected = c.production.as_ref().is_some_and(|p| recovery(rules, p));
-    if !selected && commitments.is_empty() {
-        return;
-    }
     for item in commitments {
         c.production_bank.remove(&item);
     }
-    if selected {
-        c.production = None;
-    }
-    c.production_bank.overflow = c
-        .production_bank
-        .overflow
-        .saturating_add(c.outer_repair_remainder as i32);
-    c.outer_repair_remainder = 0;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecoveryView {
     pub sites: Vec<FortifiedSite>,
-    pub newest_attack_round: Option<u32>,
+    #[serde(alias = "newest_attack_round")]
+    pub newest_damage_turn: Option<u32>,
     pub remaining_work: i32,
     pub unavailable_reason: Option<String>,
     pub selected: bool,
@@ -865,9 +848,9 @@ pub fn recovery_view(rules: &Ruleset, game: &Game, city: CityId) -> RecoveryView
         sites: sites(game, city)
             .into_iter()
             .filter_map(|id| site(rules, game, id))
-            .filter(|s| s.completed && s.capacity > 0 && s.remaining < s.capacity)
+            .filter(|s| s.completed && s.damage > 0)
             .collect(),
-        newest_attack_round: newest_attack(rules, game, city),
+        newest_damage_turn: newest_damage_turn(rules, game, city),
         remaining_work: remaining_work(rules, game, city),
         unavailable_reason: recovery_gate(rules, game, city).err(),
         selected: game

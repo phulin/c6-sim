@@ -760,10 +760,7 @@ fn shell_blockade_real_target_floor_and_regeneration() {
     .unwrap();
     assert!(view(&s, S::District(d)).inner_hp < 100);
     assert_eq!(s.game.cities.get(c).unwrap().hp, before);
-    assert_eq!(
-        view(&s, S::District(d)).last_attack_round,
-        Some(s.game.turn)
-    );
+    assert_eq!(view(&s, S::District(d)).last_damage_turn, Some(s.game.turn));
     let hp = view(&s, S::District(d)).inner_hp;
     f::recover_inner(&s.rules, &mut s.game, S::District(d));
     assert_eq!(view(&s, S::District(d)).inner_hp, (hp + 20).min(100));
@@ -887,7 +884,7 @@ fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
     let mut loaded = Simulator::from_snapshot_json(s.rules.clone(), &saved).unwrap();
     assert_eq!(loaded.snapshot_json().unwrap(), saved);
     assert_eq!(view(&loaded, site).inner_hp, 0);
-    assert_eq!(view(&loaded, site).last_attack_round, Some(round));
+    assert_eq!(view(&loaded, site).last_damage_turn, Some(round));
     let placed = loaded.game.districts.get(district).unwrap();
     assert_eq!(placed.construction, production::ConstructionStatus::Placed);
     assert!(!placed.pillaged);
@@ -922,7 +919,7 @@ fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
     finish_activation(&mut loaded);
     finish_activation(&mut loaded);
     assert_eq!(view(&loaded, site).inner_hp, 20);
-    assert_eq!(view(&loaded, site).last_attack_round, Some(round));
+    assert_eq!(view(&loaded, site).last_damage_turn, Some(round));
     assert!(production::district_operational(
         loaded.game.districts.get(district).unwrap()
     ));
@@ -932,24 +929,39 @@ fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
     assert!(city_state.production_bank.investment(&item).is_none());
 }
 #[test]
-fn joint_recovery_fraction_credit_order_pause_and_replay() {
+fn recovery_applies_each_credit_citywide_and_loads_legacy_damage_turn() {
     let (mut s, _, c, d1, d2) = fixture();
     walls(&mut s.game, c, 1);
-    for id in [S::City(c), S::District(d1), S::District(d2)] {
-        f::outer_mut(&mut s.game, id).unwrap().damage = 2;
+    s.game.turn = 10;
+    for (id, damage) in [
+        (S::City(c), 20),
+        (S::District(d1), 35),
+        (S::District(d2), 4),
+    ] {
+        let outer = f::outer_mut(&mut s.game, id).unwrap();
+        outer.damage = damage;
+        outer.last_damage_turn = Some(7);
     }
     s.game.active_player = PlayerId(1);
-    let command = repair(c);
-    s.execute(PlayerId(1), command).unwrap();
+    s.execute(PlayerId(1), repair(c)).unwrap();
     let rng = s.game.rng.clone();
-    production::add(&s.rules, &mut s.game, c, 250).unwrap();
-    assert_eq!(view(&s, S::City(c)).remaining, 100);
-    assert_eq!(view(&s, S::District(d1)).remaining, 98);
-    assert_eq!(s.game.cities.get(c).unwrap().outer_repair_remainder, 50);
-    let json = s.snapshot_json().unwrap();
-    let mut replay = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
+    production::add(&s.rules, &mut s.game, c, 200).unwrap();
+    assert_eq!(view(&s, S::City(c)).damage, 0);
+    assert_eq!(view(&s, S::District(d1)).damage, 15);
+    assert_eq!(view(&s, S::District(d2)).damage, 0);
+    assert_eq!(production::progress(&s.game, c), 0);
+    let saved = s.snapshot_json().unwrap();
+    let legacy = saved
+        .replace(r#""last_damage_turn""#, r#""last_attack_round""#)
+        .replace(
+            r#""outer_defense":"#,
+            r#""outer_repair_remainder":50,"outer_defense":"#,
+        );
+    let mut replay = Simulator::from_snapshot_json(s.rules.clone(), &legacy).unwrap();
+    assert_eq!(view(&replay, S::District(d1)).last_damage_turn, Some(7));
+    assert_eq!(replay.snapshot_json().unwrap(), saved);
     for sim in [&mut s, &mut replay] {
-        production::add(&sim.rules, &mut sim.game, c, 350).unwrap();
+        production::add(&sim.rules, &mut sim.game, c, 150).unwrap();
     }
     assert_eq!(s.snapshot_json().unwrap(), replay.snapshot_json().unwrap());
     assert_eq!(s.game.rng, rng);
@@ -958,28 +970,39 @@ fn joint_recovery_fraction_credit_order_pause_and_replay() {
         s.game.cities.get(c).unwrap().completed_projects["repair_outer_defenses"],
         1
     );
-    assert_eq!(view(&s, S::District(d2)).remaining, 100);
+    assert_eq!(view(&s, S::District(d1)).damage, 0);
+    assert_eq!(s.game.cities.get(c).unwrap().production_bank.overflow, 50);
 }
+
 #[test]
-fn cooldown_any_site_and_zero_credit_do_not_erase_dormant_injury() {
+fn cooldown_counts_only_positive_damage_to_completed_sites() {
     let (mut s, _, c, d, _) = fixture();
     walls(&mut s.game, c, 1);
     s.game.turn = 10;
     s.game.cities.get_mut(c).unwrap().outer_defense.damage = 300;
+    let placed = district(&s.rules, &mut s.game, c, "encampment", PlotId(70), false);
+    f::apply_layers(&s.rules, &mut s.game, S::District(placed), 0, 1, false);
+    assert_eq!(view(&s, S::District(placed)).last_damage_turn, Some(10));
+    f::apply_layers(&s.rules, &mut s.game, S::District(d), 0, 0, false);
+    assert_eq!(view(&s, S::District(d)).last_damage_turn, None);
+    assert!(f::recovery_gate(&s.rules, &s.game, c).is_ok());
     s.game.active_player = PlayerId(1);
     s.execute(PlayerId(1), repair(c)).unwrap();
     production::add(&s.rules, &mut s.game, c, 0).unwrap();
-    assert_eq!(s.game.cities.get(c).unwrap().outer_defense.damage, 300);
-    f::record_attack(&mut s.game, S::District(d));
+    assert_eq!(view(&s, S::City(c)).damage, 100);
+
+    // Garrison damage reports a positive adjusted change even at the HP floor.
+    f::set_inner(&mut s.game, S::District(d), 1);
+    f::apply_layers(&s.rules, &mut s.game, S::District(d), 0, 1, false);
+    assert_eq!(view(&s, S::District(d)).inner_hp, 1);
+    assert_eq!(view(&s, S::District(d)).damage, 0);
     for turn in [10, 11, 12] {
         s.game.turn = turn;
         assert!(f::recovery_gate(&s.rules, &s.game, c).is_err());
     }
-    production::add(&s.rules, &mut s.game, c, 50).unwrap();
-    assert_eq!(s.game.cities.get(c).unwrap().production_bank.overflow, 50);
     s.game.turn = 13;
     production::add(&s.rules, &mut s.game, c, 100).unwrap();
-    assert_eq!(s.game.cities.get(c).unwrap().outer_defense.damage, 99);
+    assert_eq!(view(&s, S::City(c)).damage, 90);
 }
 #[test]
 fn independent_explicit_city_and_district_shots_use_real_origin() {
@@ -1051,8 +1074,8 @@ fn independent_explicit_city_and_district_shots_use_real_origin() {
         assert!(s.execute(actor, cmd).is_err());
         assert_eq!(s.snapshot_json().unwrap(), spent);
     }
-    assert_eq!(view(&s, S::City(c)).last_attack_round, None);
-    assert_eq!(view(&s, S::District(d1)).last_attack_round, None);
+    assert_eq!(view(&s, S::City(c)).last_damage_turn, None);
+    assert_eq!(view(&s, S::District(d1)).last_damage_turn, None);
     tactics::on_player_turn(&s.rules, &mut s.game, actor);
     assert_eq!(view(&s, S::District(d1)).shots_used, 0);
 }
@@ -1585,10 +1608,7 @@ fn air_targets_district_without_bypassing_protected_military() {
     assert_eq!(s.game.units.get(defender).unwrap().hp, 100);
     assert_eq!(view(&s, S::City(c)).remaining, 100);
     assert!(view(&s, S::District(d)).remaining < 100);
-    assert_eq!(
-        view(&s, S::District(d)).last_attack_round,
-        Some(s.game.turn)
-    );
+    assert_eq!(view(&s, S::District(d)).last_damage_turn, Some(s.game.turn));
     assert!(!air::ranged_target_allowed(&s.rules, &s.game, defender));
 }
 #[test]
@@ -1629,7 +1649,7 @@ fn successful_nuclear_footprint_stamps_district_outside_city_footprint() {
     assert_eq!(view(&s, S::District(d)).remaining, 0);
     assert_eq!(view(&s, S::District(d)).inner_hp, 1);
     assert_eq!(view(&s, S::City(c)).remaining, 100);
-    assert_eq!(view(&s, S::City(c)).last_attack_round, None);
+    assert_eq!(view(&s, S::City(c)).last_damage_turn, None);
     assert!(f::recovery_gate(&s.rules, &s.game, c).is_err());
 }
 #[test]
@@ -1740,6 +1760,7 @@ fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() 
     assert!(s.validate(actor, &cmd).is_err());
     s.execute(actor, repair(c)).unwrap();
     production::add(&s.rules, &mut s.game, c, 100).unwrap();
+    f::apply_layers(&s.rules, &mut s.game, S::District(d), 0, 1, false);
     check_walls(&s, None);
     assert!(s.validate(actor, &cmd).is_ok());
     c6_sim::engine::grant_research(&s.rules, &mut s.game, actor, "steel", false).unwrap();
@@ -1824,57 +1845,91 @@ fn finish_activation(s: &mut Simulator) {
     panic!("fixture choice loop");
 }
 #[test]
-fn real_turn_production_repairs_gradually_pauses_and_completes_once() {
+fn active_repair_rechecks_cooldown_and_loses_that_turns_production() {
     let (mut s, _, c, d, _) = fixture();
+    let actor = PlayerId(1);
+    let next = Production::Unit("scout".into());
     walls(&mut s.game, c, 1);
-    s.game.active_player = PlayerId(1);
-    s.game.cities.get_mut(c).unwrap().amenities_bonus = 10;
-    s.game.cities.get_mut(c).unwrap().outer_defense.damage = 12;
-    f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 5;
-    s.execute(PlayerId(1), repair(c)).unwrap();
-    let before = f::missing(&s.rules, &s.game, c);
+    activate(&mut s, actor);
+    f::outer_mut(&mut s.game, S::City(c)).unwrap().damage = 80;
+    s.execute(actor, repair(c)).unwrap();
+    s.execute(
+        actor,
+        Command::EditProductionQueue {
+            city: c,
+            edit: production::QueueEdit::Append { item: next.clone() },
+        },
+    )
+    .unwrap();
+    s.game.cities.get_mut(c).unwrap().production_bank.overflow = 250;
+    f::apply_layers(&s.rules, &mut s.game, S::District(d), 0, 1, false);
     finish_activation(&mut s);
-    while s.game.active_player != PlayerId(1) {
-        finish_activation(&mut s);
-    }
-    let after = f::missing(&s.rules, &s.game, c);
-    assert!(after > 0 && after < before, "before{before} after{after}");
-    f::record_attack(&mut s.game, S::District(d));
-    let before_pause = f::missing(&s.rules, &s.game, c);
-    finish_activation(&mut s);
-    while s.game.active_player != PlayerId(1) {
-        finish_activation(&mut s);
-    }
-    assert_eq!(f::missing(&s.rules, &s.game, c), before_pause);
-    for _ in 0..60 {
-        if f::missing(&s.rules, &s.game, c) == 0 {
-            break;
-        }
-        finish_activation(&mut s);
-    }
-    assert_eq!(f::missing(&s.rules, &s.game, c), 0);
-    assert_eq!(
-        s.game.cities.get(c).unwrap().completed_projects["repair_outer_defenses"],
-        1
-    );
+
+    let city = s.game.cities.get(c).unwrap();
+    assert_eq!(city.outer_defense.damage, 80);
+    assert_eq!(city.production.as_ref(), Some(&next));
+    assert_eq!(city.production_bank.invested(&next), 0);
+    assert_eq!(city.production_bank.overflow, 0);
     assert!(
-        s.game
-            .cities
-            .get(c)
-            .unwrap()
-            .production
-            .as_ref()
-            .is_none_or(|p| !f::recovery(&s.rules, p))
+        !city
+            .completed_projects
+            .contains_key("repair_outer_defenses")
     );
 }
+
 #[test]
-fn finite_budget_excess_switching_fraction_and_new_site_join_without_double_spend() {
+fn queued_repair_is_dropped_if_damage_resets_the_cooldown_before_promotion() {
+    let (mut s, _, c, d, _) = fixture();
+    let actor = PlayerId(1);
+    let opening = Production::Unit("scout".into());
+    let successor = Production::Unit("warrior".into());
+    let repair_item = Production::Project("repair_outer_defenses".into());
+    walls(&mut s.game, c, 1);
+    activate(&mut s, actor);
+    f::outer_mut(&mut s.game, S::City(c)).unwrap().damage = 20;
+    s.execute(
+        actor,
+        Command::SetProduction {
+            city: c,
+            production: opening,
+        },
+    )
+    .unwrap();
+    for item in [repair_item.clone(), successor.clone()] {
+        s.execute(
+            actor,
+            Command::EditProductionQueue {
+                city: c,
+                edit: production::QueueEdit::Append { item },
+            },
+        )
+        .unwrap();
+    }
+    f::apply_layers(&s.rules, &mut s.game, S::District(d), 0, 1, false);
+    s.execute(
+        actor,
+        Command::EditProductionQueue {
+            city: c,
+            edit: production::QueueEdit::RemoveActive,
+        },
+    )
+    .unwrap();
+
+    let city = s.game.cities.get(c).unwrap();
+    assert_eq!(city.production.as_ref(), Some(&successor));
+    assert!(city.production_bank.queue.is_empty());
+    assert!(city.production_bank.investment(&repair_item).is_none());
+    assert_eq!(city.outer_defense.damage, 20);
+}
+
+#[test]
+fn fractional_repair_credit_does_not_follow_the_city_when_switching_orders() {
     let (mut s, _, c, d, _) = fixture();
     walls(&mut s.game, c, 1);
     s.game.active_player = PlayerId(1);
     s.game.cities.get_mut(c).unwrap().outer_defense.damage = 4;
     s.execute(PlayerId(1), repair(c)).unwrap();
-    production::add(&s.rules, &mut s.game, c, 50).unwrap();
+    production::add(&s.rules, &mut s.game, c, 5).unwrap();
     s.execute(
         PlayerId(1),
         Command::SetProduction {
@@ -1885,15 +1940,17 @@ fn finite_budget_excess_switching_fraction_and_new_site_join_without_double_spen
     .unwrap();
     production::add(&s.rules, &mut s.game, c, 123).unwrap();
     s.execute(PlayerId(1), repair(c)).unwrap();
-    assert_eq!(s.game.cities.get(c).unwrap().outer_repair_remainder, 50);
+    production::add(&s.rules, &mut s.game, c, 5).unwrap();
+    assert_eq!(view(&s, S::City(c)).damage, 4);
+
     let joined = district(&s.rules, &mut s.game, c, "encampment", PlotId(70), true);
     assert_eq!(view(&s, S::District(joined)).damage, 4);
     production::add(&s.rules, &mut s.game, c, 1000).unwrap();
     let city = s.game.cities.get(c).unwrap();
-    assert_eq!(city.production_bank.overflow, 250);
+    assert_eq!(city.production_bank.overflow, 1000);
     assert_eq!(
         city.production_bank
-            .invested(&c6_sim::model::Production::Unit("scout".into())),
+            .invested(&Production::Unit("scout".into())),
         123
     );
     assert_eq!(city.completed_projects["repair_outer_defenses"], 1);
@@ -2087,7 +2144,7 @@ fn intercepted_air_strike_and_bomber_device_do_not_stamp_or_damage_sites() {
         let after = view(&s, S::District(d));
         assert_eq!(after.inner_hp, before.inner_hp);
         assert_eq!(after.damage, before.damage);
-        assert_eq!(after.last_attack_round, before.last_attack_round);
+        assert_eq!(after.last_damage_turn, before.last_damage_turn);
         assert_eq!(s.game.systems.air.detonations, 0);
     }
 }
@@ -2163,7 +2220,7 @@ fn recovery_uses_project_modifiers_once_without_limes_building_bonus() {
     let (mut s, _, c, _, _) = fixture();
     walls(&mut s.game, c, 1);
     s.game.active_player = PlayerId(1);
-    s.game.cities.get_mut(c).unwrap().outer_defense.damage = 10;
+    s.game.cities.get_mut(c).unwrap().outer_defense.damage = 30;
     let mut rules = (*s.rules).clone();
     let mut gov = rules.governments["chiefdom"].clone();
     gov.abilities.project_production_percent = 50;
@@ -2193,8 +2250,7 @@ fn recovery_uses_project_modifiers_once_without_limes_building_bonus() {
     );
     let rate = c6_sim::query::production_yield(&s.rules, &s.game, c, 100);
     production::add(&s.rules, &mut s.game, c, rate).unwrap();
-    assert_eq!(view(&s, S::City(c)).damage, 9);
-    assert_eq!(s.game.cities.get(c).unwrap().outer_repair_remainder, 50);
+    assert_eq!(view(&s, S::City(c)).damage, 15);
 }
 #[test]
 fn actual_found_city_after_steel_has_urban_capacity_without_wall_inventory() {

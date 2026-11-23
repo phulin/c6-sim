@@ -308,8 +308,10 @@ pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
                 let c = game.cities.get(city).unwrap();
                 let reject_head = match c.production_bank.queue.first() {
                     Some(Production::Unit(_)) => true,
-                    Some(Production::Project(_)) => {
+                    Some(item @ Production::Project(_)) => {
                         reason == construction::INSUFFICIENT_STRATEGIC_STOCK
+                            || crate::fortifications::recovery(rules, item)
+                                && crate::fortifications::recovery_gate(rules, game, city).is_err()
                     }
                     Some(item) => contaminated_building_repair(game, item),
                     None => false,
@@ -321,6 +323,13 @@ pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
                 let rejected = c.production_bank.queue.remove(0);
                 if matches!(rejected, Production::Project(_)) {
                     release_unstarted(rules, game, city, &rejected);
+                    if crate::fortifications::recovery(rules, &rejected) {
+                        game.cities
+                            .get_mut(city)
+                            .unwrap()
+                            .production_bank
+                            .remove(&rejected);
+                    }
                 }
             }
             Ok(None) => return,
