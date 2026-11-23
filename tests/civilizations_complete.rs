@@ -159,7 +159,13 @@ fn scythian_training_double_excludes_purchases_and_ramses_uses_actual_build_cost
         },
     );
     assert_eq!(
-        g.players.get(a).unwrap().civic_research.overflow - old,
+        g.players
+            .get(a)
+            .unwrap()
+            .civic_research
+            .overflow
+            .hundredths()
+            - old.hundredths(),
         r.buildings["monument"].cost * 15 / 100
     );
 }

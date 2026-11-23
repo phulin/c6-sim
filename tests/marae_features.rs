@@ -399,7 +399,8 @@ fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() 
         .lifetime_culture
         .get(&actor)
         .copied()
-        .unwrap_or(0);
+        .unwrap_or_default()
+        .hundredths();
     let pressure = culture::tourism_to_with_rules(&sim.rules, &sim.game, actor, PlayerId(1));
     assert!(pressure >= 200);
     assert!(delta(&sim.rules, &sim.game, city).culture >= 100);
@@ -422,7 +423,7 @@ fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() 
         yields.gold - theater_square_upkeep
     );
     assert_eq!(
-        sim.game.systems.culture.lifetime_culture[&actor] - lifetime_culture,
+        sim.game.systems.culture.lifetime_culture[&actor].hundredths() - lifetime_culture,
         i64::from(yields.culture)
     );
     assert_eq!(

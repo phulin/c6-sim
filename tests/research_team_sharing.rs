@@ -158,8 +158,8 @@ fn earned_civic_completion_credits_teammates_inspiration_and_lifetime_culture() 
     assert_eq!(player.civic_research.invested(key), credit);
     assert_eq!(player.civic_research.overflow, 0);
     assert_eq!(
-        sim.game.systems.culture.lifetime_culture[&teammate],
-        previous + i64::from(credit)
+        sim.game.systems.culture.lifetime_culture[&teammate].hundredths(),
+        previous.hundredths() + i64::from(credit)
     );
     assert_eq!(completion_actors(&sim, Civic, key), [ACTOR]);
 }

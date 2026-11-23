@@ -1075,16 +1075,99 @@ pub(super) fn tourism_pressure(
         }
     }
 }
+/// Accumulated civic investment, including fractions below one hundredth.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LifetimeCulture(i128);
+
+impl LifetimeCulture {
+    const HUNDREDTH: i128 = crate::research::ResearchWork::UNITS_PER_HUNDREDTH as i128;
+    const MIN: i128 = i64::MIN as i128 * Self::HUNDREDTH;
+    const MAX: i128 = i64::MAX as i128 * Self::HUNDREDTH;
+
+    pub const fn from_hundredths(amount: i64) -> Self {
+        Self(amount as i128 * Self::HUNDREDTH)
+    }
+
+    pub const fn hundredths(self) -> i64 {
+        (self.0 / Self::HUNDREDTH) as i64
+    }
+}
+
+impl From<i64> for LifetimeCulture {
+    fn from(amount: i64) -> Self {
+        Self::from_hundredths(amount)
+    }
+}
+
+impl serde::Serialize for LifetimeCulture {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.0 % Self::HUNDREDTH == 0 {
+            return serializer.serialize_i64(self.hundredths());
+        }
+        #[derive(serde::Serialize)]
+        struct SavedCulture {
+            hundredths: i64,
+            remainder: i8,
+        }
+        SavedCulture {
+            hundredths: self.hundredths(),
+            remainder: (self.0 % Self::HUNDREDTH) as i8,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for LifetimeCulture {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum SavedCulture {
+            Exact { hundredths: i64, remainder: i8 },
+            LegacyHundredths(i64),
+        }
+        match SavedCulture::deserialize(deserializer)? {
+            SavedCulture::LegacyHundredths(amount) => Ok(Self::from_hundredths(amount)),
+            SavedCulture::Exact {
+                hundredths,
+                remainder,
+            } => {
+                let units = Self::from_hundredths(hundredths).0 + i128::from(remainder);
+                if i128::from(remainder).abs() < Self::HUNDREDTH
+                    && (Self::MIN..=Self::MAX).contains(&units)
+                    && Self(units).hundredths() == hundredths
+                {
+                    Ok(Self(units))
+                } else {
+                    Err(serde::de::Error::custom("lifetime Culture out of range"))
+                }
+            }
+        }
+    }
+}
+
 pub fn record_culture(game: &mut Game, actor: PlayerId, amount: i32) {
+    record_culture_work(game, actor, amount.max(0).into());
+}
+
+pub(crate) fn record_culture_work(
+    game: &mut Game,
+    actor: PlayerId,
+    amount: crate::research::ResearchWork,
+) {
     let n = game
         .systems
         .culture
         .lifetime_culture
         .entry(actor)
         .or_default();
-    let previous = *n;
-    *n = previous.saturating_add(i64::from(amount.max(0)));
-    let current = *n;
+    let previous = n.hundredths();
+    let sum = n.0 + i128::from(amount.lattice_units().max(0));
+    n.0 = if game.ruleset_id == STOCK_RULESET_ID {
+        crate::research::wrap_stock_research(sum)
+    } else {
+        sum.clamp(LifetimeCulture::MIN, LifetimeCulture::MAX)
+    };
+    let current = n.hundredths();
     let threshold = domestic_threshold(game);
     if previous / threshold != current / threshold {
         settle_dominance(game);
@@ -1250,7 +1333,7 @@ fn gross_domestic_tourists(game: &Game, origin: PlayerId) -> i64 {
         .get(&origin)
         .copied()
         .unwrap_or_default();
-    whole_visits(culture, domestic_threshold(game))
+    whole_visits(culture.hundredths(), domestic_threshold(game))
 }
 
 fn eligible_visit(game: &Game, actor: PlayerId, origin: PlayerId) -> bool {

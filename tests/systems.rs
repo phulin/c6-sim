@@ -661,13 +661,16 @@ fn culture_victory_must_exceed_largest_opponent_domestic_total() {
     game.systems
         .culture
         .lifetime_culture
-        .insert(PlayerId(1), 300_000);
+        .insert(PlayerId(1), 300_000.into());
     let third = game.players.insert(Player {
         name: "Third".into(),
         alive: true,
         ..Player::default()
     });
-    game.systems.culture.lifetime_culture.insert(third, 210_000);
+    game.systems
+        .culture
+        .lifetime_culture
+        .insert(third, 210_000.into());
     game.players
         .get_mut(a)
         .unwrap()

@@ -160,14 +160,9 @@ fn city(s: &Simulator) -> CityId {
 fn investment(s: &Simulator, civic: bool) -> i32 {
     let p = s.game.players.get(A).unwrap();
     if civic {
-        p.civic_research
-            .investments
-            .get("code_of_laws")
-            .copied()
-            .unwrap_or(0)
-            + p.civic_research.overflow
+        p.civic_research.invested("code_of_laws") + p.civic_research.overflow.hundredths()
     } else {
-        p.research.investments.get("pottery").copied().unwrap_or(0) + p.research.overflow
+        p.research.invested("pottery") + p.research.overflow.hundredths()
     }
 }
 #[test]
@@ -223,7 +218,7 @@ fn stock_cards_credit_fixed_national_income_and_pre_growth_city_yields_once() {
     assert_eq!(investment(&s, false), science);
     assert_eq!(investment(&s, true), culture);
     assert_eq!(
-        s.game.systems.culture.lifetime_culture[&A],
+        s.game.systems.culture.lifetime_culture[&A].hundredths(),
         i64::from(culture)
     );
     assert_eq!(
@@ -471,12 +466,13 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         .lifetime_culture
         .get(&A)
         .copied()
-        .unwrap_or(0);
+        .unwrap_or_default()
+        .hundredths();
     next_activation(&mut s, A);
     assert_eq!(investment(&s, true) - prior_culture, 678);
     assert_eq!(investment(&s, false) - prior_science, 452);
     assert_eq!(
-        s.game.systems.culture.lifetime_culture[&A] - historical,
+        s.game.systems.culture.lifetime_culture[&A].hundredths() - historical,
         678
     );
     assert_eq!(s.game.players.get(A).unwrap().faith, 216);
@@ -888,7 +884,10 @@ fn civic_completion_overflow_and_historical_culture_use_existing_spent_credit_ow
     let p = s.game.players.get(A).unwrap();
     assert!(p.civics.contains("code_of_laws"));
     assert_eq!(p.civic_research.overflow, expected - 100);
-    assert_eq!(s.game.systems.culture.lifetime_culture[&A], 100);
+    assert_eq!(
+        s.game.systems.culture.lifetime_culture[&A].hundredths(),
+        100
+    );
 }
 
 #[test]
@@ -988,7 +987,10 @@ fn actual_margaret_mead_activation_credits_instant_science_and_culture_without_s
     .unwrap();
     assert_eq!(investment(&s, false), 100000);
     assert_eq!(investment(&s, true), 100000);
-    assert_eq!(s.game.systems.culture.lifetime_culture[&A], 100000);
+    assert_eq!(
+        s.game.systems.culture.lifetime_culture[&A].hundredths(),
+        100000
+    );
 }
 
 #[test]

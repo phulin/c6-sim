@@ -418,7 +418,7 @@ fn snapshots_and_invalid_history_are_strict_and_boosts_are_non_yield_grants() {
             .unwrap()
             .research
             .investments["pottery"]
-            > 0
+            > c6_sim::research::ResearchWork::ZERO
     );
     engine::grant_research(&a.rules, &mut a.game, PlayerId(0), "mining", false).unwrap();
     assert!(

@@ -83,6 +83,7 @@ fn discoveries_count_living_majors_individually_and_update_only_eligible_players
 
     research::credit_income(&sim.rules, &mut sim.game, actor, Technology, price).unwrap();
     choose_technology(&mut sim, key);
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 0).unwrap();
     assert_eq!(
         sim.game
             .players
@@ -125,13 +126,13 @@ fn civic_catch_up_settles_from_a_saved_completion_and_leaves_one_culture_to_spen
         .get_mut(city_state)
         .unwrap()
         .civic_research
-        .overflow = 20;
+        .overflow = 20.into();
 
     let snapshot = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     for sim in [&mut sim, &mut replay] {
-        let mut lifetime_culture = sim.game.systems.culture.lifetime_culture.clone();
-        *lifetime_culture.get_mut(&city_state).unwrap() += i64::from(price - 100 - prior_progress);
+        let mut expected = sim.game.clone();
+        c6_sim::culture::record_culture(&mut expected, city_state, price - 100 - prior_progress);
         let rng = sim.game.rng.clone();
         choose_technology(sim, "mining");
         let player = sim.game.players.get(city_state).unwrap();
@@ -143,7 +144,10 @@ fn civic_catch_up_settles_from_a_saved_completion_and_leaves_one_culture_to_spen
         let other = sim.game.players.get(other_city_state).unwrap();
         assert_eq!(other.civic_research.invested(key), price - 100);
         assert!(!other.civics.contains(key));
-        assert_eq!(sim.game.systems.culture.lifetime_culture, lifetime_culture);
+        assert_eq!(
+            sim.game.systems.culture.lifetime_culture,
+            expected.systems.culture.lifetime_culture
+        );
         assert_eq!(sim.game.rng, rng);
 
         research::credit_income(&sim.rules, &mut sim.game, city_state, Civic, 80).unwrap();

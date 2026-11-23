@@ -180,7 +180,7 @@ pub struct State {
     /// Absence marks an older snapshot or an authored ruleset with live Amenities.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled_park_amenities: Option<BTreeMap<CityId, ParkAmenityState>>,
-    pub lifetime_culture: BTreeMap<PlayerId, i64>,
+    pub lifetime_culture: BTreeMap<PlayerId, LifetimeCulture>,
     /// Lifetime Tourism in whole hundredths, by source and destination.
     pub tourism_by_target: BTreeMap<PlayerId, BTreeMap<PlayerId, i64>>,
     /// Units of 1/6400 Tourism below the whole hundredths in `tourism_by_target`.

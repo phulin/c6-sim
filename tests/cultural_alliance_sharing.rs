@@ -242,8 +242,8 @@ fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
     let a = sim.game.players.get(A).unwrap();
     assert_eq!(a.civic_research.invested("code_of_laws"), expected);
     assert_eq!(
-        sim.game.systems.culture.lifetime_culture[&A],
-        level_two.game.systems.culture.lifetime_culture[&A]
+        sim.game.systems.culture.lifetime_culture[&A].hundredths(),
+        level_two.game.systems.culture.lifetime_culture[&A].hundredths()
             + i64::from(expected - level_two_income)
     );
     assert_eq!(

@@ -126,7 +126,7 @@ fn an_existing_speed_aware_clock_uses_the_scale_once() {
             ResearchKind::Technology,
             "pottery"
         ),
-        Some(base * 125 / 100),
+        Some(base * 125 / 10_000 * 100),
     );
 }
 
@@ -151,7 +151,7 @@ fn technology_and_civic_queries_boosts_and_completion_share_the_scaled_price() {
         (
             ResearchKind::Technology,
             "pottery",
-            1341,
+            1300,
             Command::ChooseResearch {
                 technology: "pottery".into(),
             },
@@ -159,7 +159,7 @@ fn technology_and_civic_queries_boosts_and_completion_share_the_scaled_price() {
         (
             ResearchKind::Civic,
             "code_of_laws",
-            1073,
+            1000,
             Command::ChooseCivic {
                 civic: "code_of_laws".into(),
             },

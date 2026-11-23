@@ -1,4 +1,4 @@
-//! Item-specific science and culture investment for the approximate simulator.
+//! Technology and Civic investment, overflow, and completion.
 pub mod layout;
 pub mod membership;
 pub mod planning;
@@ -148,6 +148,104 @@ impl ResearchKind {
     }
 }
 
+/// Exact research work in units of 1/6400 Science or Culture. Both stock Q8
+/// work and authored hundredths lie on this lattice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ResearchWork(i64);
+
+impl ResearchWork {
+    pub const ZERO: Self = Self(0);
+    pub(crate) const UNITS_PER_HUNDREDTH: i64 = 64;
+    const UNITS_PER_Q8: i64 = 25;
+    const MIN: i64 = i32::MIN as i64 * Self::UNITS_PER_HUNDREDTH;
+    const MAX: i64 = i32::MAX as i64 * Self::UNITS_PER_HUNDREDTH;
+
+    pub const fn from_hundredths(amount: i32) -> Self {
+        Self(amount as i64 * Self::UNITS_PER_HUNDREDTH)
+    }
+
+    pub const fn from_raw_q8(raw: i32) -> Self {
+        Self(raw as i64 * Self::UNITS_PER_Q8)
+    }
+
+    pub const fn hundredths(self) -> i32 {
+        (self.0 / Self::UNITS_PER_HUNDREDTH) as i32
+    }
+
+    pub const fn raw_q8(self) -> i64 {
+        self.0 / Self::UNITS_PER_Q8
+    }
+
+    pub(crate) const fn lattice_units(self) -> i64 {
+        self.0
+    }
+
+    fn add(self, amount: Self) -> Self {
+        Self(self.0 + amount.0)
+    }
+
+    fn sub(self, amount: Self) -> Self {
+        Self(self.0 - amount.0)
+    }
+
+    fn capped(self) -> Self {
+        Self(self.0.clamp(Self::MIN, Self::MAX))
+    }
+
+    fn wrapping_stock_add(self, amount: Self) -> Self {
+        Self(wrap_stock_research(i128::from(self.0 + amount.0)) as i64)
+    }
+}
+
+pub(crate) fn wrap_stock_research(units: i128) -> i128 {
+    let min = i128::from(i32::MIN) * i128::from(ResearchWork::UNITS_PER_Q8);
+    let period = (1i128 << 32) * i128::from(ResearchWork::UNITS_PER_Q8);
+    (units - min).rem_euclid(period) + min
+}
+
+impl From<i32> for ResearchWork {
+    fn from(amount: i32) -> Self {
+        Self::from_hundredths(amount)
+    }
+}
+
+impl PartialEq<i32> for ResearchWork {
+    fn eq(&self, amount: &i32) -> bool {
+        *self == Self::from_hundredths(*amount)
+    }
+}
+
+impl Serialize for ResearchWork {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.0 % Self::UNITS_PER_HUNDREDTH == 0 {
+            return serializer.serialize_i32(self.hundredths());
+        }
+        #[derive(Serialize)]
+        struct SavedWork {
+            units: i64,
+        }
+        SavedWork { units: self.0 }.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ResearchWork {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum SavedWork {
+            Exact { units: i64 },
+            LegacyHundredths(i32),
+        }
+        match SavedWork::deserialize(deserializer)? {
+            SavedWork::LegacyHundredths(amount) => Ok(Self::from_hundredths(amount)),
+            SavedWork::Exact { units } if (Self::MIN..=Self::MAX).contains(&units) => {
+                Ok(Self(units))
+            }
+            SavedWork::Exact { .. } => Err(serde::de::Error::custom("research work out of range")),
+        }
+    }
+}
+
 /// Selection directs future income. Previously invested work stays with its item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchTrack {
@@ -159,7 +257,7 @@ pub struct ResearchTrack {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<Vec<ResearchKey>>,
     pub investments: ResearchInvestments,
-    pub overflow: i32,
+    pub overflow: ResearchWork,
     /// Completions after the first discovery of this track's repeatable item.
     pub additional_completions: u32,
 }
@@ -170,11 +268,11 @@ impl ResearchTrack {
     }
 
     pub fn invested(&self, key: &str) -> i32 {
-        self.investments.get(key).copied().unwrap_or(0)
+        self.invested_work(key).hundredths()
     }
 
-    fn unpaid_at_price(&self, key: &str, price: i32) -> i32 {
-        unpaid(price, self.invested(key))
+    pub fn invested_work(&self, key: &str) -> ResearchWork {
+        self.investments.get(key).copied().unwrap_or_default()
     }
 
     fn key(&self, key: &str) -> ResearchKey {
@@ -215,24 +313,30 @@ impl ResearchTrack {
     }
 }
 
-fn unpaid(price: i32, invested: i32) -> i32 {
-    price.saturating_sub(invested).max(0)
+fn unpaid(price: ResearchWork, invested: ResearchWork) -> ResearchWork {
+    price.sub(invested).capped().max(ResearchWork::ZERO)
 }
 
 /// Full world-era and game-speed price before considering investment or banked overflow.
 pub fn full_cost(rules: &Ruleset, game: &Game, kind: ResearchKind, key: &str) -> Option<i32> {
     let definition = kind.definitions(rules).get(key)?;
     let node = layout::resolve_definition(rules, game, kind, key, definition)?;
-    Some(price_from_base(game, definition.era, node.cost))
+    Some(price_from_base(rules, game, definition.era, node.cost))
 }
 
-fn price_from_base(game: &Game, era: Era, base_cost: i32) -> i32 {
+fn price_from_base(rules: &Ruleset, game: &Game, era: Era, base_cost: i32) -> i32 {
     let era_percent = match era.cmp(&game.world.era) {
         Ordering::Less => 80,
         Ordering::Equal => 100,
         Ordering::Greater => 120,
     };
     let speed_percent = i64::from(crate::environment::speed_percent(game));
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        let base_q8 = i64::from(base_cost) * 256 / 100;
+        let era_q8 = base_q8 * era_percent / 100;
+        let speed_q8 = era_q8.saturating_mul(speed_percent) / 100;
+        return (speed_q8 / 256 * 100).clamp(100, i64::from(i32::MAX)) as i32;
+    }
     let scaled = (i64::from(base_cost) * era_percent).saturating_mul(speed_percent) / 10_000;
     scaled.clamp(1, i64::from(i32::MAX)) as i32
 }
@@ -269,24 +373,24 @@ pub(crate) fn catch_up_minor_research(
         return;
     };
     // Research uses hundredths, so leave one whole point of ordinary work unpaid.
-    let progress = (price - 100).max(0);
+    let progress = ResearchWork::from_hundredths((price - 100).max(0));
     let mut culture_credits = Vec::new();
     for (recipient, player) in game.players.iter_mut().filter(|(_, p)| {
         !matches!(p.kind, PlayerKind::Major | PlayerKind::Barbarian) && !kind.completed(p, key)
     }) {
         let investments = &mut kind.track_mut(player).investments;
-        let previous = if progress > 0 {
+        let previous = if progress > ResearchWork::ZERO {
             investments.insert_key(key, progress)
         } else {
             investments.remove(key)
         }
         .unwrap_or_default();
         if kind.is_civic() && progress > previous {
-            culture_credits.push((recipient, progress - previous));
+            culture_credits.push((recipient, progress.sub(previous)));
         }
     }
     for (recipient, credit) in culture_credits {
-        crate::culture::record_culture(game, recipient, credit);
+        crate::culture::record_culture_work(game, recipient, credit);
     }
 }
 
@@ -309,10 +413,19 @@ pub(crate) fn remaining_at_price(
     key: &str,
     price: i32,
 ) -> i32 {
+    remaining_work_at_price(player, kind, key, price).hundredths()
+}
+
+pub(crate) fn remaining_work_at_price(
+    player: &Player,
+    kind: ResearchKind,
+    key: &str,
+    price: i32,
+) -> ResearchWork {
     if kind.can_invest(player, key) {
-        kind.track(player).unpaid_at_price(key, price)
+        unpaid(price.into(), kind.track(player).invested_work(key))
     } else {
-        0
+        ResearchWork::ZERO
     }
 }
 
@@ -487,7 +600,7 @@ impl SelectionPlan {
                 queue,
                 start,
             } => {
-                let available = i64::from(track.overflow);
+                let available = track.overflow;
                 track.destination = destination;
                 track.selected = Some(key.clone());
                 track.queue = queue;
@@ -499,6 +612,9 @@ impl SelectionPlan {
                         rules, game, actor, compiled,
                     )
                 {
+                    return Ok(());
+                }
+                if rules.id == crate::content::STOCK_RULESET_ID {
                     return Ok(());
                 }
                 spend_income(rules, game, actor, self.kind, &key, available, compiled)
@@ -602,8 +718,23 @@ pub(crate) fn credit_income_with_planning(
     if amount < 0 {
         return Err("negative research income".into());
     }
+    credit_work_with_planning(rules, game, actor, kind, amount.into(), compiled)
+}
+
+pub(crate) fn credit_work_with_planning(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+    amount: ResearchWork,
+    compiled: Option<&Compiled>,
+) -> Result<(), String> {
     let player = game.players.get(actor).ok_or("unknown player")?;
-    let amount = player.generated_income(amount);
+    let amount = if player.in_anarchy() {
+        ResearchWork::ZERO
+    } else {
+        amount
+    };
     credit_investment(rules, game, actor, kind, amount, compiled)
 }
 
@@ -612,15 +743,20 @@ fn credit_investment(
     game: &mut Game,
     actor: PlayerId,
     kind: ResearchKind,
-    amount: i32,
+    amount: ResearchWork,
     compiled: Option<&Compiled>,
 ) -> Result<(), String> {
     let player = game.players.get(actor).ok_or("unknown player")?;
     let track = kind.track(player);
-    let available = i64::from(track.overflow) + i64::from(amount);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let available = if stock {
+        track.overflow.wrapping_stock_add(amount)
+    } else {
+        track.overflow.add(amount)
+    };
     let Some(key) = track.selected.clone() else {
         kind.track_mut(game.players.get_mut(actor).unwrap())
-            .overflow = available.min(i64::from(i32::MAX)) as i32;
+            .overflow = available.capped();
         return Ok(());
     };
     if !kind.available(rules, game, player, &key) {
@@ -631,7 +767,7 @@ fn credit_investment(
         && crate::congress::on_civic_selected_with_planning(rules, game, actor, compiled)
     {
         kind.track_mut(game.players.get_mut(actor).unwrap())
-            .overflow = available.min(i64::from(i32::MAX)) as i32;
+            .overflow = available.capped();
         return Ok(());
     }
     spend_income(rules, game, actor, kind, &key, available, compiled)
@@ -643,21 +779,37 @@ fn spend_income(
     actor: PlayerId,
     kind: ResearchKind,
     key: &ResearchKey,
-    available: i64,
+    available: ResearchWork,
     compiled: Option<&Compiled>,
 ) -> Result<(), String> {
-    let price = full_cost(rules, game, kind, key).expect("known research");
+    let price =
+        ResearchWork::from_hundredths(full_cost(rules, game, kind, key).expect("known research"));
     let track = kind.track_mut(game.players.get_mut(actor).unwrap());
-    let remaining = unpaid(price, track.investments.invested_item(key));
-    let spent = available.min(i64::from(remaining)) as i32;
-    track.overflow = (available - i64::from(spent)).min(i64::from(i32::MAX)) as i32;
-    if spent > 0 {
-        track.investments.increase_item(key, spent);
-        if kind.is_civic() {
-            crate::culture::record_culture(game, actor, spent);
+    let old = track.investments.invested_item(key);
+    let (invested, credit) = if rules.id == crate::content::STOCK_RULESET_ID {
+        let proposed = old.wrapping_stock_add(available);
+        let invested = proposed.min(price);
+        track.overflow = proposed.sub(invested);
+        (
+            invested,
+            invested.wrapping_stock_add(ResearchWork::ZERO.sub(old)),
+        )
+    } else {
+        let spent = available.min(unpaid(price, old));
+        track.overflow = available.sub(spent).capped();
+        (old.add(spent), spent)
+    };
+    if invested != old {
+        if invested == ResearchWork::ZERO {
+            track.investments.remove(key);
+        } else {
+            track.investments.set_item(key, invested);
         }
     }
-    if spent == remaining {
+    if kind.is_civic() && credit > ResearchWork::ZERO {
+        crate::culture::record_culture_work(game, actor, credit);
+    }
+    if invested >= price {
         crate::engine::grant_research_with_planning(
             rules,
             game,
@@ -696,7 +848,7 @@ pub(crate) fn credit_direct_yields(
         (ResearchKind::Civic, culture),
     ] {
         if amount > 0 {
-            credit_investment(rules, game, actor, kind, amount, None)
+            credit_investment(rules, game, actor, kind, amount.into(), None)
                 .expect("valid research track");
         }
     }
@@ -813,7 +965,7 @@ fn grant_boost_at_price(
         return false;
     }
     let civic = kind.is_civic();
-    let remaining = remaining_at_price(player, kind, key, price);
+    let remaining = remaining_work_at_price(player, kind, key, price);
     let available =
         matches!(source, BoostSource::Team(..)) || kind.available(rules, game, player, key);
     let babylon = !civic
@@ -826,7 +978,7 @@ fn grant_boost_at_price(
         + crate::environment::research_boost_bonus(game, actor, civic);
     let player = game.players.get_mut(actor).unwrap();
     kind.insert_boost(player, key);
-    let credit = match source {
+    let credit = ResearchWork::from_hundredths(match source {
         BoostSource::Explicit {
             percent: Some(percent),
             ..
@@ -848,14 +1000,14 @@ fn grant_boost_at_price(
         | BoostSource::Team(None, _) => {
             return true;
         }
-    }
+    })
     .min(remaining);
     crate::diplomacy::on_quest_research_boosted(rules, game, actor, key, civic);
     let player = game.players.get_mut(actor).unwrap();
-    if credit > 0 && !babylon {
+    if credit > ResearchWork::ZERO && !babylon {
         kind.track_mut(player).investments.increase(key, credit);
         if civic {
-            crate::culture::record_culture(game, actor, credit);
+            crate::culture::record_culture_work(game, actor, credit);
         }
     }
     crate::environment::research_boosted(game, actor, key, civic);
@@ -883,9 +1035,10 @@ fn stock_boost_credit(price: i32, percent: i32, bonus: i32) -> i32 {
 }
 
 pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> Result<(), String> {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     for kind in ResearchKind::ALL {
         let track = kind.track(player);
-        if track.overflow < 0 {
+        if !stock && track.overflow < ResearchWork::ZERO {
             return Err("negative research overflow".into());
         }
         if track.additional_completions > 0 && !kind.completed(player, kind.repeatable_key()) {
@@ -924,7 +1077,8 @@ pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> 
             }
         }
         for (key, amount) in track.investments.iter() {
-            if *amount <= 0
+            if *amount == ResearchWork::ZERO
+                || (!stock && *amount < ResearchWork::ZERO)
                 || !kind.definitions(rules).contains_key(key)
                 || !kind.can_invest(player, key)
             {

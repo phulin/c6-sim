@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::membership::{CivicId, Domain, Domains, ResearchMembership, TechnologyId};
 use super::track::TrackDomain;
-use super::{ResearchKey, ResearchKind, full_cost, layout, remaining_at_price, stock};
+use super::{
+    ResearchKey, ResearchKind, ResearchWork, full_cost, layout, remaining_work_at_price, stock,
+};
 use crate::{
     ids::Id,
     model::{Game, Key, Player},
@@ -261,36 +263,29 @@ pub(super) fn quote_items<'a>(
     items: impl Iterator<Item = &'a str>,
 ) -> Plan {
     let track = kind.track(player);
-    quote(
-        items.enumerate().map(|(index, key)| {
-            let ordinary_cost = if kind.completed(player, key)
+    let mut remaining = -i128::from(track.overflow.lattice_units());
+    let steps = items
+        .enumerate()
+        .map(|(index, key)| {
+            let work = if kind.completed(player, key)
                 && (index != 0 || track.selected.as_deref() != Some(key))
             {
-                0
+                ResearchWork::ZERO
             } else {
                 let cost = full_cost(rules, game, kind, key).expect("known plan item");
-                remaining_at_price(player, kind, key, cost)
+                remaining_work_at_price(player, kind, key, cost)
             };
-            (key, ordinary_cost)
-        }),
-        track.overflow,
-    )
-}
-
-fn quote<'a>(items: impl Iterator<Item = (&'a str, i32)>, overflow: i32) -> Plan {
-    let steps: Vec<_> = items
-        .map(|(key, remaining_cost)| Step {
-            key: key.into(),
-            remaining_cost,
+            remaining += i128::from(work.lattice_units());
+            Step {
+                key: key.into(),
+                remaining_cost: work.hundredths(),
+            }
         })
         .collect();
-    let remaining_cost: i64 = steps
-        .iter()
-        .map(|step| i64::from(step.remaining_cost))
-        .sum();
     Plan {
         steps,
-        remaining_ordinary_cost: (remaining_cost - i64::from(overflow)).max(0),
+        remaining_ordinary_cost: (remaining / i128::from(ResearchWork::UNITS_PER_HUNDREDTH))
+            .clamp(0, i128::from(i64::MAX)) as i64,
     }
 }
 
@@ -828,12 +823,12 @@ mod tests {
         let actor = named.active_player;
         let player = named.players.get_mut(actor).unwrap();
         player.research.investments.insert("pottery".into(), 17);
-        player.research.overflow = 13;
+        player.research.overflow = 13.into();
         player
             .civic_research
             .investments
             .insert("code_of_laws".into(), 19);
-        player.civic_research.overflow = 11;
+        player.civic_research.overflow = 11.into();
         let mut bound = named.clone();
         let compiled = Compiled::new(&rules, &bound);
         compiled.bind_membership(&mut bound);

@@ -8,7 +8,7 @@ use c6_sim::{
     ids::{CityId, Id, PlayerId},
     model::Era,
     query,
-    research::{self, ResearchKind, ResearchKind::*},
+    research::{self, ResearchKind, ResearchKind::*, ResearchWork},
     rules::{ResearchDef, Ruleset},
     setup::{GameConfig, new_game_with_roster},
     systems::PendingCapture,
@@ -74,15 +74,14 @@ fn managed_research_matches_live(sim: &mut Simulator) -> [Vec<Command>; 2] {
 }
 
 #[test]
-fn engine_and_standalone_choices_admit_and_complete_the_same_research() {
-    for (kind, key, command, event, unavailable) in [
+fn engine_and_standalone_choices_defer_banked_research_until_allocation() {
+    for (kind, key, command, unavailable) in [
         (
             Technology,
             "pottery",
             Command::ChooseResearch {
                 technology: "pottery".into(),
             },
-            "Researched pottery",
             "technology unavailable",
         ),
         (
@@ -91,7 +90,6 @@ fn engine_and_standalone_choices_admit_and_complete_the_same_research() {
             Command::ChooseCivic {
                 civic: "code_of_laws".into(),
             },
-            "Completed civic code_of_laws",
             "civic unavailable",
         ),
     ] {
@@ -105,11 +103,21 @@ fn engine_and_standalone_choices_admit_and_complete_the_same_research() {
         let report = sim.execute(actor, command.clone()).unwrap();
         research::select(&sim.rules, &mut standalone, actor, kind, key.into()).unwrap();
         let player = sim.game.players.get(actor).unwrap();
+        assert!(!kind.completed(player, key));
+        assert_eq!(kind.track(player).selected.as_deref(), Some(key));
+        assert_eq!(kind.track(player).overflow, price + 17);
+        assert!(report.events.iter().all(|event| !event.ends_with(key)));
+        for game in [&mut sim.game, &mut standalone] {
+            research::credit_income(&sim.rules, game, actor, kind, 0).unwrap();
+        }
+        let player = sim.game.players.get(actor).unwrap();
         let standalone_player = standalone.players.get(actor).unwrap();
         assert!(kind.completed(player, key) && kind.completed(standalone_player, key));
         assert_eq!(kind.track(player), kind.track(standalone_player));
         assert_eq!(kind.track(player).overflow, 17);
-        assert!(report.events.iter().any(|line| line == event));
+        assert!(sim.game.flow.pending_events.iter().any(|event| {
+            matches!(event, GameEvent::ResearchCompleted { key: completed, .. } if completed == key)
+        }));
 
         if kind == Civic {
             assert!(player.free_configuration);
@@ -198,6 +206,8 @@ fn destination_preview_shares_prerequisites_and_quotes_banked_work() {
 fn research_tree_prunes_unreachable_custom_research_and_preserves_prerequisite_order() {
     let mut sim = simulator();
     let rules = Arc::make_mut(&mut sim.rules);
+    rules.id = "authored-research-paths".into();
+    sim.game.ruleset_id = rules.id.clone();
     rules.technologies.clear();
     rules.future_layout.technologies = None;
     sim.game.research_layout.technologies.clear();
@@ -241,7 +251,7 @@ fn research_tree_prunes_unreachable_custom_research_and_preserves_prerequisite_o
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.insert("completed_elsewhere".into());
     player.research.investments.insert("z_root".into(), 33);
-    player.research.overflow = 281;
+    player.research.overflow = 281.into();
 
     let [technologies, _] = managed_research_matches_live(&mut sim);
     assert!(technologies.contains(&destination(Technology, "goal")));
@@ -348,6 +358,18 @@ fn managed_destination_continues_through_banked_income_and_owner_activation() {
             );
         }
         let player = session.game().players.get(actor).unwrap();
+        assert!(player.technologies.contains("mining"));
+        assert!(!player.technologies.contains("bronze_working"));
+        assert_eq!(player.research.selected.as_deref(), Some("bronze_working"));
+        for player in [actor, other] {
+            let managed = session.execute(player, Command::EndTurn).unwrap();
+            let live = live.execute(player, Command::EndTurn).unwrap();
+            assert_eq!(
+                serde_json::to_value(managed).unwrap(),
+                serde_json::to_value(live).unwrap()
+            );
+        }
+        let player = session.game().players.get(actor).unwrap();
         assert!(player.technologies.contains("bronze_working"));
         assert_eq!(player.research.selected.as_deref(), Some("iron_working"));
     }
@@ -372,25 +394,31 @@ fn destination_survives_snapshot_and_advances_at_the_next_ordinary_credit() {
     )
     .unwrap();
 
-    let first = sim
+    let report = sim
         .execute(actor, destination(Technology, "writing"))
         .unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .all(|event| !event.starts_with("Researched"))
+    );
+    let track = &sim.game.players.get(actor).unwrap().research;
+    assert_eq!(track.selected.as_deref(), Some("pottery"));
+    assert_eq!(track.overflow, pottery + writing + 17);
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 0).unwrap();
     let track = &sim.game.players.get(actor).unwrap().research;
     assert_eq!(track.destination.as_deref(), Some("writing"));
     assert_eq!(track.selected.as_deref(), Some("writing"));
     assert_eq!(track.invested("writing"), 0);
     assert_eq!(track.overflow, writing + 17);
     assert!(
-        first
-            .events
-            .iter()
-            .any(|event| event == "Researched pottery")
-    );
-    assert!(
-        !first
-            .events
-            .iter()
-            .any(|event| event == "Researched writing")
+        !sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .technologies
+            .contains("writing")
     );
 
     let snapshot = sim.snapshot_json().unwrap();
@@ -400,6 +428,10 @@ fn destination_survives_snapshot_and_advances_at_the_next_ordinary_credit() {
         let report = run
             .execute(actor, destination(Technology, "bronze_working"))
             .unwrap();
+        let track = &run.game.players.get(actor).unwrap().research;
+        assert_eq!(track.invested("mining"), 0);
+        assert_eq!(track.overflow, 17);
+        research::credit_income(&run.rules, &mut run.game, actor, Technology, 0).unwrap();
         let track = &run.game.players.get(actor).unwrap().research;
         assert_eq!(track.destination.as_deref(), Some("bronze_working"));
         assert_eq!(track.selected.as_deref(), Some("mining"));
@@ -1058,7 +1090,7 @@ fn civic_overflow_remains_a_decision_and_counts_only_when_spent() {
         .lifetime_culture
         .get(&actor)
         .copied()
-        .unwrap_or(0);
+        .unwrap_or_default();
     let total = remaining + 137;
     research::credit_income(&sim.rules, &mut sim.game, actor, Civic, total).unwrap();
     assert_eq!(
@@ -1068,12 +1100,13 @@ fn civic_overflow_remains_a_decision_and_counts_only_when_spent() {
             .lifetime_culture
             .get(&actor)
             .copied()
-            .unwrap_or(0),
+            .unwrap_or_default(),
         opening_culture
     );
 
     for key in civics {
         research::select(&sim.rules, &mut sim.game, actor, Civic, key.into()).unwrap();
+        research::credit_income(&sim.rules, &mut sim.game, actor, Civic, 0).unwrap();
         let player = sim.game.players.get(actor).unwrap();
         assert!(player.civics.contains(key));
         assert!(player.civic_research.selected.is_none());
@@ -1082,9 +1115,70 @@ fn civic_overflow_remains_a_decision_and_counts_only_when_spent() {
     let player = sim.game.players.get(actor).unwrap();
     assert_eq!(player.civic_research.overflow, 137);
     assert_eq!(
-        sim.game.systems.culture.lifetime_culture[&actor],
-        opening_culture + i64::from(remaining),
+        sim.game.systems.culture.lifetime_culture[&actor].hundredths(),
+        opening_culture.hundredths() + i64::from(remaining),
     );
+}
+
+#[test]
+fn signed_stock_overflow_survives_snapshot_and_reaches_the_selected_item() {
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    sim.game.players.get_mut(actor).unwrap().research.overflow =
+        ResearchWork::from_raw_q8(i32::MAX);
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 25).unwrap();
+    let wrapped = ResearchWork::from_raw_q8(i32::MIN + 63);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().research.overflow,
+        wrapped
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+    choose_tech(&mut sim, actor, "pottery");
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().research.overflow,
+        wrapped
+    );
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 0).unwrap();
+    let track = &sim.game.players.get(actor).unwrap().research;
+    assert_eq!(track.invested_work("pottery"), wrapped);
+    assert_eq!(track.overflow, ResearchWork::ZERO);
+    let snapshot = sim.snapshot_json().unwrap();
+    let replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(replay.game.players.get(actor).unwrap().research, *track);
+}
+
+#[test]
+fn fractional_civic_work_survives_snapshot_and_accumulates_toward_domestic_tourists() {
+    use c6_sim::culture::{domestic_tourists, record_culture};
+
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    let key = "code_of_laws";
+    record_culture(&mut sim.game, actor, 9_999);
+    research::select(&sim.rules, &mut sim.game, actor, Civic, key.into()).unwrap();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civic_research
+        .overflow = ResearchWork::from_raw_q8(2);
+    research::credit_income(&sim.rules, &mut sim.game, actor, Civic, 0).unwrap();
+    assert_eq!(domestic_tourists(&sim.game, actor), 0);
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civic_research
+        .overflow = ResearchWork::from_raw_q8(1);
+    research::credit_income(&sim.rules, &mut sim.game, actor, Civic, 0).unwrap();
+    let track = &sim.game.players.get(actor).unwrap().civic_research;
+    assert_eq!(track.invested_work(key), ResearchWork::from_raw_q8(3));
+    assert_eq!(domestic_tourists(&sim.game, actor), 1);
 }
 
 #[test]
@@ -1136,6 +1230,8 @@ fn explicit_grant_for_custom_item_without_a_row_keeps_fractional_credit() {
     let actor = sim.game.active_player;
     let key = "custom_research";
     let rules = Arc::make_mut(&mut sim.rules);
+    rules.id = "authored-boost-credit".into();
+    sim.game.ruleset_id = rules.id.clone();
     let mut definition = rules.technologies["pottery"].clone();
     definition.cost = 5049;
     rules.technologies.insert(key.into(), definition);
@@ -1206,6 +1302,7 @@ fn future_tech_requires_a_new_choice_and_stacks_project_production() {
 
     let first_cycle = destination(Technology, key);
     sim.execute(actor, first_cycle.clone()).unwrap();
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 0).unwrap();
     let player = sim.game.players.get(actor).unwrap();
     assert_eq!(Technology.repeatable_completions(player), 1);
     assert!(player.research.selected.is_none());
@@ -1224,23 +1321,22 @@ fn future_tech_requires_a_new_choice_and_stacks_project_production() {
     let snapshot = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     for run in [&mut sim, &mut replay] {
-        let report = run
-            .execute(
-                actor,
-                Command::ChooseResearch {
-                    technology: key.into(),
-                },
-            )
-            .unwrap();
+        run.execute(
+            actor,
+            Command::ChooseResearch {
+                technology: key.into(),
+            },
+        )
+        .unwrap();
+        research::credit_income(&run.rules, &mut run.game, actor, Technology, 0).unwrap();
         let player = run.game.players.get(actor).unwrap();
         assert_eq!(Technology.repeatable_completions(player), 2);
         assert!(player.research.selected.is_none());
         assert_eq!(player.research.overflow, 19);
         assert_eq!(
-            report
-                .events
+            run.game.flow.pending_events
                 .iter()
-                .filter(|line| line.as_str() == "Researched future_tech")
+                .filter(|event| matches!(event, GameEvent::ResearchCompleted { key, .. } if key == "future_tech"))
                 .count(),
             1,
         );
@@ -1256,6 +1352,10 @@ fn future_tech_requires_a_new_choice_and_stacks_project_production() {
     let player = sim.game.players.get(actor).unwrap();
     assert_eq!(Technology.repeatable_completions(player), 2);
     assert_eq!(player.research.selected.as_deref(), Some(key));
+    assert_eq!(player.research.invested(key), 0);
+    assert_eq!(player.research.overflow, 19);
+    research::credit_income(&sim.rules, &mut sim.game, actor, Technology, 0).unwrap();
+    let player = sim.game.players.get(actor).unwrap();
     assert_eq!(player.research.invested(key), 19);
 
     let city = sim.game.cities.insert(City {
@@ -1345,7 +1445,7 @@ fn each_future_civic_completion_grants_title_and_favor_and_contributes_score() {
 }
 
 #[test]
-fn future_civic_spends_one_cycle_per_selection() {
+fn future_civic_spends_one_cycle_per_allocation() {
     use c6_sim::congress::{ScoredCompetition, ScoredKind};
 
     let mut sim = simulator();
@@ -1372,9 +1472,9 @@ fn future_civic_spends_one_cycle_per_selection() {
     research::credit_income(&sim.rules, &mut sim.game, actor, Civic, 2 * price + 13).unwrap();
     let favor = sim.game.players.get(actor).unwrap().diplomatic_favor;
     for cycle in 1..=2 {
-        let report = sim
-            .execute(actor, Command::ChooseCivic { civic: key.into() })
+        sim.execute(actor, Command::ChooseCivic { civic: key.into() })
             .unwrap();
+        research::credit_income(&sim.rules, &mut sim.game, actor, Civic, 0).unwrap();
         let player = sim.game.players.get(actor).unwrap();
         assert_eq!(Civic.repeatable_completions(player), cycle as u64);
         assert!(player.civic_research.selected.is_none());
@@ -1382,10 +1482,9 @@ fn future_civic_spends_one_cycle_per_selection() {
         assert_eq!(player.diplomatic_favor, favor + cycle * 50);
         assert_eq!(sim.game.systems.congress.scored[0].scores[&actor], 0);
         assert_eq!(
-            report
-                .events
+            sim.game.flow.pending_events
                 .iter()
-                .filter(|line| line.as_str() == "Completed civic future_civic")
+                .filter(|event| matches!(event, GameEvent::ResearchCompleted { key, civic: true, .. } if key == "future_civic"))
                 .count(),
             1
         );

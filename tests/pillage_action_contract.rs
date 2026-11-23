@@ -573,7 +573,10 @@ fn empty_government_plaza_offers_direct_district_pillage() {
     assert!(sim.game.districts.get(district).unwrap().pillaged);
     let player = sim.game.players.get(ACTOR).unwrap();
     assert_eq!(player.gold, gold);
-    assert_eq!(player.civic_research.overflow, culture + 2500);
+    assert_eq!(
+        player.civic_research.overflow.hundredths(),
+        culture.hundredths() + 2500
+    );
     assert_eq!(sim.game.rng, before);
 }
 

@@ -40,7 +40,7 @@ fn lifetime_culture(game: &mut Game, player: PlayerId, domestic: i64) {
     game.systems
         .culture
         .lifetime_culture
-        .insert(player, domestic * 10_000);
+        .insert(player, (domestic * 10_000).into());
 }
 
 fn visits(game: &mut Game, member: PlayerId, source: PlayerId, count: i64) {

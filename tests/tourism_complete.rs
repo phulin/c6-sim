@@ -623,7 +623,7 @@ fn tourist_totals_clamp_after_deduction_and_ignore_ineligible_flows() {
     g.systems
         .culture
         .lifetime_culture
-        .insert(b, (i64::from(u32::MAX) + 2) * 10000);
+        .insert(b, ((i64::from(u32::MAX) + 2) * 10000).into());
     culture::accrue_tourism(&mut g, a, b, 4 * threshold);
     culture::accrue_tourism(&mut g, c, b, i64::MAX);
     g.players.get_mut(c).unwrap().kind = PlayerKind::CityState;

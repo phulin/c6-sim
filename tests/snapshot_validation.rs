@@ -243,7 +243,10 @@ fn malformed_membership_and_dangling_references_rejected() {
     reject(|v| v["game"]["districts"]["slots"][0]["city"] = 999.into());
     reject(|v| v["game"]["players"]["slots"][0]["research"]["selected"] = "unknown".into());
     reject(|v| v["game"]["players"]["slots"][0]["research"]["selected"] = "writing".into());
-    reject(|v| v["game"]["players"]["slots"][0]["research"]["overflow"] = (-1).into());
+    reject(|v| {
+        v["game"]["players"]["slots"][0]["research"]["overflow"] =
+            serde_json::json!({"units": i64::MAX});
+    });
     reject(|v| v["game"]["players"]["slots"][0]["research"]["additional_completions"] = 1.into());
     reject(|v| {
         v["game"]["players"]["slots"][0]["boosted_civics"] = serde_json::json!(["unknown_civic"])

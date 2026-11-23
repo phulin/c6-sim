@@ -227,12 +227,12 @@ fn mead_foreign_site_credits_actor_and_never_completes_host_production() {
                 .any(|event| event == "culture action completed")
         );
         assert_eq!(
-            sim.game.players.get(ACTOR).unwrap().research.overflow,
-            science + 100_000
+            sim.game.players.get(ACTOR).unwrap().research.overflow.hundredths(),
+            science.hundredths() + 100_000
         );
         assert_eq!(
-            sim.game.players.get(ACTOR).unwrap().civic_research.overflow,
-            culture + 100_000
+            sim.game.players.get(ACTOR).unwrap().civic_research.overflow.hundredths(),
+            culture.hundredths() + 100_000
         );
         assert_eq!(
             serde_json::to_value(sim.game.players.get(HOST).unwrap()).unwrap(),
@@ -343,8 +343,8 @@ fn mary_counts_current_local_inventory_and_keeps_empire_artifact_tourism() {
         sim.execute(ACTOR, command(Target::District(district)))
             .unwrap();
         assert_eq!(
-            sim.game.players.get(ACTOR).unwrap().research.overflow,
-            science + i32::from(count) * 35_000
+            sim.game.players.get(ACTOR).unwrap().research.overflow.hundredths(),
+            science.hundredths() + i32::from(count) * 35_000
         );
         assert_eq!(sim.game.systems.culture.people[0].charges, 0);
         assert_eq!(sim.game.systems.culture.people[0].activations, 1);
@@ -620,8 +620,8 @@ fn mary_foreign_wrong_family_unbuilt_and_pillaged_sites_reject_but_pillaged_inve
     sim.execute(ACTOR, command(Target::District(district)))
         .unwrap();
     assert_eq!(
-        sim.game.players.get(ACTOR).unwrap().research.overflow,
-        science + 35_000
+        sim.game.players.get(ACTOR).unwrap().research.overflow.hundredths(),
+        science.hundredths() + 35_000
     );
 }
 

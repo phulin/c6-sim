@@ -359,8 +359,11 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
         ..Default::default()
     });
     g.players.get_mut(A).unwrap().met.insert(third);
-    g.systems.culture.lifetime_culture.insert(B, 10000);
-    g.systems.culture.lifetime_culture.insert(third, 100000000);
+    g.systems.culture.lifetime_culture.insert(B, 10000.into());
+    g.systems
+        .culture
+        .lifetime_culture
+        .insert(third, 100000000.into());
     for (_, p) in g.players.iter_mut() {
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());

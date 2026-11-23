@@ -680,7 +680,16 @@ fn authored_defender_victory_credits_winners_owner_and_replays_gameplay_rng() {
     );
     assert!(s.game.systems.diplomacy.fez_converted.contains(&(B, c[2])));
     assert!(!s.game.systems.diplomacy.fez_converted.contains(&(A, c[2])));
-    assert!(s.game.players.get(B).unwrap().research.overflow >= 12000);
+    assert!(
+        s.game
+            .players
+            .get(B)
+            .unwrap()
+            .research
+            .overflow
+            .hundredths()
+            >= 12000
+    );
     assert_ne!(s.game.rng.gameplay, rng.gameplay);
     assert_eq!(s.game.rng.map, rng.map);
     assert_eq!(s.game.rng.policy, rng.policy);

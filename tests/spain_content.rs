@@ -1560,7 +1560,12 @@ fn worked_mission_collected_in_actual_owner_settlement() {
     );
     let progress = |game: &Game| {
         let p = game.players.get(A).unwrap();
-        p.research.investments.values().sum::<i32>() + p.research.overflow
+        p.research
+            .investments
+            .values()
+            .map(|work| work.hundredths())
+            .sum::<i32>()
+            + p.research.overflow.hundredths()
     };
     assert_eq!(progress(&s.game) - progress(&control.game), 200);
     assert_eq!(s.game.rng, control.game.rng);

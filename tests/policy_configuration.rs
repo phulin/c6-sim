@@ -971,7 +971,7 @@ fn end_turn_expires_old_opportunity_and_incoming_completion_opens_new_one() {
 #[test]
 fn instant_selected_civic_publishes_free_opportunity_without_advancing_activation() {
     let mut s = fixture(rules());
-    s.game.players.get_mut(A).unwrap().civic_research.overflow = 100_000;
+    s.game.players.get_mut(A).unwrap().civic_research.overflow = 100_000.into();
     let rng = serde_json::to_vec(&s.game.rng).unwrap();
     s.execute(
         A,

@@ -446,8 +446,8 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
     let culture = sim.game.players.get(actor).unwrap().civic_research.overflow;
     complete(&mut sim, city);
     assert_eq!(
-        sim.game.players.get(actor).unwrap().civic_research.overflow,
-        culture + 10 * science
+        sim.game.players.get(actor).unwrap().civic_research.overflow.hundredths(),
+        culture.hundredths() + 10 * science
     );
     sim.execute(actor, project_order(city, SpaceProject::MarsColony))
         .unwrap();
@@ -548,6 +548,7 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
         );
 
         // Three light-years of travel cross the destination in a single settlement.
+        configuration_fixture::repair(&mut sim, actor);
         sim.game
             .systems
             .congress
@@ -954,6 +955,7 @@ fn laser_projects_continue_after_arrival_when_science_victory_is_disabled() {
                 [SpaceProject::TerrestrialLaser.key()],
             1
         );
+        configuration_fixture::repair(&mut sim, actor);
         assert!(
             sim.player_view()
                 .unwrap()

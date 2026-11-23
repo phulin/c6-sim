@@ -11,7 +11,10 @@ use std::marker::PhantomData;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeMap};
 
-use super::membership::{CivicId, Domain, TechnologyId};
+use super::{
+    ResearchWork,
+    membership::{CivicId, Domain, TechnologyId},
+};
 use crate::{ids::Id, model::Key};
 
 #[derive(Clone)]
@@ -197,15 +200,15 @@ pub struct ResearchInvestments(InvestmentStorage);
 
 #[derive(Clone)]
 enum InvestmentStorage {
-    Named(BTreeMap<Key, i32>),
+    Named(BTreeMap<Key, ResearchWork>),
     Bound(BoundInvestments),
 }
 
 #[derive(Clone)]
 struct BoundInvestments {
     domain: TrackDomain,
-    values: Vec<Option<i32>>,
-    extra: BTreeMap<Key, i32>,
+    values: Vec<Option<ResearchWork>>,
+    extra: BTreeMap<Key, ResearchWork>,
 }
 
 impl BoundInvestments {
@@ -220,7 +223,7 @@ impl BoundInvestments {
         }
     }
 
-    fn iter(&self) -> impl Iterator<Item = (&Key, &i32)> {
+    fn iter(&self) -> impl Iterator<Item = (&Key, &ResearchWork)> {
         let mut indexed = self
             .domain
             .keys()
@@ -255,7 +258,7 @@ impl<I: Id> InvestmentLookup<'_, I> {
             },
             None => self.investments.get(key()),
         };
-        amount.copied().unwrap_or_default()
+        amount.copied().unwrap_or_default().hundredths()
     }
 }
 
@@ -267,7 +270,7 @@ impl ResearchInvestments {
         }
     }
 
-    pub fn get(&self, key: &str) -> Option<&i32> {
+    pub fn get(&self, key: &str) -> Option<&ResearchWork> {
         match &self.0 {
             InvestmentStorage::Named(values) => values.get(key),
             InvestmentStorage::Bound(bound) => match bound.index(key) {
@@ -277,15 +280,15 @@ impl ResearchInvestments {
         }
     }
 
-    pub fn insert(&mut self, key: Key, amount: i32) -> Option<i32> {
-        self.insert_name(Cow::Owned(key), amount)
+    pub fn insert(&mut self, key: Key, amount: i32) -> Option<ResearchWork> {
+        self.insert_name(Cow::Owned(key), amount.into())
     }
 
-    pub(super) fn insert_key(&mut self, key: &str, amount: i32) -> Option<i32> {
+    pub(super) fn insert_key(&mut self, key: &str, amount: ResearchWork) -> Option<ResearchWork> {
         self.insert_name(Cow::Borrowed(key), amount)
     }
 
-    fn insert_name(&mut self, key: Cow<'_, str>, amount: i32) -> Option<i32> {
+    fn insert_name(&mut self, key: Cow<'_, str>, amount: ResearchWork) -> Option<ResearchWork> {
         match &mut self.0 {
             InvestmentStorage::Named(values) => values.insert(key.into_owned(), amount),
             InvestmentStorage::Bound(bound) => match bound.index(&key) {
@@ -295,7 +298,7 @@ impl ResearchInvestments {
         }
     }
 
-    pub fn remove(&mut self, key: &str) -> Option<i32> {
+    pub fn remove(&mut self, key: &str) -> Option<ResearchWork> {
         match &mut self.0 {
             InvestmentStorage::Named(values) => values.remove(key),
             InvestmentStorage::Bound(bound) => match bound.index(key) {
@@ -305,7 +308,7 @@ impl ResearchInvestments {
         }
     }
 
-    pub fn retain<F: FnMut(&Key, &mut i32) -> bool>(&mut self, mut keep: F) {
+    pub fn retain<F: FnMut(&Key, &mut ResearchWork) -> bool>(&mut self, mut keep: F) {
         match &mut self.0 {
             InvestmentStorage::Named(values) => values.retain(keep),
             InvestmentStorage::Bound(bound) => {
@@ -332,11 +335,11 @@ impl ResearchInvestments {
         self.iter().next().is_none()
     }
 
-    pub fn values(&self) -> impl Iterator<Item = &i32> {
+    pub fn values(&self) -> impl Iterator<Item = &ResearchWork> {
         self.iter().map(|(_, value)| value)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&Key, &i32)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&Key, &ResearchWork)> {
         let (named, bound) = match &self.0 {
             InvestmentStorage::Named(values) => (Some(values), None),
             InvestmentStorage::Bound(bound) => (None, Some(bound)),
@@ -347,7 +350,7 @@ impl ResearchInvestments {
             .chain(bound.into_iter().flat_map(BoundInvestments::iter))
     }
 
-    pub(super) fn invested_item(&self, key: &ResearchKey) -> i32 {
+    pub(super) fn invested_item(&self, key: &ResearchKey) -> ResearchWork {
         let value = match &self.0 {
             InvestmentStorage::Named(values) => values.get(&**key),
             InvestmentStorage::Bound(bound) => match bound.item_index(key) {
@@ -358,33 +361,34 @@ impl ResearchInvestments {
         value.copied().unwrap_or_default()
     }
 
-    pub(super) fn increase(&mut self, key: &str, amount: i32) {
+    pub(super) fn increase(&mut self, key: &str, amount: ResearchWork) {
         if let InvestmentStorage::Bound(bound) = &mut self.0
             && let Some(index) = bound.index(key)
         {
-            *bound.values[index].get_or_insert(0) += amount;
+            let invested = bound.values[index].get_or_insert(ResearchWork::ZERO);
+            *invested = invested.add(amount);
         } else {
             self.increase_named(key, amount);
         }
     }
 
-    pub(super) fn increase_item(&mut self, key: &ResearchKey, amount: i32) {
+    pub(super) fn set_item(&mut self, key: &ResearchKey, amount: ResearchWork) {
         if let InvestmentStorage::Bound(bound) = &mut self.0
             && let Some(index) = bound.item_index(key)
         {
-            *bound.values[index].get_or_insert(0) += amount;
+            bound.values[index] = Some(amount);
         } else {
-            self.increase_named(key, amount);
+            self.insert_key(key, amount);
         }
     }
 
-    fn increase_named(&mut self, key: &str, amount: i32) {
+    fn increase_named(&mut self, key: &str, amount: ResearchWork) {
         let values = match &mut self.0 {
             InvestmentStorage::Named(values) => values,
             InvestmentStorage::Bound(bound) => &mut bound.extra,
         };
         if let Some(value) = values.get_mut(key) {
-            *value += amount;
+            *value = value.add(amount);
         } else {
             values.insert(key.into(), amount);
         }
@@ -452,9 +456,9 @@ impl Default for ResearchInvestments {
 }
 
 impl Index<&str> for ResearchInvestments {
-    type Output = i32;
+    type Output = ResearchWork;
 
-    fn index(&self, key: &str) -> &i32 {
+    fn index(&self, key: &str) -> &ResearchWork {
         self.get(key).expect("no entry found for key")
     }
 }
@@ -511,7 +515,10 @@ mod tests {
 
         assert_eq!(track.selected.as_deref(), Some("mining"));
         assert_eq!(track.destination.as_deref(), Some("writing"));
-        assert_eq!(track.investments.get("animal_husbandry"), Some(&0));
+        assert_eq!(
+            track.investments.get("animal_husbandry"),
+            Some(&ResearchWork::ZERO)
+        );
         assert_eq!(track.investments.get("missing"), None);
         assert_eq!(track.invested("missing"), 0);
         let lookup = track.investments.lookup_technology(&domain);
@@ -554,7 +561,7 @@ mod tests {
         assert_eq!(lookup.invested(second_c, || "c"), 29);
 
         track.bind(&TrackDomain::Civic(Arc::clone(&second)));
-        track.investments.increase_item(&first_selection, 12);
+        track.investments.set_item(&first_selection, 25.into());
         let lookup = track.investments.lookup_civic(&second);
         assert_eq!(lookup.invested(second_b, || panic!("bound ID")), 25);
         assert_eq!(track.destination.unwrap().civic_id(&second), Some(second_c));

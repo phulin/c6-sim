@@ -656,7 +656,7 @@ mod tests {
             track.selected = Some(key.into());
             track.destination = kind.is_civic().then(|| key.into());
             track.investments.insert(key.into(), 100);
-            track.overflow = 35;
+            track.overflow = 35.into();
         }
         crate::research::validate_player(&rules, &game, game.players.get(barbarian).unwrap())
             .unwrap();

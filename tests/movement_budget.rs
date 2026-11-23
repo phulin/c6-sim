@@ -367,8 +367,8 @@ fn activation_compares_both_research_tracks_before_triggering_a_road_sweep() {
             let cost = research::full_cost(&sim.rules, &sim.game, kind, key).unwrap();
             let player = sim.game.players.get_mut(ACTOR).unwrap();
             match kind {
-                ResearchKind::Technology => player.research.overflow = cost,
-                ResearchKind::Civic => player.civic_research.overflow = cost,
+                ResearchKind::Technology => player.research.overflow = cost.into(),
+                ResearchKind::Civic => player.civic_research.overflow = cost.into(),
             }
             assert!(!kind.completed(player, key));
         }
