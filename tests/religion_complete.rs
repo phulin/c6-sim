@@ -1572,7 +1572,11 @@ fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards()
     .unwrap();
     template.units = Default::default();
     template.systems.geography = Default::default();
-    template.systems.environment.hazards.clear();
+    let environment = &mut template.systems.environment;
+    environment.hazards.clear();
+    environment.volcano_sites = Some(Vec::new());
+    environment.volcano_active_until.clear();
+    environment.volcano_erupting_through.clear();
     for (_, player) in template.players.iter_mut() {
         player.units.clear();
         player.visible.clear();
