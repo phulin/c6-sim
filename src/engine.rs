@@ -573,6 +573,7 @@ impl Simulator {
         crate::visibility::intelligence::bootstrap(&rules, &mut game);
         crate::systems::initialize_domination(&mut game);
         crate::systems::initialize_religious_victory(&mut game);
+        crate::systems::initialize_diplomatic_victory(&mut game);
         Ok(Self { rules, game })
     }
     pub fn snapshot_json(&self) -> Result<String, Error> {

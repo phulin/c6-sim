@@ -224,6 +224,14 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
     }
     Ok(())
 }
+fn has_historical_stock_activation_winner(rules: &Ruleset, game: &Game) -> bool {
+    game.phase == Phase::Finished
+        && rules.id == crate::content::STOCK_RULESET_ID
+        && game.world.winner.as_ref().is_some_and(|winner| {
+            matches!(winner.kind, VictoryKind::Diplomacy | VictoryKind::Score)
+        })
+}
+
 fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
     require(game.turn > 0, "turn must be positive")?;
     require(
@@ -241,8 +249,10 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
         .any(|(_, p)| p.alive && p.kind == PlayerKind::Major);
     let major_extinction = !has_alive_major && game.world.winner.is_none();
     require(
-        active_player.alive || (game.phase == Phase::Finished && major_extinction),
-        "active player must be alive outside winnerless major extinction",
+        active_player.alive
+            || (game.phase == Phase::Finished && major_extinction)
+            || has_historical_stock_activation_winner(rules, game),
+        "active player must be alive outside a settled terminal activation or major extinction",
     )?;
     let phase_valid = match game.phase {
         Phase::Decisions | Phase::WorldCongress(_) => {
@@ -673,7 +683,13 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     if let Some(w) = &game.world.winner {
         require(
-            game.players.get(w.player).is_some_and(|p| p.alive) && w.turn <= game.turn,
+            game.players.get(w.player).is_some_and(|p| {
+                if has_historical_stock_activation_winner(rules, game) {
+                    p.kind == PlayerKind::Major
+                } else {
+                    p.alive
+                }
+            }) && w.turn <= game.turn,
             "invalid winner player or turn",
         )?;
         require(

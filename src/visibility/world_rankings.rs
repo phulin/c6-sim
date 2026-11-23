@@ -8,8 +8,8 @@ use crate::{
     rules::Ruleset,
     space_race::expedition_destination,
     systems::{
-        DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_counts, religious_majority_counts,
-        scoring_breakdowns,
+        DIPLOMATIC_VICTORY_POINT_GOAL, diplomatic_victory_points, domination_capital_counts,
+        religious_majority_counts, scoring_breakdowns,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,7 @@ pub struct WorldRankings {
 pub struct VictoryProgress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<u64>,
+    /// Highest Diplomatic Victory Point balance among disclosed living teammates in stock games.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diplomatic_victory_points: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,8 +80,11 @@ pub(crate) fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<W
                 id,
                 VictoryProgress {
                     score: None,
-                    diplomatic_victory_points: diplomacy
-                        .then_some(player.diplomatic_victory_points),
+                    diplomatic_victory_points: diplomacy.then(|| {
+                        diplomatic_victory_points(game, id, player, |member| {
+                            member == actor || observer.met.contains(&member)
+                        })
+                    }),
                     science_milestone: destination
                         .map(|goal| ScienceVictoryMilestone::from_phase(player.space_race, goal)),
                     culture: None,

@@ -9,6 +9,7 @@ use crate::{
     model::{Era, Victory},
     query,
     research::ResearchKind,
+    systems::StockActivationResult,
     yields::Yields,
 };
 
@@ -237,13 +238,22 @@ fn finish_at_activation(
     if victory.is_none() && !time_defeat {
         return false;
     }
+    finish_activation_result(game, actor, victory, events);
+    true
+}
+
+fn finish_activation_result(
+    game: &mut Game,
+    actor: PlayerId,
+    victory: Option<Victory>,
+    events: &mut Vec<String>,
+) {
     game.active_player = actor;
     game.world.winner = victory;
     game.phase = Phase::Finished;
     if game.world.winner.is_none() {
         events.push("Turn limit reached without a winner".into());
     }
-    true
 }
 
 fn living_players(game: &Game) -> impl Iterator<Item = PlayerId> + '_ {
@@ -308,6 +318,7 @@ pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
     let mut trace = Vec::new();
     let actor = game.active_player;
     if !finish_if_no_surviving_majors(game, &mut trace) {
+        crate::systems::initialize_diplomatic_victory(game);
         trace.extend(crate::systems::settle_round_start(rules, game, true));
         settle_semantic_effects(rules, game, &mut trace);
         if !begin_activation(rules, game, actor, true, &mut trace, None) {
@@ -326,11 +337,28 @@ fn begin_activation(
     events: &mut Vec<String>,
     compiled: Option<ActivationRules<'_, '_>>,
 ) -> bool {
-    if finish_after_pending_stock_victory(game)
-        || finish_at_activation(rules, game, actor, starts_round, events)
-    {
+    if finish_after_pending_stock_victory(game) {
         return true;
     }
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let winner_latched_at_activation =
+        match crate::systems::stock_victory_at_activation(rules, game, actor) {
+            Some(StockActivationResult::Victory(victory)) => {
+                // Latch the first notification and finish the activation already underway.
+                game.world.winner = Some(victory);
+                true
+            }
+            Some(StockActivationResult::TimeDefeat) => {
+                finish_activation_result(game, actor, None, events);
+                return true;
+            }
+            None => {
+                if finish_at_activation(rules, game, actor, starts_round && !stock, events) {
+                    return true;
+                }
+                false
+            }
+        };
     crate::government::begin_activation(rules, game, actor);
     game.active_player = actor;
     crate::diplomacy::first_impressions::on_activation(game, actor);
@@ -346,7 +374,7 @@ fn begin_activation(
         rules, game, actor,
     ));
     crate::setup::game_difficulty::deploy_pending_builder(rules, game, actor, events);
-    let early_aircraft = if rules.id == crate::content::STOCK_RULESET_ID {
+    let early_aircraft = if stock {
         let can_recover = game.players.get(actor).unwrap().kind != PlayerKind::Barbarian;
         crate::air::settle_stock_airfields(rules, game, actor, |game, id| {
             let readiness = UnitReadiness::read(rules, game, id, 0, can_recover);
@@ -358,27 +386,44 @@ fn begin_activation(
     let science_victory = settle_owner_economy(rules, game, actor, events, compiled);
     // Expire anarchy after its final economy settlement, before the next decision.
     crate::government::begin_activation(rules, game, actor);
-    if let Some(victory) = science_victory
-        && game.players.get(actor).unwrap().alive
-    {
+    let actor_alive = game.players.get(actor).is_some_and(|player| player.alive);
+    if !winner_latched_at_activation {
+        if let Some(victory) = science_victory
+            && actor_alive
+        {
+            let _ = crate::systems::take_pending_stock_victory(game);
+            game.world.winner = Some(victory);
+            game.phase = Phase::Finished;
+            return true;
+        }
+        if finish_if_no_surviving_majors(game, events)
+            || finish_after_pending_stock_victory(game)
+            || finish_at_activation(rules, game, actor, false, events)
+        {
+            return true;
+        }
+    }
+    if actor_alive {
+        settle_opening_readiness(rules, game, actor, &early_aircraft, events);
+    }
+    if winner_latched_at_activation {
         let _ = crate::systems::take_pending_stock_victory(game);
-        game.world.winner = Some(victory);
         game.phase = Phase::Finished;
-        return true;
     }
-    if finish_if_no_surviving_majors(game, events)
-        || finish_after_pending_stock_victory(game)
-        || finish_at_activation(rules, game, actor, false, events)
-    {
-        return true;
-    }
-    if game.players.get(actor).is_none_or(|player| !player.alive) {
-        return false;
-    }
+    actor_alive || winner_latched_at_activation
+}
+
+fn settle_opening_readiness(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    early_aircraft: &BTreeSet<UnitId>,
+    events: &mut Vec<String>,
+) {
     events.extend(crate::espionage::settle_opening_siphons(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     crate::congress::refresh_stock_emergency_proposals(game, actor);
-    ready_player(rules, game, actor, &early_aircraft);
+    ready_player(rules, game, actor, early_aircraft);
     if rules.id == crate::content::STOCK_RULESET_ID && crate::npc::barbarian(game) == Some(actor) {
         events.extend(crate::npc::begin_scout_activation(rules, game));
         settle_semantic_effects(rules, game, events);
@@ -395,7 +440,6 @@ fn begin_activation(
         settle_semantic_effects(rules, game, events);
     }
     settle_personal_era(rules, game, actor);
-    true
 }
 
 fn settle_personal_era(rules: &Ruleset, game: &mut Game, actor: PlayerId) {

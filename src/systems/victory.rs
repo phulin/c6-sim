@@ -20,6 +20,184 @@ impl MajorTeam {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DiplomaticVictoryState {
+    requirements: Vec<DiplomaticTeamRequirement>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct DiplomaticTeamRequirement {
+    team: MajorTeam,
+    satisfied: bool,
+}
+
+fn stock_diplomatic_victory_enabled(game: &Game) -> bool {
+    game.ruleset_id == crate::content::STOCK_RULESET_ID
+        && game
+            .world
+            .victory_conditions
+            .is_enabled(VictoryKind::Diplomacy)
+}
+
+fn diplomatic_team_points(
+    game: &Game,
+    team: MajorTeam,
+    disclosed: impl Fn(PlayerId) -> bool,
+) -> u32 {
+    game.players
+        .iter()
+        .filter(|&(id, player)| player.alive && MajorTeam::of(id, player) == team && disclosed(id))
+        .map(|(_, player)| player.diplomatic_victory_points)
+        .max()
+        .unwrap_or(0)
+}
+
+pub(crate) fn diplomatic_victory_points(
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+    disclosed: impl Fn(PlayerId) -> bool,
+) -> u32 {
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        diplomatic_team_points(game, MajorTeam::of(actor, player), disclosed)
+    } else {
+        player.diplomatic_victory_points
+    }
+}
+
+fn diplomatic_team_satisfied(game: &Game, team: MajorTeam) -> bool {
+    diplomatic_team_points(game, team, |_| true) >= DIPLOMATIC_VICTORY_POINT_GOAL
+}
+
+pub(crate) fn initialize_diplomatic_victory(game: &mut Game) {
+    if stock_diplomatic_victory_enabled(game)
+        && game.world.diplomatic_victory.is_none()
+        && game.phase != Phase::Finished
+    {
+        game.world.diplomatic_victory = Some(DiplomaticVictoryState {
+            requirements: living_major_teams(game)
+                .into_iter()
+                .map(|(team, _)| DiplomaticTeamRequirement {
+                    team,
+                    satisfied: diplomatic_team_satisfied(game, team),
+                })
+                .collect(),
+        });
+    }
+}
+
+fn refresh_diplomatic_registration(game: &mut Game, subject: PlayerId) {
+    if !stock_diplomatic_victory_enabled(game) || game.phase == Phase::Finished {
+        return;
+    }
+    let Some(player) = game.players.get(subject) else {
+        return;
+    };
+    let Some(mut state) = game.world.diplomatic_victory.take() else {
+        return;
+    };
+    let team = MajorTeam::of(subject, player);
+    if player.alive
+        && player.kind == PlayerKind::Major
+        && state
+            .requirements
+            .iter()
+            .all(|requirement| requirement.team != team)
+    {
+        state.requirements.push(DiplomaticTeamRequirement {
+            team,
+            satisfied: diplomatic_team_satisfied(game, team),
+        });
+    } else if !player.alive
+        && game
+            .players
+            .iter()
+            .all(|(id, player)| !player.alive || MajorTeam::of(id, player) != team)
+    {
+        state
+            .requirements
+            .retain(|requirement| requirement.team != team);
+    }
+    game.world.diplomatic_victory = Some(state);
+}
+
+fn diplomatic_victory_at_activation(game: &mut Game, actor: PlayerId) -> Option<Victory> {
+    if !stock_diplomatic_victory_enabled(game) {
+        return None;
+    }
+    let team = MajorTeam::of(actor, game.players.get(actor)?);
+    let representative = major_players(game)
+        .find(|&(id, player)| player.alive && MajorTeam::of(id, player) == team)?
+        .0;
+    let satisfied = diplomatic_team_satisfied(game, team);
+    let requirements = &mut game.world.diplomatic_victory.as_mut()?.requirements;
+    let Some(requirement) = requirements
+        .iter_mut()
+        .find(|requirement| requirement.team == team)
+    else {
+        // Initialize a newly eligible team without issuing a victory notification.
+        requirements.push(DiplomaticTeamRequirement { team, satisfied });
+        return None;
+    };
+    let was_satisfied = std::mem::replace(&mut requirement.satisfied, satisfied);
+    (!was_satisfied && satisfied).then_some(Victory {
+        player: representative,
+        kind: VictoryKind::Diplomacy,
+        turn: game.turn,
+    })
+}
+
+pub(crate) enum StockActivationResult {
+    Victory(Victory),
+    TimeDefeat,
+}
+
+pub(crate) fn stock_victory_at_activation(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+) -> Option<StockActivationResult> {
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
+        return None;
+    }
+    if game.world.turn_limit_reached_without_score(game.turn) {
+        // The global Time Defeat callback is registered before any team callback.
+        return Some(StockActivationResult::TimeDefeat);
+    }
+    let score = game
+        .world
+        .turn_limit_reached(game.turn)
+        .then(|| score_victor(rules, game))
+        .flatten()
+        .map(|player| Victory {
+            player,
+            kind: VictoryKind::Score,
+            turn: game.turn,
+        });
+    if let Some(score) = &score {
+        let actor_team = MajorTeam::of(actor, game.players.get(actor)?);
+        let score_team = MajorTeam::of(score.player, game.players.get(score.player)?);
+        let diplomatic_callback_is_first = stock_diplomatic_victory_enabled(game)
+            && game.world.diplomatic_victory.as_ref().is_some_and(|state| {
+                state
+                    .requirements
+                    .iter()
+                    .find(|requirement| {
+                        requirement.team == score_team || requirement.team == actor_team
+                    })
+                    .is_some_and(|requirement| {
+                        requirement.team == actor_team && actor_team != score_team
+                    })
+            });
+        if !diplomatic_callback_is_first {
+            return Some(StockActivationResult::Victory(score.clone()));
+        }
+    }
+    diplomatic_victory_at_activation(game, actor)
+        .or(score)
+        .map(StockActivationResult::Victory)
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DominationState {
     satisfied: BTreeSet<MajorTeam>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -56,7 +234,7 @@ pub(crate) fn retest_domination_after_city_change(game: &mut Game) {
     retest_domination(game, None);
 }
 
-pub(crate) fn retest_domination_after_player_removed(game: &mut Game, removed: PlayerId) {
+fn retest_domination_after_player_removed(game: &mut Game, removed: PlayerId) {
     let team = game
         .players
         .get(removed)
@@ -148,7 +326,7 @@ impl ReligiousTeamRequirement {
 
 impl ReligiousVictoryState {
     fn retest(&mut self, game: &Game, mut update: impl FnMut(&mut ReligiousTeamRequirement)) {
-        let living_teams = religious_living_teams(game);
+        let living_teams = living_major_teams(game);
         let domination_pending = game
             .world
             .domination
@@ -198,7 +376,7 @@ fn religious_opponents(game: &Game, candidate: MajorTeam) -> BTreeMap<PlayerId, 
         .collect()
 }
 
-fn religious_living_teams(game: &Game) -> Vec<(MajorTeam, PlayerId)> {
+fn living_major_teams(game: &Game) -> Vec<(MajorTeam, PlayerId)> {
     let mut registered = BTreeSet::new();
     major_players(game)
         .filter(|(_, player)| player.alive)
@@ -213,7 +391,7 @@ pub(crate) fn initialize_religious_victory(game: &mut Game) {
         && game.world.religious_victory.is_none()
         && game.phase != Phase::Finished
     {
-        let requirements = religious_living_teams(game)
+        let requirements = living_major_teams(game)
             .into_iter()
             .map(|(team, _)| ReligiousTeamRequirement::initialize(game, team))
             .collect();
@@ -278,7 +456,19 @@ fn retest_religious_subject(
     });
 }
 
-pub(crate) fn retest_religion_after_player_change(game: &mut Game, subject: PlayerId) {
+pub(crate) fn retest_victory_after_player_change(game: &mut Game, subject: PlayerId) {
+    if game
+        .players
+        .get(subject)
+        .is_some_and(|player| !player.alive)
+    {
+        retest_domination_after_player_removed(game, subject);
+    }
+    retest_religion_after_player_change(game, subject);
+    refresh_diplomatic_registration(game, subject);
+}
+
+fn retest_religion_after_player_change(game: &mut Game, subject: PlayerId) {
     update_religious_victory(game, |game, state| {
         let Some(player) = game.players.get(subject) else {
             return;
@@ -309,7 +499,7 @@ pub(crate) fn retest_religion_after_player_change(game: &mut Game, subject: Play
                     .push(ReligiousTeamRequirement::initialize(game, team));
             }
         } else {
-            if religious_living_teams(game).len() < 2 {
+            if living_major_teams(game).len() < 2 {
                 state.requirements.clear();
                 return;
             }
@@ -353,7 +543,7 @@ fn stock_religious_victor(game: &Game) -> Option<PlayerId> {
     if !religious_victory_enabled(game) {
         return None;
     }
-    let teams = religious_living_teams(game);
+    let teams = living_major_teams(game);
     if teams.len() < 2 {
         return None;
     }
@@ -490,7 +680,7 @@ pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
     evaluate_victories(rules, game, None, true, domination, stock_religious_victor)
 }
 
-/// Diplomatic Victory uses the starting player. The turn limit uses the round boundary.
+/// Authored Diplomatic Victory uses the starting player. The turn limit uses the round boundary.
 pub(crate) fn victories_at_activation(
     rules: &Ruleset,
     game: &Game,
@@ -649,6 +839,16 @@ fn evaluate_victories(
     let tourists =
         enabled(VictoryKind::Culture).then(|| crate::culture::TouristSettlement::new(game));
     let prevailing_religion = authored_prevailing_religion(game);
+    let stock_diplomatic_winners: BTreeSet<_> =
+        if diplomatic_candidate.is_none() && stock_diplomatic_victory_enabled(game) {
+            living_major_teams(game)
+                .into_iter()
+                .filter(|&(team, _)| diplomatic_team_satisfied(game, team))
+                .map(|(_, player)| player)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
     let mut result = Vec::new();
     for (id, p) in major_players(game).filter(|(_, p)| p.alive) {
         let mut won = Vec::new();
@@ -670,9 +870,11 @@ fn evaluate_victories(
         {
             won.push(VictoryKind::Religion);
         }
-        if enabled(VictoryKind::Diplomacy)
-            && p.diplomatic_victory_points >= DIPLOMATIC_VICTORY_POINT_GOAL
-            && diplomatic_candidate.is_none_or(|next| next == id)
+        if stock_diplomatic_winners.contains(&id)
+            || (game.ruleset_id != crate::content::STOCK_RULESET_ID
+                && enabled(VictoryKind::Diplomacy)
+                && p.diplomatic_victory_points >= DIPLOMATIC_VICTORY_POINT_GOAL
+                && diplomatic_candidate.is_none_or(|next| next == id))
         {
             won.push(VictoryKind::Diplomacy);
         }

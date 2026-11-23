@@ -1797,8 +1797,7 @@ impl EffectActivation {
                             .or_default() += 10;
                     }
                     game.players.get_mut(cs).unwrap().alive = false;
-                    crate::systems::retest_domination_after_player_removed(game, cs);
-                    crate::systems::retest_religion_after_player_change(game, cs);
+                    crate::systems::retest_victory_after_player_change(game, cs);
                 }
                 PersonEffect::CityBonus { key, value } => {
                     *game

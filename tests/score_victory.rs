@@ -365,6 +365,8 @@ fn end_turn_stores_score_winner_at_the_round_limit() {
     sim.execute(A, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, B);
     sim.game.players.get_mut(B).unwrap().era_score = 1;
+    let unit = sim.game.players.get(A).unwrap().units[0];
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
     let report = sim.execute(B, Command::EndTurn).unwrap();
     assert_eq!((report.round, report.next_player), (3, None));
     assert_eq!(sim.game.phase, Phase::Finished);
@@ -373,6 +375,8 @@ fn end_turn_stores_score_winner_at_the_round_limit() {
         (winner.player, winner.kind, winner.turn),
         (B, VictoryKind::Score, 3)
     );
+    assert_eq!(sim.game.active_player, A);
+    assert!(sim.game.units.get(unit).unwrap().movement > MovementPoints::ZERO);
     sim.game.world.winner.as_mut().unwrap().turn = 2;
     assert!(matches!(
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()),
@@ -809,7 +813,7 @@ fn winnerless_turn_limit_finishes_and_resumes_with_persisted_settings() {
 }
 
 #[test]
-fn enabled_victory_takes_precedence_at_the_limit_with_score_disabled() {
+fn time_defeat_precedes_a_diplomatic_callback_when_score_is_disabled() {
     let rules = Arc::new(Ruleset::stock());
     let config = GameConfig {
         victory_conditions: VictoryConditions::from_enabled([VictoryKind::Diplomacy]),
@@ -825,11 +829,98 @@ fn enabled_victory_takes_precedence_at_the_limit_with_score_disabled() {
         .get_mut(A)
         .unwrap()
         .diplomatic_victory_points = 20;
+    let report = sim.execute(B, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (3, None));
+    assert_eq!(sim.game.phase, Phase::Finished);
+    assert!(sim.game.world.winner.is_none());
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "Turn limit reached without a winner")
+    );
+}
+
+#[test]
+fn score_and_diplomatic_callbacks_use_team_registration_order_at_the_limit() {
+    for (high_score_player, winning_kind) in [(A, VictoryKind::Score), (B, VictoryKind::Diplomacy)]
+    {
+        let rules = Arc::new(Ruleset::stock());
+        let config = GameConfig {
+            victory_conditions: VictoryConditions::from_enabled([
+                VictoryKind::Score,
+                VictoryKind::Diplomacy,
+            ]),
+            ..match_config()
+        };
+        let mut game = new_game(&rules, config).unwrap();
+        game.players.get_mut(A).unwrap().team = Some(9);
+        game.players.get_mut(B).unwrap().team = Some(2);
+        game.world.diplomatic_victory = None;
+        let mut sim = Simulator::new(rules, game).unwrap();
+        end_first_activation(&mut sim, A);
+        end_first_activation(&mut sim, B);
+        sim.execute(A, Command::EndTurn).unwrap();
+        sim.game
+            .players
+            .get_mut(high_score_player)
+            .unwrap()
+            .era_score += 20;
+        sim.game
+            .players
+            .get_mut(A)
+            .unwrap()
+            .diplomatic_victory_points = 20;
+
+        let report = sim.execute(B, Command::EndTurn).unwrap();
+        assert_eq!((report.round, report.next_player), (3, None));
+        let winner = sim.game.world.winner.as_ref().unwrap();
+        assert_eq!(
+            (winner.player, winner.kind, winner.turn),
+            (A, winning_kind, 3)
+        );
+    }
+}
+
+#[test]
+fn a_surviving_teammate_retains_the_teams_original_callback_order() {
+    let c = PlayerId(2);
+    let rules = Arc::new(Ruleset::stock());
+    let config = GameConfig {
+        major_players: 3,
+        victory_conditions: VictoryConditions::from_enabled([
+            VictoryKind::Score,
+            VictoryKind::Diplomacy,
+        ]),
+        ..match_config()
+    };
+    let mut game = new_game(&rules, config).unwrap();
+    for teammate in [A, c] {
+        game.players.get_mut(teammate).unwrap().team = Some(9);
+    }
+    game.world.diplomatic_victory = None;
+    let mut sim = Simulator::new(rules, game).unwrap();
+    for unit in sim.game.players.get(A).unwrap().units.clone() {
+        sim.execute(A, Command::DisbandUnit { unit }).unwrap();
+    }
+    assert!(!sim.game.players.get(A).unwrap().alive);
+    assert_eq!(sim.game.active_player, B);
+    end_first_activation(&mut sim, B);
+    assert_eq!(end_first_activation(&mut sim, c).next_player, Some(B));
     sim.execute(B, Command::EndTurn).unwrap();
+    sim.game.players.get_mut(c).unwrap().era_score += 20;
+    sim.game
+        .players
+        .get_mut(B)
+        .unwrap()
+        .diplomatic_victory_points = 20;
+
+    let report = sim.execute(c, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (3, None));
     let winner = sim.game.world.winner.as_ref().unwrap();
     assert_eq!(
         (winner.player, winner.kind, winner.turn),
-        (A, VictoryKind::Diplomacy, 3)
+        (c, VictoryKind::Score, 3)
     );
 }
 

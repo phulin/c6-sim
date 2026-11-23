@@ -6,12 +6,13 @@ use c6_sim::{
     engine::{Error, Report},
     ids::PlayerId,
     model::{
-        Era, Phase, Production, StandingOrder, Terrain, Victory, VictoryConditions, VictoryKind,
-        WonderLayout,
+        Era, Phase, Player, PlayerKind, Production, StandingOrder, Terrain, Victory,
+        VictoryConditions, VictoryKind, WonderLayout,
     },
     production,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    space_race::{Expedition, SpaceRacePhase, expedition_destination},
     systems::{SystemCommand, victories},
 };
 
@@ -19,26 +20,37 @@ const A: PlayerId = PlayerId(0);
 const B: PlayerId = PlayerId(1);
 const C: PlayerId = PlayerId(2);
 
-fn fixture(enabled: bool) -> Simulator {
+fn fixture_with_conditions(
+    major_players: u32,
+    victories: impl IntoIterator<Item = VictoryKind>,
+) -> Simulator {
     let rules = Arc::new(Ruleset::stock());
-    let victory_conditions = if enabled {
-        VictoryConditions::from_enabled([VictoryKind::Diplomacy])
-    } else {
-        VictoryConditions::from_enabled([])
-    };
     let game = new_game(
         &rules,
         GameConfig {
-            major_players: 3,
+            major_players,
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
-            victory_conditions,
+            victory_conditions: VictoryConditions::from_enabled(victories),
             ..Default::default()
         },
     )
     .unwrap();
     Simulator::new(rules, game).unwrap()
+}
+
+fn fixture(enabled: bool) -> Simulator {
+    fixture_with_conditions(3, enabled.then_some(VictoryKind::Diplomacy))
+}
+
+fn pair_first_players(sim: &mut Simulator) {
+    for teammate in [A, B] {
+        sim.game.players.get_mut(teammate).unwrap().team = Some(7);
+    }
+    // The synthetic team starts with the same silent requirement registration as setup.
+    sim.game.world.diplomatic_victory = None;
+    *sim = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
 }
 
 fn points(sim: &Simulator, actor: PlayerId) -> u32 {
@@ -160,10 +172,8 @@ fn closing_ballot_qualifies_two_majors_and_the_next_eligible_activation_wins() {
         })
     ));
     let unit_state = sim.game.units.get(unit).unwrap();
-    assert_eq!(
-        (unit_state.plot, unit_state.movement),
-        (origin, MovementPoints::ZERO)
-    );
+    assert_eq!(unit_state.plot, origin);
+    assert!(unit_state.movement > MovementPoints::ZERO);
     assert_eq!(sim.game.phase, Phase::Finished);
     assert!(matches!(sim.player_view(), Err(Error::GameOver)));
     assert!(matches!(
@@ -276,7 +286,7 @@ fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
     assert_eq!(end_first_turn(&mut sim, B).next_player, Some(C));
     assert_eq!(points(&sim, A), 19);
 
-    assert_eq!(end_first_turn(&mut sim, C).next_player, None);
+    assert_eq!(end_first_turn(&mut sim, C).next_player, Some(A));
     assert_eq!(points(&sim, A), 20);
     assert!(
         sim.game
@@ -285,7 +295,30 @@ fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
             .completed_wonder_grants
             .contains(wonder)
     );
-    assert_eq!(sim.game.world.winner.as_ref().unwrap().player, A);
+    assert!(sim.game.world.winner.is_none());
+    let order = Production::Unit("warrior".into());
+    sim.execute(
+        A,
+        Command::SetProduction {
+            city,
+            production: order,
+        },
+    )
+    .unwrap();
+    for (actor, next) in [(A, Some(B)), (B, Some(C)), (C, None)] {
+        assert_eq!(
+            sim.execute(actor, Command::EndTurn).unwrap().next_player,
+            next
+        );
+    }
+    assert!(matches!(
+        sim.game.world.winner,
+        Some(Victory {
+            player: A,
+            kind: VictoryKind::Diplomacy,
+            turn: 3,
+        })
+    ));
 }
 
 #[test]
@@ -325,4 +358,200 @@ fn a_due_competition_pays_its_prizes_before_the_incoming_majors_victory_check() 
         assert_eq!(report.next_player, (!win).then_some(A));
         assert_eq!(sim.game.world.winner.is_some(), win);
     }
+}
+
+#[test]
+fn one_teammate_can_trigger_another_teammates_qualification_in_the_same_turn() {
+    for (a_points, b_points, eligible) in [(10, 10, false), (20, 0, true), (0, 21, true)] {
+        let mut sim = fixture(true);
+        pair_first_players(&mut sim);
+        set_points(&mut sim, A, a_points);
+        set_points(&mut sim, B, b_points);
+        let winners = victories(&sim.rules, &sim.game);
+        assert_eq!(winners.len(), usize::from(eligible));
+        if eligible {
+            assert_eq!(winners[0].player, A);
+        }
+        assert_eq!(
+            end_first_turn(&mut sim, A).next_player,
+            (!eligible).then_some(B)
+        );
+        assert_eq!(sim.game.active_player, B);
+        assert_eq!(
+            sim.game.world.winner.as_ref().map(|win| win.player),
+            eligible.then_some(A)
+        );
+    }
+}
+
+#[test]
+fn a_living_nonmajor_on_a_registered_team_counts_in_the_requirement() {
+    let mut sim = fixture(true);
+    pair_first_players(&mut sim);
+    let member = sim.game.players.insert(Player {
+        kind: PlayerKind::FreeCities,
+        team: Some(7),
+        diplomatic_victory_points: 20,
+        ..Player::default()
+    });
+    assert!(victories(&sim.rules, &sim.game).is_empty());
+    sim.game.players.get_mut(member).unwrap().alive = true;
+    assert_eq!(end_first_turn(&mut sim, A).next_player, None);
+    assert_eq!(sim.game.world.winner.unwrap().player, A);
+}
+
+#[test]
+fn rankings_display_the_highest_disclosed_living_teammate_balance() {
+    let mut sim = fixture(true);
+    pair_first_players(&mut sim);
+    sim.game.players.get_mut(A).unwrap().met.remove(&B);
+    set_points(&mut sim, A, 11);
+    set_points(&mut sim, B, 19);
+    let ranking = |sim: &Simulator| sim.player_view().unwrap().world_rankings().unwrap();
+
+    let hidden = ranking(&sim);
+    assert_eq!(hidden.civilizations[&A].diplomatic_victory_points, Some(11));
+    assert!(!hidden.civilizations.contains_key(&B));
+
+    sim.game.players.get_mut(A).unwrap().met.insert(B);
+    let disclosed = ranking(&sim);
+    for team_member in [A, B] {
+        assert_eq!(
+            disclosed.civilizations[&team_member].diplomatic_victory_points,
+            Some(19)
+        );
+    }
+
+    sim.game.players.get_mut(B).unwrap().alive = false;
+    assert_eq!(
+        ranking(&sim).civilizations[&A].diplomatic_victory_points,
+        Some(11)
+    );
+}
+
+#[test]
+fn winning_diplomacy_keeps_the_result_after_later_science_arrival_and_upkeep() {
+    let mut sim = fixture_with_conditions(1, [VictoryKind::Diplomacy, VictoryKind::Science]);
+    let found = sim
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
+        .unwrap();
+    sim.execute(A, found).unwrap();
+    let city = sim.game.players.get(A).unwrap().cities[0];
+    sim.execute(
+        A,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    production::add(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        sim.rules.units["warrior"].cost,
+    )
+    .unwrap();
+
+    let destination = expedition_destination(&sim.game).whole_light_years();
+    let before_gold = sim.game.players.get(A).unwrap().gold;
+    sim.game.players.get_mut(A).unwrap().space_race = SpaceRacePhase::Expedition(Expedition {
+        light_years: destination - 1,
+        lagrange_stations: 0,
+    });
+    set_points(&mut sim, A, 20);
+    let report = end_first_turn(&mut sim, A);
+    assert_eq!((report.round, report.next_player), (2, None));
+    assert_eq!(
+        sim.game.world.winner.as_ref().unwrap().kind,
+        VictoryKind::Diplomacy
+    );
+    assert!(sim.game.players.get(A).unwrap().gold > before_gold);
+    assert!(sim.game.cities.get(city).unwrap().production.is_none());
+    assert!(
+        sim.game
+            .units
+            .iter()
+            .any(|(_, unit)| unit.owner == A && unit.kind == "warrior")
+    );
+    assert_eq!(
+        sim.game.players.get(A).unwrap().space_race,
+        SpaceRacePhase::Expedition(Expedition {
+            light_years: destination,
+            lagrange_stations: 0,
+        })
+    );
+}
+
+#[test]
+fn post_victory_elimination_cannot_replace_the_historical_winner_with_domination() {
+    let mut sim = fixture_with_conditions(2, [VictoryKind::Diplomacy, VictoryKind::Domination]);
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("warrior")
+        .unwrap()
+        .maintenance = 1_000;
+    for unit in sim.game.players.get(A).unwrap().units.clone() {
+        if sim.game.units.get(unit).unwrap().kind != "warrior" {
+            sim.execute(A, Command::DisbandUnit { unit }).unwrap();
+        }
+    }
+    sim.game.players.get_mut(A).unwrap().gold = 0;
+    set_points(&mut sim, A, 20);
+
+    assert_eq!(end_first_turn(&mut sim, A).next_player, Some(B));
+    let report = end_first_turn(&mut sim, B);
+    assert_eq!((report.round, report.next_player), (2, None));
+    assert_eq!(sim.game.active_player, A);
+    assert!(!sim.game.players.get(A).unwrap().alive);
+    assert!(matches!(
+        sim.game.world.winner,
+        Some(Victory {
+            player: A,
+            kind: VictoryKind::Diplomacy,
+            turn: 2,
+        })
+    ));
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+}
+
+#[test]
+fn a_legacy_snapshot_initializes_silently_until_the_requirement_crosses_again() {
+    let mut sim = fixture(true);
+    pair_first_players(&mut sim);
+    set_points(&mut sim, A, 20);
+    let mut legacy: serde_json::Value =
+        serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    legacy["game"]["world"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomatic_victory");
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &legacy.to_string()).unwrap();
+    assert_eq!(end_first_turn(&mut sim, A).next_player, Some(B));
+    assert_eq!(end_first_turn(&mut sim, B).next_player, Some(C));
+    set_points(&mut sim, A, 19);
+    assert_eq!(end_first_turn(&mut sim, C).next_player, Some(A));
+    set_points(&mut sim, A, 20);
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+    for sim in [&mut sim, &mut restored] {
+        assert_eq!(sim.execute(A, Command::EndTurn).unwrap().next_player, None);
+        assert_eq!(sim.game.active_player, B);
+        assert_eq!(sim.game.world.winner.as_ref().unwrap().player, A);
+    }
+    assert_eq!(
+        restored.snapshot_json().unwrap(),
+        sim.snapshot_json().unwrap()
+    );
 }

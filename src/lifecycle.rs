@@ -100,8 +100,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
                 }
             }
         }
-        crate::systems::retest_domination_after_player_removed(game, owner);
-        crate::systems::retest_religion_after_player_change(game, owner);
+        crate::systems::retest_victory_after_player_change(game, owner);
     }
 }
 
@@ -555,7 +554,7 @@ impl CityTransfer {
             crate::city_economy::assign_citizens(rules, game, city);
         }
         if revived {
-            crate::systems::retest_religion_after_player_change(game, recipient);
+            crate::systems::retest_victory_after_player_change(game, recipient);
         }
     }
 }

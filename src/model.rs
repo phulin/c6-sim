@@ -1702,6 +1702,8 @@ pub struct World {
     pub domination: Option<crate::systems::DominationState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub religious_victory: Option<crate::systems::ReligiousVictoryState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diplomatic_victory: Option<crate::systems::DiplomaticVictoryState>,
     /// First absolute round without player decisions due to the match limit.
     /// Zero represents No Turn Limit in snapshots.
     pub turn_limit: u32,
