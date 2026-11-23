@@ -629,16 +629,34 @@ impl CityConstruction<'_, '_, '_> {
             _ => None,
         };
         let mut candidates = Vec::new();
+        let mut last_unit_terms = None::<(UnitKind, Option<UnitPurchaseTerms>)>;
         self.visit_category_items(&content, category, |item| {
             // These items need a funded city quote even when their other
             // acquisition conditions are uncertain.
-            if let Some((faith, budget)) = purchase_budget
-                && self
-                    .quotes
-                    .cost(&item, faith)
-                    .is_none_or(|cost| cost > budget)
-            {
-                return;
+            if let Some((faith, budget)) = purchase_budget {
+                let cost = if let Production::Unit(order) = &item {
+                    // Each kind's consecutive formations share city and currency terms.
+                    if last_unit_terms
+                        .as_ref()
+                        .is_none_or(|(kind, _)| kind != &order.kind)
+                    {
+                        let kind = order.as_str();
+                        last_unit_terms = Some((
+                            order.kind.clone(),
+                            self.quotes.unit_terms(kind, rules.units.get(kind), faith),
+                        ));
+                    }
+                    last_unit_terms.as_ref().and_then(|(_, terms)| {
+                        terms
+                            .as_ref()
+                            .map(|terms| terms.cost(order, self.view.quotes.speed))
+                    })
+                } else {
+                    self.quotes.cost(&item, faith)
+                };
+                if cost.is_none_or(|cost| cost > budget) {
+                    return;
+                }
             }
             if let Ok(assessment) = self.assess(&content, &item, method) {
                 candidates.push((item, assessment));

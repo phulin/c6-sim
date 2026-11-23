@@ -462,8 +462,10 @@ fn training_percentage_admission_and_extreme_combat_gain() {
 #[test]
 fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
     use c6_sim::{
-        action_space::Availability, ordinary_content::PolicyEffect,
-        player_view::ConstructionMethod, setup::GameSpeed,
+        action_space::Availability,
+        ordinary_content::PolicyEffect,
+        player_view::{ConstructionCategory, ConstructionMethod},
+        setup::GameSpeed,
     };
 
     let (mut s, city, _) = fixture();
@@ -507,6 +509,14 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
             .buildings
             .set_pillaged("grand_masters_chapel", pillaged);
         let view = s.player_view().unwrap();
+        let [gold_orders, faith_orders] = [Currency::Gold, Currency::Faith].map(|currency| {
+            view.construction_candidates(
+                city,
+                ConstructionCategory::Units,
+                ConstructionMethod::Purchase(currency),
+            )
+            .unwrap()
+        });
         for (formation, gold, faith) in [
             (UnitFormation::Single, 64, 52),
             (UnitFormation::CorpsOrFleet, 97, 106),
@@ -532,6 +542,17 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
                     view.assess_construction(city, &item, ConstructionMethod::Purchase(currency));
                 assert_eq!(
                     quote.as_ref().ok().and_then(|choice| choice.purchase_cost),
+                    price,
+                );
+                let listings = match currency {
+                    Currency::Gold => &gold_orders,
+                    Currency::Faith => &faith_orders,
+                };
+                assert_eq!(
+                    listings
+                        .iter()
+                        .find(|(offered, _)| offered == &item)
+                        .and_then(|(_, choice)| choice.purchase_cost),
                     price,
                 );
                 let command = Command::Purchase {
