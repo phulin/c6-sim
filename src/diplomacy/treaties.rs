@@ -875,12 +875,11 @@ pub(super) fn accept_offer(
             );
         }
     }
-    // Each transfer has already evacuated fixed air bases. Settle any lost
-    // luxury sources before checking which territorial permissions survive.
-    let mut events = if transferred_plots.is_empty() {
-        vec![]
-    } else {
+    // Authored rules can lose border permissions with the domestic source.
+    let mut events = if !stock && !transferred_plots.is_empty() {
         reconcile_luxury_leases(rules, game)
+    } else {
+        Vec::new()
     };
     if stock {
         settle_stock_deals(rules, game, None, &mut events);
@@ -1310,7 +1309,8 @@ pub(crate) fn enact_nuclear_wars(
 
 fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
     let key = Diplomacy::key(a, b);
-    let stock_registrations: BTreeMap<_, _> = if stock_deals(game) {
+    let stock = stock_deals(game);
+    let stock_registrations: BTreeMap<_, _> = if stock {
         game.systems
             .diplomacy
             .treaties
@@ -1335,7 +1335,7 @@ fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
             state.gold_installments.insert(treaty.agreement, terms);
             return true;
         }
-        revoked_luxury |= !treaty.terms.luxuries.is_empty();
+        revoked_luxury |= !stock && !treaty.terms.luxuries.is_empty();
         state.gold_installments.remove(&treaty.agreement);
         false
     });
