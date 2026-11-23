@@ -263,6 +263,11 @@ fn coal_plant_adjacency_offsets_competing_regional_plant_production() {
     assert_eq!(regional_yields(&rules, &game, city).production, 0);
     assert_eq!(city_yield_adjustment(&rules, &game, city).production, 600);
 
+    game.districts.get_mut(industry).unwrap().pillaged = true;
+    assert_eq!(regional_yields(&rules, &game, city).production, 300);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 300);
+    game.districts.get_mut(industry).unwrap().pillaged = false;
+
     game.cities
         .get_mut(city)
         .unwrap()
@@ -386,6 +391,8 @@ fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
     };
 
     let (mut rules, mut game, actor, city, industrial_zone) = fixture();
+    rules.id = "authored-power-test".into();
+    game.ruleset_id.clone_from(&rules.id);
     let buildings = &mut game.districts.get_mut(industrial_zone).unwrap().buildings;
     buildings.remove("factory");
     buildings.remove("research_lab");
@@ -1173,6 +1180,132 @@ fn add_power_test_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId
 }
 
 #[test]
+fn parent_pillage_preserves_stock_power_loads_dispatch_and_industrial_yields() {
+    for (building, fuel, emissions, plant_production, plant_science) in [
+        ("coal_power_plant", "coal", 3280, 0, 0),
+        ("oil_power_plant", "oil", 1960, 300, 0),
+        ("nuclear_power_plant", "uranium", 768, 400, 300),
+    ] {
+        let (rules, mut game, actor, source, industry) = fixture();
+        let buildings = &mut game.districts.get_mut(industry).unwrap().buildings;
+        buildings.remove("research_lab");
+        buildings.remove("coal_power_plant");
+        buildings.install(building.into());
+        let neighbor = game.board.neighbors(PlotId(0))[0];
+        let recipient = add_power_test_city(&mut game, actor, neighbor);
+        let entertainment = add_power_test_district(
+            &mut game,
+            recipient,
+            neighbor,
+            "entertainment_complex",
+            Some("stadium"),
+        );
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .insert(fuel.into(), 2);
+        refresh_city_power(&rules, &mut game, source);
+        refresh_city_power(&rules, &mut game, recipient);
+
+        let baseline = preview_power(&rules, &game, actor);
+        game.districts.get_mut(industry).unwrap().pillaged = true;
+        game.districts.get_mut(entertainment).unwrap().pillaged = true;
+        assert_eq!(preview_power(&rules, &game, actor), baseline);
+        assert_eq!(baseline.1, [(fuel.into(), 1)].into());
+        assert_eq!(
+            regional_yields(&rules, &game, recipient).production,
+            300 + plant_production
+        );
+        assert_eq!(
+            regional_yields(&rules, &game, recipient).science,
+            plant_science
+        );
+        assert_eq!(regional_yields(&rules, &game, source), Yields::ZERO);
+
+        on_player_turn(&rules, &mut game, actor);
+        for city in [source, recipient] {
+            assert_eq!(
+                baseline.0[&city],
+                Power {
+                    demand: 2,
+                    supplied: 2
+                }
+            );
+            assert_eq!(effective_power(&rules, &game, city), baseline.0[&city]);
+        }
+        assert_eq!(
+            power_breakdown(&rules, &game, source).powered_buildings,
+            ["factory".into()].into()
+        );
+        assert_eq!(
+            power_breakdown(&rules, &game, recipient).powered_buildings,
+            ["stadium".into()].into()
+        );
+        assert_eq!(city_yield_adjustment(&rules, &game, source).production, 300);
+        assert_eq!(
+            regional_yields(&rules, &game, recipient).production,
+            600 + plant_production
+        );
+        assert_eq!(game.players.get(actor).unwrap().resources[fuel], 1);
+        assert_eq!(game.world.co2, emissions);
+        let dispatch = game.systems.environment.power_dispatch[&actor].clone();
+        assert_eq!(dispatch.generation[0].source.district, industry);
+        assert_eq!(
+            dispatch.generation[0].deliveries,
+            [(source, 2), (recipient, 2)].into()
+        );
+
+        game.districts
+            .get_mut(industry)
+            .unwrap()
+            .buildings
+            .set_pillaged(building, true);
+        let (power, spend) = preview_power(&rules, &game, actor);
+        assert_eq!(
+            power[&source],
+            Power {
+                demand: 2,
+                supplied: 0
+            }
+        );
+        assert_eq!(
+            power[&recipient],
+            Power {
+                demand: 2,
+                supplied: 0
+            }
+        );
+        assert!(spend.is_empty());
+        assert_eq!(regional_yields(&rules, &game, recipient).production, 600);
+        assert_eq!(regional_yields(&rules, &game, recipient).science, 0);
+        on_player_turn(&rules, &mut game, actor);
+        assert_eq!(game.systems.environment.power_dispatch[&actor], dispatch);
+        assert_eq!(effective_power(&rules, &game, source).supplied, 2);
+        assert_eq!(effective_power(&rules, &game, recipient).supplied, 2);
+
+        game.turn += 1;
+        on_player_turn(&rules, &mut game, actor);
+        assert_eq!(effective_power(&rules, &game, source), power[&source]);
+        assert_eq!(effective_power(&rules, &game, recipient), power[&recipient]);
+        assert_eq!(game.players.get(actor).unwrap().resources[fuel], 1);
+        assert_eq!(game.world.co2, emissions);
+
+        // Power at the recipient has no bearing on a source's powered Factory bonus.
+        game.cities.get_mut(recipient).unwrap().power.free = 2;
+        assert_eq!(regional_yields(&rules, &game, recipient).production, 300);
+        game.districts
+            .get_mut(industry)
+            .unwrap()
+            .buildings
+            .set_pillaged("factory", true);
+        assert_eq!(effective_power(&rules, &game, source).demand, 2);
+        assert_eq!(preview_power(&rules, &game, actor).0[&source].demand, 0);
+        assert_eq!(regional_yields(&rules, &game, recipient).production, 0);
+    }
+}
+
+#[test]
 fn nuclear_plant_powers_its_host_before_an_earlier_city_can_use_its_fuel() {
     let (mut rules, mut game, actor, first, coal_plant) = fixture();
     rules.buildings.get_mut("factory").unwrap().power_load = Some(1);
@@ -1388,6 +1521,64 @@ fn owner_power_fixture(rules: Ruleset) -> (c6_sim::Simulator, PlayerId, CityId) 
     player.gold = 10_000;
     let capital = player.cities[0];
     (sim, actor, capital)
+}
+
+#[test]
+fn owner_activation_burns_fuel_in_a_pillaged_stock_industrial_zone() {
+    use c6_sim::{Command, production};
+
+    let (mut sim, actor, city) = owner_power_fixture(Ruleset::stock());
+    let c = sim.game.cities.get(city).unwrap();
+    let site = c.territory.iter().copied().find(|&p| p != c.plot).unwrap();
+    sim.game.board.get_mut(site).unwrap().resource = None;
+    let industry = add_power_test_district(
+        &mut sim.game,
+        city,
+        site,
+        "industrial_zone",
+        Some("nuclear_power_plant"),
+    );
+    let host = sim.game.districts.get_mut(industry).unwrap();
+    host.buildings.install("factory".into());
+    host.pillaged = true;
+    production::select(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        Production::Unit("scout".into()),
+    )
+    .unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.insert("nuclear_fission".into());
+    player.resources.insert("uranium".into(), 1);
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    let (power, spent) = preview_power(&sim.rules, &sim.game, actor);
+    assert_eq!(
+        power[&city],
+        Power {
+            demand: 2,
+            supplied: 2
+        }
+    );
+    assert_eq!(spent, [("uranium".into(), 1)].into());
+    assert_eq!(effective_power(&sim.rules, &sim.game, city).supplied, 0);
+
+    sim.execute(actor, Command::EndTurn).unwrap();
+    let rival = sim.game.active_player;
+    let player = sim.game.players.get_mut(rival).unwrap();
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    sim.execute(rival, Command::EndTurn).unwrap();
+
+    assert_eq!(sim.game.active_player, actor);
+    assert_eq!(effective_power(&sim.rules, &sim.game, city), power[&city]);
+    let generation = &sim.game.systems.environment.power_dispatch[&actor].generation;
+    assert_eq!(generation.len(), 1);
+    assert_eq!(generation[0].source.district, industry);
+    assert_eq!(generation[0].fuel_spent, 1);
+    assert_eq!(sim.game.players.get(actor).unwrap().resources["uranium"], 0);
+    assert_eq!(sim.game.world.co2, 768);
 }
 
 #[test]

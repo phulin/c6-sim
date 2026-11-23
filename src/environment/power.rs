@@ -5,7 +5,7 @@ use reactors::NUCLEAR_PLANT;
 pub struct CityPower {
     /// Demand from the city's last Power recalculation.
     pub required: u32,
-    /// Supply from operational Free Power sources at their last update.
+    /// Supply from eligible Free Power sources at their last update.
     pub free: u32,
     /// Power credited to this city in its owner's last fuel settlement.
     pub temporary: u32,
@@ -186,13 +186,14 @@ fn plan_dispatch(
     });
 
     let radius = power_radius(game, actor);
+    let stock_rules = rules.id == crate::content::STOCK_RULESET_ID;
     for (plant, mut stock) in fuels {
         let sources = owner_cities(game, actor).flat_map(|(city, c)| {
             c.districts.iter().filter_map(move |&district| {
                 let d = game.districts.get(district)?;
                 (d.city == city
-                    && crate::production::district_operational(d)
-                    && d.building_operational(plant.building()))
+                    && power_building_district_eligible(d, stock_rules)
+                    && d.buildings.is_unpillaged(plant.building()))
                 .then_some(PowerSource {
                     district,
                     city,
@@ -346,16 +347,28 @@ fn supply(load: &mut Power, available: u32) -> u32 {
     supplied
 }
 
+fn power_building_district_eligible(district: &District, stock: bool) -> bool {
+    crate::production::district_completed(district) && (stock || !district.pillaged)
+}
+
+pub(super) fn power_buildings(district: &District, stock: bool) -> impl Iterator<Item = &Key> {
+    power_building_district_eligible(district, stock)
+        .then(|| district.buildings.unpillaged())
+        .into_iter()
+        .flatten()
+}
+
 fn local_building_loads<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: &'a City,
 ) -> impl Iterator<Item = (&'a str, u32)> {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     // Snapshot validation guarantees reciprocal, duplicate-free district membership.
     city.districts
         .iter()
         .filter_map(|&id| game.districts.get(id))
-        .flat_map(District::operating_buildings)
+        .flat_map(move |district| power_buildings(district, stock))
         .map(move |key| (key.as_str(), building_power_load(rules, key)))
 }
 
@@ -606,6 +619,7 @@ pub(super) fn regional_yields_with_power(
 ) -> Yields {
     let stacks = crate::diplomacy::regional_industrial_stacks(game, city);
     let radius = 6 + crate::diplomacy::citystate_regional_range(game, c.owner);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let england = std::cell::LazyCell::new(|| {
         game.players
             .get(c.owner)
@@ -615,7 +629,7 @@ pub(super) fn regional_yields_with_power(
     let mut plants = Vec::new();
     let mut plant_science = 0;
     for (_, d) in game.districts.iter().filter(|(_, d)| {
-        crate::production::district_operational(d)
+        power_building_district_eligible(d, stock)
             && game
                 .cities
                 .get(d.city)
@@ -626,7 +640,7 @@ pub(super) fn regional_yields_with_power(
                 .is_some_and(|n| n <= radius)
     }) {
         for factory in ["factory", "electronics_factory"] {
-            if d.building_operational(factory) {
+            if d.buildings.is_unpillaged(factory) {
                 let bonus = if power.is_powered(d.city) {
                     let extra = powered_building_yields(factory, rules.buildings.get(factory));
                     english_powered_yield(extra.production, *england)
@@ -636,10 +650,10 @@ pub(super) fn regional_yields_with_power(
                 factories.push((d.city, 300i32.saturating_add(bonus)));
             }
         }
-        if d.building_operational("oil_power_plant") {
+        if d.buildings.is_unpillaged("oil_power_plant") {
             plants.push((d.city, 300));
         }
-        if d.building_operational("nuclear_power_plant") {
+        if d.buildings.is_unpillaged("nuclear_power_plant") {
             plants.push((d.city, 400));
             plant_science = plant_science.max(300);
         }
@@ -652,7 +666,7 @@ pub(super) fn regional_yields_with_power(
         .map(|(_, v)| *v)
         .fold(0, i32::saturating_add);
     let own_plant = city_districts(game, city, c)
-        .flat_map(District::operating_buildings)
+        .flat_map(|district| power_buildings(district, stock))
         .filter(|b| matches!(b.as_str(), "oil_power_plant" | "nuclear_power_plant"))
         .filter_map(|b| rules.buildings.get(b))
         .map(|b| b.yields)
@@ -930,13 +944,14 @@ pub(crate) fn flood_barrier_maintenance(game: &Game, city: CityId, base: i32) ->
     scaled.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
-/// Operational named installations and whether their tile can produce Tourism.
+/// Eligible named installations and whether their tile can produce Tourism.
 /// Power is independent of citizens and working radius; tile Tourism is radius-limited.
 pub(crate) fn renewable_installations(
     game: &Game,
     city: CityId,
 ) -> impl Iterator<Item = (u32, bool)> + '_ {
     let c = game.cities.get(city);
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     let improvements = c.into_iter().flat_map(move |c| {
         c.territory.iter().filter_map(move |id| {
             let p = game.board.get(*id)?;
@@ -957,7 +972,10 @@ pub(crate) fn renewable_installations(
     let hydro = c.into_iter().flat_map(move |c| {
         c.districts.iter().filter_map(move |id| {
             let d = game.districts.get(*id)?;
-            (d.city == city && d.building_operational("hydroelectric_dam")).then_some((6, true))
+            (d.city == city
+                && power_building_district_eligible(d, stock)
+                && d.buildings.is_unpillaged("hydroelectric_dam"))
+            .then_some((6, true))
         })
     });
     improvements.chain(hydro)

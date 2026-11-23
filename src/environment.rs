@@ -657,14 +657,18 @@ pub(crate) fn city_yield_adjustment_with_power(
     let mut adjacency_bonus = Yields::ZERO;
     let mut local_coal_production = 0i32;
     let mut electronics_factory = false;
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     for district in city_districts(game, city, c) {
         let adjacency = std::cell::LazyCell::new(|| {
             query::district_adjacency(rules, game, district.plot, &district.kind)
         });
-        for building in district.operating_buildings() {
+        for building in power::power_buildings(district, stock) {
             electronics_factory |= building == "electronics_factory";
             let definition = rules.buildings.get(building);
-            if let Some(definition) = definition {
+            // A pillaged district supplies zero adjacency to its buildings.
+            if !district.pillaged
+                && let Some(definition) = definition
+            {
                 let bonus = operating_building_adjacency_yields(
                     building,
                     &definition.modifier_rules,

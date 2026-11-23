@@ -212,7 +212,7 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
         .buildings
         .set_pillaged("hydroelectric_dam", false);
     s.game.districts.get_mut(hydro).unwrap().pillaged = true;
-    assert_eq!(tourism(&s, c), 12);
+    assert_eq!(tourism(&s, c), 36);
     s.game.districts.get_mut(hydro).unwrap().pillaged = false;
     s.game.districts.get_mut(hydro).unwrap().construction = production::ConstructionStatus::Placed;
     assert_eq!(tourism(&s, c), 12);
@@ -300,10 +300,11 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
     let a = s.game.players.get_mut(PlayerId(0)).unwrap();
     a.government = "synthetic_technocracy".into();
     a.government_history = c6_sim::government::initial_history(&a.government);
-    a.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &a.government);
+    a.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&s.rules, &a.government);
     a.civics.insert("exodus_imperative".into());
     a.policies.insert("future_victory_science".into());
-    district(&mut s, c, p[1], "spaceport", &[]);
+    let spaceport = district(&mut s, c, p[1], "spaceport", &[]);
     let cs = s.game.players.insert(Player {
         kind: PlayerKind::CityState,
         alive: true,
@@ -341,6 +342,11 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
         (6, 18, 9, 9)
     );
     assert_eq!(tourism(&s, c), 42);
+    s.game.districts.get_mut(harbor).unwrap().pillaged = true;
+    assert_eq!(tourism(&s, c), 42);
+    s.game.districts.get_mut(spaceport).unwrap().pillaged = true;
+    assert_eq!(tourism(&s, c), 33);
+    s.game.districts.get_mut(spaceport).unwrap().pillaged = false;
     s.game
         .districts
         .get_mut(harbor)

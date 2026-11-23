@@ -907,11 +907,24 @@ pub fn citystate_power(game: &Game, city: CityId) -> u32 {
     if !has_suzerain_ability(game, c.owner, SuzerainAbility::Cardiff) {
         return 0;
     }
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     c.districts
         .iter()
         .filter_map(|&id| game.districts.get(id))
-        .filter(|d| !d.pillaged && d.kind == "harbor")
-        .map(|d| d.operating_buildings().count() as u32 * 2)
+        .filter(|d| d.city == city)
+        .map(|d| {
+            if stock && crate::production::district_completed(d) {
+                ["lighthouse", "shipyard", "seaport"]
+                    .into_iter()
+                    .filter(|key| d.buildings.is_unpillaged(key))
+                    .count() as u32
+                    * 2
+            } else if !stock && d.kind == "harbor" {
+                d.operating_buildings().count() as u32 * 2
+            } else {
+                0
+            }
+        })
         .sum()
 }
 /// Flat faith produced by a player's diplomatic mission to a city-state.
