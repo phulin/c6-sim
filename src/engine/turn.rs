@@ -827,12 +827,13 @@ impl<'r> OwnerIncome<'r> {
         let alliance_faith = crate::diplomacy::alliance_religious_faith(game, actor);
         let percent = crate::setup::game_difficulty::modifiers(game, actor).science_culture_faith;
         let p = game.players.get_mut(actor).unwrap();
-        p.faith = crate::setup::game_difficulty::add_recurring_income(
-            p.faith,
+        let balance = crate::setup::game_difficulty::add_recurring_income(
+            p.faith.hundredths(),
             self.city_faith,
             self.policy.faith,
             percent,
         );
+        p.faith.set_projected_hundredths(balance);
         if p.kind == PlayerKind::Major {
             crate::religion::credit_recurring_faith(p, alliance_faith, self.founder.faith, percent);
         }

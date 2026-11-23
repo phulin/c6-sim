@@ -39,7 +39,7 @@ fn fixture() -> (Ruleset, Game, [CityId; 2], [ReligionId; 3]) {
         p.leader.clear();
         p.visible
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
-        p.faith = 1_000_000;
+        p.faith = 1_000_000.into();
     }
     g.players.get_mut(OWNER).unwrap().leader = "test_inquisitor".into();
     g.board.cliff_edges.clear();
@@ -100,11 +100,14 @@ fn purchase(r: &Ruleset, g: &mut Game, city: CityId) -> UnitId {
         city,
         kind: "inquisitor".into(),
     };
-    let faith = g.players.get(OWNER).unwrap().faith;
+    let faith = g.players.get(OWNER).unwrap().faith.hundredths();
     let cost = religion::purchase_cost(r, g, city, "inquisitor").unwrap();
     assert!(religion::validate(r, g, OWNER, &cmd).is_ok());
     religion::apply(r, g, OWNER, cmd);
-    assert_eq!(g.players.get(OWNER).unwrap().faith, faith - cost);
+    assert_eq!(
+        g.players.get(OWNER).unwrap().faith.hundredths(),
+        faith - cost
+    );
     let (id, unit) = g
         .units
         .iter()
@@ -189,7 +192,7 @@ fn purchase_full_removal_preserves_unit_faith_and_last_charge_lifecycle() {
     );
     let g = &mut sim.game;
     let rng = g.rng.clone();
-    let faith = g.players.get(OWNER).unwrap().faith;
+    let faith = g.players.get(OWNER).unwrap().faith.hundredths();
     remove(&sim.rules, g, u, city);
     let g = &sim.game;
     let c = g.cities.get(city).unwrap();
@@ -208,7 +211,7 @@ fn purchase_full_removal_preserves_unit_faith_and_last_charge_lifecycle() {
     let g = &mut sim.game;
     assert_eq!(g.rng, rng);
     assert_eq!(g.systems.religion.promotion_choices, pending);
-    assert_eq!(g.players.get(OWNER).unwrap().faith, faith);
+    assert_eq!(g.players.get(OWNER).unwrap().faith.hundredths(), faith);
     assert_eq!(g.units.get(u).unwrap().charges, 3);
     assert!(g.units.get(u).unwrap().movement.is_empty());
     for remaining in [2, 1, 0] {
@@ -559,7 +562,7 @@ fn full_purge_survives_validated_simulator_snapshot_and_following_upkeep() {
         ..Default::default()
     });
     s.game.players.get_mut(OWNER).unwrap().religion = Some(own);
-    s.game.players.get_mut(OWNER).unwrap().faith = 100_000;
+    s.game.players.get_mut(OWNER).unwrap().faith = 100_000.into();
     s.game.systems.religion.inquisitions.insert(own);
     set_pressure(&mut s.game, city, &[(own, 10000)]);
     let u = purchase(&s.rules, &mut s.game, city);

@@ -1406,7 +1406,7 @@ impl EffectActivation {
 fn grant_yields(rules: &Ruleset, game: &mut Game, actor: PlayerId, y: Yields) {
     let p = game.players.get_mut(actor).unwrap();
     p.add_generated_gold(y.gold);
-    p.add_generated_faith(y.faith);
+    p.add_generated_faith(&rules.id, y.faith);
     crate::research::credit_yields(rules, game, actor, y.science, y.culture);
 }
 /// This simulator retains era-based gift progression: public Hanno descriptions
@@ -3064,7 +3064,7 @@ pub(crate) fn prepare_recruitment(
         }
         Payment::Points => quote.can_pay_points(),
         Payment::Gold | Payment::Faith => {
-            patronage_available(game, actor, definition) && payment.balance(player, class) >= cost
+            patronage_available(game, actor, definition) && payment.can_afford(player, class, cost)
         }
     };
     if !available {
@@ -3147,7 +3147,7 @@ impl RecruitmentPlan {
         match payment {
             Payment::Points => {}
             Payment::Gold => player.gold.spend_cents(cost),
-            Payment::Faith => player.faith -= cost,
+            Payment::Faith => player.faith.spend(cost),
         }
         let points_changed = points.exact_balance(class) != old_points;
         if stock {
@@ -4319,7 +4319,7 @@ mod stock_timeline_tests {
         assert_eq!(race_candidate(&sim.game, class).unwrap().id, next.id);
         assert_eq!(stock_shared_cost(&sim.game, next), retained_price);
         assert_eq!(sim.game.rng.gameplay, expected_rng);
-        sim.game.players.get_mut(actor).unwrap().faith = 1_000_000;
+        sim.game.players.get_mut(actor).unwrap().faith = 1_000_000.into();
         let pool = ["james_young", "charles_darwin", "dmitri_mendeleev"];
         let selected = pool[expected_rng.below(3).unwrap() as usize];
         sim.execute(

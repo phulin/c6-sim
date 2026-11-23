@@ -407,13 +407,19 @@ impl<'a> Decisions<'a> {
             || !self.player.cities.is_empty()
                 && crate::civilization::complete::can_earn_person(self.rules, self.player, class)
                 && (self.player.gold.cents() >= quote.gold(self.game, self.actor)
-                    || self.player.faith >= quote.faith(self.rules, self.game, self.actor))
+                    || self
+                        .player
+                        .faith
+                        .can_afford(quote.faith(self.rules, self.game, self.actor)))
     }
 
     fn can_afford_naturalist(&self) -> bool {
         self.player.civics.contains("conservation")
             && self.rules.units.contains_key("naturalist")
-            && self.player.faith >= naturalist_cost(self.rules, self.game, self.actor)
+            && self
+                .player
+                .faith
+                .can_afford(naturalist_cost(self.rules, self.game, self.actor))
     }
 
     fn recruitment_availability(
@@ -454,8 +460,11 @@ impl<'a> Decisions<'a> {
                 Payment::Points => payment.balance(self.player, class) < quote.points,
                 Payment::Gold | Payment::Faith => {
                     !patronage_available(self.game, self.actor, definition)
-                        || payment.balance(self.player, class)
-                            < quote.price(self.rules, self.game, self.actor, payment)
+                        || !payment.can_afford(
+                            self.player,
+                            class,
+                            quote.price(self.rules, self.game, self.actor, payment),
+                        )
                 }
             }
         {

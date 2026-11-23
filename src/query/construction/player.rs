@@ -677,10 +677,15 @@ impl CityConstruction<'_, '_, '_> {
     ) {
         let rules = content.rules;
         let catalog = self.view.catalog.as_ref();
-        let budgets = [self.view.actor.gold.cents(), self.view.actor.faith];
         let mut visit_funded = |item, costs: [Option<i32>; 2]| {
             let choices = std::array::from_fn(|index| {
-                let cost = costs[index].filter(|cost| *cost <= budgets[index])?;
+                let cost = costs[index].filter(|&cost| {
+                    if index == 1 {
+                        self.view.actor.faith.can_afford(cost)
+                    } else {
+                        self.view.actor.gold.cents() >= cost
+                    }
+                })?;
                 let method = AcquisitionMethod::Purchase { faith: index == 1 };
                 self.assess_order(content, &item, method, Some(cost)).ok()
             });
@@ -1019,11 +1024,6 @@ impl CityConstruction<'_, '_, '_> {
         let mut purchase_cost = None;
         if let Some(currency) = currency {
             let faith = currency == Currency::Faith;
-            let budget = if faith {
-                self.view.actor.faith
-            } else {
-                self.view.actor.gold.cents()
-            };
             purchase_cost = if let Some(plan) = assessment.district_purchase {
                 Some(plan.currency_cost)
             } else {
@@ -1031,7 +1031,10 @@ impl CityConstruction<'_, '_, '_> {
                     .and_then(|key| context.city_facts.prices.get(&key))
                     .and_then(|prices| if faith { prices.faith } else { prices.gold })
             };
-            if purchase_cost.is_some_and(|cost| cost > budget) {
+            if purchase_cost.is_some_and(|cost| match currency {
+                Currency::Faith => !self.view.actor.faith.can_afford(cost),
+                Currency::Gold => self.view.actor.gold.cents() < cost,
+            }) {
                 return Err("insufficient funds".into());
             }
             // Stock surface-unit purchase previews skip the command's deployment check.
@@ -1660,7 +1663,7 @@ mod tests {
         for (gold, faith) in [(0, 0), (24, 4), (25, 4), (24, 5), (25, 5)] {
             let player = sim.game.players.get_mut(actor).unwrap();
             player.gold.set_cents(gold);
-            player.faith = faith;
+            player.faith = faith.into();
             let view = ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap();
             let local = view.city(city).unwrap();
             for currency in [Currency::Gold, Currency::Faith] {
@@ -1730,7 +1733,7 @@ mod tests {
             .unwrap()
             .faith_cost = 30;
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.faith = 100_000;
+        player.faith = 100_000.into();
         player.civics.insert("nationalism".into());
         player.civics.insert("mobilization".into());
 

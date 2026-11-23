@@ -867,7 +867,7 @@ fn buildings_honor_construction_state_and_share_religious_damage_callback_withou
             building: "temple".into(),
         },
     );
-    let before = g.players.get(PlayerId(0)).unwrap().faith;
+    let before = g.players.get(PlayerId(0)).unwrap().faith.hundredths();
     g.districts.get_mut(site).unwrap().construction =
         c6_sim::production::ConstructionStatus::Placed;
     assert!(!advertised(&r, &g, &cmd));
@@ -877,5 +877,8 @@ fn buildings_honor_construction_state_and_share_religious_damage_callback_withou
     assert!(advertised(&r, &g, &cmd));
     air::apply(&r, &mut g, PlayerId(0), cmd);
     assert!(!g.systems.religion.surviving_dar_e_mehr.contains(&city));
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().faith, before);
+    assert_eq!(
+        g.players.get(PlayerId(0)).unwrap().faith.hundredths(),
+        before
+    );
 }

@@ -1470,7 +1470,7 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
             effects.unit_experience_percent.insert(id, 25);
         }
         let gold = sim.game.players.get(OWNER).unwrap().gold.cents();
-        let faith = sim.game.players.get(OWNER).unwrap().faith;
+        let faith = sim.game.players.get(OWNER).unwrap().faith.hundredths();
         let rng = serde_json::to_string(&sim.game.rng).unwrap();
         sim.execute(OWNER, Command::DisbandUnit { unit: id })
             .unwrap();
@@ -1487,7 +1487,7 @@ fn disband_cleans_escort_and_idle_civilian_religious_references_without_rewards(
             (gold, faith),
             (
                 sim.game.players.get(OWNER).unwrap().gold.cents(),
-                sim.game.players.get(OWNER).unwrap().faith
+                sim.game.players.get(OWNER).unwrap().faith.hundredths()
             )
         );
         assert!(
@@ -2717,7 +2717,7 @@ fn disband_empty_partial_and_full_carriers_removes_only_their_cargo_and_replays(
                     (
                         id,
                         p.gold,
-                        p.faith,
+                        p.faith.hundredths(),
                         serde_json::to_string(&p.research).unwrap(),
                         serde_json::to_string(&p.civic_research).unwrap(),
                     )
@@ -2763,7 +2763,7 @@ fn disband_empty_partial_and_full_carriers_removes_only_their_cargo_and_replays(
                     .map(|(id, p)| (
                         id,
                         p.gold,
-                        p.faith,
+                        p.faith.hundredths(),
                         serde_json::to_string(&p.research).unwrap(),
                         serde_json::to_string(&p.civic_research).unwrap()
                     ))

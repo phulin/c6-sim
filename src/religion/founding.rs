@@ -23,7 +23,7 @@ pub(super) fn pantheon_reward_kind(belief: &str) -> Option<&'static str> {
 }
 
 pub(super) fn pantheon_ready(player: &Player, cost: i32) -> bool {
-    player.pantheon.is_none() && player.faith >= cost
+    player.pantheon.is_none() && player.faith.can_afford(cost)
 }
 
 pub(super) fn can_found(rules: &Ruleset, game: &Game, actor: PlayerId, player: &Player) -> bool {
@@ -92,7 +92,7 @@ impl PantheonPlan {
             crate::engine::create_unit_in_city(rules, game, actor, kind, plot, city);
         }
         let player = game.players.get_mut(actor).unwrap();
-        player.faith -= cost;
+        player.faith.spend(cost);
         player.pantheon = Some(belief);
         crate::engine::emit_game_event(game, GameEvent::PantheonFounded { actor });
         crate::environment::historic_moment(game, actor, HistoricMoment::PantheonFounded);

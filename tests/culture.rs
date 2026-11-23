@@ -826,7 +826,7 @@ fn naturalist_speed_prices_match_quotes_and_checked_purchases() {
         let purchase = Command::PurchaseNaturalist { city };
         let command =
             c6_sim::Command::System(c6_sim::systems::SystemCommand::Culture(purchase.clone()));
-        sim.game.players.get_mut(actor).unwrap().faith = prices[0];
+        sim.game.players.get_mut(actor).unwrap().faith = prices[0].into();
         assert!(sim.execute(actor, command.clone()).is_err());
         sim.game
             .players
@@ -851,7 +851,7 @@ fn naturalist_speed_prices_match_quotes_and_checked_purchases() {
                 ),
                 Some(price),
             );
-            sim.game.players.get_mut(actor).unwrap().faith = price - 1;
+            sim.game.players.get_mut(actor).unwrap().faith = (price - 1).into();
             assert!(
                 sim.player_view()
                     .unwrap()
@@ -867,7 +867,7 @@ fn naturalist_speed_prices_match_quotes_and_checked_purchases() {
             assert_eq!(sim.snapshot_json().unwrap(), before);
             assert!(sim.execute(actor, command.clone()).is_err());
             assert_eq!(sim.snapshot_json().unwrap(), before);
-            sim.game.players.get_mut(actor).unwrap().faith = price;
+            sim.game.players.get_mut(actor).unwrap().faith = price.into();
             assert!(
                 sim.player_view()
                     .unwrap()
@@ -881,7 +881,7 @@ fn naturalist_speed_prices_match_quotes_and_checked_purchases() {
             let report = sim.execute(actor, command.clone()).unwrap();
             assert_eq!(report.events[0], "culture action completed");
             assert_eq!(sim.game.rng, rng);
-            assert_eq!(sim.game.players.get(actor).unwrap().faith, 0);
+            assert_eq!(sim.game.players.get(actor).unwrap().faith.hundredths(), 0);
             assert_eq!(
                 sim.game.systems.culture.naturalists_purchased[&actor],
                 n as u32 + 1
@@ -944,10 +944,13 @@ fn naturalists_cost_faith_and_parks_require_an_owned_diamond() {
         .unwrap()
         .civics
         .insert("conservation".into());
-    g.players.get_mut(actor).unwrap().faith = 200000;
+    g.players.get_mut(actor).unwrap().faith = 200000.into();
     let cost = culture::naturalist_cost(&r, &g, actor);
     execute(&r, &mut g, Command::PurchaseNaturalist { city });
-    assert_eq!(g.players.get(actor).unwrap().faith, 200000 - cost);
+    assert_eq!(
+        g.players.get(actor).unwrap().faith.hundredths(),
+        200000 - cost
+    );
     assert!(culture::naturalist_cost(&r, &g, actor) > cost);
     let unit = g
         .units

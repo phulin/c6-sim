@@ -133,6 +133,6 @@ pub fn share_plunder(
     u.hp = u.hp.saturating_add(healing).min(100);
     let p = game.players.get_mut(r.owner).expect("recipient owner");
     p.add_generated_gold_saturating(reward.gold);
-    p.add_generated_faith_saturating(reward.faith);
+    p.add_generated_faith(&rules.id, reward.faith);
     crate::research::credit_yields(rules, game, r.owner, reward.science, reward.culture);
 }

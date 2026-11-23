@@ -53,7 +53,7 @@ fn fixture() -> (Ruleset, Game, CityId, CityId) {
     game.units = Default::default();
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
-        player.faith = 100_000;
+        player.faith = 100_000.into();
         player.civilization = "rome".into();
         player.leader = "trajan".into();
     }
@@ -270,14 +270,26 @@ fn minority_purchase_unlocks_agree_with_player_choices_and_checked_execution() {
         .unwrap()
         .founder = OTHER;
     let before_ids: Vec<_> = no_religion.game.units.ids().collect();
-    let before_faith = no_religion.game.players.get(INDIA).unwrap().faith;
+    let before_faith = no_religion
+        .game
+        .players
+        .get(INDIA)
+        .unwrap()
+        .faith
+        .hundredths();
     let price =
         religion::purchase_cost(&no_religion.rules, &no_religion.game, city, "warrior_monk")
             .unwrap();
     no_religion.execute(INDIA, monk.clone()).unwrap();
     assert_eq!(no_religion.game.units.ids().collect::<Vec<_>>(), before_ids);
     assert_eq!(
-        no_religion.game.players.get(INDIA).unwrap().faith,
+        no_religion
+            .game
+            .players
+            .get(INDIA)
+            .unwrap()
+            .faith
+            .hundredths(),
         before_faith - price
     );
     let saved = serde_json::to_value(&no_religion.game).unwrap();

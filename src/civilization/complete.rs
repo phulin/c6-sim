@@ -219,7 +219,7 @@ pub fn install(r: &mut Ruleset) {
 fn reward(r: &Ruleset, g: &mut Game, actor: PlayerId, value: Yields) {
     if let Some(p) = g.players.get_mut(actor) {
         p.add_generated_gold_saturating(value.gold);
-        p.add_generated_faith_saturating(value.faith);
+        p.add_generated_faith(&r.id, value.faith);
         crate::research::credit_yields(r, g, actor, value.science, value.culture);
     }
 }

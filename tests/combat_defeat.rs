@@ -719,14 +719,17 @@ fn religious_promotion_yields_use_shared_defeat_callbacks() {
         .unwrap()
         .promotions
         .insert("trehsool_mukh".into());
-    let faith = g.players.get(PlayerId(0)).unwrap().faith;
+    let faith = g.players.get(PlayerId(0)).unwrap().faith.hundredths();
     let mut s = sim(r, g);
     {
         let command = attack(&s, a, b);
         execute(&mut s, command);
     }
     assert_clean(&s.game, b);
-    assert_eq!(s.game.players.get(PlayerId(0)).unwrap().faith, faith + 1000);
+    assert_eq!(
+        s.game.players.get(PlayerId(0)).unwrap().faith.hundredths(),
+        faith + 1000
+    );
 }
 
 #[test]

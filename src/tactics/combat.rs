@@ -856,7 +856,7 @@ pub(crate) fn on_kill_snapshot(rules: &Ruleset, game: &mut Game, killer: &Unit, 
         game.players
             .get_mut(killer.owner)
             .unwrap()
-            .add_generated_faith(strength * 50);
+            .add_generated_faith(&rules.id, strength * 50);
     }
 }
 pub fn ignores_wounded_penalty(game: &Game, id: UnitId) -> bool {

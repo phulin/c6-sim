@@ -1082,7 +1082,7 @@ fn city_patron_goddess_targets_all_district_orders_until_a_specialty_district_co
     game.cities.get_mut(city).unwrap().production = Some(district_order("campus"));
     assert_eq!(query::production_yield(&rules, &game, city, 104), 104);
     let displayed = query::city_yields(&rules, &game, city).production;
-    game.players.get_mut(actor).unwrap().faith = 100_000;
+    game.players.get_mut(actor).unwrap().faith = 100_000.into();
     religion::apply(
         &rules,
         &mut game,
@@ -1225,7 +1225,7 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
         .unwrap()
         .item_production_modifiers = vec![rule];
     let rules = serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
-    game.players.get_mut(actor).unwrap().faith = 100_000;
+    game.players.get_mut(actor).unwrap().faith = 100_000.into();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     if let Some(command) = sim
         .player_view()

@@ -1592,7 +1592,7 @@ mod tests {
         let mut sim = Simulator::new(Arc::new(rules), sim.game).unwrap();
         let actor = sim.game.active_player;
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.faith = 100_000;
+        player.faith = 100_000.into();
         let city = player.cities[0];
         let city_data = sim.game.cities.get_mut(city).unwrap();
         let plot = city_data
@@ -1677,7 +1677,7 @@ mod tests {
         let actor = sim.game.active_player;
         let player = sim.game.players.get_mut(actor).unwrap();
         let city = player.cities[0];
-        player.faith = 100_000;
+        player.faith = 100_000.into();
         player.pantheon = Some("fertility_rites".into());
         player
             .civics
@@ -1856,7 +1856,7 @@ mod tests {
         let actor = sim.game.active_player;
         let faith = religion::pantheon_faith_cost(crate::environment::speed_percent(&sim.game));
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.faith = faith;
+        player.faith = faith.into();
         for unit in std::mem::take(&mut player.units) {
             sim.game.units.remove(unit);
         }

@@ -1359,7 +1359,7 @@ fn literature_prize_changes_concert_tourism_for_an_already_purchased_band() {
     let foreign = game.players.get(PlayerId(3)).unwrap().cities[0];
     let venue = district(&mut game, foreign, "theater_square", &["amphitheater"]);
     let player = game.players.get_mut(actor).unwrap();
-    player.faith = 500_000;
+    player.faith = 500_000.into();
     player.civics.insert("cold_war".into());
     let purchase = Command::Purchase {
         city,

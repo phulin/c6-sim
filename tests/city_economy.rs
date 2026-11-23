@@ -247,7 +247,7 @@ fn opening_feudalism_increases_current_faith_after_gold() {
     set_production(&mut sim, actor, city, Production::Unit("warrior".into()));
     prepare_opening_research(&mut sim, actor, ResearchKind::Civic, "feudalism");
     let p = sim.game.players.get(actor).unwrap();
-    let (opening_gold, opening_faith) = (p.gold.cents(), p.faith);
+    let (opening_gold, opening_faith) = (p.gold.cents(), p.faith.hundredths());
     let before = query::city_yields(&sim.rules, &sim.game, city);
     let upkeep = c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor);
 
@@ -256,7 +256,7 @@ fn opening_feudalism_increases_current_faith_after_gold() {
     let p = sim.game.players.get(actor).unwrap();
     assert!(p.civics.contains("feudalism"));
     assert_eq!(p.gold.cents() - opening_gold, before.gold - upkeep);
-    assert_eq!(p.faith - opening_faith, before.faith + 100);
+    assert_eq!(p.faith.hundredths() - opening_faith, before.faith + 100);
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn completed_shrine_supplies_faith_and_costs_gold_from_the_following_activation(
             assert!(before.faith >= shrine_faith);
         }
         let p = sim.game.players.get(actor).unwrap();
-        let (opening_gold, opening_faith) = (p.gold.cents(), p.faith);
+        let (opening_gold, opening_faith) = (p.gold.cents(), p.faith.hundredths());
         let unit_upkeep =
             c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor);
 
@@ -358,7 +358,7 @@ fn completed_shrine_supplies_faith_and_costs_gold_from_the_following_activation(
             p.gold.cents() - opening_gold,
             before.gold - unit_upkeep - expected_upkeep
         );
-        assert_eq!(p.faith - opening_faith, before.faith);
+        assert_eq!(p.faith.hundredths() - opening_faith, before.faith);
     }
 }
 

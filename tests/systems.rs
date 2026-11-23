@@ -268,7 +268,7 @@ fn passive_pressure_converts_a_one_population_city_and_spreads_in_source_order()
     game.cities.get_mut(holy).unwrap().districts.push(district);
     game.players.get_mut(actor).unwrap().cities.push(holy);
     game.players.get_mut(neighbor).unwrap().cities.push(target);
-    game.players.get_mut(actor).unwrap().faith = 20_000;
+    game.players.get_mut(actor).unwrap().faith = 20_000.into();
     let pantheon = SystemCommand::Religion(c6_sim::religion::Command::SelectPantheon {
         belief: "god_of_the_sea".into(),
     });

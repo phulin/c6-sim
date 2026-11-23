@@ -438,13 +438,16 @@ fn initiation_rites_scales_faith_and_fully_heals_the_clearing_unit() {
             _ => unreachable!(),
         };
         s.game.units.get_mut(id).unwrap().hp = 50;
-        let [a_faith, b_faith] = [A, B].map(|p| s.game.players.get(p).unwrap().faith);
+        let [a_faith, b_faith] = [A, B].map(|p| s.game.players.get(p).unwrap().faith.hundredths());
 
         s.execute(A, command).unwrap();
 
         assert!(!s.game.world.camps.contains_key(&plot));
-        assert_eq!(s.game.players.get(A).unwrap().faith, a_faith + faith_reward);
-        assert_eq!(s.game.players.get(B).unwrap().faith, b_faith);
+        assert_eq!(
+            s.game.players.get(A).unwrap().faith.hundredths(),
+            a_faith + faith_reward
+        );
+        assert_eq!(s.game.players.get(B).unwrap().faith.hundredths(), b_faith);
         assert_eq!(s.game.units.get(id).unwrap().hp, 100);
     }
 }
@@ -499,7 +502,7 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
     // CampCleared's historical trigger is intentionally evaluated in the later
     // research phase, not by the record() callback itself.
     let gold = s.game.players.get(A).unwrap().gold.cents();
-    let faith = s.game.players.get(A).unwrap().faith;
+    let faith = s.game.players.get(A).unwrap().faith.hundredths();
     let rng = s.game.rng.clone();
     s.game.units.get_mut(id).unwrap().hp = 50;
     assert!(c6_sim::tactics::clear_outpost(
@@ -512,7 +515,10 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
         s.game.players.get(A).unwrap().gold.cents(),
         gold + 50 * c6_sim::environment::speed_percent(&s.game) as i32
     );
-    assert_eq!(s.game.players.get(A).unwrap().faith, faith + 5000);
+    assert_eq!(
+        s.game.players.get(A).unwrap().faith.hundredths(),
+        faith + 5000
+    );
     assert_eq!(s.game.units.get(id).unwrap().hp, 100);
     assert_eq!(s.game.units.get(id).unwrap().movement, MovementPoints::ZERO);
     assert_eq!(

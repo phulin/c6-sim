@@ -276,7 +276,7 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
     let city = found(&mut s);
     let player = s.game.players.get_mut(A).unwrap();
     player.civics.insert("cold_war".into());
-    player.faith = 500000;
+    player.faith = 500000.into();
     configuration_fixture::repair(&mut s, A);
     let invalid = rock_bands::Command::Purchase {
         city: CityId(u32::MAX),
@@ -321,7 +321,7 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
             1
         );
         let p = run.game.players.get(A).unwrap();
-        assert_eq!(p.faith, 500000 - price);
+        assert_eq!(p.faith.hundredths(), 500000 - price);
         let bands = &run.game.systems.culture.rock_bands;
         let (&unit, band) = bands.bands.iter().next().unwrap();
         assert_eq!(bands.purchased[&A], 1);
@@ -386,7 +386,7 @@ fn band_presence_is_current_ownership_and_does_not_infer_from_purchase_history()
     let city = found(&mut s);
     let p = s.game.players.get_mut(A).unwrap();
     p.civics.insert("cold_war".into());
-    p.faith = 500000;
+    p.faith = 500000.into();
     let cmd = rock_bands::Command::Purchase {
         city,
         name: "Owned".into(),

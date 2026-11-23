@@ -1,7 +1,7 @@
 use c6_sim::{
     Command, Simulator,
     model::Terrain,
-    religion::{self, Command::SelectPantheon},
+    religion::{self, Command::SelectPantheon, FaithBalance},
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
@@ -53,7 +53,7 @@ fn pantheon_threshold_and_debit_use_saved_speed() {
         assert_eq!(religion::pantheon_faith_cost(percent), cost);
 
         let command = select_pantheon("god_of_the_sea");
-        sim.game.players.get_mut(actor).unwrap().faith = cost - 1;
+        sim.game.players.get_mut(actor).unwrap().faith = (cost - 1).into();
         let before = sim.snapshot_json().unwrap();
         let mut sim = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &before).unwrap();
         assert!(!sim.player_view().unwrap().allows(&command).unwrap());
@@ -65,17 +65,17 @@ fn pantheon_threshold_and_debit_use_saved_speed() {
         );
         assert_eq!(sim.snapshot_json().unwrap(), before);
 
-        sim.game.players.get_mut(actor).unwrap().faith = cost;
+        sim.game.players.get_mut(actor).unwrap().faith = cost.into();
         assert!(sim.player_view().unwrap().allows(&command).unwrap());
         assert_eq!(c6_sim::environment::speed_percent(&sim.game), percent);
         assert_eq!(sim.game.players.get(actor).unwrap().pantheon, None);
         assert!(sim.validate(actor, &command).is_ok());
         sim.execute(actor, command).unwrap();
         let player = sim.game.players.get(actor).unwrap();
-        assert_eq!(player.faith, 0);
+        assert_eq!(player.faith.hundredths(), 0);
         assert_eq!(player.pantheon.as_deref(), Some("god_of_the_sea"));
 
-        sim.game.players.get_mut(actor).unwrap().faith = cost;
+        sim.game.players.get_mut(actor).unwrap().faith = cost.into();
         let before = sim.snapshot_json().unwrap();
         let mut sim = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &before).unwrap();
         let second_choice = select_pantheon("divine_spark");
@@ -83,6 +83,23 @@ fn pantheon_threshold_and_debit_use_saved_speed() {
         assert!(sim.execute(actor, second_choice).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
     }
+}
+
+#[test]
+fn stock_pantheon_keeps_native_fraction_after_the_whole_faith_debit() {
+    let mut sim = simulator(GameSpeed::Standard);
+    let actor = sim.game.active_player;
+    let command = select_pantheon("god_of_the_sea");
+    sim.game.players.get_mut(actor).unwrap().faith = FaithBalance::from_raw_q8(25 * 256 - 1);
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+    assert!(sim.execute(actor, command.clone()).is_err());
+
+    sim.game.players.get_mut(actor).unwrap().faith = FaithBalance::from_raw_q8(25 * 256 + 1);
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
+    sim.execute(actor, command).unwrap();
+    assert_eq!(sim.game.players.get(actor).unwrap().faith.raw_q8(), 1);
 }
 
 #[test]
@@ -101,7 +118,7 @@ fn pantheon_deployment_is_checked_before_the_scaled_debit() {
         .unwrap();
     sim.execute(actor, found).unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.faith = 3_701;
+    player.faith = 3_701.into();
     let city = player.capital.unwrap();
     let center = sim.game.cities.get(city).unwrap().plot;
     let neighbors = sim.game.board.neighbors(center);
@@ -131,7 +148,7 @@ fn pantheon_deployment_is_checked_before_the_scaled_debit() {
     assert!(sim.player_view().unwrap().allows(&command).unwrap());
     let units_before = sim.game.units.len();
     sim.execute(actor, command).unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().faith, 1);
+    assert_eq!(sim.game.players.get(actor).unwrap().faith.hundredths(), 1);
     assert_eq!(sim.game.units.len(), units_before + 1);
     assert!(sim.game.units.iter().any(|(_, unit)| {
         unit.owner == actor && unit.kind == "settler" && unit.plot == deployment

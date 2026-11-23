@@ -561,10 +561,12 @@ fn new_district_faith_purchase_uses_the_operational_suguba_discount() {
     let plot = open_plot(&game, "campus");
     let item = Production::District {
         kind: "campus".into(),
-        plot, layout: Default::default() };
+        plot,
+        layout: Default::default(),
+    };
     let construction_cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
     let charge = construction_cost * 2 * 80 / 100;
-    game.players.get_mut(actor).unwrap().faith = charge;
+    game.players.get_mut(actor).unwrap().faith = charge.into();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let command = Command::Purchase {
         city,
@@ -578,7 +580,7 @@ fn new_district_faith_purchase_uses_the_operational_suguba_discount() {
     assert!(sim.player_view().unwrap().allows(&command).unwrap());
     assert!(sim.game.board.get(plot).unwrap().district.is_none());
     sim.execute(actor, command).unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().faith, 0);
+    assert_eq!(sim.game.players.get(actor).unwrap().faith.hundredths(), 0);
     let id = sim.game.board.get(plot).unwrap().district.unwrap();
     let district = sim.game.districts.get(id).unwrap();
     assert_eq!(district.construction, ConstructionStatus::Complete);

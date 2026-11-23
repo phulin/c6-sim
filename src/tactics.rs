@@ -715,7 +715,7 @@ fn finish_pillage(
     crate::civilization::enkidu::share_plunder(rules, game, effects.shared, reward, healing);
     let player = game.players.get_mut(actor).unwrap();
     player.gold.add_yield_cents(i64::from(reward.gold));
-    player.faith = player.faith.saturating_add(reward.faith);
+    player.faith.credit(&rules.id, reward.faith);
     crate::research::credit_direct_yields(rules, game, actor, reward.science, reward.culture);
     let u = game.units.get_mut(unit).unwrap();
     u.hp = u.hp.saturating_add(healing).min(100);

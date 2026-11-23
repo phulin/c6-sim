@@ -202,7 +202,7 @@ fn discovery_and_checked_execution_use_the_scaled_quote_for_both_currencies() {
                 let set_balance = |sim: &mut Simulator, amount| {
                     let player = sim.game.players.get_mut(actor).unwrap();
                     player.gold.set_cents(if faith { 0 } else { amount });
-                    player.faith = if faith { amount } else { 0 };
+                    player.faith = (if faith { amount } else { 0 }).into();
                 };
                 let advertised =
                     |sim: &Simulator| sim.player_view().unwrap().allows(&command).unwrap();
@@ -226,7 +226,7 @@ fn discovery_and_checked_execution_use_the_scaled_quote_for_both_currencies() {
                 let player = sim.game.players.get(actor).unwrap();
                 assert_eq!(
                     if faith {
-                        player.faith
+                        player.faith.hundredths()
                     } else {
                         player.gold.cents()
                     },
@@ -566,7 +566,7 @@ fn building_candidates_match_stock_and_authored_prices_in_both_catalog_modes() {
         for balances in [(gold - 1, faith), (gold, faith - 1), (gold, faith)] {
             let player = sim.game.players.get_mut(actor).unwrap();
             player.gold.set_cents(balances.0);
-            player.faith = balances.1;
+            player.faith = balances.1.into();
             let offers = |view: &PlayerView<'_>| {
                 [Currency::Gold, Currency::Faith].map(|currency| {
                     let method = ConstructionMethod::Purchase(currency);

@@ -405,7 +405,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             )?;
         }
         require(
-            p.faith >= 0
+            (rules.id == crate::content::STOCK_RULESET_ID || p.faith.can_afford(0))
                 && p.resources.values().all(|n| *n >= 0)
                 && p.great_people_points.values().all(|n| *n >= 0),
             "negative player progress or stock",

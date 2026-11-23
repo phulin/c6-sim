@@ -600,7 +600,7 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
     };
     player.policies.clear();
     let gold = player.gold.cents();
-    let faith = player.faith;
+    let faith = player.faith.hundredths();
     let plots: Vec<_> = sim.game.board.ids().take(4).collect();
     for (plot, kind) in [(plots[0], "mine"), (plots[1], "pasture")] {
         let tile = sim.game.board.get_mut(plot).unwrap();
@@ -631,7 +631,7 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
     }
     let player = sim.game.players.get(ACTOR).unwrap();
     assert_eq!(player.gold.cents(), gold + 5000);
-    assert_eq!(player.faith, faith + 2500);
+    assert_eq!(player.faith.hundredths(), faith + 2500);
     assert_eq!(player.civic_research.overflow, 2500);
     assert!(player.technologies.contains(goal));
     assert_eq!(player.research.overflow, 1500);
@@ -676,7 +676,7 @@ fn grand_masters_chapel_adds_fixed_faith_after_positive_pillage_rewards() {
         pillaged: false,
     });
     refresh_visibility(&sim.rules, &mut sim.game);
-    let faith = sim.game.players.get(ACTOR).unwrap().faith;
+    let faith = sim.game.players.get(ACTOR).unwrap().faith.hundredths();
     sim.execute(
         ACTOR,
         tactical(Command::Pillage {
@@ -686,7 +686,10 @@ fn grand_masters_chapel_adds_fixed_faith_after_positive_pillage_rewards() {
     )
     .unwrap();
     assert_eq!(sim.game.units.get(unit).unwrap().hp, 96);
-    assert_eq!(sim.game.players.get(ACTOR).unwrap().faith, faith + 1500);
+    assert_eq!(
+        sim.game.players.get(ACTOR).unwrap().faith.hundredths(),
+        faith + 1500
+    );
 
     let tile = sim.game.board.get_mut(ORIGIN).unwrap();
     tile.road = RouteTier::Railroad;
@@ -694,7 +697,7 @@ fn grand_masters_chapel_adds_fixed_faith_after_positive_pillage_rewards() {
     let player = sim.game.players.get(ACTOR).unwrap();
     let before = (
         player.gold.cents(),
-        player.faith,
+        player.faith.hundredths(),
         player.research.clone(),
         player.civic_research.clone(),
     );
@@ -711,7 +714,7 @@ fn grand_masters_chapel_adds_fixed_faith_after_positive_pillage_rewards() {
     assert_eq!(
         (
             player.gold.cents(),
-            player.faith,
+            player.faith.hundredths(),
             &player.research,
             &player.civic_research
         ),
@@ -838,7 +841,7 @@ fn direct_replacement_pillage_prefers_the_installed_award() {
         });
         refresh_visibility(&sim.rules, &mut sim.game);
 
-        let before = sim.game.players.get(ACTOR).unwrap().faith;
+        let before = sim.game.players.get(ACTOR).unwrap().faith.hundredths();
         sim.execute(
             ACTOR,
             tactical(Command::Pillage {
@@ -848,7 +851,7 @@ fn direct_replacement_pillage_prefers_the_installed_award() {
         )
         .unwrap();
         assert_eq!(
-            sim.game.players.get(ACTOR).unwrap().faith,
+            sim.game.players.get(ACTOR).unwrap().faith.hundredths(),
             before + expected
         );
         let improvement = sim

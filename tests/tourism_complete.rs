@@ -1854,7 +1854,7 @@ fn rock_band_purchase_uses_owned_city_deployment_and_name_constraint() {
         .unwrap()
         .civics
         .insert("cold_war".into());
-    game.players.get_mut(actor).unwrap().faith = 500_000;
+    game.players.get_mut(actor).unwrap().faith = 500_000.into();
     configuration_fixture::repair_state(&mut rules, &mut game, actor);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let sim = c6_sim::Simulator {
@@ -1903,7 +1903,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     let actor = PlayerId(0);
     {
         let p = g.players.get_mut(actor).unwrap();
-        p.faith = 500000;
+        p.faith = 500000.into();
         p.civics.insert("cold_war".into());
         p.civics.insert("cultural_hegemony".into());
         p.government = "democracy".into();
@@ -2293,7 +2293,7 @@ fn rock_band_stock_draw_uses_integer_weights_and_checks_high_stars_first() {
 fn purchase_test_band(rules: &Ruleset, game: &mut Game, city: CityId) -> UnitId {
     let owner = game.cities.get(city).unwrap().owner;
     let player = game.players.get_mut(owner).unwrap();
-    player.faith = 100_000;
+    player.faith = 100_000.into();
     player.civics.insert("cold_war".into());
     let purchase = Command::Purchase {
         city,

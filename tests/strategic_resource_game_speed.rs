@@ -71,7 +71,7 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
     .unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
     player.gold.set_cents(1_000_000);
-    player.faith = 1_000_000;
+    player.faith = 1_000_000.into();
     let city = player.cities[0];
     (sim, actor, city)
 }

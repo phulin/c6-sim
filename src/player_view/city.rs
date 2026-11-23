@@ -9,7 +9,7 @@ impl PlayerView<'_> {
 
     /// The active player's stored Faith balance, in hundredths of Faith.
     pub fn faith(&self) -> i32 {
-        self.player.faith
+        self.player.faith.hundredths()
     }
 
     /// Stored tile locks, border progress, and specialist assignments for an owned city.
@@ -67,7 +67,7 @@ mod tests {
         let missing = CityId(u32::MAX);
         let player = game.players.get_mut(actor).unwrap();
         player.gold.set_cents(5823);
-        player.faith = 479;
+        player.faith = 479.into();
         let stored = &mut game.systems.city_economy.cities;
         stored.insert(
             owned,

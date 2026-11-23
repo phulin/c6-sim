@@ -229,7 +229,7 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             let c = control.game.players.get(actor).unwrap();
             Yields {
                 gold: p.gold.cents() - c.gold.cents(),
-                faith: p.faith - c.faith,
+                faith: p.faith.hundredths() - c.faith.hundredths(),
                 science: p.research.invested("pottery") - c.research.invested("pottery"),
                 culture: p.civic_research.invested("code_of_laws")
                     - c.civic_research.invested("code_of_laws"),
@@ -362,7 +362,7 @@ fn festival_rewards_follow_patronage_and_overflow_starts_the_next_copy() {
             expires: sim.game.turn + 10,
         });
     }
-    let before_faith = sim.game.players.get(actor).unwrap().faith;
+    let before_faith = sim.game.players.get(actor).unwrap().faith.hundredths();
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
     production::add(&sim.rules, &mut sim.game, city, cost + 123).unwrap();
     assert!(complete_city_production(
@@ -375,7 +375,7 @@ fn festival_rewards_follow_patronage_and_overflow_starts_the_next_copy() {
     assert_eq!(p.great_people_points.get("writer"), None);
     assert_eq!(p.great_people_points["artist"], 1_000);
     assert_eq!(p.great_people_points["musician"], 500);
-    assert_eq!(p.faith, before_faith);
+    assert_eq!(p.faith.hundredths(), before_faith);
     assert_eq!(p.civic_research.invested("code_of_laws"), 0);
     let c = sim.game.cities.get(city).unwrap();
     assert_eq!(c.completed_projects[key], 1);
@@ -574,7 +574,7 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
         let player = sim.game.players.get(actor).unwrap();
         let pre_award = (
             player.gold.cents(),
-            player.faith,
+            player.faith.hundredths(),
             player.great_people_points.clone(),
         );
         for (times, loyalty) in [
@@ -607,7 +607,7 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
         assert_eq!(
             (
                 player.gold.cents(),
-                player.faith,
+                player.faith.hundredths(),
                 player.great_people_points.clone()
             ),
             pre_award

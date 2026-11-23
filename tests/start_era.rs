@@ -124,7 +124,7 @@ fn every_start_era_initializes_a_valid_deterministic_opening_with_prior_civic_re
             player.gold.cents(),
             gold * 100 - c6_sim::unit_economy::total_gold_maintenance(&rules, &game, ACTOR)
         );
-        assert_eq!(player.faith, faith * 100);
+        assert_eq!(player.faith.hundredths(), faith * 100);
         assert_eq!(player.unassigned_envoys, envoys);
         assert_eq!(
             (player.governor_titles, player.governor_titles_spent),

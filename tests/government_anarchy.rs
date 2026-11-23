@@ -459,7 +459,7 @@ fn project_completion_rewards_suppressed_but_points_and_callback_survive() {
     ));
     let p = s.game.players.get(actor).unwrap();
     assert_eq!(p.gold.cents(), gold);
-    assert_eq!(p.faith, 0);
+    assert_eq!(p.faith.hundredths(), 0);
     assert_eq!(p.great_people_points["great_scientist"], 100);
     assert_eq!(
         s.game.cities.get(city).unwrap().completed_projects["test_project"],
@@ -557,7 +557,7 @@ fn maintenance_strategic_upkeep_and_stored_investments_survive() {
     let p = s.game.players.get_mut(actor).unwrap();
     p.resources.insert("iron".into(), 10);
     p.research.investments.insert("pottery".into(), 1234);
-    p.faith = 1000;
+    p.faith = 1000.into();
     production::add(&s.rules, &mut s.game, city, 2345).unwrap();
     return_chiefdom(&mut s);
     let gold = s.game.players.get(actor).unwrap().gold.cents();
@@ -567,7 +567,7 @@ fn maintenance_strategic_upkeep_and_stored_investments_survive() {
     end(&mut s);
     let p = s.game.players.get(actor).unwrap();
     assert_eq!(p.gold.cents(), gold - maintenance);
-    assert_eq!(p.faith, 1000);
+    assert_eq!(p.faith.hundredths(), 1000);
     assert_eq!(p.resources["iron"], 8);
     assert_eq!(p.research.investments["pottery"], 1234);
     assert!(production::progress(&s.game, city) > 2345);

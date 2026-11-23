@@ -3,6 +3,7 @@ mod apostle_decisions;
 mod beliefs;
 mod choices;
 mod effects;
+mod faith;
 mod founding;
 mod promotions;
 mod purchase;
@@ -18,6 +19,7 @@ pub(crate) use beliefs::{
 pub(crate) use choices::Choices;
 pub use choices::Scope as DecisionScope;
 pub use effects::*;
+pub use faith::FaithBalance;
 pub(crate) use founding::{FoundReligionPlan, PantheonPlan};
 pub(crate) use promotions::unacquired_promotion_choices;
 pub(crate) use promotions::{
@@ -2019,9 +2021,13 @@ pub(crate) fn credit_recurring_faith(
     founder: i32,
     percent: i32,
 ) {
-    player.add_generated_faith_saturating(alliance);
-    player.add_generated_faith_saturating(crate::query::apply_percent(founder, percent));
-    player.faith = player.faith.max(0);
+    player
+        .faith
+        .add_hundredths(player.generated_income(alliance));
+    player
+        .faith
+        .add_hundredths(player.generated_income(crate::query::apply_percent(founder, percent)));
+    player.faith.floor_at_zero();
 }
 /// Pure founder income; Science/Culture are sampled with ordinary settlement inputs.
 pub fn founder_recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -> Yields {

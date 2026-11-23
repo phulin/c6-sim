@@ -42,15 +42,12 @@ impl crate::model::Player {
     pub(crate) fn add_generated_gold(&mut self, amount: i32) {
         self.add_generated_gold_saturating(amount);
     }
-    pub(crate) fn add_generated_faith(&mut self, amount: i32) {
-        self.faith += self.generated_income(amount);
+    pub(crate) fn add_generated_faith(&mut self, ruleset_id: &str, amount: i32) {
+        self.faith.credit(ruleset_id, self.generated_income(amount));
     }
     pub(crate) fn add_generated_gold_saturating(&mut self, amount: i32) {
         self.gold
             .add_yield_cents(i64::from(self.generated_income(amount)));
-    }
-    pub(crate) fn add_generated_faith_saturating(&mut self, amount: i32) {
-        self.faith = self.faith.saturating_add(self.generated_income(amount));
     }
 }
 pub fn initial_history(name: &str) -> GovernmentHistory {

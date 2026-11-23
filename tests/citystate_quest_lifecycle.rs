@@ -697,7 +697,7 @@ fn stock_pass_leaves_the_quest_until_a_great_person_is_recruited() {
     assert!(player.cities.is_empty());
     player.great_people_points.clear();
     player.gold.set_cents(0);
-    player.faith = 0;
+    player.faith = 0.into();
     assert!(great_person_offer(&s, A, class));
     issue(&mut s, A, quest.clone());
     assert_eq!(pending(&s, A), Some(&quest));

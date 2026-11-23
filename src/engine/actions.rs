@@ -500,9 +500,9 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             };
             require(
                 match currency {
-                    Currency::Gold => p.gold.cents(),
-                    Currency::Faith => p.faith,
-                } >= currency_cost,
+                    Currency::Gold => p.gold.cents() >= currency_cost,
+                    Currency::Faith => p.faith.can_afford(currency_cost),
+                },
                 "insufficient currency",
             )?;
             return Ok(PreparedAction::Purchase {
@@ -1353,7 +1353,7 @@ pub(super) fn apply(
                 .expect("purchase quote is still funded");
             match currency {
                 Currency::Gold => p.gold.spend_cents(currency_cost),
-                Currency::Faith => p.faith -= currency_cost,
+                Currency::Faith => p.faith.spend(currency_cost),
             }
             if resource_payment.is_some() {
                 crate::resources::note_resource_owner_change(game, actor);
@@ -3021,7 +3021,7 @@ pub(super) fn complete_production(
             let d = &rules.projects[k];
             let p = game.players.get_mut(actor).unwrap();
             p.add_generated_gold(d.completion_yields.gold);
-            p.add_generated_faith(d.completion_yields.faith);
+            p.add_generated_faith(&rules.id, d.completion_yields.faith);
             crate::production::district_projects::award_points(rules, game, actor, d);
             research::credit_yields(
                 rules,

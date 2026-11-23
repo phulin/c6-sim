@@ -237,7 +237,7 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         .expect("met players can propose a treaty");
     sim.execute(actor, offer).unwrap();
     assert_eq!(sim.game.systems.diplomacy.offers.len(), 1);
-    sim.game.players.get_mut(actor).unwrap().faith = 2500;
+    sim.game.players.get_mut(actor).unwrap().faith = 2500.into();
     sim.game.world.era = c6_sim::model::Era::Classical;
     sim.game
         .systems

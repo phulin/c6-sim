@@ -2121,7 +2121,7 @@ fn sea_rise_removes_sites_and_releases_camp_units_without_a_reward() {
                 (
                     id,
                     player.gold.cents(),
-                    player.faith,
+                    player.faith.hundredths(),
                     player.era_score,
                     player.units.clone(),
                 )

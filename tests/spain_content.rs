@@ -985,7 +985,7 @@ fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_e
     let rng = s.game.rng.clone();
     assert_eq!(resumed.snapshot_json().unwrap(), snapshot);
     let before = (
-        s.game.players.get(A).unwrap().faith,
+        s.game.players.get(A).unwrap().faith.hundredths(),
         s.game.players.get(A).unwrap().gold.cents(),
     );
     s.execute(A, Command::EndTurn).unwrap();
@@ -993,7 +993,7 @@ fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_e
     assert_eq!(s.snapshot_json().unwrap(), resumed.snapshot_json().unwrap());
     assert_eq!(
         (
-            s.game.players.get(A).unwrap().faith,
+            s.game.players.get(A).unwrap().faith.hundredths(),
             s.game.players.get(A).unwrap().gold.cents()
         ),
         before
@@ -1034,7 +1034,7 @@ fn mission_definition_pillage_scales_and_credits_faith_during_anarchy() {
                 p.policies.clear();
             }
             let expected = tactics::scaled_pillage_amount(&r, &g, A, amount);
-            let before = g.players.get(A).unwrap().faith;
+            let before = g.players.get(A).unwrap().faith.hundredths();
             let rng = g.rng.clone();
             let mut s = Simulator {
                 rules: Arc::new(r),
@@ -1069,7 +1069,10 @@ fn mission_definition_pillage_scales_and_credits_faith_during_anarchy() {
                     .unwrap()
                     .pillaged
             );
-            assert_eq!(s.game.players.get(A).unwrap().faith - before, expected);
+            assert_eq!(
+                s.game.players.get(A).unwrap().faith.hundredths() - before,
+                expected
+            );
             assert_eq!(s.game.rng, rng);
             let mut removed = (*s.rules).clone();
             removed.improvements.get_mut(kind).unwrap().pillage_reward = None;
@@ -1283,7 +1286,7 @@ fn mission_pillage_damages_with_an_omitted_or_zero_reward() {
             unit: id,
             target: tactics::PillageTarget::Improvement,
         }));
-        let faith = s.game.players.get(A).unwrap().faith;
+        let faith = s.game.players.get(A).unwrap().faith.hundredths();
         s.execute(A, command).unwrap();
         assert!(
             s.game
@@ -1296,7 +1299,7 @@ fn mission_pillage_damages_with_an_omitted_or_zero_reward() {
                 .pillaged
         );
         assert!(s.game.units.get(id).unwrap().movement < MovementPoints::from_whole(4));
-        assert_eq!(s.game.players.get(A).unwrap().faith, faith);
+        assert_eq!(s.game.players.get(A).unwrap().faith.hundredths(), faith);
     }
 }
 
@@ -1555,7 +1558,8 @@ fn worked_mission_collected_in_actual_owner_settlement() {
     owner_activation::next_activation(&mut s, A);
     owner_activation::next_activation(&mut control, A);
     assert_eq!(
-        s.game.players.get(A).unwrap().faith - control.game.players.get(A).unwrap().faith,
+        s.game.players.get(A).unwrap().faith.hundredths()
+            - control.game.players.get(A).unwrap().faith.hundredths(),
         400
     );
     let progress = |game: &Game| {

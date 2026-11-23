@@ -788,7 +788,7 @@ fn grand_masters_chapel_quotes_follow_pillage_across_cities() {
         .install("grand_masters_chapel".into());
     let item = Production::Unit("warrior".into());
     let base = s.rules.units["warrior"].cost * 2;
-    s.game.players.get_mut(actor).unwrap().faith = base;
+    s.game.players.get_mut(actor).unwrap().faith = base.into();
 
     for pillaged in [false, true] {
         s.game
@@ -1326,7 +1326,7 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
         {
             let player = s.game.players.get_mut(PlayerId(0)).unwrap();
             player.gold.set_cents(cost);
-            player.faith = cost;
+            player.faith = cost.into();
         }
         s.execute(
             PlayerId(0),
@@ -1342,7 +1342,7 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
             if currency == Currency::Gold {
                 player.gold.cents()
             } else {
-                player.faith
+                player.faith.hundredths()
             },
             0
         );
@@ -1546,7 +1546,7 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
     let item = Production::Unit("missionary".into());
     let cost = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, true).unwrap();
     assert_eq!(cost, s.rules.units["missionary"].faith_cost * 85 / 100);
-    s.game.players.get_mut(PlayerId(0)).unwrap().faith = cost;
+    s.game.players.get_mut(PlayerId(0)).unwrap().faith = cost.into();
     s.execute(
         PlayerId(0),
         Command::System(SystemCommand::Religion(
@@ -1557,7 +1557,10 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
         )),
     )
     .unwrap();
-    assert_eq!(s.game.players.get(PlayerId(0)).unwrap().faith, 0);
+    assert_eq!(
+        s.game.players.get(PlayerId(0)).unwrap().faith.hundredths(),
+        0
+    );
     assert!(s.game.units.iter().any(|(_, u)| u.kind == "missionary"));
     assert_eq!(
         s.game.systems.religion.purchase_counts[&PlayerId(0)]["missionary"],
@@ -1593,13 +1596,16 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
                 culture::Command::PurchaseNaturalist { city: c },
             ))
         };
-        s.game.players.get_mut(PlayerId(0)).unwrap().faith = cost - 1;
+        s.game.players.get_mut(PlayerId(0)).unwrap().faith = (cost - 1).into();
         let before = s.snapshot_json().unwrap();
         assert!(s.execute(PlayerId(0), command.clone()).is_err());
         assert_eq!(s.snapshot_json().unwrap(), before);
-        s.game.players.get_mut(PlayerId(0)).unwrap().faith = cost;
+        s.game.players.get_mut(PlayerId(0)).unwrap().faith = cost.into();
         s.execute(PlayerId(0), command).unwrap();
-        assert_eq!(s.game.players.get(PlayerId(0)).unwrap().faith, 0);
+        assert_eq!(
+            s.game.players.get(PlayerId(0)).unwrap().faith.hundredths(),
+            0
+        );
         assert!(
             s.game
                 .units

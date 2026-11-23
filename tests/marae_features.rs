@@ -273,10 +273,7 @@ fn captured_marae_normalizes_to_recipient_amphitheater() {
     assert_eq!(culture::tourism_sources(&r, &g, PlayerId(1)).secular, 0);
     fly(&mut g, PlayerId(1));
     assert_eq!(culture::tourism_sources(&r, &g, PlayerId(1)).secular, 0);
-    assert_eq!(
-        traits::contextual_plot_yields(&r, &g, PlotId(66)).faith,
-        0
-    );
+    assert_eq!(traits::contextual_plot_yields(&r, &g, PlotId(66)).faith, 0);
 }
 
 #[test]
@@ -389,7 +386,7 @@ fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() 
     )
     .unwrap();
     let yields = query::city_yields(&sim.rules, &sim.game, city);
-    let faith = sim.game.players.get(actor).unwrap().faith;
+    let faith = sim.game.players.get(actor).unwrap().faith.hundredths();
     let gold = sim.game.players.get(actor).unwrap().gold.cents();
     let theater_square_upkeep = sim.rules.districts["theater_square"].maintenance;
     let lifetime_culture = sim
@@ -415,7 +412,7 @@ fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() 
         .unwrap_or(0);
     next_activation(&mut sim, actor);
     assert_eq!(
-        sim.game.players.get(actor).unwrap().faith - faith,
+        sim.game.players.get(actor).unwrap().faith.hundredths() - faith,
         yields.faith
     );
     assert_eq!(

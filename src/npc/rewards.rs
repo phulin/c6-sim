@@ -197,12 +197,13 @@ fn eligible_rewards(
             );
         }
         for (amount, weight, turn) in [(100i32, 15, 60u32), (60, 30, 40), (20, 55, 20)] {
-            add(
-                Faith,
-                weight,
-                turn,
-                Fixed(Reward::Faith(amount.saturating_mul(speed as i32))),
-            );
+            let cents = amount.saturating_mul(speed as i32);
+            let cents = if rules.id == crate::content::STOCK_RULESET_ID {
+                cents / 100 * 100
+            } else {
+                cents
+            };
+            add(Faith, weight, turn, Fixed(Reward::Faith(cents)));
         }
         if crate::culture::can_create_relic(game, actor, Some(city)) {
             add(
@@ -410,7 +411,10 @@ fn apply_fixed(rules: &Ruleset, game: &mut Game, actor: PlayerId, reward: &Rewar
         .expect("validated reward recipient");
     match reward {
         Reward::Gold(amount) => p.add_generated_gold_saturating(*amount),
-        Reward::Faith(amount) => p.add_generated_faith_saturating(*amount),
+        Reward::Faith(amount) if rules.id == crate::content::STOCK_RULESET_ID => {
+            p.faith.credit(&rules.id, *amount);
+        }
+        Reward::Faith(amount) => p.add_generated_faith(&rules.id, *amount),
         Reward::Envoy => p.unassigned_envoys = p.unassigned_envoys.saturating_add(1),
         Reward::Favor(amount) => crate::congress::add_favor(game, actor, *amount),
         Reward::GovernorTitle => p.grant_governor_titles(rules, 1),
@@ -487,6 +491,37 @@ fn settle_village(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stock_village_faith_is_whole_and_bypasses_anarchy() {
+        let rules = Ruleset::stock();
+        let mut game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
+        game.systems.environment.speed_percent = 67;
+        game.turn = 20;
+        let actor = game.active_player;
+        let city = game.cities.insert(crate::model::City {
+            owner: actor,
+            plot: PlotId(0),
+            ..Default::default()
+        });
+        let player = game.players.get_mut(actor).unwrap();
+        player.cities.push(city);
+        player.faith = crate::religion::FaithBalance::from_raw_q8(1);
+        player.government_phase = crate::government::GovernmentPhase::Anarchy {
+            remaining_owner_settlements: 1,
+        };
+        let options = eligible_rewards(&rules, &game, actor, None, PlotId(0));
+        let reward = &options[&RewardCategory::Faith][0].1;
+        let Grant::Fixed(Reward::Faith(amount)) = reward else {
+            panic!("faith reward pool contains an unrelated reward");
+        };
+        assert_eq!(*amount, 1_300);
+        apply_fixed(&rules, &mut game, actor, &Reward::Faith(*amount));
+        assert_eq!(
+            game.players.get(actor).unwrap().faith.raw_q8(),
+            13 * 256 + 1
+        );
+    }
 
     #[test]
     fn village_strategic_reward_skips_full_resources_and_grants_the_full_scaled_amount() {

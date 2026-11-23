@@ -37,7 +37,7 @@ fn fixture() -> (Ruleset, Game, CityId) {
         p.capital = None;
         p.visible = plots.clone().into();
         p.gold.set_cents(1_000_000);
-        p.faith = 1_000_000;
+        p.faith = 1_000_000.into();
         p.civilization = "rome".into();
         p.leader = "trajan".into();
     }
@@ -1713,15 +1713,15 @@ fn alfred_nobel_scales_lifetime_recruitment_credit_at_activation() {
             let mut sim = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
             let player = sim.game.players.get_mut(actor).unwrap();
             player.gold.set_cents(gold - 1);
-            player.faith = faith - 1;
+            player.faith = (faith - 1).into();
             let command = stacking_command(Command::Recruit { class, payment });
             assert!(sim.execute(actor, command.clone()).is_err());
             let player = sim.game.players.get_mut(actor).unwrap();
             player.gold.set_cents(funds.0);
-            player.faith = funds.1;
+            player.faith = funds.1.into();
             sim.execute(actor, command).unwrap();
             let player = sim.game.players.get(actor).unwrap();
-            assert_eq!((player.gold.cents(), player.faith), remaining);
+            assert_eq!((player.gold.cents(), player.faith.hundredths()), remaining);
             assert!(sim.game.systems.culture.claimed.contains(&next.id));
         }
     }
@@ -1790,7 +1790,7 @@ fn stock_patronage_quotes_and_debits_the_same_whole_currency() {
         let command = stacking_command(Command::Recruit { class, payment });
         let player = sim.game.players.get_mut(actor).unwrap();
         player.gold.set_cents(gold.saturating_sub(1));
-        player.faith = faith.saturating_sub(1);
+        player.faith = faith.saturating_sub(1).into();
         let before = sim.snapshot_json().unwrap();
         assert!(
             !sim.player_view()
@@ -1804,7 +1804,7 @@ fn stock_patronage_quotes_and_debits_the_same_whole_currency() {
 
         let player = sim.game.players.get_mut(actor).unwrap();
         player.gold.set_cents(gold);
-        player.faith = faith;
+        player.faith = faith.into();
         assert!(
             sim.player_view()
                 .unwrap()
@@ -1814,7 +1814,7 @@ fn stock_patronage_quotes_and_debits_the_same_whole_currency() {
         );
         sim.execute(actor, command).unwrap();
         let player = sim.game.players.get(actor).unwrap();
-        assert_eq!((player.gold.cents(), player.faith), (0, 0));
+        assert_eq!((player.gold.cents(), player.faith.hundredths()), (0, 0));
         assert_eq!(player.great_people_points.get_class(class), Some(&50));
         assert!(sim.game.systems.culture.claimed.contains(&candidate.id));
         assert_eq!(
@@ -1915,7 +1915,7 @@ fn stock_patronage_discounts_apply_in_native_currency_units() {
 
     let player = sim.game.players.get_mut(actor).unwrap();
     player.great_people_points.insert_class(class, 6_050);
-    player.faith = 11_300;
+    player.faith = 11_300.into();
     assert_eq!(
         culture::faith_patronage_cost(&sim.rules, &sim.game, actor, candidate),
         11_300
@@ -1929,7 +1929,7 @@ fn stock_patronage_discounts_apply_in_native_currency_units() {
     )
     .unwrap();
     let player = sim.game.players.get(actor).unwrap();
-    assert_eq!(player.faith, 0);
+    assert_eq!(player.faith.hundredths(), 0);
     assert_eq!(player.great_people_points.get_class(class), Some(&50));
 }
 
@@ -2172,10 +2172,10 @@ fn race_rng_cost_snapshot_pass_discount_and_patronage_consumption() {
         payment: culture::Payment::Faith,
     };
     culture::validate(&r, &g, PlayerId(1), &cmd).unwrap();
-    let faith = g.players.get(PlayerId(1)).unwrap().faith;
+    let faith = g.players.get(PlayerId(1)).unwrap().faith.hundredths();
     culture::apply(&r, &mut g, PlayerId(1), cmd);
     assert_eq!(
-        g.players.get(PlayerId(1)).unwrap().faith,
+        g.players.get(PlayerId(1)).unwrap().faith.hundredths(),
         faith - (15000 + 3800 * 10)
     );
     assert_eq!(
@@ -3245,7 +3245,7 @@ fn unneeded_prophet_earnings_convert_during_the_next_faith_settlement() {
     player.civilization = "brazil".into();
     player.leader = "pedro_ii".into();
     player.technologies.insert("astrology".into());
-    let start_faith = player.faith;
+    let start_faith = player.faith.hundredths();
     let key = "holy_site_prayers";
     let prayer_points = 1_000;
     let holy_site_points =
@@ -3259,7 +3259,7 @@ fn unneeded_prophet_earnings_convert_during_the_next_faith_settlement() {
     culture::on_player_turn(&rules, &mut game, actor);
     complete_great_people_project(&rules, &mut game, city, key);
     let player = game.players.get_mut(actor).unwrap();
-    assert_eq!(player.faith, start_faith);
+    assert_eq!(player.faith.hundredths(), start_faith);
     assert_eq!(
         player.great_people_points["prophet"],
         holy_site_points + prayer_points
@@ -3285,7 +3285,7 @@ fn unneeded_prophet_earnings_convert_during_the_next_faith_settlement() {
     let player = sim.game.players.get(actor).unwrap();
     let banked = 137 + cost / 5;
     assert_eq!(player.great_people_points["prophet"], banked);
-    assert_eq!(player.faith, start_faith);
+    assert_eq!(player.faith.hundredths(), start_faith);
 
     let era = sim.game.systems.environment.eras.entry(actor).or_default();
     era.age = Age::Golden;
@@ -3293,7 +3293,7 @@ fn unneeded_prophet_earnings_convert_during_the_next_faith_settlement() {
     sim.game = serde_json::from_str(&serde_json::to_string(&sim.game).unwrap()).unwrap();
     culture::on_player_turn(&sim.rules, &mut sim.game, actor);
     assert_eq!(
-        sim.game.players.get(actor).unwrap().faith,
+        sim.game.players.get(actor).unwrap().faith.hundredths(),
         start_faith + holy_site_points + prayer_points
     );
     environment::on_player_turn(&sim.rules, &mut sim.game, actor);
@@ -3301,7 +3301,7 @@ fn unneeded_prophet_earnings_convert_during_the_next_faith_settlement() {
     let player = sim.game.players.get_mut(actor).unwrap();
     let first_conversion = start_faith + holy_site_points + prayer_points + 400;
     let new_earnings = holy_site_points + prayer_points;
-    assert_eq!(player.faith, first_conversion);
+    assert_eq!(player.faith.hundredths(), first_conversion);
     assert_eq!(player.great_people_points["prophet"], banked + new_earnings);
 
     player.government_phase = GovernmentPhase::Anarchy {
@@ -3311,7 +3311,7 @@ fn unneeded_prophet_earnings_convert_during_the_next_faith_settlement() {
     complete_great_people_project(&sim.rules, &mut sim.game, city, key);
     let player = sim.game.players.get_mut(actor).unwrap();
     let anarchy_earnings = holy_site_points + prayer_points;
-    assert_eq!(player.faith, first_conversion);
+    assert_eq!(player.faith.hundredths(), first_conversion);
     assert_eq!(
         player.great_people_points["prophet"],
         banked + new_earnings + anarchy_earnings
@@ -3320,7 +3320,7 @@ fn unneeded_prophet_earnings_convert_during_the_next_faith_settlement() {
     player.government_phase = GovernmentPhase::Stable;
     culture::on_player_turn(&sim.rules, &mut sim.game, actor);
     assert_eq!(
-        sim.game.players.get(actor).unwrap().faith,
+        sim.game.players.get(actor).unwrap().faith.hundredths(),
         first_conversion + anarchy_earnings
     );
 }
@@ -3356,7 +3356,7 @@ fn great_person_awards_score_actual_points_even_after_the_race_is_exhausted() {
     player
         .great_people_points
         .insert("scientist".into(), i32::MAX - 37);
-    let start_faith = player.faith;
+    let start_faith = player.faith.hundredths();
     game.systems.congress.scored.push(ScoredCompetition {
         kind: ScoredKind::WorldsFair,
         opened: game.turn,
@@ -3369,7 +3369,7 @@ fn great_person_awards_score_actual_points_even_after_the_race_is_exhausted() {
     complete_great_people_project(&rules, &mut game, city, key);
     let player = game.players.get(actor).unwrap();
     assert_eq!(player.great_people_points["scientist"], i32::MAX);
-    assert_eq!(player.faith, start_faith);
+    assert_eq!(player.faith.hundredths(), start_faith);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 370);
 
     game.systems.culture.claimed.insert(candidate.id.clone());
@@ -3388,7 +3388,7 @@ fn great_person_awards_score_actual_points_even_after_the_race_is_exhausted() {
         player.great_people_points["scientist"],
         converted_income + 1_000
     );
-    assert_eq!(player.faith, start_faith + 1_000);
+    assert_eq!(player.faith.hundredths(), start_faith + 1_000);
     assert_eq!(
         game.systems.congress.scored[0].scores[&actor],
         370 + i64::from(converted_income + 1_000) * 10
@@ -3396,7 +3396,10 @@ fn great_person_awards_score_actual_points_even_after_the_race_is_exhausted() {
 
     culture::on_player_turn(&rules, &mut game, actor);
     let player = game.players.get(actor).unwrap();
-    assert_eq!(player.faith, start_faith + 2_000 + converted_income);
+    assert_eq!(
+        player.faith.hundredths(),
+        start_faith + 2_000 + converted_income
+    );
 }
 
 #[test]
@@ -3411,7 +3414,7 @@ fn congress_can_block_recurring_and_project_points_for_a_class() {
     player.technologies.insert("writing".into());
     let government = rules.governments.get_mut(&player.government).unwrap();
     government.abilities.great_people_percent = 15;
-    let faith = player.faith;
+    let faith = player.faith.hundredths();
     assert!(culture::great_people_points_per_turn(&rules, &game, actor)[&class] > 0);
     game.systems.congress.active.push(Enactment {
         resolution: Resolution::Patronage,
@@ -3428,7 +3431,7 @@ fn congress_can_block_recurring_and_project_points_for_a_class() {
     complete_great_people_project(&rules, &mut game, city, key);
     let player = game.players.get(actor).unwrap();
     assert_eq!(player.great_people_points.get(class.key()), None);
-    assert_eq!(player.faith, faith);
+    assert_eq!(player.faith.hundredths(), faith);
 }
 
 #[test]
@@ -3450,7 +3453,7 @@ fn temporary_prophet_deployment_block_still_earns_points() {
     let player = game.players.get_mut(actor).unwrap();
     player.units.push(unit);
     player.great_people_points.insert("prophet".into(), cost);
-    let starting_faith = player.faith;
+    let starting_faith = player.faith.hundredths();
     let recurring = culture::great_people_points_per_turn(&rules, &game, actor)[&Class::Prophet];
     let recruit = Command::Recruit {
         class: Class::Prophet,
@@ -3460,6 +3463,6 @@ fn temporary_prophet_deployment_block_still_earns_points() {
     assert!(c6_sim::query::deployment_plot(&rules, &game, city, "great_prophet").is_none());
     culture::on_player_turn(&rules, &mut game, actor);
     let player = game.players.get(actor).unwrap();
-    assert_eq!(player.faith, starting_faith);
+    assert_eq!(player.faith.hundredths(), starting_faith);
     assert_eq!(player.great_people_points["prophet"], cost + recurring);
 }

@@ -84,7 +84,7 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, DistrictId) {
         .extend(["nationalism".into(), "mobilization".into()]);
     p.technologies.insert("sailing".into());
     p.gold.set_cents(10_000_000);
-    p.faith = 10_000_000;
+    p.faith = 10_000_000.into();
     configuration_fixture::repair(&mut s, a);
     (s, city, district)
 }
@@ -335,12 +335,15 @@ fn nihang_faith_recruitment_uses_the_stock_basis_at_every_rank() {
                 })
                 .unwrap()
         );
-        s.game.players.get_mut(actor).unwrap().faith = price - 1;
+        s.game.players.get_mut(actor).unwrap().faith = (price - 1).into();
         assert!(!s.player_view().unwrap().allows(&command).unwrap());
         assert!(s.execute(actor, command.clone()).is_err());
-        assert_eq!(s.game.players.get(actor).unwrap().faith, price - 1);
+        assert_eq!(
+            s.game.players.get(actor).unwrap().faith.hundredths(),
+            price - 1
+        );
 
-        s.game.players.get_mut(actor).unwrap().faith = price;
+        s.game.players.get_mut(actor).unwrap().faith = price.into();
         let view = s.player_view().unwrap();
         assert_eq!(
             view.construction_candidates(city, ConstructionCategory::Units, method)
@@ -357,7 +360,7 @@ fn nihang_faith_recruitment_uses_the_stock_basis_at_every_rank() {
             Some(price)
         );
         s.execute(actor, command).unwrap();
-        assert_eq!(s.game.players.get(actor).unwrap().faith, 0);
+        assert_eq!(s.game.players.get(actor).unwrap().faith.hundredths(), 0);
         let id = s
             .game
             .units
@@ -912,14 +915,17 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
         }
     }
 
-    let before = s.game.players.get(actor).unwrap().faith;
+    let before = s.game.players.get(actor).unwrap().faith.hundredths();
     let faith_purchase = Command::Purchase {
         city,
         item: order("warrior", UnitFormation::ArmyOrArmada),
         currency: Currency::Faith,
     };
     s.execute(actor, faith_purchase).unwrap();
-    assert_eq!(s.game.players.get(actor).unwrap().faith, before - 160);
+    assert_eq!(
+        s.game.players.get(actor).unwrap().faith.hundredths(),
+        before - 160
+    );
 }
 
 #[test]
@@ -978,18 +984,18 @@ fn stock_formation_training_and_currency_share_the_city_production_basis() {
                 item: item.clone(),
                 currency,
             };
-            let set_balance = |player: &mut Player, amount| {
-                if is_faith {
-                    player.faith = amount;
-                } else {
-                    player.gold.set_cents(amount);
-                }
-            };
             let balance = |player: &Player| {
                 if is_faith {
-                    player.faith
+                    player.faith.hundredths()
                 } else {
                     player.gold.cents()
+                }
+            };
+            let set_balance = |player: &mut Player, amount: i32| {
+                if is_faith {
+                    player.faith = amount.into();
+                } else {
+                    player.gold.set_cents(amount);
                 }
             };
             set_balance(s.game.players.get_mut(actor).unwrap(), price - 1);
@@ -1391,7 +1397,7 @@ fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
                 let p = sim.game.players.get(actor).unwrap();
                 match currency {
                     Currency::Gold => p.gold.cents(),
-                    Currency::Faith => p.faith,
+                    Currency::Faith => p.faith.hundredths(),
                 }
             };
             let mut purchase = Simulator {

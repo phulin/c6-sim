@@ -25,7 +25,7 @@ pub(crate) fn settle_great_people_conversion(rules: &Ruleset, game: &mut Game, a
         .filter(|&(&class, _)| points_convert_to_faith(rules, game, actor, class))
         .fold(0i32, |faith, (_, &amount)| faith.saturating_add(amount));
     if let Some(player) = game.players.get_mut(actor) {
-        player.add_generated_faith_saturating(faith);
+        player.faith.add_hundredths(player.generated_income(faith));
     }
 }
 

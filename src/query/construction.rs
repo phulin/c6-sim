@@ -4511,7 +4511,7 @@ mod tests {
         ] {
             let player = sim.game.players.get_mut(actor).unwrap();
             player.gold.set_cents(gold);
-            player.faith = faith;
+            player.faith = faith.into();
             let view = sim.player_view().unwrap();
             let actions = view.action_space().unwrap();
             for (currency, price) in currencies.into_iter().zip([50, 10]) {

@@ -60,7 +60,8 @@ Pending city dispositions block ordinary actions until resolved. Other mandatory
 | --- | --- |
 | Entity identity | Typed `u32` IDs such as `PlayerId`, `CityId` and `UnitId`. `Store<I, T>` supports checked lookup and leaves tombstones after removal. Zero is valid. |
 | Definition identity | Stable string `Key`. Use a definition's `name` for display. |
-| Yields, ordinary currencies and work | Integer hundredths. For example, `4000` Production represents 40 Production. `Yields` has Food, Production, Gold, Science, Culture and Faith fields. |
+| Yield and currency quotes | Integer hundredths. For example, `4000` Production represents 40 Production. `Yields` has Food, Production, Gold, Science, Culture and Faith fields. |
+| Player Faith balance | `FaithBalance` preserves stock increments of 1/256 Faith and authored hundredths. Snapshot integers represent hundredths. An exact balance between hundredths uses an object whose `units` field counts increments of 1/6400 Faith. |
 | Movement | Whole points in unit definitions. Live movement budgets and step costs are in quarters. |
 | Discrete quantities | Population, Amenities, charges, strength, strategic resource copies and Diplomatic Favor use whole integers. |
 | Map geometry | Axial `Hex { q, r }` coordinates, an odd-row plot vector, and optional horizontal wrapping. Use `Board` for distances, neighbors and canonical river edges. |

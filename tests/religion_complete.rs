@@ -36,7 +36,7 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
     });
     for (p, c) in [(PlayerId(0), a), (PlayerId(1), b)] {
         g.players.get_mut(p).unwrap().cities.push(c);
-        g.players.get_mut(p).unwrap().faith = 100000;
+        g.players.get_mut(p).unwrap().faith = 100000.into();
         g.players
             .get_mut(p)
             .unwrap()
@@ -160,10 +160,13 @@ fn full_gathering_storm_catalog_and_remaining_belief_consumers() {
     assert_eq!(religion::healing_bonus(&r, &g, g.units.get(u).unwrap()), 30);
     g.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("initiation_rites".into());
     g.units.get_mut(u).unwrap().hp = 1;
-    let faith = g.players.get(PlayerId(0)).unwrap().faith;
+    let faith = g.players.get(PlayerId(0)).unwrap().faith.hundredths();
     religion::on_barbarian_camp_cleared(&mut g, PlayerId(0), u);
     assert_eq!(g.units.get(u).unwrap().hp, 100);
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().faith, faith + 5000);
+    assert_eq!(
+        g.players.get(PlayerId(0)).unwrap().faith.hundredths(),
+        faith + 5000
+    );
 }
 #[test]
 fn apostle_promotion_offer_is_persistent_external_and_serialized() {
@@ -2820,10 +2823,10 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
     );
 
     game.world.religions.get_mut(faith).unwrap().beliefs = ["pilgrimage".into()].into();
-    let founder_faith = game.players.get(founder).unwrap().faith;
+    let founder_faith = game.players.get(founder).unwrap().faith.hundredths();
     religion::on_player_turn(&rules, &mut game, founder);
     assert_eq!(
-        game.players.get(founder).unwrap().faith - founder_faith,
+        game.players.get(founder).unwrap().faith.hundredths() - founder_faith,
         400
     );
 
@@ -2834,7 +2837,10 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
         .founder_yield_modifiers[0]
         .operations = vec![Operation::Add(Value::Faith(i32::MAX))];
     religion::on_player_turn(&rules, &mut game, founder);
-    assert_eq!(game.players.get(founder).unwrap().faith, i32::MAX);
+    assert_eq!(
+        game.players.get(founder).unwrap().faith.hundredths(),
+        i32::MAX
+    );
 
     rules
         .beliefs
@@ -2843,7 +2849,7 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
         .founder_yield_modifiers[0]
         .operations = vec![Operation::Add(Value::Faith(i32::MIN))];
     religion::on_player_turn(&rules, &mut game, founder);
-    assert_eq!(game.players.get(founder).unwrap().faith, 0);
+    assert_eq!(game.players.get(founder).unwrap().faith.hundredths(), 0);
 }
 
 #[test]
@@ -3008,7 +3014,7 @@ fn unique_founder_districts_use_their_registered_base_families() {
     let before = g.players.get(PlayerId(0)).unwrap().clone();
     religion::on_player_turn(&r, &mut g, PlayerId(0));
     let p = g.players.get(PlayerId(0)).unwrap();
-    assert_eq!(p.faith - before.faith, 100);
+    assert_eq!(p.faith.hundredths() - before.faith.hundredths(), 100);
     // Founder Culture now shares the frozen national recurring boundary too.
     assert_eq!(p.civic_research.overflow, before.civic_research.overflow);
     assert_eq!(

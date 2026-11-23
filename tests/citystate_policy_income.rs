@@ -226,7 +226,7 @@ fn stock_cards_credit_fixed_national_income_and_pre_growth_city_yields_once() {
         local.gold + 500
     );
     assert_eq!(
-        s.game.players.get(A).unwrap().faith - before.faith,
+        s.game.players.get(A).unwrap().faith.hundredths() - before.faith.hundredths(),
         local.faith + 200
     );
     next_activation(&mut without, A);
@@ -475,7 +475,7 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         s.game.systems.culture.lifetime_culture[&A].hundredths() - historical,
         678
     );
-    assert_eq!(s.game.players.get(A).unwrap().faith, 216);
+    assert_eq!(s.game.players.get(A).unwrap().faith.hundredths(), 216);
     next_activation(&mut anarchy, A);
     assert_eq!(investment(&anarchy, true), prior_culture);
     assert_eq!(investment(&anarchy, false), prior_science);

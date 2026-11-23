@@ -438,7 +438,7 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     };
     assert_eq!(budget.net_income, i64::from(baseline.gold * 120 / 100));
     let player = sim.game.players.get(FIRST).unwrap();
-    let (gold, faith) = (player.gold.cents(), player.faith);
+    let (gold, faith) = (player.gold.cents(), player.faith.hundredths());
     sim.execute(FIRST, Command::EndTurn).unwrap();
     for command in [
         Command::ChooseResearch {
@@ -456,7 +456,10 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     assert_eq!(sim.game.active_player, FIRST);
     let player = sim.game.players.get(FIRST).unwrap();
     assert_eq!(player.gold.cents() - gold, baseline.gold * 120 / 100);
-    assert_eq!(player.faith - faith, baseline.faith * 108 / 100);
+    assert_eq!(
+        player.faith.hundredths() - faith,
+        baseline.faith * 108 / 100
+    );
     assert_eq!(
         player.research.invested("pottery"),
         baseline.science * 108 / 100

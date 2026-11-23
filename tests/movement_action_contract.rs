@@ -215,7 +215,7 @@ fn naturalist_purchase_choices_use_the_city_center_beside_support() {
     add_friendly_unit(&mut sim, "battering_ram", FROM);
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player.civics.insert("conservation".into());
-    player.faith = 100_000;
+    player.faith = 100_000.into();
     configuration_fixture::repair(&mut sim, ACTOR);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let buy = Command::System(SystemCommand::Culture(
@@ -232,7 +232,7 @@ fn naturalist_purchase_choices_use_the_city_center_beside_support() {
 fn pantheon_reward_can_deploy_a_builder_beside_support() {
     let (mut sim, _) = city_with_only_center_deployment();
     add_friendly_unit(&mut sim, "battering_ram", FROM);
-    sim.game.players.get_mut(ACTOR).unwrap().faith = 2_500;
+    sim.game.players.get_mut(ACTOR).unwrap().faith = 2_500.into();
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let choose = Command::System(SystemCommand::Religion(religion::Command::SelectPantheon {
         belief: "fertility_rites".into(),

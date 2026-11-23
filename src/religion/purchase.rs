@@ -137,7 +137,7 @@ struct Eligibility {
     required_building: Result<(), &'static str>,
     inquisition: bool,
     warrior_monks: bool,
-    faith: i32,
+    faith: FaithBalance,
 }
 
 impl Eligibility {
@@ -163,7 +163,7 @@ impl Eligibility {
         }
         let base = kind.base_cost(rules).ok_or("unsupported religious unit")?;
         let cost = price(self.majority, base).ok_or("unsupported religious unit")?;
-        if self.faith < cost {
+        if !self.faith.can_afford(cost) {
             return Err("insufficient faith");
         }
         Ok((self.majority, cost))
@@ -222,7 +222,7 @@ pub(super) fn live_quote(
     game: &Game,
     city: CityId,
     c: &City,
-    faith: i32,
+    faith: FaithBalance,
     kind: PurchaseKind,
 ) -> Result<(Option<ReligionId>, i32), &'static str> {
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
@@ -351,7 +351,7 @@ pub(crate) fn apply_purchase(
     let kind = plan.kind.key();
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     if stock {
-        game.players.get_mut(actor).unwrap().faith -= plan.cost;
+        game.players.get_mut(actor).unwrap().faith.spend(plan.cost);
     }
     let Some(religion) = plan.religion else {
         return vec!["religion command completed".into()];
@@ -366,7 +366,7 @@ pub(crate) fn apply_purchase(
     if stock {
         crate::tactics::on_unit_created(rules, game, id);
     } else {
-        game.players.get_mut(actor).unwrap().faith -= plan.cost;
+        game.players.get_mut(actor).unwrap().faith.spend(plan.cost);
     }
     *game
         .systems

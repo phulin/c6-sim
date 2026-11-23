@@ -249,7 +249,7 @@ mod tests {
         let player = game.players.get_mut(ARABIA).unwrap();
         player.great_people_points.insert(class.key().into(), 2500);
         player.gold.set_cents(3000);
-        player.faith = 4000;
+        player.faith = 4000.into();
         add_empire(&mut game, ARABIA, EmpireBonusKind::FreePeoplePoints, 100);
         let cost = stock_shared_cost(&game, first);
         crate::culture::earn_person_points(&rules, &mut game, RIVAL, class, cost);
@@ -279,7 +279,7 @@ mod tests {
             (
                 player.great_people_points[class.key()],
                 player.gold.cents(),
-                player.faith
+                player.faith.hundredths()
             ),
             (2500, 3000, 4000)
         );

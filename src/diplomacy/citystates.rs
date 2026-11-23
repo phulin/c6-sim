@@ -2098,7 +2098,7 @@ pub fn on_citystate_event(
             let bonus = citystate_building_completion_yields(game, *city, cost);
             let faith = building_completion_faith(game, *city, cost);
             if let Some(p) = game.players.get_mut(*actor) {
-                p.add_generated_faith_saturating(faith);
+                p.add_generated_faith(&rules.id, faith);
                 crate::research::credit_yields(rules, game, *actor, 0, bonus.culture);
             }
         }

@@ -378,7 +378,7 @@ pub(super) fn initialize_major(
     let profile = start.profile();
     let player = game.players.get_mut(actor).unwrap();
     player.era = player.era.max(start.era());
-    player.faith = profile.faith * 100;
+    player.faith = (profile.faith * 100).into();
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     if !stock {
         player.unassigned_envoys = profile.envoys;

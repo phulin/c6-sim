@@ -418,7 +418,7 @@ pub(crate) fn prepare(
                 return Err(unmet.into());
             }
             let cost = purchase_cost(rules, game, actor);
-            if p.faith < cost {
+            if !p.faith.can_afford(cost) {
                 return Err(unmet.into());
             }
             let purchase_count = band_state
@@ -738,7 +738,7 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
                 },
             );
             let p = game.players.get_mut(actor).unwrap();
-            p.faith -= cost;
+            p.faith.spend(cost);
             state_mut(game).purchased.insert(actor, purchase_count);
             state_mut(game).bands.insert(
                 unit,

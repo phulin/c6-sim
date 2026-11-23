@@ -89,7 +89,10 @@ impl<'a> Decisions<'a> {
     fn can_afford_purchase(&self) -> bool {
         self.player.civics.contains("cold_war")
             && self.rules.units.contains_key("rock_band")
-            && self.player.faith >= purchase_cost(self.rules, self.game, self.actor)
+            && self
+                .player
+                .faith
+                .can_afford(purchase_cost(self.rules, self.game, self.actor))
     }
 
     fn can_purchase(&self, city: CityId) -> bool {

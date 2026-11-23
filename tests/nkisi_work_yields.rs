@@ -305,7 +305,7 @@ fn opening_activation_collects_the_bonus_into_faith_stock_once_and_snapshot_repl
         },
     )
     .unwrap();
-    let faith = sim.game.players.get(actor).unwrap().faith;
+    let faith = sim.game.players.get(actor).unwrap().faith.hundredths();
     let yields = query::city_yields(&sim.rules, &sim.game, city);
     let baseline = query::city_yields(&without_nkisi(&sim.rules), &sim.game, city);
     assert_eq!(yields.faith - baseline.faith, 300);
@@ -314,7 +314,7 @@ fn opening_activation_collects_the_bonus_into_faith_stock_once_and_snapshot_repl
     next_activation(&mut sim, actor);
     next_activation(&mut replay, actor);
     assert_eq!(
-        sim.game.players.get(actor).unwrap().faith - faith,
+        sim.game.players.get(actor).unwrap().faith.hundredths() - faith,
         yields.faith
     );
     assert_eq!(

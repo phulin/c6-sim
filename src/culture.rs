@@ -291,7 +291,15 @@ impl Payment {
         match self {
             Self::Points => player.great_people_points.balance(class),
             Self::Gold => player.gold.cents(),
-            Self::Faith => player.faith,
+            Self::Faith => player.faith.hundredths(),
+        }
+    }
+
+    fn can_afford(&self, player: &Player, class: Class, cost: i32) -> bool {
+        if *self == Self::Faith {
+            player.faith.can_afford(cost)
+        } else {
+            self.balance(player, class) >= cost
         }
     }
 }
@@ -583,7 +591,7 @@ pub(crate) fn earn_person_points(
         game.players
             .get_mut(actor)
             .unwrap()
-            .add_generated_faith_saturating(amount);
+            .add_generated_faith(&rules.id, amount);
         return;
     }
     credit_person_points(rules, game, actor, class, amount);

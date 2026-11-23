@@ -543,7 +543,7 @@ fn late_start_purchases_are_free_for_the_established_governors_currency() {
             game.systems.environment.speed_percent = 300;
             let p = game.players.get_mut(actor).unwrap();
             p.gold.set_cents(0);
-            p.faith = 0;
+            p.faith = 0.into();
             let item = item(&rules, &game, city, "campus");
             let Production::District { plot, .. } = item else {
                 unreachable!()
@@ -617,7 +617,7 @@ fn late_start_purchases_are_free_for_the_established_governors_currency() {
             );
             assert!(district.construction_cost_is_fixed);
             let p = sim.game.players.get(actor).unwrap();
-            assert_eq!((p.gold.cents(), p.faith), (0, 0));
+            assert_eq!((p.gold.cents(), p.faith.hundredths()), (0, 0));
         }
     }
 }
@@ -643,7 +643,7 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borr
                 let charge = construction * if faith { 2 } else { 4 } * percent / 100;
                 let p = game.players.get_mut(actor).unwrap();
                 p.gold.set_cents(charge);
-                p.faith = charge;
+                p.faith = charge.into();
                 let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
                 let currency = if faith {
                     Currency::Faith
@@ -679,7 +679,7 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borr
                 let before = serde_json::to_string(&sim.game).unwrap();
                 let poor = sim.game.players.get_mut(actor).unwrap();
                 if faith {
-                    poor.faith -= 1;
+                    poor.faith = (poor.faith.hundredths() - 1).into();
                 } else {
                     poor.gold.add_cents(-i64::from(1));
                 }
@@ -701,7 +701,7 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borr
                 assert_eq!(d.construction, ConstructionStatus::Complete);
                 assert_eq!(
                     if faith {
-                        sim.game.players.get(actor).unwrap().faith
+                        sim.game.players.get(actor).unwrap().faith.hundredths()
                     } else {
                         sim.game.players.get(actor).unwrap().gold.cents()
                     },
@@ -944,7 +944,7 @@ fn a_fresh_nonfirst_purchase_receives_discount_and_completion_remains_deferred()
         governor(&mut game, actor, cities[1], faith);
         let charge = 6_000 * if faith { 2 } else { 4 };
         game.players.get_mut(actor).unwrap().gold.set_cents(charge);
-        game.players.get_mut(actor).unwrap().faith = charge;
+        game.players.get_mut(actor).unwrap().faith = charge.into();
         let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
         let cmd = Command::Purchase {
             city: cities[1],

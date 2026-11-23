@@ -475,7 +475,13 @@ fn district_gift_uses_shared_charges_and_automatic_martyr_without_spending_faith
     sim.game.board.get_mut(PlotId(63)).unwrap().district = Some(district);
     sim.game.world.wonders.insert("hagia_sophia".into(), city);
     sim.game.world.wonders.insert("mont_st_michel".into(), city);
-    let before = sim.game.players.get(PlayerId(0)).unwrap().faith;
+    let before = sim
+        .game
+        .players
+        .get(PlayerId(0))
+        .unwrap()
+        .faith
+        .hundredths();
     let target = item(&sim, city, "theater_square");
     complete(&mut sim, city, target);
     let id = apostles(&sim)[0];
@@ -485,5 +491,13 @@ fn district_gift_uses_shared_charges_and_automatic_martyr_without_spending_faith
     assert!(unit.promotions.contains("martyr"));
     assert!(!religion::promotion_choices(&sim.game, id).contains(&"martyr".to_owned()));
     assert_eq!(religion::promotion_choices(&sim.game, id).len(), 3);
-    assert_eq!(sim.game.players.get(PlayerId(0)).unwrap().faith, before);
+    assert_eq!(
+        sim.game
+            .players
+            .get(PlayerId(0))
+            .unwrap()
+            .faith
+            .hundredths(),
+        before
+    );
 }

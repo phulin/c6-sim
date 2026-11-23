@@ -263,7 +263,7 @@ pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: 
         game.players
             .get_mut(winner.owner)
             .unwrap()
-            .add_generated_faith_saturating(reward.faith);
+            .add_generated_faith(&game.ruleset_id, reward.faith);
     }
     if winner.kind == "warrior_monk"
         && winner.promotions.contains("disciples")
@@ -298,7 +298,7 @@ pub fn on_barbarian_camp_cleared(game: &mut Game, actor: PlayerId, unit: UnitId)
         game.players
             .get_mut(actor)
             .unwrap()
-            .add_generated_faith_saturating(reward.faith);
+            .add_generated_faith(&game.ruleset_id, reward.faith);
         if let Some(u) = game.units.get_mut(unit) {
             u.hp = 100;
         }

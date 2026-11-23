@@ -39,7 +39,7 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
     });
     for (p, c) in [(PlayerId(0), a), (PlayerId(1), b)] {
         g.players.get_mut(p).unwrap().cities.push(c);
-        g.players.get_mut(p).unwrap().faith = 100000;
+        g.players.get_mut(p).unwrap().faith = 100000.into();
         g.players
             .get_mut(p)
             .unwrap()
@@ -157,9 +157,12 @@ fn found(r: &c6_sim::rules::Ruleset, g: &mut Game, city: CityId) -> ReligionId {
 #[test]
 fn choices_are_explicit_unique_and_faith_is_spent() {
     let (r, mut g, a, _) = fixture();
-    let before = g.players.get(PlayerId(0)).unwrap().faith;
+    let before = g.players.get(PlayerId(0)).unwrap().faith.hundredths();
     let id = found(&r, &mut g, a);
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().faith, before - 2500);
+    assert_eq!(
+        g.players.get(PlayerId(0)).unwrap().faith.hundredths(),
+        before - 2500
+    );
     assert_eq!(g.world.religions.get(id).unwrap().beliefs.len(), 3);
     assert!(
         religion::validate(
@@ -1201,14 +1204,17 @@ fn purchased_units_use_local_faith_and_beliefs_not_owner_faith() {
         .religious_pressure
         .insert(faith, 2000);
     religion::recompute_followers(g.cities.get_mut(b).unwrap());
-    let before = g.players.get(PlayerId(1)).unwrap().faith;
+    let before = g.players.get(PlayerId(1)).unwrap().faith.hundredths();
     let cmd = Command::Purchase {
         city: b,
         kind: "missionary".into(),
     };
     assert!(religion::validate(&r, &g, PlayerId(1), &cmd).is_ok());
     religion::apply(&r, &mut g, PlayerId(1), cmd);
-    assert_eq!(g.players.get(PlayerId(1)).unwrap().faith, before - 15000);
+    assert_eq!(
+        g.players.get(PlayerId(1)).unwrap().faith.hundredths(),
+        before - 15000
+    );
     assert!(g.units.iter().any(|(_, u)| u.owner == PlayerId(1)
         && u.kind == "missionary"
         && u.religion == Some(faith)));
@@ -1559,10 +1565,10 @@ fn warrior_monks_purchase_gates_are_explicit() {
         .beliefs
         .insert("warrior_monks".into());
     assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_ok());
-    let saved_faith = g.players.get(PlayerId(0)).unwrap().faith;
-    g.players.get_mut(PlayerId(0)).unwrap().faith = 0;
+    let saved_faith = g.players.get(PlayerId(0)).unwrap().faith.hundredths();
+    g.players.get_mut(PlayerId(0)).unwrap().faith = 0.into();
     assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_err());
-    g.players.get_mut(PlayerId(0)).unwrap().faith = saved_faith;
+    g.players.get_mut(PlayerId(0)).unwrap().faith = saved_faith.into();
     let site = g.cities.get(a).unwrap().districts[0];
     g.districts
         .get_mut(site)

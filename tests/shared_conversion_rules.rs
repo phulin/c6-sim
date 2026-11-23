@@ -1260,7 +1260,7 @@ fn god_of_war_scales_faith_on_unit_defeat() {
         let attacker = unit(&mut g, A, "archer", attacker_plot);
         let defender = unit(&mut g, C, "archer", defender_plot);
         g.units.get_mut(defender).unwrap().hp = 1;
-        let [a_faith, c_faith] = [A, C].map(|p| g.players.get(p).unwrap().faith);
+        let [a_faith, c_faith] = [A, C].map(|p| g.players.get(p).unwrap().faith.hundredths());
         let mut s = Simulator {
             rules: Arc::new(r),
             game: g,
@@ -1277,8 +1277,11 @@ fn god_of_war_scales_faith_on_unit_defeat() {
         .unwrap();
 
         assert!(!s.game.units.contains(defender));
-        assert_eq!(s.game.players.get(A).unwrap().faith, a_faith + faith_reward);
-        assert_eq!(s.game.players.get(C).unwrap().faith, c_faith);
+        assert_eq!(
+            s.game.players.get(A).unwrap().faith.hundredths(),
+            a_faith + faith_reward
+        );
+        assert_eq!(s.game.players.get(C).unwrap().faith.hundredths(), c_faith);
     }
 }
 

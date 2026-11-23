@@ -935,7 +935,7 @@ fn successor_affordability_uses_city_resource_discounts_and_purchase_currency() 
     let player = s.game.players.get_mut(actor).unwrap();
     player.cities.push(second);
     player.gold.set_cents(spendable_gold);
-    player.faith = 10_000_000;
+    player.faith = 10_000_000.into();
     player.resources.insert("iron".into(), stock);
     player.governors.push(Governor {
         kind: "magnus".into(),
@@ -1503,7 +1503,7 @@ fn specialized_purchase_uses_domain_action_and_existing_exact_kind_quest_complet
         .unwrap()
         .civics
         .insert("cold_war".into());
-    s.game.players.get_mut(actor).unwrap().faith = 1_000_000;
+    s.game.players.get_mut(actor).unwrap().faith = 1_000_000.into();
     configuration_fixture::repair(&mut s, actor);
     let item = Production::Unit("rock_band".into());
     for command in [

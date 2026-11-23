@@ -936,7 +936,7 @@ fn projected_policy_status_does_not_reveal_hidden_opponent_state() {
     let mut other = g.clone();
     let opponent = other.players.get_mut(PlayerId(1)).unwrap();
     opponent.gold.set_cents(123456);
-    opponent.faith = 98765;
+    opponent.faith = 98765.into();
     opponent.policies.insert("cryptography".into());
     opponent.civics.extend(r.civics.keys().cloned());
     assert_eq!(

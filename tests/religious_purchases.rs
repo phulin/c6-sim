@@ -70,7 +70,7 @@ fn fixture() -> Fixture {
     });
     let owner = sim.game.players.get_mut(actor).unwrap();
     owner.religion = Some(religion);
-    owner.faith = 100_000;
+    owner.faith = 100_000.into();
     religion::force_majority(&mut sim.game, city, religion);
     Fixture {
         sim,
@@ -165,10 +165,10 @@ fn stock_purchases_share_rules_quotes_and_checked_spending() {
     ] {
         let mut candidate = branch(&sim);
         let command = order(city, kind);
-        candidate.game.players.get_mut(actor).unwrap().faith = expected - 1;
+        candidate.game.players.get_mut(actor).unwrap().faith = (expected - 1).into();
         assert_eq!(offer(&candidate, actor, city, kind), None, "{kind}");
         assert_rejected(&mut candidate, actor, command.clone(), "insufficient faith");
-        candidate.game.players.get_mut(actor).unwrap().faith = expected;
+        candidate.game.players.get_mut(actor).unwrap().faith = expected.into();
         assert_eq!(
             religion::purchase_cost(&candidate.rules, &candidate.game, city, kind),
             Some(expected),
@@ -180,7 +180,13 @@ fn stock_purchases_share_rules_quotes_and_checked_spending() {
         );
         candidate.execute(actor, command).unwrap();
         assert_eq!(
-            candidate.game.players.get(actor).unwrap().faith,
+            candidate
+                .game
+                .players
+                .get(actor)
+                .unwrap()
+                .faith
+                .hundredths(),
             0,
             "{kind}"
         );
@@ -435,10 +441,10 @@ fn religious_purchase_uses_its_own_layer_and_retains_a_paid_unplaced_unit() {
 
     sim.game.board.get_mut(center).unwrap().terrain = Terrain::Mountain;
     let cost = religion::purchase_cost(&sim.rules, &sim.game, city, "missionary").unwrap();
-    let before_faith = sim.game.players.get(actor).unwrap().faith;
+    let before_faith = sim.game.players.get(actor).unwrap().faith.hundredths();
     sim.execute(actor, command).unwrap();
     assert_eq!(
-        sim.game.players.get(actor).unwrap().faith,
+        sim.game.players.get(actor).unwrap().faith.hundredths(),
         before_faith - cost
     );
     assert!(
@@ -526,7 +532,7 @@ fn checked_apostle_purchase_replays_the_price_and_promotion_draws_from_snapshot(
         religion::purchase_cost(&sim.rules, &sim.game, city, "apostle"),
         Some(price)
     );
-    sim.game.players.get_mut(actor).unwrap().faith = price;
+    sim.game.players.get_mut(actor).unwrap().faith = price.into();
     let before = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &before).unwrap();
     let command = order(city, "apostle");
@@ -547,7 +553,7 @@ fn checked_apostle_purchase_replays_the_price_and_promotion_draws_from_snapshot(
     sim.execute(actor, command.clone()).unwrap();
     replay.execute(actor, command).unwrap();
     assert_eq!(sim.game.rng, expected_rng);
-    assert_eq!(sim.game.players.get(actor).unwrap().faith, 0);
+    assert_eq!(sim.game.players.get(actor).unwrap().faith.hundredths(), 0);
     assert_eq!(
         sim.game.systems.religion.purchase_counts[&actor]["apostle"],
         3

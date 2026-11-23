@@ -227,7 +227,7 @@ pub struct Player {
     pub team: Option<u32>,
     pub alive: bool,
     pub gold: Treasury,
-    pub faith: i32,
+    pub faith: crate::religion::FaithBalance,
     pub research: crate::research::ResearchTrack,
     pub civic_research: crate::research::ResearchTrack,
     pub technologies: ResearchMembership<TechnologyId>,

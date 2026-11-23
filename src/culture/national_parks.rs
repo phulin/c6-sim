@@ -23,7 +23,7 @@ impl NaturalistPurchase {
         }
         let count = purchased(game, actor);
         let cost = purchase_price(rules, game, actor, count);
-        if player.faith < cost {
+        if !player.faith.can_afford(cost) {
             return Err(COMMAND_PREREQUISITES.into());
         }
         let new_count = count.checked_add(1).ok_or(COMMAND_PREREQUISITES)?;
@@ -52,7 +52,11 @@ impl NaturalistPurchase {
                 ..Unit::default()
             },
         );
-        game.players.get_mut(self.actor).unwrap().faith -= self.cost;
+        game.players
+            .get_mut(self.actor)
+            .unwrap()
+            .faith
+            .spend(self.cost);
         game.systems
             .culture
             .naturalists_purchased

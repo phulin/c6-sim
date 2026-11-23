@@ -1345,7 +1345,7 @@ fn construction_fixture() -> (Ruleset, Game, PlayerId, CityId) {
     player.technologies = rules.technologies.keys().cloned().collect();
     player.civics = rules.civics.keys().cloned().collect();
     player.gold.set_cents(1_000_000);
-    player.faith = 1_000_000;
+    player.faith = 1_000_000.into();
     configuration_fixture::repair_state(&mut rules, &mut game, actor);
     reveal_construction_fixture(&mut game, actor);
     (rules, game, actor, id)
@@ -2098,7 +2098,7 @@ fn stock_purchase_preview_checks_funds_and_leaves_occupancy_to_execution() {
 
     let (rules, mut game, actor, city) = construction_fixture();
     game.players.get_mut(actor).unwrap().gold.set_cents(0);
-    game.players.get_mut(actor).unwrap().faith = 0;
+    game.players.get_mut(actor).unwrap().faith = 0.into();
     let mut sim = Simulator {
         rules: rules.into(),
         game,
