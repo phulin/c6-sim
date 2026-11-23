@@ -12,7 +12,10 @@ use c6_sim::{
 use std::{collections::BTreeMap, sync::Arc};
 
 fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
-    let rules = Ruleset::stock();
+    fixture_for(Ruleset::stock())
+}
+
+fn fixture_for(rules: Ruleset) -> (Ruleset, Game, PlayerId, CityId) {
     let game = new_game(
         &rules,
         GameConfig {
@@ -646,8 +649,10 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
 }
 
 #[test]
-fn snapshot_preserves_investment_work_after_city_transfer() {
-    let (rules, mut game, actor, city) = fixture();
+fn authored_snapshot_preserves_investment_work_after_city_transfer() {
+    let mut rules = Ruleset::stock();
+    rules.id = "authored-production-transfer".into();
+    let (rules, mut game, actor, city) = fixture_for(rules);
     let recipient = game.players.ids().find(|&id| id != actor).unwrap();
     production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
     production::add(&rules, &mut game, city, 321).unwrap();

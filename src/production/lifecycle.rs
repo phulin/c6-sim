@@ -2,8 +2,8 @@ use super::*;
 use crate::{
     civilization::{ContentKind, replacement_for},
     environment::{CarbonUsage, record_carbon_payment, record_carbon_use},
-    ids::{CityId, DistrictId},
-    model::{District, DistrictKind, Game, Player, UnitFormation, UnitOrder},
+    ids::{CityId, DistrictId, PlotId},
+    model::{District, DistrictKind, Game, Player, UnitFormation, UnitOrder, WonderKind},
     rules::{Ruleset, compiled_construction::ConstructionCatalog},
     unit_economy::ResourcePayment,
 };
@@ -403,7 +403,7 @@ pub(crate) fn unavailable_building_repair(
 
 /// Credit fixed work already expressed in the selected item's progress units.
 pub fn add(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Result<(), String> {
-    add_credit(rules, game, city, amount, None).map(|_| ())
+    add_credit(rules, game, city, amount, None, false).map(|_| ())
 }
 
 /// Recurring Production can carry over up to the city's generic Production.
@@ -421,18 +421,26 @@ pub(crate) fn add_recurring(
         city,
         category_production,
         Some((generic_production, percent)),
+        false,
     )
 }
 
-/// A chop or harvest makes its full unmodified Production eligible to carry.
-pub(crate) fn add_harvest(
+/// Direct work makes its full unmodified Production eligible to carry.
+pub(crate) fn add_direct(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
     amount: i32,
     percent: i64,
 ) -> Result<i32, String> {
-    add_credit(rules, game, city, amount, Some((amount, percent)))
+    add_credit(
+        rules,
+        game,
+        city,
+        amount,
+        Some((amount, percent)),
+        rules.id == crate::content::STOCK_RULESET_ID,
+    )
 }
 
 /// Great Person production can finish the order, but earns no overflow.
@@ -446,7 +454,7 @@ pub(crate) fn add_great_person(
         return Ok(());
     }
     let percent = crate::query::production_percent(rules, game, city);
-    add_credit(rules, game, city, amount, Some((0, percent))).map(|_| ())
+    add_credit(rules, game, city, amount, Some((0, percent)), false).map(|_| ())
 }
 
 fn add_credit(
@@ -455,6 +463,7 @@ fn add_credit(
     city: CityId,
     base: i32,
     mut work: Option<(i32, i64)>,
+    credit_ready_order: bool,
 ) -> Result<i32, String> {
     if base < 0 {
         return Err("negative production credit".into());
@@ -503,8 +512,14 @@ fn add_credit(
     let credited = if let (Some(item), Some(cost), Some((overflow_eligible, percent))) =
         (&c.production, cost, work)
     {
-        c.production_bank
-            .credit_work(item, cost, base, overflow_eligible, percent)?
+        c.production_bank.credit_work(
+            item,
+            cost,
+            base,
+            overflow_eligible,
+            percent,
+            credit_ready_order,
+        )?
     } else {
         let selected = c.production.as_ref().filter(|_| has_selected);
         c.production_bank.credit(selected, base)?;
@@ -606,7 +621,7 @@ fn credit_outer_repair(
     Ok(credited)
 }
 
-/// Make deferred Wonder salvage available to the city's next finite order.
+/// Move deferred Wonder salvage into ordinary city overflow.
 pub(crate) fn release_wonder_salvage(game: &mut Game, city: CityId) {
     if let Some(c) = game.cities.get_mut(city)
         && c.owner == game.active_player
@@ -624,6 +639,18 @@ pub fn finish(
     item: &Production,
     cost: i32,
 ) -> Result<(), String> {
+    let overflow = take_completed_order(rules, game, city, item, cost)?;
+    bank_overflow(game, city, overflow);
+    Ok(())
+}
+
+pub(crate) fn take_completed_order(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    item: &Production,
+    cost: i32,
+) -> Result<i32, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
     if c.production.as_ref() != Some(item) {
         return Err("completion target is not selected".into());
@@ -642,29 +669,30 @@ pub fn finish(
     if matches!(item, Production::Unit(_)) {
         retire_active(rules, game, city);
     }
-    game.cities
+    let entry = game
+        .cities
         .get_mut(city)
         .unwrap()
         .production_bank
-        .complete(item, cost)?;
+        .take_completed(item, cost)?;
     if !matches!(item, Production::Unit(_)) {
         retire_active(rules, game, city);
     }
-    Ok(())
+    Ok(entry.earned_overflow(cost))
+}
+
+pub(crate) fn bank_overflow(game: &mut Game, city: CityId, overflow: i32) {
+    if let Some(c) = game.cities.get_mut(city) {
+        c.production_bank
+            .credit(None, overflow)
+            .expect("nonnegative overflow");
+    }
 }
 
 /// A grant/purchase of a unique structure supersedes that same city's commitment.
 /// Units and repeatable projects represent separate copies and remain invested.
 pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
-    if !matches!(item, Production::Unit(_) | Production::Project(_))
-        && let Some(c) = game.cities.get_mut(city)
-    {
-        c.production_bank.remove(item);
-        c.production_bank.queue.retain(|queued| queued != item);
-        if c.production.as_ref() == Some(item) {
-            c.production = None;
-        }
-    }
+    clear_acquired_order(game, city, item);
     if let Production::Wonder { kind, .. } = item {
         let releases: Vec<_> = game
             .cities
@@ -723,10 +751,166 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
     }
 }
 
-/// Before capture, release the outgoing owner's front and clear the waiting orders.
-/// Investments and physical sites remain available to the incoming owner.
+fn clear_acquired_order(game: &mut Game, city: CityId, item: &Production) {
+    if !matches!(item, Production::Unit(_) | Production::Project(_))
+        && let Some(c) = game.cities.get_mut(city)
+    {
+        c.production_bank.remove(item);
+        c.production_bank.queue.retain(|queued| queued != item);
+        if c.production.as_ref() == Some(item) {
+            c.production = None;
+        }
+    }
+}
+
+/// Stock World Wonder completion settles every city before the winner banks overflow.
+pub(crate) fn settle_wonder_race(
+    rules: &Ruleset,
+    game: &mut Game,
+    winner: CityId,
+    item: &Production,
+    trace: &mut Vec<String>,
+) {
+    let Production::Wonder { kind, .. } = item else {
+        unreachable!("Wonder race requires a completed World Wonder");
+    };
+    clear_acquired_order(game, winner, item);
+    let cities: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(_, player)| player.alive)
+        .flat_map(|(owner, player)| {
+            crate::lifecycle::occupied_city_slots(player).map(move |(_, city)| (owner, city))
+        })
+        .collect();
+    for (owner, city) in cities {
+        if city != winner && game.cities.get(city).is_some_and(|c| c.owner == owner) {
+            settle_wonder_loss(rules, game, owner, city, kind, trace);
+        }
+    }
+}
+
+fn settle_wonder_loss(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    city: CityId,
+    kind: &WonderKind,
+    trace: &mut Vec<String>,
+) {
+    let matching =
+        |item: &Production| matches!(item, Production::Wonder { kind: k, .. } if k == kind);
+    let c = game.cities.get(city).unwrap();
+    let sites: Vec<_> = c
+        .territory
+        .iter()
+        .copied()
+        .filter(|plot| {
+            game.world.wonder_sites.get(plot).is_some_and(|site| {
+                site.city == city && site.kind == *kind && site.status == ConstructionStatus::Placed
+            })
+        })
+        .collect();
+    let had_active = c.production.is_some();
+    let lost_active = c.production.as_ref().is_some_and(matching);
+    if sites.is_empty()
+        && !lost_active
+        && !c.production_bank.queue.iter().any(matching)
+        && !c
+            .production_bank
+            .investments
+            .iter()
+            .any(|entry| matching(&entry.item))
+    {
+        return;
+    }
+    let invested = sites.first().map_or(0, |plot| {
+        let target = Production::Wonder {
+            kind: kind.clone(),
+            plot: *plot,
+            layout: game.world.wonder_sites[plot].layout.clone(),
+        };
+        c.production_bank.invested(&target)
+    });
+    let previous_head = c.production_bank.queue.first().cloned();
+    if lost_active {
+        retire_active(rules, game, city);
+    }
+    let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
+    bank.queue.retain(|item| !matching(item));
+    bank.investments.retain(|entry| !matching(&entry.item));
+    for plot in sites {
+        if kind == "panama_canal" {
+            super::remove_placed_wonder_marker(game, plot);
+            remove_adjacent_canals(rules, game, owner, city, plot);
+        } else {
+            super::wonder_site_removed(rules, game, plot);
+        }
+    }
+    let c = game.cities.get(city).unwrap();
+    if c.production.is_none()
+        && (had_active || previous_head.as_ref() != c.production_bank.queue.first())
+    {
+        super::advance_queue(rules, game, city);
+    }
+    let amount = wonder_salvage(invested);
+    if amount == 0 {
+        return;
+    }
+    if owner == game.active_player {
+        let percent = crate::query::production_percent(rules, game, city);
+        add_direct(rules, game, city, amount, percent).expect("valid production bank");
+        crate::engine::complete_city_production(rules, game, city, trace);
+    } else {
+        let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
+        bank.pending_wonder_salvage = bank.pending_wonder_salvage.saturating_add(amount);
+    }
+}
+
+fn remove_adjacent_canals(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    city: CityId,
+    plot: PlotId,
+) {
+    for neighbor in game.board.neighbors(plot) {
+        let tile = game.board.get(neighbor).unwrap();
+        if tile.owner == Some(owner)
+            && let Some(id) = tile.district
+            && game.cities.get(city).unwrap().districts.contains(&id)
+            && game.districts.get(id).is_some_and(|d| {
+                d.city == city
+                    && d.plot == neighbor
+                    && !district_completed(d)
+                    && crate::canals::is_canal(rules, &d.kind)
+            })
+        {
+            crate::lifecycle::remove_district(rules, game, id);
+        }
+    }
+}
+
+/// Release the outgoing front before ownership changes.
 pub(crate) fn owner_changed(rules: &Ruleset, game: &mut Game, city: CityId) {
     clear_orders(rules, game, city);
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        let c = game.cities.get_mut(city).unwrap();
+        c.production_bank = ProductionBank::default();
+        let unfinished: Vec<_> = c
+            .territory
+            .iter()
+            .copied()
+            .filter(|plot| {
+                game.world.wonder_sites.get(plot).is_some_and(|site| {
+                    site.city == city && site.status == ConstructionStatus::Placed
+                })
+            })
+            .collect();
+        for plot in unfinished {
+            super::remove_placed_wonder_marker(game, plot);
+        }
+    }
 }
 
 pub(crate) fn clear_orders(rules: &Ruleset, game: &mut Game, city: CityId) {

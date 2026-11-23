@@ -30,7 +30,7 @@ pub enum ConstructionStatus {
 pub struct ProductionBank {
     pub investments: Vec<ProductionInvestment>,
     pub overflow: i32,
-    /// Lost Wonder work stays with the city until its owner's next activation.
+    /// Lost Wonder work waiting for this city's next Production settlement.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pending_wonder_salvage: i32,
     /// Future directives in execution order; the city's active order is separate.
@@ -53,6 +53,12 @@ pub struct ProductionInvestment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_unit_carbon_payer: Option<PlayerId>,
     pub started_turn: u32,
+}
+
+impl ProductionInvestment {
+    fn earned_overflow(&self, cost: i32) -> i32 {
+        self.completion_overflow.unwrap_or(self.invested - cost)
+    }
 }
 
 fn is_zero(amount: &i32) -> bool {
@@ -117,14 +123,15 @@ impl ProductionBank {
         base: i32,
         overflow_eligible: i32,
         percent: i64,
+        credit_ready_order: bool,
     ) -> Result<i32, String> {
         let entry = self
             .investment(item)
             .ok_or("selected production has no investment")?;
-        if entry.invested >= cost {
+        if entry.invested >= cost && !credit_ready_order {
             return Ok(0);
         }
-        let remaining = cost.saturating_sub(entry.invested);
+        let remaining = cost.saturating_sub(entry.invested).max(0);
         let total = base.saturating_add(std::mem::take(&mut self.overflow));
         let amount = crate::production_rules::production_amount(total, percent).max(0);
         let entry = self.investment_mut(item).unwrap();
@@ -136,7 +143,7 @@ impl ProductionBank {
 
     pub(super) fn record_wonder_salvage(&mut self, invested: i32, owner_active: bool) {
         // First keep whole invested Production, then return half in hundredths.
-        let amount = invested / 100 * 50;
+        let amount = wonder_salvage(invested);
         let bank = if owner_active {
             &mut self.overflow
         } else {
@@ -157,6 +164,16 @@ impl ProductionBank {
         item: &Production,
         cost: i32,
     ) -> Result<ProductionInvestment, String> {
+        let entry = self.take_completed(item, cost)?;
+        self.overflow = self.overflow.saturating_add(entry.earned_overflow(cost));
+        Ok(entry)
+    }
+
+    fn take_completed(
+        &mut self,
+        item: &Production,
+        cost: i32,
+    ) -> Result<ProductionInvestment, String> {
         if cost < 0 {
             return Err("negative production cost".into());
         }
@@ -168,10 +185,7 @@ impl ProductionBank {
         if self.investments[index].invested < cost {
             return Err("production investment insufficient".into());
         }
-        let entry = self.investments.remove(index);
-        let carry = entry.completion_overflow.unwrap_or(entry.invested - cost);
-        self.overflow = self.overflow.saturating_add(carry);
-        Ok(entry)
+        Ok(self.investments.remove(index))
     }
 
     /// Discard only this target, for purchase/grant replacement or invalidation.
@@ -220,6 +234,10 @@ impl ProductionBank {
         }
         Ok(())
     }
+}
+
+fn wonder_salvage(invested: i32) -> i32 {
+    invested.max(0) / 100 * 50
 }
 
 #[cfg(test)]
@@ -305,7 +323,7 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(
-                bank.credit_work(&warrior, cost, base, eligible, 50),
+                bank.credit_work(&warrior, cost, base, eligible, 50, false),
                 Ok(effective)
             );
             assert_eq!(bank.invested(&warrior), invested + effective);
@@ -314,7 +332,10 @@ mod tests {
             // Waiting for deployment can span saves and later Production pulses.
             let saved = serde_json::to_string(&bank).unwrap();
             let mut bank: ProductionBank = serde_json::from_str(&saved).unwrap();
-            assert_eq!(bank.credit_work(&warrior, cost, base, eligible, 50), Ok(0));
+            assert_eq!(
+                bank.credit_work(&warrior, cost, base, eligible, 50, false),
+                Ok(0)
+            );
             bank.complete(&warrior, cost).unwrap();
             assert_eq!(bank.overflow, carry);
         }

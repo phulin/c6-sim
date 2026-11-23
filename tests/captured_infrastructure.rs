@@ -75,6 +75,12 @@ fn fixture(old: &str, new: &str, kind: &str) -> (Ruleset, Game, CityId, District
     tile.owner = Some(OLD);
     (r, g, city, d)
 }
+fn authored_fixture(old: &str, new: &str, kind: &str) -> (Ruleset, Game, CityId, DistrictId) {
+    let (mut rules, mut game, city, district) = fixture(old, new, kind);
+    rules.id = "authored-captured-infrastructure".into();
+    game.ruleset_id = rules.id.clone();
+    (rules, game, city, district)
+}
 fn add_city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     let city = g.cities.insert(City {
         owner,
@@ -132,7 +138,7 @@ fn bank(g: &mut Game, city: CityId, item: Production, invested: i32) {
 }
 #[test]
 fn surviving_sites_preserve_identity_damage_quotes_every_commitment_and_rng() {
-    let (r, mut g, city, d) = fixture("mongolia", "rome", "encampment");
+    let (r, mut g, city, d) = authored_fixture("mongolia", "rome", "encampment");
     g.players
         .get_mut(NEW)
         .unwrap()
@@ -257,7 +263,7 @@ fn surviving_sites_preserve_identity_damage_quotes_every_commitment_and_rng() {
 }
 #[test]
 fn foreign_unique_to_different_unique_removes_site_and_its_work_not_unrelated_orders() {
-    let (r, mut g, city, d) = fixture("vietnam", "zulu", "thanh");
+    let (r, mut g, city, d) = authored_fixture("vietnam", "zulu", "thanh");
     g.districts
         .get_mut(d)
         .unwrap()
@@ -283,7 +289,7 @@ fn foreign_unique_to_different_unique_removes_site_and_its_work_not_unrelated_or
 }
 #[test]
 fn generic_to_locked_recipient_replacement_retains_placed_cost_and_work() {
-    let (r, mut g, city, d) = fixture("rome", "england", "harbor");
+    let (r, mut g, city, d) = authored_fixture("rome", "england", "harbor");
     g.districts.get_mut(d).unwrap().construction = ConstructionStatus::Placed;
     bank(
         &mut g,
@@ -428,7 +434,7 @@ fn compatible_relic_and_music_slots_rekey_even_when_pillaged() {
 #[test]
 fn invalid_graph_inventory_and_investment_collisions_reject_without_any_mutation() {
     for scenario in 0..4 {
-        let (mut r, mut g, city, d) = fixture("mongolia", "rome", "encampment");
+        let (mut r, mut g, city, d) = authored_fixture("mongolia", "rome", "encampment");
         match scenario {
             0 => {
                 r.unique_content.get_mut("ordu").unwrap().replaces = Some("ordu".into());
@@ -494,7 +500,7 @@ fn invalid_graph_inventory_and_investment_collisions_reject_without_any_mutation
 #[test]
 fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rewards() {
     for disposition in [CaptureDisposition::Keep, CaptureDisposition::Liberate] {
-        let (mut r, mut g, city, d) = fixture("greece", "rome", "acropolis");
+        let (mut r, mut g, city, d) = authored_fixture("greece", "rome", "acropolis");
         crate::disable_domination(&mut g);
         g.active_player = NEW;
         let state = g.cities.get_mut(city).unwrap();
@@ -811,7 +817,7 @@ fn major_combat_preflights_custom_transfer_before_damage_or_rng() {
 }
 #[test]
 fn inherited_placed_site_requires_legal_reselection_and_completes_once_with_recipient_rules() {
-    let (mut rules, mut game, city, district) = fixture("rome", "england", "harbor");
+    let (mut rules, mut game, city, district) = authored_fixture("rome", "england", "harbor");
     game.active_player = NEW;
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
     game.board.get_mut(PlotId(66)).unwrap().terrain = Terrain::Coast;
@@ -893,7 +899,7 @@ fn inherited_placed_site_requires_legal_reselection_and_completes_once_with_reci
 #[test]
 fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
     let (mut rules, mut game, city, district) =
-        fixture("england", "england", "royal_navy_dockyard");
+        authored_fixture("england", "england", "royal_navy_dockyard");
     for (key, parent) in [
         ("port_alias_one", "royal_navy_dockyard"),
         ("port_alias_two", "port_alias_one"),
@@ -932,7 +938,7 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
         matches!(&game.cities.get(city).unwrap().production_bank.investments[0].item,
         Production::District {kind,..} if kind=="port_alias_two")
     );
-    let (mut rules, mut game, city, district) = fixture("rome", "rome", "encampment");
+    let (mut rules, mut game, city, district) = authored_fixture("rome", "rome", "encampment");
     for (key, parent) in [
         ("stable_alias_one", "stable"),
         ("stable_alias_two", "stable_alias_one"),
@@ -1385,7 +1391,7 @@ fn recipient_view_shows_final_identity_and_preserves_hidden_previous_memories() 
 }
 #[test]
 fn unsupported_automatic_rebellion_rejects_snapshot_and_end_turn_before_progress() {
-    let (mut rules, mut game, city, district) = fixture("mongolia", "rome", "encampment");
+    let (mut rules, mut game, city, district) = authored_fixture("mongolia", "rome", "encampment");
     configuration_fixture::repair_state(&mut rules, &mut game, OLD);
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
     game.active_player = NEW;
@@ -1446,7 +1452,7 @@ fn ready_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
 }
 #[test]
 fn ordinary_nonwrap_without_due_unrest_skips_global_rebellion_preflight() {
-    let (mut rules, mut game, city, district) = fixture("mongolia", "rome", "encampment");
+    let (mut rules, mut game, city, district) = authored_fixture("mongolia", "rome", "encampment");
     configuration_fixture::repair_state(&mut rules, &mut game, OLD);
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
     ready_turn(&rules, &mut game, OLD);
@@ -1507,7 +1513,7 @@ fn due_foment_unrest(game: &mut Game, actor: PlayerId, city: CityId) {
 
 #[test]
 fn due_unrest_transfers_on_same_round_incoming_owner_activation() {
-    let (mut rules, mut game, city, district) = fixture("rome", "mongolia", "encampment");
+    let (mut rules, mut game, city, district) = authored_fixture("rome", "mongolia", "encampment");
     crate::disable_domination(&mut game);
     engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
     let pressure = add_city(&mut game, OLD, PlotId(64));

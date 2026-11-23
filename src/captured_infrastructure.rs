@@ -172,12 +172,17 @@ fn prepare_validated(
     player: &Player,
 ) -> Result<Plan, String> {
     let state = game.cities.get(city).ok_or("unknown transfer city")?;
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let mut removed = vec![];
     let mut sites = vec![];
     for &id in &state.districts {
         let district = game.districts.get(id).ok_or("missing transfer district")?;
         if district.city != city {
             return Err("transfer district belongs to another city".into());
+        }
+        if stock && !crate::production::district_completed(district) {
+            removed.push(id);
+            continue;
         }
         let kind = recipient_kind(rules, player, ContentKind::District, &district.kind)?;
         let family = infrastructure::root(rules, ContentKind::District, &district.kind)
@@ -217,9 +222,14 @@ fn prepare_validated(
             buildings,
         });
     }
-    // Linked reservations carry their own side kinds. Stock sides have no
-    // uniques; custom changes require a separate coherent canal-plan migration.
-    if state.production_bank.investments.iter().any(|entry| {
+    let investments = if stock {
+        &[]
+    } else {
+        state.production_bank.investments.as_slice()
+    };
+    // Authored linked reservations carry their own side kinds. Changing them
+    // requires migrating the whole Canal plan.
+    if investments.iter().any(|entry| {
         matches!(&entry.item,
         Production::Wonder { layout: WonderLayout::Canal(plan), .. }
         if plan.districts.iter().any(|side| removed.iter().any(|id|
@@ -242,7 +252,7 @@ fn prepare_validated(
         })
     };
     let mut items = vec![];
-    for entry in &state.production_bank.investments {
+    for entry in investments {
         if !survives(&entry.item) {
             continue;
         }

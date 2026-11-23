@@ -13,7 +13,10 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fixture() -> (Ruleset, Game, PlayerId, [CityId; 2]) {
-    let mut rules = Ruleset::stock();
+    pricing_fixture_for(Ruleset::stock())
+}
+
+fn pricing_fixture_for(mut rules: Ruleset) -> (Ruleset, Game, PlayerId, [CityId; 2]) {
     // Three explicit installed families with stable prices isolate count arithmetic.
     for (key, def) in &mut rules.districts {
         def.discount_count = matches!(key.as_str(), "campus" | "holy_site" | "theater_square");
@@ -1027,8 +1030,10 @@ fn preserve_contributes_and_thanh_does_not_during_executed_completion() {
 }
 
 #[test]
-fn city_loss_raze_and_a_new_free_owner_refresh_only_affected_history_and_preserve_lock() {
-    let (rules, mut game, actor, cities) = fixture();
+fn authored_city_transfer_preserves_the_lock_and_raze_refreshes_district_history() {
+    let mut rules = Ruleset::stock();
+    rules.id = "authored-district-transfer".into();
+    let (rules, mut game, actor, cities) = pricing_fixture_for(rules);
     // This secondary city was founded by a rival before its latest ownership changes.
     game.cities.get_mut(cities[1]).unwrap().founder = PlayerId(1);
     seed(&rules, &mut game, actor, cities, false);

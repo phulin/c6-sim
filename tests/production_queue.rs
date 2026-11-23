@@ -617,5 +617,5 @@ fn purchases_consume_unique_queue_entries_and_capture_discards_directives() {
     let c = current(&sim, city);
     assert_eq!(c.production, None);
     assert!(c.production_bank.queue.is_empty());
-    assert_eq!(c.production_bank.invested(&scout), 123);
+    assert_eq!(c.production_bank.invested(&scout), 0);
 }

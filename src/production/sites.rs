@@ -228,6 +228,18 @@ fn remove_wonder_site(game: &mut Game, plot: PlotId) {
     }
 }
 
+/// The caller owns order removal and destruction of any incomplete Canal districts.
+pub(super) fn remove_placed_wonder_marker(game: &mut Game, plot: PlotId) {
+    if game
+        .world
+        .wonder_sites
+        .get(&plot)
+        .is_some_and(|site| site.status == ConstructionStatus::Placed)
+    {
+        game.world.wonder_sites.remove(&plot);
+    }
+}
+
 pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), String> {
     if !game
         .world

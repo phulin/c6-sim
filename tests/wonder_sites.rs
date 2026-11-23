@@ -1,11 +1,11 @@
 use super::configuration_fixture;
 use super::owner_activation::next_activation;
 use c6_sim::{
-    engine::{Command, Simulator},
+    engine::{self, Command, Simulator},
     ids::*,
     model::*,
     player_view::ConstructionMethod,
-    production::{self, ConstructionStatus},
+    production::{self, ConstructionStatus, QueueEdit},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -303,39 +303,258 @@ fn chichen_retains_its_prerequisite_rainforest_across_finish() {
 }
 
 #[test]
-fn race_loss_releases_switched_away_reservation_and_refunds_once() {
-    let (rules, mut game, _, city, plot) = fixture();
-    let order = wonder("pyramids", plot);
-    select(&rules, &mut game, city, order.clone());
-    production::add(&rules, &mut game, city, 599).unwrap();
-    select(&rules, &mut game, city, Production::Unit("scout".into()));
-    production::acquisition_completed(
-        &mut game,
-        CityId(u32::MAX),
-        &wonder("pyramids", PlotId(u32::MAX)),
+fn active_wonder_salvage_finishes_replacement_and_carries_only_raw_refund() {
+    for (remaining, carry) in [(1700, 0), (950, 300), (0, 1250)] {
+        let (rules, game, loser, city, plot) = fixture();
+        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        let warrior = Production::Unit("warrior".into());
+        select(&sim.rules, &mut sim.game, city, warrior.clone());
+        let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &warrior).unwrap();
+        production::add(&sim.rules, &mut sim.game, city, cost - remaining).unwrap();
+        let lost = wonder("pyramids", plot);
+        select(&sim.rules, &mut sim.game, city, lost.clone());
+        production::add(&sim.rules, &mut sim.game, city, 2599).unwrap();
+        sim.execute(
+            loser,
+            Command::EditProductionQueue {
+                city,
+                edit: QueueEdit::Append {
+                    item: warrior.clone(),
+                },
+            },
+        )
+        .unwrap();
+        sim.execute(loser, Command::EndTurn).unwrap();
+        let winner = sim.game.active_player;
+        let (winning_city, winning_plot) = found_pyramids_city(&mut sim, winner);
+        let winning_order = wonder("pyramids", winning_plot);
+        select(
+            &sim.rules,
+            &mut sim.game,
+            winning_city,
+            winning_order.clone(),
+        );
+        let cost =
+            query::production_cost_in_city(&sim.rules, &sim.game, winning_city, &winning_order)
+                .unwrap();
+        production::add(&sim.rules, &mut sim.game, winning_city, cost).unwrap();
+
+        // Supply the callback with an active loser without allowing two Wonders in one empire.
+        sim.game.active_player = loser;
+        let player = sim.game.players.get_mut(loser).unwrap();
+        player
+            .civics
+            .extend(["code_of_laws".into(), "craftsmanship".into()]);
+        player.policies = ["agoge".into(), "god_king".into()].into();
+        let previous_units = player.units.len();
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .production_bank
+            .overflow = 250;
+
+        assert!(engine::complete_city_production(
+            &sim.rules,
+            &mut sim.game,
+            winning_city,
+            &mut Vec::new()
+        ));
+        let city_state = sim.game.cities.get(city).unwrap();
+        assert!(city_state.production.is_none());
+        assert!(city_state.production_bank.investments.is_empty());
+        assert!(city_state.production_bank.queue.is_empty());
+        assert_eq!(city_state.production_bank.overflow, carry);
+        assert_eq!(city_state.production_bank.pending_wonder_salvage, 0);
+        assert!(!sim.game.world.wonder_sites.contains_key(&plot));
+        assert_eq!(
+            sim.game.players.get(loser).unwrap().units.len(),
+            previous_units + 1
+        );
+        assert!(!engine::complete_city_production(
+            &sim.rules,
+            &mut sim.game,
+            winning_city,
+            &mut Vec::new()
+        ));
+        assert_eq!(
+            sim.game.cities.get(city).unwrap().production_bank.overflow,
+            carry
+        );
+    }
+}
+
+#[test]
+fn a_wonder_finished_by_salvage_settles_its_own_race_immediately() {
+    let (rules, game, loser, city, plot) = fixture();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let great_bath = |sim: &mut Simulator, owner, city, pyramids_plot| {
+        let state = sim.game.cities.get(city).unwrap();
+        let plot = state
+            .territory
+            .iter()
+            .copied()
+            .find(|&p| {
+                p != state.plot
+                    && p != pyramids_plot
+                    && !sim
+                        .game
+                        .systems
+                        .geography
+                        .wonders
+                        .values()
+                        .any(|w| w.tiles.contains(&p))
+            })
+            .unwrap();
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.hills = false;
+        tile.feature = Some(Feature::Floodplains);
+        tile.original_vegetation = OriginalVegetation::Absent;
+        tile.resource = None;
+        tile.improvement = None;
+        sim.game
+            .players
+            .get_mut(owner)
+            .unwrap()
+            .technologies
+            .insert("pottery".into());
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        wonder("great_bath", plot)
+    };
+    let bath = great_bath(&mut sim, loser, city, plot);
+    select(&sim.rules, &mut sim.game, city, bath.clone());
+    let bath_cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &bath).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, bath_cost - 500).unwrap();
+    select(&sim.rules, &mut sim.game, city, wonder("pyramids", plot));
+    production::add(&sim.rules, &mut sim.game, city, 2599).unwrap();
+    sim.execute(
+        loser,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append { item: bath },
+        },
+    )
+    .unwrap();
+    sim.execute(loser, Command::EndTurn).unwrap();
+
+    let winner = sim.game.active_player;
+    let (winning_city, winning_plot) = found_pyramids_city(&mut sim, winner);
+    let competing_bath = great_bath(&mut sim, winner, winning_city, winning_plot);
+    select(
+        &sim.rules,
+        &mut sim.game,
+        winning_city,
+        competing_bath.clone(),
     );
-    assert!(!game.world.wonder_sites.contains_key(&plot));
-    assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 250);
-    assert!(
-        game.cities
+    production::add(&sim.rules, &mut sim.game, winning_city, 199).unwrap();
+    let pyramids = wonder("pyramids", winning_plot);
+    select(&sim.rules, &mut sim.game, winning_city, pyramids.clone());
+    let cost =
+        query::production_cost_in_city(&sim.rules, &sim.game, winning_city, &pyramids).unwrap();
+    production::add(&sim.rules, &mut sim.game, winning_city, cost + 175).unwrap();
+
+    sim.game.active_player = loser;
+    let mut trace = Vec::new();
+    assert!(engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        winning_city,
+        &mut trace
+    ));
+    assert_eq!(sim.game.world.wonders.get("pyramids"), Some(&winning_city));
+    assert_eq!(sim.game.world.wonders.get("great_bath"), Some(&city));
+    assert_eq!(
+        trace,
+        ["Completed wonder pyramids", "Completed wonder great_bath"]
+    );
+    let bank = &sim.game.cities.get(winning_city).unwrap().production_bank;
+    assert!(bank.investment(&competing_bath).is_none());
+    assert_eq!(bank.pending_wonder_salvage, 50);
+    assert_eq!(bank.overflow, 175);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().production_bank.overflow,
+        750
+    );
+}
+
+#[test]
+fn restored_legacy_active_site_can_finish_after_an_old_transfer_created_a_duplicate() {
+    let (rules, game, loser, city, plot) = fixture();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let paused = wonder("pyramids", plot);
+    select(&sim.rules, &mut sim.game, city, paused.clone());
+    production::add(&sim.rules, &mut sim.game, city, 150).unwrap();
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .overflow = 125;
+    sim.execute(loser, Command::EndTurn).unwrap();
+    let winner = sim.game.active_player;
+    let (winning_city, winning_plot) = found_pyramids_city(&mut sim, winner);
+    let selected = wonder("pyramids", winning_plot);
+    select(&sim.rules, &mut sim.game, winning_city, selected.clone());
+    let cost =
+        query::production_cost_in_city(&sim.rules, &sim.game, winning_city, &selected).unwrap();
+    production::add(&sim.rules, &mut sim.game, winning_city, cost).unwrap();
+
+    let mut legacy_rules = (*sim.rules).clone();
+    legacy_rules.id = "legacy-transfer-fixture".into();
+    engine::transfer_city(&legacy_rules, &mut sim.game, city, winner).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+    for (city, item) in [(city, &paused), (winning_city, &selected)] {
+        assert_eq!(
+            query::can_produce(&restored.rules, &restored.game, city, item).unwrap_err(),
+            "another city already started this wonder"
+        );
+    }
+    let mut unplaced = restored.game.clone();
+    unplaced.world.wonder_sites.remove(&plot);
+    unplaced
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .queue
+        .push(paused);
+    assert!(engine::complete_city_production(
+        &restored.rules,
+        &mut unplaced,
+        winning_city,
+        &mut Vec::new()
+    ));
+    let unplaced_bank = &unplaced.cities.get(city).unwrap().production_bank;
+    assert!(unplaced_bank.queue.is_empty() && unplaced_bank.investments.is_empty());
+    assert_eq!(unplaced_bank.overflow, 125);
+
+    assert!(engine::complete_city_production(
+        &restored.rules,
+        &mut restored.game,
+        winning_city,
+        &mut Vec::new()
+    ));
+    assert_eq!(
+        restored.game.world.wonders.get("pyramids"),
+        Some(&winning_city)
+    );
+    assert!(!restored.game.world.wonder_sites.contains_key(&plot));
+    assert_eq!(
+        restored
+            .game
+            .cities
             .get(city)
             .unwrap()
             .production_bank
-            .investment(&order)
-            .is_none()
+            .overflow,
+        175
     );
-    production::acquisition_completed(
-        &mut game,
-        CityId(u32::MAX),
-        &wonder("pyramids", PlotId(u32::MAX)),
-    );
-    assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 250);
 }
 
 #[test]
 fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
-    use c6_sim::production::QueueEdit;
-
     let (rules, game, loser, city, plot) = fixture_with_players(3);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let lost_wonder = wonder("pyramids", plot);
@@ -401,18 +620,6 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
         builder,
         city: winning_city,
     };
-    let mut active_owner =
-        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
-    c6_sim::engine::transfer_city(&active_owner.rules, &mut active_owner.game, city, winner)
-        .unwrap();
-    active_owner
-        .execute(winner, order(city, scout.clone()))
-        .unwrap();
-    active_owner.execute(winner, finish.clone()).unwrap();
-    let bank = &active_owner.game.cities.get(city).unwrap().production_bank;
-    assert_eq!(bank.pending_wonder_salvage, 0);
-    assert_eq!(bank.overflow, 1250);
-
     sim.execute(winner, finish).unwrap();
     sim.execute(winner, order(winning_city, scout.clone()))
         .unwrap();
@@ -457,8 +664,9 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     let (spacer_city, _) = found_pyramids_city(&mut transferred, spacer);
     c6_sim::engine::transfer_city(&transferred.rules, &mut transferred.game, city, spacer).unwrap();
     let bank = &transferred.game.cities.get(city).unwrap().production_bank;
-    assert_eq!(bank.pending_wonder_salvage, 1250);
+    assert_eq!(bank.pending_wonder_salvage, 0);
     assert_eq!(bank.overflow, 0);
+    assert!(bank.investments.is_empty());
     for id in [spacer_city, city] {
         transferred
             .execute(spacer, order(id, scout.clone()))
@@ -474,7 +682,121 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     let bank = &transferred.game.cities.get(city).unwrap().production_bank;
     assert_eq!(bank.pending_wonder_salvage, 0);
     assert_eq!(bank.overflow, 0);
-    assert!(bank.invested(&scout) > 1250);
+    assert!((1..1250).contains(&bank.invested(&scout)));
+}
+
+#[test]
+fn stock_transfer_rebuilds_production_and_keeps_completed_infrastructure() {
+    let (rules, mut game, owner, city, plot) = fixture();
+    let loser = game.cities.get(city).unwrap();
+    let center = game.board.get(loser.plot).unwrap().district.unwrap();
+    let site = loser
+        .territory
+        .iter()
+        .copied()
+        .find(|&p| {
+            p != loser.plot
+                && p != plot
+                && !game
+                    .systems
+                    .geography
+                    .wonders
+                    .values()
+                    .any(|w| w.tiles.contains(&p))
+        })
+        .unwrap();
+    let tile = game.board.get_mut(site).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.feature = None;
+    tile.original_vegetation = OriginalVegetation::Absent;
+    tile.resource = None;
+    tile.improvement = None;
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("writing".into());
+    let campus = Production::District {
+        kind: "campus".into(),
+        plot: site,
+        layout: DistrictLayout::SinglePlot,
+    };
+    let unfinished_wonder = wonder("pyramids", plot);
+    select(&rules, &mut game, city, unfinished_wonder);
+    production::add(&rules, &mut game, city, 2599).unwrap();
+    select(&rules, &mut game, city, campus);
+    production::add(&rules, &mut game, city, 150).unwrap();
+    let district = game.board.get(site).unwrap().district.unwrap();
+    assert_eq!(
+        game.districts.get(district).unwrap().construction,
+        ConstructionStatus::Placed
+    );
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    sim.execute(
+        owner,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append {
+                item: Production::Unit("scout".into()),
+            },
+        },
+    )
+    .unwrap();
+    let bank = &mut sim.game.cities.get_mut(city).unwrap().production_bank;
+    bank.overflow = 175;
+    bank.pending_wonder_salvage = 1250;
+    let recipient = sim.game.players.ids().find(|&p| p != owner).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, recipient).unwrap();
+    let captured = sim.game.cities.get(city).unwrap();
+    assert_eq!(captured.owner, recipient);
+    assert_eq!(captured.districts, vec![center]);
+    assert!(captured.production.is_none());
+    assert!(captured.production_bank.queue.is_empty());
+    assert!(captured.production_bank.investments.is_empty());
+    assert_eq!(captured.production_bank.overflow, 0);
+    assert_eq!(captured.production_bank.pending_wonder_salvage, 0);
+    assert!(sim.game.districts.get(district).is_none());
+    assert!(sim.game.board.get(site).unwrap().district.is_none());
+    assert!(!sim.game.world.wonder_sites.contains_key(&plot));
+}
+
+#[test]
+fn stock_wonder_grants_its_policy_slot_once_without_legacy_grant_history() {
+    use c6_sim::{ordinary_content::WonderEffect, rules::PolicySlot};
+
+    let (mut rules, mut game, actor, city, plot) = fixture();
+    rules
+        .wonders
+        .get_mut("pyramids")
+        .unwrap()
+        .effects
+        .push(WonderEffect::PolicySlot(PolicySlot::Military));
+    game.players.get_mut(actor).unwrap().policy_slot_grants = None;
+    let item = wonder("pyramids", plot);
+    select(&rules, &mut game, city, item.clone());
+    let cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
+    production::add(&rules, &mut game, city, cost).unwrap();
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        city,
+        &mut Vec::new()
+    ));
+    let grants = game
+        .players
+        .get(actor)
+        .unwrap()
+        .policy_slot_grants
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        grants
+            .iter()
+            .filter(|&&slot| slot == PolicySlot::Military)
+            .count(),
+        1
+    );
+    Simulator::new(Arc::new(rules), game).unwrap();
 }
 
 #[test]
@@ -582,7 +904,19 @@ fn another_city_of_same_owner_cannot_start_reserved_wonder() {
     });
     game.board.get_mut(other_plot).unwrap().owner = Some(actor);
     game.board.get_mut(other_plot).unwrap().terrain = Terrain::Desert;
-    assert!(query::can_produce(&rules, &game, other, &wonder("pyramids", other_plot)).is_err());
+    let other_wonder = wonder("pyramids", other_plot);
+    let blocked = |game: &Game| {
+        assert_eq!(
+            query::can_produce(&rules, game, other, &other_wonder).unwrap_err(),
+            "another city already started this wonder"
+        )
+    };
+    blocked(&game);
+    select(&rules, &mut game, city, Production::Unit("scout".into()));
+    blocked(&game);
+    select(&rules, &mut game, city, wonder("pyramids", plot));
+    game.world.wonder_sites.remove(&plot);
+    blocked(&game);
 }
 
 #[test]

@@ -39,7 +39,7 @@ pub(crate) struct ConstructionView<'a, 'r> {
     trader_capacity: OnceCell<bool>,
     district_pricing: OnceCell<Option<crate::district_pricing::Context>>,
     empire_districts: OnceCell<Vec<(DistrictId, DistrictFacts<'r>)>>,
-    own_placed_wonders: OnceCell<BTreeMap<&'r str, CityId>>,
+    own_wonders_in_progress: OnceCell<BTreeMap<&'r str, BTreeSet<CityId>>>,
     own_units_by_plot: OnceCell<BTreeMap<PlotId, Vec<UnitId>>>,
     fallback_units_by_plot: OnceCell<BTreeMap<PlotId, Vec<UnitId>>>,
     people_by_plot: OnceCell<BTreeMap<PlotId, Vec<GreatPersonOccupant>>>,
@@ -91,7 +91,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             trader_capacity: OnceCell::new(),
             district_pricing: OnceCell::new(),
             empire_districts: OnceCell::new(),
-            own_placed_wonders: OnceCell::new(),
+            own_wonders_in_progress: OnceCell::new(),
             own_units_by_plot: OnceCell::new(),
             fallback_units_by_plot: OnceCell::new(),
             people_by_plot: OnceCell::new(),
@@ -541,23 +541,13 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
         })
     }
 
-    fn own_placed_wonder(&self, kind: &str) -> Option<CityId> {
-        self.own_placed_wonders
+    fn own_wonder_in_progress(&self, kind: &str, city: CityId) -> Option<CityId> {
+        self.own_wonders_in_progress
             .get_or_init(|| {
-                self.quotes
-                    .game
-                    .world
-                    .wonder_sites
-                    .values()
-                    .filter_map(|site| {
-                        (site.status == ConstructionStatus::Placed
-                            && self.actor.cities.contains(&site.city))
-                        .then_some((site.kind.as_str(), site.city))
-                    })
-                    .collect()
+                own_wonders_in_progress(self.quotes.rules, self.quotes.game, self.quotes.actor)
             })
             .get(kind)
-            .copied()
+            .and_then(|cities| wonder_commitment_city(cities, city))
     }
 
     fn disclosed_wonder_site(&self, plot: PlotId) -> Option<&'r crate::model::WonderSite> {
@@ -1221,7 +1211,7 @@ impl CityConstruction<'_, '_, '_> {
             {
                 facts.completed_wonders.insert(kind.as_str().to_owned());
             }
-            if let Some(city) = self.view.own_placed_wonder(kind) {
+            if let Some(city) = self.view.own_wonder_in_progress(kind, self.id) {
                 facts
                     .own_wonders_in_progress
                     .insert(kind.as_str().to_owned(), city);

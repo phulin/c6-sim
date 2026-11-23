@@ -312,6 +312,121 @@ fn panama_reserves_completes_real_side_canals_and_rejects_forged_axis() {
 }
 
 #[test]
+fn panama_race_clears_only_incomplete_adjacent_canals_of_the_losing_city() {
+    let (rules, mut game, winner, winning_city) = fixture();
+    let center = game.cities.get(winning_city).unwrap().plot;
+    let winning_plot = at(&game, center, 0);
+    let winning_side = at(&game, winning_plot, 0);
+    let outer = at(&game, winning_side, 0);
+    water(&mut game, outer);
+    let plan = query::construction::canal_wonder_plans(&rules, &game, winning_city, winning_plot)
+        .into_iter()
+        .find(|plan| plan.axis == 0)
+        .unwrap();
+    production::select(
+        &rules,
+        &mut game,
+        winning_city,
+        Production::Wonder {
+            kind: "panama_canal".into(),
+            plot: winning_plot,
+            layout: WonderLayout::Canal(plan.clone()),
+        },
+    )
+    .unwrap();
+
+    let loser = game.players.ids().find(|&actor| actor != winner).unwrap();
+    let losing_plot = PlotId(7 * 20 + 16);
+    let losing_city = game.cities.insert(City {
+        owner: loser,
+        founder: loser,
+        plot: at(&game, losing_plot, 3),
+        territory: [losing_plot].into(),
+        ..Default::default()
+    });
+    let other_city = game.cities.insert(City {
+        owner: loser,
+        founder: loser,
+        plot: at(&game, losing_plot, 4),
+        ..Default::default()
+    });
+    game.players
+        .get_mut(loser)
+        .unwrap()
+        .cities
+        .extend([losing_city, other_city]);
+    game.board.get_mut(losing_plot).unwrap().owner = Some(loser);
+    // Deliberately retain a plan naming no nearby districts. The adjacent plots control cleanup.
+    let layout = WonderLayout::Canal(plan);
+    let lost = Production::Wonder {
+        kind: "panama_canal".into(),
+        plot: losing_plot,
+        layout: layout.clone(),
+    };
+    game.world.wonder_sites.insert(
+        losing_plot,
+        WonderSite {
+            kind: "panama_canal".into(),
+            city: losing_city,
+            layout,
+            status: production::ConstructionStatus::Placed,
+            admitted_feature: None,
+        },
+    );
+    let losing_state = game.cities.get_mut(losing_city).unwrap();
+    losing_state.production_bank.queue.push(lost.clone());
+    losing_state
+        .production_bank
+        .investments
+        .push(production::ProductionInvestment {
+            item: lost,
+            invested: 199,
+            completion_overflow: None,
+            upfront_resources: Default::default(),
+            pending_unit_carbon_payer: None,
+            started_turn: game.turn,
+        });
+
+    let mut district = |city, direction, construction| {
+        let plot = at(&game, losing_plot, direction);
+        let ports = [at(&game, plot, 0), at(&game, plot, 3)];
+        let id = game.districts.insert(District {
+            city,
+            plot,
+            kind: "canal".into(),
+            construction,
+            layout: DistrictLayout::NavalPassage { ports },
+            ..Default::default()
+        });
+        let state = game.cities.get_mut(city).unwrap();
+        state.territory.insert(plot);
+        state.districts.push(id);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(loser);
+        tile.district = Some(id);
+        (plot, id)
+    };
+    use production::ConstructionStatus::{Complete, Placed};
+    let (removed_plot, removed_id) = district(losing_city, 0, Placed);
+    let (complete_plot, complete_id) = district(losing_city, 1, Complete);
+    let (other_plot, other_id) = district(other_city, 2, Placed);
+
+    finish(&rules, &mut game, winning_city);
+    assert!(!game.world.wonder_sites.contains_key(&losing_plot));
+    assert!(!game.districts.contains(removed_id));
+    assert_eq!(game.board.get(removed_plot).unwrap().district, None);
+    assert_eq!(
+        game.board.get(complete_plot).unwrap().district,
+        Some(complete_id)
+    );
+    assert_eq!(game.board.get(other_plot).unwrap().district, Some(other_id));
+    assert!(canals::naval_passage(&rules, &game, winning_side));
+    let bank = &game.cities.get(losing_city).unwrap().production_bank;
+    assert!(bank.queue.is_empty() && bank.investments.is_empty());
+    assert_eq!(bank.pending_wonder_salvage, 50);
+}
+
+#[test]
 fn two_side_panama_feature_resource_gates_and_explicit_choice() {
     let (rules, mut game, actor, city) = fixture();
     // Build north of the center, with two land side lots and outer coasts.

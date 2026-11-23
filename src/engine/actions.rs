@@ -2831,7 +2831,13 @@ pub(super) fn complete_production(
             events.push(format!("Completed {kind}"));
         }
         Production::Wonder { kind, plot, layout } => {
+            let stock = rules.id == crate::content::STOCK_RULESET_ID;
             let previous_slots = crate::ordinary_content::policy_slots(rules, game, actor).ok();
+            if stock {
+                crate::ordinary_content::prepare_wonder_policy_slot_grants(
+                    rules, game, actor, &kind,
+                );
+            }
             crate::production::complete_wonder_site(rules, game, city, &kind, plot, &layout);
             if let crate::model::WonderLayout::Canal(plan) = &layout {
                 crate::canals::complete_sides(rules, game, city, plan);
@@ -2839,8 +2845,19 @@ pub(super) fn complete_production(
             if let crate::model::WonderLayout::Bridge { axis } = &layout {
                 crate::bridges::complete(game, plot, *axis, kind.as_str());
             }
-            crate::ordinary_content::register_wonder_policy_slot_grants(rules, game, actor, &kind);
+            if !stock {
+                crate::ordinary_content::register_wonder_policy_slot_grants(
+                    rules, game, actor, &kind,
+                );
+            }
             game.world.wonders.insert(kind.clone(), city);
+            if stock {
+                events.push(format!("Completed wonder {kind}"));
+                crate::production::settle_wonder_race(rules, game, city, &completed_item, events);
+                crate::ordinary_content::register_wonder_policy_slot_grants(
+                    rules, game, actor, &kind,
+                );
+            }
             if crate::environment::wonder_changes_free_power(rules, &kind) {
                 crate::environment::refresh_owner_free_power(rules, game, actor);
             }
@@ -2851,7 +2868,9 @@ pub(super) fn complete_production(
                 .wonder_unlock_era(&kind)
                 .unwrap_or(crate::model::Era::Ancient);
             research_boosts::record(game, actor, BoostEvent::WonderCompleted { era });
-            events.push(format!("Completed wonder {kind}"));
+            if !stock {
+                events.push(format!("Completed wonder {kind}"));
+            }
         }
         Production::Project(project) => {
             let k = project.as_str();
@@ -2900,7 +2919,11 @@ pub(super) fn complete_production(
             events.push(format!("Completed project {k}"));
         }
     }
-    crate::production::acquisition_completed(game, city, &completed_item);
+    if rules.id != crate::content::STOCK_RULESET_ID
+        || !matches!(completed_item, Production::Wonder { .. })
+    {
+        crate::production::acquisition_completed(game, city, &completed_item);
+    }
     if city_economy::uses_stored_workforce(rules)
         && matches!(
             completed_item,

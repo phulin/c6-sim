@@ -383,9 +383,10 @@ fn begin_activation(
     game.active_player = actor;
     crate::diplomacy::first_impressions::on_activation(game, actor);
     crate::diplomacy::opinion::on_activation(game, actor);
-    let cities = game.players.get(actor).unwrap().cities.clone();
-    for city in cities {
-        crate::production::release_wonder_salvage(game, city);
+    if !stock {
+        for city in game.players.get(actor).unwrap().cities.clone() {
+            crate::production::release_wonder_salvage(game, city);
+        }
     }
     emit_game_event(game, GameEvent::TurnStarted { actor });
     // Deferred grants that can deploy now join the same readiness reset.
@@ -911,6 +912,9 @@ fn settle_cities(
         let recovering = opening_order
             .as_ref()
             .is_some_and(|item| crate::fortifications::recovery(rules, item));
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            crate::production::release_wonder_salvage(game, id);
+        }
         if opening_order
             .as_ref()
             .is_some_and(|item| !crate::production::continuous(rules, item))

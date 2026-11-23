@@ -443,6 +443,25 @@ fn wonder_policy_slot_grants<'a>(
         .flat_map(|def| def.effects.iter().filter_map(wonder_slot_grant))
 }
 
+/// Restore grant tracking before the new completed Wonder becomes operational.
+pub(crate) fn prepare_wonder_policy_slot_grants(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    wonder: &str,
+) {
+    if game
+        .players
+        .get(actor)
+        .unwrap()
+        .policy_slot_grants
+        .is_none()
+        && wonder_policy_slot_grants(rules, wonder).next().is_some()
+    {
+        policy_slot_grants_mut(rules, game, actor);
+    }
+}
+
 pub(crate) fn register_wonder_policy_slot_grants(
     rules: &Ruleset,
     game: &mut Game,

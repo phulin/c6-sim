@@ -738,19 +738,57 @@ pub(crate) fn observe_wonder_sites(
         .collect()
 }
 
-fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
+fn own_wonders_in_progress<'g>(
+    rules: &Ruleset,
+    game: &'g Game,
+    actor: PlayerId,
+) -> BTreeMap<&'g str, BTreeSet<CityId>> {
+    let placed = game.world.wonder_sites.values().filter_map(move |site| {
+        (site.status == ConstructionStatus::Placed
+            && game.cities.get(site.city).is_some_and(|c| c.owner == actor))
+        .then_some((site.kind.as_str(), site.city))
+    });
+    let active = (rules.id == crate::content::STOCK_RULESET_ID)
+        .then(|| game.players.get(actor))
+        .flatten()
+        .into_iter()
+        .flat_map(|player| player.cities.iter().copied())
+        .filter_map(move |city| {
+            let Production::Wonder { kind, .. } = game.cities.get(city)?.production.as_ref()?
+            else {
+                return None;
+            };
+            Some((kind.as_str(), city))
+        });
+    let mut commitments = BTreeMap::<_, BTreeSet<_>>::new();
+    for (kind, city) in active.chain(placed) {
+        commitments.entry(kind).or_default().insert(city);
+    }
+    commitments
+}
+
+fn wonder_commitment_city(cities: &BTreeSet<CityId>, requested: CityId) -> Option<CityId> {
+    cities
+        .iter()
+        .copied()
+        .find(|&city| city != requested)
+        .or_else(|| cities.first().copied())
+}
+
+fn placement_facts(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+) -> ConstructionFacts {
     ConstructionFacts {
         start_era: game.world.start_era,
         wonder_sites: observe_wonder_sites(game, actor),
-        own_wonders_in_progress: game
-            .world
-            .wonder_sites
-            .values()
-            .filter(|site| {
-                site.status == ConstructionStatus::Placed
-                    && game.cities.get(site.city).is_some_and(|c| c.owner == actor)
+        own_wonders_in_progress: own_wonders_in_progress(rules, game, actor)
+            .into_iter()
+            .filter_map(|(kind, cities)| {
+                wonder_commitment_city(&cities, city).map(|witness| (kind.to_owned(), witness))
             })
-            .map(|site| (site.kind.as_str().to_owned(), site.city))
             .collect(),
         revealed_resources: game
             .systems
@@ -1413,7 +1451,7 @@ pub(crate) fn confirm_spatial_acquisition(
             .collect(),
         game,
     };
-    let mut facts = placement_facts(game, c.owner);
+    let mut facts = placement_facts(rules, game, c.owner, city);
     if matches!(item, Production::District { .. }) {
         facts.district_pricing = crate::district_pricing::context(rules, game, c.owner);
     }
@@ -1950,6 +1988,7 @@ fn wonder_placement(
     plot: PlotId,
     kind: &str,
     def: &WonderDef,
+    continuing: bool,
     uncertain: &mut Option<String>,
     lake_boundary_unconfirmed: &mut bool,
 ) -> Result<(), String> {
@@ -1974,7 +2013,19 @@ fn wonder_placement(
     if !c.territory.contains(&plot) || facts.protected_plots.contains(&plot) {
         return Err("invalid wonder placement".into());
     }
-    if let Some(site) = facts.wonder_sites.get(&plot) {
+    let commitments = facts.own_wonders_in_progress.get(kind);
+    let placed = facts.wonder_sites.get(&plot);
+    let existing_front = continuing
+        && placed.is_some_and(|site| {
+            site.city == city && site.kind == kind && site.status == ConstructionStatus::Placed
+        });
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && !existing_front
+        && commitments.is_some_and(|&other| other != city)
+    {
+        return Err("another city already started this wonder".into());
+    }
+    if let Some(site) = placed {
         if site.city != city || site.kind != kind || site.status != ConstructionStatus::Placed {
             return Err("plot reserved by another wonder site".into());
         }
@@ -1996,7 +2047,7 @@ fn wonder_placement(
         // require a second placement operation when this commitment resumes.
         return Ok(());
     }
-    if facts.own_wonders_in_progress.contains_key(kind) {
+    if rules.id != crate::content::STOCK_RULESET_ID && commitments.is_some() {
         return Err("another city already started this wonder".into());
     }
     if map.contaminated.contains(&plot) {
@@ -2610,6 +2661,8 @@ fn eligibility(
                 *plot,
                 kind,
                 def,
+                matches!(method, AcquisitionMethod::Production)
+                    && c.production.as_ref() == Some(item),
                 unknown,
                 &mut assessment.lake_boundary_unconfirmed,
             )?;
@@ -3164,7 +3217,7 @@ fn truth_acquisition_assessment(
     {
         cf.district_purchase = district_purchase_terms(rules, game, city);
     }
-    let mut facts = placement_facts(game, c.owner);
+    let mut facts = placement_facts(rules, game, c.owner, city);
     if matches!(item, Production::District { .. }) {
         facts.district_pricing = crate::district_pricing::context(rules, game, c.owner);
     }
@@ -3250,7 +3303,7 @@ pub fn canal_wonder_plans(
     let Some(cf) = city_facts(&quotes, city, &[]) else {
         return vec![];
     };
-    let facts = placement_facts(game, c.owner);
+    let facts = placement_facts(rules, game, c.owner, city);
     let map = truth_map(game);
     let context = ConstructionContext {
         catalog: None,
@@ -3278,7 +3331,7 @@ pub(crate) fn truth_wonder_placement(
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
     let cf = city_facts(&quotes, city, &[]).ok_or("unknown city")?;
-    let mut facts = placement_facts(game, c.owner);
+    let mut facts = placement_facts(rules, game, c.owner, city);
     if crate::culture::protected_plot(game, plot) {
         facts.protected_plots.insert(plot);
     }
@@ -3297,7 +3350,7 @@ pub(crate) fn truth_wonder_placement(
     };
     let mut uncertain = None;
     let def = rules.wonders.get(kind).ok_or("unknown wonder")?;
-    wonder_placement(&context, plot, kind, def, &mut uncertain, &mut false)?;
+    wonder_placement(&context, plot, kind, def, false, &mut uncertain, &mut false)?;
     if let Some(reason) = uncertain {
         return Err(format!("incomplete placement context: {reason}"));
     }

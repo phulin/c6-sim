@@ -824,7 +824,13 @@ fn resolve_city_production(
         }
         Some(actions::CompletionPlacement::Default)
     };
-    crate::production::finish(rules, game, city, &item, cost).expect("ready production investment");
+    let defer_overflow =
+        rules.id == crate::content::STOCK_RULESET_ID && matches!(item, Production::Wonder { .. });
+    let overflow = crate::production::take_completed_order(rules, game, city, &item, cost)
+        .expect("ready production investment");
+    if !defer_overflow {
+        crate::production::bank_overflow(game, city, overflow);
+    }
     if let Some(placement) = placement {
         actions::complete_production(
             rules,
@@ -840,6 +846,9 @@ fn resolve_city_production(
             "City {} completed aircraft production without a legal deployment slot",
             city.0
         ));
+    }
+    if defer_overflow {
+        crate::production::bank_overflow(game, city, overflow);
     }
     crate::production::advance_queue(rules, game, city);
     ProductionResolution::Completed
