@@ -589,7 +589,7 @@ fn aid_requires_proposal_and_invitation_and_conserves_gold() {
         );
     }
     assert!(g.systems.congress.competitions[0].resolved); // tie rejects; no silent enrollment
-    g.turn += 16;
+    g.turn = g.systems.congress.competitions[0].deadline + 30;
     c::disaster(&mut g, PlayerId(0));
     act(
         &r,
@@ -1268,14 +1268,14 @@ fn special_voting_uses_the_round_boundary_and_defers_a_due_regular_session() {
     let pending = sim.snapshot_json().unwrap();
     sim = Simulator::from_snapshot_json(sim.rules.clone(), &pending).unwrap();
 
-    // A repeated request joins the pending agenda, as does a distinct request.
+    // A pending request blocks duplicates. A distinct request joins the same agenda.
     c::disaster(&mut sim.game, actors[0]);
-    sim.execute(actors[0], propose(1)).unwrap();
+    assert_eq!(sim.game.systems.congress.opportunities.len(), 1);
     let unit = sim.game.players.get(actors[0]).unwrap().units[0];
     sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::ZERO;
     sim.execute(actors[0], EngineCommand::EndTurn).unwrap();
     c::disaster(&mut sim.game, actors[1]);
-    sim.execute(actors[1], propose(2)).unwrap();
+    sim.execute(actors[1], propose(1)).unwrap();
     sim.execute(actors[1], EngineCommand::EndTurn).unwrap();
     c::disaster(&mut sim.game, actors[2]);
     sim.execute(actors[2], EngineCommand::EndTurn).unwrap();
@@ -1307,10 +1307,10 @@ fn special_voting_uses_the_round_boundary_and_defers_a_due_regular_session() {
         };
         let view = sim.player_view().unwrap();
         let space = view.action_space().unwrap();
-        assert!(!space.contains(&propose(3)));
-        assert!(!view.allows(&propose(3)).unwrap());
+        assert!(!space.contains(&propose(2)));
+        assert!(!view.allows(&propose(2)).unwrap());
         assert!(!view.allows(&EngineCommand::EndTurn).unwrap());
-        assert!(sim.validate(actors[0], &propose(3)).is_err());
+        assert!(sim.validate(actors[0], &propose(2)).is_err());
         assert!(sim.execute(actors[0], EngineCommand::EndTurn).is_err());
         sim.execute(actors[0], vote(0)).unwrap();
         sim.execute(actors[0], vote(1)).unwrap();
@@ -1417,8 +1417,8 @@ fn special_session_request_gate_is_unscaled_and_uses_the_actual_opening_turn() {
             game.systems.congress.competitions[0].deadline,
             opening + duration + 1
         );
-        c::disaster(&mut game, recipient);
-        assert!(c::validate(&rules, &game, recipient, &proposal(1)).is_ok());
+        c::disaster(&mut game, PlayerId(2));
+        assert!(c::validate(&rules, &game, PlayerId(2), &proposal(1)).is_ok());
         game.turn = opening + 15;
         c::disaster(&mut game, PlayerId(1));
         assert!(c::validate(&rules, &game, PlayerId(1), &proposal(2)).is_err());
