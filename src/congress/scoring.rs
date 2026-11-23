@@ -18,9 +18,9 @@ pub enum ScoreEvent {
     TrainAstronauts,
     DecommissionPowerPlant,
     AidGold(i64),
-    /// Number of active Stadium/Aquatics Center buildings this turn.
+    /// Number of qualifying installed Stadium and Aquatics Center buildings this round.
     AthleticBuildings(i64),
-    /// Positive difference from the highest cumulative polluter this round.
+    /// Whole CO₂ avoided relative to this round's highest nonnegative CO₂ change.
     AvoidedEmissions(i64),
     SpaceInfrastructure {
         campuses: i64,

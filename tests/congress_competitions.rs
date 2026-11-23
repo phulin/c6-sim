@@ -500,6 +500,23 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
             city,
             &Production::Project("train_athletes".into())
         )
+        .is_err()
+    );
+    game.districts
+        .get_mut(stadium)
+        .unwrap()
+        .buildings
+        .set_pillaged("stadium", true);
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
+    assert!(
+        query::can_produce(
+            &rules,
+            &game,
+            city,
+            &Production::Project("train_athletes".into())
+        )
         .is_ok()
     );
     assert!(
@@ -512,14 +529,6 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
         .is_err()
     );
     complete(&rules, &mut game, city, "train_athletes");
-    assert_eq!(game.systems.congress.scored[0].scores[&actor], 50_000);
-    game.districts
-        .get_mut(stadium)
-        .unwrap()
-        .buildings
-        .set_pillaged("stadium", true);
-    game.turn += 1;
-    c::on_round(&rules, &mut game);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 51_000);
     c::on_round(&rules, &mut game);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 51_000);
@@ -534,6 +543,14 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
         .unwrap()
         .buildings
         .set_pillaged("stadium", false);
+    assert_eq!(c::competition_tourism(&rules, &game, city), 400);
+    let aquatic_center = district(&mut game, city, "water_park", &["aquatic_center"]);
+    assert_eq!(c::competition_tourism(&rules, &game, city), 600);
+    game.districts
+        .get_mut(aquatic_center)
+        .unwrap()
+        .buildings
+        .set_pillaged("aquatic_center", true);
     assert_eq!(c::competition_tourism(&rules, &game, city), 400);
     game.districts.get_mut(campus).unwrap().pillaged = true;
     assert_eq!(c::competition_tourism(&rules, &game, city), 200);
@@ -570,13 +587,204 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
 }
 
 #[test]
-fn climate_scores_raw_emissions_and_decommission_removes_the_actual_plant() {
+fn stock_world_games_counts_installed_replacements_only_when_exact_base_is_absent() {
+    use c6_sim::civilization::{ContentKind, UniqueContent};
+
+    let (mut rules, mut game) = fixture();
+    for (key, base) in [
+        ("test_stadium_a", "stadium"),
+        ("test_stadium_b", "stadium"),
+        ("test_aquatic_center", "aquatic_center"),
+    ] {
+        rules
+            .buildings
+            .insert(key.into(), rules.buildings[base].clone());
+        rules.unique_content.insert(
+            key.into(),
+            UniqueContent {
+                constructible: true,
+                kind: ContentKind::Building,
+                civilization: Some("korea".into()),
+                leader: None,
+                replaces: Some(base.into()),
+            },
+        );
+    }
+    let [first, second, third, _] = [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]
+        .map(|actor| game.players.get(actor).unwrap().cities[0]);
+    let stadium = district(&mut game, first, "entertainment_complex", &["stadium"]);
+    district(
+        &mut game,
+        first,
+        "entertainment_complex",
+        &["test_stadium_a", "test_stadium_b"],
+    );
+    district(&mut game, first, "water_park", &["test_aquatic_center"]);
+    let replacements = district(
+        &mut game,
+        second,
+        "entertainment_complex",
+        &["test_stadium_a", "test_stadium_b"],
+    );
+    district(&mut game, second, "water_park", &["aquatic_center"]);
+    let incomplete = district(&mut game, third, "entertainment_complex", &["stadium"]);
+    game.districts.get_mut(incomplete).unwrap().construction =
+        production::ConstructionStatus::Placed;
+    let stadium = game.districts.get_mut(stadium).unwrap();
+    stadium.pillaged = true;
+    stadium.buildings.set_pillaged("stadium", true);
+    game.districts
+        .get_mut(replacements)
+        .unwrap()
+        .buildings
+        .set_pillaged("test_stadium_b", true);
+    start(&rules, &mut game, ScoredKind::WorldGames);
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert_eq!(
+        game.systems.congress.scored[0].scores,
+        [(PlayerId(0), 2_000), (PlayerId(1), 3_000), (PlayerId(2), 0)].into()
+    );
+}
+
+#[test]
+fn stock_climate_uses_signed_round_changes_from_all_living_majors() {
+    let (rules, mut game) = fixture();
+    let [first, second, third, outsider] = [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)];
+    let city = game.players.get(third).unwrap().cities[0];
+    game.systems.environment.emissions.extend([
+        (first, 90_000),
+        (second, 20_000),
+        (third, 60_000),
+        (outsider, 100_000),
+    ]);
+    start(&rules, &mut game, ScoredKind::ClimateAccords);
+    game.systems.environment.emissions.insert(first, 94_000);
+    c6_sim::environment::project_completed(&mut game, third, city, "carbon_recapture");
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert_eq!(
+        c6_sim::environment::carbon_round_sample(&game)
+            .unwrap()
+            .changes,
+        [(first, 4), (second, 0), (third, -50), (outsider, 0)].into()
+    );
+    assert_eq!(
+        game.systems.congress.scored[0].scores,
+        [(first, 0), (second, 4_000), (third, 54_000)].into()
+    );
+    let saved = serde_json::to_string(&game).unwrap();
+    let mut restored: Game = serde_json::from_str(&saved).unwrap();
+    for state in [&mut game, &mut restored] {
+        // Repeating a scored round cannot reuse its sample.
+        c::on_round(&rules, state);
+        assert_eq!(state.systems.congress.scored[0].scores[&third], 54_000);
+
+        // This round's largest source is not enrolled, so it affects the
+        // benchmark without receiving any points.
+        state
+            .systems
+            .environment
+            .emissions
+            .insert(outsider, 108_000);
+        c6_sim::environment::project_completed(state, third, city, "carbon_recapture");
+        state.turn += 1;
+        c::on_round(&rules, state);
+        assert_eq!(
+            state.systems.congress.scored[0].scores,
+            [(first, 8_000), (second, 12_000), (third, 112_000)].into()
+        );
+
+        // A dead major's emissions are excluded. With every living
+        // change negative, the benchmark is zero.
+        state.players.get_mut(outsider).unwrap().alive = false;
+        state.systems.environment.emissions.extend([
+            (first, 91_000),
+            (second, 18_000),
+            (outsider, 200_000),
+        ]);
+        c6_sim::environment::project_completed(state, third, city, "carbon_recapture");
+        state.turn += 1;
+        c::on_round(&rules, state);
+        assert_eq!(
+            state.systems.congress.scored[0].scores,
+            [(first, 11_000), (second, 14_000), (third, 162_000)].into()
+        );
+    }
+    assert_eq!(
+        serde_json::to_string(&game).unwrap(),
+        serde_json::to_string(&restored).unwrap()
+    );
+}
+
+#[test]
+fn stock_project_credit_is_available_after_approval_before_project_admission() {
+    for (kind, project, points) in [
+        (ScoredKind::WorldGames, "train_athletes", 50_000),
+        (
+            ScoredKind::InternationalSpaceStation,
+            "train_astronauts",
+            30_000,
+        ),
+        (
+            ScoredKind::ClimateAccords,
+            "decommission_coal_power_plant",
+            100_000,
+        ),
+        (
+            ScoredKind::ClimateAccords,
+            "decommission_oil_power_plant",
+            100_000,
+        ),
+        (
+            ScoredKind::ClimateAccords,
+            "decommission_nuclear_power_plant",
+            100_000,
+        ),
+    ] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let outsider = PlayerId(3);
+        start(&rules, &mut game, kind);
+        assert!(!c::competition_project_allowed(&game, actor, project));
+        c::on_competition_project(&mut game, outsider, project);
+        c::on_competition_project(&mut game, actor, "carbon_recapture");
+        assert!(
+            !game.systems.congress.scored[0]
+                .scores
+                .contains_key(&outsider)
+        );
+        assert_eq!(game.systems.congress.scored[0].scores[&actor], 0);
+        c::on_competition_project(&mut game, actor, project);
+        assert_eq!(game.systems.congress.scored[0].scores[&actor], points);
+        game.turn += 1;
+        c::on_round(&rules, &mut game);
+        assert!(c::competition_project_allowed(&game, actor, project));
+        finish(&rules, &mut game);
+        c::on_competition_project(&mut game, actor, project);
+        assert_eq!(game.systems.congress.scored[0].scores[&actor], points);
+    }
+}
+
+#[test]
+fn climate_decommission_scores_and_removes_the_installed_plant() {
     for plant in ["coal_power_plant", "oil_power_plant", "nuclear_power_plant"] {
         let (rules, mut game) = fixture();
         let actor = PlayerId(0);
         let city = game.players.get(actor).unwrap().cities[0];
         let project = format!("decommission_{plant}");
         start(&rules, &mut game, ScoredKind::ClimateAccords);
+        assert!(
+            query::can_produce(
+                &rules,
+                &game,
+                city,
+                &Production::Project(project.clone().into())
+            )
+            .is_err()
+        );
+        game.turn += 1;
+        c::on_round(&rules, &mut game);
         assert!(
             query::can_produce(
                 &rules,
@@ -611,7 +819,7 @@ fn climate_scores_raw_emissions_and_decommission_removes_the_actual_plant() {
         game.systems.environment.emissions.insert(PlayerId(3), 1234);
         game.turn += 1;
         c::on_round(&rules, &mut game);
-        assert_eq!(game.systems.congress.scored[0].scores[&actor], 101_234);
+        assert_eq!(game.systems.congress.scored[0].scores[&actor], 101_000);
         let mut replay: Game =
             serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
         finish(&rules, &mut game);
@@ -961,6 +1169,36 @@ fn nobel_physics_resources_and_literature_prices_apply_to_real_domains() {
 }
 
 #[test]
+fn stock_iss_uses_exact_district_counts_before_falling_back_to_replacements() {
+    let (rules, mut game) = fixture();
+    let first = game.players.get(PlayerId(0)).unwrap().cities[0];
+    let second = game.players.get(PlayerId(1)).unwrap().cities[0];
+    let exact = district(&mut game, first, "campus", &[]);
+    game.districts.get_mut(exact).unwrap().pillaged = true;
+    for city in [first, second] {
+        district(&mut game, city, "seowon", &[]);
+        let pillaged = district(&mut game, city, "seowon", &[]);
+        game.districts.get_mut(pillaged).unwrap().pillaged = true;
+    }
+    district(&mut game, second, "observatory", &[]);
+    let incomplete = district(&mut game, second, "campus", &[]);
+    game.districts.get_mut(incomplete).unwrap().construction =
+        production::ConstructionStatus::Placed;
+    let incomplete = district(&mut game, second, "spaceport", &[]);
+    game.districts.get_mut(incomplete).unwrap().construction =
+        production::ConstructionStatus::Placed;
+    let spaceport = district(&mut game, first, "spaceport", &[]);
+    game.districts.get_mut(spaceport).unwrap().pillaged = true;
+    start(&rules, &mut game, ScoredKind::InternationalSpaceStation);
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert_eq!(
+        game.systems.congress.scored[0].scores,
+        [(PlayerId(0), 6_000), (PlayerId(1), 3_000), (PlayerId(2), 0)].into()
+    );
+}
+
+#[test]
 fn iss_passive_and_project_scores_propagate_space_prizes() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
@@ -968,9 +1206,9 @@ fn iss_passive_and_project_scores_propagate_space_prizes() {
     district(&mut game, city, "seowon", &[]);
     let spaceport = district(&mut game, city, "spaceport", &[]);
     start(&rules, &mut game, ScoredKind::InternationalSpaceStation);
-    complete(&rules, &mut game, city, "train_astronauts");
     game.turn += 1;
     c::on_round(&rules, &mut game);
+    complete(&rules, &mut game, city, "train_astronauts");
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 36_000);
     game.districts.get_mut(spaceport).unwrap().construction =
         production::ConstructionStatus::Placed;
@@ -1205,6 +1443,8 @@ fn prepared_harvest_completes_only_an_active_competition_project() {
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
     start(&rules, &mut game, ScoredKind::WorldGames);
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
     production::select(
         &rules,
         &mut game,
