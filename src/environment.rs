@@ -1453,7 +1453,7 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             }
             crate::culture::embark_people_at(game, id);
             crate::bridges::before_removal(rules, game, id);
-            crate::production::wonder_site_removed(game, id);
+            crate::production::wonder_site_removed(rules, game, id);
             crate::npc::remove_camp(game, id);
             game.systems.npc.villages.remove(&id);
             // Approximate neutral destruction: submerged land sites do not become

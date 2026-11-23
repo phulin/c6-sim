@@ -10,7 +10,7 @@ use crate::{
     resources::{ResourceBalances, ResourceTypeNames},
     rng::RngStreams,
     rules::{
-        Ruleset,
+        PolicySlot, Ruleset,
         compiled_buildings::{BuildingNames, BuildingTypeId},
         compiled_districts::DistrictTypeNames,
         compiled_projects::ProjectNames,
@@ -242,6 +242,9 @@ pub struct Player {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_policy_change_turn: Option<u32>,
     pub policies: InstalledPolicies,
+    /// Generic policy-slot grants in attachment order. Absent in legacy or authored state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_slot_grants: Option<Vec<PolicySlot>>,
     pub era: Era,
     pub era_score: i32,
     /// Live cities in ascending owner-local slot order. An authored list with

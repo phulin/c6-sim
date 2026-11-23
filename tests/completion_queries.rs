@@ -2013,7 +2013,7 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
 
     // Destroying the footprint makes this a fresh placement, so the original
     // known adjacency requirement must reject discovery and execution again.
-    c6_sim::production::wonder_site_removed(&mut sim.game, site);
+    c6_sim::production::wonder_site_removed(&sim.rules, &mut sim.game, site);
     reveal_construction_fixture(&mut sim.game, actor);
     assert_eq!(
         sim.player_view()

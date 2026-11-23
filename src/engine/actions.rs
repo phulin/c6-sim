@@ -2631,6 +2631,7 @@ pub(super) fn complete_production(
             if let crate::model::WonderLayout::Bridge { axis } = &layout {
                 crate::bridges::complete(game, plot, *axis);
             }
+            crate::ordinary_content::register_wonder_policy_slot_grants(rules, game, actor, &kind);
             game.world.wonders.insert(kind.clone(), city);
             if crate::environment::wonder_changes_free_power(rules, &kind) {
                 crate::environment::refresh_owner_free_power(rules, game, actor);

@@ -92,7 +92,30 @@ pub(crate) fn complete_wonder_site(
 
 /// Destruction removes a physical footprint and its matching commitment. Historical
 /// completed-wonder grant claims live elsewhere and are deliberately preserved.
-pub fn wonder_site_removed(game: &mut Game, plot: PlotId) {
+pub fn wonder_site_removed(rules: &Ruleset, game: &mut Game, plot: PlotId) {
+    if let Some(site) = game.world.wonder_sites.get(&plot)
+        && site.status == ConstructionStatus::Complete
+        && let Some(city) = game.cities.get(site.city)
+    {
+        let owner = city.owner;
+        let kind = site.kind.clone();
+        crate::ordinary_content::detach_wonder_policy_slot_grants(rules, game, owner, &kind);
+    }
+    remove_wonder_site(game, plot);
+}
+
+pub(crate) fn placed_wonder_site_removed(game: &mut Game, plot: PlotId) {
+    assert!(
+        game.world
+            .wonder_sites
+            .get(&plot)
+            .is_none_or(|site| site.status == ConstructionStatus::Placed),
+        "completed Wonder removal requires rules"
+    );
+    remove_wonder_site(game, plot);
+}
+
+fn remove_wonder_site(game: &mut Game, plot: PlotId) {
     let Some(site) = game.world.wonder_sites.remove(&plot) else {
         return;
     };

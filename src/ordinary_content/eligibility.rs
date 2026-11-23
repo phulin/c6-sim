@@ -364,6 +364,162 @@ fn generic_trait_slots(rules: &Ruleset, player: &Player) -> [u32; 4] {
     counts
 }
 
+fn wonder_slot_grant(effect: &WonderEffect) -> Option<PolicySlot> {
+    match effect {
+        WonderEffect::PolicySlot(slot) => Some(*slot),
+        _ => None,
+    }
+}
+
+fn legacy_policy_slot_grants<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    player: &Player,
+) -> impl Iterator<Item = PolicySlot> + 'a {
+    POLICY_SLOT_KINDS
+        .into_iter()
+        .zip(generic_trait_slots(rules, player))
+        .flat_map(|(slot, count)| std::iter::repeat_n(slot, count as usize))
+        .chain(
+            wonder_effects(rules, game, actor)
+                .filter_map(|(_, _, effect)| wonder_slot_grant(effect)),
+        )
+}
+
+fn slot_grant_counts(grants: impl IntoIterator<Item = PolicySlot>) -> [u32; 4] {
+    let mut counts = [0u32; 4];
+    for slot in grants {
+        let count = &mut counts[policy_slot_index(slot)];
+        *count = count.saturating_add(1);
+    }
+    counts
+}
+
+pub(crate) fn validate_policy_slot_grants(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+) -> Result<(), String> {
+    if let Some(grants) = &player.policy_slot_grants
+        && slot_grant_counts(grants.iter().copied())
+            != slot_grant_counts(legacy_policy_slot_grants(rules, game, actor, player))
+    {
+        return Err(format!(
+            "player {}: policy slot grants do not match active effects",
+            actor.0
+        ));
+    }
+    Ok(())
+}
+
+fn policy_slot_grants_mut<'a>(
+    rules: &Ruleset,
+    game: &'a mut Game,
+    actor: PlayerId,
+) -> &'a mut Vec<PolicySlot> {
+    let player = game.players.get(actor).unwrap();
+    if player.policy_slot_grants.is_none() {
+        let legacy = legacy_policy_slot_grants(rules, game, actor, player).collect();
+        game.players.get_mut(actor).unwrap().policy_slot_grants = Some(legacy);
+    }
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .policy_slot_grants
+        .as_mut()
+        .unwrap()
+}
+
+fn wonder_policy_slot_grants<'a>(
+    rules: &'a Ruleset,
+    wonder: &str,
+) -> impl Iterator<Item = PolicySlot> + 'a {
+    rules
+        .wonders
+        .get(wonder)
+        .into_iter()
+        .flat_map(|def| def.effects.iter().filter_map(wonder_slot_grant))
+}
+
+pub(crate) fn register_wonder_policy_slot_grants(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    wonder: &str,
+) {
+    let mut grants = wonder_policy_slot_grants(rules, wonder).peekable();
+    if grants.peek().is_some() {
+        policy_slot_grants_mut(rules, game, actor).extend(grants);
+    }
+}
+
+fn detach_policy_slot_grants(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    mut removed: impl Iterator<Item = PolicySlot>,
+) {
+    let Some(first) = removed.next() else {
+        return;
+    };
+    let grants = policy_slot_grants_mut(rules, game, actor);
+    for slot in std::iter::once(first).chain(removed) {
+        // Detaching an effect removes the first matching kind, regardless of its source.
+        let index = grants
+            .iter()
+            .position(|&grant| grant == slot)
+            .expect("active Wonder policy slot grant");
+        grants.remove(index);
+    }
+}
+
+pub(crate) fn detach_wonder_policy_slot_grants(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    wonder: &str,
+) {
+    detach_policy_slot_grants(rules, game, actor, wonder_policy_slot_grants(rules, wonder));
+}
+
+pub(crate) fn move_city_policy_slot_grants(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    owner: PlayerId,
+    recipient: Option<PlayerId>,
+) {
+    // Completed stock Wonders register in Buildings table order on ownership change.
+    // Other definitions retain deterministic key order and their declared effect order.
+    const STOCK_ORDER: [&str; 4] = ["alhambra", "forbidden_city", "potala_palace", "big_ben"];
+    let mut wonders: Vec<_> = game
+        .world
+        .wonders
+        .iter()
+        .filter(|&(_, &source)| source == city)
+        .map(|(kind, _)| kind.as_str())
+        .collect();
+    wonders.sort_by_key(|key| {
+        STOCK_ORDER
+            .iter()
+            .position(|stock| stock == key)
+            .unwrap_or(STOCK_ORDER.len())
+    });
+    let grants: Vec<_> = wonders
+        .into_iter()
+        .flat_map(|wonder| wonder_policy_slot_grants(rules, wonder))
+        .collect();
+    if grants.is_empty() {
+        return;
+    }
+    detach_policy_slot_grants(rules, game, owner, grants.iter().copied());
+    if let Some(recipient) = recipient {
+        policy_slot_grants_mut(rules, game, recipient).extend(grants);
+    }
+}
+
 pub(crate) fn policy_slots_at_turn(
     rules: &Ruleset,
     game: &Game,
@@ -378,12 +534,13 @@ pub(crate) fn policy_slots_at_turn(
         .governments
         .get(&p.government)
         .ok_or("unknown government")?;
-    let extra = generic_trait_slots(rules, p);
+    let generic = p.policy_slot_grants.as_ref().map_or_else(
+        || slot_grant_counts(legacy_policy_slot_grants(rules, game, actor, p)),
+        |grants| slot_grant_counts(grants.iter().copied()),
+    );
     let mut slots = government_slot_counts(gov);
-    for i in 0..4 {
-        slots[i] = slots[i]
-            .saturating_add(extra[i])
-            .saturating_add(policy_slot_bonus(rules, game, actor, POLICY_SLOT_KINDS[i]));
+    for (slot, extra) in slots.iter_mut().zip(generic) {
+        *slot = slot.saturating_add(extra);
     }
     slots[3] = slots[3].saturating_add_signed(crate::congress::government_wildcard_delta_at_turn(
         game,
@@ -413,14 +570,12 @@ fn policy_slot_order(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<(usiz
         .into_iter()
         .enumerate()
         .collect();
-    order.extend(generic_trait_slots(rules, player).into_iter().enumerate());
-    // Old saves and current wonder ownership do not encode attachment order.
-    order.extend(
-        wonder_effects(rules, game, actor).filter_map(|(_, _, effect)| match effect {
-            WonderEffect::PolicySlot(slot) => Some((policy_slot_index(*slot), 1)),
-            _ => None,
-        }),
-    );
+    let to_group = |kind| (policy_slot_index(kind), 1);
+    if let Some(grants) = &player.policy_slot_grants {
+        order.extend(grants.iter().copied().map(to_group));
+    } else {
+        order.extend(legacy_policy_slot_grants(rules, game, actor, player).map(to_group));
+    }
 
     let wildcard_delta = crate::congress::government_wildcard_delta(game, &player.government);
     if wildcard_delta > 0 {

@@ -474,7 +474,7 @@ fn trade_deck_itinerary_progression_yield_and_connection_loss() {
         restored.trade_routes.get(route).unwrap().path_domains,
         game.trade_routes.get(route).unwrap().path_domains
     );
-    production::wonder_site_removed(&mut game, plot);
+    production::wonder_site_removed(&rules, &mut game, plot);
     trade::on_player_turn(&rules, &mut game, actor);
     assert!(!game.trade_routes.contains(route));
 }
@@ -761,7 +761,7 @@ fn hidden_foreign_layout_does_not_admit_a_guessed_nonembarking_move() {
     visibility::refresh_visibility(&rules, &mut game);
     game.players.get_mut(actor).unwrap().visible.remove(&plot);
     let mut without = game.clone();
-    production::wonder_site_removed(&mut without, plot);
+    production::wonder_site_removed(&rules, &mut without, plot);
     let command = Command::MoveUnit { unit, to: plot };
     let mut errors = vec![];
     for candidate in [game, without] {

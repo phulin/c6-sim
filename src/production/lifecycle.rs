@@ -609,7 +609,7 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
             .map(|(plot, _)| *plot)
             .collect();
         for plot in lost_sites {
-            super::wonder_site_removed(game, plot);
+            super::placed_wonder_site_removed(game, plot);
         }
     }
 }
@@ -666,7 +666,7 @@ pub fn district_removed(rules: &Ruleset, game: &mut Game, id: DistrictId, distri
     for (item, plan) in &affected {
         crate::canals::release_plan(game, district.city, plan);
         if let Production::Wonder { plot, .. } = item {
-            crate::production::wonder_site_removed(game, *plot);
+            crate::production::wonder_site_removed(rules, game, *plot);
         }
     }
     let another_dam = district.kind == "dam"

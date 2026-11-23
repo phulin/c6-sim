@@ -846,7 +846,7 @@ fn statue_of_liberty_blocks_indie_and_foment_unrest_without_changing_their_outco
     );
 
     let mut control = protected.clone();
-    production::wonder_site_removed(&mut control, wonder);
+    production::wonder_site_removed(&rules, &mut control, wonder);
     let start = espionage::Command::Start {
         spy,
         mission: Mission::FomentUnrest,

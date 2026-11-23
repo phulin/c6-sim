@@ -365,6 +365,13 @@ impl CityTransfer {
         lose_city(game, old_owner, city);
         clear_governors(game, city);
         gain_city(game, recipient, city);
+        crate::ordinary_content::move_city_policy_slot_grants(
+            rules,
+            game,
+            city,
+            old_owner,
+            Some(recipient),
+        );
 
         let state = game.cities.get_mut(city).unwrap();
         state.owner = recipient;
@@ -469,8 +476,10 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
         .collect();
     for plot in sites {
         crate::bridges::before_removal(rules, game, plot);
-        crate::production::wonder_site_removed(game, plot);
+        crate::production::wonder_site_removed(rules, game, plot);
     }
+    // Legacy and authored cities can have completed Wonders without a typed site.
+    crate::ordinary_content::move_city_policy_slot_grants(rules, game, city, owner, None);
     let districts = game.cities.get(city).unwrap().districts.clone();
     for district in districts {
         remove_district(rules, game, district);
@@ -597,7 +606,7 @@ pub(crate) fn set_plot_owner(game: &mut Game, plot: PlotId, owner: Option<Player
             .get(site.city)
             .is_none_or(|c| Some(c.owner) != owner)
     }) {
-        crate::production::wonder_site_removed(game, plot);
+        crate::production::placed_wonder_site_removed(game, plot);
     }
     game.board.get_mut(plot).unwrap().owner = owner;
     crate::research_boosts::plot_changed(game, plot);

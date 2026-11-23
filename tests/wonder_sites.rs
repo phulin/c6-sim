@@ -478,7 +478,7 @@ fn explicit_site_destruction_releases_order_without_recreating_cleared_material(
     let (rules, mut game, _, city, plot) = fixture();
     let order = wonder("pyramids", plot);
     select(&rules, &mut game, city, order.clone());
-    production::wonder_site_removed(&mut game, plot);
+    production::wonder_site_removed(&rules, &mut game, plot);
     assert!(!game.world.wonder_sites.contains_key(&plot));
     assert!(game.cities.get(city).unwrap().production.is_none());
     assert!(

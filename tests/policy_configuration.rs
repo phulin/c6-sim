@@ -1001,21 +1001,25 @@ fn insufficient_catalog_is_complete_and_new_eligibility_requires_external_fill()
 }
 
 fn found_city(s: &mut Simulator) -> (CityId, Vec<PlotId>) {
+    found_city_as(s, A)
+}
+
+fn found_city_as(s: &mut Simulator, actor: PlayerId) -> (CityId, Vec<PlotId>) {
     let command = s
         .decision()
         .legal_commands
         .into_iter()
         .find(|c| matches!(c, Command::FoundCity { .. }))
         .unwrap();
-    s.execute(A, command).unwrap();
-    let city = s.game.players.get(A).unwrap().cities[0];
+    s.execute(actor, command).unwrap();
+    let city = s.game.players.get(actor).unwrap().cities[0];
     let center = s.game.cities.get(city).unwrap().plot;
     let plots = s.game.board.neighbors(center);
     s.game.cities.get_mut(city).unwrap().population = 10;
     for plot in &plots {
         s.game.cities.get_mut(city).unwrap().territory.insert(*plot);
         let tile = s.game.board.get_mut(*plot).unwrap();
-        tile.owner = Some(A);
+        tile.owner = Some(actor);
         tile.terrain = Terrain::Grassland;
         tile.feature = None;
         tile.original_vegetation = OriginalVegetation::Absent;
@@ -1157,6 +1161,223 @@ fn physical_wonder_slot_gain_and_transfer_suspend_overcapacity_until_repair() {
         &restored.game,
         A
     ));
+}
+
+fn slot_wonder_rules() -> Ruleset {
+    let mut r = rules();
+    for (key, slot) in [("d1", PolicySlot::Diplomatic), ("w1", PolicySlot::Wildcard)] {
+        r.policies.insert(
+            key.into(),
+            PolicyDef {
+                slot,
+                ..r.policies["m1"].clone()
+            },
+        );
+    }
+    r.governments
+        .insert("gov_a".into(), GovernmentDef::default());
+    for key in ["alhambra", "big_ben", "forbidden_city", "potala_palace"] {
+        let wonder = r.wonders.get_mut(key).unwrap();
+        wonder.requirements = Default::default();
+        wonder.placement.clear();
+    }
+    r
+}
+
+fn complete_slot_wonder(s: &mut Simulator, city: CityId, plot: PlotId, kind: &str) {
+    complete_physical(
+        s,
+        city,
+        Production::Wonder {
+            kind: kind.into(),
+            plot,
+            layout: Default::default(),
+        },
+    );
+}
+
+#[test]
+fn repeated_wildcard_detach_removes_the_first_record_and_survives_replay() {
+    use PolicySlot::{Military, Wildcard};
+
+    let mut s = fixture(slot_wonder_rules());
+    s.game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Score]);
+    let b = PlayerId(1);
+    let player = s.game.players.get_mut(A).unwrap();
+    player.civilization = "greece".into();
+    player.leader = "pericles".into();
+
+    let (home, home_plots) = found_city(&mut s);
+    ready_end(&mut s, A);
+    s.execute(A, Command::EndTurn).unwrap();
+    let (away, away_plots) = found_city_as(&mut s, b);
+    ready_end(&mut s, b);
+    s.execute(b, Command::EndTurn).unwrap();
+    engine::transfer_city(&s.rules, &mut s.game, away, A).unwrap();
+
+    complete_slot_wonder(&mut s, home, home_plots[0], "alhambra");
+    complete_slot_wonder(&mut s, away, away_plots[0], "forbidden_city");
+    assert_eq!(
+        s.game.players.get(A).unwrap().policy_slot_grants.as_deref(),
+        Some([Wildcard, Military, Wildcard].as_slice())
+    );
+    let snapshot = s.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    let mut legacy_game = replay.game.clone();
+    legacy_game.players.get_mut(A).unwrap().policy_slot_grants = None;
+    let mut legacy_mutation = Simulator::new(s.rules.clone(), legacy_game).unwrap();
+
+    for sim in [&mut s, &mut replay, &mut legacy_mutation] {
+        for (recipient, expected) in [
+            (b, [Military, Wildcard].as_slice()),
+            (A, [Military, Wildcard, Wildcard].as_slice()),
+            (b, [Military, Wildcard].as_slice()),
+        ] {
+            engine::transfer_city(&sim.rules, &mut sim.game, away, recipient).unwrap();
+            assert_eq!(
+                sim.game
+                    .players
+                    .get(A)
+                    .unwrap()
+                    .policy_slot_grants
+                    .as_deref(),
+                Some(expected)
+            );
+        }
+        grant(sim, "code_of_laws", true);
+        set(sim, &["m1", "m2", "e1", "w1"]);
+        sim.game.players.get_mut(A).unwrap().gold = 50_000;
+    }
+    let snapshot = s.snapshot_json().unwrap();
+    assert_eq!(replay.snapshot_json().unwrap(), snapshot);
+    assert_eq!(legacy_mutation.snapshot_json().unwrap(), snapshot);
+
+    let mut authored: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    authored["game"]["players"]["slots"][0]["policy_slot_grants"] = serde_json::json!(["Military"]);
+    let invalid = Simulator::from_snapshot_json(s.rules.clone(), &authored.to_string())
+        .err()
+        .unwrap();
+    assert!(
+        invalid
+            .to_string()
+            .contains("policy slot grants do not match active effects")
+    );
+    authored["game"]["players"]["slots"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("policy_slot_grants");
+    let mut legacy = Simulator::from_snapshot_json(s.rules.clone(), &authored.to_string()).unwrap();
+
+    for (sim, expected) in [(&mut s, "m1"), (&mut replay, "m1"), (&mut legacy, "w1")] {
+        sim.execute(
+            A,
+            Command::SetGovernment {
+                government: "gov_a".into(),
+            },
+        )
+        .unwrap();
+        let loadout = ordinary_content::policy_loadout(&sim.rules, &sim.game, A).unwrap();
+        assert_eq!(loadout.slots, [1, 0, 0, 1]);
+        assert_eq!(loadout.current, BTreeSet::from([expected.into()]));
+    }
+    assert_eq!(s.snapshot_json().unwrap(), replay.snapshot_json().unwrap());
+}
+
+#[test]
+fn multi_wonder_transfer_uses_buildings_registration_order_for_policy_carry() {
+    use PolicySlot::{Diplomatic, Economic, Military, Wildcard};
+
+    let mut s = fixture(slot_wonder_rules());
+    let player = s.game.players.get_mut(A).unwrap();
+    player.civilization = "rome".into();
+    player.leader = "trajan".into();
+    let (city, plots) = found_city(&mut s);
+    for (kind, plot) in ["big_ben", "potala_palace", "forbidden_city", "alhambra"]
+        .into_iter()
+        .zip(plots)
+    {
+        complete_slot_wonder(&mut s, city, plot, kind);
+    }
+    assert_eq!(
+        s.game.players.get(A).unwrap().policy_slot_grants.as_deref(),
+        Some([Economic, Diplomatic, Wildcard, Military].as_slice())
+    );
+
+    let b = PlayerId(1);
+    for (old_owner, recipient) in [(A, b), (b, A)] {
+        engine::transfer_city(&s.rules, &mut s.game, city, recipient).unwrap();
+        assert_eq!(
+            s.game
+                .players
+                .get(old_owner)
+                .unwrap()
+                .policy_slot_grants
+                .as_deref(),
+            Some([].as_slice())
+        );
+        assert_eq!(
+            s.game
+                .players
+                .get(recipient)
+                .unwrap()
+                .policy_slot_grants
+                .as_deref(),
+            Some([Military, Wildcard, Diplomatic, Economic].as_slice())
+        );
+    }
+    grant(&mut s, "code_of_laws", true);
+    set(&mut s, &["m1", "m2", "e1", "e2", "d1", "w1"]);
+    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    s.execute(
+        A,
+        Command::SetGovernment {
+            government: "gov_a".into(),
+        },
+    )
+    .unwrap();
+    let loadout = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
+    assert_eq!(loadout.slots, [1, 1, 1, 1]);
+    assert_eq!(
+        loadout.current,
+        BTreeSet::from(["m1".into(), "d1".into(), "w1".into()])
+    );
+}
+
+#[test]
+fn destroying_a_completed_wonder_detaches_its_policy_slot_grant() {
+    let mut s = fixture(slot_wonder_rules());
+    let (city, plots) = found_city(&mut s);
+    let plot = plots[0];
+    complete_slot_wonder(&mut s, city, plot, "forbidden_city");
+    let mut direct = s.game.clone();
+    c6_sim::production::wonder_site_removed(&s.rules, &mut direct, plot);
+    let direct = Simulator::new(s.rules.clone(), direct).unwrap();
+    s.game
+        .systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .lowland = Some(0);
+    s.game.world.co2 = i32::MAX;
+    c6_sim::environment::on_round(&s.rules, &mut s.game);
+
+    for sim in [&s, &direct] {
+        assert!(!sim.game.world.wonders.contains_key("forbidden_city"));
+        assert_eq!(
+            sim.game
+                .players
+                .get(A)
+                .unwrap()
+                .policy_slot_grants
+                .as_deref(),
+            Some([].as_slice())
+        );
+        assert_eq!(
+            ordinary_content::policy_slots(&sim.rules, &sim.game, A).unwrap(),
+            [1, 1, 0, 0]
+        );
+    }
 }
 
 #[test]
