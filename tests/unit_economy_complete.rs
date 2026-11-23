@@ -1111,13 +1111,21 @@ fn mixed_orders_consume_their_prepared_operation_only() {
     sim.game.units.get_mut(warrior).unwrap().plot = center;
     refresh_visibility(&sim.rules, &mut sim.game);
 
+    let destination = {
+        let view = sim.player_view().unwrap();
+        view.move_unit_destinations(warrior)
+            .into_iter()
+            .find(|&plot| view.is_visible(plot))
+            .unwrap()
+    };
+    // The destination is already visible, but sight from it can name an unseen River.
+    // Settle that discovery during setup, then restore the Warrior's starting sight.
+    sim.game.units.get_mut(warrior).unwrap().plot = destination;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.game.units.get_mut(warrior).unwrap().plot = center;
+    refresh_visibility(&sim.rules, &mut sim.game);
+
     let item = Production::Unit("swordsman".into());
-    let view = sim.player_view().unwrap();
-    let destination = view
-        .move_unit_destinations(warrior)
-        .into_iter()
-        .find(|&plot| view.is_visible(plot))
-        .unwrap();
     let step = Command::MoveUnit {
         unit: warrior,
         to: destination,
@@ -1134,6 +1142,7 @@ fn mixed_orders_consume_their_prepared_operation_only() {
     let upgrade = Command::UpgradeUnit { unit: warrior };
     let origin = sim.snapshot_json().unwrap();
     let rng = sim.game.rng.clone();
+    let view = sim.player_view().unwrap();
 
     for command in [step, selection, purchase, upgrade] {
         assert!(view.allows(&command).unwrap(), "{command:?}");
@@ -1142,7 +1151,7 @@ fn mixed_orders_consume_their_prepared_operation_only() {
 
         let mut branch = Simulator::from_snapshot_json(sim.rules.clone(), &origin).unwrap();
         let report = branch.execute(actor, command.clone()).unwrap();
-        assert_eq!(branch.game.rng, rng);
+        assert_eq!(branch.game.rng, rng, "{command:?}");
         let city_data = branch.game.cities.get(city).unwrap();
         let player = branch.game.players.get(actor).unwrap();
         let original_unit = branch.game.units.get(warrior);
