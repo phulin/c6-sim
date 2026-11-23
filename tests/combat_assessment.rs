@@ -403,7 +403,7 @@ fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
         );
         assert!(
             view.attack_availability(attacker, AttackMode::Ranged, AttackTarget::City(city))
-                .is_none()
+                .is_some()
         );
         assert!(
             view.attack_availability(attacker, AttackMode::Ranged, AttackTarget::District(site))
@@ -415,6 +415,24 @@ fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
                 .unwrap()
         );
     }
+    let mut ranged_attack = Simulator {
+        rules: s.rules.clone(),
+        game: s.game.clone(),
+    };
+    ranged_attack
+        .execute(
+            PlayerId(0),
+            Command::Attack {
+                attacker,
+                mode: AttackMode::Ranged,
+                target: AttackTarget::City(city),
+            },
+        )
+        .unwrap();
+    let city_after_attack = ranged_attack.game.cities.get(city).unwrap();
+    assert_eq!(city_after_attack.hp, 0);
+    assert_eq!(city_after_attack.owner, enemy);
+
     s.game
         .districts
         .get_mut(site)
