@@ -204,18 +204,20 @@ fn reliquaries_triples_total_relic_faith_and_st_basil_changes_only_tourism() {
         name: "Test".into(),
         beliefs: ["reliquaries".into()].into(),
     });
-    g.cities
-        .get_mut(city)
-        .unwrap()
-        .religion_followers
-        .insert(rel, 100);
+    c6_sim::religion::force_majority(&mut g, city, rel);
     assert_eq!(culture::city_yields(&r, &g, city).faith, 1500);
     assert_eq!(bonus(&r, &g, city), expected(1, 300));
     let before = culture::tourism_sources(&r, &g, PlayerId(0)).religious;
     g.world.wonders.insert("st_basils_cathedral".into(), city);
     assert_eq!(culture::city_yields(&r, &g, city).faith, 1500);
     assert!(culture::tourism_sources(&r, &g, PlayerId(0)).religious > before);
-    g.cities.get_mut(city).unwrap().religion_followers.clear();
+    let alternate = g.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        holy_city: None,
+        name: "Alternate".into(),
+        beliefs: Default::default(),
+    });
+    c6_sim::religion::force_majority(&mut g, city, alternate);
     assert_eq!(culture::city_yields(&r, &g, city).faith, 500);
 }
 #[test]
