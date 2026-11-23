@@ -2093,7 +2093,7 @@ fn move_to_follows_the_policy_destination_across_activations_and_snapshot_replay
         destination: line[2],
     }));
     assert_eq!(
-        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), unit, destination),
+        sim.player_view().unwrap().plan_move_to(unit, destination),
         Some(line[1..].to_vec())
     );
     let rng = sim.game.rng.clone();
@@ -2175,7 +2175,7 @@ fn move_to_keeps_sorted_suggestions_and_route_ties_on_a_narrow_wrapped_map() {
             });
     assert_eq!(suggestions, Some([1, 2, 3, 4, 5].map(PlotId).as_slice()));
     assert_eq!(
-        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), unit, PlotId(4)),
+        sim.player_view().unwrap().plan_move_to(unit, PlotId(4)),
         Some(vec![PlotId(2), PlotId(4)])
     );
 }
@@ -2224,9 +2224,8 @@ fn move_to_uses_weighted_terrain_and_stops_when_a_remembered_route_is_disconnect
     tile.hills = true;
     tile.feature = Some(c6_sim::model::Feature::Woods);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let frame = sim.decision_frame().unwrap();
-    let route =
-        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), unit, line[2]).unwrap();
+    let view = sim.player_view().unwrap();
+    let route = view.plan_move_to(unit, line[2]).unwrap();
     assert_eq!(route.len(), 3);
     assert!(!route.contains(&line[1]));
 
@@ -2459,9 +2458,8 @@ fn move_to_takes_a_known_tunnel_and_settles_the_ordinary_step_cost() {
     }
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let destination = line[5];
-    let view = sim.decision_frame().unwrap();
     assert_eq!(
-        c6_sim::unit_orders::plan_move_to(&sim.rules, view.observation(), unit, destination),
+        sim.player_view().unwrap().plan_move_to(unit, destination),
         Some(vec![destination])
     );
     sim.execute(OWNER, Command::MoveTo { unit, destination })

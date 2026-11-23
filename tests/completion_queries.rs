@@ -2230,7 +2230,8 @@ fn land_combat_purchases_follow_the_live_encampment_and_city_center_slots() {
 
 #[test]
 fn navigation_prunes_known_rough_terrain_at_low_movement() {
-    use c6_sim::{Command, action_space, query::movement::Affordability, visibility};
+    use c6_sim::{Command, engine::Simulator, query::movement::Affordability};
+    use std::sync::Arc;
 
     let (rules, mut game, actor, city) = construction_fixture();
     let from = game.cities.get(city).unwrap().plot;
@@ -2258,26 +2259,39 @@ fn navigation_prunes_known_rough_terrain_at_low_movement() {
         query::movement_cost(&rules, &game, unit, rough).unwrap(),
         c6_sim::MovementPoints::from_whole(5)
     );
-    let observation = visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    game.active_player = actor;
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
     assert_eq!(
-        query::movement::observed_affordability(&rules, &observation, unit, rough),
+        sim.player_view()
+            .unwrap()
+            .move_unit_affordability(unit, rough),
         Affordability::Unaffordable
     );
-    let choices = action_space::from_observation(&rules, &observation);
-    assert!(!choices.contains(&move_to_rough));
-    assert!(choices.contains(&move_to_flat));
+    let frame = sim.decision_frame().unwrap();
+    assert!(!frame.action_space().contains(&move_to_rough));
+    assert!(frame.action_space().contains(&move_to_flat));
 
-    let full = query::unit_stats(&rules, &game, unit).unwrap().movement;
-    game.units.get_mut(unit).unwrap().movement = full;
-    let observation = visibility::observe_with_rules(&rules, &game, actor).unwrap();
-    assert!(action_space::from_observation(&rules, &observation).contains(&move_to_rough));
+    let full = query::unit_stats(&sim.rules, &sim.game, unit).unwrap().movement;
+    sim.game.units.get_mut(unit).unwrap().movement = full;
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&move_to_rough));
 
-    game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(1);
-    game.players.get_mut(actor).unwrap().visible.remove(&rough);
-    let observation = visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(1);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&rough);
     assert_eq!(
-        query::movement::observed_affordability(&rules, &observation, unit, rough),
+        sim.player_view()
+            .unwrap()
+            .move_unit_affordability(unit, rough),
         Affordability::Unresolved
     );
-    assert!(action_space::from_observation(&rules, &observation).contains(&move_to_rough));
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&move_to_rough));
 }

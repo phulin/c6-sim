@@ -1828,7 +1828,7 @@ mod tests {
         assert!(!view.is_visible(frontier));
         assert!(view.move_unit_destinations(own_unit).contains(&destination));
         assert_eq!(
-            crate::unit_orders::plan_move_to(&rules, &before, own_unit, destination),
+            view.plan_move_to(own_unit, destination),
             Some(vec![destination])
         );
         let serialized = serde_json::to_string(&before).unwrap();

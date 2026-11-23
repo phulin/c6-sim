@@ -974,7 +974,7 @@ fn inland_sea_keeps_normal_sight_and_navigation_at_hard_edges_after_loading() {
         assert!(!frame.action_space().contains(&across_step));
         assert!(frame.action_space().contains(&inland_step));
         assert_eq!(
-            c6_sim::unit_orders::plan_move_to(&rules, view, unit, inland),
+            game.player_view().unwrap().plan_move_to(unit, inland),
             Some(vec![inland])
         );
         let error = game.execute(actor, across_step.clone()).unwrap_err();

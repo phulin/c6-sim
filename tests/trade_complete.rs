@@ -2683,9 +2683,8 @@ fn trader_uses_trade_orders_instead_of_surface_movement_or_an_escort() {
         assert!(sim.execute(actor, cmd).is_err());
     }
     assert!(!c6_sim::query::can_enter(&sim.rules, &sim.game, trader, to));
-    assert!(
-        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), trader, to).is_none()
-    );
+    let view = sim.player_view().unwrap();
+    assert!(view.plan_move_to(trader, to).is_none());
     assert_eq!(sim.game.units.get(trader).unwrap().plot, start);
     assert!(
         frame

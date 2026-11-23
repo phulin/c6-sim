@@ -492,7 +492,7 @@ fn naval_escort_can_carry_embarked_combat_and_support_together() {
     let frame = s.decision_frame().unwrap();
     assert!(frame.action_space().contains(&embark));
     assert_eq!(
-        c6_sim::unit_orders::plan_move_to(&s.rules, frame.observation(), warrior, meeting),
+        s.player_view().unwrap().plan_move_to(warrior, meeting),
         Some(vec![meeting]),
     );
     s.execute(actor, embark).unwrap();

@@ -1166,17 +1166,6 @@ fn fact_embarked_after(rules: &Ruleset, facts: Facts<'_>, unit: &Unit, to: PlotI
     )
 }
 
-/// Cost admission uses the current observed terrain and remaining movement.
-/// Zones of control can exhaust movement when the engine settles a step.
-pub fn observed_affordability(
-    rules: &Ruleset,
-    observation: &Observation,
-    id: UnitId,
-    to: PlotId,
-) -> Affordability {
-    fact_affordability(rules, Facts::Snapshot(observation), id, to)
-}
-
 pub(crate) fn fact_affordability(
     rules: &Ruleset,
     facts: Facts<'_>,

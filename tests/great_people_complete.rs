@@ -230,9 +230,10 @@ fn routed_civilian_can_pass_through_a_great_person_without_stacking() {
         )
         .is_err()
     );
-    let frame = sim.decision_frame().unwrap();
     assert_eq!(
-        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), builder, destination),
+        sim.player_view()
+            .unwrap()
+            .plan_move_to(builder, destination),
         Some(vec![occupied, destination]),
     );
     sim.execute(

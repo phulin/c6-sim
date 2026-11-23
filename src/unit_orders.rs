@@ -10,7 +10,6 @@ use crate::{
 mod hold_placement;
 pub(crate) mod policy;
 mod routes;
-pub use routes::plan_move_to;
 pub(crate) use routes::{plan_exploration_route, plan_move_to_route, validate_move_to_endpoint};
 
 pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {

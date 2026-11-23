@@ -208,11 +208,13 @@ fn build_selected_span_roads_snapshot_no_embark_and_observed_movement() {
     visibility::refresh_visibility(&rules, &mut game);
     let o = visibility::observe_with_rules(&rules, &game, actor).unwrap();
     assert!(bridges::observed_land_edge(&rules, &o, ends[0], plot));
+    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     assert_eq!(
-        query::movement::observed_affordability(&rules, &o, unit, plot),
+        sim.player_view()
+            .unwrap()
+            .move_unit_affordability(unit, plot),
         query::movement::Affordability::Affordable
     );
-    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     assert!(
         sim.decision_frame()
             .unwrap()

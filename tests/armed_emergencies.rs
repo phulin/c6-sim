@@ -1122,9 +1122,9 @@ fn emergency_movement_adjusts_before_cost_and_never_restores_a_zoc_stop() {
         }
         game.active_player = PlayerId(1);
         visibility::refresh_visibility(&rules, &mut game);
-        let observation = visibility::observe_with_rules(&rules, &game, PlayerId(1)).unwrap();
-        let affordable =
-            query::movement::observed_affordability(&rules, &observation, own, PlotId(2));
+        let mut sim = restore(&rules, game);
+        let view = sim.player_view().unwrap();
+        let affordable = view.move_unit_affordability(own, PlotId(2));
         assert_eq!(
             affordable,
             if partial {
@@ -1133,7 +1133,6 @@ fn emergency_movement_adjusts_before_cost_and_never_restores_a_zoc_stop() {
                 query::movement::Affordability::Affordable
             }
         );
-        let mut sim = restore(&rules, game);
         let command = Command::MoveUnit {
             unit: own,
             to: PlotId(2),

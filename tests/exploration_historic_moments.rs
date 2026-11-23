@@ -244,9 +244,8 @@ fn passage_sight_can_make_contact_and_reveal_the_last_column() {
         moments(&sim.game, ACTOR),
         [(HistoricMoment::MetCivilization { player: RIVAL }, 1)]
     );
-    let frame = sim.decision_frame().unwrap();
     assert_eq!(
-        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), mover, exit),
+        sim.player_view().unwrap().plan_move_to(mover, exit),
         Some(vec![waypoint, exit])
     );
     sim.execute(

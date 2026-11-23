@@ -11,7 +11,6 @@ use crate::{
         },
     },
     rules::{Domain, Ruleset},
-    visibility::Observation,
 };
 use std::{
     cell::Cell,
@@ -54,25 +53,16 @@ impl PlannedRoute {
     pub(crate) fn first_ready(&self) -> bool {
         self.first_ready
     }
+
+    pub(crate) fn into_plots(self) -> Vec<PlotId> {
+        self.plots
+    }
 }
 
 #[derive(Clone, Copy)]
 enum Goal {
     Destination(PlotId),
     Frontier,
-}
-
-/// Find a lowest estimated movement-cost route through remembered plots, with
-/// stable tie breaking. The returned sequence excludes the unit's origin.
-/// Returns no route if the supplied observation is incomplete or the search
-/// reaches its work limit. Freshly disclosed blockers can affect later steps.
-pub fn plan_move_to(
-    rules: &Ruleset,
-    o: &Observation,
-    id: UnitId,
-    destination: PlotId,
-) -> Option<Vec<PlotId>> {
-    plan_move_to_route(rules, Facts::Snapshot(o), true, id, destination).map(|route| route.plots)
 }
 
 pub(crate) fn validate_move_to_endpoint(
@@ -459,34 +449,29 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_and_snapshot_routes_quote_the_same_first_passage() {
+    fn move_to_keeps_occupied_passage_together_in_the_first_segment() {
         let (rules, mut game, mover, _) = line();
         let destination = PlotId(2);
         for ready in [true, false] {
             if !ready {
                 game.units.get_mut(mover).unwrap().movement = MovementPoints::ONE;
             }
-            let view = PlayerView::new(&rules, &game).unwrap();
-            let observation = view.export().unwrap();
-            let borrowed =
-                plan_move_to_route(&rules, view.movement_facts(), true, mover, destination)
-                    .unwrap();
-            let snapshot = plan_move_to_route(
-                &rules,
-                Facts::Snapshot(&observation),
-                true,
-                mover,
-                destination,
-            )
-            .unwrap();
-            assert_eq!(borrowed.first_segment(), [PlotId(1), destination]);
-            assert_eq!(borrowed.first_segment(), snapshot.first_segment());
-            assert_eq!(borrowed.first_ready(), ready);
-            assert_eq!(borrowed.first_ready(), snapshot.first_ready());
-            assert_eq!(
-                plan_move_to(&rules, &observation, mover, destination),
-                Some(borrowed.plots)
-            );
+            for published in [false, true] {
+                let view = PlayerView::new(&rules, &game)
+                    .unwrap()
+                    .with_published_sightings(published);
+                let route = plan_move_to_route(
+                    &rules,
+                    view.movement_facts(),
+                    published,
+                    mover,
+                    destination,
+                )
+                .unwrap();
+                assert_eq!(route.first_segment(), [PlotId(1), destination]);
+                assert_eq!(route.first_ready(), ready);
+                assert_eq!(view.plan_move_to(mover, destination), Some(route.plots));
+            }
         }
     }
 
@@ -497,11 +482,12 @@ mod tests {
         let destination = PlotId(2);
         game.units.get_mut(blocker).unwrap().plot = destination;
         let view = PlayerView::new(&rules, &game).unwrap();
-        let observation = view.export().unwrap();
-        let facts = view.movement_facts();
-        assert!(plan_move_to(&rules, &observation, mover, destination).is_none());
-        assert!(plan_move_to_route(&rules, facts, false, mover, destination).is_none());
-        assert!(plan_move_to_route(&rules, facts, true, mover, destination).is_some());
+        assert!(view.plan_move_to(mover, destination).is_none());
+        visibility::refresh_visibility(&rules, &mut game);
+        let published = PlayerView::new(&rules, &game)
+            .unwrap()
+            .with_published_sightings(true);
+        assert!(published.plan_move_to(mover, destination).is_none());
 
         // A remembered destination behind the sight boundary cannot disclose
         // whether a foreign unit occupies it.
@@ -512,13 +498,9 @@ mod tests {
         assert!(!player.visible.contains(&hidden));
         player.known_plots.insert(hidden, remembered);
         let view = PlayerView::new(&rules, &game).unwrap();
-        let observation = view.export().unwrap();
-        let borrowed =
-            plan_move_to_route(&rules, view.movement_facts(), false, mover, hidden).unwrap();
-        assert_eq!(borrowed.plots, [PlotId(1), destination, hidden]);
         assert_eq!(
-            plan_move_to(&rules, &observation, mover, hidden),
-            Some(borrowed.plots)
+            view.plan_move_to(mover, hidden),
+            Some(vec![PlotId(1), destination, hidden])
         );
     }
 
@@ -526,12 +508,9 @@ mod tests {
     fn exploration_can_reach_a_frontier_through_disclosed_occupancy() {
         let (rules, game, mover, _) = line();
         let view = PlayerView::new(&rules, &game).unwrap();
-        let observation = view.export().unwrap();
-        let borrowed = plan_exploration_route(&rules, view.movement_facts(), true, mover).unwrap();
-        let snapshot =
-            plan_exploration_route(&rules, Facts::Snapshot(&observation), true, mover).unwrap();
-        assert_eq!(borrowed.first_segment(), [PlotId(1), PlotId(2)]);
-        assert_eq!(borrowed.plots, snapshot.plots);
-        assert!(borrowed.first_ready());
+        let route = plan_exploration_route(&rules, view.movement_facts(), true, mover).unwrap();
+        assert_eq!(route.first_segment(), [PlotId(1), PlotId(2)]);
+        assert_eq!(route.plots, route.first_segment());
+        assert!(route.first_ready());
     }
 }

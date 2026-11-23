@@ -28,7 +28,7 @@ use crate::{
     ordinary_content,
     policy::{DecisionFrame, DecisionIndexes},
     query::construction::player::ConstructionView,
-    query::movement::{Navigation, StepAssessment},
+    query::movement::{self, Affordability, Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
     rules::Ruleset,
     systems::SystemCommand,
@@ -543,6 +543,26 @@ impl<'g> PlayerView<'g> {
     pub fn move_unit_destinations(&self, unit: UnitId) -> Vec<PlotId> {
         self.navigation(unit)
             .map_or_else(Vec::new, |navigation| navigation.destinations())
+    }
+
+    /// Whether the disclosed terrain cost fits the unit's remaining movement.
+    /// An unseen step or unavailable cost may leave affordability unresolved.
+    pub fn move_unit_affordability(&self, unit: UnitId, to: PlotId) -> Affordability {
+        movement::fact_affordability(self.rules, self.movement_facts(), unit, to)
+    }
+
+    /// Find a lowest estimated movement-cost route through charted plots.
+    /// The route excludes the unit's origin and uses stable tie breaking.
+    /// Returns no route when known facts preclude passage or the search reaches its work limit.
+    pub fn plan_move_to(&self, unit: UnitId, destination: PlotId) -> Option<Vec<PlotId>> {
+        crate::unit_orders::plan_move_to_route(
+            self.rules,
+            self.movement_facts(),
+            self.has_published_sightings(),
+            unit,
+            destination,
+        )
+        .map(|route| route.into_plots())
     }
 
     /// Estimated remaining movement after an admitted step using disclosed facts.

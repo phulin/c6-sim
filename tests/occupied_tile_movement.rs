@@ -153,13 +153,10 @@ fn route_passes_an_occupied_slot_and_keeps_ordinary_moves_endpoint_only() {
         assert!(!actor.action_space().contains(&blocked_step));
         assert!(sim.execute(ACTOR, blocked_step).is_err());
         assert_eq!(
-            c6_sim::unit_orders::plan_move_to(&sim.rules, actor.observation(), unit, line[2]),
+            sim.player_view().unwrap().plan_move_to(unit, line[2]),
             Some(line[1..=2].to_vec())
         );
-        assert_eq!(
-            c6_sim::unit_orders::plan_move_to(&sim.rules, actor.observation(), unit, line[1]),
-            None
-        );
+        assert_eq!(sim.player_view().unwrap().plan_move_to(unit, line[1]), None);
         move_to(&mut sim, unit, line[2]);
         let mover = sim.game.units.get(unit).unwrap();
         assert_eq!(mover.plot, line[2]);
@@ -258,11 +255,7 @@ fn zone_of_control_and_exhausting_embarkation_make_a_stack_impassable() {
             sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
         }
         reveal(&mut sim, &line);
-        let o = sim.decision_frame().unwrap();
-        assert_eq!(
-            c6_sim::unit_orders::plan_move_to(&sim.rules, o.observation(), unit, line[2]),
-            None
-        );
+        assert_eq!(sim.player_view().unwrap().plan_move_to(unit, line[2]), None);
         move_to(&mut sim, unit, line[2]);
         let mover = sim.game.units.get(unit).unwrap();
         assert_eq!(mover.plot, line[0]);
@@ -337,7 +330,7 @@ fn religious_zone_of_control_at_peace_uses_unit_religion_and_visible_projection(
             visible
         );
         assert_eq!(
-            c6_sim::unit_orders::plan_move_to(&sim.rules, o.observation(), unit, line[2]),
+            sim.player_view().unwrap().plan_move_to(unit, line[2]),
             (!visible).then_some(line[1..=2].to_vec())
         );
     }
@@ -379,13 +372,12 @@ fn suppression_blocks_a_route_through_an_occupied_hex_at_war() {
         }
         sim.game.board.set_river(projection, line[1], river);
         reveal(&mut sim, &line);
-        let o = sim.decision_frame().unwrap();
         assert_eq!(
             query::zone_of_control(&sim.rules, &sim.game, ACTOR, line[1]),
             blocked
         );
         assert_eq!(
-            c6_sim::unit_orders::plan_move_to(&sim.rules, o.observation(), unit, line[2]),
+            sim.player_view().unwrap().plan_move_to(unit, line[2]),
             (!blocked).then_some(line[1..=2].to_vec())
         );
     }
@@ -413,9 +405,8 @@ fn hidden_exit_blocker_stops_the_passage_without_effects_on_the_waypoint() {
         .unwrap()
         .visible
         .remove(&line[2]);
-    let frame = sim.decision_frame().unwrap();
     assert_eq!(
-        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), unit, line[2]),
+        sim.player_view().unwrap().plan_move_to(unit, line[2]),
         Some(line[1..=2].to_vec())
     );
     let rng = sim.game.rng.clone();
@@ -509,12 +500,7 @@ fn passing_a_city_garrison_keeps_it_on_the_city_center() {
     let garrison = add(&mut sim, ACTOR, "archer", center);
     reveal(&mut sim, &[origin, center, exit]);
     assert_eq!(
-        c6_sim::unit_orders::plan_move_to(
-            &sim.rules,
-            sim.decision_frame().unwrap().observation(),
-            mover,
-            exit
-        ),
+        sim.player_view().unwrap().plan_move_to(mover, exit),
         Some(vec![center, exit]),
     );
     move_to(&mut sim, mover, exit);
