@@ -731,10 +731,19 @@ fn maritime_trade_uses_channel_domains_yields_progression_and_no_range_reset() {
     }
     assert_eq!(game.units.get(trader).unwrap().plot, plot);
     assert!(game.units.get(trader).unwrap().embarked);
+    let next = route.path[game.trade_routes.get(route_id).unwrap().path_index + 1];
     game.districts.get_mut(sides[1]).unwrap().pillaged = true;
     trade::on_player_turn(&rules, &mut game, actor);
+    let retained = game.trade_routes.get(route_id).unwrap();
+    assert_eq!(retained.path_domains, route.path_domains);
+    assert_eq!(game.units.get(trader).unwrap().plot, next);
+
+    trade::city_owner_changed(&mut game, to);
     assert!(!game.trade_routes.contains(route_id));
-    assert_eq!(game.units.get(trader).unwrap().plot, line[0]);
+    let recalled = game.units.get(trader).unwrap();
+    assert_eq!(recalled.plot, line[0]);
+    assert!(!recalled.embarked);
+    assert!(recalled.movement.is_empty());
     let (rules, mut game, actor, from, to, _, line) = trade_arena(40);
     installed_panama(&mut game, from, &line, 20);
     assert!(trade::find_itinerary(&rules, &game, actor, from, to).is_none());

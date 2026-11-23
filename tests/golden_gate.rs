@@ -592,9 +592,21 @@ fn trade_deck_itinerary_progression_yield_and_connection_loss() {
         restored.trade_routes.get(route).unwrap().path_domains,
         game.trade_routes.get(route).unwrap().path_domains
     );
+    let next = retained.path[game.trade_routes.get(route).unwrap().path_index + 1];
     production::wonder_site_removed(&rules, &mut game, plot);
     trade::on_player_turn(&rules, &mut game, actor);
+    assert_eq!(
+        game.trade_routes.get(route).unwrap().path_domains,
+        retained.path_domains
+    );
+    assert_eq!(game.units.get(trader).unwrap().plot, next);
+
+    trade::city_owner_changed(&mut game, to);
     assert!(!game.trade_routes.contains(route));
+    let recalled = game.units.get(trader).unwrap();
+    assert_eq!(recalled.plot, line[0]);
+    assert!(!recalled.embarked);
+    assert!(recalled.movement.is_empty());
 }
 #[test]
 fn raze_and_submergence_remove_physical_span_and_keep_endpoint_roads() {
