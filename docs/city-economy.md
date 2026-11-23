@@ -44,7 +44,9 @@ Cities require one Amenity per two citizens, rounded up. The Palace, luxuries, i
 
 In Gathering Storm, spawning partisans requires a successful Recruit Partisans spy mission. [December 2020 update](https://support.civilization.com/hc/en-us/articles/37661096258323-Patch-Notes-December-17-2020)
 
-Major civilizations and city-states settle an ordinary budget from treasury, current income, installments and maintenance. When the balance cannot fund the budget, the simulator applies an Amenity penalty and can disband military units. The common unit lifecycle handles cargo, escorts, levies and other dependent references. Loss order and settlement timing follow the simulator's [bankruptcy rules](../src/bankruptcy.rs).
+Major civilizations and city-states settle the stock Gold budget against their current treasury. Income includes Founder Beliefs and incoming deal installments. Spy siphons, maintenance and outgoing installments reduce the balance. If the result is negative, the treasury is set to zero and each city loses one Amenity plus one for every 10 Gold of shortfall, rounding the shortfall up to whole Gold first. Each of those 10-Gold increments also triggers a disband attempt. The next nonnegative settlement clears the penalty.
+
+A stock disband attempt scans units in owner roster slot order. A unit is eligible when its definition's maintenance is positive and exceeds the owner's general per-unit discount. Every new low in carried units or in acquired promotions replaces the current candidate. The selected unit and its cargo leave the map immediately and stay on the roster until round close. Later attempts in the same settlement can select the same unit again. Strategic resource upkeep for a major civilization counts these units during that activation and runs before city production completes.
 
 ## Production and purchases
 

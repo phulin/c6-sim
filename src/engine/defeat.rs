@@ -44,6 +44,27 @@ impl Killer {
     }
 }
 
+/// Recheck default defeat after a stock delayed unit death.
+pub(crate) fn settle_stock_default(rules: &Ruleset, game: &mut Game, owner: PlayerId) -> bool {
+    let player = game.players.get(owner).unwrap();
+    if !player.alive || !matches!(player.kind, PlayerKind::Major | PlayerKind::CityState) {
+        return false;
+    }
+    let defeated = if crate::systems::has_ever_owned_city(player) {
+        player.cities.is_empty()
+    } else {
+        let mut roster = game
+            .units
+            .units_for_owner_in_slot_order_including_held(owner)
+            .peekable();
+        roster.peek().is_some() && !roster.any(|(_, unit, held)| held.is_none() && unit.hp > 0)
+    };
+    if defeated {
+        crate::lifecycle::eliminate_player(rules, game, owner);
+    }
+    defeated
+}
+
 /// Capture immutable facts and run entity-dependent rewards, then remove the
 /// victim from the map before semantic capture callbacks. Reciprocal damage can
 /// already have removed the killer; only survivors receive healing/capture rolls.

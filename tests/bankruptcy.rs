@@ -136,7 +136,7 @@ fn negative_gold_floors_before_amenity_and_disband_thresholds() {
             before - expected - 1
         );
         assert_eq!(sim.game.units.contains(first), expected == 0);
-        assert_eq!(sim.game.units.contains(second), expected < 2);
+        assert!(sim.game.units.contains(second));
         assert!(sim.game.units.contains(third));
     }
     let mut sim = fixture();
@@ -152,7 +152,98 @@ fn negative_gold_floors_before_amenity_and_disband_thresholds() {
 }
 
 #[test]
-fn incoming_budget_counts_nuclear_maintenance_without_counting_legacy_debt() {
+fn ties_follow_recycled_owner_slots_and_ignore_stored_promotion_levels() {
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let departed = add(&mut sim, OWNER, "scout", plot);
+    let surviving = add(&mut sim, OWNER, "scout", plot);
+    sim.game.units.remove(departed);
+    sim.game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .units
+        .retain(|&id| id != departed);
+    let replacement = add(&mut sim, OWNER, "scout", plot);
+    assert!(replacement > surviving);
+    sim.game
+        .systems
+        .tactics
+        .promotion_levels
+        .insert(replacement, 5);
+    let cost = income(&sim) + 1_000;
+    set_cost(&mut sim, "scout", cost);
+    sim.game.players.get_mut(OWNER).unwrap().gold = 0;
+
+    end(&mut sim);
+
+    assert!(!sim.game.units.contains(replacement));
+    assert!(sim.game.units.contains(surviving));
+}
+
+#[test]
+fn candidate_maintenance_uses_base_cost_and_only_the_owner_discount() {
+    use c6_sim::{
+        modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
+        ordinary_content::PolicyEffect,
+    };
+
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let free = add(&mut sim, OWNER, "archer", plot);
+    let discounted_formation = add(&mut sim, OWNER, "warrior", plot);
+    let targeted = add(&mut sim, OWNER, "scout", plot);
+    let costly = add(&mut sim, OWNER, "swordsman", plot);
+    sim.game
+        .systems
+        .tactics
+        .units
+        .entry(discounted_formation)
+        .or_default()
+        .formation = 3;
+    set_cost(&mut sim, "warrior", 100);
+    set_cost(&mut sim, "scout", 200);
+    set_cost(&mut sim, "archer", 0);
+    let cost = income(&sim) + 1_000;
+    set_cost(&mut sim, "swordsman", cost);
+    let effects = &mut Arc::make_mut(&mut sim.rules)
+        .policies
+        .get_mut("conscription")
+        .unwrap()
+        .effects;
+    effects.extend([
+        PolicyEffect::UnitGoldMaintenanceModifier(Rule {
+            recipient: RecipientKind::Unit,
+            conditions: vec![
+                RecipientCondition::SameOwner,
+                RecipientCondition::UnitKind("scout".into()),
+            ],
+            operations: vec![Operation::Add(Value::UnitGoldMaintenanceReduction(100))],
+        }),
+        PolicyEffect::UnitGoldMaintenanceModifier(Rule {
+            recipient: RecipientKind::Unit,
+            conditions: vec![
+                RecipientCondition::SameOwner,
+                RecipientCondition::UnitKind("archer".into()),
+            ],
+            operations: vec![Operation::Add(Value::UnitGoldMaintenanceSurcharge(200))],
+        }),
+    ]);
+    let player = sim.game.players.get_mut(OWNER).unwrap();
+    player.civics.insert("state_workforce".into());
+    player.policies.insert("conscription".into());
+    player.gold = 0;
+
+    end(&mut sim);
+
+    assert!(sim.game.units.contains(discounted_formation));
+    assert!(!sim.game.units.contains(targeted));
+    assert!(sim.game.units.contains(free));
+    assert!(sim.game.units.contains(costly));
+}
+
+#[test]
+fn incoming_budget_counts_nuclear_maintenance_and_existing_debt() {
     let mut sim = fixture();
     let plot = center(&sim);
     let unit = add(&mut sim, OWNER, "warrior", plot);
@@ -181,7 +272,7 @@ fn incoming_budget_counts_nuclear_maintenance_without_counting_legacy_debt() {
     assert_eq!(sim.game.players.get(OWNER).unwrap().gold, 0);
     assert_eq!(
         sim.game.systems.bankruptcy.last_shortfall[&OWNER],
-        shortfall as u32
+        (old_debt + shortfall) as u32
     );
     assert!(!sim.game.units.contains(unit));
 }
@@ -225,25 +316,49 @@ fn maintenance_uses_survivors_recovery_and_queries_are_pure() {
 }
 
 #[test]
-fn legacy_negative_treasury_is_normalized_at_the_next_tax() {
+fn legacy_negative_treasury_is_included_in_the_next_stock_tax() {
     let mut sim = fixture();
     let gold_income = income(&sim);
     sim.game.players.get_mut(OWNER).unwrap().gold = i32::MIN;
     assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 0);
     end(&mut sim);
-    assert_eq!(sim.game.players.get(OWNER).unwrap().gold, gold_income);
+    assert_eq!(sim.game.players.get(OWNER).unwrap().gold, 0);
+    assert_eq!(
+        sim.game.systems.bankruptcy.last_shortfall[&OWNER],
+        (i32::MIN + gold_income).unsigned_abs()
+    );
     assert!(sim.game.players.get(OWNER).unwrap().units.is_empty());
 }
 
 #[test]
-fn penalty_persists_until_the_next_funded_tax() {
+fn authored_tax_normalizes_existing_debt_and_removes_distinct_units() {
+    let mut sim = fixture();
+    Arc::make_mut(&mut sim.rules).id = "authored-bankruptcy-test".into();
+    sim.game.ruleset_id = sim.rules.id.clone();
+    let plot = center(&sim);
+    let first = add(&mut sim, OWNER, "warrior", plot);
+    let second = add(&mut sim, OWNER, "scout", plot);
+    let cost = income(&sim) + 1_900;
+    set_cost(&mut sim, "warrior", cost);
+    set_cost(&mut sim, "scout", 100);
+    sim.game.players.get_mut(OWNER).unwrap().gold = -100;
+
+    end(&mut sim);
+
+    assert!(!sim.game.units.contains(first));
+    assert!(!sim.game.units.contains(second));
+    assert_eq!(sim.game.systems.bankruptcy.last_shortfall[&OWNER], 2_000);
+}
+
+#[test]
+fn funded_tax_clears_the_penalty_even_when_gold_stays_at_zero() {
     let mut sim = fixture();
     let plot = center(&sim);
     let unit = add(&mut sim, OWNER, "warrior", plot);
     set_cost(&mut sim, "warrior", 0);
-    sim.game.players.get_mut(OWNER).unwrap().gold = -100_000;
+    sim.game.players.get_mut(OWNER).unwrap().gold = -income(&sim);
     end(&mut sim);
-    assert!(sim.game.players.get(OWNER).unwrap().gold >= 0);
+    assert_eq!(sim.game.players.get(OWNER).unwrap().gold, 0);
     assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 0);
     assert!(sim.game.units.contains(unit));
 
@@ -257,7 +372,9 @@ fn penalty_persists_until_the_next_funded_tax() {
     assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 2);
     sim.game.players.get_mut(OWNER).unwrap().gold = 1;
     assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 2);
+    sim.game.players.get_mut(OWNER).unwrap().gold = -income(&sim);
     end(&mut sim);
+    assert_eq!(sim.game.players.get(OWNER).unwrap().gold, 0);
     assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER), 0);
 }
 
@@ -512,7 +629,10 @@ fn completed_building_maintenance_begins_at_the_next_tax() {
         if finish_monument {
             let shortfall = (upkeep + 100 - income(&sim)).max(0) as u32;
             end(&mut sim);
-            assert_eq!(sim.game.systems.bankruptcy.last_shortfall[&OWNER], shortfall);
+            assert_eq!(
+                sim.game.systems.bankruptcy.last_shortfall[&OWNER],
+                shortfall
+            );
         }
     }
 }
@@ -521,10 +641,10 @@ fn completed_building_maintenance_begins_at_the_next_tax() {
 fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let carrier = add(&mut sim, OWNER, "aircraft_carrier", plot);
-    let fighter = add(&mut sim, OWNER, "fighter", plot);
     let military = add(&mut sim, OWNER, "warrior", plot);
     let builder = add(&mut sim, OWNER, "builder", plot);
+    let carrier = add(&mut sim, OWNER, "aircraft_carrier", plot);
+    let fighter = add(&mut sim, OWNER, "fighter", plot);
     let city_state = sim.game.players.insert(c6_sim::model::Player {
         kind: c6_sim::model::PlayerKind::CityState,
         alive: true,
@@ -571,9 +691,29 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
     set_cost(&mut sim, "fighter", 0);
     set_cost(&mut sim, "builder", 0);
     set_cost(&mut sim, "warrior", 100);
+    for (kind, upkeep) in [("warrior", 1), ("fighter", 3)] {
+        Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut(kind)
+            .unwrap()
+            .resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
+            resource: "iron".into(),
+            acquisition: 0,
+            upkeep,
+        });
+    }
+    sim.game
+        .systems
+        .civilization
+        .units
+        .entry(fighter)
+        .or_default()
+        .resource_exempt = true;
     let cost = income(&sim) + 1900;
     set_cost(&mut sim, "aircraft_carrier", cost);
-    sim.game.players.get_mut(OWNER).unwrap().gold = 0;
+    let player = sim.game.players.get_mut(OWNER).unwrap();
+    player.gold = 0;
+    player.resources.insert("iron".into(), 2);
     let mut funded = Simulator {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
@@ -587,20 +727,93 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
     assert!(single_loss.game.units.contains(carrier));
     assert!(single_loss.game.units.contains(fighter));
     assert!(!single_loss.game.units.contains(military));
+    assert!(single_loss.game.units.contains(builder));
+    assert_eq!(c6_sim::tactics::escort(&single_loss.game, builder), None);
 
+    sim.game
+        .units
+        .get_mut(military)
+        .unwrap()
+        .promotions
+        .insert("battlecry".into());
     funded.game.players.get_mut(OWNER).unwrap().gold = cost;
     end(&mut funded);
     end(&mut sim);
     assert!(!sim.game.units.contains(carrier));
     assert!(!sim.game.units.contains(fighter));
-    assert!(!sim.game.units.contains(military));
+    assert!(sim.game.units.contains(military));
     assert!(sim.game.units.contains(builder));
     assert!(!sim.game.systems.air.aircraft.contains_key(&fighter));
     assert!(sim.game.systems.diplomacy.levies[0].units.is_empty());
-    assert_eq!(c6_sim::tactics::escort(&sim.game, builder), None);
+    assert_eq!(c6_sim::tactics::escort(&sim.game, builder), Some(military));
     assert!(funded.game.units.contains(carrier));
     assert!(funded.game.units.contains(military));
     assert_eq!(sim.game.rng, funded.game.rng);
+    let fact = &sim.game.systems.unit_economy.upkeep[&OWNER]["iron"];
+    assert_eq!(fact.units, [fighter, military].into());
+    assert_eq!((fact.demand, fact.paid), (1, 1));
+}
+
+#[test]
+fn strategic_upkeep_counts_held_units_before_new_city_units() {
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let city = city(&sim);
+    let disbanded = add(&mut sim, OWNER, "warrior", plot);
+    let cost = income(&sim) + 1_000;
+    set_cost(&mut sim, "warrior", cost);
+    for (kind, upkeep) in [("warrior", 2), ("scout", 3)] {
+        Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut(kind)
+            .unwrap()
+            .resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
+            resource: "iron".into(),
+            acquisition: 0,
+            upkeep,
+        });
+    }
+    let order = Production::Unit("scout".into());
+    let production = query::production_cost_in_city(&sim.rules, &sim.game, city, &order).unwrap();
+    c6_sim::production::add(&sim.rules, &mut sim.game, city, production).unwrap();
+    let player = sim.game.players.get_mut(OWNER).unwrap();
+    player.resources.insert("iron".into(), 6);
+    player.gold = 0;
+
+    end(&mut sim);
+
+    assert!(!sim.game.units.contains(disbanded));
+    let player = sim.game.players.get(OWNER).unwrap();
+    let &[trained] = player.units.as_slice() else {
+        panic!("the City Center should deploy the Scout into the vacated space");
+    };
+    assert_eq!(sim.game.units.get(trained).unwrap().kind, "scout");
+    assert_eq!(player.resources["iron"], 4);
+    let fact = &sim.game.systems.unit_economy.upkeep[&OWNER]["iron"];
+    assert_eq!(fact.units, [disbanded].into());
+    assert_eq!((fact.demand, fact.paid), (2, 2));
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    for run in [&mut sim, &mut restored] {
+        run.execute(
+            OWNER,
+            Command::SetProduction {
+                city,
+                production: Production::Building("monument".into()),
+            },
+        )
+        .unwrap();
+        end(run);
+        let fact = &run.game.systems.unit_economy.upkeep[&OWNER]["iron"];
+        assert_eq!(fact.units, [trained].into());
+        assert_eq!((fact.demand, fact.paid), (3, 3));
+        assert_eq!(run.game.players.get(OWNER).unwrap().resources["iron"], 1);
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
 }
 
 #[test]
@@ -613,6 +826,9 @@ fn losing_last_cityless_major_unit_eliminates_before_publishing_its_activation()
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
+            victory_conditions: c6_sim::model::VictoryConditions::from_enabled([
+                c6_sim::model::VictoryKind::Science,
+            ]),
             ..Default::default()
         },
     )
@@ -649,7 +865,8 @@ fn losing_last_cityless_major_unit_eliminates_before_publishing_its_activation()
     }
     assert!(!sim.game.units.contains(unit));
     assert!(!sim.game.players.get(OWNER).unwrap().alive);
-    assert_ne!(sim.game.active_player, OWNER);
+    assert_eq!(sim.game.active_player, rival);
+    assert_eq!(sim.game.phase, c6_sim::model::Phase::Decisions);
 }
 
 fn npc_owner(sim: &mut Simulator, kind: c6_sim::model::PlayerKind) -> PlayerId {
@@ -712,7 +929,7 @@ fn npc_city(sim: &mut Simulator, owner: PlayerId) -> c6_sim::ids::CityId {
 }
 
 #[test]
-fn barbarian_camp_gold_budget_is_unmodeled_but_strategic_upkeep_still_pays() {
+fn stock_barbarians_pay_neither_gold_nor_strategic_upkeep() {
     let mut sim = fixture();
     let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::Barbarian);
     let home = open_plot(&sim);
@@ -747,22 +964,15 @@ fn barbarian_camp_gold_budget_is_unmodeled_but_strategic_upkeep_still_pays() {
         game: sim.game.clone(),
     };
     set_cost(&mut control, "spearman", 0);
-    for turn in 1..=3 {
+    for _ in 1..=3 {
         sim.game.active_player = owner;
         next_activation(&mut sim, owner);
         control.game.active_player = owner;
         next_activation(&mut control, owner);
         assert!(sim.game.units.contains(unit));
         assert_eq!(sim.game.players.get(owner).unwrap().gold, 0);
-        assert_eq!(
-            sim.game.players.get(owner).unwrap().resources["iron"],
-            5 - turn
-        );
-        assert!(
-            sim.game.systems.unit_economy.upkeep[&owner]["iron"]
-                .units
-                .contains(&unit)
-        );
+        assert_eq!(sim.game.players.get(owner).unwrap().resources["iron"], 5);
+        assert!(!sim.game.systems.unit_economy.upkeep.contains_key(&owner));
         assert_eq!(
             c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, owner),
             0
@@ -862,6 +1072,36 @@ fn city_state_budget_still_charges_buildings_and_disbands_at_unfunded_threshold(
             i32::from(savings == 0) * 2
         );
     }
+}
+
+#[test]
+fn a_cityless_city_state_with_city_history_is_defeated_during_disbanding() {
+    let mut sim = fixture();
+    let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::CityState);
+    let plot = open_plot(&sim);
+    let unit = add(&mut sim, owner, "archer", plot);
+    let survivor = add(&mut sim, owner, "scout", plot);
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .free_city_slots
+        .push(0);
+    set_cost(&mut sim, "archer", 1_000);
+    set_cost(&mut sim, "scout", 0);
+
+    let rival = PlayerId(1);
+    sim.game.active_player = rival;
+    let report = sim.execute(rival, Command::EndTurn).unwrap();
+
+    let disband = format!(
+        "Bankruptcy disbanded unit {} for player {}",
+        unit.0, owner.0
+    );
+    assert!(report.events.contains(&disband));
+    assert!(!sim.game.players.get(owner).unwrap().alive);
+    assert!(!sim.game.units.contains(survivor));
+    assert_ne!(sim.game.active_player, owner);
 }
 
 #[test]

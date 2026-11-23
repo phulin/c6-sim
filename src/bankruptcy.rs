@@ -1,5 +1,9 @@
 //! Budget shortfalls and unit disbanding. See `docs/city-economy.md#amenities-and-bankruptcy`.
-use crate::{ids::PlayerId, model::Game, rules::Ruleset};
+use crate::{
+    ids::{PlayerId, UnitId},
+    model::Game,
+    rules::Ruleset,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -41,17 +45,98 @@ pub(crate) fn settle(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<S
     if !player.kind.uses_gold_budget() {
         return Vec::new();
     }
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let shortfall = player.gold.min(0).unsigned_abs();
-    player.gold = player.gold.max(0);
+    if !stock {
+        player.gold = player.gold.max(0);
+    }
     game.systems
         .bankruptcy
         .last_shortfall
         .insert(actor, shortfall);
     // Floor a negative balance to whole Gold before applying the threshold.
     let losses = (shortfall.div_ceil(100) / 10) as usize;
-    if losses == 0 {
-        return Vec::new();
+    let events = if losses == 0 {
+        Vec::new()
+    } else if stock {
+        disband_stock_units(rules, game, actor, losses)
+    } else {
+        disband_authored_units(rules, game, actor, losses)
+    };
+    if stock && shortfall > 0 {
+        // Stock destruction and defeat callbacks run with the shortfall still in the treasury.
+        game.players.get_mut(actor).unwrap().gold = 0;
     }
+    events
+}
+
+fn disband_stock_units(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    attempts: usize,
+) -> Vec<String> {
+    let discount = crate::unit_economy::owner_bankruptcy_discount(rules, game, actor).max(0);
+    let mut events = Vec::new();
+    for _ in 0..attempts {
+        let mut children_by_carrier = BTreeMap::<_, Vec<_>>::new();
+        for (&id, aircraft) in &game.systems.air.aircraft {
+            if let crate::air::Base::Carrier(carrier) = aircraft.base {
+                children_by_carrier.entry(carrier).or_default().push(id);
+            }
+        }
+        let mut chosen = None;
+        let mut fewest_children = usize::MAX;
+        let mut fewest_promotions = usize::MAX;
+        for (id, unit, held) in game
+            .units
+            .units_for_owner_in_slot_order_including_held(actor)
+        {
+            let Some(def) = rules.units.get(unit.kind.as_str()) else {
+                continue;
+            };
+            if def.maintenance <= discount {
+                continue;
+            }
+            let delayed = held.is_some();
+            let children = if delayed {
+                0
+            } else {
+                children_by_carrier.get(&id).map_or(0, Vec::len)
+            };
+            let promotions = unit.promotions.len();
+            // Each running minimum can independently change the choice.
+            if children < fewest_children {
+                chosen = Some((id, delayed));
+                fewest_children = children;
+            }
+            if promotions < fewest_promotions {
+                chosen = Some((id, delayed));
+                fewest_promotions = promotions;
+            }
+        }
+        let Some((id, false)) = chosen else {
+            // Marking a held unit again is a no-op. A new scan would make the same choice.
+            break;
+        };
+        for child in children_by_carrier.remove(&id).into_iter().flatten() {
+            crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, child);
+        }
+        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
+        events.push(disband_event(actor, id));
+        if crate::engine::defeat::settle_stock_default(rules, game, actor) {
+            events.push(format!("Player {} eliminated after bankruptcy", actor.0));
+        }
+    }
+    events
+}
+
+fn disband_authored_units(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    losses: usize,
+) -> Vec<String> {
     let mut events = Vec::new();
     for _ in 0..losses {
         let mut children_by_carrier = BTreeMap::<_, usize>::new();
@@ -79,10 +164,7 @@ pub(crate) fn settle(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<S
             break;
         };
         crate::lifecycle::remove_unit_with_cargo(rules, game, id);
-        events.push(format!(
-            "Bankruptcy disbanded unit {} for player {}",
-            id.0, actor.0
-        ));
+        events.push(disband_event(actor, id));
     }
     let player = game.players.get_mut(actor).unwrap();
     if !events.is_empty()
@@ -94,6 +176,10 @@ pub(crate) fn settle(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<S
         events.push(format!("Player {} eliminated after bankruptcy", actor.0));
     }
     events
+}
+
+fn disband_event(actor: PlayerId, id: UnitId) -> String {
+    format!("Bankruptcy disbanded unit {} for player {}", id.0, actor.0)
 }
 
 pub(crate) fn validate_state(game: &Game) -> Result<(), String> {

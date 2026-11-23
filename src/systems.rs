@@ -13,8 +13,8 @@ pub(crate) use upkeep::{settle_end_turn, settle_post_city_economy, settle_round_
 pub(crate) use victory::retest_science_after_arrival;
 pub(crate) use victory::{
     DIPLOMATIC_VICTORY_POINT_GOAL, StockActivationResult, diplomatic_victory_points,
-    domination_capital_counts, initialize_domination, initialize_religious_victory,
-    initialize_stock_activation_victory, religious_majority_counts,
+    domination_capital_counts, has_ever_owned_city, initialize_domination,
+    initialize_religious_victory, initialize_stock_activation_victory, religious_majority_counts,
     retest_after_city_religion_changed, retest_after_city_religion_placement,
     retest_domination_after_city_change, retest_victory_after_player_change,
     stock_victory_at_activation, take_pending_stock_victory, victories_at_activation,

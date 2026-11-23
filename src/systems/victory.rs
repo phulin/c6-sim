@@ -469,7 +469,7 @@ fn stock_domination_capital_holder(game: &Game, claimant: &Player) -> Option<Pla
         .filter(|&id| game.players.get(id).is_some_and(|player| player.alive))
 }
 
-fn has_ever_owned_city(player: &Player) -> bool {
+pub(crate) fn has_ever_owned_city(player: &Player) -> bool {
     // Vacated city slots survive ownership loss, including cities gained by transfer.
     !player.cities.is_empty()
         || !player.free_city_slots.is_empty()

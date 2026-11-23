@@ -617,6 +617,7 @@ fn settle_owner_economy(
     let weariness_changed = crate::diplomacy::settle_war_weariness(game, actor);
     let amenities_changed = if stock {
         crate::unit_economy::collect_resources(rules, game, actor);
+        crate::unit_economy::pay_upkeep(rules, game, actor);
         let allocated = crate::resources::settle_luxury_amenities(rules, game, actor);
         let parks = crate::culture::settle_park_amenities(game, actor);
         allocated || parks
@@ -630,9 +631,7 @@ fn settle_owner_economy(
     }
     crate::congress::sample_owner_favor(game, actor);
     settle_cities(rules, game, actor, events, opening_cities);
-    if stock {
-        crate::unit_economy::pay_upkeep(rules, game, actor);
-    } else {
+    if !stock {
         crate::space_race::settle_expedition(rules, game, actor, speed);
     }
 
@@ -770,6 +769,19 @@ impl<'r> OwnerIncome<'r> {
             crate::diplomacy::installment_gold(game, actor),
         );
         let p = game.players.get_mut(actor).unwrap();
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            let founder_income = if p.kind == PlayerKind::Major {
+                p.generated_income(query::apply_percent(self.founder.gold, percent))
+            } else {
+                0
+            };
+            p.gold = i64::from(p.gold)
+                .saturating_add(income)
+                .saturating_add(i64::from(founder_income))
+                .saturating_sub(siphon_losses)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            return;
+        }
         let opening_gold = if p.kind.uses_gold_budget() {
             p.gold.max(0)
         } else {
