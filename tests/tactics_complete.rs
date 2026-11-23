@@ -907,6 +907,9 @@ fn gdr_automatic_tech_effects_require_the_owner_technology() {
 #[test]
 fn captured_city_raze_removes_entities_and_roundtrips_snapshot() {
     let (r, mut g) = fixture();
+    g.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL.into_iter().filter(|&kind| kind != VictoryKind::Domination),
+    );
     let plot = g.board.neighbors(PlotId(0))[0];
     let city = g.cities.insert(City {
         owner: PlayerId(1),

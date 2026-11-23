@@ -906,7 +906,7 @@ fn returning_route_preserves_live_trader_without_respawning_through_deployment()
 }
 
 #[test]
-fn single_major_reaches_score_limit_without_trivial_competitive_victory() {
+fn single_major_other_victories_remain_available_with_domination_disabled() {
     let rules = stock_ruleset();
     let mut game = new_game(
         &rules,
@@ -915,6 +915,11 @@ fn single_major_reaches_score_limit_without_trivial_competitive_victory() {
             city_states: 0,
             barbarians: false,
             turn_limit: 10,
+            victory_conditions: VictoryConditions::from_enabled(
+                VictoryKind::ALL
+                    .into_iter()
+                    .filter(|&kind| kind != VictoryKind::Domination),
+            ),
             ..GameConfig::default()
         },
     )

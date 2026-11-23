@@ -388,6 +388,9 @@ fn pillage_rewards_cost_and_repair_preserve_rng() {
 fn buildings_pillaged_before_district_and_persist_repair() {
     use c6_sim::{Simulator, engine::Command as EngineCommand, systems::SystemCommand};
     let (r, mut g) = fixture();
+    g.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL.into_iter().filter(|&kind| kind != VictoryKind::Domination),
+    );
     let u = unit(&mut g, 0, "warrior", 0);
     let owner = PlayerId(1);
     let actor = PlayerId(0);

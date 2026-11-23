@@ -77,7 +77,11 @@ fn first_founding_triggers_domination_only_when_it_changes_the_requirement() {
                 major_players: 1,
                 city_states,
                 barbarians: false,
-                victory_conditions: VictoryConditions::from_enabled([VictoryKind::Domination]),
+                turn_limit: 2,
+                victory_conditions: VictoryConditions::from_enabled([
+                    VictoryKind::Domination,
+                    VictoryKind::Score,
+                ]),
                 ..GameConfig::default()
             },
         )
@@ -98,6 +102,12 @@ fn first_founding_triggers_domination_only_when_it_changes_the_requirement() {
             end_turn(&mut sim, actor);
             assert_eq!(sim.game.phase, Phase::Decisions);
             assert!(sim.game.world.winner.is_none());
+            end_turn(&mut sim, actor);
+            let winner = sim.game.world.winner.as_ref().unwrap();
+            assert_eq!(
+                (winner.player, winner.kind, winner.turn),
+                (actor, VictoryKind::Score, 3)
+            );
         } else {
             assert!(
                 sim.game
@@ -356,6 +366,8 @@ fn religious_victory_can_go_to_the_defender_on_capture_or_raze() {
     let [conqueror, founder] = [PlayerId(0), PlayerId(1)];
     for captured_city_is_converted in [true, false] {
         let (mut sim, own, target, _, _) = fortified_sites::fixture();
+        sim.game.world.victory_conditions =
+            VictoryConditions::from_enabled([VictoryKind::Religion]);
         let holy_city = sim.game.players.get(founder).unwrap().cities[1];
         let faith = sim.game.world.religions.insert(Religion {
             founder,
