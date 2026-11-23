@@ -431,7 +431,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     assert_eq!(npc_unit_state.attacks_remaining, 1);
     assert_eq!(sim.game.units.get(rested).unwrap().hp, 70);
     assert_eq!(sim.game.units.get(moved).unwrap().movement, moved_remaining);
-    assert!(sim.game.units.get(moved).unwrap().needs_orders());
+    assert!(!sim.game.units.get(moved).unwrap().needs_orders());
 
     sim.game.systems.tactics.city_attacks.insert(npc_city);
     sim.game
@@ -453,6 +453,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     assert!(sim.game.units.get(rested).unwrap().hp > 70);
     assert_eq!(sim.game.units.get(moved).unwrap().hp, 70);
     assert!(!sim.game.units.get(moved).unwrap().movement.is_empty());
+    assert!(sim.game.units.get(moved).unwrap().needs_orders());
 
     let report = sim.execute(actor, Command::EndTurn).unwrap();
     assert_eq!((report.round, report.next_player), (2, Some(city_state)));
