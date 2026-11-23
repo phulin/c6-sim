@@ -1,5 +1,6 @@
 //! Read-only knowledge borrowed at the active player's decision boundary.
 mod air;
+mod city;
 mod civilization;
 mod culture;
 mod diplomacy;
