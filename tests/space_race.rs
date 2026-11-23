@@ -583,6 +583,10 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
     }
 }
 
+fn victory_details(victory: &Victory) -> (PlayerId, VictoryKind, u32) {
+    (victory.player, victory.kind, victory.turn)
+}
+
 fn restore_legacy_victory_snapshot(sim: Simulator) -> Simulator {
     let mut legacy: serde_json::Value =
         serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
@@ -629,16 +633,14 @@ fn the_first_arriving_teammate_wins_for_the_team_after_opening_readiness() {
 
     assert_eq!(sim.game.active_player, teammate);
     assert_eq!(sim.game.phase, Phase::Finished);
-    let victory = Victory {
-        player: representative,
-        kind: VictoryKind::Science,
-        turn,
-    };
-    assert_eq!(sim.game.world.winner.as_ref(), Some(&victory));
+    let victory = (representative, VictoryKind::Science, turn);
     assert_eq!(
-        c6_sim::systems::victories(&sim.rules, &sim.game),
-        vec![victory]
+        sim.game.world.winner.as_ref().map(victory_details),
+        Some(victory)
     );
+    let eligible = c6_sim::systems::victories(&sim.rules, &sim.game);
+    assert_eq!(eligible.len(), 1);
+    assert_eq!(victory_details(&eligible[0]), victory);
     assert_eq!(
         expedition(&sim, teammate).light_years,
         EXPEDITION_DESTINATION
@@ -704,9 +706,10 @@ fn liberation_of_an_arrived_expedition_only_retests_an_existing_team_requirement
             },
             3,
         );
-        let mut rivals = sim.game.players.ids().filter(|&id| id != founder);
-        let liberator = rivals.next().unwrap();
-        let teammate = rivals.next().unwrap();
+        let (liberator, teammate) = {
+            let mut rivals = sim.game.players.ids().filter(|&id| id != founder);
+            (rivals.next().unwrap(), rivals.next().unwrap())
+        };
         if has_living_teammate {
             for member in [founder, teammate] {
                 sim.game.players.get_mut(member).unwrap().team = Some(7);
@@ -773,12 +776,8 @@ fn liberation_of_an_arrived_expedition_only_retests_an_existing_team_requirement
         assert!(sim.game.players.get(founder).unwrap().alive);
         assert_eq!(sim.game.cities.get(city).unwrap().owner, founder);
         assert_eq!(
-            sim.game.world.winner,
-            has_living_teammate.then_some(Victory {
-                player: founder,
-                kind: VictoryKind::Science,
-                turn: sim.game.turn,
-            })
+            sim.game.world.winner.as_ref().map(victory_details),
+            has_living_teammate.then_some((founder, VictoryKind::Science, sim.game.turn))
         );
     }
 }
@@ -819,12 +818,8 @@ fn passive_religious_victory_precedes_expedition_arrival_in_the_same_activation(
 
     assert_eq!(sim.game.phase, Phase::Finished);
     assert_eq!(
-        sim.game.world.winner,
-        Some(Victory {
-            player: actor,
-            kind: VictoryKind::Religion,
-            turn: sim.game.turn,
-        })
+        sim.game.world.winner.as_ref().map(victory_details),
+        Some((actor, VictoryKind::Religion, sim.game.turn))
     );
     assert_eq!(expedition(&sim, actor).light_years, EXPEDITION_DESTINATION);
 }
@@ -865,12 +860,8 @@ fn science_victory_survives_losing_the_final_city_to_loyalty_during_activation()
     assert_eq!(sim.game.phase, Phase::Finished);
     assert_eq!(sim.game.active_player, actor);
     assert_eq!(
-        sim.game.world.winner,
-        Some(Victory {
-            player: actor,
-            kind: VictoryKind::Science,
-            turn: sim.game.turn,
-        })
+        sim.game.world.winner.as_ref().map(victory_details),
+        Some((actor, VictoryKind::Science, sim.game.turn))
     );
     assert_eq!(expedition(&sim, actor).light_years, EXPEDITION_DESTINATION);
     let snapshot = sim.snapshot_json().unwrap();
