@@ -149,7 +149,7 @@ fn assert_publication_equivalent(actual: &Game, expected: &Game, context: &str) 
 mod publication_tests {
     use super::*;
     use crate::{
-        action_space::ActionSpace,
+        action_space::{ActionSpace, Availability},
         content::stock_ruleset,
         research::{self, ResearchKind},
         rules::ResearchDef,
@@ -157,45 +157,59 @@ mod publication_tests {
     };
 
     #[test]
-    fn managed_unit_identities_preserve_the_named_snapshot_and_decision() {
+    fn managed_unit_identities_survive_snapshot_and_publish_founding() {
         let rules = Arc::new(stock_ruleset());
         let game = new_game(&rules, GameConfig::default()).unwrap();
         let mut managed = Simulator::new(Arc::clone(&rules), game).unwrap();
         let snapshot = managed.snapshot_json().unwrap();
-        let imported: Snapshot = serde_json::from_str(&snapshot).unwrap();
-        let mut named = Simulator {
-            rules: Arc::clone(&rules),
-            game: imported.game,
-        };
-        let named_frame = named.decision_frame().unwrap();
+        let mut standalone = Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot).unwrap();
         let mut session = managed.decision_session();
-        let frame = session.decision_frame().unwrap();
+        let view = session.player_view().unwrap();
+        let standalone_view = standalone.player_view().unwrap();
+        assert_eq!(view.player(), standalone_view.player());
+        assert_eq!(view.obligations(), standalone_view.obligations());
         assert_eq!(
-            serde_json::to_vec(frame.observation()).unwrap(),
-            serde_json::to_vec(named_frame.observation()).unwrap()
+            view.owned_units()
+                .map(|(id, unit)| (id, &unit.kind, unit.plot))
+                .collect::<Vec<_>>(),
+            standalone_view
+                .owned_units()
+                .map(|(id, unit)| (id, &unit.kind, unit.plot))
+                .collect::<Vec<_>>(),
+        );
+        let settler = view
+            .owned_units()
+            .find(|(_, unit)| unit.kind.as_str() == "settler")
+            .unwrap()
+            .0;
+        let command = Command::FoundCity {
+            settler,
+            name: "Replay City".into(),
+        };
+        assert!(view.allows(&command).unwrap());
+        assert!(standalone_view.allows(&command).unwrap());
+        let live_actions = view.action_space().unwrap();
+        let restored_actions = standalone_view.action_space().unwrap();
+        assert_eq!(
+            live_actions.availability(&command),
+            Some(&Availability::Known)
         );
         assert_eq!(
-            serde_json::to_vec(frame.action_space()).unwrap(),
-            serde_json::to_vec(named_frame.action_space()).unwrap()
+            serde_json::to_vec(&live_actions).unwrap(),
+            serde_json::to_vec(&restored_actions).unwrap()
         );
-        let command = frame
-            .action_space()
-            .representative_commands()
-            .into_iter()
-            .find(|command| matches!(command, Command::FoundCity { .. }))
-            .unwrap();
-        let actor = frame.player();
+        let actor = view.player();
         let actual = session.execute(actor, command.clone()).unwrap();
-        let expected = named.execute(actor, command).unwrap();
+        let expected = standalone.execute(actor, command).unwrap();
         assert_eq!(
             serde_json::to_vec(&actual).unwrap(),
             serde_json::to_vec(&expected).unwrap()
         );
         drop(session);
-        assert_eq!(managed.game.rng, named.game.rng);
+        assert_eq!(managed.game.rng, standalone.game.rng);
         assert_eq!(
             managed.snapshot_json().unwrap(),
-            named.snapshot_json().unwrap()
+            standalone.snapshot_json().unwrap()
         );
 
         let mut invalid: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
@@ -232,12 +246,19 @@ mod publication_tests {
             |command: &Command| matches!(command, Command::SetProduction { .. }),
         ];
         for pick in picks {
-            let frame = managed.decision_frame().unwrap();
-            let oracle_frame = oracle.decision_frame().unwrap();
-            let legal = frame.action_space().representative_commands();
-            assert_eq!(legal, oracle_frame.action_space().representative_commands());
+            let view = managed.player_view().unwrap();
+            let oracle_view = oracle.player_view().unwrap();
+            assert_eq!(view.obligations(), oracle_view.obligations());
+            let legal = view.action_space().unwrap().representative_commands();
+            assert_eq!(
+                legal,
+                oracle_view
+                    .action_space()
+                    .unwrap()
+                    .representative_commands()
+            );
             let command = legal.into_iter().find(pick).unwrap();
-            let actor = frame.player();
+            let actor = view.player();
             let report = managed.execute(actor, command.clone()).unwrap();
             let expected = oracle.execute(actor, command).unwrap();
             assert_eq!(report.events, expected.events);
@@ -247,7 +268,7 @@ mod publication_tests {
     }
 
     #[test]
-    fn managed_research_commands_match_named_replay_across_snapshots_and_rule_edits() {
+    fn managed_research_commands_match_standalone_replay_across_snapshots_and_rule_edits() {
         let rules = Arc::new(stock_ruleset());
         let mut game = new_game(
             &rules,
@@ -272,59 +293,66 @@ mod publication_tests {
         let civic_budget = research::full_cost(&rules, &game, civic, "code_of_laws").unwrap();
         research::credit_income(&rules, &mut game, actor, civic, civic_budget).unwrap();
         let mut managed = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
-        let mut named = Simulator::new(rules, game).unwrap();
+        let mut standalone = Simulator::new(rules, game).unwrap();
 
-        let compare = |managed: &mut Simulator, named: &mut Simulator, command: Command| {
+        let compare = |managed: &mut Simulator, standalone: &mut Simulator, command: Command| {
             let mut session = managed.decision_session();
-            let legal = session.decision_frame().unwrap();
-            let named_legal = named.decision_frame().unwrap();
+            let view = session.player_view().unwrap();
+            let standalone_view = standalone.player_view().unwrap();
+            assert_eq!(view.obligations(), standalone_view.obligations());
+            for kind in [technology, civic] {
+                assert_eq!(
+                    view.research_options(kind),
+                    standalone_view.research_options(kind)
+                );
+            }
             assert_eq!(
-                legal.observation().domains.research_trees,
-                named_legal.observation().domains.research_trees,
-            );
-            assert_eq!(
-                legal.action_space().representative_commands(),
-                named_legal.action_space().representative_commands(),
+                view.action_space().unwrap().representative_commands(),
+                standalone_view
+                    .action_space()
+                    .unwrap()
+                    .representative_commands(),
             );
             assert!(
-                legal.action_space().contains(&command),
+                view.allows(&command).unwrap(),
                 "expected a legal command: {command:?}",
             );
             let description = format!("{command:?}");
-            let expected = named.execute(actor, command.clone()).unwrap();
+            let expected = standalone.execute(actor, command.clone()).unwrap();
             let actual = session.execute(actor, command).unwrap();
             assert_eq!(
                 serde_json::to_value(actual).unwrap(),
                 serde_json::to_value(expected).unwrap(),
             );
-            assert_eq!(session.game().rng, named.game.rng);
-            assert_publication_equivalent(session.game(), &named.game, &description);
+            assert_eq!(session.game().rng, standalone.game.rng);
+            assert_publication_equivalent(session.game(), &standalone.game, &description);
         };
         compare(
             &mut managed,
-            &mut named,
+            &mut standalone,
             Command::ChooseResearch {
                 technology: "pottery".into(),
             },
         );
         compare(
             &mut managed,
-            &mut named,
+            &mut standalone,
             Command::ChooseCivic {
                 civic: "code_of_laws".into(),
             },
         );
-        let policies = named
-            .decision_frame()
+        let policies = standalone
+            .player_view()
             .unwrap()
             .action_space()
+            .unwrap()
             .representative_commands()
             .into_iter()
             .find(|command| matches!(command, Command::SetPolicies { .. }))
             .unwrap();
-        compare(&mut managed, &mut named, policies);
+        compare(&mut managed, &mut standalone, policies);
 
-        for simulator in [&mut managed, &mut named] {
+        for simulator in [&mut managed, &mut standalone] {
             for (kind, key) in [(technology, "writing"), (civic, "foreign_trade")] {
                 assert!(
                     research::grant_boost(&simulator.rules, &mut simulator.game, actor, key, kind,)
@@ -342,7 +370,7 @@ mod publication_tests {
             rules.civics.insert("aaa_custom".into(), custom);
         }
         let saved = managed.snapshot_json().unwrap();
-        assert_eq!(saved, named.snapshot_json().unwrap());
+        assert_eq!(saved, standalone.snapshot_json().unwrap());
         let mut restored =
             Simulator::from_snapshot_json(Arc::clone(&managed.rules), &saved).unwrap();
         assert_eq!(saved, restored.snapshot_json().unwrap());
@@ -401,43 +429,37 @@ mod publication_tests {
         research::credit_income(&rules, &mut game, actor, ResearchKind::Civic, civic_budget)
             .unwrap();
         let mut managed = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
-        let mut named = Simulator::new(Arc::clone(&rules), game).unwrap();
+        let mut standalone = Simulator::new(Arc::clone(&rules), game).unwrap();
         let mut session = managed.decision_session();
-        let actions = |session: &DecisionSession<'_>, named: &Simulator| {
-            let actual = session.decision_frame().unwrap();
-            let expected = named.decision_frame().unwrap();
+        let actions = |session: &DecisionSession<'_>, standalone: &Simulator| {
+            let actual = session.player_view().unwrap().action_space().unwrap();
+            let expected = standalone.player_view().unwrap().action_space().unwrap();
             assert_eq!(
-                serde_json::to_vec(actual.action_space()).unwrap(),
-                serde_json::to_vec(expected.action_space()).unwrap()
+                serde_json::to_vec(&actual).unwrap(),
+                serde_json::to_vec(&expected).unwrap()
             );
-            let authored = crate::action_space::from_observation(&rules, actual.observation());
-            assert_eq!(actual.obligations(), authored.obligations);
-            assert_eq!(
-                actual.action_space().representative_commands(),
-                authored.representative_commands(),
-            );
-            actual.action_space().clone()
+            actual
         };
         let execute =
-            |session: &mut DecisionSession<'_>, named: &mut Simulator, command: Command| {
+            |session: &mut DecisionSession<'_>, standalone: &mut Simulator, command: Command| {
                 let description = format!("{command:?}");
-                let expected = named.execute(actor, command.clone());
+                let expected = standalone.execute(actor, command.clone());
                 let actual = session.execute(actor, command);
                 assert_eq!(
                     serde_json::to_vec(&actual).unwrap(),
                     serde_json::to_vec(&expected).unwrap(),
                     "{description}"
                 );
-                assert_eq!(session.game().rng, named.game.rng);
-                assert_publication_equivalent(session.game(), &named.game, &description);
+                assert_eq!(session.game().rng, standalone.game.rng);
+                assert_publication_equivalent(session.game(), &standalone.game, &description);
                 actual
             };
-        let founding = actions(&session, &named)
+        let founding = actions(&session, &standalone)
             .representative_commands()
             .into_iter()
             .find(|command| matches!(command, Command::FoundCity { .. }))
             .unwrap();
-        execute(&mut session, &mut named, founding).unwrap();
+        execute(&mut session, &mut standalone, founding).unwrap();
         let city = session.game().players.get(actor).unwrap().capital.unwrap();
         let production = |production| Command::SetProduction { city, production };
         let scout = production(crate::model::Production::Unit("scout".into()));
@@ -449,57 +471,57 @@ mod publication_tests {
                 expected
             );
         };
-        check(&actions(&session, &named), [false; 3]);
+        check(&actions(&session, &standalone), [false; 3]);
         execute(
             &mut session,
-            &mut named,
+            &mut standalone,
             Command::ChooseResearch {
                 technology: "pottery".into(),
             },
         )
         .unwrap();
-        check(&actions(&session, &named), [false; 3]);
+        check(&actions(&session, &standalone), [false; 3]);
         execute(
             &mut session,
-            &mut named,
+            &mut standalone,
             Command::ChooseCivic {
                 civic: "code_of_laws".into(),
             },
         )
         .unwrap();
-        let policies = actions(&session, &named)
+        let policies = actions(&session, &standalone)
             .representative_commands()
             .into_iter()
             .find(|command| matches!(command, Command::SetPolicies { .. }))
             .unwrap();
-        execute(&mut session, &mut named, policies).unwrap();
-        check(&actions(&session, &named), [true; 3]);
+        execute(&mut session, &mut standalone, policies).unwrap();
+        check(&actions(&session, &standalone), [true; 3]);
         execute(
             &mut session,
-            &mut named,
+            &mut standalone,
             Command::ChooseResearch {
                 technology: "writing".into(),
             },
         )
         .unwrap();
-        check(&actions(&session, &named), [false, true, true]);
+        check(&actions(&session, &standalone), [false, true, true]);
         assert!(matches!(
-            execute(&mut session, &mut named, scout.clone()),
+            execute(&mut session, &mut standalone, scout.clone()),
             Err(Error::Invalid(reason)) if reason == "unit permanently obsolete"
         ));
         drop(session);
 
         let saved = managed.snapshot_json().unwrap();
-        assert_eq!(saved, named.snapshot_json().unwrap());
+        assert_eq!(saved, standalone.snapshot_json().unwrap());
         let mut restored = Simulator::from_snapshot_json(rules.clone(), &saved).unwrap();
         assert_eq!(saved, restored.snapshot_json().unwrap());
         let mut session = restored.decision_session();
-        check(&actions(&session, &named), [false, true, true]);
-        execute(&mut session, &mut named, project.clone()).unwrap();
+        check(&actions(&session, &standalone), [false, true, true]);
+        execute(&mut session, &mut standalone, project.clone()).unwrap();
         drop(session);
         assert_eq!(
             restored.snapshot_json().unwrap(),
-            named.snapshot_json().unwrap()
+            standalone.snapshot_json().unwrap()
         );
     }
 }

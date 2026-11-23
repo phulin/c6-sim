@@ -33,7 +33,7 @@ mod tests {
     };
 
     #[test]
-    fn stored_city_economy_facts_match_export_and_respect_ownership() {
+    fn stored_city_economy_facts_respect_ownership() {
         let rules = Ruleset::stock();
         let mut game = new_game(
             &rules,
@@ -83,21 +83,30 @@ mod tests {
         stored.insert(missing, CityState::default());
 
         let view = PlayerView::new(&rules, &game).unwrap();
-        let export = view.export().unwrap();
-        assert_eq!(view.gold(), export.player.gold);
-        assert_eq!(view.faith(), export.player.faith);
+        assert_eq!(view.gold(), 5823);
+        assert_eq!(view.faith(), 479);
         let borrowed = view.city_economy_state(owned).unwrap();
         assert!(std::ptr::eq(
             borrowed,
             &game.systems.city_economy.cities[&owned]
         ));
+        assert_eq!(borrowed.border_culture, 345);
+        assert_eq!(borrowed.culture_tiles, 2);
+        assert_eq!(borrowed.purchased_tiles, 1);
         assert_eq!(
-            serde_json::to_value(borrowed).unwrap(),
-            serde_json::to_value(&export.city_economy.cities[&owned]).unwrap()
+            borrowed.locked_tiles.iter().copied().collect::<Vec<_>>(),
+            [PlotId(0)]
+        );
+        assert_eq!(
+            borrowed
+                .specialists
+                .iter()
+                .map(|(&id, &count)| (id, count))
+                .collect::<Vec<_>>(),
+            [(DistrictId(10), 0), (DistrictId(11), 1)],
         );
         for city in [without_state, foreign, missing] {
             assert!(view.city_economy_state(city).is_none());
-            assert!(!export.city_economy.cities.contains_key(&city));
         }
     }
 }

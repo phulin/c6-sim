@@ -1,6 +1,5 @@
 use super::*;
 use crate::{
-    action_space::Family,
     engine::{AttackMode, AttackTarget, Obligation, Simulator},
     hex::Board,
     ids::{PlayerId, PlotId},
@@ -8,59 +7,9 @@ use crate::{
     production::QueueEdit,
     rules::{BuildingDef, ResearchDef, Ruleset},
     setup::{GameConfig, new_game},
-    systems::{PendingCapture, SystemCommand},
+    systems::{CaptureDisposition, PendingCapture, SystemCommand},
 };
 use std::sync::Arc;
-
-fn core_family(family: &Family) -> bool {
-    matches!(
-        family.choices,
-        ActionFamily::Navigation(_)
-            | ActionFamily::MoveTo(_)
-            | ActionFamily::Attack(_)
-            | ActionFamily::FoundCity(_)
-            | ActionFamily::PolicyLoadout(_)
-            | ActionFamily::Base(_)
-            | ActionFamily::CapturedCity { .. }
-    )
-}
-
-fn assert_core_parity(view: &PlayerView<'_>) -> ActionSpace {
-    let actual = view.action_space().unwrap();
-    let expected = crate::action_space::from_observation(view.rules, &view.export().unwrap());
-    assert_eq!(actual.obligations, expected.obligations);
-    let blocking = actual
-        .obligations
-        .iter()
-        .map(Obligation::priority)
-        .max()
-        .filter(|priority| priority.blocking_message().is_some());
-    let core_families = |space: &ActionSpace| {
-        space
-            .families
-            .iter()
-            .filter(|family| {
-                core_family(family)
-                    && blocking.is_none_or(|priority| {
-                        family
-                            .resolves
-                            .iter()
-                            .any(|need| need.priority() == priority)
-                    })
-            })
-            .map(|family| format!("{family:?}"))
-            .collect::<Vec<_>>()
-    };
-    let actual_families = core_families(&actual);
-    let expected_families = core_families(&expected);
-    for (index, (actual_family, expected_family)) in
-        actual_families.iter().zip(&expected_families).enumerate()
-    {
-        assert_eq!(actual_family, expected_family, "family {index}");
-    }
-    assert_eq!(actual_families.len(), expected_families.len());
-    actual
-}
 
 fn simulator(rules: Ruleset) -> Simulator {
     let game = new_game(
@@ -97,28 +46,55 @@ fn core_families_preserve_opening_and_construction_order() {
     );
     let mut sim = simulator(rules);
     let actor = sim.game.active_player;
-    let opening = assert_core_parity(&sim.player_view().unwrap());
-    assert!(opening.contains(&Command::ChooseResearch {
+    let opening = sim.player_view().unwrap().action_space().unwrap();
+    assert_eq!(
+        opening.obligations,
+        [Obligation::Research, Obligation::Civic]
+    );
+    let research = Command::ChooseResearch {
         technology: "authored_technology".into(),
-    }));
-    let founder = opening
-        .representative_commands()
-        .into_iter()
-        .find(|command| matches!(command, Command::FoundCity { .. }))
+    };
+    let commands = opening.representative_commands();
+    let research_index = commands
+        .iter()
+        .position(|command| *command == research)
         .unwrap();
+    let founder_index = commands
+        .iter()
+        .position(|command| matches!(command, Command::FoundCity { .. }))
+        .unwrap();
+    let founder = commands[founder_index].clone();
+    assert!(research_index < founder_index);
+    assert_eq!(opening.availability(&research), Some(&Availability::Known));
+    assert_eq!(opening.availability(&founder), Some(&Availability::Known));
+    assert_eq!(opening.availability(&Command::EndTurn), None);
     sim.execute(actor, founder).unwrap();
 
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.insert("writing".into());
     player.gold = 100_000;
     let city = player.capital.unwrap();
-    let output = assert_core_parity(&sim.player_view().unwrap());
+    let output = sim.player_view().unwrap().action_space().unwrap();
     let item = Production::Building("authored_building".into());
+    let select = Command::SetProduction {
+        city,
+        production: item.clone(),
+    };
     let append = Command::EditProductionQueue {
         city,
         edit: QueueEdit::Append { item },
     };
-    assert!(output.contains(&append));
+    let family = output
+        .families
+        .iter()
+        .find(|family| family.choices.contains(&select))
+        .unwrap();
+    let ActionFamily::Base(commands) = &family.choices else {
+        panic!("expected a construction family");
+    };
+    assert_eq!(commands, &[select, append.clone()]);
+    assert_eq!(family.availability, Availability::Known);
+    assert_eq!(family.resolves, [Obligation::Production(city)]);
     assert!(output.obligations.contains(&Obligation::Production(city)));
     sim.execute(actor, append).unwrap();
     sim.execute(
@@ -132,11 +108,25 @@ fn core_families_preserve_opening_and_construction_order() {
     )
     .unwrap();
     let session = sim.decision_session();
-    let queued = assert_core_parity(&session.player_view().unwrap());
-    assert!(queued.contains(&Command::EditProductionQueue {
-        city,
-        edit: QueueEdit::SwapActive { index: 0 },
-    }));
+    let queued = session.player_view().unwrap().action_space().unwrap();
+    assert!(!queued.obligations.contains(&Obligation::Production(city)));
+    for edit in [
+        QueueEdit::RemoveActive,
+        QueueEdit::Remove { index: 0 },
+        QueueEdit::SwapActive { index: 0 },
+    ] {
+        assert_eq!(
+            queued.availability(&Command::EditProductionQueue { city, edit }),
+            Some(&Availability::Known)
+        );
+    }
+    assert_eq!(
+        queued.availability(&Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::SwapActive { index: 1 }
+        }),
+        None
+    );
 }
 
 #[test]
@@ -150,11 +140,16 @@ fn core_families_preserve_blocking_priority() {
         .unwrap()
         .civics
         .insert("code_of_laws".into());
-    let policy = assert_core_parity(&sim.player_view().unwrap());
-    assert!(policy.obligations.contains(&Obligation::PolicyLoadout));
-    assert!(policy.contains(&Command::SetPolicies {
+    let policy = sim.player_view().unwrap().action_space().unwrap();
+    assert_eq!(policy.obligations[0], Obligation::PolicyLoadout);
+    let policies = Command::SetPolicies {
         policies: vec!["discipline".into(), "god_king".into()],
-    }));
+    };
+    let research = Command::ChooseResearch {
+        technology: "pottery".into(),
+    };
+    assert_eq!(policy.availability(&policies), Some(&Availability::Known));
+    assert_eq!(policy.availability(&research), None);
     let plot = sim
         .player_view()
         .unwrap()
@@ -180,14 +175,22 @@ fn core_families_preserve_blocking_priority() {
             previous_owner: rival,
         },
     );
-    let blocked = assert_core_parity(&sim.player_view().unwrap());
+    let blocked = sim.player_view().unwrap().action_space().unwrap();
     assert_eq!(blocked.obligations[0], Obligation::CapturedCity(city));
-    assert!(blocked.representative_commands().iter().any(|command| {
-        matches!(
-            command,
-            Command::System(SystemCommand::ResolveCapturedCity { city: id, .. }) if *id == city
-        )
-    }));
+    let keep = Command::System(SystemCommand::ResolveCapturedCity {
+        city,
+        disposition: CaptureDisposition::Keep,
+    });
+    assert_eq!(blocked.obligations[1], Obligation::PolicyLoadout);
+    assert_eq!(blocked.availability(&policies), None);
+    assert_eq!(blocked.availability(&research), None);
+    assert_eq!(blocked.availability(&keep), Some(&Availability::Known));
+    let commands = blocked.representative_commands();
+    assert_eq!(commands.first(), Some(&keep));
+    assert!(commands.iter().all(|command| matches!(
+        command,
+        Command::System(SystemCommand::ResolveCapturedCity { city: id, .. }) if *id == city
+    )));
 }
 
 #[test]
@@ -217,10 +220,27 @@ fn core_families_preserve_disclosed_attack_modes_and_targets() {
     let target = crate::lifecycle::insert_unit(&mut sim.game, unit(rival, 7, "warrior"));
     sim.game.diplomacy.relation_mut(actor, rival).at_war = true;
     crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let actual = assert_core_parity(&sim.player_view().unwrap());
-    assert!(actual.contains(&Command::Attack {
+    let actual = sim.player_view().unwrap().action_space().unwrap();
+    let attack = |mode, target| Command::Attack {
         attacker,
-        mode: AttackMode::Ranged,
-        target: AttackTarget::Unit(target),
-    }));
+        mode,
+        target,
+    };
+    let unit_target = AttackTarget::Unit(target);
+    assert!(matches!(
+        actual.availability(&attack(AttackMode::Ranged, unit_target)),
+        Some(Availability::Conditional { .. })
+    ));
+    assert_eq!(
+        actual.availability(&attack(AttackMode::Melee, unit_target)),
+        None
+    );
+    assert_eq!(
+        actual
+            .representative_commands()
+            .into_iter()
+            .filter(|command| matches!(command, Command::Attack { .. }))
+            .collect::<Vec<_>>(),
+        [attack(AttackMode::Ranged, unit_target)]
+    );
 }

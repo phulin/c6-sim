@@ -959,7 +959,7 @@ mod tests {
         }
 
         #[test]
-        fn borrowed_public_knowledge_matches_named_export_and_retains_fogged_sightings() {
+        fn borrowed_public_knowledge_retains_fogged_sightings_across_game_roundtrip() {
             let mut sim = unit_order_fixture();
             sim.game.board = Board::new(18, 1, false, Plot::default());
             sim.game.systems.geography = Default::default();
@@ -972,6 +972,7 @@ mod tests {
             }
             let actor = sim.game.active_player;
             let rival = PlayerId(1);
+            sim.game.players.get_mut(rival).unwrap().name = "Known Rival".into();
             let plot = PlotId(4);
             let district_plot = PlotId(3);
             let watcher = add_unit(&mut sim.game, actor, PlotId(2), "warrior", 100);
@@ -996,43 +997,39 @@ mod tests {
             refresh_visibility(&sim.rules, &mut sim.game);
 
             let view = sim.player_view().unwrap();
-            let named = view.export().unwrap();
             let known = view.entity_knowledge().unwrap();
             assert!(std::ptr::eq(
-                named.entity_knowledge.as_deref().unwrap(),
-                known
+                known,
+                sim.game.systems.entity_knowledge.for_player(actor).unwrap()
             ));
-            let encoded = serde_json::to_vec(&named).unwrap();
-            let named: Observation = serde_json::from_slice(&encoded).unwrap();
-            assert_eq!(named.entity_knowledge.as_deref(), Some(known));
             assert_eq!(known.units.current_entries().count(), 1);
             let (id, public) = known.current_units_at(plot).next().unwrap();
             assert_eq!(id, unit);
             assert!(known.units.last_seen(concealed).is_none());
             assert!(known.units.last_seen(watcher).is_none());
-            let (_, shown) = named.units.iter().find(|(id, _)| *id == unit).unwrap();
-            assert_eq!(public.owner, shown.owner);
-            assert_eq!(public.kind.as_str(), shown.kind);
-            assert_eq!(public.plot, shown.plot);
-            assert_eq!(public.hp, shown.hp);
-            assert_eq!(public.embarked, shown.embarked);
-            assert_eq!(public.patrolling, shown.patrolling);
-            assert_eq!(public.grounded_at_airfield, shown.grounded_at_airfield);
-            let (_, shown) = named.cities.iter().find(|(id, _)| *id == city).unwrap();
+            assert_eq!(public.owner, rival);
+            assert_eq!(public.kind.as_str(), "warrior");
+            assert_eq!(public.plot, plot);
+            assert_eq!(public.hp, 72);
+            assert!(!public.embarked);
+            assert!(!public.patrolling);
+            assert!(!public.grounded_at_airfield);
+
             let (id, public) = known.current_cities_at(plot).next().unwrap();
             assert_eq!(id, city);
-            assert_eq!(public.owner, shown.owner);
-            assert_eq!(public.founder, shown.founder);
-            assert_eq!(public.name, shown.name);
-            assert_eq!(public.plot, shown.plot);
-            assert_eq!(public.population, shown.population);
-            assert_eq!(public.hp, shown.hp);
-            assert_eq!(public.walls, shown.walls);
-            assert_eq!(public.capital, shown.capital);
-            assert_eq!(public.protected_capital, shown.protected_capital);
+            assert_eq!(public.owner, rival);
+            assert_eq!(public.founder, rival);
+            assert_eq!(public.name, "City 1");
+            assert_eq!(public.plot, plot);
+            assert_eq!(public.population, 3);
+            assert_eq!(public.hp, 175);
+            assert_eq!(public.walls, 0);
+            assert!(!public.capital);
+            assert!(!public.protected_capital);
+
             let (id, public) = known.current_districts_at(district_plot).next().unwrap();
             assert_eq!(id, district);
-            assert_eq!(named.known_tiles[&district_plot].district, Some(id));
+            assert_eq!(view.known_plot(district_plot).unwrap().district, Some(id));
             assert_eq!(public.owner, rival);
             assert_eq!(public.plot, district_plot);
             assert_eq!(public.kind.as_str(), "campus");
@@ -1043,29 +1040,21 @@ mod tests {
             assert_eq!(view.owned_districts().count(), 1);
             assert_eq!(id, own_district);
             assert!(std::ptr::eq(own, view.owned_district(id).unwrap()));
-            assert_eq!(named.owned_districts[0].0, id);
-            assert_eq!(
-                named.owned_districts[0].1.construction_cost,
-                own.construction_cost
-            );
+            assert_eq!(own.construction_cost, 93);
 
             let (id, contact) = view.known_players().next().unwrap();
             assert_eq!(view.known_players().count(), 1);
             assert_eq!(id, rival);
             assert_eq!(view.known_player(id), Some(contact));
-            let player = &named.known_players[&id];
-            assert_eq!(contact.name, player.name);
-            assert_eq!(contact.kind, player.kind);
-            assert_eq!(contact.alive, player.alive);
-            assert_eq!(contact.at_war, player.at_war);
-            assert_eq!(contact.open_borders, player.open_borders);
+            assert_eq!(contact.name, "Known Rival");
+            assert_eq!(contact.kind, PlayerKind::Major);
+            assert!(contact.alive);
+            assert!(!contact.at_war);
             assert!(contact.open_borders);
             sim.game.active_player = rival;
             let reverse = sim.player_view().unwrap();
             assert!(!reverse.known_player(actor).unwrap().open_borders);
-            let reverse_named = reverse.export().unwrap();
-            let reverse_known = reverse_named.entity_knowledge.as_deref().unwrap();
-            assert_eq!(Some(reverse_known), reverse.entity_knowledge());
+            let reverse_known = reverse.entity_knowledge().unwrap();
             assert!(reverse_known.units.last_seen(unit).is_none());
             assert!(reverse_known.cities.last_seen(city).is_none());
             assert!(reverse_known.districts.last_seen(district).is_none());
@@ -1080,20 +1069,10 @@ mod tests {
             sim.game.districts.get_mut(district).unwrap().pillaged = true;
             refresh_visibility(&sim.rules, &mut sim.game);
 
-            let view = sim.player_view().unwrap();
+            let encoded = serde_json::to_vec(&sim.game).unwrap();
+            let decoded: Game = serde_json::from_slice(&encoded).unwrap();
+            let view = PlayerView::new(&sim.rules, &decoded).unwrap();
             let known = view.entity_knowledge().unwrap();
-            let mut encoded = serde_json::to_value(view.export().unwrap()).unwrap();
-            let decoded: Observation = serde_json::from_value(encoded.clone()).unwrap();
-            assert_eq!(decoded.entity_knowledge.as_deref(), Some(known));
-            assert!(
-                encoded
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("entity_knowledge")
-                    .is_some()
-            );
-            let older: Observation = serde_json::from_value(encoded).unwrap();
-            assert!(older.entity_knowledge.is_none());
             assert!(!view.is_visible(plot));
             assert!(!view.is_visible(hidden));
             assert!(known.current_units_at(plot).next().is_none());
@@ -1124,14 +1103,11 @@ mod tests {
 
             let view = sim.player_view().unwrap();
             assert!(view.entity_knowledge().is_none());
-            assert!(view.export().unwrap().entity_knowledge.is_none());
             assert!(view.known_player(rival).is_none());
 
             bootstrap(&sim.rules, &mut sim.game);
             let view = sim.player_view().unwrap();
             let known = view.entity_knowledge().unwrap();
-            let named = view.export().unwrap();
-            assert_eq!(named.entity_knowledge.as_deref(), Some(known));
             assert!(known.units.current(unit).is_some());
             assert!(known.units.last_seen(hidden).is_none());
             assert_eq!(known.current_units_at(plot).next().unwrap().0, unit);
@@ -1266,37 +1242,14 @@ mod tests {
             fn check(&self, trader: UnitId, order: Order, expected: bool) {
                 let view = self.sim.player_view().unwrap();
                 let choices = view.trade_options(trader);
-                let named = view.export().unwrap();
-                let exported_orders = named
-                    .domains
-                    .trade
-                    .as_ref()
-                    .unwrap()
-                    .available_orders
-                    .as_ref()
-                    .unwrap();
-                let space = crate::action_space::from_observation(view.rules, &named);
-                assert_eq!(
-                    choices,
-                    exported_orders
-                        .iter()
-                        .filter(|order| match **order {
-                            Order::Establish {
-                                trader: subject, ..
-                            }
-                            | Order::ChangeOrigin {
-                                trader: subject, ..
-                            } => subject == trader,
-                        })
-                        .filter(|&order| space
-                            .contains(&Command::System(SystemCommand::Trade(order.clone()))))
-                        .cloned()
-                        .collect::<Vec<_>>()
-                );
+                let space = view.action_space().unwrap();
                 assert_eq!(choices.contains(&order), expected);
                 let command = Command::System(SystemCommand::Trade(order));
                 assert_eq!(view.allows(&command).unwrap(), expected);
-                assert_eq!(space.contains(&command), expected);
+                assert_eq!(
+                    space.availability(&command),
+                    expected.then_some(&Availability::Known)
+                );
             }
         }
 
@@ -1370,6 +1323,27 @@ mod tests {
             let transfer = f.change_origin(f.trader);
             f.check(f.trader, order.clone(), true);
             f.check(f.trader, transfer.clone(), true);
+            let view = f.sim.player_view().unwrap();
+            let expected = [
+                order.clone(),
+                Order::Establish {
+                    trader: f.trader,
+                    destination: f.alternate,
+                },
+                transfer.clone(),
+            ];
+            assert_eq!(view.trade_options(f.trader), expected);
+            let advertised = view
+                .action_space()
+                .unwrap()
+                .representative_commands()
+                .into_iter()
+                .filter_map(|command| match command {
+                    Command::System(SystemCommand::Trade(order)) => Some(order),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(advertised, expected);
             for city in [f.origin, f.destination, CityId(u32::MAX)] {
                 f.check(
                     f.trader,
@@ -1447,13 +1421,13 @@ mod tests {
         }
 
         #[test]
-        fn borrowed_trade_orders_apply_the_policy_barrier_without_export() {
+        fn borrowed_trade_orders_apply_the_policy_barrier_for_unknown_government() {
             let mut f = TradeFixture::new();
             f.remember_destination();
             f.sim.game.players.get_mut(f.actor).unwrap().government = "unknown_government".into();
             let view = f.sim.player_view().unwrap();
             assert!(
-                matches!(view.export(), Err(Error::Invalid(message)) if message == "unknown government")
+                matches!(view.action_space(), Err(Error::Invalid(message)) if message == "unknown government")
             );
             for order in [f.establish(f.trader), f.change_origin(f.trader)] {
                 assert!(trade::allows_order(
@@ -1508,14 +1482,7 @@ mod tests {
 
     fn assert_worker_options(sim: &Simulator, unit: UnitId) -> Vec<Command> {
         let view = sim.player_view().unwrap();
-        let exported = crate::action_space::from_observation(&sim.rules, &view.export().unwrap());
-        let legacy: Vec<_> = exported
-            .representative_commands()
-            .into_iter()
-            .filter(|command| workers::builder(command) == Some(unit))
-            .collect();
         let borrowed = view.worker_options(unit);
-        assert_eq!(borrowed, legacy);
         for order in &borrowed {
             assert!(view.allows(order).unwrap(), "{order:?}");
         }
@@ -1523,7 +1490,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_worker_options_match_export_in_improvement_and_beneficiary_order() {
+    fn borrowed_worker_options_keep_improvement_and_beneficiary_order() {
         let mut sim = unit_order_fixture();
         let actor = sim.game.active_player;
         let center = PlotId(0);
@@ -1813,61 +1780,53 @@ mod tests {
     }
 
     fn assert_residual_tactics(sim: &Simulator, unit: UnitId) -> Vec<TacticalCommand> {
-        let select = |order: &TacticalCommand| match order {
-            TacticalCommand::Pillage { unit: id, .. }
-            | TacticalCommand::Repair { unit: id, .. }
-            | TacticalCommand::CoastalRaid { unit: id, .. }
-            | TacticalCommand::PlunderTradeRoute { unit: id, .. }
-            | TacticalCommand::Engineer { unit: id, .. }
-            | TacticalCommand::FormFormation { unit: id, .. }
-            | TacticalCommand::LinkEscortFrom { unit: id, .. }
-            | TacticalCommand::UnlinkEscort { unit: id }
-            | TacticalCommand::Jump { unit: id, .. }
-            | TacticalCommand::Paradrop { unit: id, .. } => *id == unit,
-            TacticalCommand::LinkEscort { military, .. } => *military == unit,
-            _ => false,
-        };
-        for published in [false, true] {
+        let collect = |published| {
             let view = sim
                 .player_view()
                 .unwrap()
                 .with_published_sightings(published);
-            let exported =
-                crate::action_space::from_observation(view.rules, &view.export().unwrap());
-            let expected: Vec<_> = exported
-                .representative_commands()
-                .into_iter()
-                .filter_map(|command| match command {
-                    Command::System(SystemCommand::Tactics(order)) if select(&order) => Some(order),
-                    _ => None,
-                })
-                .collect();
-            let options = view.tactical_options(unit);
-            let offered: Vec<_> = options
+            view.tactical_options(unit)
                 .into_iter()
                 .flat_map(|family| {
                     let crate::action_space::ActionFamily::Tactics(orders) = family.choices else {
-                        unreachable!()
+                        panic!("expected a tactical family");
                     };
                     for order in &orders {
-                        let command = tactical(order.clone());
-                        assert!(view.allows(&command).unwrap());
-                        assert_eq!(exported.availability(&command), Some(&family.availability));
+                        use crate::tactics::PillageTarget;
+                        let conditional = matches!(
+                            order,
+                            TacticalCommand::Pillage {
+                                target: PillageTarget::Route | PillageTarget::Improvement,
+                                ..
+                            } | TacticalCommand::CoastalRaid {
+                                target: PillageTarget::TribalVillage
+                                    | PillageTarget::Improvement
+                                    | PillageTarget::Civilian(_),
+                                ..
+                            } | TacticalCommand::Engineer { .. }
+                                | TacticalCommand::Jump { .. }
+                                | TacticalCommand::Paradrop { .. }
+                                | TacticalCommand::PlunderTradeRoute { .. }
+                        );
+                        if conditional {
+                            assert!(matches!(
+                                family.availability,
+                                Availability::Conditional { .. }
+                            ));
+                        } else {
+                            assert_eq!(family.availability, Availability::Known);
+                        }
+                        assert!(view.allows(&tactical(order.clone())).unwrap());
                     }
                     orders
+                        .into_iter()
+                        .map(move |order| (order, family.availability.clone()))
                 })
-                .collect();
-            assert_eq!(offered, expected);
-        }
-        let view = sim.player_view().unwrap();
-        let options = view.residual_tactical_options(unit);
-        options
-            .known
-            .into_iter()
-            .chain(options.paradrop)
-            .chain(options.before_capture)
-            .chain(options.after_capture)
-            .collect()
+                .collect::<Vec<_>>()
+        };
+        let published = collect(true);
+        assert_eq!(collect(false), published);
+        published.into_iter().map(|(order, _)| order).collect()
     }
 
     #[test]
@@ -2166,7 +2125,7 @@ mod tests {
     fn assert_promotion_options(sim: &Simulator, unit: UnitId, expected: &[&str]) {
         let view = sim.player_view().unwrap();
         let space = view.action_space().unwrap();
-        let exported: Vec<_> = space
+        let advertised: Vec<_> = space
             .representative_commands()
             .into_iter()
             .filter_map(|command| match command {
@@ -2179,7 +2138,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(exported, expected);
+        assert_eq!(advertised, expected);
         assert_eq!(view.promotion_options(unit).collect::<Vec<_>>(), expected);
         for key in ["battlecry", "tortoise", "commando", "volley", "unknown"] {
             assert_eq!(
@@ -2191,7 +2150,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_promotions_match_exported_readiness_tree_and_retries() {
+    fn borrowed_promotions_follow_readiness_tree_and_retries() {
         let mut sim = unit_order_fixture();
         let actor = sim.game.active_player;
         let plot = PlotId(0);
@@ -2260,13 +2219,14 @@ mod tests {
         let command = Command::UpgradeUnit { unit };
         assert_eq!(view.upgrade_option(unit).is_some(), expected);
         assert_eq!(view.allows(&command).unwrap(), expected);
-        assert_eq!(view.action_space().unwrap().contains(&command), expected);
-        let authored = crate::action_space::from_observation(view.rules, &view.export().unwrap());
-        assert_eq!(authored.contains(&command), expected);
+        assert_eq!(
+            view.action_space().unwrap().availability(&command),
+            expected.then_some(&Availability::Known)
+        );
     }
 
     #[test]
-    fn borrowed_upgrades_match_exported_funds_levy_and_readiness() {
+    fn borrowed_upgrades_require_funds_levy_and_readiness() {
         let (mut sim, actor, unit, _) = upgrade_fixture();
         let command = Command::UpgradeUnit { unit };
         assert_upgrade_option(&sim, unit, true);
@@ -2467,44 +2427,41 @@ mod tests {
         district
     }
 
-    fn assert_tactical_export(
+    fn advertised_tactical_targets(
         view: &PlayerView<'_>,
-        options: Vec<TacticalTarget>,
         select: impl Fn(&TacticalCommand) -> Option<UnitId>,
-    ) {
-        let authored = crate::action_space::from_observation(view.rules, &view.export().unwrap());
-        for space in [authored, view.action_space().unwrap()] {
-            let offered: Vec<_> = space
-                .families
-                .iter()
-                .filter_map(|family| match &family.choices {
-                    crate::action_space::ActionFamily::Tactics(commands) => Some(commands),
-                    _ => None,
+    ) -> Vec<TacticalTarget> {
+        let space = view.action_space().unwrap();
+        space
+            .families
+            .iter()
+            .filter_map(|family| match &family.choices {
+                crate::action_space::ActionFamily::Tactics(commands) => Some(commands),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|order| {
+                let target = select(order)?;
+                let command = tactical(order.clone());
+                let availability = match space.availability(&command)? {
+                    Availability::Conditional { .. } => TacticalAvailability::Conditional,
+                    Availability::Unconfirmed { .. } => TacticalAvailability::Unconfirmed,
+                    Availability::Known => panic!("unexpected known tactical command {command:?}"),
+                };
+                assert_eq!(
+                    view.allows(&command).unwrap(),
+                    availability == TacticalAvailability::Conditional
+                );
+                Some(TacticalTarget {
+                    target,
+                    availability,
                 })
-                .flatten()
-                .filter_map(|command| {
-                    let target = select(command)?;
-                    let command = tactical(command.clone());
-                    let availability = match space.availability(&command)? {
-                        Availability::Conditional { .. } => TacticalAvailability::Conditional,
-                        Availability::Unconfirmed { .. } => TacticalAvailability::Unconfirmed,
-                        Availability::Known => {
-                            panic!("unexpected known tactical command {command:?}")
-                        }
-                    };
-                    assert_eq!(view.allows(&command).unwrap(), space.contains(&command));
-                    Some(TacticalTarget {
-                        target,
-                        availability,
-                    })
-                })
-                .collect();
-            assert_eq!(options, offered);
-        }
+            })
+            .collect()
     }
 
     #[test]
-    fn borrowed_defensive_strikes_match_exported_order_and_line_of_sight() {
+    fn borrowed_defensive_strikes_report_targets_and_line_of_sight() {
         let mut sim = local_tactics_fixture();
         let actor = sim.game.active_player;
         let rival = PlayerId(1);
@@ -2544,43 +2501,41 @@ mod tests {
         let district_command =
             |target| tactical(TacticalCommand::DistrictRangedAttack { district, target });
         let view = sim.player_view().unwrap();
-        assert_tactical_export(
-            &view,
-            view.defensive_strike_options(city_site),
-            |c| match *c {
-                TacticalCommand::CityRangedAttack { city: id, target } if id == city => {
-                    Some(target)
-                }
-                _ => None,
+        let conditional = |target| TacticalTarget {
+            target,
+            availability: TacticalAvailability::Conditional,
+        };
+        let city_targets = [
+            TacticalTarget {
+                target: fogged,
+                availability: TacticalAvailability::Unconfirmed,
             },
-        );
-        assert_tactical_export(
-            &view,
+            conditional(first),
+            conditional(second),
+        ];
+        let district_targets = [conditional(first), conditional(second), conditional(fogged)];
+        assert_eq!(view.defensive_strike_options(city_site), city_targets);
+        assert_eq!(
             view.defensive_strike_options(district_site),
-            |c| match *c {
+            district_targets
+        );
+        assert_eq!(
+            advertised_tactical_targets(&view, |c| match *c {
+                TacticalCommand::CityRangedAttack { city: id, target } if id == city =>
+                    Some(target),
+                _ => None,
+            }),
+            city_targets
+        );
+        assert_eq!(
+            advertised_tactical_targets(&view, |c| match *c {
                 TacticalCommand::DistrictRangedAttack {
                     district: id,
                     target,
                 } if id == district => Some(target),
                 _ => None,
-            },
-        );
-        assert_eq!(
-            view.defensive_strike_options(city_site),
-            [
-                TacticalTarget {
-                    target: fogged,
-                    availability: TacticalAvailability::Unconfirmed
-                },
-                TacticalTarget {
-                    target: first,
-                    availability: TacticalAvailability::Conditional
-                },
-                TacticalTarget {
-                    target: second,
-                    availability: TacticalAvailability::Conditional
-                },
-            ]
+            }),
+            district_targets
         );
         assert!(
             view.defensive_strike_options(FortifiedSiteId::City(foreign_city))
@@ -2651,17 +2606,22 @@ mod tests {
         };
         let check = |sim: &Simulator, expected: &[UnitId]| {
             let view = sim.player_view().unwrap();
-            let options = view.civilian_capture_options(warrior);
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|&target| TacticalTarget {
+                    target,
+                    availability: TacticalAvailability::Conditional,
+                })
+                .collect();
+            assert_eq!(view.civilian_capture_options(warrior), expected);
             assert_eq!(
-                options.iter().map(|entry| entry.target).collect::<Vec<_>>(),
+                advertised_tactical_targets(&view, |c| match *c {
+                    TacticalCommand::CaptureCivilian { unit, target } if unit == warrior =>
+                        Some(target),
+                    _ => None,
+                }),
                 expected
             );
-            assert_tactical_export(&view, options, |c| match *c {
-                TacticalCommand::CaptureCivilian { unit, target } if unit == warrior => {
-                    Some(target)
-                }
-                _ => None,
-            });
             assert!(
                 !view
                     .allows(&tactical(TacticalCommand::CaptureCivilian {
@@ -2705,19 +2665,16 @@ mod tests {
         assert!(!view.allows(&capture(second)).unwrap());
     }
 
-    fn exported_orders(export: &Observation, id: UnitId) -> Vec<Command> {
-        export
-            .action_choices
-            .as_ref()
-            .unwrap()
-            .iter()
+    fn advertised_orders(space: &crate::action_space::ActionSpace, id: UnitId) -> Vec<Command> {
+        space
+            .representative_commands()
+            .into_iter()
             .filter(|command| unit_orders::unit(command) == Some(id))
-            .cloned()
             .collect()
     }
 
     #[test]
-    fn borrowed_unit_orders_match_exported_primitives_in_order() {
+    fn borrowed_unit_orders_keep_primitive_order_and_availability() {
         let mut sim = unit_order_fixture();
         let actor = sim.game.active_player;
         let warrior = add_unit(&mut sim.game, actor, PlotId(0), "warrior", 65);
@@ -2726,7 +2683,7 @@ mod tests {
         sim.game.units.get_mut(scout).unwrap().standing_order = StandingOrder::Sleep;
         sim.game.units.get_mut(scout).unwrap().movement = MovementPoints::ZERO;
         let view = sim.player_view().unwrap();
-        let export = view.export().unwrap();
+        let space = view.action_space().unwrap();
         for (unit, expected) in [
             (
                 warrior,
@@ -2758,9 +2715,10 @@ mod tests {
                 ],
             ),
         ] {
-            assert_eq!(expected, exported_orders(&export, unit));
+            assert_eq!(expected, advertised_orders(&space, unit));
             assert_eq!(expected, view.unit_order_options(unit).collect::<Vec<_>>());
             for order in expected {
+                assert_eq!(space.availability(&order), Some(&Availability::Known));
                 assert!(view.allows(&order).unwrap());
             }
         }
@@ -2818,7 +2776,7 @@ mod tests {
         let view = sim.player_view().unwrap();
         assert_eq!(view.unit_order_options(warrior).count(), 0);
         assert!(!view.allows(&skip).unwrap());
-        assert!(exported_orders(&view.export().unwrap(), warrior).is_empty());
+        assert!(advertised_orders(&view.action_space().unwrap(), warrior).is_empty());
     }
 
     #[test]
@@ -2852,14 +2810,14 @@ mod tests {
         );
         let a = clear.player_view().unwrap();
         let b = hidden.player_view().unwrap();
-        let export = b.export().unwrap();
+        let advertised = b.action_space().unwrap();
         for unit in [warrior, scout] {
             let skip = Command::SkipUnit { unit };
             assert!(a.allows(&skip).unwrap());
             assert!(b.allows(&skip).unwrap());
             let choices = a.unit_order_options(unit).collect::<Vec<_>>();
             assert_eq!(choices, b.unit_order_options(unit).collect::<Vec<_>>());
-            assert_eq!(choices, exported_orders(&export, unit));
+            assert_eq!(choices, advertised_orders(&advertised, unit));
         }
         let skip = Command::SkipUnit { unit: warrior };
         assert!(clear.validate(actor, &skip).is_ok());
@@ -2877,7 +2835,7 @@ mod tests {
         let view = hidden.player_view().unwrap();
         assert!(view.is_visible(fogged));
         assert!(!view.allows(&skip).unwrap());
-        assert!(!exported_orders(&view.export().unwrap(), warrior).contains(&skip));
+        assert!(!advertised_orders(&view.action_space().unwrap(), warrior).contains(&skip));
     }
 
     #[test]
@@ -2950,8 +2908,8 @@ mod tests {
         };
         assert_eq!(json(&a), json(&b));
         assert_eq!(
-            serde_json::to_vec(&a.export().unwrap()).unwrap(),
-            serde_json::to_vec(&b.export().unwrap()).unwrap()
+            serde_json::to_vec(&a.action_space().unwrap()).unwrap(),
+            serde_json::to_vec(&b.action_space().unwrap()).unwrap()
         );
     }
 }
