@@ -2398,10 +2398,13 @@ mod tests {
             .flat_map(|(id, _)| view.trade_options(id))
             .collect();
         assert!(!trade.is_empty());
+        let kinds = 12 + u32::from(!view.tactical_scopes().is_empty());
         let seed = (0..)
             .find(|&seed| {
                 let mut rng = Rng::new(seed);
-                rng.below(12) == Some(5) && rng.below(1) == Some(0) && rng.below(11) == Some(5)
+                rng.below(kinds) == Some(5)
+                    && rng.below(1) == Some(0)
+                    && rng.below(kinds - 1) == Some(5)
             })
             .unwrap();
         let mut policy = RandomPolicy::new(seed);
