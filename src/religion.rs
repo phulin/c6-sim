@@ -2161,12 +2161,14 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     {
         return Err("Dar-e Mehr age references unknown city".into());
     }
-    for (_, u) in game.units.iter() {
-        if u.religion
-            .is_some_and(|id| !game.world.religions.contains(id))
-        {
-            return Err("unit references unknown religion".into());
-        }
+    if game
+        .units
+        .iter()
+        .filter_map(|(_, unit)| unit.religion)
+        .chain(game.units.unplaced_religions())
+        .any(|id| !game.world.religions.contains(id))
+    {
+        return Err("unit references unknown religion".into());
     }
     Ok(())
 }

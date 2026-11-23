@@ -15,11 +15,30 @@ pub(crate) fn insert_unit(game: &mut Game, mut unit: Unit) -> UnitId {
 
 /// Preserve the owner-local allocation when a newly recruited unit has no valid plot.
 pub(crate) fn insert_unplaced_unit(game: &mut Game, owner: PlayerId, order: &UnitOrder) -> UnitId {
+    insert_unplaced(game, owner, order, None)
+}
+
+pub(crate) fn insert_unplaced_religious_unit(
+    game: &mut Game,
+    owner: PlayerId,
+    key: &str,
+    religion: ReligionId,
+) -> UnitId {
+    insert_unplaced(game, owner, &key.into(), Some(religion))
+}
+
+fn insert_unplaced(
+    game: &mut Game,
+    owner: PlayerId,
+    order: &UnitOrder,
+    religion: Option<ReligionId>,
+) -> UnitId {
     let kind = game.units.kind_for_key(order.as_str());
     let id = game.units.insert_unplaced(UnplacedUnit {
         owner,
         kind: kind.clone(),
         formation: order.formation,
+        religion,
     });
     unit_created(game, owner, kind);
     id

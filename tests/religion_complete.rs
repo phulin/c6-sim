@@ -190,6 +190,9 @@ fn apostle_promotion_offer_is_persistent_external_and_serialized() {
         .copied()
         .find(|id| g.units.get(*id).unwrap().kind == "apostle")
         .unwrap();
+    assert!(g.units.get(id).unwrap().movement.is_empty());
+    // This promotion fixture starts from the Apostle's next activation.
+    g.units.get_mut(id).unwrap().movement = c6_sim::query::unit_stats(&r, &g, id).unwrap().movement;
     let choices = religion::promotion_choices(&g, id);
     assert_eq!(choices.len(), 3);
     let sim = Simulator {
@@ -1665,7 +1668,7 @@ fn checked_evangelize_exhausts_apostles_and_completes_the_religion_once() {
 }
 
 #[test]
-fn apostle_decision_offers_respect_known_ownership() {
+fn apostle_decision_previews_defer_stock_inquisition_territory_check() {
     use c6_sim::{
         Command as EngineCommand, Simulator, action_space::Availability, engine::Error,
         systems::SystemCommand,
@@ -1685,7 +1688,7 @@ fn apostle_decision_offers_respect_known_ownership() {
         rules: Arc::new(rules),
         game,
     };
-    let commands = [
+    let [evangelize, launch] = [
         Command::Evangelize {
             apostle,
             belief: "mosque".into(),
@@ -1695,11 +1698,12 @@ fn apostle_decision_offers_respect_known_ownership() {
     .map(|command| EngineCommand::System(SystemCommand::Religion(command)));
     let space = sim.player_view().unwrap().action_space().unwrap();
     let before = serde_json::to_vec(&sim.game).unwrap();
-    for command in &commands {
-        assert!(matches!(
-            space.availability(command),
-            Some(Availability::Conditional { .. })
-        ));
+    assert!(matches!(
+        space.availability(&evangelize),
+        Some(Availability::Conditional { .. })
+    ));
+    assert_eq!(space.availability(&launch), Some(&Availability::Known));
+    for command in [&evangelize, &launch] {
         assert!(matches!(
             sim.execute(actor, command.clone()),
             Err(Error::Invalid(_))
@@ -1714,9 +1718,8 @@ fn apostle_decision_offers_respect_known_ownership() {
         .known_plots
         .insert(plot, tile);
     let space = sim.player_view().unwrap().action_space().unwrap();
-    for command in commands {
-        assert!(space.availability(&command).is_none());
-    }
+    assert!(space.availability(&evangelize).is_none());
+    assert_eq!(space.availability(&launch), Some(&Availability::Known));
 }
 
 #[test]
@@ -1727,7 +1730,8 @@ fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
     let (mut r, mut g, a, _) = fixture();
     let actor = PlayerId(0);
     let faith = found(&r, &mut g, a);
-    let apostle = add_unit(&mut g, actor, PlotId(10), "apostle", Some(faith), 1);
+    g.board.get_mut(PlotId(10)).unwrap().owner = Some(actor);
+    let apostle = add_unit(&mut g, actor, PlotId(10), "apostle", None, 1);
     let reserve = add_unit(&mut g, actor, PlotId(10), "apostle", Some(faith), 3);
     let cmd = Command::LaunchInquisition { apostle };
     assert!(religion::validate(&r, &g, actor, &cmd).is_err());
@@ -1756,6 +1760,15 @@ fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
                 .any(|family| family.choices.contains(order))
         );
     }
+    let mut preserves_apostle = Simulator {
+        rules: Arc::clone(&sim.rules),
+        game: sim.game.clone(),
+    };
+    preserves_apostle.execute(actor, stale.clone()).unwrap();
+    let surviving_apostle = preserves_apostle.game.units.get(reserve).unwrap();
+    assert_eq!(surviving_apostle.charges, 2);
+    assert!(surviving_apostle.movement.is_empty());
+
     let report = sim.execute(actor, command).unwrap();
     assert!(report.events.contains(&"religion command completed".into()));
     assert!(!sim.game.units.contains(apostle));
@@ -1770,7 +1783,9 @@ fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
     let state = serde_json::to_vec(&sim.game).unwrap();
     assert_eq!(
         sim.execute(actor, stale).unwrap_err(),
-        Error::Invalid("founder apostle with sufficient charges required".into())
+        Error::Invalid(
+            "movable Apostle and an unused Inquisition for the founded religion required".into()
+        )
     );
     assert_eq!(serde_json::to_vec(&sim.game).unwrap(), state);
 }
@@ -3642,7 +3657,7 @@ fn religion_orders_match_full_choices_for_owned_scopes_and_visible_contacts() {
         (&condemn, true),
         (&promote, true),
         (&inquisition, true),
-        (&own_purchase, false),
+        (&own_purchase, true),
     ] {
         assert_admission(&sim, command.clone(), allowed);
     }

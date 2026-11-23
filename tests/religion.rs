@@ -564,6 +564,7 @@ fn apostle_decision_does_not_auto_select_and_unlocks_inquisition() {
     let (r, mut g, a, _) = fixture();
     let actor = PlayerId(0);
     let faith = found(&r, &mut g, a);
+    g.board.get_mut(PlotId(10)).unwrap().owner = Some(actor);
     let u = add_unit(&mut g, actor, PlotId(10), "apostle", Some(faith), 3);
     let mut sim = Simulator {
         rules: Arc::new(r),

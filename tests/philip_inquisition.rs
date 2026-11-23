@@ -87,7 +87,7 @@ fn fixture() -> (Ruleset, Game, [CityId; 2], [ReligionId; 3]) {
     g.players.get_mut(OTHER).unwrap().religion = Some(faiths[1]);
     set_pressure(&mut g, cities[0], &[(faiths[0], 10_000)]);
     set_pressure(&mut g, cities[1], &[(faiths[2], 10_000)]);
-    g.systems.religion.inquisitions.insert(faiths[0]);
+    g.systems.religion.inquisitions.insert(faiths[1]);
     (r, g, cities, faiths)
 }
 fn set_pressure(g: &mut Game, city: CityId, pressures: &[(ReligionId, i32)]) {
@@ -105,11 +105,16 @@ fn purchase(r: &Ruleset, g: &mut Game, city: CityId) -> UnitId {
     assert!(religion::validate(r, g, OWNER, &cmd).is_ok());
     religion::apply(r, g, OWNER, cmd);
     assert_eq!(g.players.get(OWNER).unwrap().faith, faith - cost);
-    g.units
+    let (id, unit) = g
+        .units
         .iter()
         .find(|(_, u)| u.kind == "inquisitor")
-        .unwrap()
-        .0
+        .unwrap();
+    assert!(unit.movement.is_empty());
+    // These removal fixtures start from the Inquisitor's next activation.
+    g.units.get_mut(id).unwrap().movement =
+        MovementPoints::from_whole(r.units["inquisitor"].movement);
+    id
 }
 fn unit(
     r: &Ruleset,

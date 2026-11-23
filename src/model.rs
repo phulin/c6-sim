@@ -1299,6 +1299,8 @@ pub(crate) struct UnplacedUnit {
     pub(crate) owner: PlayerId,
     pub(crate) kind: UnitKind,
     pub(crate) formation: UnitFormation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) religion: Option<ReligionId>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1619,6 +1621,18 @@ impl UnitStore {
         self.unplaced
             .values()
             .filter(move |unit| unit.owner == owner)
+    }
+
+    pub(crate) fn unplaced_religions(&self) -> impl Iterator<Item = ReligionId> + '_ {
+        self.unplaced
+            .values()
+            .chain(self.owner_rosters.values().flat_map(|roster| {
+                roster.slots.iter().filter_map(|slot| match slot {
+                    Some(OwnerUnitSlot::HeldUnplaced { unplaced, .. }) => Some(unplaced),
+                    _ => None,
+                })
+            }))
+            .filter_map(|unit| unit.religion)
     }
 
     pub(crate) fn remove_unplaced(&mut self, id: UnitId, delayed: bool) -> Option<UnplacedUnit> {

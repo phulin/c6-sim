@@ -206,6 +206,24 @@ fn minority_purchase_unlocks_agree_with_player_choices_and_checked_execution() {
             _ => panic!("unexpected purchase {command:?}"),
         }
     };
+    let mut multiple_monk_faiths = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    let duplicate = faith(
+        &mut multiple_monk_faiths.game,
+        OTHER,
+        "Another Monk faith",
+        &["warrior_monks"],
+    );
+    assert!(!offered(&multiple_monk_faiths, &monk));
+    assert!(multiple_monk_faiths.validate(INDIA, &monk).is_err());
+    religion::add_pressure(&mut multiple_monk_faiths.game, city, majority, 400);
+    religion::add_pressure(&mut multiple_monk_faiths.game, city, monks, 300);
+    religion::add_pressure(&mut multiple_monk_faiths.game, city, duplicate, 600);
+    assert!(offered(&multiple_monk_faiths, &monk));
+    multiple_monk_faiths.validate(INDIA, &monk).unwrap();
+
     let rng = sim.game.rng.clone();
     for cmd in [&monk, &library] {
         assert!(offered(&sim, cmd), "policy choice {cmd:?}");
@@ -218,8 +236,61 @@ fn minority_purchase_unlocks_agree_with_player_choices_and_checked_execution() {
         .religious_pressure
         .remove(&majority);
     religion::add_pressure(&mut sim.game, city, majority, 0);
-    assert!(!offered(&sim, &monk));
-    assert!(sim.validate(INDIA, &monk).is_err());
+    assert_eq!(religion::majority(sim.game.cities.get(city).unwrap()), None);
+    assert!(offered(&sim, &monk));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&monk)
+    );
+    let mut no_majority = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    no_majority.execute(INDIA, monk.clone()).unwrap();
+    assert!(
+        no_majority
+            .game
+            .units
+            .iter()
+            .any(|(_, unit)| { unit.kind == "warrior_monk" && unit.religion == Some(jesuit) })
+    );
+
+    let mut no_religion = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    no_religion
+        .game
+        .world
+        .religions
+        .get_mut(jesuit)
+        .unwrap()
+        .founder = OTHER;
+    let before_ids: Vec<_> = no_religion.game.units.ids().collect();
+    let before_faith = no_religion.game.players.get(INDIA).unwrap().faith;
+    let price =
+        religion::purchase_cost(&no_religion.rules, &no_religion.game, city, "warrior_monk")
+            .unwrap();
+    no_religion.execute(INDIA, monk.clone()).unwrap();
+    assert_eq!(no_religion.game.units.ids().collect::<Vec<_>>(), before_ids);
+    assert_eq!(
+        no_religion.game.players.get(INDIA).unwrap().faith,
+        before_faith - price
+    );
+    let saved = serde_json::to_value(&no_religion.game).unwrap();
+    assert!(saved["units"]["unplaced"].is_null());
+    assert!(
+        !no_religion
+            .game
+            .systems
+            .religion
+            .purchase_counts
+            .contains_key(&INDIA)
+    );
+
     assert!(offered(&sim, &library));
     sim.execute(INDIA, library).unwrap();
 

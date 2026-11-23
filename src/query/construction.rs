@@ -3518,16 +3518,34 @@ fn stock_military_districts<'a>(
         })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StockUnitLayer {
+    Default,
+    Religious,
+}
+
+impl StockUnitLayer {
+    fn for_definition(definition: &UnitDef) -> Self {
+        if definition.class == UnitClass::Religious {
+            Self::Religious
+        } else {
+            Self::Default
+        }
+    }
+}
+
 fn stock_plot_occupants<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     plot: PlotId,
+    layer: StockUnitLayer,
 ) -> impl Iterator<Item = (UnitId, &'a Unit, &'a UnitDef)> {
     game.units.iter().filter_map(move |(id, unit)| {
         if unit.plot != plot
             || unit.kind == "spy"
             || crate::trade::is_trader(&unit.kind)
             || crate::religion::religious_kind(unit.kind.as_str())
+                != (layer == StockUnitLayer::Religious)
         {
             return None;
         }
@@ -3536,23 +3554,26 @@ fn stock_plot_occupants<'a>(
 }
 
 fn stock_combatant(definition: &UnitDef) -> bool {
-    definition.melee > 0 || definition.ranged > 0 || definition.bombard > 0
+    definition.class != UnitClass::Religious
+        && (definition.melee > 0 || definition.ranged > 0 || definition.bombard > 0)
 }
 
-fn stock_enemy_occupies(
+pub(crate) fn stock_enemy_occupies(
     rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
     plot: PlotId,
     includes: impl Fn(UnitId) -> bool,
 ) -> bool {
-    stock_plot_occupants(rules, game, plot).any(|(id, unit, definition)| {
-        unit.hp > 0
-            && definition.domain != Domain::Air
-            && stock_combatant(definition)
-            && crate::systems::is_at_war(game, owner, unit.owner)
-            && includes(id)
-    })
+    stock_plot_occupants(rules, game, plot, StockUnitLayer::Default).any(
+        |(id, unit, definition)| {
+            unit.hp > 0
+                && definition.domain != Domain::Air
+                && stock_combatant(definition)
+                && crate::systems::is_at_war(game, owner, unit.owner)
+                && includes(id)
+        },
+    )
 }
 
 fn stock_naval_water(game: &Game, plot: PlotId, tile: &Plot) -> bool {
@@ -3568,7 +3589,7 @@ fn stock_naval_center(game: &Game, city: &City, require_open_sea: bool) -> bool 
     })
 }
 
-fn stock_recruitment_terrain(game: &Game, plot: PlotId, domain: Domain) -> bool {
+pub(crate) fn stock_recruitment_terrain(game: &Game, plot: PlotId, domain: Domain) -> bool {
     game.board.get(plot).is_some_and(|tile| match domain {
         Domain::Land => land_deployment_terrain(tile) && crate::geography::passable(game, plot),
         Domain::Sea => stock_naval_water(game, plot, tile),
@@ -3690,6 +3711,53 @@ fn stock_training_available(
     blocked.not()
 }
 
+pub(crate) fn stock_late_land_training_available(
+    rules: &Ruleset,
+    game: &Game,
+    city: &City,
+    definition: &UnitDef,
+) -> bool {
+    stock_training_available(rules, city, &truth_map(game), definition, Check::No) == Check::Yes
+}
+
+pub(crate) fn stock_recruitment_slot_free(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    definition: &UnitDef,
+) -> bool {
+    let layer = StockUnitLayer::for_definition(definition);
+    let class = definition.formation_class();
+    !stock_plot_occupants(rules, game, plot, layer).any(|(_, _, occupant)| {
+        occupant.domain == definition.domain && occupant.formation_class() == class
+    }) && !(layer == StockUnitLayer::Default
+        && class == FormationClass::Civilian
+        && game.systems.culture.people.iter().any(|person| {
+            person.on_map().is_some_and(|(at, _)| at == plot)
+                && if crate::culture::person_is_admiral(person) {
+                    definition.domain == Domain::Sea
+                } else {
+                    definition.domain == Domain::Land
+                }
+        }))
+}
+
+/// Factory occupancy checks formation class in the incoming unit's map layer.
+pub(crate) fn stock_recruitment_formation_occupies(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    definition: &UnitDef,
+) -> bool {
+    stock_plot_occupants(
+        rules,
+        game,
+        plot,
+        StockUnitLayer::for_definition(definition),
+    )
+    .any(|(_, _, other)| other.formation_class() == definition.formation_class())
+}
+
 /// The purchase command tests City Center and military district slots before payment.
 pub(crate) fn stock_purchase_deployment_available(
     rules: &Ruleset,
@@ -3706,18 +3774,7 @@ pub(crate) fn stock_purchase_deployment_available(
     let free = |plot| {
         key == "spy"
             || crate::trade::is_trader(key)
-            || !stock_plot_occupants(rules, game, plot).any(|(_, _, occupant)| {
-                occupant.domain == definition.domain
-                    && occupant.formation_class() == definition.formation_class()
-            }) && !(definition.formation_class() == FormationClass::Civilian
-                && game.systems.culture.people.iter().any(|person| {
-                    person.on_map().is_some_and(|(at, _)| at == plot)
-                        && if crate::culture::person_is_admiral(person) {
-                            definition.domain == Domain::Sea
-                        } else {
-                            definition.domain == Domain::Land
-                        }
-                }))
+            || stock_recruitment_slot_free(rules, game, plot, definition)
     };
     if definition.melee > 0
         && stock_military_districts(game, city, definition.domain).any(|district| {
@@ -3756,10 +3813,7 @@ fn stock_recruitment_plot(rules: &Ruleset, game: &Game, city: &City, key: &str) 
             && status.contaminated == Check::No
             && (!major || status.occupied == Check::No)
     });
-    let occupied = |plot| {
-        stock_plot_occupants(rules, game, plot)
-            .any(|(_, _, other)| other.formation_class() == definition.formation_class())
-    };
+    let occupied = |plot| stock_recruitment_formation_occupies(rules, game, plot, definition);
     // Each eligible district may replace the tentative site or select the City Center.
     let mut site = city.plot;
     for district in preferred {

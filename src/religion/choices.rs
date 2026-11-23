@@ -107,7 +107,15 @@ impl<'a> Choices<'a> {
         }
         for &id in &self.player.cities {
             if self.owned_city(id).is_some_and(|city| {
-                majority(city).is_some() && holy_site(self.rules, self.game, id)
+                if self.rules.id == crate::content::STOCK_RULESET_ID {
+                    [PurchaseKind::Missionary, PurchaseKind::Apostle]
+                        .into_iter()
+                        .any(|kind| {
+                            purchase::stock_required_building(self.rules, self.game, city, kind)
+                        })
+                } else {
+                    majority(city).is_some() && holy_site(self.rules, self.game, id)
+                }
             }) {
                 scopes.push(Scope::City(id));
             }
@@ -157,7 +165,7 @@ impl<'a> Choices<'a> {
                     );
                 }
             }
-            if let Some((religion, faith, conditional)) = self.founder_apostle(unit) {
+            if let Some((_, faith, conditional)) = self.founder_apostle(unit) {
                 if unit.charges >= EVANGELIZE_CHARGES {
                     for category in ADDITIONAL_CATEGORIES {
                         if evangelize_category_open(faith, category) {
@@ -173,9 +181,9 @@ impl<'a> Choices<'a> {
                         }
                     }
                 }
-                if self.can_launch_inquisition(unit, religion) {
-                    add(Command::LaunchInquisition { apostle: id }, conditional);
-                }
+            }
+            if let Some(conditional) = self.launch_inquisition(unit) {
+                add(Command::LaunchInquisition { apostle: id }, conditional);
             }
             if let Some(conditional) = self.convert_barbarians(unit) {
                 add(Command::ConvertBarbarians { apostle: id }, conditional);
@@ -373,12 +381,9 @@ impl<'a> Choices<'a> {
                     evangelize_category_open(faith, belief.category)
                         && available(self.rules, self.game, belief.key, belief.category)
                 }),
-            Command::LaunchInquisition { apostle } => {
-                self.owned_unit(*apostle).is_some_and(|unit| {
-                    self.founder_apostle(unit)
-                        .is_some_and(|(religion, _, _)| self.can_launch_inquisition(unit, religion))
-                })
-            }
+            Command::LaunchInquisition { apostle } => self
+                .owned_unit(*apostle)
+                .is_some_and(|unit| self.launch_inquisition(unit).is_some()),
             Command::Spread { unit, city } => self.can_spread(*unit, *city, SpreadKind::Spread),
             Command::RemoveHeresy { unit, city } => {
                 self.can_spread(*unit, *city, SpreadKind::RemoveHeresy)
@@ -528,8 +533,13 @@ impl<'a> Choices<'a> {
         Some((id, faith, conditional))
     }
 
-    fn can_launch_inquisition(&self, unit: &Unit, religion: ReligionId) -> bool {
-        unit.charges
+    fn launch_inquisition(&self, unit: &Unit) -> Option<bool> {
+        if self.rules.id == crate::content::STOCK_RULESET_ID {
+            return apostle_decisions::stock_inquisition_launch(self.game, self.actor, unit)
+                .map(|_| false);
+        }
+        let (religion, _, conditional) = self.founder_apostle(unit)?;
+        (unit.charges
             >= inquisition_charges(crate::ordinary_content::active_policy_effects(
                 self.rules, self.game, self.actor,
             ))
@@ -538,7 +548,8 @@ impl<'a> Choices<'a> {
                     || self.player.cities.iter().any(|&id| {
                         self.owned_city(id)
                             .is_some_and(|c| majority(c) == Some(religion))
-                    })))
+                    }))))
+        .then_some(conditional)
     }
 
     fn can_spread(&self, unit: UnitId, city: CityId, kind: SpreadKind) -> bool {
@@ -684,6 +695,10 @@ impl<'a> Choices<'a> {
     ) -> Option<bool> {
         let c = self.owned_city(city)?;
         purchase::live_quote(self.rules, self.game, city, c, self.player.faith, kind).ok()?;
+        if self.rules.id == crate::content::STOCK_RULESET_ID {
+            // The stock purchase preview leaves placement to command validation.
+            return Some(false);
+        }
         if kind == PurchaseKind::WarriorMonk {
             return construction.special_deployment(city, kind.key());
         }

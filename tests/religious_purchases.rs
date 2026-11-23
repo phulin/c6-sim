@@ -7,7 +7,6 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
-    visibility,
 };
 use std::sync::Arc;
 
@@ -59,7 +58,9 @@ fn fixture() -> Fixture {
         buildings: ["shrine".into(), "temple".into()].into(),
         ..Default::default()
     });
-    sim.game.board.get_mut(plot).unwrap().district = Some(site);
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.district = Some(site);
+    tile.terrain = Terrain::Grassland;
     sim.game.cities.get_mut(city).unwrap().districts.push(site);
     let religion = sim.game.world.religions.insert(Religion {
         founder: actor,
@@ -141,10 +142,11 @@ fn stock_purchases_share_rules_quotes_and_checked_spending() {
         mut sim,
         actor,
         city,
-        center,
+        site,
         religion,
         ..
     } = fixture();
+    let holy_site = sim.game.districts.get(site).unwrap().plot;
     assert_eq!(offer(&sim, actor, city, "inquisitor"), None);
     assert_rejected(
         &mut sim,
@@ -188,14 +190,32 @@ fn stock_purchases_share_rules_quotes_and_checked_spending() {
         );
         let (_, unit) = purchased(&candidate, kind);
         assert_eq!(unit.religion, Some(religion));
+        assert_eq!(unit.plot, holy_site);
+        assert!(unit.movement.is_empty());
         let recorded_melee = candidate.game.systems.tactics.strongest_melee[&actor];
         if kind == "warrior_monk" {
             assert_eq!(recorded_melee, candidate.rules.units[kind].melee);
         } else {
-            assert_eq!(unit.plot, center);
             assert_eq!(recorded_melee, opening_melee, "{kind}");
         }
     }
+}
+
+#[test]
+fn authored_religious_purchase_deploys_at_city_center_with_movement() {
+    let Fixture {
+        mut sim,
+        actor,
+        city,
+        center,
+        ..
+    } = fixture();
+    Arc::make_mut(&mut sim.rules).id = "authored-religious-purchase".into();
+    sim.game.ruleset_id.clone_from(&sim.rules.id);
+    sim.execute(actor, order(city, "missionary")).unwrap();
+    let (_, unit) = purchased(&sim, "missionary");
+    assert_eq!(unit.plot, center);
+    assert!(!unit.movement.is_empty());
 }
 
 #[test]
@@ -233,8 +253,13 @@ fn stale_choice_is_rejected_if_the_city_loses_a_purchase_prerequisite() {
     );
 
     sim.game.districts.get_mut(site).unwrap().pillaged = true;
-    assert_eq!(offer(&sim, actor, city, "apostle"), None);
-    assert_rejected(&mut sim, actor, command.clone(), "active Holy Site");
+    assert_eq!(
+        offer(&sim, actor, city, "apostle"),
+        Some(Availability::Known)
+    );
+    let mut pillaged_site = branch(&sim);
+    pillaged_site.execute(actor, command.clone()).unwrap();
+    assert_eq!(purchased(&pillaged_site, "apostle").1.plot, center);
     let d = sim.game.districts.get_mut(site).unwrap();
     d.pillaged = false;
     d.buildings.set_pillaged("prasat", true);
@@ -243,7 +268,7 @@ fn stale_choice_is_rejected_if_the_city_loses_a_purchase_prerequisite() {
         offer(&sim, actor, city, "missionary"),
         Some(Availability::Known)
     );
-    assert_rejected(&mut sim, actor, command.clone(), "active Holy Site");
+    assert_rejected(&mut sim, actor, command.clone(), "intact Temple");
     sim.game
         .districts
         .get_mut(site)
@@ -258,13 +283,18 @@ fn stale_choice_is_rejected_if_the_city_loses_a_purchase_prerequisite() {
     assert_rejected(&mut sim, actor, command.clone(), "majority religion");
     religion::force_majority(&mut sim.game, city, religion);
 
+    let holy_site = sim.game.districts.get(site).unwrap().plot;
     add_unit(&mut sim.game, actor, center, "guru");
-    assert_eq!(offer(&sim, actor, city, "apostle"), None);
+    add_unit(&mut sim.game, actor, holy_site, "missionary");
+    assert_eq!(
+        offer(&sim, actor, city, "apostle"),
+        Some(Availability::Known)
+    );
     assert_rejected(
         &mut sim,
         actor,
         command.clone(),
-        "religious unit occupies city",
+        "no room for purchased unit",
     );
 
     sim.game.players.get_mut(actor).unwrap().alive = false;
@@ -272,72 +302,197 @@ fn stale_choice_is_rejected_if_the_city_loses_a_purchase_prerequisite() {
 }
 
 #[test]
-fn warrior_monk_deployment_keeps_hidden_neighbor_occupancy_conditional() {
+fn warrior_monk_preflight_uses_holy_site_and_center_and_factory_can_use_encampment() {
     let Fixture {
         mut sim,
         actor,
         city,
         center,
+        site,
+        ..
+    } = fixture();
+    let starting_warrior = sim
+        .game
+        .units
+        .iter()
+        .find_map(|(id, unit)| (unit.owner == actor && unit.kind == "warrior").then_some(id))
+        .unwrap();
+    sim.game.units.remove(starting_warrior);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .units
+        .retain(|id| *id != starting_warrior);
+    let holy_site = sim.game.districts.get(site).unwrap().plot;
+    let encampment = *sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .find(|&&plot| plot != center && plot != holy_site)
+        .unwrap();
+    let district = sim.game.districts.insert(District {
+        city,
+        plot: encampment,
+        kind: "encampment".into(),
+        ..Default::default()
+    });
+    let tile = sim.game.board.get_mut(encampment).unwrap();
+    tile.district = Some(district);
+    tile.terrain = Terrain::Grassland;
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+
+    // Religious units use a different map layer from the Warrior Monk.
+    add_unit(&mut sim.game, actor, holy_site, "guru");
+    let command = order(city, "warrior_monk");
+    let mut preferred = branch(&sim);
+    preferred.execute(actor, command.clone()).unwrap();
+    assert_eq!(purchased(&preferred, "warrior_monk").1.plot, holy_site);
+
+    let mut fallback = branch(&sim);
+    add_unit(&mut fallback.game, actor, holy_site, "warrior");
+    fallback.execute(actor, command.clone()).unwrap();
+    assert_eq!(purchased(&fallback, "warrior_monk").1.plot, center);
+    add_unit(&mut sim.game, actor, center, "warrior");
+
+    let mut blocked = branch(&sim);
+    add_unit(&mut blocked.game, actor, holy_site, "warrior");
+    assert_eq!(
+        offer(&blocked, actor, city, "warrior_monk"),
+        Some(Availability::Known)
+    );
+    assert_rejected(
+        &mut blocked,
+        actor,
+        command.clone(),
+        "no room for purchased unit",
+    );
+
+    sim.game
+        .systems
+        .air
+        .fallout
+        .insert(holy_site, sim.game.turn + 1);
+    sim.execute(actor, command).unwrap();
+    assert_eq!(purchased(&sim, "warrior_monk").1.plot, encampment);
+}
+
+#[test]
+fn religious_purchase_uses_its_own_layer_and_retains_a_paid_unplaced_unit() {
+    let Fixture {
+        mut sim,
+        actor,
+        city,
+        center,
+        site,
+        religion,
+    } = fixture();
+    let holy_site = sim.game.districts.get(site).unwrap().plot;
+    add_unit(&mut sim.game, actor, holy_site, "builder");
+    let command = order(city, "missionary");
+    let mut layered = branch(&sim);
+    layered.execute(actor, command.clone()).unwrap();
+    assert_eq!(purchased(&layered, "missionary").1.plot, holy_site);
+
+    let mut fallback = branch(&sim);
+    add_unit(&mut fallback.game, actor, holy_site, "guru");
+    fallback.execute(actor, command.clone()).unwrap();
+    assert_eq!(purchased(&fallback, "missionary").1.plot, center);
+
+    let mut occupied = branch(&sim);
+    let rival = occupied.game.players.ids().find(|&id| id != actor).unwrap();
+    occupied.game.diplomacy.relation_mut(actor, rival).at_war = true;
+    add_unit(&mut occupied.game, rival, holy_site, "warrior");
+    add_unit(&mut occupied.game, actor, center, "guru");
+    assert_eq!(
+        offer(&occupied, actor, city, "missionary"),
+        Some(Availability::Known)
+    );
+    assert_rejected(
+        &mut occupied,
+        actor,
+        command.clone(),
+        "no room for purchased unit",
+    );
+
+    sim.game
+        .systems
+        .air
+        .fallout
+        .insert(holy_site, sim.game.turn + 1);
+    let mut occupied_fallback = branch(&sim);
+    add_unit(&mut occupied_fallback.game, actor, center, "guru");
+    occupied_fallback.execute(actor, command.clone()).unwrap();
+    assert_eq!(purchased(&occupied_fallback, "missionary").1.plot, center);
+
+    sim.game.board.get_mut(center).unwrap().terrain = Terrain::Mountain;
+    let cost = religion::purchase_cost(&sim.rules, &sim.game, city, "missionary").unwrap();
+    let before_faith = sim.game.players.get(actor).unwrap().faith;
+    sim.execute(actor, command).unwrap();
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().faith,
+        before_faith - cost
+    );
+    assert!(
+        sim.game
+            .units
+            .iter()
+            .all(|(_, unit)| unit.kind != "missionary")
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let loaded = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+    assert_eq!(loaded.snapshot_json().unwrap(), snapshot);
+    let value: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    let unplaced = value["game"]["units"]["unplaced"].as_object().unwrap();
+    assert_eq!(unplaced.len(), 1);
+    let unit = unplaced.values().next().unwrap();
+    assert_eq!(unit["kind"], "missionary");
+    assert_eq!(unit["religion"], serde_json::to_value(religion).unwrap());
+}
+
+#[test]
+fn inquisitor_uses_the_buyers_launch_and_the_citys_majority() {
+    let Fixture {
+        mut sim,
+        actor,
+        city,
         religion,
         ..
     } = fixture();
-    let [hidden, later, ..] = sim.game.board.neighbors(center)[..] else {
-        panic!("expected at least two neighboring plots");
-    };
-    for p in sim.game.board.neighbors(center) {
-        let plot = sim.game.board.get_mut(p).unwrap();
-        plot.terrain = if p == hidden || p == later {
-            Terrain::Grassland
-        } else {
-            Terrain::Mountain
-        };
-        plot.owner = (p != hidden).then_some(actor);
-    }
-    let warrior = sim
-        .game
-        .units
-        .iter_mut()
-        .find(|(_, u)| u.owner == actor && u.kind == "warrior")
-        .unwrap()
-        .1;
-    warrior.plot = center;
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let p = sim.game.players.get_mut(actor).unwrap();
-    p.visible.remove(&hidden);
-    p.visible.insert(later);
-    let command = order(city, "warrior_monk");
-    assert_eq!(
-        offer(&sim, actor, city, "warrior_monk"),
-        Some(Availability::Known)
-    );
-    let mut both_available = branch(&sim);
-    both_available.execute(actor, command.clone()).unwrap();
-    let (_, monk) = purchased(&both_available, "warrior_monk");
-    assert_eq!((monk.plot, monk.religion), (hidden, Some(religion)));
-
-    add_unit(&mut sim.game, actor, later, "warrior");
-    let conditional = offer(&sim, actor, city, "warrior_monk");
-    assert!(matches!(
-        conditional,
-        Some(Availability::Conditional { .. })
-    ));
-    let mut hidden_clear = branch(&sim);
-    hidden_clear.execute(actor, command.clone()).unwrap();
-    let (_, monk) = purchased(&hidden_clear, "warrior_monk");
-    assert_eq!(monk.plot, hidden);
-
-    let foreign = sim.game.players.ids().find(|&id| id != actor).unwrap();
-    add_unit(&mut sim.game, foreign, hidden, "builder");
-    assert_eq!(offer(&sim, actor, city, "warrior_monk"), conditional);
+    let rival = sim.game.players.ids().find(|&id| id != actor).unwrap();
+    let local_faith = sim.game.world.religions.insert(Religion {
+        founder: rival,
+        name: "Rival faith".into(),
+        beliefs: Default::default(),
+        holy_city: None,
+    });
+    religion::force_majority(&mut sim.game, city, local_faith);
+    sim.game.systems.religion.inquisitions.insert(local_faith);
+    let command = order(city, "inquisitor");
+    assert_eq!(offer(&sim, actor, city, "inquisitor"), None);
     assert_rejected(
         &mut sim,
         actor,
         command.clone(),
-        "no legal Warrior Monk deployment",
+        "has not launched an inquisition",
     );
-    visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    assert_eq!(offer(&sim, actor, city, "warrior_monk"), None);
-    assert_rejected(&mut sim, actor, command, "no legal Warrior Monk deployment");
+
+    sim.game.systems.religion.inquisitions.insert(religion);
+    assert_eq!(
+        offer(&sim, actor, city, "inquisitor"),
+        Some(Availability::Known)
+    );
+    sim.execute(actor, command).unwrap();
+    assert_eq!(purchased(&sim, "inquisitor").1.religion, Some(local_faith));
 }
 
 #[test]
@@ -346,10 +501,11 @@ fn checked_apostle_purchase_replays_the_price_and_promotion_draws_from_snapshot(
         mut sim,
         actor,
         city,
-        center,
+        site,
         religion,
         ..
     } = fixture();
+    let holy_site = sim.game.districts.get(site).unwrap().plot;
     sim.game
         .world
         .religions
@@ -400,7 +556,10 @@ fn checked_apostle_purchase_replays_the_price_and_promotion_draws_from_snapshot(
     assert_eq!(after, replay.snapshot_json().unwrap());
     let loaded = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &after).unwrap();
     let (id, apostle) = purchased(&loaded, "apostle");
-    assert_eq!((apostle.plot, apostle.religion), (center, Some(religion)));
+    assert_eq!(
+        (apostle.plot, apostle.religion),
+        (holy_site, Some(religion))
+    );
     assert_eq!(
         religion::promotion_choices(&loaded.game, id),
         expected_promotions

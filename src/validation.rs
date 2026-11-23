@@ -52,14 +52,20 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                         && game.board.get(unit.plot).is_some(),
                     "invalid held owner-local unit",
                 )?,
-                OwnerRosterUnit::Unplaced(unit, _) => require(
-                    crate::query::construction::uses_stock_surface_recruitment(
-                        rules,
-                        unit.kind.as_str(),
-                    ) && (unit.formation == UnitFormation::Single
-                        || crate::formation_production::eligible(&rules.units[unit.kind.as_str()])),
-                    "invalid unplaced city recruitment",
-                )?,
+                OwnerRosterUnit::Unplaced(unit, _) => {
+                    let kind = unit.kind.as_str();
+                    let valid = if unit.religion.is_some() {
+                        rules.id == crate::content::STOCK_RULESET_ID
+                            && (crate::religion::religious_kind(kind) || kind == "warrior_monk")
+                            && unit.formation == UnitFormation::Single
+                            && rules.units.contains_key(kind)
+                    } else {
+                        crate::query::construction::uses_stock_surface_recruitment(rules, kind)
+                            && (unit.formation == UnitFormation::Single
+                                || crate::formation_production::eligible(&rules.units[kind]))
+                    };
+                    require(valid, "invalid unplaced city recruitment")?;
+                }
                 OwnerRosterUnit::Placed(_, None) => {}
             }
         }
