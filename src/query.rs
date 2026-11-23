@@ -390,7 +390,10 @@ pub(crate) fn terrain_feature_yields(p: &Plot) -> Yields {
     y
 }
 
-// Flight uses the same conditional bonuses, excluding intrinsic map yields.
+fn plot_yields_blocked_by_hazards(game: &Game, plot: PlotId) -> bool {
+    crate::air::fallout_at(game, plot) || crate::environment::flood_at(game, plot)
+}
+
 fn tile_yields_inner(
     rules: &Ruleset,
     game: &Game,
@@ -401,10 +404,22 @@ fn tile_yields_inner(
     let Some(p) = game.board.get(plot) else {
         return Yields::ZERO;
     };
-    if p.feature == Some(Feature::Ice)
-        || crate::air::fallout_at(game, plot)
-        || crate::environment::flood_at(game, plot)
-    {
+    if plot_yields_blocked_by_hazards(game, plot) {
+        return Yields::ZERO;
+    }
+    tile_yields_after_hazards(rules, game, plot, p, actor, flight)
+}
+
+// Flight uses the same conditional bonuses, excluding intrinsic map yields.
+fn tile_yields_after_hazards(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    p: &Plot,
+    actor: Option<PlayerId>,
+    flight: bool,
+) -> Yields {
+    if p.feature == Some(Feature::Ice) {
         return Yields::ZERO;
     }
     if let Some((_, wonder)) = crate::geography::natural_wonder_at(game, plot) {
@@ -2506,18 +2521,16 @@ fn composed_plot_yields(
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
-    if !c.territory.contains(&plot)
-        || game
-            .board
-            .get(plot)
-            .is_none_or(|p| p.owner != Some(c.owner))
-    {
+    let Some(tile) = game.board.get(plot) else {
+        return Yields::ZERO;
+    };
+    if !c.territory.contains(&plot) || tile.owner != Some(c.owner) {
         return Yields::ZERO;
     }
-    if crate::air::fallout_at(game, plot) || crate::environment::flood_at(game, plot) {
+    if plot_yields_blocked_by_hazards(game, plot) {
         return Yields::ZERO;
     }
-    let base = tile_yields_inner(rules, game, plot, Some(c.owner), flight)
+    let base = tile_yields_after_hazards(rules, game, plot, tile, Some(c.owner), flight)
         + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
         + crate::diplomacy::special_improvement_yields(rules, game, city, plot);
     crate::ordinary_content::plot_yields_from_base(rules, game, city, plot, base)
@@ -3150,6 +3163,134 @@ mod tests {
         hex::Board,
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn tile_hazards_and_ice_preserve_worked_and_flight_yields() {
+        use crate::{engine::Simulator, production::ConstructionStatus};
+        use std::sync::Arc;
+
+        let mut rules = Ruleset::stock();
+        rules.improvements.get_mut("farm").unwrap().yields = Yields {
+            culture: 125,
+            ..Yields::ZERO
+        };
+        let iron = rules.resources.get_mut("iron").unwrap();
+        iron.yields.science = 300;
+        iron.reveal_technology = Some("bronze_working".into());
+        let rules = Arc::new(rules);
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        game.board = Board::new(4, 3, false, Plot::default());
+        game.systems.geography.wonders.clear();
+        game.systems.environment.hazards.clear();
+        let actor = game.active_player;
+        let player = game.players.get_mut(actor).unwrap();
+        player.civilization = "rome".into();
+        player.leader = "trajan".into();
+        player.technologies.remove("bronze_working");
+
+        let (center, plot, line) = (PlotId(0), PlotId(1), PlotId(2));
+        let city = game.cities.insert(City {
+            owner: actor,
+            founder: actor,
+            plot: center,
+            territory: [center, plot].into(),
+            ..City::default()
+        });
+        game.players.get_mut(actor).unwrap().cities.push(city);
+        let district = game.districts.insert(District {
+            city,
+            plot: center,
+            kind: "city_center".into(),
+            construction: ConstructionStatus::Complete,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        let center_tile = game.board.get_mut(center).unwrap();
+        center_tile.owner = Some(actor);
+        center_tile.city = Some(city);
+        center_tile.district = Some(district);
+        let worked = game.board.get_mut(plot).unwrap();
+        worked.owner = Some(actor);
+        worked.resource = Some("iron".into());
+        worked.improvement = Some(Improvement {
+            kind: "farm".into(),
+            pillaged: false,
+        });
+        game.board.get_mut(line).unwrap().improvement = Some(Improvement {
+            kind: "nazca_line".into(),
+            pillaged: false,
+        });
+
+        let yields = |game: &Game| {
+            [
+                tile_yields(&rules, game, plot),
+                tile_yields_for_actor(&rules, game, actor, plot),
+                worked_plot_yields(&rules, game, city, plot),
+                flight_plot_yields(&rules, game, city, plot),
+            ]
+        };
+        let assert_modes = |game: &Game, expected| {
+            assert_eq!(yields(game), expected);
+            let mut managed = Simulator {
+                rules: Arc::clone(&rules),
+                game: game.clone(),
+            };
+            assert_eq!(yields(managed.decision_session().game()), expected);
+        };
+
+        let unflooded = yields(&game);
+        assert_eq!(unflooded[0].science, 300);
+        assert_eq!(unflooded[1].science, 0);
+        assert!(unflooded[2].food > 0);
+        assert_eq!((unflooded[3].food, unflooded[3].culture), (0, 125));
+        assert_modes(&game, unflooded);
+        game.systems.environment.hazards.insert(
+            plot,
+            environment::HazardMetadata {
+                lowland: Some(1),
+                flooded: true,
+                ..Default::default()
+            },
+        );
+        assert_modes(&game, [Yields::ZERO; 4]);
+        game.districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .install("flood_barrier".into());
+        assert_modes(&game, unflooded);
+
+        game.systems.air.fallout.insert(plot, game.turn + 1);
+        assert_modes(&game, [Yields::ZERO; 4]);
+        game.systems.air.fallout.insert(plot, game.turn);
+        assert_modes(&game, unflooded);
+
+        let worked = game.board.get_mut(plot).unwrap();
+        worked.feature = Some(Feature::Ice);
+        worked.terrain = Terrain::Coast;
+        worked.resource = None;
+        let neighboring_nazca = Yields {
+            faith: 100,
+            ..Yields::ZERO
+        };
+        assert_modes(
+            &game,
+            [
+                Yields::ZERO,
+                Yields::ZERO,
+                neighboring_nazca,
+                neighboring_nazca,
+            ],
+        );
+    }
 
     #[test]
     fn district_upkeep_is_per_operational_type_per_city() {
