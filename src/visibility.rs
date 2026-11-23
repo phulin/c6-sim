@@ -6,7 +6,10 @@ use crate::{
     model::*,
     space_race::SpaceRacePhase,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cell::OnceCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 pub mod intelligence;
 pub mod world_rankings;
@@ -972,9 +975,10 @@ pub fn unit_spots(
 pub(crate) struct UnitSight<'a> {
     rules: &'a crate::rules::Ruleset,
     game: &'a Game,
+    observer: UnitId,
     source: SightSource,
     range: u32,
-    reveals_concealed: bool,
+    reveals_concealed: OnceCell<bool>,
 }
 
 pub(crate) fn unit_sight<'a>(
@@ -1053,10 +1057,17 @@ impl<'a> UnitSight<'a> {
         Self {
             rules,
             game,
+            observer,
             source,
             range,
-            reveals_concealed: crate::tactics::reveals_concealed(rules, game, observer),
+            reveals_concealed: OnceCell::new(),
         }
+    }
+
+    fn reveals_concealed(&self) -> bool {
+        *self
+            .reveals_concealed
+            .get_or_init(|| crate::tactics::reveals_concealed(self.rules, self.game, self.observer))
     }
 
     fn visible_distance(&self, plot: PlotId) -> Option<u32> {
@@ -1075,7 +1086,7 @@ impl<'a> UnitSight<'a> {
 
     fn detects_at(&self, plot: PlotId) -> bool {
         self.visible_distance(plot)
-            .is_some_and(|distance| distance <= 1 || self.reveals_concealed)
+            .is_some_and(|distance| distance <= 1 || self.reveals_concealed())
     }
 
     pub(crate) fn spots(&self, target: UnitId) -> bool {
@@ -1090,9 +1101,9 @@ impl<'a> UnitSight<'a> {
         let Some(distance) = self.visible_distance(unit.plot) else {
             return false;
         };
-        !crate::tactics::concealed(self.rules, self.game, target)
-            || distance <= 1
-            || self.reveals_concealed
+        distance <= 1
+            || !crate::tactics::concealed(self.rules, self.game, target)
+            || self.reveals_concealed()
             || (self
                 .rules
                 .units
@@ -1501,6 +1512,47 @@ mod tests {
             current.districts.current(district).unwrap().construction,
             crate::production::ConstructionStatus::Complete
         );
+    }
+
+    #[test]
+    fn sight_checks_detection_only_for_distant_concealment() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let owner = PlayerId(0);
+        let rival = PlayerId(1);
+        let warrior = add_sight_unit(&mut game, owner, PlotId(2), "warrior");
+        let scout = add_sight_unit(&mut game, owner, PlotId(6), "scout");
+        let near = add_sight_unit(&mut game, rival, PlotId(3), "warrior");
+        let ordinary = add_sight_unit(&mut game, rival, PlotId(0), "warrior");
+        let hidden = add_sight_unit(&mut game, rival, PlotId(4), "warrior");
+        for id in [near, hidden] {
+            game.units
+                .get_mut(id)
+                .unwrap()
+                .promotions
+                .insert("camouflage".into());
+        }
+        let sight = unit_sight(&rules, &game, warrior).unwrap();
+        assert!(sight.spots(near));
+        assert!(sight.spots(ordinary));
+        assert!(sight.reveals_concealed.get().is_none());
+        assert!(!sight.spots(hidden));
+        assert_eq!(sight.reveals_concealed.get(), Some(&false));
+
+        game.board.get_mut(PlotId(5)).unwrap().feature = Some(Feature::Woods);
+        let sight = unit_sight(&rules, &game, scout).unwrap();
+        assert!(!sight.spots(hidden));
+        assert!(sight.reveals_concealed.get().is_none());
+
+        game.units
+            .get_mut(scout)
+            .unwrap()
+            .promotions
+            .insert("sentry".into());
+        let sight = unit_sight(&rules, &game, scout).unwrap();
+        assert!(sight.spots(hidden));
+        assert_eq!(sight.reveals_concealed.get(), Some(&true));
+        assert!(sight.detects_at(PlotId(4)));
     }
 
     #[test]
