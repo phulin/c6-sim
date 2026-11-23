@@ -724,50 +724,6 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
         }
     }
 }
-pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
-    let mut out = vec![];
-    for (id, u) in game
-        .units
-        .iter()
-        .filter(|(_, u)| u.owner == actor && u.kind == "spy")
-    {
-        let _ = u;
-        out.extend(travel::legal_destinations(game, actor, id));
-        out.push(Command::Recall { spy: id });
-        for route in [
-            EscapeRoute::Foot,
-            EscapeRoute::Vehicle,
-            EscapeRoute::Boat,
-            EscapeRoute::Air,
-        ] {
-            out.push(Command::Escape { spy: id, route });
-        }
-        for promotion in PROMOTIONS {
-            out.push(Command::Promote { spy: id, promotion });
-        }
-        if let Some(s) = game.systems.espionage.spies.get(&id) {
-            for d in MISSIONS {
-                out.push(Command::Start {
-                    spy: id,
-                    mission: d.mission,
-                    district: None,
-                });
-                for intel in &s.intel {
-                    out.push(Command::Start {
-                        spy: id,
-                        mission: d.mission,
-                        district: Some(intel.district),
-                    });
-                }
-            }
-        }
-    }
-    for &spy in game.systems.espionage.spies.keys() {
-        out.push(Command::Release { spy });
-    }
-    out.retain(|c| matches!(c, Command::Travel { .. }) || validate(rules, game, actor, c).is_ok());
-    out
-}
 pub fn diplomatic_visibility(game: &Game, observer: PlayerId, target: PlayerId) -> i32 {
     game.systems.espionage.spies.values().filter_map(|s| {
         (s.owner == observer && matches!(s.status, MissionState::Active { owner, mission: Mission::ListeningPost, due, .. } if owner == target && due > game.turn))

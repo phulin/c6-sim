@@ -1665,23 +1665,6 @@ fn finish_emergency(
         "Emergency completed: {kind:?}, members won: {success}"
     ));
 }
-pub(super) fn legal_emergency(game: &Game, actor: PlayerId) -> Vec<EmergencyCommand> {
-    let mut commands = vec![];
-    for (opportunity, _) in game.systems.congress.opportunities.iter().enumerate() {
-        commands.push(EmergencyCommand::Propose { opportunity });
-    }
-    for (competition, _) in game.systems.congress.competitions.iter().enumerate() {
-        for join in [false, true] {
-            commands.push(EmergencyCommand::Respond { competition, join });
-        }
-        // Compatibility samples only; observation AidOptions exposes every amount.
-        for gold in [100, 1000, 10000] {
-            commands.push(EmergencyCommand::SendAid { competition, gold });
-        }
-    }
-    commands.retain(|command| validate_emergency(game, actor, command).is_ok());
-    commands
-}
 pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
     let price = VotePrice::for_game(game);
     let mut tracked_opportunities = BTreeSet::new();

@@ -1,8 +1,9 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
+    action_space::ActionFamily,
     content::stock_ruleset,
-    engine::{Command as EngineCommand, Report, Simulator},
+    engine::{Command as EngineCommand, Obligation, Report, Simulator},
     espionage::{self, Command, EscapeRoute, Mission, MissionState, Promotion},
     ids::*,
     model::*,
@@ -618,6 +619,22 @@ fn simultaneous_siphons_each_pay_out_and_share_the_city_income_cap() {
             assert!(withheld > 0);
             sim = resume(&sim);
         }
+        // The Commercial Hub can earn a Great Merchant during repayment.
+        let merchant = c6_sim::culture::Class::Merchant;
+        if sim
+            .player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::GreatPerson(merchant))
+        {
+            sim.execute(
+                defender,
+                EngineCommand::System(SystemCommand::Culture(c6_sim::culture::Command::Pass {
+                    class: merchant,
+                })),
+            )
+            .unwrap();
+        }
         remaining -= withheld;
         end_activation(&mut sim);
         end_activation(&mut sim);
@@ -653,7 +670,14 @@ fn pillaged_commercial_hub_is_a_siphon_target_outside_fallout() {
         mission: Mission::SiphonFunds,
         district: Some(district),
     };
-    assert!(espionage::legal_commands(&rules, &game, actor).contains(&command));
+    let sim = active_simulator(&rules, &game, actor);
+    let view = sim.player_view().unwrap();
+    let order = EngineCommand::System(SystemCommand::Espionage(command.clone()));
+    assert!(
+        view.espionage_options(spy)
+            .iter()
+            .any(|family| family.choices.contains(&order))
+    );
     game.systems.air.fallout.insert(plot, game.turn + 2);
     assert!(espionage::validate(&rules, &game, actor, &command).is_err());
     game.systems.air.fallout.remove(&plot);
@@ -796,11 +820,42 @@ fn detected_siphon_waits_for_successful_escape_to_settle_gold() {
 }
 #[test]
 fn travel_sources_cap_pure_queries_and_snapshot() {
-    let (r, mut g, spy, _, away, d) = fixture();
-    assert!(!espionage::can_produce_spy(&g, PlayerId(0)));
+    let (r, mut g, spy, home, away, d) = fixture();
+    let actor = PlayerId(0);
+    let destination = g.cities.get(away).unwrap();
+    let tile = g.board.get_mut(destination.plot).unwrap();
+    tile.owner = Some(destination.owner);
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(destination.plot, tile.clone());
+    let sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    assert!(!espionage::can_produce_spy(&sim.game, actor));
+    let before = serde_json::to_value(&sim.game).unwrap();
+    let families = sim.player_view().unwrap().espionage_options(spy);
+    let [travel] = families.as_slice() else {
+        panic!("expected one travel family");
+    };
+    let ActionFamily::Espionage(orders) = &travel.choices else {
+        panic!("expected an espionage family");
+    };
+    assert_eq!(
+        orders,
+        &[
+            Command::Travel { spy, city: home },
+            Command::Travel { spy, city: away },
+        ]
+    );
+    assert_eq!(before, serde_json::to_value(&sim.game).unwrap());
+    let Simulator {
+        rules: r,
+        game: mut g,
+    } = sim;
     let before = g.rng.clone();
-    let _ = espionage::legal_commands(&r, &g, PlayerId(0));
-    assert_eq!(g.rng, before);
     assert!(
         espionage::validate(
             &r,
@@ -842,9 +897,14 @@ fn travel_sources_cap_pure_queries_and_snapshot() {
     let encoded = serde_json::to_string(&g).unwrap();
     let loaded: Game = serde_json::from_str(&encoded).unwrap();
     espionage::validate_state(&r, &loaded).unwrap();
+    let original = active_simulator(&r, &g, actor);
+    let restored = active_simulator(&r, &loaded, actor);
+    let original = original.player_view().unwrap().espionage_options(spy);
+    assert!(!original.is_empty());
+    let restored = restored.player_view().unwrap();
     assert_eq!(
-        espionage::legal_commands(&r, &g, PlayerId(0)),
-        espionage::legal_commands(&r, &loaded, PlayerId(0))
+        serde_json::to_value(original).unwrap(),
+        serde_json::to_value(restored.espionage_options(spy)).unwrap(),
     );
 }
 #[test]
@@ -1026,21 +1086,32 @@ fn recruit_partisans_pillages_without_a_barbarian_faction_or_eligible_unit() {
 #[test]
 fn fog_reconnaissance_counterspy_and_control_cleanup() {
     let (r, mut g, spy, home, away, d) = fixture();
-    let before = espionage::legal_commands(&r, &g, PlayerId(0));
+    let attacker = PlayerId(0);
+    let before = active_simulator(&r, &g, attacker);
+    let before = before.player_view().unwrap();
     g.districts.get_mut(d).unwrap().kind = "campus".into();
-    assert_eq!(before, espionage::legal_commands(&r, &g, PlayerId(0)));
+    let hidden = active_simulator(&r, &g, attacker);
+    let hidden = hidden.player_view().unwrap();
+    assert_eq!(
+        serde_json::to_value(before.espionage_options(spy)).unwrap(),
+        serde_json::to_value(hidden.espionage_options(spy)).unwrap(),
+    );
     establish(&r, &mut g, spy, away);
-    let eligible = espionage::legal_commands(&r, &g, PlayerId(0));
-    assert!(eligible.contains(&Command::Start {
-        spy,
-        mission: Mission::StealTechBoost,
-        district: Some(d)
-    }));
-    assert!(!eligible.contains(&Command::Start {
-        spy,
-        mission: Mission::SiphonFunds,
-        district: Some(d)
-    }));
+    let reconnoitered = active_simulator(&r, &g, attacker);
+    let view = reconnoitered.player_view().unwrap();
+    let families = view.espionage_options(spy);
+    let advertises = |mission| {
+        let order = EngineCommand::System(SystemCommand::Espionage(Command::Start {
+            spy,
+            mission,
+            district: Some(d),
+        }));
+        families
+            .iter()
+            .any(|family| family.choices.contains(&order))
+    };
+    assert!(advertises(Mission::StealTechBoost));
+    assert!(!advertises(Mission::SiphonFunds));
     let defender = g.units.insert(Unit {
         owner: PlayerId(1),
         kind: "spy".into(),
@@ -1077,7 +1148,6 @@ fn fog_reconnaissance_counterspy_and_control_cleanup() {
         espionage::success_probability(&r, &g, spy, Mission::StealTechBoost, Some(d)),
         "estimated probability must not disclose counterspy rank"
     );
-    let attacker = PlayerId(0);
     let sim = active_simulator(&r, &g, attacker);
     let view = sim.player_view().unwrap();
     assert_eq!(view.spy_status(defender), None);

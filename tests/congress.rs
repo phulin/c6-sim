@@ -393,18 +393,42 @@ fn very_fast_custom_game_speed_keeps_paid_ballots_positive() {
     assert_eq!(VotePrice::for_game(&g), VotePrice::default());
 }
 #[test]
-fn deterministic_ties_expiry_and_pure_legal_space() {
+fn deterministic_ties_expiry_and_pure_ballot_options() {
     let (r, mut g) = fixture();
     session(&mut g, Resolution::MilitaryAdvisory);
-    let before = g.rng.gameplay.state;
-    let o = ballot_options(&r, &g, PlayerId(0));
-    assert!(o[0].max_votes > 10);
-    let standard = serde_json::to_value(&o[0]).unwrap();
+    let sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let before = serde_json::to_value(&sim.game).unwrap();
+    let families = sim.player_view().unwrap().congress_options();
+    let [family] = families.as_slice() else {
+        panic!("expected one ballot family");
+    };
+    let ActionFamily::CongressBallot(options) = &family.choices else {
+        panic!("expected a regular ballot family");
+    };
+    assert!(options.votes.max > 10);
+    assert_eq!(options.votes.min, 1);
+    for side in [Side::A, Side::B] {
+        assert!(options.contains(&Command::Vote {
+            agenda: 0,
+            side,
+            target: Target::UnitClass("melee".into()),
+            votes: 4,
+        }));
+    }
+    let trusted = ballot_options(&sim.rules, &sim.game, PlayerId(0));
+    assert_eq!(options.targets, trusted[0].targets);
+    let standard = serde_json::to_value(&trusted[0]).unwrap();
     assert!(standard.get("price").is_none());
     let imported: c::BallotOptions = serde_json::from_value(standard).unwrap();
     assert_eq!(imported.price.cost(4), vote_cost(4));
-    assert!(!c::legal_commands(&r, &g, PlayerId(0)).is_empty());
-    assert_eq!(before, g.rng.gameplay.state);
+    assert_eq!(before, serde_json::to_value(&sim.game).unwrap());
+    let Simulator {
+        rules: r,
+        game: mut g,
+    } = sim;
     g.players.get_mut(PlayerId(0)).unwrap().diplomatic_favor = 100;
     vote(&r, &mut g, 0, Side::B, Target::UnitClass("melee".into()), 2);
     g.players.get_mut(PlayerId(2)).unwrap().alive = false;
@@ -511,8 +535,7 @@ fn congress_obligation_blocks_end_turn_until_an_explicit_vote() {
     session(&mut g, Resolution::DiplomaticVictory);
     let mut sim = Simulator::new(Arc::new(r), g).unwrap();
     assert!(sim.execute(PlayerId(0), EngineCommand::EndTurn).is_err());
-    let abstain = Command::Abstain { agenda: 0 };
-    let order = EngineCommand::System(SystemCommand::Congress(abstain.clone()));
+    let order = EngineCommand::System(SystemCommand::Congress(Command::Abstain { agenda: 0 }));
     let view = sim.player_view().unwrap();
     assert!(!view.allows(&order).unwrap());
     assert!(
@@ -520,7 +543,6 @@ fn congress_obligation_blocks_end_turn_until_an_explicit_vote() {
             .iter()
             .all(|family| !family.choices.contains(&order))
     );
-    assert!(!c::legal_commands(&sim.rules, &sim.game, PlayerId(0)).contains(&abstain));
     assert!(
         sim.execute(PlayerId(0), order)
             .unwrap_err()

@@ -1001,34 +1001,6 @@ fn round_carbon_excess(game: &Game, actor: PlayerId) -> i64 {
         })
         .unwrap_or_default()
 }
-pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
-    let mut out = vec![];
-    for o in ballot_options(rules, game, actor) {
-        for side in [Side::A, Side::B] {
-            for target in &o.targets {
-                for votes in [1, 2, 3, o.max_votes]
-                    .into_iter()
-                    .collect::<std::collections::BTreeSet<_>>()
-                {
-                    if votes <= o.max_votes {
-                        out.push(Command::Vote {
-                            agenda: o.agenda,
-                            side,
-                            target: target.clone(),
-                            votes,
-                        });
-                    }
-                }
-            }
-        }
-    }
-    out.extend(
-        legal_emergency(game, actor)
-            .into_iter()
-            .map(Command::Emergency),
-    );
-    out
-}
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     let state = &game.systems.congress;
     if state

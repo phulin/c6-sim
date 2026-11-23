@@ -383,22 +383,6 @@ fn destination_allowed(
     Ok(())
 }
 
-pub(super) fn legal_destinations(
-    game: &Game,
-    actor: PlayerId,
-    spy: UnitId,
-) -> impl Iterator<Item = Command> {
-    let available = game
-        .players
-        .get(actor)
-        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
-        && idle(game.systems.espionage.spies.get(&spy));
-    game.cities.iter().filter_map(move |(city, target)| {
-        (available && destination_allowed(game, actor, city, target).is_ok())
-            .then_some(Command::Travel { spy, city })
-    })
-}
-
 fn establishment(game: &Game, actor: PlayerId, spy: Option<&Spy>) -> u32 {
     if spy.is_some_and(|s| s.promotions.contains(&Promotion::Disguise)) {
         0
