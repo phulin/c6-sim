@@ -844,6 +844,41 @@ mod tests {
     }
 
     #[test]
+    fn the_first_farm_in_stock_unit_sight_order_sets_the_scout_report() {
+        use crate::visibility::{refresh_visibility_for_owners, refresh_visibility_with_passage};
+
+        let (rules, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        let scout = scout(&mut game, owner, "scout", PlotId(79));
+        let first = city(&mut game, PlayerId(0), PlotId(126), PlotId(111));
+        city(&mut game, PlayerId(1), PlotId(36), PlotId(51));
+        crate::visibility::refresh_visibility(&rules, &mut game);
+        assert_eq!(report_for(&game, CAMP, scout), None);
+
+        game.units.get_mut(scout).unwrap().plot = PlotId(80);
+        let mut full = game.clone();
+        refresh_visibility_with_passage(&rules, &mut full, None, &[scout]);
+        refresh_visibility_for_owners(&rules, &mut game, None, &BTreeSet::from([owner]), &[scout]);
+
+        for publication in [&game, &full] {
+            assert_eq!(report_for(publication, CAMP, scout), Some(first));
+            assert!(
+                publication
+                    .systems
+                    .npc
+                    .scout_sighting_turns
+                    .contains_key(&PlayerId(0))
+            );
+            assert!(
+                publication
+                    .systems
+                    .npc
+                    .scout_sighting_turns
+                    .contains_key(&PlayerId(1))
+            );
+        }
+    }
+
+    #[test]
     fn a_city_state_sighting_consumes_cooldown_without_assigning_a_report() {
         let (_, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
         let scout = scout(&mut game, owner, "scout", PlotId(66));

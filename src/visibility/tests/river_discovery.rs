@@ -55,9 +55,9 @@ fn river_names_follow_seats_unit_placement_and_sight_rings() {
     game.rng.gameplay = crate::rng::Rng::stock_gameplay(913_775);
     let mut expected_rng = game.rng.gameplay.clone();
     let mut pool = keys.to_vec();
-    refresh_visibility(&rules, &mut game);
+    check_incremental_sight(&rules, &mut game, None, BTreeSet::from([actor, rival]));
     let names = &game.systems.geography.river_names;
-    for river in [72, 4, 55, 25, 1] {
+    for river in [72, 4, 25, 55, 1] {
         let expected = expected_rng.below(pool.len() as u32).unwrap() as usize;
         assert_eq!(names[&RiverId(river)].name_key, pool.remove(expected));
         assert_eq!(names[&RiverId(river)].discoverer, actor);

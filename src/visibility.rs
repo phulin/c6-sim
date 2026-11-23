@@ -1123,7 +1123,7 @@ fn reveal_radius(
     radius: u32,
     line: SightLine,
     visible: &mut SightPlots,
-    clockwise_rings: bool,
+    ordered_rings: bool,
 ) {
     if board.get(center).is_none() {
         return;
@@ -1149,19 +1149,24 @@ fn reveal_radius(
         }
     };
     let radius = radius as i32;
-    if clockwise_rings {
-        // Stock unit sight applies the center, then visits each ring clockwise from NE.
-        visit(hex);
+    if ordered_rings {
+        // Stock unit sight starts each ring one raw step from the preceding
+        // ring's last coordinate, even when that coordinate is off the board.
+        let mut target = hex;
+        visit(target);
         for distance in 1..=radius {
-            let mut target = crate::hex::Hex {
-                q: hex.q + distance,
-                r: hex.r - distance,
-            };
-            for direction in (0..6).rev() {
-                for _ in 0..distance {
-                    visit(target);
-                    target = target.neighbor(direction);
-                }
+            target = target.neighbor(5);
+            visit(target);
+            let mut direction = 0;
+            for _ in 1..6 * i64::from(distance) {
+                let next = target.neighbor(direction);
+                target = if hex.distance(next) > distance as u32 {
+                    direction += 1;
+                    target.neighbor(direction)
+                } else {
+                    next
+                };
+                visit(target);
             }
         }
     } else {
@@ -2207,6 +2212,43 @@ mod tests {
             assert_eq!(
                 view.known_plot(remembered).unwrap().owner,
                 Some(hidden_rival)
+            );
+        }
+    }
+
+    #[test]
+    fn ordered_unit_sight_visits_native_row_major_tiles_with_wrapping_and_clipping() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let cases: [(u32, u32, bool, &[u32]); 4] = [
+            (
+                10,
+                55,
+                false,
+                &[
+                    55, 66, 56, 46, 45, 54, 65, 75, 76, 67, 57, 47, 36, 35, 34, 44, 53, 64, 74,
+                ],
+            ),
+            (10, 0, false, &[0, 10, 1, 20, 21, 11, 2]),
+            (10, 0, true, &[0, 10, 1, 9, 19, 20, 21, 11, 2, 8, 18, 29]),
+            (1, 5, true, &[5, 6, 4, 7, 3]),
+        ];
+        for (width, center, wrap_x, expected) in cases {
+            game.board = crate::hex::Board::new(width, 8, wrap_x, Plot::default());
+            let ground = GroundSight::new(&game);
+            let mut sight = SightPlots::new(game.board.plots.len());
+            reveal_radius(
+                ground.as_ref(),
+                &game.board,
+                PlotId(center),
+                2,
+                SightLine::Ground,
+                &mut sight,
+                true,
+            );
+            assert_eq!(
+                sight.plots.iter().map(|plot| plot.0).collect::<Vec<_>>(),
+                expected
             );
         }
     }

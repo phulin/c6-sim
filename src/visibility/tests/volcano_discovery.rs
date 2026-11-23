@@ -35,22 +35,41 @@ fn volcano_and_river_names_interleave_in_unit_sight_order() {
             .to_vec(),
     );
     let mut game = sight_scenario(&rules, 0);
+    game.board = crate::hex::Board::new(10, 9, false, Plot::default());
     let actor = PlayerId(0);
+    let (start, destination) = (PlotId(54), PlotId(55));
     game.players.get_mut(actor).unwrap().civilization = "america".into();
     game.systems.environment.hazards.clear();
     game.systems.environment.volcano_sites = None;
-    place_volcano(&mut game, PlotId(4));
-    place_volcano(&mut game, PlotId(12));
-    assert!(game.board.set_river_id(PlotId(4), PlotId(5), RiverId(0)));
-    assert!(game.board.set_river_id(PlotId(12), PlotId(13), RiverId(1)));
-    add_sight_unit(&mut game, actor, PlotId(11), "warrior");
-    add_sight_unit(&mut game, actor, PlotId(3), "warrior");
+    place_volcano(&mut game, PlotId(36));
+    place_volcano(&mut game, PlotId(76));
+    assert!(game.board.set_river_id(PlotId(36), PlotId(27), RiverId(0)));
+    assert!(game.board.set_river_id(PlotId(76), PlotId(87), RiverId(1)));
+    let mover = add_sight_unit(&mut game, actor, start, "warrior");
 
     game.rng.gameplay = Rng::stock_gameplay(913_775);
     let mut expected = game.rng.gameplay.clone();
+    refresh_visibility(&rules, &mut game);
+    assert_eq!(game.rng.gameplay, expected);
+    let mut sites = intelligence::Sites::new(&game);
+    game.units.get_mut(mover).unwrap().plot = destination;
+    let mut full = game.clone();
+    refresh_visibility_with_passage(&rules, &mut full, None, &[mover]);
+    assert!(refresh_visibility_for_changes(
+        &rules,
+        &mut game,
+        None,
+        &BTreeSet::from([actor]),
+        &BTreeSet::from([start, destination]),
+        &[mover],
+        &mut sites,
+    ));
+    assert_eq!(
+        serde_json::to_value(&game).unwrap(),
+        serde_json::to_value(&full).unwrap()
+    );
     let mut volcano_names = vec![33, 43, 52, 70, 86, 92, 116];
     let mut river_names = names.to_vec();
-    refresh_visibility(&rules, &mut game);
     let volcanoes = game.systems.environment.volcano_sites.as_ref().unwrap();
     for (index, river) in [(1, RiverId(1)), (0, RiverId(0))] {
         let name = expected.below(volcano_names.len() as u32).unwrap() as usize;
