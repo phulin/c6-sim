@@ -95,7 +95,7 @@ impl PlayerView<'_> {
         )
     }
 
-    fn culture_decisions(&self) -> Option<Decisions<'_>> {
+    pub(super) fn culture_decisions(&self) -> Option<Decisions<'_>> {
         if !self.can_offer_unit_orders() {
             return None;
         }
