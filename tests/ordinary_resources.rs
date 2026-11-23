@@ -214,12 +214,12 @@ fn generated_resources_obey_definitions_after_start_balancing_and_include_additi
         .unwrap();
         for id in game.board.ids() {
             let tile = game.board.get(id).unwrap();
-            if let Some(key) = &tile.resource {
+            if let Some(key) = tile.resource.as_deref() {
                 assert!(
                     rules.resources[key].can_generate_on(tile),
                     "{key} on {tile:?}"
                 );
-                observed.insert(key.clone());
+                observed.insert(key.to_owned());
             }
         }
     }
