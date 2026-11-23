@@ -34,6 +34,8 @@ fn flat_match() -> Simulator {
     game.systems.geography = Default::default();
     game.systems.environment.hazards.clear();
     game.board.cliff_edges.clear();
+    // Sight-driven River naming would advance gameplay RNG in these archaeology fixtures.
+    game.board.clear_rivers();
     for (_, player) in game.players.iter_mut() {
         player.units.clear();
         player.visible.clear();
