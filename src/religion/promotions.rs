@@ -285,7 +285,7 @@ impl CondemnPlan {
                 if let Some(p) = city.religious_pressure.get_mut(&religion) {
                     *p = (*p - 125).max(0);
                 }
-                recompute_with_secular(city, secular);
+                recompute_city_followers(game, c, secular, before);
                 notify_majority_changed_by(
                     game,
                     c,

@@ -68,6 +68,9 @@ pub struct State {
     pub secular_pressure: BTreeMap<CityId, i32>,
     #[serde(default)]
     pub population: BTreeMap<CityId, u32>,
+    /// The last majority religion persists while a city has no majority.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_majority: BTreeMap<CityId, ReligionId>,
     #[serde(default)]
     pub fractional_pressure: BTreeMap<CityId, BTreeMap<ReligionId, i32>>,
     /// Remainders below one hundredth of pressure, with Game Speed as denominator.
@@ -190,9 +193,13 @@ fn available(rules: &Ruleset, game: &Game, key: &str, category: Category) -> boo
             .any(|(_, p)| p.pantheon.as_deref() == Some(key))
 }
 pub fn majority(city: &City) -> Option<ReligionId> {
+    majority_at_population(city, city.population)
+}
+
+fn majority_at_population(city: &City, population: u32) -> Option<ReligionId> {
     city.religion_followers
         .iter()
-        .find_map(|(&id, &n)| (n > city.population / 2).then_some(id))
+        .find_map(|(&id, &n)| (n > population / 2).then_some(id))
 }
 
 fn empire_cities(game: &Game, actor: PlayerId) -> impl Iterator<Item = &City> {
@@ -528,10 +535,53 @@ fn charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
 }
 /// Largest-remainder proportional followers with a persistent unaffiliated bucket.
 pub fn recompute_followers(city: &mut City) {
-    let secular = i32::try_from(city.population)
+    recompute_with_secular(city, population_secular_pressure(city.population));
+}
+
+pub(crate) fn recompute_followers_after_population_loss(
+    game: &mut Game,
+    city: CityId,
+    old_population: u32,
+) {
+    let state = game.cities.get(city).unwrap();
+    let before = majority_at_population(state, old_population);
+    recompute_city_followers(
+        game,
+        city,
+        population_secular_pressure(state.population),
+        before,
+    );
+}
+
+fn population_secular_pressure(population: u32) -> i32 {
+    i32::try_from(population)
         .unwrap_or(i32::MAX)
-        .saturating_mul(50);
-    recompute_with_secular(city, secular);
+        .saturating_mul(50)
+}
+
+fn recompute_city_followers(
+    game: &mut Game,
+    city: CityId,
+    secular: i32,
+    before: Option<ReligionId>,
+) {
+    recompute_with_secular(game.cities.get_mut(city).unwrap(), secular);
+    record_majority_transition(game, city, before);
+}
+
+fn record_majority_transition(game: &mut Game, city: CityId, before: Option<ReligionId>) {
+    let state = game.cities.get(city).unwrap();
+    let real = |religion| game.world.religions.contains(religion);
+    let before = before
+        .filter(|religion| real(*religion))
+        .or_else(|| game.systems.religion.last_majority.get(&city).copied());
+    let current = majority(state).filter(|religion| real(*religion));
+    if let Some(last) = current.or(before) {
+        game.systems.religion.last_majority.insert(city, last);
+    }
+    if let Some((before, current)) = before.zip(current).filter(|(a, b)| a != b) {
+        crate::congress::holy_city_converted(game, city, before, current);
+    }
 }
 
 fn sync_pressure_buckets(city: &mut City) {
@@ -619,6 +669,7 @@ fn apply_pressure(
 ) {
     effects::initialize_population(game, city);
     let secular = game.systems.religion.secular_pressure[&city];
+    let before = game.cities.get(city).and_then(majority);
     let c = game.cities.get_mut(city).unwrap();
     for (&id, p) in &mut c.religious_pressure {
         if id != religion {
@@ -630,7 +681,7 @@ fn apply_pressure(
         let entry = c.religious_pressure.entry(religion).or_default();
         *entry = entry.saturating_add(amount);
     }
-    recompute_with_secular(c, secular);
+    recompute_city_followers(game, city, secular, before);
 }
 fn notify_majority_changed(game: &mut Game, city: CityId, before: Option<ReligionId>) {
     notify_majority_changed_by(game, city, before, None, ConversionSource::Passive);
@@ -689,7 +740,7 @@ fn notify_majority_changed_by(
     }
     if let Some(actor) = converter {
         if source == ConversionSource::Spread {
-            notify_spread_conversion(game, actor, city, religion);
+            crate::diplomacy::record_conversion(game, actor, city);
         }
         if game
             .players
@@ -710,21 +761,6 @@ fn notify_majority_changed_by(
             };
             crate::environment::conversion_moment_after_dedication(game, actor, city, holy, war);
         }
-    }
-}
-/// Only an explicit Spread action invokes the spread promise/emergency policy.
-/// Other sources retain conversion rewards without manufacturing that offense.
-fn notify_spread_conversion(game: &mut Game, actor: PlayerId, city: CityId, religion: ReligionId) {
-    crate::diplomacy::record_conversion(game, actor, city);
-    let victims: Vec<_> = game
-        .world
-        .religions
-        .iter()
-        .filter(|(id, r)| *id != religion && r.holy_city == Some(city))
-        .map(|(_, r)| r.founder)
-        .collect();
-    for victim in victims {
-        crate::congress::holy_city_converted(game, city, victim, actor, religion);
     }
 }
 fn wonder_founding_site(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> bool {
@@ -1434,6 +1470,17 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         {
             return Err("invalid pending apostle promotion".into());
         }
+    }
+    if game
+        .systems
+        .religion
+        .last_majority
+        .iter()
+        .any(|(city, religion)| {
+            !game.cities.contains(*city) || !game.world.religions.contains(*religion)
+        })
+    {
+        return Err("invalid last city majority religion".into());
     }
     if game
         .systems

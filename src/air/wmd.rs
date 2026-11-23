@@ -387,9 +387,10 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
         .collect();
     for &id in &cities_hit {
         let c = game.cities.get_mut(id).unwrap();
-        c.population = (c.population / 2).max(1);
-        crate::religion::recompute_followers(c);
+        let old_population = c.population;
+        c.population = (old_population / 2).max(1);
         c.hp = 1;
+        crate::religion::recompute_followers_after_population_loss(game, id, old_population);
         // Site injury/history is recorded below for every actual impact.
         crate::city_economy::assign_citizens(rules, game, id);
     }

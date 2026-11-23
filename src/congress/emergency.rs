@@ -96,6 +96,13 @@ impl EmergencyKind {
         }
     }
 
+    fn uses_trigger_sponsors(&self) -> bool {
+        matches!(
+            self,
+            Self::Military { .. } | Self::CityState { .. } | Self::Religious { .. }
+        )
+    }
+
     fn turns(&self) -> u32 {
         self.armed().map_or(30, ArmedKind::standard_turns)
     }
@@ -105,9 +112,13 @@ pub struct Opportunity {
     pub kind: EmergencyKind,
     pub expires: u32,
     pub proposed: bool,
-    /// Sponsors recorded at the event. Religious third parties qualify through participation.
+    /// The eligible sponsors saved when the event registered.
     #[serde(default)]
     pub eligible_proposers: Vec<PlayerId>,
+    /// Stock opportunities recheck the stored plot. Older opportunities used
+    /// event-specific sponsorship and validation rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_plot: Option<PlotId>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EmergencyBallot {
@@ -233,6 +244,7 @@ fn opportunity(game: &mut Game, kind: EmergencyKind, eligible: Vec<PlayerId>, ex
         expires,
         proposed: false,
         eligible_proposers: eligible,
+        trigger_plot: None,
     });
 }
 pub fn disaster(game: &mut Game, victim: PlayerId) {
@@ -241,6 +253,60 @@ pub fn disaster(game: &mut Game, victim: PlayerId) {
         opportunity(game, EmergencyKind::Aid { victim }, vec![victim], expires);
     }
 }
+fn trigger_opportunity(game: &mut Game, kind: EmergencyKind) {
+    let Some(target) = kind.voting_target(game) else {
+        return;
+    };
+    if living_major(game, target).is_err() || !legacy_reason_valid(game, &kind) {
+        return;
+    }
+    let Some(plot) = kind
+        .city()
+        .and_then(|id| game.cities.get(id))
+        .map(|city| city.plot)
+    else {
+        return;
+    };
+    let same_group = |other: &EmergencyKind| {
+        std::mem::discriminant(other) == std::mem::discriminant(&kind)
+            && other.voting_target(game) == Some(target)
+    };
+    let state = &game.systems.congress;
+    if state
+        .opportunities
+        .iter()
+        .any(|o| !o.proposed && o.expires >= game.turn && same_group(&o.kind))
+        || state
+            .queued_emergencies
+            .iter()
+            .any(|request| same_group(&request.kind))
+        || state
+            .competitions
+            .iter()
+            .any(|c| !c.resolved && same_group(&c.kind))
+    {
+        return;
+    }
+    let eligible_proposers = emergency_invitees(game, &kind);
+    if eligible_proposers.len() >= 2 {
+        game.systems.congress.opportunities.push(Opportunity {
+            kind,
+            expires: u32::MAX,
+            proposed: false,
+            eligible_proposers,
+            trigger_plot: Some(plot),
+        });
+    }
+}
+
+pub(crate) fn remove_emergency_sponsor(game: &mut Game, player: PlayerId) {
+    for opportunity in &mut game.systems.congress.opportunities {
+        if opportunity.trigger_plot.is_some() && !opportunity.proposed {
+            opportunity.eligible_proposers.retain(|id| *id != player);
+        }
+    }
+}
+
 pub fn city_captured(
     _rules: &Ruleset,
     game: &mut Game,
@@ -252,61 +318,70 @@ pub fn city_captured(
         return;
     }
     match game.players.get(victim).map(|player| player.kind) {
-        Some(PlayerKind::CityState) => {
-            let eligible = game
-                .players
-                .iter()
-                .filter(|(id, player)| {
-                    *id != aggressor
-                        && is_living_major(player)
-                        && player.envoys.get(&victim).copied().unwrap_or(0) > 0
-                })
-                .map(|(id, _)| id)
-                .collect();
-            opportunity(
+        Some(PlayerKind::CityState)
+            if crate::capital::domination_city(game, victim) == Some(city)
+                && game.cities.get(city).is_some_and(|c| c.founder == victim) =>
+        {
+            trigger_opportunity(
                 game,
                 EmergencyKind::CityState {
                     victim,
                     aggressor,
                     city,
                 },
-                eligible,
-                u32::MAX,
             );
         }
-        Some(PlayerKind::Major) => {
-            // Stock Gathering Storm always checks a victory with missing progress.
+        Some(PlayerKind::Major)
+            if !game.systems.congress.competitions.iter().any(|c| {
+                c.started
+                    && !c.resolved
+                    && c.deadline > game.turn
+                    && c.kind.voting_target(game) == Some(victim)
+                    && c.responses.get(&aggressor) == Some(&true)
+            }) =>
+        {
+            // Stock Gathering Storm checks a victory with missing progress.
             // Its NaN progress ratio allows the captor to pass the standings check.
-            opportunity(
+            trigger_opportunity(
                 game,
                 EmergencyKind::Military {
                     victim,
                     aggressor,
                     city,
                 },
-                vec![victim],
-                u32::MAX,
             );
         }
         _ => {}
     }
     record_emergency_contribution(game, aggressor, victim, 10);
 }
-pub fn holy_city_converted(
+
+pub(crate) fn holy_city_converted(
     game: &mut Game,
     city: CityId,
-    victim: PlayerId,
-    aggressor: PlayerId,
+    previous: ReligionId,
     religion: ReligionId,
 ) {
-    if victim != aggressor
+    let Some(victim) = game.cities.get(city).map(|c| c.owner) else {
+        return;
+    };
+    let Some(aggressor) = game
+        .world
+        .religions
+        .get(religion)
+        .map(|faith| faith.founder)
+    else {
+        return;
+    };
+    if previous != religion
+        && victim != aggressor
         && game
             .world
             .religions
-            .iter()
-            .any(|(id, r)| id != religion && r.founder == victim && r.holy_city == Some(city))
+            .get(previous)
+            .is_some_and(|faith| faith.founder == victim && faith.holy_city == Some(city))
     {
-        opportunity(
+        trigger_opportunity(
             game,
             EmergencyKind::Religious {
                 victim,
@@ -314,8 +389,6 @@ pub fn holy_city_converted(
                 city,
                 religion,
             },
-            vec![victim],
-            u32::MAX,
         );
     }
 }
@@ -400,7 +473,7 @@ pub fn war_declared(
         );
     }
 }
-fn reason_valid(game: &Game, kind: &EmergencyKind) -> bool {
+fn legacy_reason_valid(game: &Game, kind: &EmergencyKind) -> bool {
     match *kind {
         EmergencyKind::Aid { .. } => true,
         EmergencyKind::MilitaryAid { victim, aggressor } => {
@@ -420,6 +493,38 @@ fn reason_valid(game: &Game, kind: &EmergencyKind) -> bool {
             .is_some_and(|(city, target)| game.cities.get(city).is_some_and(|c| c.owner == target)),
     }
 }
+fn stock_proposal_kind(
+    game: &Game,
+    opportunity: &Opportunity,
+    plot: PlotId,
+) -> Option<EmergencyKind> {
+    let mut kind = opportunity.kind.clone();
+    let city = kind
+        .city()
+        .filter(|id| game.cities.get(*id).is_some_and(|c| c.plot == plot))
+        .or_else(|| game.board.get(plot).and_then(|tile| tile.city))?;
+    let state = game.cities.get(city).filter(|c| c.plot == plot)?;
+    match &mut kind {
+        EmergencyKind::Military {
+            victim,
+            city: original,
+            ..
+        } if state.owner != state.founder && state.owner != *victim => {
+            *original = city;
+        }
+        EmergencyKind::CityState {
+            aggressor,
+            city: original,
+            ..
+        } if state.owner == *aggressor => {
+            *original = city;
+        }
+        EmergencyKind::Religious { city: original, .. } => *original = city,
+        _ => return None,
+    }
+    Some(kind)
+}
+
 fn eligible_sponsor(game: &Game, actor: PlayerId, kind: &EmergencyKind) -> bool {
     let Some(player) = game.players.get(actor).filter(|p| is_living_major(p)) else {
         return false;
@@ -633,7 +738,7 @@ fn proposal_kind(
     game: &Game,
     actor: PlayerId,
     opportunity: usize,
-) -> Result<&EmergencyKind, String> {
+) -> Result<EmergencyKind, String> {
     let player = living_major(game, actor)?;
     if game.phase != Phase::Decisions {
         return Err("emergency requests are available during normal play".into());
@@ -661,22 +766,29 @@ fn proposal_kind(
     if !o.kind.supported() {
         return Err("emergency effect integration is incomplete".into());
     }
-    let sponsor = if matches!(o.kind, EmergencyKind::Religious { .. }) {
+    let sponsor = if o.trigger_plot.is_some() {
+        o.eligible_proposers.contains(&actor)
+            && o.kind.voting_target(game).is_some_and(|target| {
+                player.met.contains(&target) && living_major(game, target).is_ok()
+            })
+    } else if matches!(o.kind, EmergencyKind::Religious { .. }) {
         actor == o.kind.victim() || eligible_sponsor(game, actor, &o.kind)
     } else {
         (o.eligible_proposers.contains(&actor)
             || (o.eligible_proposers.is_empty() && o.kind.victim() == actor))
             && (o.kind.aid() || eligible_sponsor(game, actor, &o.kind))
     };
-    if o.proposed
-        || o.expires < game.turn
-        || !sponsor
-        || !reason_valid(game, &o.kind)
-        || player.diplomatic_favor < PROPOSAL_COST
-    {
-        return Err("emergency unavailable or sponsor ineligible".into());
+    let unavailable = "emergency unavailable or sponsor ineligible";
+    if o.proposed || o.expires < game.turn || !sponsor || player.diplomatic_favor < PROPOSAL_COST {
+        return Err(unavailable.into());
     }
-    Ok(&o.kind)
+    if let Some(plot) = o.trigger_plot {
+        stock_proposal_kind(game, o, plot).ok_or_else(|| unavailable.into())
+    } else if legacy_reason_valid(game, &o.kind) {
+        Ok(o.kind.clone())
+    } else {
+        Err(unavailable.into())
+    }
 }
 
 fn prepare_emergency_action(
@@ -687,7 +799,7 @@ fn prepare_emergency_action(
     let state = &game.systems.congress;
     Ok(match *cmd {
         EmergencyCommand::Propose { opportunity } => {
-            let kind = proposal_kind(game, actor, opportunity)?.clone();
+            let kind = proposal_kind(game, actor, opportunity)?;
             EmergencyAction::Propose {
                 opportunity,
                 request: PendingEmergency { kind },
@@ -1328,6 +1440,19 @@ pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
     }
     for opportunity in &game.systems.congress.opportunities {
         if !game.players.contains(opportunity.kind.victim())
+            || opportunity.trigger_plot.is_some_and(|plot| {
+                game.board.get(plot).is_none()
+                    || !opportunity.kind.uses_trigger_sponsors()
+                    || opportunity.kind.voting_target(game).is_none_or(|target| {
+                        !game.players.contains(target)
+                            || opportunity.eligible_proposers.contains(&target)
+                    })
+                    || opportunity.eligible_proposers.is_empty() && opportunity.proposed
+                    || !opportunity
+                        .eligible_proposers
+                        .windows(2)
+                        .all(|pair| pair[0] < pair[1])
+            })
             || opportunity
                 .eligible_proposers
                 .iter()

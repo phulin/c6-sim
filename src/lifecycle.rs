@@ -81,6 +81,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
     let player = game.players.get_mut(owner).unwrap();
     player.alive = false;
     if player.kind == crate::model::PlayerKind::Major {
+        crate::congress::remove_emergency_sponsor(game, owner);
         crate::culture::settle_dominance(game);
     }
 }
@@ -537,6 +538,7 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     religion.dar_e_mehr_since.remove(&city);
     religion.surviving_dar_e_mehr.remove(&city);
     religion.population.remove(&city);
+    religion.last_majority.remove(&city);
     religion.secular_pressure.remove(&city);
     religion.fractional_pressure.remove(&city);
     religion.indulgence_cities.retain(|(_, id)| *id != city);

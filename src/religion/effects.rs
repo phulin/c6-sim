@@ -312,10 +312,7 @@ pub fn on_population_changed(game: &mut Game, city: CityId, old: u32) {
     };
     let pop = c.population;
     let owner = c.owner;
-    let religion = c
-        .religion_followers
-        .iter()
-        .find_map(|(&r, &n)| (n > old / 2).then_some(r));
+    let religion = majority_at_population(c, old);
     game.systems
         .religion
         .secular_pressure
@@ -344,7 +341,7 @@ pub fn on_population_changed(game: &mut Game, city: CityId, old: u32) {
     }
     game.systems.religion.population.insert(city, pop);
     let secular = game.systems.religion.secular_pressure[&city];
-    recompute_with_secular(game.cities.get_mut(city).unwrap(), secular);
+    recompute_city_followers(game, city, secular, religion);
     notify_majority_changed(game, city, religion);
     if pop > old {
         crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Population);
@@ -923,12 +920,13 @@ fn clear_city_religion(game: &mut Game, city: CityId) {
         return;
     }
     initialize_population(game, city);
+    let before = game.cities.get(city).and_then(majority);
     let c = game.cities.get_mut(city).unwrap();
     c.religious_pressure.clear();
     game.systems.religion.fractional_pressure.remove(&city);
     game.systems.religion.city_pressure_remainder.remove(&city);
     let secular = game.systems.religion.secular_pressure[&city];
-    recompute_with_secular(c, secular);
+    recompute_city_followers(game, city, secular, before);
 }
 
 /// Ephemeral military-conversion context captured before ownership/population changes.

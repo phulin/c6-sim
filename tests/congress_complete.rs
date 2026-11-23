@@ -735,6 +735,16 @@ fn scheduled_special_session_never_supplies_policy_votes() {
     assert!(view.congress_emergencies().next().is_none());
 
     assert!(c::open_voting(&sim.rules, &mut sim.game, &mut Vec::new()));
+    sim.execute(
+        PlayerId(0),
+        EngineCommand::System(SystemCommand::Congress(c::Command::Emergency(
+            EmergencyCommand::Respond {
+                competition: 0,
+                join: true,
+            },
+        ))),
+    )
+    .unwrap();
     let view = sim.player_view().unwrap();
     assert_eq!(view.player(), PlayerId(1));
     assert!(view.optional_congress_options().is_empty());
@@ -751,10 +761,11 @@ fn scheduled_special_session_never_supplies_policy_votes() {
     let competition = &sim.game.systems.congress.competitions[0];
     assert!(!competition.started);
     assert!(competition.responses.is_empty());
+    assert!(competition.ballots[&PlayerId(0)].approve);
     assert!(c::pending_decision(&sim.game, PlayerId(1)).is_some());
 }
 #[test]
-fn religious_opportunity_can_be_requested_by_a_victim_or_an_eligible_participant() {
+fn religious_opportunity_keeps_the_sponsor_roster_through_diplomacy_changes() {
     let (rules, mut game) = fixture();
     let victim = PlayerId(0);
     let sponsor = PlayerId(1);
@@ -774,10 +785,19 @@ fn religious_opportunity_can_be_requested_by_a_victim_or_an_eligible_participant
         founder: aggressor,
         ..Default::default()
     });
+    let sponsor_faith = game.world.religions.insert(Religion {
+        founder: sponsor,
+        ..Default::default()
+    });
     game.players.get_mut(victim).unwrap().religion = Some(lost_faith);
-    game.players.get_mut(victim).unwrap().met.remove(&victim);
+    game.players.get_mut(sponsor).unwrap().religion = Some(sponsor_faith);
+    game.players.get_mut(sponsor).unwrap().met.remove(&victim);
+    c6_sim::religion::force_majority(&mut game, city, lost_faith);
     c6_sim::religion::force_majority(&mut game, city, imposed_faith);
-    c::holy_city_converted(&mut game, city, victim, aggressor, imposed_faith);
+    assert_eq!(
+        game.systems.congress.opportunities[0].eligible_proposers,
+        [victim, sponsor]
+    );
     let request = c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
     let mut sim = Simulator {
         rules: Arc::new(rules),
@@ -801,36 +821,38 @@ fn religious_opportunity_can_be_requested_by_a_victim_or_an_eligible_participant
     sim.game.active_player = aggressor;
     assert!(!available(&sim));
     sim.game.active_player = sponsor;
-    assert!(!available(&sim));
-
-    let founded_faith = sim.game.world.religions.insert(Religion {
-        founder: sponsor,
-        ..Default::default()
-    });
-    let player = sim.game.players.get_mut(sponsor).unwrap();
-    player.religion = Some(founded_faith);
-    player.met.remove(&victim);
+    assert!(available(&sim));
+    sim.game
+        .players
+        .get_mut(sponsor)
+        .unwrap()
+        .met
+        .remove(&aggressor);
     assert!(!available(&sim));
     sim.game
         .players
         .get_mut(sponsor)
         .unwrap()
         .met
-        .insert(victim);
+        .insert(aggressor);
     sim.game
         .diplomacy
         .relation_mut(sponsor, aggressor)
         .friendship = true;
-    assert!(!available(&sim));
+    assert!(available(&sim));
+    assert_eq!(
+        sim.game.systems.congress.opportunities[0].eligible_proposers,
+        [victim, sponsor]
+    );
     sim.game
         .diplomacy
         .relation_mut(sponsor, aggressor)
         .friendship = false;
-    assert!(available(&sim));
 
     c6_sim::religion::force_majority(&mut sim.game, city, lost_faith);
-    assert!(!available(&sim));
+    assert!(available(&sim));
     c6_sim::religion::force_majority(&mut sim.game, city, imposed_faith);
+    assert_eq!(sim.game.systems.congress.opportunities.len(), 1);
     let before = sim.game.players.get(sponsor).unwrap().diplomatic_favor;
     command(
         &sim.rules,
@@ -874,8 +896,8 @@ fn religious_emergency_needs_sixteen_actual_consecutive_rounds() {
         ..Default::default()
     });
     game.players.get_mut(PlayerId(1)).unwrap().religion = Some(third);
+    c6_sim::religion::force_majority(&mut game, city, old);
     c6_sim::religion::force_majority(&mut game, city, new);
-    c::holy_city_converted(&mut game, city, PlayerId(0), PlayerId(2), new);
     command(
         &rules,
         &mut game,
@@ -1114,7 +1136,7 @@ fn religious_emergency_targets_the_religion_founder_even_if_another_player_conve
         population: 4,
         ..Default::default()
     });
-    game.world.religions.insert(Religion {
+    let old = game.world.religions.insert(Religion {
         founder: victim,
         holy_city: Some(city),
         ..Default::default()
@@ -1128,8 +1150,12 @@ fn religious_emergency_targets_the_religion_founder_even_if_another_player_conve
         ..Default::default()
     });
     game.players.get_mut(converter).unwrap().religion = Some(imposed);
-    c6_sim::religion::force_majority(&mut game, city, imposed);
-    c::holy_city_converted(&mut game, city, victim, converter, imposed);
+    c6_sim::religion::force_majority(&mut game, city, old);
+    c6_sim::religion::force_majority_by(&mut game, converter, city, imposed);
+    assert_eq!(
+        game.systems.congress.opportunities[0].kind.aggressor(),
+        Some(founder)
+    );
     let proposal = c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
     c::validate(&rules, &game, victim, &proposal).unwrap();
     c::apply(&rules, &mut game, victim, proposal);
@@ -1161,4 +1187,54 @@ fn religious_emergency_targets_the_religion_founder_even_if_another_player_conve
         });
         assert_eq!(c::validate(&rules, &game, actor, &order).is_ok(), allowed);
     }
+}
+
+#[test]
+fn holy_city_loss_uses_the_last_majority_after_a_gap_and_the_current_city_owner() {
+    let (rules, mut game) = fixture();
+    let [owner, third_party, target] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    let city = game.cities.insert(City {
+        owner,
+        founder: owner,
+        population: 4,
+        ..Default::default()
+    });
+    let own = game.world.religions.insert(Religion {
+        founder: owner,
+        holy_city: Some(city),
+        ..Default::default()
+    });
+    let incoming = game.world.religions.insert(Religion {
+        founder: target,
+        ..Default::default()
+    });
+    c6_sim::religion::force_majority(&mut game, city, own);
+    c6_sim::religion::add_pressure(&mut game, city, incoming, 1_400);
+    assert_eq!(
+        c6_sim::religion::majority(game.cities.get(city).unwrap()),
+        None
+    );
+    c6_sim::religion::add_pressure(&mut game, city, incoming, 0);
+    assert_eq!(game.systems.religion.last_majority[&city], own);
+    assert!(game.systems.congress.opportunities.is_empty());
+
+    let state = serde_json::to_value(&game).unwrap();
+    let mut restored: Game = serde_json::from_value(state).unwrap();
+    restored.world.religions.insert(Religion {
+        founder: third_party,
+        ..Default::default()
+    });
+    let mut captured = restored.clone();
+    captured.cities.get_mut(city).unwrap().owner = third_party;
+    c6_sim::religion::force_majority(&mut captured, city, incoming);
+    assert!(captured.systems.congress.opportunities.is_empty());
+
+    let mut too_few = game;
+    c6_sim::religion::force_majority(&mut too_few, city, incoming);
+    assert!(too_few.systems.congress.opportunities.is_empty());
+
+    c6_sim::religion::force_majority(&mut restored, city, incoming);
+    assert_eq!(restored.systems.congress.opportunities.len(), 1);
+    let proposal = c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
+    assert!(c::validate(&rules, &restored, third_party, &proposal).is_ok());
 }

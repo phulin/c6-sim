@@ -590,6 +590,28 @@ fn military_emergency_capture_qualifies_regardless_of_victory_standings() {
                 domination_city: capital,
             });
         }
+        let observer = sim.game.players.insert(Player {
+            kind: PlayerKind::Major,
+            alive: true,
+            met: [aggressor].into(),
+            ..Default::default()
+        });
+        let observer_city = fortified_sites::city(&mut sim.game, observer.0, PlotId(151));
+        sim.game
+            .players
+            .get_mut(victim)
+            .unwrap()
+            .met
+            .insert(aggressor);
+        let continent = c6_sim::geography::ContinentId(0);
+        for id in [city, victim_capital, observer_city] {
+            let plot = sim.game.cities.get(id).unwrap().plot;
+            sim.game
+                .systems
+                .geography
+                .continents
+                .insert(plot, continent);
+        }
         sim.game.world.victory_conditions = conditions;
         sim.game
             .players
@@ -623,7 +645,7 @@ fn military_emergency_capture_qualifies_regardless_of_victory_standings() {
                 city
             }
         );
-        assert_eq!(opportunities[0].eligible_proposers, [victim]);
+        assert_eq!(opportunities[0].eligible_proposers, [victim, observer]);
     }
 }
 
@@ -637,6 +659,18 @@ fn military_emergency_preserves_capture_and_sponsorship_requirements() {
         founder: victim,
         ..Default::default()
     });
+    let continent = c6_sim::geography::ContinentId(0);
+    game.systems
+        .geography
+        .continents
+        .insert(PlotId(0), continent);
+    for owner in [victim, third_party] {
+        game.cities.insert(City {
+            owner,
+            founder: owner,
+            ..Default::default()
+        });
+    }
     game.players.get_mut(third_party).unwrap().kind = PlayerKind::CityState;
     c::city_captured(&rules, &mut game, city, victim, third_party);
     c::city_captured(&rules, &mut game, city, aggressor, aggressor);
@@ -644,23 +678,51 @@ fn military_emergency_preserves_capture_and_sponsorship_requirements() {
     c::city_captured(&rules, &mut game, city, victim, aggressor);
     assert!(game.systems.congress.opportunities.is_empty());
 
-    game.players.get_mut(third_party).unwrap().kind = PlayerKind::Major;
     game.players.get_mut(aggressor).unwrap().alive = true;
     c::city_captured(&rules, &mut game, city, victim, aggressor);
-    c::city_captured(&rules, &mut game, city, victim, aggressor);
-    assert_eq!(game.systems.congress.opportunities.len(), 1);
-
+    assert!(game.systems.congress.opportunities.is_empty());
+    game.players.get_mut(third_party).unwrap().kind = PlayerKind::Major;
     let request = Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
+    let mut recapture = game.clone();
+    recapture.cities.get_mut(city).unwrap().founder = aggressor;
+    c::city_captured(&rules, &mut recapture, city, victim, aggressor);
+    assert_eq!(recapture.systems.congress.opportunities.len(), 1);
+    assert!(c::validate(&rules, &recapture, victim, &request).is_err());
+
+    c::city_captured(&rules, &mut game, city, victim, aggressor);
+    let another = game.cities.insert(City {
+        owner: aggressor,
+        founder: victim,
+        ..Default::default()
+    });
+    game.cities.get_mut(city).unwrap().owner = victim;
+    c::city_captured(&rules, &mut game, another, victim, aggressor);
+    assert_eq!(game.systems.congress.opportunities.len(), 1);
+    game.cities.get_mut(city).unwrap().owner = aggressor;
+
     game.world.era = Era::Classical;
     assert!(c::validate(&rules, &game, victim, &request).is_err());
     game.world.era = Era::Medieval;
-    assert!(c::validate(&rules, &game, third_party, &request).is_err());
+    assert!(c::validate(&rules, &game, third_party, &request).is_ok());
     game.players.get_mut(victim).unwrap().diplomatic_favor = 0;
     assert!(c::validate(&rules, &game, victim, &request).is_err());
     game.players.get_mut(victim).unwrap().diplomatic_favor = 1000;
     game.cities.get_mut(city).unwrap().owner = victim;
     assert!(c::validate(&rules, &game, victim, &request).is_err());
-    game.cities.get_mut(city).unwrap().owner = aggressor;
+    game.cities.get_mut(city).unwrap().owner = third_party;
+    assert!(c::validate(&rules, &game, victim, &request).is_ok());
+    let mut legacy = serde_json::to_value(&game).unwrap();
+    legacy["systems"]["congress"]["opportunities"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("trigger_plot");
+    legacy["systems"]["congress"]["opportunities"][0]["eligible_proposers"] =
+        serde_json::json!([victim]);
+    let mut legacy: Game = serde_json::from_value(legacy).unwrap();
+    assert!(c::validate(&rules, &legacy, victim, &request).is_err());
+    legacy.cities.get_mut(city).unwrap().owner = aggressor;
+    assert!(c::validate(&rules, &legacy, victim, &request).is_ok());
+    assert!(c::validate(&rules, &legacy, third_party, &request).is_err());
     let mut sim = Simulator {
         rules: Arc::new(rules),
         game,
@@ -675,7 +737,9 @@ fn military_emergency_preserves_capture_and_sponsorship_requirements() {
             .any(|family| family.choices.contains(&proposal))
     );
     act(&sim.rules, &mut sim.game, victim.0, request);
-    let game = sim.game;
+    let mut game = sim.game;
+    c::city_captured(&sim.rules, &mut game, another, victim, aggressor);
+    assert_eq!(game.systems.congress.opportunities.len(), 1);
     assert_eq!(
         game.systems.congress.competitions[0].kind,
         EmergencyKind::Military {

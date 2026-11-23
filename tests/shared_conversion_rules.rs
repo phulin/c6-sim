@@ -526,11 +526,12 @@ fn removal_foreign_faith_and_forced_conversion_do_not_invent_spread_offenses() {
 }
 
 #[test]
-fn actual_spread_alone_breaks_promises_and_creates_holy_emergency() {
+fn holy_city_conversions_trigger_emergencies_but_only_spread_breaks_promises() {
     for source in ["spread", "forced", "anonymous"] {
         let (r, mut g, c) = scenario();
         let f = religions(&mut g);
-        faith(&mut g, c[2], f[2], 100);
+        faith(&mut g, c[2], f[2], 500);
+        assert_eq!(religion::majority(g.cities.get(c[2]).unwrap()), Some(f[2]));
         g.world.religions.get_mut(f[2]).unwrap().holy_city = Some(c[2]);
         diplomacy::record_diplomatic_incident(&mut g, A, C, diplomacy::PromiseKind::StopConverting);
         g.systems.diplomacy.promises.push(diplomacy::Promise {
@@ -582,12 +583,17 @@ fn actual_spread_alone_breaks_promises_and_creates_holy_emergency() {
             .iter()
             .filter(|o| matches!(o.kind, c6_sim::congress::EmergencyKind::Religious { .. }))
             .collect();
-        assert_eq!(opportunities.len(), usize::from(source == "spread"));
-        if source == "spread" {
-            assert!(
-                matches!(opportunities[0].kind,c6_sim::congress::EmergencyKind::Religious{aggressor,victim,religion,..}if aggressor==A&&victim==C&&religion==f[1])
-            );
-        }
+        assert_eq!(opportunities.len(), 1, "{source}");
+        assert_eq!(
+            opportunities[0].kind,
+            c6_sim::congress::EmergencyKind::Religious {
+                victim: C,
+                aggressor: B,
+                city: c[2],
+                religion: f[1],
+            }
+        );
+        assert_eq!(opportunities[0].eligible_proposers, [A, C]);
         assert_eq!(s.game.rng, rng);
         assert_same(&s, &replay(&s));
     }

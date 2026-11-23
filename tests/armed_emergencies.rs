@@ -77,6 +77,13 @@ fn city(game: &mut Game, owner: u32, plot: u32) -> CityId {
     let p = game.players.get_mut(owner).unwrap();
     p.cities.push(id);
     p.capital.get_or_insert(id);
+    if p.kind == PlayerKind::CityState {
+        p.capital_identity
+            .get_or_insert(c6_sim::capital::CapitalIdentity {
+                first_founded_plot: plot,
+                domination_city: id,
+            });
+    }
     let center = game.districts.insert(District {
         city: id,
         kind: "city_center".into(),
@@ -195,11 +202,12 @@ fn normal_citystate_capture_enters_external_ballots_and_liberation_awards_once()
         .unwrap()
         .envoys
         .insert(PlayerId(4), 2);
+    d::grant_envoys(&rules, &mut game, PlayerId(2), PlayerId(4), 1);
     game.players
         .get_mut(PlayerId(2))
         .unwrap()
         .envoys
-        .insert(PlayerId(4), 1);
+        .remove(&PlayerId(4));
     let conqueror = unit(&mut game, 0, "tank", 1);
     game.diplomacy.relation_mut(PlayerId(0), PlayerId(4)).at_war = true;
     visibility::refresh_visibility(&rules, &mut game);
@@ -229,6 +237,10 @@ fn normal_citystate_capture_enters_external_ballots_and_liberation_awards_once()
         .iter()
         .position(|o| matches!(o.kind, EmergencyKind::CityState { .. }))
         .unwrap();
+    assert_eq!(
+        sim.game.systems.congress.opportunities[opportunity].eligible_proposers,
+        [PlayerId(1), PlayerId(2)]
+    );
     // Capture clears current assignments. Both former Envoy senders can still vote.
     sim.game.players.get_mut(PlayerId(4)).unwrap().alive = false;
     for actor in [PlayerId(1), PlayerId(2)] {
@@ -241,7 +253,7 @@ fn normal_citystate_capture_enters_external_ballots_and_liberation_awards_once()
                 .contains_key(&PlayerId(4))
         );
     }
-    let index = propose(&rules, &mut sim.game, 1, opportunity);
+    let index = propose(&rules, &mut sim.game, 2, opportunity);
     assert_eq!(
         sim.game.systems.congress.competitions[index].invited,
         vec![PlayerId(1), PlayerId(2)]
@@ -1025,12 +1037,13 @@ fn military_healing_prize_reaches_round_recovery_in_target_territory() {
     let liberated = city(&mut game, 1, 10);
     city(&mut game, 0, 200);
     city(&mut game, 1, 50);
+    city(&mut game, 2, 70);
     let continent = c6_sim::geography::ContinentId(0);
     game.systems
         .geography
         .continent_names
         .insert(continent, "Pangaea".into());
-    for plot in [PlotId(10), PlotId(50)] {
+    for plot in [PlotId(10), PlotId(50), PlotId(70)] {
         game.systems.geography.continents.insert(plot, continent);
     }
     c6_sim::engine::transfer_city(&rules, &mut game, liberated, PlayerId(0)).unwrap();
@@ -1439,24 +1452,35 @@ fn military_electorate_uses_current_contact_cities_teams_and_diplomacy() {
     let sponsor = PlayerId(1);
     let newcomer = PlayerId(2);
     let ally = PlayerId(3);
-    let emergency_city = city(&mut game, 0, 10);
+    let emergency_city = city(&mut game, 1, 10);
+    c6_sim::engine::transfer_city(&rules, &mut game, emergency_city, target).unwrap();
     city(&mut game, 1, 20);
     city(&mut game, 2, 30);
     city(&mut game, 3, 40);
     let continent = c6_sim::geography::ContinentId(0);
     game.systems.geography.continents.extend([
         (PlotId(10), continent),
-        (PlotId(20), c6_sim::geography::ContinentId(1)),
+        (PlotId(20), continent),
         (PlotId(30), continent),
         (PlotId(40), continent),
     ]);
     game.players.get_mut(target).unwrap().met.remove(&target);
     game.players.get_mut(newcomer).unwrap().met.remove(&target);
     c::city_captured(&rules, &mut game, emergency_city, sponsor, target);
+    assert_eq!(
+        game.systems.congress.opportunities[0].eligible_proposers,
+        [sponsor, ally]
+    );
+    let request = c::Command::Emergency(E::Propose { opportunity: 0 });
+    game.players.get_mut(newcomer).unwrap().met.insert(target);
+    assert!(c::validate(&rules, &game, newcomer, &request).is_err());
+    game.players.get_mut(sponsor).unwrap().met.remove(&target);
+    assert!(c::validate(&rules, &game, sponsor, &request).is_err());
+    game.players.get_mut(sponsor).unwrap().met.insert(target);
+    game.diplomacy.relation_mut(sponsor, target).friendship = true;
     decision(&rules, &mut game, sponsor.0, E::Propose { opportunity: 0 });
     game.turn += 1;
     c::on_round(&rules, &mut game);
-    game.players.get_mut(newcomer).unwrap().met.insert(target);
     let mut teammate = game.clone();
     teammate.players.get_mut(target).unwrap().team = Some(7);
     teammate.players.get_mut(ally).unwrap().team = Some(7);
@@ -1495,4 +1519,66 @@ fn military_electorate_uses_current_contact_cities_teams_and_diplomacy() {
         [newcomer]
     );
     assert!(!competition.scores.contains_key(&target));
+}
+
+#[test]
+fn elimination_removes_a_saved_sponsor_even_after_actual_liberation() {
+    let (rules, mut game) = fixture();
+    game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Diplomacy]);
+    let [target, eliminated, victim, other] = [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)];
+    city(&mut game, target.0, 100);
+    let occupied = city(&mut game, victim.0, 10);
+    city(&mut game, victim.0, 20);
+    city(&mut game, other.0, 30);
+    let last_city = city(&mut game, eliminated.0, 2);
+    game.cities.get_mut(last_city).unwrap().hp = 1;
+    let continent = c6_sim::geography::ContinentId(0);
+    game.systems
+        .geography
+        .continent_names
+        .insert(continent, "Pangaea".into());
+    for plot in [2, 10, 20, 30] {
+        game.systems
+            .geography
+            .continents
+            .insert(PlotId(plot), continent);
+    }
+    c6_sim::engine::transfer_city(&rules, &mut game, occupied, target).unwrap();
+    c::city_captured(&rules, &mut game, occupied, victim, target);
+    assert_eq!(
+        game.systems.congress.opportunities[0].eligible_proposers,
+        [eliminated, victim, other]
+    );
+
+    let attacker = unit(&mut game, target.0, "tank", 1);
+    game.diplomacy.relation_mut(target, eliminated).at_war = true;
+    visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = restore(&rules, game);
+    sim.execute(
+        target,
+        Command::Attack {
+            mode: c6_sim::engine::AttackMode::Melee,
+            attacker,
+            target: AttackTarget::City(last_city),
+        },
+    )
+    .unwrap();
+    assert!(!sim.game.players.get(eliminated).unwrap().alive);
+    sim.execute(
+        target,
+        Command::System(SystemCommand::ResolveCapturedCity {
+            city: last_city,
+            disposition: c6_sim::systems::CaptureDisposition::Liberate,
+        }),
+    )
+    .unwrap();
+    assert!(sim.game.players.get(eliminated).unwrap().alive);
+    assert_eq!(sim.game.systems.congress.opportunities.len(), 1);
+    assert_eq!(
+        sim.game.systems.congress.opportunities[0].eligible_proposers,
+        [victim, other]
+    );
+    let proposal = c::Command::Emergency(E::Propose { opportunity: 0 });
+    assert!(c::validate(&rules, &sim.game, eliminated, &proposal).is_err());
+    assert!(c::validate(&rules, &sim.game, other, &proposal).is_ok());
 }

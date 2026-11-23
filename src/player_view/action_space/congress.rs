@@ -47,6 +47,7 @@ mod tests {
             expires: game.turn + 10,
             proposed: false,
             eligible_proposers: vec![actor],
+            trigger_plot: None,
         });
         for started in [false, true] {
             state.competitions.push(Competition {

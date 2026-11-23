@@ -3097,9 +3097,10 @@ fn congress_religion_resolution_controls_combat_and_foreign_condemnation() {
 fn active_spread_reports_actual_actor_when_converting_a_holy_city() {
     use c6_sim::congress::EmergencyKind;
     let (r, mut g, a, b) = fixture();
+    let [founder, victim] = [PlayerId(0), PlayerId(1)];
     let faith = found(&r, &mut g, a);
     let rival = g.world.religions.insert(Religion {
-        founder: PlayerId(1),
+        founder: victim,
         name: "Rival".into(),
         beliefs: Default::default(),
         holy_city: Some(b),
@@ -3107,9 +3108,17 @@ fn active_spread_reports_actual_actor_when_converting_a_holy_city() {
     let actor = g.players.insert(Player {
         alive: true,
         kind: PlayerKind::Major,
+        met: [founder].into(),
         ..Default::default()
     });
-    g.players.get_mut(actor).unwrap().visible.insert(PlotId(11));
+    let actor_faith = g.world.religions.insert(Religion {
+        founder: actor,
+        ..Default::default()
+    });
+    let actor_state = g.players.get_mut(actor).unwrap();
+    actor_state.visible.insert(PlotId(11));
+    actor_state.religion = Some(actor_faith);
+    g.players.get_mut(victim).unwrap().met.insert(founder);
     let c = g.cities.get_mut(b).unwrap();
     c.population = 1;
     c.religious_pressure = [(rival, 10)].into();
@@ -3122,7 +3131,22 @@ fn active_spread_reports_actual_actor_when_converting_a_holy_city() {
     assert!(religion::validate(&r, &g, actor, &spread).is_ok());
     religion::apply(&r, &mut g, actor, spread);
     assert_eq!(religion::majority(g.cities.get(b).unwrap()), Some(faith));
-    assert!(g.systems.congress.opportunities.iter().any(|o|matches!(o.kind,EmergencyKind::Religious{city,victim,aggressor,religion}if city==b&&victim==PlayerId(1)&&aggressor==actor&&religion==faith)));
+    let conversion = g.systems.diplomacy.conversions.last().unwrap();
+    assert_eq!(
+        (conversion.by, conversion.victim, conversion.city),
+        (actor, victim, b)
+    );
+    let opportunity = &g.systems.congress.opportunities[0];
+    assert_eq!(
+        opportunity.kind,
+        EmergencyKind::Religious {
+            victim,
+            aggressor: founder,
+            city: b,
+            religion: faith,
+        }
+    );
+    assert_eq!(opportunity.eligible_proposers, [victim, actor]);
 }
 
 #[test]
