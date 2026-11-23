@@ -384,12 +384,19 @@ fn projectors_on_adjacent_plots(
     open: impl FnOnce() -> bool,
 ) -> bool {
     let mut neighbors = [PlotId(0); 6];
-    geometry
-        .neighbors_into(to, &mut neighbors)
-        .iter()
-        .copied()
-        .find(|&plot| projects(plot))
-        .is_some_and(|plot| !(exception == Some(plot) && open()))
+    let mut controlled = false;
+    for &plot in geometry.neighbors_into(to, &mut neighbors) {
+        if projects(plot) {
+            if exception == Some(plot) {
+                return !open();
+            }
+            controlled = true;
+            if exception.is_none() {
+                break;
+            }
+        }
+    }
+    controlled
 }
 
 fn stock_truth_zone_of_control(

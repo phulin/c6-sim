@@ -681,6 +681,34 @@ mod tests {
     }
 
     #[test]
+    fn later_destination_projector_overrides_an_earlier_projector_when_the_step_has_room() {
+        let geometry = HexGeometry::new(5, 5, false).unwrap();
+        let step = PlotId(12);
+        let neighbors = geometry.neighbors(step);
+        let first = neighbors[0];
+        let destination = *neighbors.last().unwrap();
+        let controls_step = |plot| plot == first || plot == destination;
+        assert!(!projectors_on_adjacent_plots(
+            geometry,
+            (step, Some(destination)),
+            controls_step,
+            || true
+        ));
+        assert!(projectors_on_adjacent_plots(
+            geometry,
+            (step, Some(destination)),
+            controls_step,
+            || false
+        ));
+        assert!(projectors_on_adjacent_plots(
+            geometry,
+            (step, None),
+            controls_step,
+            || unreachable!()
+        ));
+    }
+
+    #[test]
     fn borrowed_navigation_resolves_disclosed_zone_of_control_and_ignores_hidden_units() {
         let (rules, mut game, from, to) = fixture();
         let id = unit(&mut game, ACTOR, "builder", from);
