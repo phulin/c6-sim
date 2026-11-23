@@ -888,16 +888,12 @@ fn pending_accession_simulator() -> (c6_sim::Simulator, CityId) {
 #[test]
 fn stock_free_city_joins_the_defeated_major_with_the_largest_total() {
     let (mut sim, target) = pending_accession_simulator();
-    let previous_active = sim.game.active_player;
-    let units = sim.game.players.get(RIVAL).unwrap().units.clone();
-    sim.game.active_player = RIVAL;
-    for unit in units {
-        sim.execute(RIVAL, c6_sim::Command::DisbandUnit { unit })
-            .unwrap();
-    }
-    sim.game.active_player = previous_active;
     let game = &mut sim.game;
-    game.players.get_mut(RIVAL).unwrap().alive = false;
+    let rival = game.players.get_mut(RIVAL).unwrap();
+    rival.alive = false;
+    for unit in std::mem::take(&mut rival.units) {
+        game.units.remove(unit).unwrap();
+    }
     let free = game.players.insert(Player {
         kind: PlayerKind::FreeCities,
         alive: true,
