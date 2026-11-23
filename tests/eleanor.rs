@@ -893,6 +893,8 @@ fn stock_free_city_joins_the_defeated_major_with_the_largest_total() {
     rival.alive = false;
     for unit in std::mem::take(&mut rival.units) {
         game.units.remove(unit).unwrap();
+        game.systems.geography.unit_gifts.remove(&unit);
+        game.systems.geography.fjord_visits.remove(&unit);
     }
     let free = game.players.insert(Player {
         kind: PlayerKind::FreeCities,
