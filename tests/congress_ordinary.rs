@@ -691,17 +691,22 @@ fn deforestation_pays_real_gold_and_blocks_builder_and_observed_placement_until_
     );
     let production = Production::District {
         kind: "campus".into(),
-        plot, layout: Default::default() };
+        plot,
+        layout: Default::default(),
+    };
     assert!(
         c6_sim::query::can_produce(&simulator.rules, &simulator.game, id, &production).is_err()
     );
     visibility::refresh_visibility(&simulator.rules, &mut simulator.game);
-    let view = visibility::observe_with_rules(&simulator.rules, &simulator.game, ACTOR).unwrap();
-    let space = c6_sim::action_space::from_observation(&simulator.rules, &view);
-    assert!(!space.contains(&EngineCommand::SetProduction {
-        city: id,
-        production: production.clone()
-    }));
+    let view = simulator.player_view().unwrap();
+    assert!(
+        !view
+            .allows(&EngineCommand::SetProduction {
+                city: id,
+                production: production.clone()
+            })
+            .unwrap()
+    );
     expire(&mut simulator.game);
     assert!(
         simulator
@@ -814,14 +819,16 @@ fn religion_ballot_allows_peace_condemnation_with_real_favor_and_removal() {
         Target::Religion(faith),
         Side::B,
     );
+    let rules = Arc::new(rules);
     let availability = |game: &Game| {
-        let view = visibility::observe_with_rules(&rules, game, ACTOR).unwrap();
-        assert!(
-            view.units
-                .iter()
-                .any(|(id, u)| *id == missionary && u.owned.is_none())
-        );
-        religion::action_options(&rules, &view)
+        let simulator = Simulator {
+            rules: Arc::clone(&rules),
+            game: game.clone(),
+        };
+        let view = simulator.player_view().unwrap();
+        assert!(view.owned_unit(missionary).is_none());
+        assert!(visibility::unit_visible(&rules, game, ACTOR, missionary));
+        view.religion_unit_options(military)
             .into_iter()
             .find_map(|family| match family.choices {
                 ActionFamily::Religion(commands) if commands.contains(&condemn) => {

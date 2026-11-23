@@ -8,6 +8,7 @@ use c6_sim::{
     engine::{Command as EngineCommand, Simulator},
     ids::*,
     model::*,
+    player_view::ConstructionMethod,
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
@@ -748,9 +749,7 @@ fn timed_effects_change_real_unit_stats_and_production_validation() {
 }
 
 #[test]
-fn construction_facts_project_active_building_bans() {
-    use c6_sim::query::construction::{PurchaseItem, observe_facts};
-
+fn active_building_bans_block_construction_choices_until_expiry() {
     let (rules, mut game) = fixture();
     let coal = "coal_power_plant";
     assert!(rules.buildings.contains_key(coal));
@@ -775,22 +774,78 @@ fn construction_facts_project_active_building_bans() {
         },
     ];
 
-    assert!(rules.buildings.values().any(|def| def.district == "campus"));
+    let actor = game.active_player;
+    let center = game
+        .units
+        .get(game.players.get(actor).unwrap().units[0])
+        .unwrap()
+        .plot;
+    let city = game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot: center,
+        population: 7,
+        territory: [center].into(),
+        ..Default::default()
+    });
+    let owner = game.players.get_mut(actor).unwrap();
+    owner.cities.push(city);
+    owner
+        .technologies
+        .extend(rules.technologies.keys().cloned());
+    owner.civics.extend(rules.civics.keys().cloned());
+    let tile = game.board.get_mut(center).unwrap();
+    tile.owner = Some(actor);
+    tile.city = Some(city);
+    for ((kind, buildings), plot) in [
+        ("campus", &[][..]),
+        ("industrial_zone", &["workshop", "factory"][..]),
+        ("holy_site", &[][..]),
+    ]
+    .into_iter()
+    .zip(game.board.neighbors(center))
+    {
+        let district = game.districts.insert(District {
+            city,
+            plot,
+            kind: kind.into(),
+            buildings: buildings
+                .iter()
+                .map(|building| (*building).into())
+                .collect(),
+            ..Default::default()
+        });
+        let city = game.cities.get_mut(city).unwrap();
+        city.districts.push(district);
+        city.territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.district = Some(district);
+    }
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
     for turn in [0, 3, 5] {
-        game.turn = turn;
-        let facts = observe_facts(&rules, &game, PlayerId(0));
-        assert!(facts.cities.is_empty());
-        assert!(facts.blocked_projects.is_empty());
-        let expected = rules
-            .buildings
-            .iter()
-            .filter_map(|(kind, def)| {
-                let banned = (def.district == "campus" && turn < 3) || (kind == coal && turn < 5);
-                let item = Production::Building(kind.clone());
-                assert_eq!(production_allowed(&rules, &game, &item), !banned);
-                banned.then(|| PurchaseItem::Building(kind.clone()))
-            })
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(facts.blocked_production, expected);
+        sim.game.turn = turn;
+        let view = sim.player_view().unwrap();
+        for (kind, def) in &sim.rules.buildings {
+            let banned = (def.district == "campus" && turn < 3) || (kind == coal && turn < 5);
+            let item = Production::Building(kind.clone());
+            assert_eq!(production_allowed(&sim.rules, &sim.game, &item), !banned);
+        }
+        for (kind, banned) in [("library", turn < 3), (coal, turn < 5), ("shrine", false)] {
+            let result = view.assess_construction(
+                city,
+                &Production::Building(kind.into()),
+                ConstructionMethod::Select,
+            );
+            if banned {
+                assert_eq!(result.unwrap_err(), "production blocked by world congress");
+            } else {
+                assert!(result.is_ok(), "{kind} {result:?}");
+            }
+        }
     }
 }

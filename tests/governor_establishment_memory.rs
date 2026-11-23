@@ -275,8 +275,8 @@ fn snapshots_queries_rejected_commands_and_legacy_history() {
         )
         .is_err()
     );
-    let observation = c6_sim::visibility::observe(&s.rules, &s.game, A).unwrap();
-    let g = &observation.player.governors[0];
+    let observation = d::observe_governors_citystates(&s.rules, &s.game, A);
+    let g = &observation.governors[0];
     assert_eq!(g.return_establishment_delay(home, s.game.turn).unwrap(), 1);
     assert_eq!(s.snapshot_json().unwrap(), before);
     // Governor's compatibility contract independently of snapshot registry layout.
@@ -410,15 +410,10 @@ fn amani_foreign_envoys_war_recall_and_hidden_history() {
     Simulator::new(s.rules.clone(), s.game.clone()).unwrap();
     let json = s.snapshot_json().unwrap();
     Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
-    // Both observation paths agree, using existing actor knowledge/visibility.
     let exposed_history = |s: &Simulator| {
-        let base = c6_sim::visibility::observe(&s.rules, &s.game, A).unwrap();
-        let domain = d::observe_governors_citystates(&s.rules, &s.game, A);
-        assert_eq!(
-            base.player.governors[0].established_departures,
-            domain.governors[0].established_departures
-        );
-        base.player.governors[0].established_departures.clone()
+        d::observe_governors_citystates(&s.rules, &s.game, A).governors[0]
+            .established_departures
+            .clone()
     };
     let historical = s.game.players.get(A).unwrap().known_plots[&plot].clone();
     s.game.players.get_mut(A).unwrap().visible.insert(plot);

@@ -411,15 +411,12 @@ fn government_generic_modifiers_policy_effects_and_earned_legacy_are_inactive() 
         s.game.systems.ordinary_content.legacy_cards[&actor].contains("gov_classical_republic")
     );
     assert!(ordinary_content::policy_allowed(&s.rules, &s.game, actor, "god_king").is_err());
-    let view = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, actor).unwrap();
     assert!(
-        !c6_sim::action_space::from_observation(&s.rules, &view)
-            .families
-            .iter()
-            .any(|f| matches!(
-                f.choices,
-                c6_sim::action_space::ActionFamily::PolicyLoadout(_)
-            ))
+        s.player_view()
+            .unwrap()
+            .policy_loadout_options()
+            .unwrap()
+            .is_none()
     );
     for _ in 0..3 {
         end(&mut s);

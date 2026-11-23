@@ -38,8 +38,7 @@ fn slot(sim: &mut Simulator, keys: &[&str]) {
     definition.diplomatic_slots = 0;
     definition.wildcard_slots = keys.len() as u32;
     sim.game.players.get_mut(actor).unwrap().free_configuration = true;
-    let observation = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    let loadout = observation.domains.ordinary_content.unwrap();
+    let loadout = ordinary_content::policy_loadout(&sim.rules, &sim.game, actor).unwrap();
     for key in keys {
         let card = loadout.cards.iter().find(|card| card.key == *key).unwrap();
         assert_eq!(card.unavailable_reason, None, "{key}");

@@ -11,6 +11,7 @@ use c6_sim::{
     model::*,
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value, plot_policy_modifiers},
     ordinary_content::{self, PolicyEffect},
+    player_view::ConstructionMethod,
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -663,12 +664,14 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
     assert!(s.execute(PlayerId(0), command.clone()).is_err());
     assert_eq!(before, s.snapshot_json().unwrap());
     s.game.players.get_mut(PlayerId(0)).unwrap().gold = cost;
-    let obs = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    assert!(
-        serde_json::to_string(&obs)
+    let view = s.player_view().unwrap();
+    assert_eq!(
+        view.assess_construction(c, &item, ConstructionMethod::Purchase(Currency::Gold))
             .unwrap()
-            .contains(&cost.to_string())
+            .purchase_cost,
+        Some(cost)
     );
+    assert!(view.allows(&command).unwrap());
     s.execute(PlayerId(0), command).unwrap();
     assert_eq!(s.game.players.get(PlayerId(0)).unwrap().gold, 0);
     assert!(
@@ -734,7 +737,7 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
 }
 #[test]
 fn grand_masters_chapel_quotes_follow_pillage_across_cities() {
-    use c6_sim::query::construction::{PurchaseItem, observe_facts};
+    use c6_sim::engine::Currency;
 
     let (mut s, capital, plots) = fixture(Ruleset::stock());
     let actor = s.game.active_player;
@@ -755,8 +758,8 @@ fn grand_masters_chapel_quotes_follow_pillage_across_cities() {
         .buildings
         .install("grand_masters_chapel".into());
     let item = Production::Unit("warrior".into());
-    let key = PurchaseItem::Unit("warrior".into());
     let base = s.rules.units["warrior"].cost * 2;
+    s.game.players.get_mut(actor).unwrap().faith = base;
 
     for pillaged in [false, true] {
         s.game
@@ -765,16 +768,27 @@ fn grand_masters_chapel_quotes_follow_pillage_across_cities() {
             .unwrap()
             .buildings
             .set_pillaged("grand_masters_chapel", pillaged);
-        let facts = observe_facts(&s.rules, &s.game, actor);
+        let view = s.player_view().unwrap();
         for (city, cost) in [(capital, base), (other, base * 80 / 100)] {
-            let prices = &facts.cities[&city].prices[&key];
-            assert_eq!(prices.faith, (!pillaged).then_some(cost));
+            let faith = view.assess_construction(
+                city,
+                &item,
+                ConstructionMethod::Purchase(Currency::Faith),
+            );
+            if pillaged {
+                assert!(faith.is_err());
+            } else {
+                assert_eq!(faith.unwrap().purchase_cost, Some(cost));
+            }
             assert_eq!(
-                prices.faith,
+                (!pillaged).then_some(cost),
                 query::purchase_cost(&s.rules, &s.game, actor, city, &item, true)
             );
+            let gold = view
+                .assess_construction(city, &item, ConstructionMethod::Purchase(Currency::Gold))
+                .unwrap();
             assert_eq!(
-                prices.gold,
+                gold.purchase_cost,
                 query::purchase_cost(&s.rules, &s.game, actor, city, &item, false)
             );
         }

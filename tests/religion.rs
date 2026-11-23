@@ -1,4 +1,5 @@
 use c6_sim::{
+    Simulator,
     content::stock_ruleset,
     ids::*,
     model::*,
@@ -7,6 +8,8 @@ use c6_sim::{
     systems,
     yields::Yields,
 };
+use std::sync::Arc;
+
 fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
     let mut r = stock_ruleset();
     religion::install_rules(&mut r);
@@ -127,8 +130,7 @@ fn choices_are_explicit_unique_and_faith_is_spent() {
 }
 #[test]
 fn spread_consumes_last_charge_and_hides_unknown_targets() {
-    use c6_sim::{Command as EngineCommand, Simulator, engine::Error, systems::SystemCommand};
-    use std::sync::Arc;
+    use c6_sim::{Command as EngineCommand, engine::Error, systems::SystemCommand};
 
     let (r, mut g, a, b) = fixture();
     let actor = PlayerId(0);
@@ -200,8 +202,7 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
 
 #[test]
 fn guru_heal_restores_nearby_friendly_units_of_its_religion_and_spends_charges() {
-    use c6_sim::{Command as EngineCommand, Simulator, systems::SystemCommand};
-    use std::sync::Arc;
+    use c6_sim::{Command as EngineCommand, systems::SystemCommand};
 
     let (rules, mut game, city, foreign_city) = fixture();
     let (actor, ally) = (PlayerId(0), PlayerId(1));
@@ -264,6 +265,7 @@ fn guru_heal_observation_preserves_private_ally_religion_and_visibility() {
 
     let (rules, mut game, city, _) = fixture();
     let (actor, ally) = (PlayerId(0), PlayerId(1));
+    let rules = Arc::new(rules);
     let faith = found(&rules, &mut game, city);
     let adjacent = PlotId(11);
     let allied = add_unit(&mut game, ally, adjacent, "missionary", Some(faith), 3);
@@ -279,8 +281,11 @@ fn guru_heal_observation_preserves_private_ally_religion_and_visibility() {
             religion::legal_commands(&rules, game, actor).contains(&command),
             legal
         );
-        let view = c6_sim::visibility::observe_with_rules(&rules, game, actor).unwrap();
-        religion::action_options(&rules, &view)
+        let sim = Simulator {
+            rules: Arc::clone(&rules),
+            game: game.clone(),
+        };
+        sim.player_view().unwrap().religion_unit_options(guru)
             .into_iter()
             .find(|option| {
                 matches!(&option.choices, ActionFamily::Religion(commands) if commands.contains(&command))
@@ -322,11 +327,10 @@ fn guru_heal_observation_preserves_private_ally_religion_and_visibility() {
 #[test]
 fn spread_from_a_city_center_requires_current_ownership() {
     use c6_sim::{
-        Command as EngineCommand, Simulator,
+        Command as EngineCommand,
         action_space::{ActionFamily, Availability},
         systems::SystemCommand,
     };
-    use std::sync::Arc;
 
     let (rules, mut game, city, _) = fixture();
     let actor = PlayerId(0);
@@ -362,9 +366,9 @@ fn spread_from_a_city_center_requires_current_ownership() {
             religion::legal_commands(&sim.rules, &sim.game, actor).contains(&command),
             expected,
         );
-        let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        let view = sim.player_view().unwrap();
         assert_eq!(
-            religion::action_options(&sim.rules, &view)
+            view.religion_unit_options(unit)
                 .iter()
                 .find(|option| {
                     matches!(&option.choices, ActionFamily::Religion(commands) if commands.contains(&command))
@@ -487,7 +491,6 @@ fn checked_theological_combat_uses_live_unit_modifier_sources_once() {
         modifier::{Condition, Effect, Modifier, Target},
         systems::SystemCommand,
     };
-    use std::sync::Arc;
 
     let (mut rules, mut game, attacker, defender) = theological_combat_fixture();
     let (actor, rival) = (PlayerId(0), PlayerId(1));
@@ -634,7 +637,7 @@ fn checked_theological_combat_uses_live_unit_modifier_sources_once() {
 
 #[track_caller]
 fn check_theological_engagement(
-    rules: &c6_sim::rules::Ruleset,
+    rules: &Arc<c6_sim::rules::Ruleset>,
     game: &mut Game,
     command: &Command,
     expected: bool,
@@ -642,8 +645,14 @@ fn check_theological_engagement(
     use c6_sim::action_space::{ActionFamily, Availability};
     let actor = PlayerId(0);
     c6_sim::visibility::refresh_visibility(rules, game);
-    let observation = c6_sim::visibility::observe_with_rules(rules, game, actor).unwrap();
-    let options = religion::action_options(rules, &observation);
+    let sim = Simulator {
+        rules: Arc::clone(rules),
+        game: game.clone(),
+    };
+    let Command::TheologicalCombat { attacker, .. } = command else {
+        panic!("expected a theological combat command");
+    };
+    let options = sim.player_view().unwrap().religion_unit_options(*attacker);
     let option = options.iter().find(|family| {
         matches!(&family.choices, ActionFamily::Religion(commands) if commands.contains(command))
     });
@@ -669,12 +678,12 @@ fn check_theological_engagement(
 #[test]
 fn theology_requires_the_direct_terrain_price_and_a_distinct_adjacent_tile() {
     use c6_sim::{
-        Command as EngineCommand, MovementPoints, RouteTier, Simulator, engine::Error,
+        Command as EngineCommand, MovementPoints, RouteTier, engine::Error,
         systems::SystemCommand,
     };
-    use std::sync::Arc;
 
     let (rules, mut game, attacker, defender) = theological_combat_fixture();
+    let rules = Arc::new(rules);
     let actor = PlayerId(0);
     let from = PlotId(10);
     let to = PlotId(11);
@@ -693,7 +702,7 @@ fn theology_requires_the_direct_terrain_price_and_a_distinct_adjacent_tile() {
     );
     assert_eq!(serde_json::to_value(&game).unwrap(), before);
     let mut sim = Simulator {
-        rules: Arc::new(rules.clone()),
+        rules: Arc::clone(&rules),
         game: game.clone(),
     };
     let checked = EngineCommand::System(SystemCommand::Religion(command.clone()));
@@ -727,10 +736,11 @@ fn theology_requires_the_direct_terrain_price_and_a_distinct_adjacent_tile() {
 fn theology_shore_attacks_require_embarkation_and_advance_on_defeat() {
     use c6_sim::{
         MovementPoints,
-        engine::{self, Simulator},
+        engine,
         systems::SystemCommand,
     };
     let (rules, mut game, attacker, defender) = theological_combat_fixture();
+    let rules = Arc::new(rules);
     let from = PlotId(10);
     let to = PlotId(11);
     let actor = PlayerId(0);
@@ -771,7 +781,7 @@ fn theology_shore_attacks_require_embarkation_and_advance_on_defeat() {
         candidate.units.get_mut(defender).unwrap().embarked = embarked_after;
         check_theological_engagement(&rules, &mut candidate, &command, true);
         let mut sim = Simulator {
-            rules: std::sync::Arc::new(rules.clone()),
+            rules: Arc::clone(&rules),
             game: candidate,
         };
         let report = sim

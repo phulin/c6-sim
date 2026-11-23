@@ -2,7 +2,7 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
-    Command, MovementPoints, Simulator, action_space,
+    Command, MovementPoints, Simulator,
     culture::{self, Class, Payment},
     engine::{Error, Obligation},
     ids::{PlayerId, PlotId},
@@ -307,12 +307,7 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     assert!(
         ordinary_content::active_policy_keys(&s.rules, &s.game, A).any(|key| key == "god_king")
     );
-    let observation = visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
-    assert!(!ordinary_content::observed_policy_active(
-        &observation,
-        policy
-    ));
-    let view = observation.domains.ordinary_content.as_ref().unwrap();
+    let view = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
     assert!(view.current.contains(policy));
     assert!(view.repair_required);
     assert_eq!(
@@ -328,12 +323,12 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     assert_eq!(policy_quote.gold_cost, 0);
     assert!(!policy_quote.free_opportunity);
     assert!(view.government_quote.as_ref().unwrap().gold_cost > 0);
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
-    let space = action_space::from_observation(&s.rules, &observation);
+    let choices = s.player_view().unwrap();
+    assert!(choices.obligations().contains(&Obligation::PolicyLoadout));
     let expired = loadout("urban_planning", policy);
     let replacement = loadout("god_king", "urban_planning");
-    assert!(!space.contains(&expired));
-    assert!(space.contains(&replacement));
+    assert!(!choices.allows(&expired).unwrap());
+    assert!(choices.allows(&replacement).unwrap());
     assert!(matches!(s.execute(A, expired), Err(Error::Invalid(reason)) if reason == CLOSED_RACE));
     assert_eq!(s.snapshot_json().unwrap(), snapshot);
     s.execute(A, replacement).unwrap();
@@ -381,8 +376,7 @@ fn stock_removed_card_is_observable_but_cannot_be_selected_atomically() {
         ordinary_content::policy_allowed(&s.rules, &s.game, A, "meritocracy"),
         Err(reason.clone())
     );
-    let observation = visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
-    let loadout = observation.domains.ordinary_content.as_ref().unwrap();
+    let loadout = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
     let card = loadout
         .cards
         .iter()
@@ -390,7 +384,10 @@ fn stock_removed_card_is_observable_but_cannot_be_selected_atomically() {
         .unwrap();
     assert_eq!(card.unavailable_reason.as_deref(), Some(reason.as_str()));
     assert!(
-        !action_space::from_observation(&s.rules, &observation).contains(&command("meritocracy"))
+        !s.player_view()
+            .unwrap()
+            .allows(&command("meritocracy"))
+            .unwrap()
     );
     assert!(s.validate(A, &command("meritocracy")).is_err());
     assert!(s.execute(A, command("meritocracy")).is_err());
@@ -416,13 +413,12 @@ fn restored_removed_card_has_no_fresh_effects_and_external_policy_repairs_it() {
         ordinary_content::active_policy_effects(&s.rules, &s.game, A).count(),
         s.rules.policies["discipline"].effects.len()
     );
-    let observation = visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
-    let loadout = observation.domains.ordinary_content.as_ref().unwrap();
+    let loadout = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
     assert!(loadout.current.contains("meritocracy"));
     assert!(loadout.repair_required);
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
-    let space = action_space::from_observation(&s.rules, &observation);
-    assert!(space.contains(&command("god_king")));
+    let choices = s.player_view().unwrap();
+    assert!(choices.obligations().contains(&Obligation::PolicyLoadout));
+    assert!(choices.allows(&command("god_king")).unwrap());
     assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
     let mut without_card = s.game.clone();
     without_card

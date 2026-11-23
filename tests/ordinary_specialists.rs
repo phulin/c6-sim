@@ -1,6 +1,5 @@
 use crate::owner_activation::next_activation;
 use c6_sim::{
-    action_space::{self, ActionFamily, Availability},
     city_economy::{self as economy, Command as Economy},
     engine::{Command, Simulator},
     ids::*,
@@ -204,12 +203,9 @@ fn automatic_jobs_follow_focus_and_locks_and_resume_when_override_is_cleared() {
         district: campus,
         count: 0,
     };
-    let command = Command::System(SystemCommand::CityEconomy(zero.clone()));
-    let observation = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(action_space::from_observation(&sim.rules, &observation)
-        .families
-        .iter()
-        .any(|f| matches!(&f.choices, ActionFamily::CityEconomy(commands) if commands.contains(&zero))));
+    let command = Command::System(SystemCommand::CityEconomy(zero));
+    let view = sim.player_view().unwrap();
+    assert!(view.city_economy_options(city).contains(&command));
     assert!(sim.decision().legal_commands.contains(&command));
     assign(&mut sim, actor, city, campus, 0);
     assert!(sim.validate(actor, &command).is_err());
@@ -246,11 +242,8 @@ fn automatic_jobs_follow_focus_and_locks_and_resume_when_override_is_cleared() {
         district: campus,
     };
     let command = Command::System(SystemCommand::CityEconomy(clear.clone()));
-    let observation = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(action_space::from_observation(&sim.rules, &observation)
-        .families
-        .iter()
-        .any(|f| matches!(&f.choices, ActionFamily::CityEconomy(commands) if commands.contains(&clear))));
+    let view = sim.player_view().unwrap();
+    assert!(view.city_economy_options(city).contains(&command));
     assert!(economy::legal_commands(&sim.rules, &sim.game, actor).contains(&clear));
     assert!(sim.decision().legal_commands.contains(&command));
     sim.execute(actor, command.clone()).unwrap();
@@ -620,25 +613,16 @@ fn observed_choices_match_authoritative_validation_and_reject_atomically_without
     );
     assign(&mut sim, actor, city, d, 2);
     let rng = sim.game.rng.clone();
-    let observation = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    let choices = action_space::from_observation(&sim.rules, &observation)
-        .families
-        .into_iter()
-        .filter(|f| f.availability == Availability::Known)
-        .flat_map(|f| match f.choices {
-            ActionFamily::CityEconomy(cs) => cs,
-            _ => vec![],
-        })
-        .collect::<Vec<_>>();
+    let choices = sim.player_view().unwrap().city_economy_options(city);
     for count in 0..=4 {
         let e = Economy::AssignSpecialists {
             city,
             district: d,
             count,
         };
-        let command = Command::System(SystemCommand::CityEconomy(e.clone()));
+        let command = Command::System(SystemCommand::CityEconomy(e));
         assert_eq!(
-            choices.contains(&e),
+            choices.contains(&command),
             sim.validate(actor, &command).is_ok(),
             "{count}"
         );
@@ -662,18 +646,15 @@ fn observed_choices_match_authoritative_validation_and_reject_atomically_without
         )
         .is_err()
     );
-    let foreign = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, other).unwrap();
-    assert!(!foreign.city_economy.cities.contains_key(&city));
-    assert!(!foreign.owned_districts.iter().any(|(id, _)| *id == d));
-    let mut missing = observation;
-    missing.owned_districts.retain(|(id, _)| *id != d);
-    let space = action_space::from_observation(&sim.rules, &missing);
-    assert!(
-        space
-            .unavailable_domains
-            .iter()
-            .any(|f| f.domain == action_space::ActionDomain::CityEconomy)
-    );
+    let mut foreign = Simulator {
+        rules: Arc::clone(&sim.rules),
+        game: sim.game.clone(),
+    };
+    foreign.game.active_player = other;
+    let view = foreign.player_view().unwrap();
+    assert!(view.city_economy_state(city).is_none());
+    assert!(view.owned_district(d).is_none());
+    assert!(view.city_economy_options(city).is_empty());
     assert_eq!(sim.game.rng, rng);
 }
 

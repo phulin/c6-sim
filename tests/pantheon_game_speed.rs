@@ -1,11 +1,11 @@
 use c6_sim::{
-    Command, Simulator, action_space,
+    Command, Simulator,
     model::Terrain,
     religion::{self, Command::SelectPantheon},
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
-    visibility::{self, Observation},
+    visibility,
 };
 use std::sync::Arc;
 
@@ -56,12 +56,7 @@ fn pantheon_threshold_and_debit_use_saved_speed() {
         sim.game.players.get_mut(actor).unwrap().faith = cost - 1;
         let before = sim.snapshot_json().unwrap();
         let mut sim = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &before).unwrap();
-        assert!(
-            !sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&command)
-        );
+        assert!(!sim.player_view().unwrap().allows(&command).unwrap());
         let rejection = sim.execute(actor, command.clone()).unwrap_err();
         assert!(
             rejection
@@ -71,17 +66,8 @@ fn pantheon_threshold_and_debit_use_saved_speed() {
         assert_eq!(sim.snapshot_json().unwrap(), before);
 
         sim.game.players.get_mut(actor).unwrap().faith = cost;
-        let decision = sim.decision_frame().unwrap();
-        assert!(decision.action_space().contains(&command));
-        let observation = serde_json::to_value(decision.observation()).unwrap();
-        assert_eq!(
-            observation.get("game_speed_percent"),
-            (percent != 100)
-                .then(|| serde_json::json!(percent))
-                .as_ref()
-        );
-        let observation: Observation = serde_json::from_value(observation).unwrap();
-        assert!(action_space::from_observation(&sim.rules, &observation).contains(&command));
+        assert!(sim.player_view().unwrap().allows(&command).unwrap());
+        assert_eq!(c6_sim::environment::speed_percent(&sim.game), percent);
         assert_eq!(sim.game.players.get(actor).unwrap().pantheon, None);
         assert!(sim.validate(actor, &command).is_ok());
         sim.execute(actor, command).unwrap();
@@ -93,12 +79,7 @@ fn pantheon_threshold_and_debit_use_saved_speed() {
         let before = sim.snapshot_json().unwrap();
         let mut sim = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &before).unwrap();
         let second_choice = select_pantheon("divine_spark");
-        assert!(
-            !sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&second_choice)
-        );
+        assert!(!sim.player_view().unwrap().allows(&second_choice).unwrap());
         assert!(sim.execute(actor, second_choice).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
     }
@@ -131,12 +112,7 @@ fn pantheon_deployment_is_checked_before_the_scaled_debit() {
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
     let command = select_pantheon("religious_settlements");
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
     let before = sim.snapshot_json().unwrap();
     assert!(
         sim.execute(actor, command.clone())
@@ -148,12 +124,7 @@ fn pantheon_deployment_is_checked_before_the_scaled_debit() {
 
     sim.game.board.get_mut(deployment).unwrap().terrain = Terrain::Grassland;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
     let units_before = sim.game.units.len();
     sim.execute(actor, command).unwrap();
     assert_eq!(sim.game.players.get(actor).unwrap().faith, 1);

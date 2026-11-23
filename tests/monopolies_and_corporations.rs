@@ -9,13 +9,13 @@ use c6_sim::{
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{District, Improvement, Production, Terrain, Unit},
     policy::run_self_play,
-    production,
-    rules::{ResourceClass, Ruleset},
+    production, resources,
+    rules::Ruleset,
     setup::{GameConfig, new_game, new_game_with_roster},
     systems::SystemCommand,
-    visibility::{observe_with_rules, refresh_visibility},
+    visibility::refresh_visibility,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 const ACTOR: PlayerId = PlayerId(0);
 
@@ -238,7 +238,7 @@ fn only_opt_in_requires_all_mode_definitions() {
 }
 
 #[test]
-fn observation_counts_connected_luxuries_with_or_without_the_mode() {
+fn monopoly_uses_connected_luxuries_and_suzerainty_only_with_the_mode_enabled() {
     let mut rules = Ruleset::stock();
     rules
         .resources
@@ -302,30 +302,18 @@ fn observation_counts_connected_luxuries_with_or_without_the_mode() {
     );
     game.systems.air.fallout.insert(fallout, game.turn + 1);
 
-    let mut expected: BTreeMap<_, _> = rules
-        .resources
-        .iter()
-        .filter(|(_, def)| def.class == ResourceClass::Luxury)
-        .map(|(key, _)| (key.clone(), 0))
-        .collect();
-    expected.insert("tea".into(), 1);
-    for (enabled, rival_envoys, custom_count) in [(false, 0, 1), (true, 0, 1), (true, 3, 0)] {
+    for (enabled, rival_envoys, gold) in [(false, 0, 0), (true, 0, 2500), (true, 3, 0)] {
         game.systems.culture.corporations.enabled = enabled;
         game.players
             .get_mut(rival)
             .unwrap()
             .envoys
             .insert(city_state, rival_envoys);
-        expected.insert("custom_luxury".into(), custom_count);
-        let facts = observe_with_rules(&rules, &game, ACTOR)
-            .unwrap()
-            .domains
-            .culture
-            .unwrap()
-            .actions
-            .unwrap();
-        assert_eq!(facts.corporations_enabled, enabled);
-        assert_eq!(facts.controlled_luxury_sources, expected);
+        assert_eq!(
+            resources::connected_luxuries(&rules, &game, ACTOR),
+            [("tea".into(), 1)].into()
+        );
+        assert_eq!(culture::monopoly_gold(&rules, &game, ACTOR), gold);
     }
 }
 
@@ -443,17 +431,19 @@ fn public_industry_corporation_and_product_choices_survive_a_snapshot() {
         &mut trace
     ));
     assert!(sim.game.systems.culture.works.is_empty());
-    let foreign = observe_with_rules(&sim.rules, &sim.game, PlayerId(1)).unwrap();
+    let mut foreign = Simulator {
+        rules: Arc::clone(&sim.rules),
+        game: sim.game.clone(),
+    };
+    foreign.game.active_player = PlayerId(1);
+    let view = foreign.player_view().unwrap();
+    let order = placement(city);
+    assert!(!view.allows(&order).unwrap());
     assert!(
-        foreign
-            .domains
-            .culture
-            .unwrap()
-            .actions
-            .unwrap()
-            .product_placement_cities
+        view.culture_options(culture::DecisionScope::City(city))
             .is_empty()
     );
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
 
     let snapshot = sim.snapshot_json().unwrap();
     let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();

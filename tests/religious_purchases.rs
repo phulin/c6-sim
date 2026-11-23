@@ -7,7 +7,7 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
-    visibility::{self, Observation},
+    visibility,
 };
 use std::sync::Arc;
 
@@ -95,12 +95,14 @@ fn order(city: CityId, kind: &str) -> Command {
     }))
 }
 
-fn observed(rules: &Ruleset, view: &Observation, city: CityId, kind: &str) -> Option<Availability> {
+fn offer(sim: &Simulator, actor: PlayerId, city: CityId, kind: &str) -> Option<Availability> {
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), actor);
     let purchase = ReligionCommand::Purchase {
         city,
         kind: kind.into(),
     };
-    religion::action_options(rules, view)
+    view.religion_city_options(city)
         .into_iter()
         .find_map(|family| match family.choices {
             ActionFamily::Religion(commands) if commands.contains(&purchase) => {
@@ -108,11 +110,6 @@ fn observed(rules: &Ruleset, view: &Observation, city: CityId, kind: &str) -> Op
             }
             _ => None,
         })
-}
-
-fn offer(sim: &Simulator, actor: PlayerId, city: CityId, kind: &str) -> Option<Availability> {
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    observed(&sim.rules, &view, city, kind)
 }
 
 fn add_unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str) {
@@ -165,12 +162,13 @@ fn stock_purchases_share_rules_quotes_and_checked_spending() {
         assert_eq!(offer(&candidate, actor, city, kind), None, "{kind}");
         assert_rejected(&mut candidate, actor, command.clone(), "insufficient faith");
         candidate.game.players.get_mut(actor).unwrap().faith = expected;
-        let view =
-            visibility::observe_with_rules(&candidate.rules, &candidate.game, actor).unwrap();
-        let facts = &view.domains.religion.as_ref().unwrap().cities[&city];
-        assert_eq!(facts.prices[kind], Some(expected), "{kind}");
         assert_eq!(
-            observed(&candidate.rules, &view, city, kind),
+            religion::purchase_cost(&candidate.rules, &candidate.game, city, kind),
+            Some(expected),
+            "{kind}"
+        );
+        assert_eq!(
+            offer(&candidate, actor, city, kind),
             Some(Availability::Known)
         );
         candidate.execute(actor, command).unwrap();
@@ -211,17 +209,13 @@ fn stale_choice_is_rejected_if_the_city_loses_a_purchase_prerequisite() {
         Some(Availability::Known)
     );
     sim.validate(actor, &command).unwrap();
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
     let mut rules_without_apostles = (*sim.rules).clone();
     rules_without_apostles.units.remove("apostle");
-    assert_eq!(
-        observed(&rules_without_apostles, &view, city, "apostle"),
-        None
-    );
     let mut uninstalled = Simulator {
         rules: Arc::new(rules_without_apostles),
         game: sim.game.clone(),
     };
+    assert_eq!(offer(&uninstalled, actor, city, "apostle"), None);
     assert_rejected(
         &mut uninstalled,
         actor,
