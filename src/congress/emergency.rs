@@ -930,7 +930,11 @@ pub(super) fn resolve_special(game: &mut Game, agenda: Vec<usize>, events: &mut 
             if !game.players.get(id).is_some_and(is_living_major) {
                 continue;
             }
-            let votes = i64::from(c.ballots.get(&id).map_or(1, |b| b.votes));
+            let votes = match c.ballots.get(&id) {
+                Some(ballot) => i64::from(ballot.votes),
+                None if !c.prepared_electorate => 1,
+                None => continue,
+            };
             net_votes += if approve { votes } else { -votes };
             invitee_support |= approve && votes > 0;
         }
@@ -1352,7 +1356,9 @@ pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
                         .get(id)
                         .is_none_or(|p| p.kind != PlayerKind::Major)
                 })))
-            || c.responses.keys().any(|id| !c.invited.contains(id))
+            || c.responses.keys().any(|id| {
+                !c.invited.contains(id) || (c.prepared_electorate && !c.ballots.contains_key(id))
+            })
             || c.scores.iter().any(|(id, score)| {
                 c.responses.get(id) != Some(&true) || (!c.kind.aid() && *score < 0)
             })
