@@ -728,11 +728,18 @@ fn statue_of_liberty_locks_current_owners_cities_from_the_completed_plot() {
         assert_eq!(game.cities.get(id).unwrap().loyalty, 31);
         assert!(!ordinary_content::loyalty_immune(&rules, &game, id));
     }
-    let owner = diplomacy::observe_governors_citystates(&rules, &game, OWNER);
-    let foreign = diplomacy::observe_governors_citystates(&rules, &game, RIVAL);
-    assert!(owner.loyalty[&six].always_full);
-    assert_eq!(owner.loyalty[&six].total(), 0);
-    assert!(!foreign.loyalty.contains_key(&six));
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.game.active_player = OWNER;
+    let forecast = sim.player_view().unwrap().city_loyalty(six).unwrap();
+    assert!(forecast.always_full);
+    assert_eq!(forecast.total(), 0);
+    sim.game.active_player = RIVAL;
+    assert_eq!(sim.player_view().unwrap().city_loyalty(six), None);
+    sim.game.active_player = OWNER;
+    let Simulator { rules, mut game } = sim;
 
     diplomacy::settle_city_loyalty(&rules, &mut game, six);
     assert_eq!(game.cities.get(six).unwrap().loyalty, 100);

@@ -1129,7 +1129,7 @@ pub struct EnvoyInfluenceProgress {
     pub envoys_per_award: u32,
 }
 
-fn banked_envoy_influence(game: &Game, actor: PlayerId) -> i32 {
+pub(crate) fn banked_envoy_influence(game: &Game, actor: PlayerId) -> i32 {
     game.systems
         .diplomacy
         .envoy_influence
@@ -1138,7 +1138,7 @@ fn banked_envoy_influence(game: &Game, actor: PlayerId) -> i32 {
         .unwrap_or(0)
 }
 
-fn envoy_influence_progress(
+pub(crate) fn envoy_influence_progress(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
@@ -2596,9 +2596,9 @@ pub fn validate_citystate_state(_rules: &Ruleset, game: &Game) -> Result<(), Str
     }
     Ok(())
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Envoy standings and public identity of a met City-State.
+#[derive(Clone, Debug)]
 pub struct CityStatePublicView {
-    pub player: PlayerId,
     pub identity: CityStateIdentity,
     pub category: CityStateCategory,
     pub envoys: u32,
@@ -2607,20 +2607,8 @@ pub struct CityStatePublicView {
     pub highest_envoys: u32,
     pub tied_leaders: u32,
     pub known_suzerain: Option<PlayerId>,
-    pub quest: Option<Quest>,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct GovernorCitystateObservation {
-    pub governors: Vec<Governor>,
-    pub city_states: Vec<CityStatePublicView>,
-    pub loyalty: BTreeMap<CityId, LoyaltyBreakdown>,
-    pub levies: Vec<ArmyLevy>,
-    /// The owner's banked Influence in hundredths.
-    pub influence: i32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub envoy_influence_progress: Option<EnvoyInfluenceProgress>,
-}
-pub(super) fn observe_city_state(
+pub(crate) fn observe_city_state(
     game: &Game,
     actor: PlayerId,
     p: &Player,
@@ -2635,7 +2623,6 @@ pub(super) fn observe_city_state(
         .collect();
     let highest = counts.iter().map(|(_, n)| *n).max().unwrap_or(0);
     CityStatePublicView {
-        player: cs,
         identity: s.identity.clone(),
         category: s.category,
         envoys: p.envoys.get(&cs).copied().unwrap_or(0),
@@ -2648,42 +2635,9 @@ pub(super) fn observe_city_state(
         highest_envoys: highest,
         tied_leaders: counts.iter().filter(|(_, n)| *n == highest).count() as u32,
         known_suzerain: suzerain(game, cs).filter(|&id| id == actor || p.met.contains(&id)),
-        quest: s.quests.get(&actor).cloned(),
     }
 }
 
-pub fn observe_governors_citystates(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-) -> GovernorCitystateObservation {
-    let Some(p) = game.players.get(actor) else {
-        return GovernorCitystateObservation::default();
-    };
-    let city_states = game
-        .systems
-        .diplomacy
-        .city_states
-        .iter()
-        .filter(|(cs, _)| p.met.contains(cs))
-        .map(|(&cs, s)| observe_city_state(game, actor, p, cs, s))
-        .collect();
-    GovernorCitystateObservation {
-        governors: observed_governors(p),
-        city_states,
-        loyalty: loyalty_breakdowns(rules, game, actor, &p.cities),
-        levies: game
-            .systems
-            .diplomacy
-            .levies
-            .iter()
-            .filter(|l| l.controller == actor)
-            .cloned()
-            .collect(),
-        influence: banked_envoy_influence(game, actor),
-        envoy_influence_progress: envoy_influence_progress(rules, game, actor, p),
-    }
-}
 pub fn citystate_building_faith_discount(game: &Game, actor: PlayerId, key: &str) -> i32 {
     if matches!(
         key,

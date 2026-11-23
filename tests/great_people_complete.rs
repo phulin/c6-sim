@@ -1149,8 +1149,8 @@ fn loyalty_retirements_grant_six_per_owner_activation_through_all_site_aliases()
             let forecast = diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city);
             assert_eq!(forecast.great_people, 6);
             assert_eq!(forecast.total_units(), baseline + 6 * City::LOYALTY_SCALE);
-            let owner_view = diplomacy::observe_governors_citystates(&sim.rules, &sim.game, actor);
-            assert_eq!(owner_view.loyalty[&city], forecast);
+            let owner_view = sim.player_view().unwrap();
+            assert_eq!(owner_view.city_loyalty(city).as_ref(), Some(&forecast));
             for _ in 0..2 {
                 let before = sim.game.cities.get(city).unwrap().loyalty_units();
                 diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);

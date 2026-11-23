@@ -2,13 +2,13 @@ use super::PlayerView;
 use crate::{
     action_space::{Availability, Family, TermsBudget},
     diplomacy::{
-        self, Alliance, AllianceProgress, BorrowedDiplomacy, Command, ConquestReport,
-        DecisionScope, Denouncement, DiplomaticIncident, DiplomaticMission, GoldInstallments,
-        GossipKind, GossipReport, GovernorKind, Grievance, LoyaltyBreakdown, Offer, Promise, Quest,
-        Treaty,
+        self, Alliance, AllianceProgress, ArmyLevy, BorrowedDiplomacy, CityStatePublicView,
+        Command, ConquestReport, DecisionScope, Denouncement, DiplomaticIncident,
+        DiplomaticMission, EnvoyInfluenceProgress, GoldInstallments, GossipKind, GossipReport,
+        GovernorKind, Grievance, LoyaltyBreakdown, Offer, Promise, Quest, Treaty,
     },
     ids::{CityId, PlayerId},
-    model::Diplomacy,
+    model::{Diplomacy, Governor},
 };
 
 impl<'g> PlayerView<'g> {
@@ -109,6 +109,47 @@ impl<'g> PlayerView<'g> {
     pub fn diplomatic_terms_budget(&self) -> TermsBudget {
         diplomacy::project_terms_budget(self.rules, self.game, self.actor)
             .expect("the active player exists")
+    }
+
+    /// One appointed Governor's assignment, promotions, and known establishment history.
+    pub fn owned_governor(&self, kind: GovernorKind) -> Option<Governor> {
+        diplomacy::observed_governor(self.player, kind)
+    }
+
+    /// The active player's historical and current Army Levies.
+    pub fn owned_levies(&self) -> impl Iterator<Item = &'g ArmyLevy> + use<'g> {
+        let actor = self.actor;
+        self.game
+            .systems
+            .diplomacy
+            .levies
+            .iter()
+            .filter(move |levy| levy.controller == actor)
+    }
+
+    /// The active player's banked Envoy Influence in hundredths.
+    pub fn banked_envoy_influence(&self) -> i32 {
+        diplomacy::banked_envoy_influence(self.game, self.actor)
+    }
+
+    /// Passive Envoy Influence progress for the active player.
+    pub fn envoy_influence_progress(&self) -> Option<EnvoyInfluenceProgress> {
+        diplomacy::envoy_influence_progress(self.rules, self.game, self.actor, self.player)
+    }
+
+    /// Public identity and visible Envoy standings for one met City-State.
+    pub fn city_state(&self, peer: PlayerId) -> Option<CityStatePublicView> {
+        if !self.player.met.contains(&peer) {
+            return None;
+        }
+        let state = self.game.systems.diplomacy.city_states.get(&peer)?;
+        Some(diplomacy::observe_city_state(
+            self.game,
+            self.actor,
+            self.player,
+            peer,
+            state,
+        ))
     }
 
     /// Payable Gold in hundredths for a selectable Levy Army order.

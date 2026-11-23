@@ -275,8 +275,7 @@ fn snapshots_queries_rejected_commands_and_legacy_history() {
         )
         .is_err()
     );
-    let observation = d::observe_governors_citystates(&s.rules, &s.game, A);
-    let g = &observation.governors[0];
+    let g = s.player_view().unwrap().owned_governor(kind).unwrap();
     assert_eq!(g.return_establishment_delay(home, s.game.turn).unwrap(), 1);
     assert_eq!(s.snapshot_json().unwrap(), before);
     // Governor's compatibility contract independently of snapshot registry layout.
@@ -413,9 +412,11 @@ fn amani_foreign_envoys_war_recall_and_hidden_history() {
     let json = s.snapshot_json().unwrap();
     Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
     let exposed_history = |s: &Simulator| {
-        d::observe_governors_citystates(&s.rules, &s.game, A).governors[0]
+        s.player_view()
+            .unwrap()
+            .owned_governor(GovernorKind::Amani)
+            .unwrap()
             .established_departures
-            .clone()
     };
     let historical = s.game.players.get(A).unwrap().known_plots[&plot].clone();
     s.game.players.get_mut(A).unwrap().visible.insert(plot);

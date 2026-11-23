@@ -86,11 +86,12 @@ fn forecast_and_settlement_share_great_people_and_civilization_loyalty() {
         forecast.total_units() - baseline.total_units(),
         8 * City::LOYALTY_SCALE
     );
-    let owner_view = diplomacy::observe_governors_citystates(rules, game, owner);
-    assert_eq!(owner_view.loyalty[&city], forecast);
-    diplomacy::settle_city_loyalty(rules, game, city);
+    game.active_player = owner;
+    let owner_view = sim.player_view().unwrap();
+    assert_eq!(owner_view.city_loyalty(city).as_ref(), Some(&forecast));
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     assert_eq!(
-        game.cities.get(city).unwrap().loyalty_units(),
+        sim.game.cities.get(city).unwrap().loyalty_units(),
         50 * City::LOYALTY_SCALE + forecast.total_units()
     );
 }

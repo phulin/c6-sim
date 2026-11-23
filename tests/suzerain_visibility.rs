@@ -301,14 +301,9 @@ fn first_contact_cascade_settles_before_the_moving_player_observes() {
     )
     .unwrap();
     let view = sim.player_view().unwrap();
-    let delegation = diplomacy::observe_governors_citystates(&sim.rules, &sim.game, PLAYER);
     for state in [CITY_STATE, SECOND_STATE] {
         assert!(view.known_player(state).is_some());
-        let contact = delegation
-            .city_states
-            .iter()
-            .find(|contact| contact.player == state)
-            .unwrap();
+        let contact = view.city_state(state).unwrap();
         assert_eq!(contact.envoys, 4);
         assert_eq!(contact.known_suzerain, Some(PLAYER));
     }

@@ -171,6 +171,18 @@ fn levy_has_real_cost_stable_identity_and_returns_without_rng() {
     assert!(returned.fortified);
     assert_eq!(returned.fortified_turns, 2);
     assert_eq!(rng, serde_json::to_string(&g.rng).unwrap());
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let view = sim.player_view().unwrap();
+    let levies: Vec<_> = view.owned_levies().collect();
+    assert_eq!(levies.len(), 1);
+    assert_eq!(levies[0].city_state, cs);
+    assert_eq!(levies[0].paid, cost);
+    assert!(levies[0].returned);
+    sim.game.active_player = PlayerId(1);
+    assert_eq!(sim.player_view().unwrap().owned_levies().count(), 0);
 }
 #[test]
 fn levy_options_only_offer_an_executable_quote() {
@@ -440,15 +452,14 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
     assert_eq!(c6_sim::query::city_yields(&rules, &game, city).food, 200);
     let preview = d::loyalty_breakdown(&rules, &game, city);
     assert_eq!(preview.starvation, -4);
-    assert_eq!(
-        d::observe_governors_citystates(&rules, &game, owner).loyalty[&city],
-        preview
-    );
-
     let mut sim = Simulator {
         rules: rules.into(),
         game,
     };
+    assert_eq!(
+        sim.player_view().unwrap().city_loyalty(city).as_ref(),
+        Some(&preview)
+    );
     sim.execute(
         owner,
         engine::Command::SetProduction {
@@ -492,6 +503,7 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
 #[test]
 fn government_infrastructure_loyalty_tracks_construction_pillage_governors_and_transfer() {
     let (rules, mut game, city) = fixture();
+    let rules = std::sync::Arc::new(rules);
     let owner = PlayerId(0);
     let other = add_city(&mut game, owner, PlotId(2), 2);
     let plot = PlotId(1);
@@ -511,11 +523,15 @@ fn government_infrastructure_loyalty_tracks_construction_pillage_governors_and_t
     tile.owner = Some(owner);
 
     let assert_infrastructure = |game: &Game, local: i32, remote: i32| {
-        let observed = d::observe_governors_citystates(&rules, game, owner);
+        let sim = Simulator {
+            rules: rules.clone(),
+            game: game.clone(),
+        };
+        let observed = sim.player_view().unwrap();
         for (id, expected) in [(city, local), (other, remote)] {
             let breakdown = d::loyalty_breakdown(&rules, game, id);
             assert_eq!(breakdown.infrastructure, expected);
-            assert_eq!(observed.loyalty[&id], breakdown);
+            assert_eq!(observed.city_loyalty(id), Some(breakdown));
             assert_eq!(
                 c6_sim::ordinary_content::loyalty_per_turn(&rules, game, id),
                 expected
@@ -611,23 +627,29 @@ fn influence_uses_government_and_preserves_remainder() {
     player.government = "merchant_republic".into();
     player.unassigned_envoys = 0;
     g.systems.diplomacy.envoy_influence.insert(p, 14900);
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
     assert_eq!(
-        d::observe_governors_citystates(&r, &g, p)
-            .envoy_influence_progress
+        sim.player_view()
+            .unwrap()
+            .envoy_influence_progress()
             .unwrap()
             .threshold,
         15000
     );
-    g.players.get_mut(p).unwrap().government = "classical_republic".into();
-    assert_eq!(g.systems.diplomacy.envoy_influence[&p], 14900);
-    d::advance_envoy_influence(&r, &mut g);
-    assert_eq!(g.players.get(p).unwrap().unassigned_envoys, 1);
-    assert_eq!(g.systems.diplomacy.envoy_influence[&p], 5200);
+    sim.game.players.get_mut(p).unwrap().government = "classical_republic".into();
+    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&p], 14900);
+    d::advance_envoy_influence(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.players.get(p).unwrap().unassigned_envoys, 1);
+    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&p], 5200);
 }
 
 #[test]
 fn influence_quote_and_settlement_cover_all_government_tiers_and_speeds() {
     let (rules, game, _) = fixture();
+    let rules = std::sync::Arc::new(rules);
     let actor = PlayerId(0);
     for (government, gain, standard_threshold, envoys) in [
         ("chiefdom", 100, 100, 1),
@@ -645,10 +667,14 @@ fn influence_quote_and_settlement_cover_all_government_tiers_and_speeds() {
             let threshold = standard_threshold * percent;
             let bank = threshold - gain as i32 - 1;
             game.systems.diplomacy.envoy_influence.insert(actor, bank);
-            let view = d::observe_governors_citystates(&rules, &game, actor);
-            assert_eq!(view.influence, bank);
+            let sim = Simulator {
+                rules: rules.clone(),
+                game,
+            };
+            let view = sim.player_view().unwrap();
+            assert_eq!(view.banked_envoy_influence(), bank);
             assert_eq!(
-                view.envoy_influence_progress,
+                view.envoy_influence_progress(),
                 Some(d::EnvoyInfluenceProgress {
                     bank,
                     gain_per_round: gain,
@@ -657,6 +683,7 @@ fn influence_quote_and_settlement_cover_all_government_tiers_and_speeds() {
                 }),
                 "{government}, {percent}%"
             );
+            let mut game = sim.game;
             d::advance_envoy_influence(&rules, &mut game);
             assert_eq!(game.players.get(actor).unwrap().unassigned_envoys, 0);
             assert_eq!(
@@ -699,40 +726,26 @@ fn influence_round_checkpoint_and_private_observation_work_without_city_states()
         .diplomacy
         .envoy_influence
         .insert(actor, 9900);
-    let view = d::observe_governors_citystates(&sim.rules, &sim.game, actor);
-    assert!(view.city_states.is_empty());
-    assert_eq!(view.envoy_influence_progress.unwrap().bank, 9900);
+    let view = sim.player_view().unwrap();
+    assert!(view.city_state(rival).is_none());
+    assert_eq!(view.envoy_influence_progress().unwrap().bank, 9900);
 
-    let mut legacy = serde_json::to_value(&view).unwrap();
-    legacy
-        .as_object_mut()
-        .unwrap()
-        .remove("envoy_influence_progress");
-    let legacy: d::GovernorCitystateObservation = serde_json::from_value(legacy).unwrap();
-    assert_eq!(legacy.influence, 9900);
-    assert!(legacy.envoy_influence_progress.is_none());
-
-    let rival_view = d::observe_governors_citystates(&sim.rules, &sim.game, rival);
-    let rival_view = serde_json::to_value(rival_view).unwrap();
-    let mut different = sim.game.clone();
-    different.players.get_mut(actor).unwrap().government = "democracy".into();
+    let mut different = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    different.game.active_player = rival;
+    let progress = different.player_view().unwrap().envoy_influence_progress();
+    different.game.players.get_mut(actor).unwrap().government = "democracy".into();
     different
+        .game
         .systems
         .diplomacy
         .envoy_influence
         .insert(actor, 388);
-    assert_eq!(
-        serde_json::to_value(d::observe_governors_citystates(
-            &sim.rules, &different, rival
-        ))
-        .unwrap(),
-        rival_view,
-    );
-    assert_eq!(
-        d::observe_governors_citystates(&sim.rules, &sim.game, PlayerId(u32::MAX))
-            .envoy_influence_progress,
-        None,
-    );
+    let rival_view = different.player_view().unwrap();
+    assert_eq!(rival_view.envoy_influence_progress(), progress);
+    assert_eq!(rival_view.banked_envoy_influence(), 0);
 
     let snapshot = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
@@ -780,30 +793,38 @@ fn influence_rate_keeps_operational_sources_and_current_anarchy_behavior() {
             boost_elapsed: 0,
         },
     );
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.game.active_player = city_state;
     assert!(
-        d::observe_governors_citystates(&rules, &game, city_state)
-            .envoy_influence_progress
+        sim.player_view()
+            .unwrap()
+            .envoy_influence_progress()
             .is_none()
     );
-    let gain = |game: &Game| {
-        d::observe_governors_citystates(&rules, game, actor)
-            .envoy_influence_progress
+    sim.game.active_player = actor;
+    let gain = |sim: &Simulator| {
+        sim.player_view()
+            .unwrap()
+            .envoy_influence_progress()
             .unwrap()
             .gain_per_round
     };
-    assert_eq!(gain(&game), 1950);
-    d::advance_envoy_influence(&rules, &mut game);
-    assert_eq!(game.systems.diplomacy.envoy_influence[&actor], 1950);
+    assert_eq!(gain(&sim), 1950);
+    d::advance_envoy_influence(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&actor], 1950);
 
-    game.players.get_mut(actor).unwrap().government_phase =
+    sim.game.players.get_mut(actor).unwrap().government_phase =
         c6_sim::government::GovernmentPhase::Anarchy {
             remaining_owner_settlements: 1,
         };
-    assert_eq!(gain(&game), 600);
-    game.districts.get_mut(quarter).unwrap().pillaged = true;
-    assert_eq!(gain(&game), 100);
-    d::advance_envoy_influence(&rules, &mut game);
-    assert_eq!(game.systems.diplomacy.envoy_influence[&actor], 2050);
+    assert_eq!(gain(&sim), 600);
+    sim.game.districts.get_mut(quarter).unwrap().pillaged = true;
+    assert_eq!(gain(&sim), 100);
+    d::advance_envoy_influence(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&actor], 2050);
 }
 
 #[test]
@@ -1050,7 +1071,7 @@ fn governor_effect_families_read_city_context() {
     assert_eq!(d::spy_defense_levels(&g, c), 3);
 }
 #[test]
-fn governor_citystate_observation_excludes_foreign_private_state() {
+fn city_state_standings_and_private_diplomacy_follow_the_active_players_knowledge() {
     let (r, mut g, c) = fixture();
     let actor = PlayerId(0);
     let foreign = PlayerId(1);
@@ -1072,16 +1093,64 @@ fn governor_citystate_observation_excludes_foreign_private_state() {
         .unwrap()
         .quests
         .insert(foreign, d::Quest::TrainUnit("warrior".into()));
-    let observation = d::observe_governors_citystates(&r, &g, actor);
-    assert!(observation.governors.is_empty());
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let foreign_city = sim.game.players.get(cs).unwrap().capital.unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.met.remove(&foreign);
+    player.met.remove(&cs);
+    player.envoys.insert(cs, 3);
+    sim.game
+        .players
+        .get_mut(foreign)
+        .unwrap()
+        .envoys
+        .insert(cs, 3);
+    let view = sim.player_view().unwrap();
+    assert!(view.owned_governor(GovernorKind::Magnus).is_none());
+    assert!(view.city_loyalty(c).is_some());
+    assert!(view.city_loyalty(foreign_city).is_none());
+    assert!(view.city_state(cs).is_none());
+    assert!(view.city_state_quest(cs).is_none());
+
+    sim.game.players.get_mut(actor).unwrap().met.insert(cs);
+    let view = sim.player_view().unwrap();
+    let standings = view.city_state(cs).unwrap();
+    assert_eq!(standings.highest_envoys, 3);
+    assert_eq!(standings.tied_leaders, 2);
+    assert!(standings.known_rival_envoys.is_empty());
+    assert_eq!(standings.known_suzerain, None);
+    assert_eq!(view.city_state_quest(cs), None);
+
+    sim.game
+        .players
+        .get_mut(foreign)
+        .unwrap()
+        .envoys
+        .insert(cs, 5);
+    let standings = sim.player_view().unwrap().city_state(cs).unwrap();
+    assert_eq!(standings.highest_envoys, 5);
+    assert_eq!(standings.tied_leaders, 1);
+    assert!(standings.known_rival_envoys.is_empty());
+    assert_eq!(standings.known_suzerain, None);
+
+    sim.game.players.get_mut(actor).unwrap().met.insert(foreign);
+    let view = sim.player_view().unwrap();
+    let standings = view.city_state(cs).unwrap();
+    assert_eq!(standings.known_rival_envoys.get(&foreign), Some(&5));
+    assert_eq!(standings.known_suzerain, Some(foreign));
+    assert_eq!(view.city_state_quest(cs), None);
+
+    sim.game.active_player = foreign;
+    let view = sim.player_view().unwrap();
+    let governor = view.owned_governor(GovernorKind::Magnus).unwrap();
+    assert!(governor.promotions.contains("black_marketeer"));
     assert_eq!(
-        observation.loyalty.keys().copied().collect::<Vec<_>>(),
-        vec![c]
+        view.city_state_quest(cs),
+        Some(&d::Quest::TrainUnit("warrior".into()))
     );
-    assert_eq!(observation.city_states[0].quest, None);
-    let text = serde_json::to_string(&observation).unwrap();
-    assert!(!text.contains("black_marketeer"));
-    assert!(!text.contains("TrainUnit"));
 }
 #[test]
 fn conquest_clears_envoys_and_liberation_restores_era_suzerainty() {

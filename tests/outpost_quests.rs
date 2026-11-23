@@ -304,9 +304,8 @@ fn admission_distance_contact_ownership_and_hidden_target_projection() {
         view.diplomatic_scopes()
             .all(|scope| { !matches!(scope, d::DecisionScope::QuestRecipient(_)) })
     );
+    assert_eq!(view.city_state_quest(CS), None);
     s.game.active_player = CS;
-    let major = d::observe_governors_citystates(&s.rules, &s.game, A);
-    assert!(major.city_states.iter().all(|cs| cs.quest.is_none()));
     assert_eq!(s.snapshot_json().unwrap(), before);
     assert_eq!(s.game.rng, rng);
     s.game.players.get_mut(CS).unwrap().met.remove(&A);
@@ -316,26 +315,17 @@ fn admission_distance_contact_ownership_and_hidden_target_projection() {
     assert!(s.execute(CS, order(A, near)).is_err());
     s.game.board.get_mut(near).unwrap().owner = None;
     issue(&mut s, A, near);
-    let major = d::observe_governors_citystates(&s.rules, &s.game, A);
-    assert_eq!(
-        major
-            .city_states
-            .iter()
-            .find(|cs| cs.player == CS)
-            .unwrap()
-            .quest,
-        Some(Quest::DestroyBarbarianOutpost(near))
-    );
     s.game.active_player = A;
     let view = s.player_view().unwrap();
+    assert_eq!(
+        view.city_state_quest(CS),
+        Some(&Quest::DestroyBarbarianOutpost(near))
+    );
     assert!(!view.is_visible(near));
     assert!(view.known_plot(near).is_none());
-    assert!(
-        d::observe_governors_citystates(&s.rules, &s.game, B)
-            .city_states
-            .iter()
-            .all(|cs| cs.quest.is_none())
-    );
+    s.game.active_player = B;
+    let view = s.player_view().unwrap();
+    assert_eq!(view.city_state_quest(CS), None);
 }
 #[test]
 fn ordinary_npc_generation_produces_issuable_nearby_camps() {

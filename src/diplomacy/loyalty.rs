@@ -10,7 +10,7 @@ use crate::{
         CityCondition, LoyaltyWonderArea, PolicyEffect, city_condition,
         city_infrastructure_loyalty, loyalty_immune, loyalty_wonder_areas, ungoverned_loyalty,
     },
-    query::{self, CityYieldFacts, city_yield_facts, owner_city_yield_facts},
+    query::{self, CityYieldFacts, city_yield_facts},
     rules::{AttackMode, Domain, UnitAcquisition, UnitClass},
 };
 use std::{cell::OnceCell, cmp::Reverse, collections::BTreeSet};
@@ -872,51 +872,6 @@ pub(super) fn heal_moksha_units(game: &mut Game) {
             u.hp = 100;
         }
     }
-}
-
-/// Share immutable Loyalty and city yield facts across the owner's cities.
-pub(super) fn loyalty_breakdowns(
-    rules: &Ruleset,
-    game: &Game,
-    owner: PlayerId,
-    cities: &[CityId],
-) -> BTreeMap<CityId, LoyaltyBreakdown> {
-    loyalty_breakdowns_with_facts(
-        rules,
-        game,
-        owner,
-        owner_city_yield_facts(rules, game, owner, cities),
-    )
-}
-
-/// Breakdowns from city yield facts already sampled in `owner_city_yield_facts` order.
-pub(super) fn loyalty_breakdowns_with_facts(
-    rules: &Ruleset,
-    game: &Game,
-    owner: PlayerId,
-    city_facts: impl IntoIterator<Item = (CityId, CityYieldFacts)>,
-) -> BTreeMap<CityId, LoyaltyBreakdown> {
-    let areas: Vec<_> = loyalty_wonder_areas(rules, game, None).collect();
-    let shared = LoyaltyFacts::new(game);
-    let mut citizen_pressure = CitizenPressure::new(rules, game);
-    let ungoverned = ungoverned_loyalty(rules, game, owner);
-    city_facts
-        .into_iter()
-        .filter(|(id, _)| game.cities.get(*id).is_some_and(|c| c.owner == owner))
-        .map(|(id, facts)| {
-            if loyalty_protected_in_areas(game, id, &areas) {
-                return (id, LoyaltyBreakdown::always_full());
-            }
-            let pressure = citizen_pressure.for_city(id, |_, _| {});
-            let economy = LoyaltyEconomy::forecast(game.cities.get(id).unwrap().population, facts);
-            (
-                id,
-                loyalty_breakdown_with_facts(
-                    rules, game, id, &shared, &pressure, economy, ungoverned,
-                ),
-            )
-        })
-        .collect()
 }
 
 #[cfg(test)]

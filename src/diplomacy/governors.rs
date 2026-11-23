@@ -31,38 +31,31 @@ impl Governor {
     }
 }
 
-/// Owner-only history filtered using the actor's existing knowledge and visibility,
-/// without consulting live foreign city ownership or capital state.
-pub(crate) fn observed_governors(player: &Player) -> Vec<Governor> {
-    let mut governors = player.governors.clone();
-    filter_observed_governor_history(&mut governors, player);
-    governors
-}
-
-pub(crate) fn filter_observed_governor_history(governors: &mut [Governor], player: &Player) {
-    if governors
+/// Owner-only Governor state with departure history limited to owned and visible known cities.
+pub(crate) fn observed_governor(player: &Player, kind: GovernorKind) -> Option<Governor> {
+    let mut governor = player
+        .governors
         .iter()
-        .all(|governor| governor.established_departures.is_empty())
-    {
-        return;
-    }
-    let known: std::collections::BTreeSet<_> = player
-        .cities
-        .iter()
-        .copied()
-        .chain(
-            player
-                .known_plots
-                .iter()
-                .filter(|(plot, _)| player.visible.contains(*plot))
-                .filter_map(|(_, plot)| plot.city),
-        )
-        .collect();
-    for governor in governors {
+        .find(|governor| governor.kind == kind.key())?
+        .clone();
+    if !governor.established_departures.is_empty() {
+        let known: BTreeSet<_> = player
+            .cities
+            .iter()
+            .copied()
+            .chain(
+                player
+                    .known_plots
+                    .iter()
+                    .filter(|(plot, _)| player.visible.contains(*plot))
+                    .filter_map(|(_, plot)| plot.city),
+            )
+            .collect();
         governor
             .established_departures
             .retain(|city, _| known.contains(city));
     }
+    Some(governor)
 }
 
 /// Save progress earned in the current city, including credit carried into this stay.
