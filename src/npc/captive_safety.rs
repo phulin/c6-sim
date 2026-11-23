@@ -142,6 +142,18 @@ fn reach(
     positions
 }
 
+pub(super) fn one_turn_landings(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+) -> impl Iterator<Item = (PlotId, MovementPoints)> + use<> {
+    reach(rules, game, id, unit, &ThreatOccupancy::default())
+        .into_iter()
+        .filter(|position| position.landing.can_stop())
+        .map(|position| (position.plot, position.remaining))
+}
+
 pub(crate) fn influence(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<PlotId, i16> {
     use crate::fortifications::{self, FortifiedSiteId};
 

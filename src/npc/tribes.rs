@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt};
 
 const SMALL_AREA_LIMIT: usize = 15;
-const LAKE_LIMIT: usize = 9;
 const COASTAL_NEIGHBORS: usize = 4;
 const HORSE_RADIUS: i32 = 3;
 
@@ -85,8 +84,7 @@ fn has_naval_coast(game: &Game, plot: PlotId) -> bool {
         game.board.get(id).is_some_and(is_navigable_water) && crate::geography::passable(game, id)
     });
     water.clone().count() >= COASTAL_NEIGHBORS
-        && water
-            .any(|id| component_below(game, id, LAKE_LIMIT + 1, |_, tile| is_water(tile)).is_none())
+        && water.any(|id| !crate::geography::is_lake(game, id))
 }
 
 fn component_below(

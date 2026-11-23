@@ -833,6 +833,106 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
     assert!(sim.game.units.contains(raider));
 }
 
+#[test]
+fn stock_scout_reports_a_farm_only_on_a_fresh_barbarian_sight_transition() {
+    let mut sim = blank();
+    let owner = barbarian(&mut sim.game);
+    let home = PlotId(230);
+    let origin = PlotId(125);
+    let destination = PlotId(126);
+    let (farm, center) = sim
+        .game
+        .board
+        .ids()
+        .filter(|&p| {
+            sim.game.board.distance(origin, p) == Some(3)
+                && sim.game.board.distance(destination, p) == Some(2)
+        })
+        .find_map(|farm| {
+            sim.game
+                .board
+                .neighbors(farm)
+                .into_iter()
+                .find(|&p| sim.game.board.distance(destination, p) == Some(3))
+                .map(|center| (farm, center))
+        })
+        .unwrap();
+    let city = found(&mut sim, center);
+    assert!(sim.game.cities.get(city).unwrap().territory.contains(&farm));
+    sim.game.board.get_mut(farm).unwrap().improvement = Some(c6_sim::model::Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    npc::place_camp(&mut sim.game, home).unwrap();
+    let placement = sim.game.systems.npc.camp_history.len() as u32 - 1;
+    sim.game.systems.npc.camp_tribe_names.insert(
+        placement,
+        npc::CampTribeName {
+            kind: CampKind::Land,
+            variant: npc::CampTribeNameVariant::One,
+        },
+    );
+    let scout = unit(&mut sim.game, owner, "scout", origin);
+    sim.game.systems.npc.units.insert(
+        scout,
+        npc::CampUnit {
+            home,
+            role: Role::Scout { report: None },
+        },
+    );
+    sim.game.active_player = owner;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(!sim.game.players.get(owner).unwrap().visible.contains(&farm));
+    let mut covered = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    let watcher = covered
+        .game
+        .board
+        .neighbors(farm)
+        .into_iter()
+        .find(|&p| p != destination && p != center)
+        .unwrap();
+    unit(&mut covered.game, owner, "warrior", watcher);
+    refresh_visibility(&covered.rules, &mut covered.game);
+    assert!(
+        covered
+            .game
+            .players
+            .get(owner)
+            .unwrap()
+            .visible
+            .contains(&farm)
+    );
+
+    let command = Command::MoveUnit {
+        unit: scout,
+        to: destination,
+    };
+    sim.execute(owner, command.clone()).unwrap();
+    covered.execute(owner, command).unwrap();
+    let expected = RaidTarget { city, plot: center };
+    assert_eq!(
+        sim.game.systems.npc.units[&scout].role,
+        Role::Scout {
+            report: Some(expected)
+        }
+    );
+    assert!(
+        !sim.game
+            .players
+            .get(owner)
+            .unwrap()
+            .visible
+            .contains(&center)
+    );
+    assert_eq!(
+        covered.game.systems.npc.units[&scout].role,
+        Role::Scout { report: None }
+    );
+}
+
 const RAID_HOME: PlotId = PlotId(100);
 
 fn raid_outpost(

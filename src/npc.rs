@@ -3,6 +3,7 @@ mod camp_placement;
 mod camps;
 pub(crate) mod captive_safety;
 mod rewards;
+mod scout_reports;
 mod scout_routes;
 mod tribes;
 mod view;
@@ -20,6 +21,7 @@ pub(crate) use rewards::collect_claimed_village;
 pub use rewards::{
     Reward, RewardCategory, collect_village, grant_reward, place_village, village_available,
 };
+pub(crate) use scout_reports::{observes_unit_sight, on_unit_sight};
 pub(crate) use scout_routes::ScoutRoutes;
 pub use tribes::{CampTribeName, CampTribeNameVariant, camp_tribe_name};
 pub(crate) use view::PolicyFacts;
@@ -43,6 +45,8 @@ pub struct Camp {
     pub next_spawn_turn: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raid_roster: Option<RaidRosterState>,
+    #[serde(default, skip_serializing_if = "scout_reports::Scouting::is_empty")]
+    pub scouting: scout_reports::Scouting,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +115,9 @@ pub struct State {
     /// Barbarian influence at the start of the current activation.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub captive_influence: BTreeMap<PlotId, i16>,
+    /// Next turn on which the Barbarian manager accepts another sighting of a seat.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scout_sighting_turns: BTreeMap<PlayerId, u32>,
 }
 
 impl State {
@@ -164,6 +171,7 @@ pub(crate) fn reconcile(game: &mut crate::model::Game) {
                     .is_some_and(|p| p.kind == crate::model::PlayerKind::Barbarian)
             })
     });
+    scout_reports::reconcile(game);
 }
 
 pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
@@ -198,6 +206,9 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
     }
     if !tribes::valid_history(game) {
         return Err("invalid Barbarian tribe name history".into());
+    }
+    if !scout_reports::valid_state(game, valid_target) {
+        return Err("invalid Barbarian scout report state".into());
     }
     if game.systems.npc.captives.iter().any(|(&unit, &tribe)| {
         tribe.is_some_and(|index| game.systems.npc.camp_history.get(index as usize).is_none())

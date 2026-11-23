@@ -112,6 +112,15 @@ impl RaidRoster {
     }
 }
 
+pub(super) fn start_reported_raid(
+    rules: &Ruleset,
+    game: &mut Game,
+    home: PlotId,
+    target: RaidTarget,
+) {
+    RaidRoster::for_target(game, target).start(rules, game, home, target);
+}
+
 fn raid_slot(kind: CampKind, key: &str, def: &UnitDef) -> Option<RaidSlot> {
     use {CampKind::*, RaidSlot::*, UnitClass::*};
     match (kind, def.class) {
@@ -436,6 +445,9 @@ pub(crate) fn on_unit_enter_at(rules: &Ruleset, game: &mut Game, id: UnitId, pos
     else {
         return;
     };
+    if tribes::camp_tribe_name(game, home).is_some() {
+        return;
+    }
     let Some(unit) = game.units.get(id) else {
         return;
     };
@@ -639,8 +651,9 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let camps: Vec<_> = game.world.camps.keys().copied().collect();
     for plot in camps {
         advance_camp(rules, game, owner, plot, &mut events);
+        scout_reports::activate(rules, game, owner, plot);
     }
-    // Stationary scouts can discover newly founded cities without issuing a move.
+    // Authored outposts retain their scenario scouting behavior.
     let units: Vec<_> = game.systems.npc.units.keys().copied().collect();
     for id in units {
         on_unit_enter(rules, game, id);
@@ -693,6 +706,7 @@ fn place_outposts(rules: &Ruleset, game: &mut Game, owner: PlayerId, map_setup: 
                 for role in [Role::Guardian, Role::Scout { report: None }] {
                     spawn(rules, game, plot, owner, kind, role, SpawnUnit::Initial);
                 }
+                scout_reports::activate(rules, game, owner, plot);
             } else {
                 maintain_camp(rules, game, owner, plot, kind);
             }
