@@ -138,7 +138,13 @@ pub(crate) fn has(r: &Ruleset, p: &Player, t: Trait) -> bool {
 }
 /// The player's rule traits, for passes that check several without repeated lookups.
 pub(crate) fn rule_traits(r: &Ruleset, p: &Player) -> Vec<Trait> {
-    abilities(r, p)
+    rule_traits_from_abilities(abilities(r, p))
+}
+
+pub(crate) fn rule_traits_from_abilities<'a>(
+    abilities: impl Iterator<Item = &'a Ability>,
+) -> Vec<Trait> {
+    abilities
         .filter_map(|a| match a {
             Ability::Rule(rule) => Some(*rule),
             _ => None,
@@ -488,11 +494,21 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     let Some(owner) = p.owner.and_then(|o| g.players.get(o)) else {
         return Yields::ZERO;
     };
-    // Resolve the owner's civilization and leader traits once for all checks below.
     let traits = rule_traits(r, owner);
+    contextual_plot_yields_for(r, g, id, p, owner, &traits)
+}
+
+pub(crate) fn contextual_plot_yields_for(
+    r: &Ruleset,
+    g: &Game,
+    id: PlotId,
+    p: &Plot,
+    owner: &Player,
+    traits: &[Trait],
+) -> Yields {
     let has = |t: Trait| traits.contains(&t);
     let mut out = infrastructure_yields(r, g, id)
-        + super::complete::plot_yields_for(r, g, id, p, owner, &traits);
+        + super::complete::plot_yields_for(r, g, id, p, owner, traits);
     let improvement = p.improvement.as_ref().filter(|i| !i.pillaged);
     if has(Trait::SongsOfJeli) && improvement.is_some_and(|i| i.kind == "mine") {
         out += y(0, -1, 4, 0, 0, 0);

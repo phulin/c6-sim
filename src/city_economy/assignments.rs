@@ -2,7 +2,10 @@ use super::{FoodBalance, city_state, focus_score, specialist_slots_for_district,
 use crate::{
     ids::{CityId, DistrictId, PlotId},
     model::{CitizenFocus, Game},
-    query::{CityYieldInputs, workable_plots_with_rules, worked_plot_yields_with},
+    query::{
+        CityYieldInputs, workable_plots_with_rules, worked_plot_yields_for_city,
+        worked_plot_yields_with,
+    },
     rules::Ruleset,
     yields::Yields,
 };
@@ -205,12 +208,13 @@ fn assess(
     let improvements = inputs.and_then(|inputs| inputs.improvements);
     let mut ranked = Vec::new();
     if remaining > 0 {
+        let plot_yields = worked_plot_yields_for_city(rules, game, city, c, improvements);
         ranked.extend(
             workable
                 .into_iter()
                 .filter(|p| *p != c.plot && !locked.contains(p))
                 .map(|plot| {
-                    let yields = worked_plot_yields_with(rules, game, city, plot, improvements);
+                    let yields = plot_yields(plot);
                     RankedJob {
                         score: focus_score(c.focus, yields),
                         job: Job::Tile(plot),

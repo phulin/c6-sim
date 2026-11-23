@@ -398,6 +398,18 @@ pub(crate) fn terrain_feature_yields(p: &Plot) -> Yields {
     y
 }
 
+struct PlotYieldOwner<'a> {
+    player: &'a Player,
+    abilities: [&'a [civilization::Ability]; 2],
+    traits: Vec<civilization::traits::Trait>,
+}
+
+#[derive(Default)]
+struct PlotYieldContext<'a, 'g> {
+    improvements: Option<&'a CompiledImprovements<'g>>,
+    owner: Option<&'a PlotYieldOwner<'g>>,
+}
+
 fn plot_yields_blocked_by_hazards(game: &Game, plot: PlotId) -> bool {
     crate::air::fallout_at(game, plot) || crate::environment::flood_at(game, plot)
 }
@@ -416,7 +428,18 @@ fn tile_yields_inner(
     if plot_yields_blocked_by_hazards(game, plot) {
         return Yields::ZERO;
     }
-    tile_yields_after_hazards(rules, game, plot, p, actor, flight, improvements)
+    tile_yields_after_hazards(
+        rules,
+        game,
+        plot,
+        p,
+        actor,
+        flight,
+        PlotYieldContext {
+            improvements,
+            owner: None,
+        },
+    )
 }
 
 // Flight uses the same conditional bonuses, excluding intrinsic map yields.
@@ -427,20 +450,30 @@ fn tile_yields_after_hazards(
     p: &Plot,
     actor: Option<PlayerId>,
     flight: bool,
-    improvements: Option<&CompiledImprovements<'_>>,
+    context: PlotYieldContext<'_, '_>,
 ) -> Yields {
     if p.feature == Some(Feature::Ice) {
         return Yields::ZERO;
     }
+    let contextual = || match context.owner {
+        Some(owner) => civilization::traits::contextual_plot_yields_for(
+            rules,
+            game,
+            plot,
+            p,
+            owner.player,
+            &owner.traits,
+        ),
+        None => civilization::traits::contextual_plot_yields(rules, game, plot),
+    };
     if let Some((_, wonder)) = crate::geography::natural_wonder_at(game, plot) {
         if flight {
             return Yields::ZERO;
         }
-        return crate::geography::tile_yields_with_wonder(game, plot, Some(wonder))
-            + crate::civilization::traits::contextual_plot_yields(rules, game, plot);
+        return crate::geography::tile_yields_with_wonder(game, plot, Some(wonder)) + contextual();
     }
     if p.terrain == Terrain::Mountain {
-        return crate::civilization::traits::contextual_plot_yields(rules, game, plot);
+        return contextual();
     }
     let mut y = Yields::ZERO;
     if !flight {
@@ -455,7 +488,7 @@ fn tile_yields_after_hazards(
     }
     if let Some(i) = &p.improvement
         && !i.pillaged
-        && let Some(def) = compiled_improvements::definition(rules, improvements, &i.kind)
+        && let Some(def) = compiled_improvements::definition(rules, context.improvements, &i.kind)
     {
         y += def.yields;
         y += improvement_adjacency::effects_for(rules, game, plot, def).0;
@@ -470,8 +503,17 @@ fn tile_yields_after_hazards(
     {
         return Yields::ZERO;
     }
-    if let Some(player) = p.owner.and_then(|id| game.players.get(id)) {
-        y += civilization::plot_yields(rules, player, p);
+    if let Some(player) = context
+        .owner
+        .map(|owner| owner.player)
+        .or_else(|| p.owner.and_then(|id| game.players.get(id)))
+    {
+        y += match context.owner {
+            Some(owner) => {
+                civilization::plot_yields_from_abilities(owner.abilities.into_iter().flatten(), p)
+            }
+            None => civilization::plot_yields(rules, player, p),
+        };
         y += crate::standard_rules::improvement_yield_bonus(player, p);
         y += crate::religion::plot_yields(rules, game, p.owner.unwrap(), plot);
     }
@@ -480,7 +522,7 @@ fn tile_yields_after_hazards(
         y += crate::geography::tile_yields_with_wonder(game, plot, None);
         y += crate::environment::plot_yield_adjustment(game, plot);
     }
-    y += crate::civilization::traits::contextual_plot_yields(rules, game, plot);
+    y += contextual();
     y
 }
 pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
@@ -2526,7 +2568,51 @@ pub(crate) fn worked_plot_yields_with(
     plot: PlotId,
     improvements: Option<&CompiledImprovements<'_>>,
 ) -> Yields {
-    composed_plot_yields(rules, game, city, plot, false, improvements)
+    composed_plot_yields(
+        rules,
+        game,
+        city,
+        plot,
+        false,
+        PlotYieldContext {
+            improvements,
+            owner: None,
+        },
+    )
+}
+
+/// Borrow the city and its owner's rules once for a set of candidate plots.
+pub(crate) fn worked_plot_yields_for_city<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    id: CityId,
+    city: &'a City,
+    improvements: Option<&'a CompiledImprovements<'a>>,
+) -> impl Fn(PlotId) -> Yields + 'a {
+    let owner = game.players.get(city.owner).map(|player| {
+        let abilities = civilization::ability_sources(rules, player);
+        let traits =
+            civilization::traits::rule_traits_from_abilities(abilities.into_iter().flatten());
+        PlotYieldOwner {
+            player,
+            abilities,
+            traits,
+        }
+    });
+    move |plot| {
+        composed_plot_yields_in_city(
+            rules,
+            game,
+            id,
+            city,
+            plot,
+            false,
+            PlotYieldContext {
+                improvements,
+                owner: owner.as_ref(),
+            },
+        )
+    }
 }
 
 /// Improvement and external tile bonuses, before city-wide multipliers. Does not
@@ -2537,7 +2623,7 @@ pub(crate) fn flight_plot_yields(
     city: CityId,
     plot: PlotId,
 ) -> Yields {
-    composed_plot_yields(rules, game, city, plot, true, None)
+    composed_plot_yields(rules, game, city, plot, true, PlotYieldContext::default())
 }
 
 fn composed_plot_yields(
@@ -2546,11 +2632,23 @@ fn composed_plot_yields(
     city: CityId,
     plot: PlotId,
     flight: bool,
-    improvements: Option<&CompiledImprovements<'_>>,
+    context: PlotYieldContext<'_, '_>,
 ) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
+    composed_plot_yields_in_city(rules, game, city, c, plot, flight, context)
+}
+
+fn composed_plot_yields_in_city(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    c: &City,
+    plot: PlotId,
+    flight: bool,
+    context: PlotYieldContext<'_, '_>,
+) -> Yields {
     let Some(tile) = game.board.get(plot) else {
         return Yields::ZERO;
     };
@@ -2560,10 +2658,9 @@ fn composed_plot_yields(
     if plot_yields_blocked_by_hazards(game, plot) {
         return Yields::ZERO;
     }
-    let base =
-        tile_yields_after_hazards(rules, game, plot, tile, Some(c.owner), flight, improvements)
-            + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
-            + crate::diplomacy::special_improvement_yields(rules, game, city, plot);
+    let base = tile_yields_after_hazards(rules, game, plot, tile, Some(c.owner), flight, context)
+        + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
+        + crate::diplomacy::special_improvement_yields(rules, game, city, plot);
     crate::ordinary_content::plot_yields_from_base(rules, game, city, plot, base)
 }
 
@@ -3208,6 +3305,23 @@ mod tests {
         let iron = rules.resources.get_mut("iron").unwrap();
         iron.yields.science = 300;
         iron.reveal_technology = Some("bronze_working".into());
+        rules.civilizations.get_mut("rome").unwrap().abilities.push(
+            civilization::Ability::TerrainYields {
+                terrain: Terrain::Tundra,
+                yields: Yields {
+                    gold: 75,
+                    ..Yields::ZERO
+                },
+            },
+        );
+        rules
+            .leaders
+            .get_mut("trajan")
+            .unwrap()
+            .abilities
+            .push(civilization::Ability::Rule(
+                civilization::traits::Trait::LastBestWest,
+            ));
         let rules = Arc::new(rules);
         let mut game = new_game(
             &rules,
@@ -3268,13 +3382,21 @@ mod tests {
                 flight_plot_yields(&rules, game, city, plot),
             ]
         };
-        let assert_modes = |game: &Game, expected| {
+        let ranked_yields = |game: &Game| {
+            worked_plot_yields_for_city(&rules, game, city, game.cities.get(city).unwrap(), None)(
+                plot,
+            )
+        };
+        let assert_modes = |game: &Game, expected: [Yields; 4]| {
             assert_eq!(yields(game), expected);
+            assert_eq!(ranked_yields(game), expected[2]);
             let mut managed = Simulator {
                 rules: Arc::clone(&rules),
                 game: game.clone(),
             };
-            assert_eq!(yields(managed.decision_session().game()), expected);
+            let session = managed.decision_session();
+            assert_eq!(yields(session.game()), expected);
+            assert_eq!(ranked_yields(session.game()), expected[2]);
         };
 
         let unflooded = yields(&game);
@@ -3321,6 +3443,13 @@ mod tests {
                 neighboring_nazca,
             ],
         );
+
+        let worked = game.board.get_mut(plot).unwrap();
+        worked.feature = None;
+        worked.terrain = Terrain::Tundra;
+        let authored = yields(&game);
+        assert_eq!((authored[2].food, authored[2].gold), (300, 75));
+        assert_modes(&game, authored);
     }
 
     #[test]

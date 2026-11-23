@@ -139,19 +139,20 @@ pub struct CivilizationSelection {
     pub leader: Key,
 }
 
+pub(crate) fn ability_sources<'a>(rules: &'a Ruleset, player: &Player) -> [&'a [Ability]; 2] {
+    [
+        rules
+            .civilizations
+            .get(&player.civilization)
+            .map_or(&[], |civilization| civilization.abilities.as_slice()),
+        rules
+            .leaders
+            .get(&player.leader)
+            .map_or(&[], |leader| leader.abilities.as_slice()),
+    ]
+}
 pub fn abilities<'a>(rules: &'a Ruleset, player: &Player) -> impl Iterator<Item = &'a Ability> {
-    rules
-        .civilizations
-        .get(&player.civilization)
-        .into_iter()
-        .flat_map(|c| c.abilities.iter())
-        .chain(
-            rules
-                .leaders
-                .get(&player.leader)
-                .into_iter()
-                .flat_map(|l| l.abilities.iter()),
-        )
+    ability_sources(rules, player).into_iter().flatten()
 }
 pub fn modifiers<'a>(rules: &'a Ruleset, player: &Player) -> impl Iterator<Item = &'a Modifier> {
     rules
@@ -273,7 +274,14 @@ pub fn is_kind(rules: &Ruleset, kind: ContentKind, actual: &str, base: &str) -> 
             .is_some_and(|u| u.kind == kind && u.replaces.as_deref() == Some(base))
 }
 pub fn plot_yields(rules: &Ruleset, player: &Player, plot: &Plot) -> Yields {
-    abilities(rules, player).fold(Yields::ZERO, |sum, a| {
+    plot_yields_from_abilities(abilities(rules, player), plot)
+}
+
+pub(crate) fn plot_yields_from_abilities<'a>(
+    abilities: impl Iterator<Item = &'a Ability>,
+    plot: &Plot,
+) -> Yields {
+    abilities.fold(Yields::ZERO, |sum, a| {
         sum + match a {
             Ability::TerrainYields { terrain, yields } if *terrain == plot.terrain => *yields,
             Ability::FeatureYields { feature, yields } if Some(*feature) == plot.feature => *yields,
