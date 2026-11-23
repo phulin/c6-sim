@@ -553,6 +553,7 @@ impl Simulator {
             crate::district_pricing::initialize(&rules, &mut game);
         }
         crate::bridges::normalize_legacy_embarkation(&rules, &mut game);
+        crate::espionage::restore_legacy_detached_spies(&rules, &mut game);
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
         crate::religion::restore_legacy_stock_passive_pressure(&mut game);
         crate::city_economy::initialize_workforces(&rules, &mut game);

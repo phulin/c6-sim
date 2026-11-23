@@ -381,7 +381,7 @@ pub(super) fn capture_or_kill(
             .get(captor)
             .is_some_and(|p| p.kind != PlayerKind::Major)
     {
-        turns::kill(rules, game, id);
+        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
         crate::research_boosts::record(
             game,
             captor,
@@ -391,5 +391,6 @@ pub(super) fn capture_or_kill(
         let spy = game.systems.espionage.spies.get_mut(&id).unwrap();
         spy.status = MissionState::Captured { captor };
         spy.intel.clear();
+        send_off_map(game, id);
     }
 }

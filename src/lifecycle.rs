@@ -32,6 +32,25 @@ pub(crate) fn remove_unit_with_cargo(rules: &Ruleset, game: &mut Game, unit: Uni
 }
 
 pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
+    remove_unit_core(rules, game, unit, None);
+}
+
+pub(crate) fn remove_unit_with_delayed_owner_slot(rules: &Ruleset, game: &mut Game, unit: UnitId) {
+    let held = stock_held_unit_facts(rules, game, unit);
+    remove_unit_core(rules, game, unit, held);
+}
+
+pub(crate) fn stock_held_unit_facts(
+    rules: &Ruleset,
+    game: &Game,
+    unit: UnitId,
+) -> Option<HeldUnitFacts> {
+    (rules.id == crate::content::STOCK_RULESET_ID).then(|| HeldUnitFacts {
+        resource_exempt: crate::civilization::complete::unit_resource_exempt(game, unit),
+    })
+}
+
+fn remove_unit_core(rules: &Ruleset, game: &mut Game, unit: UnitId, held: Option<HeldUnitFacts>) {
     let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
         return;
     };
@@ -40,8 +59,16 @@ pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     }
     crate::trade::unit_removed(game, unit);
     crate::tactics::detach_unit(rules, game, unit);
-    let lost = game.units.remove(unit).unwrap();
-    crate::query::movement::recheck_zone_of_control_after_unit_loss(rules, game, &lost);
+    if let Some(facts) = held {
+        let lost = game
+            .units
+            .remove_with_delayed_owner_slot(unit, facts)
+            .unwrap();
+        crate::query::movement::recheck_zone_of_control_after_unit_loss(rules, game, &lost);
+    } else {
+        let lost = game.units.remove(unit).unwrap();
+        crate::query::movement::recheck_zone_of_control_after_unit_loss(rules, game, &lost);
+    }
     if let Some(player) = game.players.get_mut(owner) {
         player.units.retain(|id| *id != unit);
     }
@@ -214,6 +241,7 @@ pub(crate) fn transfer_unit(
     transfer: UnitTransfer,
 ) -> Result<(), String> {
     let old_owner = check_unit_transfer(game, unit, recipient, &transfer)?;
+    let held = stock_held_unit_facts(rules, game, unit);
     crate::tactics::detach_unit(rules, game, unit);
     crate::tactics::set_zone_of_control_stop(game, unit, false);
     game.players
@@ -230,7 +258,7 @@ pub(crate) fn transfer_unit(
         game.systems.npc.units.remove(&unit);
         game.systems.npc.captives.remove(&unit);
     }
-    let state = game.units.transfer_owner(unit, recipient).unwrap();
+    let state = game.units.transfer_owner(unit, recipient, held).unwrap();
     state.standing_order = StandingOrder::None;
     if matches!(transfer, UnitTransfer::Exhaust) {
         state.mark_activity();

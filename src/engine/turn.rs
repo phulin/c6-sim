@@ -1074,6 +1074,9 @@ fn settle_round_end(rules: &Ruleset, game: &mut Game) {
             }
         }
     }
+    if stock {
+        game.units.release_delayed_owner_slots();
+    }
 }
 
 fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {

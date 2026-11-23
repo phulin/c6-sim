@@ -597,6 +597,35 @@ pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
     s.sources_until = 0;
     game.systems.espionage.pursuit.remove(&spy);
     game.systems.espionage.siphon_estimates.remove(&spy);
+    game.units.reattach_owner_slot(spy);
+}
+
+fn off_map_status(status: &MissionState) -> bool {
+    matches!(
+        status,
+        MissionState::Traveling { .. } | MissionState::Captured { .. }
+    )
+}
+
+pub(crate) fn restore_legacy_detached_spies(rules: &Ruleset, game: &mut Game) {
+    if travel::stock(rules) {
+        let off_map = game
+            .systems
+            .espionage
+            .spies
+            .iter()
+            .filter_map(|(&id, spy)| off_map_status(&spy.status).then_some(id));
+        game.units.restore_legacy_detached_units(off_map);
+    }
+}
+
+fn send_off_map(game: &mut Game, spy: UnitId) {
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        let facts = HeldUnitFacts {
+            resource_exempt: crate::civilization::complete::unit_resource_exempt(game, spy),
+        };
+        game.units.detach_owner_slot(spy, Some(facts));
+    }
 }
 
 /// Covert agents occupy their mission site while stationed in a city.
@@ -654,6 +683,7 @@ pub(crate) fn evacuate_to_capital(game: &mut Game, id: UnitId) {
             due: game.turn.saturating_add(1),
             journey: None,
         };
+        send_off_map(game, id);
     }
 }
 
@@ -706,6 +736,7 @@ pub(crate) fn apply_plan(
                 due,
                 journey: Some(journey),
             };
+            send_off_map(game, spy);
         }
         Plan::Start {
             spy,
@@ -776,6 +807,7 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
                             due,
                             journey: None,
                         };
+                    send_off_map(game, spy);
                 }
             } else {
                 capture_or_kill(rules, game, spy, captor, roll >= 95);

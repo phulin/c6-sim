@@ -430,6 +430,7 @@ fn establish(
     owner: PlayerId,
     events: &mut Vec<String>,
 ) {
+    game.units.reattach_owner_slot(id);
     game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Ready { city, owner };
     refresh(rules, game, id, city);
     events.push(format!("spy {} established", id.0));
@@ -499,6 +500,7 @@ fn advance_spies(
                 due,
                 journey: Some(journey @ Journey::WithArrival { arrival_turn, .. }),
             } if arrival_turn <= game.turn => {
+                game.units.reattach_owner_slot(id);
                 game.systems.espionage.spies.get_mut(&id).unwrap().status =
                     MissionState::Establishing {
                         city,
@@ -581,7 +583,24 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     let state = &game.systems.espionage;
+    let detached = game.units.detached_owner_units();
+    if detached.is_some_and(|ids| {
+        ids.iter().any(|id| {
+            !travel::stock(rules)
+                || state
+                    .spies
+                    .get(id)
+                    .is_none_or(|spy| !off_map_status(&spy.status))
+        })
+    }) {
+        return Err("invalid off-map Spy roster".into());
+    }
     for (&id, s) in &state.spies {
+        if travel::stock(rules)
+            && detached.is_some_and(|ids| ids.contains(&id) != off_map_status(&s.status))
+        {
+            return Err("invalid off-map Spy roster".into());
+        }
         if !own_spy(game, s.owner, id)
             || s.level > 3
             || s.promotions.len() > usize::from(s.level)

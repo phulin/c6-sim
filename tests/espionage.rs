@@ -451,7 +451,33 @@ fn stock_deployment_keeps_one_off_map_timer_and_replays_at_owner_opening() {
     assert_eq!(sim.player_view().unwrap().spy_status(spy), Some(&traveling));
     assert!(!sim.player_view().unwrap().allows(&start).unwrap());
     let saved = sim.snapshot_json().unwrap();
+    let wire: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    let held_in_roster = |wire: &serde_json::Value| {
+        wire["game"]["units"]["owner_rosters"][owner.0.to_string()]["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.get("id") == Some(&serde_json::json!(spy)))
+    };
+    assert!(held_in_roster(&wire));
+    assert_eq!(
+        wire["game"]["units"]["detached_owner_units"],
+        serde_json::json!([spy]),
+    );
+    let mut legacy = wire;
+    let legacy_units = legacy["game"]["units"].as_object_mut().unwrap();
+    legacy_units.remove("owner_rosters");
+    legacy_units.remove("detached_owner_units");
+    let old = Simulator::from_snapshot_json(sim.rules.clone(), &legacy.to_string()).unwrap();
+    let migrated: serde_json::Value = serde_json::from_str(&old.snapshot_json().unwrap()).unwrap();
+    assert_eq!(
+        migrated["game"]["units"]["detached_owner_units"],
+        serde_json::json!([spy])
+    );
+    assert!(!held_in_roster(&migrated));
+
     let mut loaded = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    let departure_turn = sim.game.turn;
     for _ in 0..8 {
         assert_eq!(sim.game.systems.espionage.spies[&spy].status, traveling);
         let actual = end_activation(&mut sim);
@@ -464,6 +490,8 @@ fn stock_deployment_keeps_one_off_map_timer_and_replays_at_owner_opening() {
             sim.snapshot_json().unwrap(),
             loaded.snapshot_json().unwrap()
         );
+        let wire: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+        assert_eq!(held_in_roster(&wire), sim.game.turn == departure_turn);
         if sim.game.active_player == owner && sim.game.turn == due {
             assert_eq!(
                 sim.player_view().unwrap().spy_status(spy),
@@ -471,6 +499,16 @@ fn stock_deployment_keeps_one_off_map_timer_and_replays_at_owner_opening() {
             );
             assert!(sim.player_view().unwrap().allows(&start).unwrap());
             assert!(sim.validate(owner, &start).is_ok());
+            assert_eq!(
+                wire["game"]["units"]["detached_owner_units"],
+                serde_json::json!([])
+            );
+            assert!(
+                wire["game"]["units"]["owner_rosters"][owner.0.to_string()]["slots"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(spy))
+            );
             assert!(
                 actual
                     .events

@@ -1758,10 +1758,10 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         .collect();
     let aircraft = game.systems.air.aircraft.remove(&old_id);
     // Retain existing simulator bookkeeping for civilization effects and Fjord visits.
-    let civilization = game.systems.civilization.units.remove(&old_id);
+    let civilization = game.systems.civilization.units.get(&old_id).cloned();
     let gifts = game.systems.geography.unit_gifts.remove(&old_id);
     let fjord_visits = game.systems.geography.fjord_visits.remove(&old_id);
-    remove_unit(rules, game, old_id);
+    crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, old_id);
 
     let id = spawn_unit_with_origin(
         rules,
@@ -1830,7 +1830,7 @@ pub(crate) fn replace_captured_civilian(
         .get(victim)
         .expect("validated capture target")
         .clone();
-    remove_unit(rules, game, victim);
+    crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, victim);
     let id = spawn_unit_with_origin(
         rules,
         game,

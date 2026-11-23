@@ -80,10 +80,9 @@ pub(super) fn counterspy(rules: &Ruleset, game: &Game, op: &Operation) -> Option
     let plot = target_plot(game, op.city, op.district)?;
     let owner = game.board.get(plot)?.owner?;
     game.units
-        .ids_for_owner_in_slot_order(owner)
-        .find_map(|id| {
-            let unit = game.units.get(id)?;
-            if unit.owner != owner || unit.kind != "spy" || unit.hp <= 0 {
+        .units_for_owner_in_slot_order_including_held(owner)
+        .find_map(|(id, unit, held)| {
+            if held.is_some() || unit.owner != owner || unit.kind != "spy" || unit.hp <= 0 {
                 return None;
             }
             let spy = game.systems.espionage.spies.get(&id)?;
@@ -206,4 +205,77 @@ pub(super) fn actual_defense(rules: &Ruleset, game: &Game, actor: PlayerId, op: 
         + crate::ordinary_content::spy_city_security_with_rules(rules, game, city)
         + crate::ordinary_content::spy_defensive_levels(rules, game, owner)
         + crate::diplomacy::spy_defense_levels(game, city)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stock_counterspy_promotion_levels_depend_on_distance_and_target_mission() {
+        let rules = crate::content::stock_ruleset();
+        let mut game = crate::setup::new_game(&rules, Default::default()).unwrap();
+        let defender = PlayerId(0);
+        let plot = PlotId(3);
+        let city = game.cities.insert(City {
+            owner: defender,
+            plot,
+            ..Default::default()
+        });
+        game.board.get_mut(plot).unwrap().owner = Some(defender);
+        let adjacent = game.board.neighbors(plot)[0];
+        let distant = game
+            .board
+            .ids()
+            .find(|&other| game.board.distance(plot, other) == Some(2))
+            .unwrap();
+        let district = game.districts.insert(District {
+            city,
+            plot: distant,
+            pillaged: true,
+            ..Default::default()
+        });
+        let guard = game.units.insert(Unit {
+            owner: defender,
+            kind: "spy".into(),
+            hp: 100,
+            ..Default::default()
+        });
+        let mut spy = fresh(defender);
+        spy.level = 2;
+        spy.promotions = [Promotion::Seduction, Promotion::Surveillance].into();
+        spy.status = MissionState::Active {
+            city,
+            owner: defender,
+            mission: Mission::Counterspy,
+            district: Some(district),
+            due: game.turn,
+        };
+        game.systems.espionage.spies.insert(guard, spy);
+        let mut op = Operation {
+            city,
+            owner: defender,
+            mission: Mission::SiphonFunds,
+            district: None,
+        };
+        assert_eq!(counterspy(&rules, &game, &op), Some((guard, 7)));
+        game.districts.get_mut(district).unwrap().plot = adjacent;
+        assert_eq!(counterspy(&rules, &game, &op), Some((guard, 8)));
+        op.mission = Mission::FomentUnrest;
+        assert_eq!(counterspy(&rules, &game, &op), Some((guard, 6)));
+        let other_city = game.cities.insert(City {
+            owner: defender,
+            plot: distant,
+            ..Default::default()
+        });
+        game.districts.get_mut(district).unwrap().city = other_city;
+        if let MissionState::Active { city, .. } =
+            &mut game.systems.espionage.spies.get_mut(&guard).unwrap().status
+        {
+            *city = other_city;
+        }
+        assert_eq!(counterspy(&rules, &game, &op), Some((guard, 6)));
+        game.districts.get_mut(district).unwrap().plot = distant;
+        assert_eq!(counterspy(&rules, &game, &op), None);
+    }
 }
