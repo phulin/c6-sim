@@ -5,7 +5,7 @@ use c6_sim::{
     content::stock_ruleset,
     hex::{Board, Hex},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{City, Improvement, Plot, Production, Terrain, Unit},
+    model::{City, Feature, Improvement, Plot, Production, Terrain, Unit},
     production::{ConstructionStatus, QueueEdit},
     setup::{GameConfig, StartEra, new_game},
     visibility,
@@ -17,7 +17,16 @@ const OWNER: PlayerId = PlayerId(1);
 const SITE: PlotId = PlotId(0);
 const NEAR: PlotId = PlotId(3);
 fn fixture() -> (Simulator, UnitId) {
-    let rules = stock_ruleset();
+    fixture_with_rules(stock_ruleset())
+}
+
+fn authored_fixture() -> (Simulator, UnitId) {
+    let mut rules = stock_ruleset();
+    rules.id = "authored-founding-test".into();
+    fixture_with_rules(rules)
+}
+
+fn fixture_with_rules(rules: c6_sim::rules::Ruleset) -> (Simulator, UnitId) {
     let mut game = new_game(
         &rules,
         GameConfig {
@@ -43,7 +52,9 @@ fn fixture() -> (Simulator, UnitId) {
         player.known_plots.clear();
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for tile in &mut game.board.plots {
         *tile = Plot {
             terrain: Terrain::Grassland,
@@ -203,10 +214,15 @@ fn local_restrictions_and_readiness_match_admission() {
     let (mut sim, unit) = fixture();
     sim.game.board.get_mut(SITE).unwrap().owner = Some(OWNER);
     reject_atomic(&mut sim, unit);
-    let (mut sim, unit) = fixture();
-    sim.game.systems.air.fallout.insert(SITE, sim.game.turn + 5);
-    assert_founding_blocker(&sim, unit, "clean fallout before founding");
-    reject_atomic(&mut sim, unit);
+    for feature in [
+        Feature::Oasis,
+        Feature::BurningWoods,
+        Feature::BurntRainforest,
+    ] {
+        let (mut sim, unit) = fixture();
+        sim.game.board.get_mut(SITE).unwrap().feature = Some(feature);
+        reject_atomic(&mut sim, unit);
+    }
     let (mut sim, unit) = fixture();
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
     assert_founding_blocker(&sim, unit, "unit cannot found a city without movement");
@@ -243,8 +259,11 @@ fn invalid_names_and_foreign_units_are_rejected_without_changes() {
 #[test]
 fn four_hex_boundary_accepts_and_founding_preserves_rng() {
     let (mut sim, unit) = fixture();
-    city(&mut sim, PlotId(4));
-    assert_eq!(sim.game.board.distance(SITE, PlotId(4)), Some(4));
+    let site = sim.game.board.id_at(Hex { q: 5, r: 5 }).unwrap();
+    let other = sim.game.board.id_at(Hex { q: 9, r: 5 }).unwrap();
+    sim.game.units.get_mut(unit).unwrap().plot = site;
+    city(&mut sim, other);
+    assert_eq!(sim.game.board.distance(site, other), Some(4));
     let rng = serde_json::to_value(&sim.game.rng).unwrap();
     assert!(founding_offered(&sim, unit));
     sim.execute(ACTOR, command(unit)).unwrap();
@@ -253,7 +272,7 @@ fn four_hex_boundary_accepts_and_founding_preserves_rng() {
 }
 
 #[test]
-fn policy_wonder_and_congress_obstructions_are_shared() {
+fn policy_and_natural_wonder_obstructions_are_shared() {
     let (mut sim, unit) = fixture();
     sim.game
         .players
@@ -287,8 +306,13 @@ fn policy_wonder_and_congress_obstructions_are_shared() {
     );
     assert_founding_blocker(&sim, unit, "natural wonder cannot host a city");
     reject_atomic(&mut sim, unit);
+}
+
+#[test]
+fn stock_founding_accepts_fallout_and_clears_woods_under_deforestation_treaty() {
     let (mut sim, unit) = fixture();
-    sim.game.board.get_mut(SITE).unwrap().feature = Some(c6_sim::model::Feature::Woods);
+    sim.game.board.get_mut(SITE).unwrap().feature = Some(Feature::Woods);
+    sim.game.systems.air.fallout.insert(SITE, sim.game.turn + 5);
     sim.game
         .systems
         .congress
@@ -299,8 +323,10 @@ fn policy_wonder_and_congress_obstructions_are_shared() {
             target: c6_sim::congress::Target::Feature(c6_sim::congress::ClearableFeature::Woods),
             expires: sim.game.turn + 10,
         });
-    assert_founding_blocker(&sim, unit, "feature clearing banned by World Congress");
-    reject_atomic(&mut sim, unit);
+    assert!(founding_offered(&sim, unit));
+    sim.execute(ACTOR, command(unit)).unwrap();
+    assert_eq!(sim.game.board.get(SITE).unwrap().feature, None);
+    assert!(c6_sim::air::fallout_at(&sim.game, SITE));
 }
 
 #[test]
@@ -365,6 +391,267 @@ fn claim_for_donor(sim: &mut Simulator, donor: CityId, plot: PlotId) {
         .unwrap()
         .territory
         .insert(plot);
+}
+
+fn place_unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    let unit = sim.game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(owner).unwrap().units.push(unit);
+    unit
+}
+
+#[test]
+fn stock_founding_displaces_center_units_to_first_revealed_legal_landing() {
+    let (mut sim, settler) = fixture();
+    let geometry = sim.game.board.geometry();
+    let at = |q, r| geometry.id_at(Hex { q, r }).unwrap();
+    let center = at(5, 5);
+    let first = at(3, 7);
+    let second = at(7, 3);
+    sim.game.units.get_mut(settler).unwrap().plot = center;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    let visitor = place_unit(&mut sim, OWNER, "warrior", center);
+    sim.game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .discovered
+        .extend([first, second]);
+    assert!(second < first);
+    assert!(founding_offered(&sim, settler));
+    sim.execute(ACTOR, command(settler)).unwrap();
+    assert_eq!(sim.game.units.get(visitor).unwrap().plot, first);
+    assert!(sim.game.units.get(settler).is_none());
+}
+
+#[test]
+fn stock_foundation_removes_trapped_center_units_and_leaves_trapped_ring_units() {
+    let (mut sim, settler) = fixture();
+    let geometry = sim.game.board.geometry();
+    let center = geometry.id_at(Hex { q: 5, r: 5 }).unwrap();
+    let ring = geometry.id_at(Hex { q: 5, r: 6 }).unwrap();
+    sim.game.units.get_mut(settler).unwrap().plot = center;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    let at_center = place_unit(&mut sim, OWNER, "warrior", center);
+    let at_ring = place_unit(&mut sim, OWNER, "warrior", ring);
+    sim.execute(ACTOR, command(settler)).unwrap();
+    assert!(sim.game.units.get(at_center).is_none());
+    assert_eq!(sim.game.units.get(at_ring).unwrap().plot, ring);
+    assert_eq!(sim.game.board.get(ring).unwrap().owner, Some(ACTOR));
+}
+
+#[test]
+fn stock_founding_displaces_an_escort_from_the_first_ring_together() {
+    use c6_sim::tactics;
+
+    let (mut sim, settler) = fixture();
+    let geometry = sim.game.board.geometry();
+    let center = geometry.id_at(Hex { q: 5, r: 5 }).unwrap();
+    let ring = geometry.id_at(Hex { q: 5, r: 6 }).unwrap();
+    let destination = geometry.id_at(Hex { q: 5, r: 7 }).unwrap();
+    sim.game.units.get_mut(settler).unwrap().plot = center;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    let military = place_unit(&mut sim, OWNER, "warrior", ring);
+    let civilian = place_unit(&mut sim, OWNER, "builder", ring);
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        OWNER,
+        tactics::Command::LinkEscort { military, civilian },
+    );
+    assert_eq!(tactics::escort(&sim.game, military), Some(civilian));
+    sim.game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .discovered
+        .insert(destination);
+    sim.execute(ACTOR, command(settler)).unwrap();
+    assert_eq!(sim.game.units.get(military).unwrap().plot, destination);
+    assert_eq!(sim.game.units.get(civilian).unwrap().plot, destination);
+    assert_eq!(tactics::escort(&sim.game, military), Some(civilian));
+}
+
+#[test]
+fn stock_city_center_keeps_fissures_and_resources_but_clears_improvements() {
+    let (mut sim, settler) = fixture();
+    let tile = sim.game.board.get_mut(SITE).unwrap();
+    tile.feature = Some(Feature::Geothermal);
+    tile.resource = Some("iron".into());
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    sim.execute(ACTOR, command(settler)).unwrap();
+    let tile = sim.game.board.get(SITE).unwrap();
+    assert_eq!(tile.feature, Some(Feature::Geothermal));
+    assert_eq!(tile.resource.as_deref(), Some("iron"));
+    assert!(tile.improvement.is_none());
+}
+
+#[test]
+fn stock_first_ring_resolves_villages_in_direction_order_and_clears_the_center() {
+    use c6_sim::environment::{Event, HistoricMoment};
+
+    let (mut sim, settler) = fixture();
+    let center = sim.game.board.id_at(Hex { q: 5, r: 5 }).unwrap();
+    let first = sim.game.board.id_at(Hex { q: 5, r: 6 }).unwrap();
+    let second = sim.game.board.id_at(Hex { q: 4, r: 5 }).unwrap();
+    assert!(second < first);
+    for plot in [center, first, second] {
+        c6_sim::npc::place_village(&mut sim.game, plot).unwrap();
+    }
+    sim.game.units.get_mut(settler).unwrap().plot = center;
+    sim.execute(ACTOR, command(settler)).unwrap();
+    let village_moments: Vec<_> = sim
+        .game
+        .systems
+        .environment
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::HistoricMoment {
+                moment: HistoricMoment::TribalVillage { plot },
+                ..
+            } => Some(*plot),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(village_moments, [first, second]);
+    assert!(sim.game.systems.npc.villages.is_empty());
+}
+
+#[test]
+fn stock_extra_claim_ties_follow_axial_scan_order() {
+    let (mut sim, settler) = fixture();
+    let geometry = sim.game.board.geometry();
+    let at = |q, r| geometry.id_at(Hex { q, r }).unwrap();
+    let site = at(5, 5);
+    let first = at(3, 7);
+    let second = at(7, 3);
+    assert!(second < first);
+    let foreign = city(&mut sim, at(10, 5));
+    sim.game.world.start_era = StartEra::Classical;
+    sim.game.world.era = StartEra::Classical.era();
+    sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
+    sim.game.units.get_mut(settler).unwrap().plot = site;
+    let excluded: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| plot != first && plot != second && geometry.distance(site, plot) == Some(2))
+        .collect();
+    for plot in excluded {
+        claim_for_donor(&mut sim, foreign, plot);
+    }
+    let ring = sim.game.board.neighbors(site);
+    sim.execute(ACTOR, command(settler)).unwrap();
+    let city = sim.game.board.get(site).unwrap().city.unwrap();
+    let expected = ring.into_iter().chain([site, first]).collect();
+    assert_eq!(sim.game.cities.get(city).unwrap().territory, expected);
+    assert_eq!(sim.game.board.get(second).unwrap().owner, None);
+    assert_eq!(sim.game.rng.gameplay.state, 12345);
+}
+
+#[test]
+fn stock_extra_claims_rebuild_the_frontier_and_draw_for_singletons() {
+    let (mut sim, settler) = fixture();
+    let geometry = sim.game.board.geometry();
+    let at = |q, r| geometry.id_at(Hex { q, r }).unwrap();
+    let site = at(5, 5);
+    let foreign = city(&mut sim, at(5, 10));
+    let chain: BTreeSet<_> = (6..=11).map(|q| at(q, 5)).collect();
+    let blocked: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| {
+            plot != site && !chain.contains(&plot) && geometry.distance(site, plot).unwrap() <= 5
+        })
+        .collect();
+    for plot in blocked {
+        claim_for_donor(&mut sim, foreign, plot);
+    }
+    sim.game.units.get_mut(settler).unwrap().plot = site;
+    sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
+    let mut expected_rng = sim.game.rng.clone();
+    for _ in 0..4 {
+        expected_rng.gameplay.below(1).unwrap();
+    }
+    sim.execute(ACTOR, command(settler)).unwrap();
+    let city = sim.game.board.get(site).unwrap().city.unwrap();
+    let expected = (5..=10).map(|q| at(q, 5)).collect();
+    assert_eq!(sim.game.cities.get(city).unwrap().territory, expected);
+    assert_eq!(sim.game.board.get(at(11, 5)).unwrap().owner, None);
+    assert_eq!(sim.game.rng, expected_rng);
+    assert!(
+        sim.game
+            .systems
+            .city_economy
+            .cities
+            .get(&city)
+            .is_none_or(|state| state.culture_tiles == 0)
+    );
+}
+
+#[test]
+fn stock_russian_claim_quota_stacks_with_start_era_bonus() {
+    let (mut sim, settler) = fixture();
+    let site = sim.game.board.id_at(Hex { q: 5, r: 5 }).unwrap();
+    sim.game.units.get_mut(settler).unwrap().plot = site;
+    sim.game.players.get_mut(ACTOR).unwrap().civilization = "russia".into();
+    sim.game.world.start_era = StartEra::Information;
+    sim.game.world.era = StartEra::Information.era();
+    let mut expected_rng = sim.game.rng.clone();
+    for _ in 0..12 {
+        expected_rng.gameplay.below(1).unwrap();
+    }
+    sim.execute(ACTOR, command(settler)).unwrap();
+    let city = sim.game.board.get(site).unwrap().city.unwrap();
+    assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), 19);
+    assert_eq!(sim.game.rng, expected_rng);
+}
+
+#[test]
+fn stock_first_ring_visits_wrapped_aliases_in_each_direction() {
+    let (mut sim, settler) = fixture();
+    sim.game.board = Board::new(2, 8, true, Plot::default());
+    let site = PlotId(6);
+    sim.game.units.get_mut(settler).unwrap().plot = site;
+    let expected: BTreeSet<_> = sim
+        .game
+        .board
+        .neighbors(site)
+        .into_iter()
+        .chain([site])
+        .collect();
+    let rng = sim.game.rng.clone();
+    sim.execute(ACTOR, command(settler)).unwrap();
+    let city = sim.game.board.get(site).unwrap().city.unwrap();
+    assert_eq!(expected.len(), 6);
+    assert_eq!(sim.game.cities.get(city).unwrap().territory, expected);
+    assert_eq!(sim.game.rng, rng);
 }
 
 #[test]
@@ -452,7 +739,7 @@ fn founding_moves_owned_center_and_first_ring_plots_out_of_all_donor_cities() {
 }
 
 #[test]
-fn founding_leaves_placed_production_sites_and_city_specific_plots_with_the_donor() {
+fn stock_founding_keeps_districts_and_queued_wonders_with_the_donor() {
     let (mut sim, settler) = fixture();
     let at = |q, r| sim.game.board.id_at(Hex { q, r }).unwrap();
     let site = at(5, 5);
@@ -460,11 +747,19 @@ fn founding_leaves_placed_production_sites_and_city_specific_plots_with_the_dono
     let campus = at(6, 5);
     let pyramids = at(6, 4);
     let museum = at(4, 5);
+    let natural = at(5, 6);
     let park = [at(5, 3), at(6, 3), at(6, 2), at(5, 4)];
     let neutral = at(4, 6);
     sim.game.units.get_mut(settler).unwrap().plot = site;
     let (donor, settler) = add_donor(&mut sim, settler, donor_center);
-    for plot in [campus, pyramids, museum].into_iter().chain(park) {
+    use c6_sim::geography::{NaturalWonder, natural_wonder_at, place_wonder};
+    let wonder_id = place_wonder(
+        &mut sim.game,
+        NaturalWonder::FountainOfYouth,
+        [natural].into(),
+    )
+    .unwrap();
+    for plot in [campus, pyramids, museum, natural].into_iter().chain(park) {
         claim_for_donor(&mut sim, donor, plot);
     }
     sim.game.board.get_mut(pyramids).unwrap().terrain = Terrain::Desert;
@@ -512,20 +807,23 @@ fn founding_leaves_placed_production_sites_and_city_specific_plots_with_the_dono
     )
     .unwrap();
 
-    sim.game.units.get_mut(settler).unwrap().plot = park[3];
-    assert_founding_blocker(&sim, settler, "invalid city location");
-    reject_atomic(&mut sim, settler);
     sim.game.units.get_mut(settler).unwrap().plot = site;
     sim.execute(ACTOR, command(settler)).unwrap();
     let donor_state = sim.game.cities.get(donor).unwrap();
     let founded = sim.game.board.get(site).unwrap().city.unwrap();
     let territory = &sim.game.cities.get(founded).unwrap().territory;
-    for plot in [campus, pyramids, museum].into_iter().chain(park) {
+    for plot in [campus, pyramids]
+        .into_iter()
+        .chain(park[..3].iter().copied())
+    {
         assert!(donor_state.territory.contains(&plot));
         assert!(!territory.contains(&plot));
     }
-    assert!(territory.contains(&neutral));
-    assert_eq!(territory.len(), 3);
+    for plot in [museum, neutral, natural, park[3]] {
+        assert!(territory.contains(&plot));
+        assert!(!donor_state.territory.contains(&plot));
+    }
+    assert_eq!(territory.len(), 7);
     assert_eq!(donor_state.production.as_ref(), Some(&district));
     assert_eq!(donor_state.production_bank.queue, [wonder]);
     let campus_id = sim.game.board.get(campus).unwrap().district.unwrap();
@@ -540,13 +838,19 @@ fn founding_leaves_placed_production_sites_and_city_specific_plots_with_the_dono
         ConstructionStatus::Placed
     );
     assert_eq!(sim.game.systems.culture.parks[0].city, donor);
+    assert_eq!(
+        natural_wonder_at(&sim.game, natural),
+        Some((wonder_id, NaturalWonder::FountainOfYouth))
+    );
+    assert_eq!(c6_sim::culture::park_amenities(&sim.game, founded), 200);
+    assert_eq!(c6_sim::culture::park_amenities(&sim.game, donor), 100);
     let saved = sim.snapshot_json().unwrap();
     Simulator::from_snapshot_json(sim.rules, &saved).unwrap();
 }
 
 #[test]
-fn founding_replaces_foreign_first_ring_plots_in_distance_and_id_order() {
-    let (mut sim, settler) = fixture();
+fn authored_founding_replaces_foreign_first_ring_plots_in_distance_and_id_order() {
+    let (mut sim, settler) = authored_fixture();
     let at = |q, r| sim.game.board.id_at(Hex { q, r }).unwrap();
     let site = at(5, 5);
     let foreign_center = at(9, 5);
@@ -591,9 +895,9 @@ fn founding_replaces_foreign_first_ring_plots_in_distance_and_id_order() {
 }
 
 #[test]
-fn founding_replaces_clipped_directions_and_applies_start_era_bonus() {
+fn authored_founding_replaces_clipped_directions_and_applies_start_era_bonus() {
     for wrap_x in [false, true] {
-        let (mut sim, settler) = fixture();
+        let (mut sim, settler) = authored_fixture();
         sim.game.board.wrap_x = wrap_x;
         sim.game.world.start_era = StartEra::Classical;
         sim.game.world.era = StartEra::Classical.era();
@@ -627,8 +931,8 @@ fn founding_replaces_clipped_directions_and_applies_start_era_bonus() {
 }
 
 #[test]
-fn founding_counts_a_foreign_tile_once_when_directions_wrap_to_it() {
-    let (mut sim, settler) = fixture();
+fn authored_founding_counts_a_foreign_tile_once_when_directions_wrap_to_it() {
+    let (mut sim, settler) = authored_fixture();
     sim.game.board = Board::new(
         2,
         8,
@@ -662,9 +966,9 @@ fn founding_counts_a_foreign_tile_once_when_directions_wrap_to_it() {
 }
 
 #[test]
-fn founding_replaces_only_as_many_gaps_as_neutral_plots_within_three_hexes() {
+fn authored_founding_replaces_only_as_many_gaps_as_neutral_plots_within_three_hexes() {
     for available in [None, Some(PlotId(3))] {
-        let (mut sim, settler) = fixture();
+        let (mut sim, settler) = authored_fixture();
         sim.game.board.wrap_x = false;
         let beyond_radius = PlotId(sim.game.board.width * 4);
         let foreign_center = PlotId(4);

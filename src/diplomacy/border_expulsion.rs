@@ -1,5 +1,6 @@
 use crate::{
     air::{Aircraft, Base},
+    hex::Hex,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Game, Unit},
     query::{
@@ -9,7 +10,7 @@ use crate::{
     rules::{Domain, Ruleset, UnitClass},
     tactics,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) enum AccessLoss<'a> {
     ExpiredAgreements(&'a BTreeSet<(PlayerId, PlayerId)>),
@@ -21,6 +22,7 @@ pub(crate) enum AccessLoss<'a> {
     EndedWars(&'a BTreeSet<(PlayerId, PlayerId)>),
     LoyaltyFlip(&'a BTreeSet<PlotId>),
     CityStateLiberation { city: CityId, liberator: PlayerId },
+    CityFounding { plot: PlotId, center: bool },
 }
 
 impl AccessLoss<'_> {
@@ -43,6 +45,7 @@ impl AccessLoss<'_> {
                         .get(*city)
                         .is_some_and(|city| city.owner == owner && city.territory.contains(&plot))
             }
+            Self::CityFounding { plot: site, .. } => plot == *site,
         }
     }
 
@@ -60,6 +63,9 @@ impl AccessLoss<'_> {
         if matches!(self, Self::DeclaredWars(_)) {
             let class = rules.units[unit.kind.as_str()].class;
             return !unit_ignores_closed_borders(rules, game, unit, class);
+        }
+        if matches!(self, Self::CityFounding { .. }) {
+            return legal_landing(rules, game, self, id, unit.plot).is_none();
         }
         self.forbids_landing(rules, game, unit, unit.plot, owner)
             || !territorial_entry_allowed(rules, game, id, Some(owner))
@@ -152,6 +158,26 @@ pub(crate) fn relocate(
             "A unit was expelled after City-State liberation",
             "City-State liberation left no legal tile for a displaced unit",
         ),
+        AccessLoss::CityFounding { .. } => (
+            "A unit was displaced by city founding",
+            "City founding left no legal tile for a displaced unit",
+        ),
+    };
+    let founding = match loss {
+        AccessLoss::CityFounding { plot, center } => {
+            let residents = game.units.ids_at_plot_in_entry_order(plot);
+            if !center
+                && !residents.iter().any(|&id| {
+                    game.units
+                        .get(id)
+                        .is_some_and(|unit| unit.hp > 0 && !separate_founding_layer(&unit.kind))
+                })
+            {
+                return;
+            }
+            Some(residents)
+        }
+        _ => None,
     };
     let mut displaced: BTreeSet<_> = game
         .units
@@ -160,7 +186,14 @@ pub(crate) fn relocate(
             let owner = game.board.get(unit.plot)?.owner?;
             (loss.affects(game, unit.plot, owner, unit.owner)
                 && unit.hp > 0
-                && crate::unit_orders::has_route_domain(rules, unit)
+                && if founding.is_some() {
+                    rules
+                        .units
+                        .get_kind(&unit.kind)
+                        .is_some_and(|def| def.domain != Domain::Air)
+                } else {
+                    crate::unit_orders::has_route_domain(rules, unit)
+                }
                 && loss.requires_displacement(rules, game, id, unit, owner))
             .then_some(id)
         })
@@ -168,8 +201,17 @@ pub(crate) fn relocate(
 
     let mut moved_carrier = false;
     let mut individual = BTreeSet::new();
-    while let Some(id) = displaced.pop_first() {
-        let origin = game.units.get(id).unwrap().plot;
+    while let Some(id) = if let Some(residents) = &founding {
+        residents.iter().copied().find(|id| displaced.remove(id))
+    } else {
+        displaced.pop_first()
+    } {
+        let unit = game.units.get(id).unwrap();
+        let origin = unit.plot;
+        let owner = unit.owner;
+        if founding.is_some() && legal_landing(rules, game, &loss, id, origin).is_some() {
+            continue;
+        }
         if !individual.contains(&id)
             && let Some(group) = tactics::active_escort(rules, game, id)
         {
@@ -178,7 +220,7 @@ pub(crate) fn relocate(
                 .iter()
                 .all(|member| *member == id || displaced.contains(member))
             {
-                let landing = nearest(game, origin, |plot| {
+                let landing = nearest(&loss, game, origin, owner, |plot| {
                     let landed: Vec<_> = members
                         .iter()
                         .map(|&member| legal_landing(rules, game, &loss, member, plot))
@@ -203,15 +245,21 @@ pub(crate) fn relocate(
             }
             individual.extend(members);
         }
-        if let Some((plot, embarked)) = nearest(game, origin, |plot| {
+        if let Some((plot, embarked)) = nearest(&loss, game, origin, owner, |plot| {
             legal_landing(rules, game, &loss, id, plot)
         }) {
             tactics::detach_unit(rules, game, id);
             moved_carrier |= relocate_unit(rules, game, id, plot, embarked);
             events.push(expelled.into());
+        } else if matches!(loss, AccessLoss::CityFounding { center: true, .. }) {
+            crate::lifecycle::remove_unit_with_cargo(rules, game, id);
+            events.push("A unit was lost during city founding".into());
         } else {
             events.push(blocked.into());
         }
+    }
+    if let Some(residents) = founding {
+        relocate_founding_air(rules, game, &loss, residents, events);
     }
     if moved_carrier {
         // Disasters and NPCs read unit positions before normal entity reconciliation.
@@ -221,10 +269,15 @@ pub(crate) fn relocate(
 
 /// Plot IDs increase in board order, so the first legal plot at a distance wins.
 fn nearest<T>(
+    loss: &AccessLoss<'_>,
     game: &Game,
     origin: PlotId,
+    owner: PlayerId,
     legal: impl Fn(PlotId) -> Option<T>,
 ) -> Option<(PlotId, T)> {
+    if matches!(loss, AccessLoss::CityFounding { .. }) {
+        return nearest_founding_landing(game, origin, owner, legal);
+    }
     let geometry = game.board.geometry();
     let mut best = None;
     for plot in game.board.ids() {
@@ -246,6 +299,135 @@ fn nearest<T>(
     best.map(|(_, plot, state)| (plot, state))
 }
 
+fn nearest_founding_landing<T>(
+    game: &Game,
+    origin: PlotId,
+    owner: PlayerId,
+    legal: impl Fn(PlotId) -> Option<T>,
+) -> Option<(PlotId, T)> {
+    const RADIUS: i32 = 10;
+    let revealed = &game.players.get(owner)?.discovered;
+    let area = founding_area(game, origin);
+    let geometry = game.board.geometry();
+    let hex = geometry.hex(origin)?;
+    let mut best = None;
+    for dq in -RADIUS..=RADIUS {
+        for dr in (-RADIUS).max(-dq - RADIUS)..=RADIUS.min(-dq + RADIUS) {
+            let Some(plot) = geometry.id_at(Hex {
+                q: hex.q + dq,
+                r: hex.r + dr,
+            }) else {
+                continue;
+            };
+            if plot == origin || !revealed.contains(&plot) {
+                continue;
+            }
+            let score =
+                geometry.distance(origin, plot).unwrap() * if area.contains(&plot) { 1 } else { 3 };
+            if best.as_ref().is_none_or(|(cost, _, _)| score < *cost)
+                && let Some(landing) = legal(plot)
+            {
+                if score == 1 {
+                    return Some((plot, landing));
+                }
+                best = Some((score, plot, landing));
+            }
+        }
+    }
+    best.map(|(_, plot, landing)| (plot, landing))
+}
+
+fn founding_area(game: &Game, origin: PlotId) -> BTreeSet<PlotId> {
+    let area_type = |plot| {
+        let tile = game.board.get(plot).unwrap();
+        let impassable = tile.terrain == crate::model::Terrain::Mountain
+            || tile.feature == Some(crate::model::Feature::Ice)
+            || !crate::geography::passable(game, plot);
+        (query::is_water(tile), impassable)
+    };
+    let kind = area_type(origin);
+    let mut area = BTreeSet::from([origin]);
+    let mut pending = VecDeque::from([origin]);
+    let mut neighbors = [PlotId(0); 6];
+    while let Some(plot) = pending.pop_front() {
+        for &adjacent in game.board.neighbors_into(plot, &mut neighbors) {
+            if area_type(adjacent) == kind && area.insert(adjacent) {
+                pending.push_back(adjacent);
+            }
+        }
+    }
+    area
+}
+
+fn separate_founding_layer(kind: &str) -> bool {
+    crate::trade::is_trader(kind) || kind == "spy" || crate::religion::religious_kind(kind)
+}
+
+fn relocate_founding_air(
+    rules: &Ruleset,
+    game: &mut Game,
+    loss: &AccessLoss<'_>,
+    residents: Vec<UnitId>,
+    events: &mut Vec<String>,
+) {
+    for id in residents {
+        let Some(unit) = game.units.get(id).filter(|unit| {
+            unit.hp > 0
+                && rules
+                    .units
+                    .get_kind(&unit.kind)
+                    .is_some_and(|def| def.domain == Domain::Air)
+        }) else {
+            continue;
+        };
+        let owner = unit.owner;
+        let origin = unit.plot;
+        if let Some(aircraft) = game.systems.air.aircraft.get(&id)
+            && crate::air::base_access(rules, game, owner, aircraft.base)
+            && (aircraft.patrol.is_none()
+                || game.board.get(origin).unwrap().owner.is_none_or(|other| {
+                    other == owner || crate::diplomacy::alliance(game, owner, other).is_some()
+                }))
+        {
+            continue;
+        }
+        let mut destinations = BTreeMap::new();
+        for base in crate::air::bases(rules, game, owner) {
+            if let Some((_, plot, capacity)) = crate::air::base_info(rules, game, base)
+                && (crate::air::occupancy(game, base) < capacity
+                    || game
+                        .systems
+                        .air
+                        .aircraft
+                        .get(&id)
+                        .is_some_and(|aircraft| aircraft.base == base))
+            {
+                destinations.entry(plot).or_insert(base);
+            }
+        }
+        let alternate = destinations
+            .get(&origin)
+            .copied()
+            .map(|base| (origin, base))
+            .or_else(|| {
+                nearest(loss, game, origin, owner, |plot| {
+                    destinations.get(&plot).copied()
+                })
+            });
+        if let Some((plot, base)) = alternate {
+            game.units.relocate(id, plot).unwrap().mark_activity();
+            game.systems
+                .air
+                .aircraft
+                .insert(id, Aircraft { base, patrol: None });
+            events.push("An aircraft was displaced by city founding".into());
+        } else {
+            crate::lifecycle::remove_unit(rules, game, id);
+            events.push("An aircraft was lost during city founding".into());
+        }
+    }
+}
+
 /// A relocation has no approach edge and cannot initiate combat or capture.
 fn legal_landing(
     rules: &Ruleset,
@@ -260,13 +442,16 @@ fn legal_landing(
     let capabilities = query::movement_capabilities(rules, game, id)?;
     let water = query::is_water(tile);
     let passage = crate::canals::naval_passage(rules, game, to);
+    let founding = matches!(loss, AccessLoss::CityFounding { .. });
+    let covert_or_trader = founding && (unit.kind == "spy" || crate::trade::is_trader(&unit.kind));
+    let religious = founding && crate::religion::religious_kind(&unit.kind);
     if !query::terrain_entry_allowed_with_passage(&capabilities, tile, passage)
         || !crate::geography::passable(game, to)
-        || !territorial_entry_allowed(rules, game, id, tile.owner)
+        || (!covert_or_trader && !territorial_entry_allowed(rules, game, id, tile.owner))
         || tile
             .owner
             .is_some_and(|owner| loss.forbids_landing(rules, game, unit, to, owner))
-        || foreign_site_blocks_placement(game, unit.owner, to)
+        || (!covert_or_trader && !religious && foreign_site_blocks_placement(game, unit.owner, to))
         || matches!(
             loss,
             AccessLoss::LoyaltyFlip(_) | AccessLoss::MusicCensorship(_)
@@ -289,31 +474,36 @@ fn legal_landing(
     let embarked = crate::bridges::embarked_on(capabilities.domain, water, || false);
     let deck = crate::bridges::deck(rules, game, to);
     let landing_on_deck = capabilities.domain == Domain::Land && !embarked;
-    (!game.units.iter().any(|(other, occupant)| {
-        // Parked aircraft follow the carrier's authoritative position before
-        // the air checkpoint updates the cached unit position.
-        let occupied_plot = match game.systems.air.aircraft.get(&other) {
-            Some(Aircraft {
-                base: Base::Carrier(carrier),
-                patrol: None,
-            }) => game
-                .units
-                .get(*carrier)
-                .map_or(occupant.plot, |home| home.plot),
-            _ => occupant.plot,
-        };
-        other != id
-            && occupied_plot == to
-            && (!deck
-                || landing_on_deck
-                    == crate::bridges::deck_unit(rules, &occupant.kind, occupant.embarked))
-            && query::occupancy_blocks(
-                query::OccupancyLayer::new(definition.domain, definition.class, embarked),
-                query::OccupancyLayer::for_unit(rules, &occupant.kind, occupant.embarked),
-                occupant.owner == unit.owner,
-                crate::espionage::is_covert_unit(game, other),
-            )
-    }))
+    (covert_or_trader
+        || !game.units.iter().any(|(other, occupant)| {
+            // Parked aircraft follow the carrier's authoritative position before
+            // the air checkpoint updates the cached unit position.
+            let occupied_plot = match game.systems.air.aircraft.get(&other) {
+                Some(Aircraft {
+                    base: Base::Carrier(carrier),
+                    patrol: None,
+                }) => game
+                    .units
+                    .get(*carrier)
+                    .map_or(occupant.plot, |home| home.plot),
+                _ => occupant.plot,
+            };
+            other != id
+                && occupied_plot == to
+                && (!founding
+                    || (religious == crate::religion::religious_kind(&occupant.kind)
+                        && !crate::trade::is_trader(&occupant.kind)
+                        && occupant.kind != "spy"))
+                && (!deck
+                    || landing_on_deck
+                        == crate::bridges::deck_unit(rules, &occupant.kind, occupant.embarked))
+                && query::occupancy_blocks(
+                    query::OccupancyLayer::new(definition.domain, definition.class, embarked),
+                    query::OccupancyLayer::for_unit(rules, &occupant.kind, occupant.embarked),
+                    occupant.owner == unit.owner,
+                    crate::espionage::is_covert_unit(game, other),
+                )
+        }))
     .then_some(embarked)
 }
 

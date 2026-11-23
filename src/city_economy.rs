@@ -677,15 +677,56 @@ impl Plan {
     }
 }
 fn claim(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> Option<String> {
+    let (owner, unowned) = claim_plot(game, city, plot);
+    activate_claim(rules, game, city, plot, owner, unowned)
+}
+
+pub(crate) fn claim_founding_plot(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    events: &mut Vec<String>,
+) {
+    use crate::diplomacy::border_expulsion::{AccessLoss, relocate};
+
+    let (owner, unowned) = claim_plot(game, city, plot);
+    relocate(
+        rules,
+        game,
+        AccessLoss::CityFounding {
+            plot,
+            center: false,
+        },
+        events,
+    );
+    events.extend(activate_claim(rules, game, city, plot, owner, unowned));
+}
+
+fn claim_plot(game: &mut Game, city: CityId, plot: PlotId) -> (PlayerId, bool) {
     let c = game.cities.get_mut(city).unwrap();
     c.territory.insert(plot);
     let owner = c.owner;
+    let unowned = game.board.get(plot).unwrap().owner.is_none();
     crate::lifecycle::set_plot_owner(game, plot, Some(owner));
+    (owner, unowned)
+}
+
+fn activate_claim(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    owner: PlayerId,
+    unowned: bool,
+) -> Option<String> {
     if crate::environment::plot_has_renewable_improvement(game, plot) {
         crate::environment::refresh_city_free_power(rules, game, city);
     }
     crate::npc::remove_camp(game, plot);
-    collect_claim_reward(rules, game, owner, plot)
+    unowned
+        .then(|| collect_claim_reward(rules, game, owner, plot))
+        .flatten()
 }
 
 /// Resolve sites after a neutral plot joins the city's territory.
@@ -1067,20 +1108,40 @@ pub fn border_culture_threshold_for_game(game: &Game, culture_tiles: u32) -> i32
 /// Preview the next culture-border tile without advancing the gameplay RNG.
 pub fn next_border_tile(rules: &Ruleset, game: &Game, city: CityId) -> Option<PlotId> {
     select_border_tile(
+        rules,
         &border_tile_choices(rules, game, city),
         &mut game.rng.gameplay.clone(),
     )
 }
 
-fn select_border_tile(choices: &[PlotId], rng: &mut crate::rng::Rng) -> Option<PlotId> {
-    let index = rng.below(choices.len() as u32)? as usize;
+fn select_border_tile(
+    rules: &Ruleset,
+    choices: &[PlotId],
+    rng: &mut crate::rng::Rng,
+) -> Option<PlotId> {
+    if choices.is_empty() {
+        return None;
+    }
+    let index = if rules.id == crate::content::STOCK_RULESET_ID {
+        rng.native_below(choices.len() as u16)
+    } else {
+        rng.below(choices.len() as u32)?
+    } as usize;
     Some(choices[index])
+}
+
+pub(crate) fn draw_border_tile(rules: &Ruleset, game: &mut Game, city: CityId) -> Option<PlotId> {
+    let choices = border_tile_choices(rules, game, city);
+    select_border_tile(rules, &choices, &mut game.rng.gameplay)
 }
 
 fn border_tile_choices(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> {
     let Some(c) = game.cities.get(city) else {
         return Vec::new();
     };
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return stock_border_tile_choices(rules, game, c);
+    }
     let mut neighbors = [PlotId(0); 6];
     let mut frontier = BTreeSet::new();
     for &source in &c.territory {
@@ -1106,13 +1167,46 @@ fn border_tile_choices(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId
         else {
             continue;
         };
-        let score = border_tile_score(rules, game, c, plot, tile, distance);
+        let score = border_tile_score(rules, game, c, plot, tile, distance, false);
         if score < best_score {
             best_score = score;
             choices.clear();
         }
         if score == best_score {
             choices.push(plot);
+        }
+    }
+    choices
+}
+
+fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<PlotId> {
+    use crate::hex::Hex;
+
+    const RADIUS: i32 = 5;
+    let geometry = game.board.geometry();
+    let origin = geometry.hex(city.plot).unwrap();
+    let mut best_score = i64::MAX;
+    let mut choices = Vec::new();
+    for dq in -RADIUS..=RADIUS {
+        for dr in (-RADIUS).max(-dq - RADIUS)..=RADIUS.min(-dq + RADIUS) {
+            let Some(plot) = geometry.id_at(Hex {
+                q: origin.q + dq,
+                r: origin.r + dr,
+            }) else {
+                continue;
+            };
+            let Some(distance) = eligible_border_distance(game, city, plot, RADIUS as u32) else {
+                continue;
+            };
+            let tile = game.board.get(plot).unwrap();
+            let score = border_tile_score(rules, game, city, plot, tile, distance, true);
+            if score < best_score {
+                best_score = score;
+                choices.clear();
+            }
+            if score == best_score {
+                choices.push(plot);
+            }
         }
     }
     choices
@@ -1125,6 +1219,7 @@ fn border_tile_score(
     plot: PlotId,
     tile: &Plot,
     distance: u32,
+    stock: bool,
 ) -> i64 {
     let resource_visible =
         |tile| crate::query::revealed_tile_resource(rules, game, city.owner, tile).is_some();
@@ -1136,11 +1231,14 @@ fn border_tile_score(
         score += 25 * i64::from(crate::query::is_water(tile));
         score += 100 * i64::from(distance > 3);
     }
-    score -= 5 * i64::from(tile.improvement.is_some());
-    score += 100 * i64::from(game.world.camps.contains_key(&plot));
+    let camp = game.world.camps.contains_key(&plot);
+    let improvement =
+        tile.improvement.is_some() || (stock && game.systems.npc.villages.contains(&plot));
+    score -= 5 * i64::from(improvement && !(stock && camp));
+    score += 100 * i64::from(camp);
     score -= 105 * i64::from(natural_wonder(plot));
     let mut neighbors = [PlotId(0); 6];
-    let mut wonder_within_four = false;
+    let mut nearby_wonder = false;
     for &neighbor in game.board.neighbors_into(plot, &mut neighbors) {
         let adjacent = game.board.get(neighbor).unwrap();
         let wonder = natural_wonder(neighbor);
@@ -1148,14 +1246,21 @@ fn border_tile_score(
             score -= i64::from(resource_visible(adjacent));
             score -= i64::from(wonder);
         }
-        wonder_within_four |= wonder
+        nearby_wonder |= wonder
+            && (!stock || adjacent.owner.is_none())
             && game
                 .board
                 .distance(city.plot, neighbor)
-                .is_some_and(|d| d <= 4);
+                .is_some_and(|d| d <= if stock { 3 } else { 4 });
     }
-    score -= i64::from(wonder_within_four);
-    let yields = crate::query::tile_yields_for_actor(rules, game, city.owner, plot);
+    score -= i64::from(nearby_wonder);
+    let yields = if stock
+        && (tile.terrain == Terrain::Mountain || !crate::geography::passable(game, plot))
+    {
+        Yields::ZERO
+    } else {
+        crate::query::tile_yields_for_actor(rules, game, city.owner, plot)
+    };
     let yield_total: i64 = [
         yields.food,
         yields.production,
@@ -1165,17 +1270,16 @@ fn border_tile_score(
         yields.faith,
     ]
     .into_iter()
-    .map(i64::from)
+    .map(|amount| i64::from(if stock { amount / 100 } else { amount }))
     .sum();
-    score * 100 - yield_total
+    (if stock { score } else { score * 100 }) - yield_total
 }
 /// Free expansion shares ordinary culture-border placement and ownership hooks.
 /// It consumes no culture or purchase investment and does not advance their costs.
 pub fn grant_border_tiles(rules: &Ruleset, game: &mut Game, city: CityId, count: u32) {
     let mut claimed = false;
     for _ in 0..count {
-        let choices = border_tile_choices(rules, game, city);
-        let Some(plot) = select_border_tile(&choices, &mut game.rng.gameplay) else {
+        let Some(plot) = draw_border_tile(rules, game, city) else {
             break;
         };
         claim(rules, game, city, plot);
@@ -1235,8 +1339,7 @@ pub(crate) fn settle_borders(
     }
     s.border_culture.raw_q8 -= needed as i64;
 
-    let choices = border_tile_choices(rules, game, city);
-    let Some(plot) = select_border_tile(&choices, &mut game.rng.gameplay) else {
+    let Some(plot) = draw_border_tile(rules, game, city) else {
         return vec![];
     };
     let reward = claim(rules, game, city, plot);

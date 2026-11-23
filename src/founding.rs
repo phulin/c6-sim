@@ -3,11 +3,13 @@
 //! Permission can depend on an unseen city, like the public Found City button.
 //! It reveals neither the identity nor the location of that obstruction.
 use crate::{
-    ids::{PlayerId, PlotId, UnitId},
-    model::{Game, PlayerKind, Terrain},
+    hex::Hex,
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{Feature, Game, PlayerKind, Plot, Terrain},
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Blocker {
@@ -77,27 +79,24 @@ pub(crate) fn assess(
         Some(Blocker::NoMovement)
     } else if crate::geography::natural_wonder_at(game, u.plot).is_some() {
         Some(Blocker::NaturalWonder)
-    } else if crate::air::fallout_at(game, u.plot) {
-        Some(Blocker::Fallout)
     } else if let Some(tile) = game.board.get(u.plot) {
-        if tile
-            .feature
-            .is_some_and(crate::model::Feature::is_fire_affected)
-        {
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
+        if !stock && crate::air::fallout_at(game, u.plot) {
+            Some(Blocker::Fallout)
+        } else if tile.feature.is_some_and(Feature::is_fire_affected) {
             Some(Blocker::ForestFire)
-        } else if tile
-            .feature
-            .is_some_and(|f| !crate::congress::feature_clear_allowed(game, f))
+        } else if !stock
+            && tile
+                .feature
+                .is_some_and(|f| !crate::congress::feature_clear_allowed(game, f))
         {
             Some(Blocker::FeatureClearingBanned)
         } else if matches!(
             tile.terrain,
             Terrain::Mountain | Terrain::Ocean | Terrain::Coast
-        ) || tile.city.is_some()
-            || tile.district.is_some()
-            || tile.wonder.is_some()
-            || crate::production::wonder_site_reserved(game, u.plot)
-            || crate::culture::protected_plot(game, u.plot)
+        ) || district_site(game, u.plot, tile)
+            || (stock && tile.feature == Some(Feature::Oasis))
+            || (!stock && crate::culture::protected_plot(game, u.plot))
             || tile.owner.is_some_and(|owner| owner != actor)
         {
             Some(Blocker::InvalidLocation)
@@ -148,4 +147,50 @@ fn spacing_blocked(game: &Game, site: PlotId) -> bool {
         }
     }
     false
+}
+
+fn district_site(game: &Game, plot: PlotId, tile: &Plot) -> bool {
+    tile.city.is_some()
+        || tile.district.is_some()
+        || tile.wonder.is_some()
+        || crate::production::wonder_site_reserved(game, plot)
+}
+
+/// Claim the ordered first ring, then use the culture-border pick for each gap.
+pub(crate) fn claim_stock_territory(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    bonus: u32,
+    donors: &mut BTreeSet<CityId>,
+    events: &mut Vec<String>,
+) {
+    let founded = game.cities.get(city).unwrap();
+    let owner = founded.owner;
+    let geometry = game.board.geometry();
+    let center = geometry.hex(founded.plot).unwrap();
+    let mut remaining = 6u32.saturating_add(bonus);
+    for (dq, dr) in [(0, 1), (-1, 0), (1, -1), (0, -1), (1, 0), (-1, 1)] {
+        let Some(plot) = geometry.id_at(Hex {
+            q: center.q + dq,
+            r: center.r + dr,
+        }) else {
+            continue;
+        };
+        let tile = game.board.get(plot).unwrap();
+        if let Some(previous_owner) = tile.owner {
+            if previous_owner != owner || district_site(game, plot, tile) {
+                continue;
+            }
+            crate::lifecycle::take_founding_plot(game, city, plot, donors);
+        }
+        crate::city_economy::claim_founding_plot(rules, game, city, plot, events);
+        remaining -= 1;
+    }
+    for _ in 0..remaining {
+        let Some(plot) = crate::city_economy::draw_border_tile(rules, game, city) else {
+            break;
+        };
+        crate::city_economy::claim_founding_plot(rules, game, city, plot, events);
+    }
 }

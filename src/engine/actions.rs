@@ -3015,14 +3015,19 @@ fn found_city(
     let opening_settler = game.units.get(settler).unwrap().opening_settler_for == Some(actor);
     let extra =
         civilization::founding_extra_tiles(rules, player).saturating_add(profile.extra_tiles);
-    let territory = founding_territory(game, actor, plot, extra);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let territory = if stock {
+        BTreeSet::from([plot])
+    } else {
+        founding_territory(game, actor, plot, extra)
+    };
     let claimed_sites: Vec<_> = territory
         .iter()
         .copied()
-        .filter(|&plot| {
-            (game.systems.npc.villages.contains(&plot)
-                || crate::environment::has_meteor_site(game, plot))
-                && game.board.get(plot).unwrap().owner.is_none()
+        .filter(|&site| {
+            game.board.get(site).unwrap().owner.is_none()
+                && (crate::environment::has_meteor_site(game, site)
+                    || (!stock && game.systems.npc.villages.contains(&site)))
         })
         .collect();
     let founded = City {
@@ -3050,10 +3055,11 @@ fn found_city(
             "city_center",
         ))
         .collect();
-    if game.board.get(plot).unwrap().feature != Some(Feature::Floodplains) {
+    if !stock && game.board.get(plot).unwrap().feature != Some(Feature::Floodplains) {
         crate::vegetation::set_feature(game, plot, None);
     }
     let (city, donors) = crate::lifecycle::insert_founded_city(game, founded);
+    let mut donors: BTreeSet<_> = donors.into_iter().collect();
     let district = game.insert_district(District {
         city,
         kind: "city_center".into(),
@@ -3066,7 +3072,27 @@ fn found_city(
     tile.city = Some(city);
     tile.district = Some(district);
     tile.improvement = None;
+    if stock {
+        if matches!(
+            tile.feature,
+            Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
+        ) {
+            crate::vegetation::set_feature(game, plot, None);
+        }
+        game.systems.npc.villages.remove(&plot);
+        crate::npc::remove_camp(game, plot);
+    }
     crate::capital::city_founded(game, actor, city);
+    if stock {
+        crate::founding::claim_stock_territory(rules, game, city, extra, &mut donors, events);
+        use crate::diplomacy::border_expulsion::{AccessLoss, relocate};
+        relocate(
+            rules,
+            game,
+            AccessLoss::CityFounding { plot, center: true },
+            events,
+        );
+    }
     crate::resources::note_luxury_plot_change(game, plot);
     crate::resources::reconcile_luxury_amenities(rules, game);
     crate::systems::retest_domination_after_city_change(game);

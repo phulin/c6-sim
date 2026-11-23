@@ -523,7 +523,7 @@ fn founding_claims_each_neutral_village_from_the_initial_territory() {
     }
     assert_eq!(
         village_moments(&sim.game),
-        [(actor, villages[0], 1), (actor, villages[1], 1)]
+        [(actor, villages[1], 1), (actor, villages[0], 1)]
     );
     assert_eq!(
         sim.snapshot_json().unwrap(),

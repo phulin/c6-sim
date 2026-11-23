@@ -1,5 +1,6 @@
 //! Structural entity changes and their immediate gameplay references.
 use crate::{ids::*, model::*, rules::Ruleset};
+use std::collections::BTreeSet;
 
 /// Insert a fully initialized unit. Callers supply the rules for its creation.
 pub(crate) fn insert_unit(game: &mut Game, mut unit: Unit) -> UnitId {
@@ -312,6 +313,20 @@ pub(crate) fn insert_founded_city(game: &mut Game, city: City) -> (CityId, Vec<C
         }
     }
     (insert_city(game, city), donors)
+}
+
+/// Move one founding claim out of every preceding city's territory.
+pub(crate) fn take_founding_plot(
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    donors: &mut BTreeSet<CityId>,
+) {
+    for (id, existing) in game.cities.iter_mut() {
+        if id != city && existing.territory.remove(&plot) {
+            donors.insert(id);
+        }
+    }
 }
 
 pub(crate) fn transfer_city(

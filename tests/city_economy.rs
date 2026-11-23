@@ -805,7 +805,7 @@ fn frontier_prefers_nearby_visible_resources_and_resolves_ties_across_wrap() {
     game.rng.gameplay.state = 2;
     let initial_rng = game.rng.clone();
     let mut expected_rng = initial_rng.clone();
-    let expected = [east, west][expected_rng.gameplay.below(2).unwrap() as usize];
+    let expected = [west, east][expected_rng.gameplay.below(2).unwrap() as usize];
     assert_eq!(pick(&game), Some(expected));
     assert_eq!(game.rng, initial_rng);
     let mut tied = game.clone();
@@ -913,7 +913,7 @@ fn adjacent_natural_wonders_reward_owned_and_unowned_plots_differently() {
         game.board.get_mut(plot).unwrap().owner = None;
     }
     game.rng.gameplay.state = 2;
-    assert_eq!(economy::next_border_tile(&rules, &game, city), Some(west));
+    assert_eq!(economy::next_border_tile(&rules, &game, city), Some(east));
     place_wonder(&mut game, NaturalWonder::FountainOfYouth, [wonder].into()).unwrap();
     game.board.get_mut(wonder).unwrap().owner = Some(other);
     assert_eq!(economy::next_border_tile(&rules, &game, city), Some(east));
