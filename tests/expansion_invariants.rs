@@ -189,6 +189,14 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         .unwrap()
         .great_people_points
         .insert(c6_sim::culture::Class::Writer.key().into(), 100000);
+    sim.game
+        .systems
+        .culture
+        .people_effects
+        .races
+        .get_mut(&c6_sim::culture::Class::Writer)
+        .unwrap()
+        .reservation = Some(actor);
     let pass = Command::System(SystemCommand::Culture(c6_sim::culture::Command::Pass {
         class: c6_sim::culture::Class::Writer,
     }));

@@ -1,12 +1,36 @@
 use super::PlayerView;
 use crate::{
-    action_space::{Availability, Family},
+    action_space::{ActionFamily, Availability, Family},
     culture::{self, ArtifactProvenance, Command, DecisionChoice, DecisionScope, Decisions, Site},
+    engine::{Command as EngineCommand, Obligation},
     ids::{CityId, PlotId, UnitId},
     rock_bands,
+    systems::SystemCommand,
 };
 
 impl PlayerView<'_> {
+    pub(crate) fn reserved_great_person_options(&self, class: culture::Class) -> Option<Family> {
+        let need = Obligation::GreatPerson(class);
+        if !self.obligations().contains(&need) {
+            return None;
+        }
+        let commands: Vec<_> = self
+            .culture_options(DecisionScope::Recruitment(class))
+            .into_iter()
+            .filter(|choice| {
+                need.resolves(&EngineCommand::System(SystemCommand::Culture(
+                    choice.command.clone(),
+                )))
+            })
+            .map(|choice| choice.command)
+            .collect();
+        (!commands.is_empty()).then_some(Family {
+            choices: ActionFamily::Culture(commands),
+            availability: Availability::Known,
+            resolves: vec![need],
+        })
+    }
+
     /// Great Person classes and owned entities that may have Culture decisions.
     /// Use [`Self::culture_options`] to generate choices for one scope, which
     /// may return an empty list.

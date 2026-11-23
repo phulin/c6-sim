@@ -87,7 +87,9 @@ impl RandomPolicy {
     }
 
     fn choose_mixed_required(&mut self, view: &PlayerView<'_>) -> Option<Command> {
-        use Obligation::{Civic, Congress, Defection, Production, Research, SpyEscape};
+        use Obligation::{
+            Civic, Congress, Defection, GreatPerson, Production, Research, SpyEscape,
+        };
 
         let obligations = view.obligations();
         // Use the published order for system decisions and open research or a
@@ -105,9 +107,14 @@ impl RandomPolicy {
                     .map(RequiredFamily::System),
             );
         }
-        families.extend(obligations.iter().filter_map(|need| match need {
-            Defection(city) => view.defection_options(*city).map(RequiredFamily::System),
-            _ => None,
+        families.extend(obligations.iter().filter_map(|need| {
+            match need {
+                Defection(city) => view.defection_options(*city).map(RequiredFamily::System),
+                GreatPerson(class) => view
+                    .reserved_great_person_options(*class)
+                    .map(RequiredFamily::System),
+                _ => None,
+            }
         }));
         families.extend(
             obligations

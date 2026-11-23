@@ -354,6 +354,7 @@ fn required_orders(view: &PlayerView<'_>) -> Vec<Command> {
     commands.extend(representatives(
         obligations.iter().filter_map(|need| match need {
             Obligation::Defection(city) => view.defection_options(*city),
+            Obligation::GreatPerson(class) => view.reserved_great_person_options(*class),
             _ => None,
         }),
         &mut rng,

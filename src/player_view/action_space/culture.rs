@@ -1,7 +1,8 @@
 use super::{ActionSpace, PlayerView};
 use crate::{
     action_space::{ActionFamily, Availability},
-    culture::Command,
+    culture::{Command, DecisionScope},
+    engine::Obligation,
     rock_bands,
 };
 
@@ -10,16 +11,21 @@ pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
         let mut known = Vec::new();
         let mut conditional = Vec::new();
         let mut conditional_availability = None;
-        for choice in decisions
-            .scopes()
-            .into_iter()
-            .flat_map(|scope| decisions.options(scope))
-        {
-            if choice.availability == Availability::Known {
-                known.push(choice.command);
-            } else {
-                conditional.push(choice.command);
-                conditional_availability = Some(choice.availability);
+        for scope in decisions.scopes() {
+            if let DecisionScope::Recruitment(class) = scope
+                && view.obligations().contains(&Obligation::GreatPerson(class))
+            {
+                out.families
+                    .extend(view.reserved_great_person_options(class));
+                continue;
+            }
+            for choice in decisions.options(scope) {
+                if choice.availability == Availability::Known {
+                    known.push(choice.command);
+                } else {
+                    conditional.push(choice.command);
+                    conditional_availability = Some(choice.availability);
+                }
             }
         }
         if !known.is_empty() {
@@ -99,8 +105,8 @@ mod tests {
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let actor = game.active_player;
         let foreign = PlayerId(1);
+        crate::culture::earn_person_points(&rules, &mut game, actor, "writer", 100_000);
         let player = game.players.get_mut(actor).unwrap();
-        player.great_people_points.insert("writer".into(), 100_000);
         player.met.insert(foreign);
         let plot = game.units.get(player.units[0]).unwrap().plot;
         let known = player.known_plots.get_mut(&plot).unwrap();

@@ -959,7 +959,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         }
         Command::System(SystemCommand::Culture(crate::culture::Command::Pass { class })) => {
             require(p.alive, "player eliminated")?;
-            return crate::culture::PersonPass::prepare(game, actor, *class)
+            return crate::culture::PersonPass::prepare(rules, game, actor, *class)
                 .map(PreparedAction::PassGreatPerson);
         }
         Command::System(SystemCommand::Culture(crate::culture::Command::MovePerson {
@@ -1079,6 +1079,9 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
     if p.kind != PlayerKind::Major {
         return out;
     }
+    out.extend(
+        crate::culture::reserved_recruitments(rules, game, actor).map(Obligation::GreatPerson),
+    );
     out.extend(
         game.systems
             .diplomacy

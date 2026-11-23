@@ -592,6 +592,18 @@ fn fund_candidate(s: &mut Simulator, actor: PlayerId, class: Class) {
         .insert(class.key().into(), points);
 }
 
+fn reserve_candidate(s: &mut Simulator, actor: PlayerId, class: Class) {
+    fund_candidate(s, actor, class);
+    s.game
+        .systems
+        .culture
+        .people_effects
+        .races
+        .get_mut(&class)
+        .unwrap()
+        .reservation = Some(actor);
+}
+
 fn found_capital(s: &mut Simulator, actor: PlayerId) {
     s.game.active_player = actor;
     let (settler, _) = s
@@ -669,7 +681,7 @@ fn personal_pass_keeps_great_person_quests_until_the_race_closes() {
     let class = Class::Scientist;
     let last = keep_last_candidate(&mut s, class);
     let quest = Quest::RecruitGreatPerson(class);
-    fund_candidate(&mut s, A, class);
+    reserve_candidate(&mut s, A, class);
     s.game.active_player = A;
     let pass = Command::System(SystemCommand::Culture(culture::Command::Pass { class }));
     s.execute(A, pass.clone()).unwrap();
@@ -682,7 +694,7 @@ fn personal_pass_keeps_great_person_quests_until_the_race_closes() {
     issue(&mut s, A, quest.clone());
     assert_eq!(pending(&s, A), Some(&quest));
 
-    fund_candidate(&mut s, B, class);
+    reserve_candidate(&mut s, B, class);
     s.game.active_player = B;
     s.execute(B, pass).unwrap();
     assert!(s.game.systems.culture.skipped.contains(&last));
@@ -761,34 +773,42 @@ fn round_reconciles_founded_religion_and_global_slot_exhaustion() {
 }
 
 #[test]
-fn world_era_rechecks_the_prophet_pool_and_preserves_an_active_candidate() {
-    for has_active_candidate in [false, true] {
+fn world_era_preserves_the_opening_prophet_and_its_successor() {
+    for draw_successor in [false, true] {
         let mut s = fixture();
         s.game.world.era = Era::Renaissance;
-        if !has_active_candidate {
+        if draw_successor {
             let class = Class::Prophet;
             let opening = culture::candidate(&s.game, class).unwrap().id.clone();
             let pass = Command::System(SystemCommand::Culture(culture::Command::Pass { class }));
             for actor in [A, B] {
                 s.game.active_player = actor;
-                fund_candidate(&mut s, actor, class);
+                reserve_candidate(&mut s, actor, class);
                 s.execute(actor, pass.clone()).unwrap();
             }
             let people = &s.game.systems.culture.people_effects;
             assert!(s.game.systems.culture.skipped.contains(&opening));
-            assert!(!people.races.contains_key(&class));
-            assert!(people.race_rng.contains_key(&class));
+            assert!(people.races.contains_key(&class));
+            assert!(people.race_rng.is_empty());
             assert_eq!(
                 culture::candidate(&s.game, class).unwrap().era,
                 Era::Renaissance
             );
         }
+        let standing = culture::candidate(&s.game, Class::Prophet)
+            .unwrap()
+            .id
+            .clone();
         let quest = Quest::RecruitGreatPerson(Class::Prophet);
         issue(&mut s, A, quest.clone());
         next_world_era(&mut s);
         assert_eq!(s.game.world.era, Era::Industrial);
-        assert_eq!(pending(&s, A), has_active_candidate.then_some(&quest));
-        assert_eq!(resolution(&s, A, false), !has_active_candidate);
+        assert_eq!(
+            culture::candidate(&s.game, Class::Prophet).unwrap().id,
+            standing
+        );
+        assert_eq!(pending(&s, A), Some(&quest));
+        assert!(!resolution(&s, A, false));
         assert_eq!(envoys(&s, A), 0);
     }
 }

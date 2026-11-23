@@ -81,7 +81,7 @@ pub(crate) fn settle_round_start(rules: &Ruleset, game: &mut Game, initial: bool
     let mut events = Vec::new();
     if initial {
         if rules.id == crate::content::STOCK_RULESET_ID {
-            crate::culture::initialize_stock_people_timeline(game);
+            crate::culture::initialize_stock_people_timeline(rules, game);
         } else {
             crate::culture::initialize_people_races(game);
         }

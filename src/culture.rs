@@ -536,11 +536,12 @@ pub(crate) fn earn_person_points(
             .add_generated_faith_saturating(amount);
         return;
     }
-    credit_person_points(game, actor, key, class, amount);
+    credit_person_points(rules, game, actor, key, class, amount);
 }
 
 /// Add a project award to the bank and to this activation's recorded earnings.
 pub(crate) fn award_project_person_points(
+    rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     key: &str,
@@ -566,15 +567,22 @@ pub(crate) fn award_project_person_points(
             .or_default();
         *accrued = accrued.saturating_add(amount);
     }
-    credit_person_points(game, actor, key, class, amount);
+    credit_person_points(rules, game, actor, key, class, amount);
 }
 
 /// Restore points from recruitment, even when that recruitment closes the race.
-pub(crate) fn refund_person_points(game: &mut Game, actor: PlayerId, class: Class, amount: i32) {
-    credit_person_points(game, actor, class.key(), Some(class), amount);
+pub(crate) fn refund_person_points(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    class: Class,
+    amount: i32,
+) {
+    credit_person_points(rules, game, actor, class.key(), Some(class), amount);
 }
 
 fn credit_person_points(
+    rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     key: &str,
@@ -590,6 +598,9 @@ fn credit_person_points(
     let credited = points.saturating_sub(before);
     if let Some(class) = scored_class {
         crate::congress::on_gp_points(game, actor, class, credited);
+        if credited != 0 {
+            on_person_points_changed(rules, game, actor, class);
+        }
     }
 }
 
@@ -686,7 +697,9 @@ pub fn validate(
         Command::Recruit { class, payment } => {
             return prepare_recruitment(rules, game, actor, *class, payment).map(|_| ());
         }
-        Command::Pass { class } => return PersonPass::prepare(game, actor, *class).map(|_| ()),
+        Command::Pass { class } => {
+            return PersonPass::prepare(rules, game, actor, *class).map(|_| ());
+        }
         Command::Activate { person, target } => {
             return PersonActivation::prepare(rules, game, actor, *person, target).map(|_| ());
         }
@@ -741,7 +754,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .apply(rules, game);
         }
         Command::Pass { class } => {
-            return match PersonPass::prepare(game, actor, class) {
+            return match PersonPass::prepare(rules, game, actor, class) {
                 Ok(plan) => plan.apply(rules, game),
                 Err(error) => vec![error],
             };

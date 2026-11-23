@@ -730,6 +730,13 @@ pub fn new_game_with_roster(
             ),
             ..Player::default()
         });
+        if rules.id == crate::content::STOCK_RULESET_ID && kind == PlayerKind::Major {
+            game.systems
+                .culture
+                .people_effects
+                .starting_plots
+                .insert(owner, *start);
+        }
         let (melee, ranged) = config
             .start_era
             .starting_combat_history(kind == PlayerKind::CityState);

@@ -361,6 +361,21 @@ impl<'a> Decisions<'a> {
         let Some(definition) = self.unpassed_candidate(class) else {
             return false;
         };
+        if self
+            .game
+            .systems
+            .culture
+            .people_effects
+            .stock_timeline_initialized
+        {
+            return self.recruitment_availability(class, None).is_some()
+                || [Payment::Points, Payment::Gold, Payment::Faith]
+                    .iter()
+                    .any(|payment| {
+                        self.recruitment_availability(class, Some(payment))
+                            .is_some()
+                    });
+        }
         let quote = RecruitmentQuote::new(self.game, self.actor, definition);
         quote.balance >= quote.points
             || !self.player.cities.is_empty()
@@ -382,14 +397,20 @@ impl<'a> Decisions<'a> {
     ) -> Option<Availability> {
         let definition = self.unpassed_candidate(class)?;
         let quote = RecruitmentQuote::new(self.game, self.actor, definition);
+        let people = &self.game.systems.culture.people_effects;
+        let stock = people.stock_timeline_initialized;
         let Some(payment) = payment else {
+            if stock {
+                return people::stock_can_pass(self.rules, self.game, self.actor, definition)
+                    .then_some(Availability::Known);
+            }
             return (quote.balance >= quote.points).then_some(Availability::Known);
         };
-        if self.player.cities.is_empty()
+        if (!stock && self.player.cities.is_empty())
             || !crate::civilization::complete::can_earn_person(self.rules, self.player, class)
             || class == Class::Prophet
                 && (self.player.religion.is_some()
-                    || remaining_prophets(self.game) == 0
+                    || (!stock && remaining_prophets(self.game) == 0)
                     || self.game.world.religions.len()
                         >= crate::religion::religion_limit(self.game)
                     || people::has_received_prophet(self.game, self.actor)
@@ -400,6 +421,14 @@ impl<'a> Decisions<'a> {
                         .filter_map(|id| self.unit(*id))
                         .any(|unit| unit.kind == "great_prophet")
                     || !self.rules.units.contains_key("great_prophet"))
+            || stock
+                && *payment == Payment::Points
+                && !people::stock_can_recruit_with_points(
+                    self.game,
+                    self.actor,
+                    self.player,
+                    definition,
+                )
             || *payment != Payment::Points
                 && !patronage_available(self.game, self.actor, definition)
             || payment.balance(self.player, class)
@@ -415,8 +444,15 @@ impl<'a> Decisions<'a> {
             .filter_map(|&city| {
                 construction.great_person_deployment(city, class == Class::Admiral, None)
             })
-            .min()?;
-        Some(deployment_availability(placement))
+            .min();
+        if let Some(placement) = placement {
+            return Some(deployment_availability(placement));
+        }
+        if stock && class != Class::Admiral && people.starting_plots.contains_key(&self.actor) {
+            return people::recruitment_destination(self.rules, self.game, self.actor, class)
+                .map(|_| Availability::Known);
+        }
+        None
     }
 
     fn move_person(&self, id: u32, to: PlotId) -> bool {

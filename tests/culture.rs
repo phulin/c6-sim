@@ -64,6 +64,13 @@ fn fixture_in(config: GameConfig) -> (c6_sim::rules::Ruleset, Game, CityId) {
     (rules, g, city)
 }
 fn select(g: &mut Game, class: Class, id: &str) {
+    g.systems
+        .culture
+        .people_effects
+        .races
+        .get_mut(&class)
+        .unwrap()
+        .definition = id.into();
     for d in culture::roster()
         .iter()
         .filter(|d| d.class == class && d.id != id)
@@ -523,7 +530,14 @@ fn pass_retains_points_and_all_players_passing_advances_pool() {
             .unwrap()
             .great_people_points
             .insert("writer".into(), first.cost);
-        let sacrifice = culture::recruitment_cost(&g, actor, &first) / 5;
+        g.systems
+            .culture
+            .people_effects
+            .races
+            .get_mut(&Class::Writer)
+            .unwrap()
+            .reservation = Some(actor);
+        let sacrifice = culture::recruitment_cost(&g, actor, &first) / 500 * 100;
         let cmd = Command::Pass {
             class: Class::Writer,
         };

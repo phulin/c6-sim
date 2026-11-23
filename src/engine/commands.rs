@@ -142,6 +142,7 @@ pub enum Obligation {
     Research,
     Civic,
     Production(CityId),
+    GreatPerson(crate::culture::Class),
 }
 
 /// Higher priorities take precedence when several decisions are pending.
@@ -220,6 +221,16 @@ impl Obligation {
                 Command::System(S::Espionage(crate::espionage::Command::Escape { spy, .. })),
             ) => a == spy,
             (Self::Congress, Command::System(S::Congress(c))) => crate::congress::is_required(c),
+            (
+                Self::GreatPerson(a),
+                Command::System(S::Culture(
+                    crate::culture::Command::Pass { class }
+                    | crate::culture::Command::Recruit {
+                        class,
+                        payment: crate::culture::Payment::Points,
+                    },
+                )),
+            ) => a == class,
             (
                 Self::Dedication,
                 Command::System(S::Environment(crate::environment::Command::ChooseDedication {

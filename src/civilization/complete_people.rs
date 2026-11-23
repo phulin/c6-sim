@@ -25,12 +25,12 @@ pub fn gp_points_percent(g: &Game, actor: PlayerId, class: Class) -> i32 {
     }
 }
 
-pub fn gp_recruit(_r: &Ruleset, g: &mut Game, actor: PlayerId, class: Class, cost: i32) {
+pub fn gp_recruit(r: &Ruleset, g: &mut Game, actor: PlayerId, class: Class, cost: i32) {
     let Some((c, l)) = identity(g, actor).map(|(c, l)| (c.to_owned(), l.to_owned())) else {
         return;
     };
     if l == "pedro_ii" {
-        crate::culture::refund_person_points(g, actor, class, cost / 5);
+        crate::culture::refund_person_points(r, g, actor, class, cost / 5);
     }
     if c == "sweden" {
         crate::congress::add_favor(g, actor, 50);

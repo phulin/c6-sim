@@ -34,7 +34,7 @@ pub(crate) fn settle_great_people_points(rules: &Ruleset, game: &mut Game, actor
     let mut points = great_people_points_per_turn(rules, game, actor);
     points.retain(|_, amount| *amount > 0);
     for (&class, &amount) in &points {
-        credit_person_points(game, actor, class.key(), Some(class), amount);
+        credit_person_points(rules, game, actor, class.key(), Some(class), amount);
     }
     let earned = &mut game
         .systems
