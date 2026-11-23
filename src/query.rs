@@ -2149,7 +2149,7 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
             let unit = rules.units.get_kind(&order.kind)?;
             Some(
                 if order.formation != UnitFormation::Single && uses_stock_formations(rules, unit) {
-                    ProductionBasis::new(unit.cost, 100, order.formation, false).production(0, None)
+                    ProductionBasis::new(unit.cost, 100, order.formation, 0).production(0, None)
                 } else {
                     crate::formation_production::production_cost(unit.cost, order)
                 },
@@ -2724,14 +2724,14 @@ pub fn production_cost_in_city(
                 owner,
                 order.as_str(),
             );
-            let facility = crate::formation_production::has_formation_discount_facility(
+            let facility_discount = crate::formation_production::city_formation_discount_percent(
                 rules,
                 game,
                 city,
                 unit.domain,
             );
             return Some(
-                ProductionBasis::new(unit.cost, speed, order.formation, facility)
+                ProductionBasis::new(unit.cost, speed, order.formation, facility_discount)
                     .production(percent, MercenaryCompanies::active(game)),
             );
         }
@@ -2976,13 +2976,18 @@ pub fn purchase_percent(
             let kind = order.as_str();
             let unit = rules.units.get_kind(&order.kind);
             let percent = city_quotes.unit_percent(kind, unit, faith);
-            let facility_discount = match unit {
-                Some(unit) if uses_stock_formations(rules, unit) => {
-                    city_quotes.has_formation_discount_facility(unit.domain)
+            let retained = match unit {
+                Some(unit)
+                    if order.formation != UnitFormation::Single
+                        && uses_stock_formations(rules, unit) =>
+                {
+                    100 - city_quotes.formation_discount_percent(unit.domain)
                 }
-                _ => city_quotes.academy_gold_discount(unit, faith),
+                _ => formation_purchase_retained(
+                    order,
+                    city_quotes.academy_gold_discount(unit, faith),
+                ),
             };
-            let retained = formation_purchase_retained(order, facility_discount);
             apply_percent(percent, retained - 100)
         }
         Production::Building(kind) => city_quotes.non_unit_percent(Some(kind), faith),
@@ -3143,7 +3148,7 @@ enum UnitPurchaseTerms {
 struct StockFormationPurchaseTerms {
     unit_production: i32,
     currency: Currency,
-    facility_discount: bool,
+    facility_discount_percent: i32,
     mercenary_companies: Option<MercenaryCompanies>,
 }
 
@@ -3164,7 +3169,7 @@ impl UnitPurchaseTerms {
                         stock.unit_production,
                         speed,
                         order.formation,
-                        stock.facility_discount,
+                        stock.facility_discount_percent,
                     )
                     .purchase(
                         stock.currency,
@@ -3205,6 +3210,7 @@ struct CityPurchaseQuotes<'q, 'a> {
     military_academy: OnceCell<bool>,
     strategic_retained_percent: OnceCell<i32>,
     seaport: OnceCell<bool>,
+    ikanda: OnceCell<bool>,
 }
 
 impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
@@ -3218,12 +3224,13 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
             military_academy: OnceCell::new(),
             strategic_retained_percent: OnceCell::new(),
             seaport: OnceCell::new(),
+            ikanda: OnceCell::new(),
         }
     }
 
     fn has_military_academy(&self) -> bool {
         *self.military_academy.get_or_init(|| {
-            crate::formation_production::has_formation_discount_facility(
+            crate::formation_production::has_formation_discount_building(
                 self.owner.rules,
                 self.owner.game,
                 self.id,
@@ -3234,11 +3241,21 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
 
     fn has_seaport(&self) -> bool {
         *self.seaport.get_or_init(|| {
-            crate::formation_production::has_formation_discount_facility(
+            crate::formation_production::has_formation_discount_building(
                 self.owner.rules,
                 self.owner.game,
                 self.id,
                 Domain::Sea,
+            )
+        })
+    }
+
+    fn has_ikanda(&self) -> bool {
+        *self.ikanda.get_or_init(|| {
+            crate::formation_production::has_ikanda_formation_discount(
+                self.owner.rules,
+                self.owner.game,
+                self.id,
             )
         })
     }
@@ -3253,14 +3270,18 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
             }),
             has_military_academy: self.has_military_academy(),
             has_seaport: needs_seaport && self.has_seaport(),
+            has_ikanda: self.has_ikanda(),
         }
     }
 
-    fn has_formation_discount_facility(&self, domain: Domain) -> bool {
+    fn formation_discount_percent(&self, domain: Domain) -> i32 {
+        use crate::formation_production::facility_discount_percent;
         match domain {
-            Domain::Land => self.has_military_academy(),
-            Domain::Sea => self.has_seaport(),
-            Domain::Air => false,
+            Domain::Land => {
+                facility_discount_percent(self.has_military_academy(), self.has_ikanda())
+            }
+            Domain::Sea => facility_discount_percent(self.has_seaport(), false),
+            Domain::Air => 0,
         }
     }
 
@@ -3368,7 +3389,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
                     } else {
                         Currency::Gold
                     },
-                    facility_discount: self.has_formation_discount_facility(unit.domain),
+                    facility_discount_percent: self.formation_discount_percent(unit.domain),
                     mercenary_companies: *owner
                         .mercenary_companies
                         .get_or_init(|| MercenaryCompanies::active(game)),

@@ -165,7 +165,12 @@ fn formation_gates_costs_and_atomic_purchase() {
         )
         .map(|v| v * 3 / 2)
     );
-    s.game.districts.get_mut(district).unwrap().pillaged = true;
+    s.game
+        .districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("military_academy", true);
     let before = serde_json::to_value(&s.game).unwrap();
     assert!(
         s.execute(
@@ -179,7 +184,12 @@ fn formation_gates_costs_and_atomic_purchase() {
         .is_err()
     );
     assert_eq!(before, serde_json::to_value(&s.game).unwrap());
-    s.game.districts.get_mut(district).unwrap().pillaged = false;
+    s.game
+        .districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("military_academy", false);
     let ids: Vec<_> = s.game.units.ids().collect();
     s.execute(
         a,
@@ -208,6 +218,97 @@ fn formation_gates_costs_and_atomic_purchase() {
             .is_err()
         );
     }
+}
+
+#[test]
+fn intact_academy_admits_formations_through_the_city_center() {
+    use c6_sim::player_view::{ConstructionCategory, ConstructionMethod};
+    use production::QueueEdit;
+
+    let (mut s, city, encampment) = fixture();
+    let actor = s.game.active_player;
+    install_training_district(
+        &mut s,
+        city,
+        "government_plaza",
+        ["grand_masters_chapel".into()].into(),
+    );
+    let center = s.game.cities.get(city).unwrap().plot;
+    let muster = s.game.districts.get(encampment).unwrap().plot;
+    for (_, unit) in s.game.units.iter_mut() {
+        if unit.owner == actor && unit.plot == center {
+            unit.plot = muster;
+        }
+    }
+    let corps = order("warrior", UnitFormation::CorpsOrFleet);
+    s.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    s.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append {
+                item: corps.clone(),
+            },
+        },
+    )
+    .unwrap();
+    s.game.districts.get_mut(encampment).unwrap().pillaged = true;
+
+    assert_eq!(query::can_produce(&s.rules, &s.game, city, &corps), Ok(()));
+    let view = s.player_view().unwrap();
+    for method in [ConstructionMethod::Select, ConstructionMethod::Append] {
+        assert!(view.assess_construction(city, &corps, method).is_ok());
+    }
+    for currency in [Currency::Gold, Currency::Faith] {
+        let method = ConstructionMethod::Purchase(currency);
+        let quote = view.assess_construction(city, &corps, method).unwrap();
+        assert!(quote.purchase_cost.is_some());
+        assert!(
+            view.construction_candidates(city, ConstructionCategory::Units, method)
+                .unwrap()
+                .iter()
+                .any(|(item, choice)| item == &corps && choice == &quote)
+        );
+        let mut candidate = Simulator {
+            game: s.game.clone(),
+            rules: s.rules.clone(),
+        };
+        let units = candidate.game.units.ids().collect::<Vec<_>>();
+        candidate
+            .execute(
+                actor,
+                Command::Purchase {
+                    city,
+                    item: corps.clone(),
+                    currency,
+                },
+            )
+            .unwrap();
+        let unit = candidate
+            .game
+            .units
+            .ids()
+            .find(|id| !units.contains(id))
+            .unwrap();
+        assert_eq!(tactics::formation(&candidate.game, unit), 2);
+        assert_eq!(candidate.game.units.get(unit).unwrap().plot, center);
+    }
+    s.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::RemoveActive,
+        },
+    )
+    .unwrap();
+    assert_eq!(s.game.cities.get(city).unwrap().production, Some(corps));
 }
 
 #[test]
@@ -978,6 +1079,7 @@ fn ikanda_buildings_yields_and_formation_rate_stack_only_when_operational() {
     s.game.districts.get_mut(district).unwrap().kind = "ikanda".into();
     s.game.districts.get_mut(district).unwrap().pillaged = true;
     assert_eq!(query::production_yield(&s.rules, &s.game, city, 100), 100);
+    assert!(query::can_produce(&s.rules, &s.game, city, &corps).is_err());
     s.game.districts.get_mut(district).unwrap().pillaged = false;
     s.game
         .players
@@ -987,6 +1089,110 @@ fn ikanda_buildings_yields_and_formation_rate_stack_only_when_operational() {
         .remove("nationalism");
     assert!(query::can_produce(&s.rules, &s.game, city, &corps).is_err());
 }
+
+#[test]
+fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
+    use c6_sim::player_view::ConstructionMethod;
+
+    let (mut s, city, district) = fixture();
+    let actor = s.game.active_player;
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.civilization = "zulu".into();
+    player.leader = "shaka".into();
+    player.civics.insert("mercenaries".into());
+    player.technologies.insert("iron_working".into());
+    configuration_fixture::select(&mut s, actor, &[]);
+    install_training_district(
+        &mut s,
+        city,
+        "government_plaza",
+        ["grand_masters_chapel".into()].into(),
+    );
+    let corps = order("swordsman", UnitFormation::CorpsOrFleet);
+    s.game.districts.get_mut(district).unwrap().kind = "ikanda".into();
+    for academy_pillaged in [false, true] {
+        let (production_cost, expected_gold, expected_faith, iron) = if academy_pillaged {
+            (13_500, 54_000, 27_000, 30)
+        } else {
+            (9_000, 36_000, 18_000, 20)
+        };
+        s.game
+            .districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .set_pillaged("military_academy", academy_pillaged);
+        s.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .insert("iron".into(), iron);
+        assert_eq!(
+            query::production_cost_in_city(&s.rules, &s.game, city, &corps),
+            Some(production_cost),
+        );
+        let mut training = Simulator {
+            game: s.game.clone(),
+            rules: s.rules.clone(),
+        };
+        training
+            .execute(
+                actor,
+                Command::SetProduction {
+                    city,
+                    production: corps.clone(),
+                },
+            )
+            .unwrap();
+        let player = training.game.players.get(actor).unwrap();
+        assert_eq!(player.reserved_resources["iron"], iron);
+        production::add(&training.rules, &mut training.game, city, 1).unwrap();
+        assert_eq!(
+            training.game.players.get(actor).unwrap().resources["iron"],
+            0
+        );
+
+        for (currency, expected) in [
+            (Currency::Gold, expected_gold),
+            (Currency::Faith, expected_faith),
+        ] {
+            let quote = s
+                .player_view()
+                .unwrap()
+                .assess_construction(city, &corps, ConstructionMethod::Purchase(currency))
+                .unwrap();
+            assert_eq!(quote.purchase_cost, Some(expected));
+            let balance = |sim: &Simulator| {
+                let p = sim.game.players.get(actor).unwrap();
+                match currency {
+                    Currency::Gold => p.gold,
+                    Currency::Faith => p.faith,
+                }
+            };
+            let mut purchase = Simulator {
+                game: s.game.clone(),
+                rules: s.rules.clone(),
+            };
+            purchase
+                .execute(
+                    actor,
+                    Command::Purchase {
+                        city,
+                        item: corps.clone(),
+                        currency,
+                    },
+                )
+                .unwrap();
+            assert_eq!(balance(&s) - balance(&purchase), expected);
+            assert_eq!(
+                purchase.game.players.get(actor).unwrap().resources["iron"],
+                0
+            );
+        }
+    }
+}
+
 #[test]
 fn discovery_orders_are_pure_roundtrip_and_all_submit() {
     use c6_sim::player_view::{ConstructionCategory, ConstructionMethod};
@@ -1035,9 +1241,14 @@ fn discovery_orders_are_pure_roundtrip_and_all_submit() {
     }
 }
 #[test]
-fn naval_facility_and_shaka_early_civic_orders() {
+fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
     let (mut s, city, district) = fixture();
     let a = s.game.active_player;
+    let p = s.game.players.get_mut(a).unwrap();
+    p.civilization = "spain".into();
+    p.leader = "philip_ii".into();
+    p.civics.clear();
+    configuration_fixture::repair(&mut s, a);
     let d = s.game.districts.get_mut(district).unwrap();
     d.kind = "harbor".into();
     d.buildings = ["lighthouse".into(), "shipyard".into(), "seaport".into()].into();
@@ -1045,7 +1256,22 @@ fn naval_facility_and_shaka_early_civic_orders() {
     for plot in s.game.board.neighbors(center) {
         s.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
+    s.game.districts.get_mut(district).unwrap().pillaged = true;
+    let fleet = order("galley", UnitFormation::CorpsOrFleet);
     let army = order("galley", UnitFormation::ArmyOrArmada);
+    for item in [&fleet, &army] {
+        assert_eq!(
+            query::can_produce(&s.rules, &s.game, city, item),
+            Err("formation civic not unlocked".into())
+        );
+    }
+    s.game
+        .players
+        .get_mut(a)
+        .unwrap()
+        .civics
+        .insert("mercantilism".into());
+    assert_eq!(query::can_produce(&s.rules, &s.game, city, &fleet), Ok(()));
     let ids: Vec<_> = s.game.units.ids().collect();
     s.execute(
         a,
@@ -1281,6 +1507,37 @@ fn inland_seaport_deployment_and_pending_duplicate_keep_full_order() {
         .insert(harbor);
     let item = order("galley", UnitFormation::CorpsOrFleet);
     assert_eq!(query::can_produce(&s.rules, &s.game, city, &item), Ok(()));
+    for pillaged in [true, false] {
+        s.game
+            .districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .set_pillaged("seaport", pillaged);
+        assert_eq!(
+            query::can_produce(&s.rules, &s.game, city, &item),
+            if pillaged {
+                Err("formation requires an intact Seaport".into())
+            } else {
+                Ok(())
+            }
+        );
+    }
+    s.game.districts.get_mut(district).unwrap().pillaged = true;
+    let blocked = "unit requires a recruiting site without enemy occupation, pillage, or fallout";
+    assert_eq!(
+        query::can_produce(&s.rules, &s.game, city, &item),
+        Err(blocked.into())
+    );
+    assert_eq!(
+        s.player_view().unwrap().assess_construction(
+            city,
+            &item,
+            c6_sim::player_view::ConstructionMethod::Select,
+        ),
+        Err(blocked.into())
+    );
+    s.game.districts.get_mut(district).unwrap().pillaged = false;
     s.game.world.wonders.insert("venetian_arsenal".into(), city);
     s.execute(
         a,
@@ -1412,7 +1669,12 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
     );
     for facility_block in [false, true] {
         if facility_block {
-            s.game.districts.get_mut(district).unwrap().pillaged = true;
+            s.game
+                .districts
+                .get_mut(district)
+                .unwrap()
+                .buildings
+                .set_pillaged("military_academy", true);
         } else {
             s.game
                 .players
@@ -1422,7 +1684,7 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
                 .remove("nationalism");
         }
         let expected = if facility_block {
-            "formation requires operating military_academy"
+            "formation requires an intact Military Academy or an operating Ikanda"
         } else {
             "formation civic not unlocked"
         };
@@ -1473,7 +1735,12 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
         assert_eq!(stock, s.game.players.get(a).unwrap().resources);
         assert_eq!(production::progress(&s.game, city), 123);
         if facility_block {
-            s.game.districts.get_mut(district).unwrap().pillaged = false;
+            s.game
+                .districts
+                .get_mut(district)
+                .unwrap()
+                .buildings
+                .set_pillaged("military_academy", false);
         } else {
             s.game
                 .players

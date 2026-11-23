@@ -64,13 +64,18 @@ pub(crate) fn uses_stock_formations(rules: &Ruleset, unit: &UnitDef) -> bool {
 pub(crate) struct ProductionBasis(i128);
 
 impl ProductionBasis {
-    pub(crate) fn new(base: i32, speed: u32, formation: UnitFormation, has_facility: bool) -> Self {
+    pub(crate) fn new(
+        base: i32,
+        speed: u32,
+        formation: UnitFormation,
+        facility_discount_percent: i32,
+    ) -> Self {
         // Definitions use hundredths. Game Speed and the facility each round
         // their adjustment in whole Production.
         let single = i128::from(base) * i128::from(speed) / (HUNDREDTHS * HUNDREDTHS);
         let full = single * i128::from(formation.size());
-        let discount = if formation != UnitFormation::Single && has_facility {
-            full / 4
+        let discount = if formation != UnitFormation::Single {
+            full * i128::from(facility_discount_percent) / HUNDREDTHS
         } else {
             0
         };

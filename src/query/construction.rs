@@ -224,6 +224,8 @@ pub struct CityConstructionFacts {
     pub has_military_academy: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_seaport: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_ikanda: bool,
     #[serde(with = "recruitment_entries")]
     pub unit_recruitment: BTreeMap<UnitOrder, Result<(), RecruitmentDenial>>,
     pub building_restrictions: BTreeMap<BuildingKind, Result<(), String>>,
@@ -242,6 +244,7 @@ impl CityConstructionFacts {
             retained_percent: self.resource_retained_percent.unwrap_or(100),
             has_military_academy: self.has_military_academy,
             has_seaport: self.has_seaport,
+            has_ikanda: self.has_ikanda,
         }
     }
 }
@@ -659,6 +662,7 @@ fn city_order_facts<'a>(
         }),
         has_military_academy: resource_terms.is_some_and(|terms| terms.has_military_academy),
         has_seaport: resource_terms.is_some_and(|terms| terms.has_seaport),
+        has_ikanda: resource_terms.is_some_and(|terms| terms.has_ikanda),
         extra_specialty_districts: if matches!(currencies, QuoteCurrencies::Both) {
             extra_specialty_districts(game, city)
         } else {

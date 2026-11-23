@@ -61,13 +61,19 @@ pub(crate) fn city_gate(
         return Err("formation civic not unlocked");
     }
     let facility = if naval { "seaport" } else { "military_academy" };
-    if !crate::ordinary_content::has_building(rules, game, city, facility)
-        && !(domain == Domain::Land && land_formation_facility(rules, game, city))
-    {
-        return Err(if naval {
-            "formation requires operating seaport"
-        } else {
-            "formation requires operating military_academy"
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let available = if stock {
+        city_formation_discount_percent(rules, game, city, domain) > 0
+    } else {
+        crate::ordinary_content::has_building(rules, game, city, facility)
+            || domain == Domain::Land && land_formation_facility(rules, game, city)
+    };
+    if !available {
+        return Err(match (stock, naval) {
+            (true, true) => "formation requires an intact Seaport",
+            (true, false) => "formation requires an intact Military Academy or an operating Ikanda",
+            (false, true) => "formation requires operating seaport",
+            (false, false) => "formation requires operating military_academy",
         });
     }
     Ok(())
@@ -107,7 +113,7 @@ pub fn purchase_cost(base: i32, order: &UnitOrder) -> i32 {
 
 pub(crate) const MILITARY_ACADEMY_RETAINED_PERCENT: i32 = 75;
 
-pub(crate) fn has_formation_discount_facility(
+pub(crate) fn has_formation_discount_building(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
@@ -121,6 +127,7 @@ pub(crate) fn has_formation_discount_facility(
     if rules.id != crate::content::STOCK_RULESET_ID {
         return crate::ordinary_content::has_building(rules, game, city, facility);
     }
+    // This modifier follows the building's own status after its district is completed.
     game.cities
         .get(city)
         .into_iter()
@@ -135,6 +142,26 @@ pub(crate) fn has_formation_discount_facility(
                 facility,
             )
         })
+}
+
+pub(crate) fn has_ikanda_formation_discount(rules: &Ruleset, game: &Game, city: CityId) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID && land_formation_facility(rules, game, city)
+}
+
+pub(crate) fn facility_discount_percent(has_building: bool, has_ikanda: bool) -> i32 {
+    (i32::from(has_building) + i32::from(has_ikanda)) * (100 - MILITARY_ACADEMY_RETAINED_PERCENT)
+}
+
+pub(crate) fn city_formation_discount_percent(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    domain: Domain,
+) -> i32 {
+    facility_discount_percent(
+        has_formation_discount_building(rules, game, city, domain),
+        domain == Domain::Land && has_ikanda_formation_discount(rules, game, city),
+    )
 }
 
 pub(crate) fn needs_seaport_resource_fact(rules: &Ruleset, order: &UnitOrder) -> bool {
@@ -185,6 +212,7 @@ pub(crate) struct CityResourceTerms {
     pub retained_percent: i32,
     pub has_military_academy: bool,
     pub has_seaport: bool,
+    pub has_ikanda: bool,
 }
 
 impl CityResourceTerms {
@@ -208,13 +236,15 @@ impl CityResourceTerms {
         let mut payment = crate::unit_economy::acquisition_cost_at_speed(def, 100, speed_percent)?;
         let size = i64::from(order.formation.size());
         let mut amount = i64::from(payment.amount) * size;
-        let facility_discount = match def.domain {
-            Domain::Land => self.has_military_academy,
-            Domain::Sea => self.has_seaport,
-            Domain::Air => false,
-        };
-        if size > 1 && facility_discount {
-            amount -= amount * 64 / 256;
+        if size > 1 {
+            let discount = match def.domain {
+                Domain::Land => {
+                    facility_discount_percent(self.has_military_academy, self.has_ikanda)
+                }
+                Domain::Sea => facility_discount_percent(self.has_seaport, false),
+                Domain::Air => 0,
+            };
+            amount -= amount * i64::from(discount) / 100;
         }
         // The city fact is 20% only when Magnus has established Black Marketeer.
         if self.retained_percent == 20 {
