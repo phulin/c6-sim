@@ -311,8 +311,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             )?;
         }
         require(
-            (matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities)
-                && p.government.is_empty())
+            crate::government::can_lack_government(rules, p)
                 || rules.governments.contains_key(&p.government),
             "unknown player government",
         )?;

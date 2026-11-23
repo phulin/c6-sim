@@ -881,7 +881,7 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         game.systems.congress.history.push(e);
     }
     for (actor, slots) in previous_slots {
-        crate::government::slots_changed(rules, game, actor, slots);
+        crate::government::slots_changed(rules, game, actor, slots, true);
     }
     events
 }
@@ -968,7 +968,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .active
         .retain(|e| e.expires > game.turn);
     for (actor, slots) in previous_slots {
-        crate::government::slots_changed(rules, game, actor, slots);
+        crate::government::slots_changed(rules, game, actor, slots, true);
     }
     events.extend(scored_round(rules, game));
     select_session(game);

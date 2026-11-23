@@ -91,6 +91,10 @@ fn adopt(s: &mut Simulator, key: &str) {
             .civics
             .insert(key.into());
     }
+    // Fixture adoptions build the comparison state without settling a world turn.
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.free_configuration = true;
+    player.last_government_adoption_turn = None;
     s.execute(
         actor,
         Command::SetGovernment {

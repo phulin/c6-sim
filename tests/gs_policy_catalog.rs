@@ -138,6 +138,8 @@ fn military_organization_grants_actual_great_general_movement() {
     unlock_policy(&mut s, A, policy);
     s.execute(A, loadout("urban_planning")).unwrap();
     let capital = found_city(&mut s);
+    end_turn(&mut s);
+    end_turn(&mut s);
     let origin = s.game.cities.get(capital).unwrap().plot;
     let adjacent: Vec<_> = s
         .game
@@ -307,6 +309,8 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     };
     s.execute(A, loadout("god_king", policy)).unwrap();
     found_city(&mut s);
+    end_turn(&mut s);
+    end_turn(&mut s);
     let last = culture::candidate(&s.game, Class::General).unwrap();
     skip_people(&mut s, Class::General, Some(&last.id));
     let movement_effect = PolicyEffect::MovementGreatPerson(Class::General, 2);
@@ -346,7 +350,7 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     let policy_quote = view.policy_quote.as_ref().unwrap();
     assert_eq!(policy_quote.gold_cost, 0);
     assert!(!policy_quote.free_opportunity);
-    assert!(view.government_quote.as_ref().unwrap().gold_cost > 0);
+    assert!(view.government_quote.is_none());
     let choices = s.player_view().unwrap();
     assert!(choices.obligations().contains(&Obligation::PolicyLoadout));
     let expired = loadout("urban_planning", policy);
@@ -429,6 +433,8 @@ fn restored_removed_card_has_no_fresh_effects_and_external_policy_repairs_it() {
     let mut s = fixture(Ruleset::stock());
     s.execute(A, command("god_king")).unwrap();
     let city = found_city(&mut s);
+    end_turn(&mut s);
+    end_turn(&mut s);
     // Model a persisted loadout from an older/custom catalog, without silently dropping it.
     s.game.players.get_mut(A).unwrap().policies = ["discipline", "meritocracy"]
         .map(str::to_owned)

@@ -155,6 +155,7 @@ pub(super) enum PreparedAction<'r, C> {
     CityEconomy(city_economy::Plan),
     RockBand(rock_bands::Plan),
     Civilization(civilization::actions::Plan),
+    UnlockPolicies(i32),
     Configuration {
         target: ConfigurationTarget<'r>,
         gold_cost: i32,
@@ -574,19 +575,22 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 gold_cost: quote.gold_cost,
             });
         }
+        Command::UnlockPolicies => {
+            let quote = crate::government::policy_unlock_quote(rules, game, actor)?;
+            require(quote.affordable, "insufficient Gold to unlock policies")?;
+            return Ok(PreparedAction::UnlockPolicies(quote.gold_cost));
+        }
         Command::SetPolicies { policies } => {
             require(
                 p.kind == PlayerKind::Major,
                 "policies require a major player",
             )?;
+            let repair_required =
+                !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
+            let quote =
+                crate::government::policy_change_quote(rules, game, actor, repair_required)?;
             let policies =
                 crate::ordinary_content::confirm_policy_loadout(rules, game, actor, policies)?;
-            let quote = crate::government::configuration_quote(
-                rules,
-                game,
-                actor,
-                crate::government::ConfigurationKind::Policies,
-            )?;
             require(
                 quote.affordable,
                 "insufficient Gold for political configuration",
@@ -1055,6 +1059,7 @@ pub(crate) fn blocking_obligations<'a>(
         .get(actor)
         .is_some_and(|p| {
             p.kind == PlayerKind::Major
+                && !crate::government::policy_confirmation_blocked(rules, p, game.turn)
                 && !crate::ordinary_content::policy_loadout_ready(rules, game, actor)
         })
         .then_some(Obligation::PolicyLoadout);
@@ -1145,17 +1150,19 @@ pub(super) fn apply(
     let mut events = Vec::new();
     let mut movement = None;
     match action {
-        PreparedAction::Configuration { target, gold_cost } => {
+        PreparedAction::UnlockPolicies(gold_cost) => {
             let p = game.players.get_mut(actor).unwrap();
             p.gold -= gold_cost;
-            p.free_configuration = false;
+            p.free_configuration = true;
+        }
+        PreparedAction::Configuration { target, gold_cost } => {
+            game.players.get_mut(actor).unwrap().gold -= gold_cost;
             match target {
                 ConfigurationTarget::Government(destination) => {
-                    p.free_government_destinations.clear();
                     crate::government::adopt(rules, game, actor, destination)
                 }
                 ConfigurationTarget::Policies(policies) => {
-                    p.last_policy_change_turn = Some(game.turn);
+                    crate::government::confirm_policy_change(rules, game, actor);
                     if policies.len() >= 6 {
                         research_boosts::record(
                             game,
@@ -1635,7 +1642,7 @@ fn apply_legacy(
             game.cities.get_mut(city).unwrap().focus = focus;
             assign_citizens(rules, game, city);
         }
-        Command::SetGovernment { .. } | Command::SetPolicies { .. } => {
+        Command::UnlockPolicies | Command::SetGovernment { .. } | Command::SetPolicies { .. } => {
             unreachable!("configuration has a prepared action")
         }
         Command::System(SystemCommand::Environment(_)) => {
@@ -2763,7 +2770,7 @@ pub(super) fn complete_production(
                 crate::environment::refresh_owner_free_power(rules, game, actor);
             }
             crate::diplomacy::settle_wonder_loyalty(rules, game, city);
-            crate::government::slots_changed(rules, game, actor, previous_slots);
+            crate::government::slots_changed(rules, game, actor, previous_slots, false);
             crate::religion::wonder_completed(rules, game, city, &kind);
             let era = rules
                 .wonder_unlock_era(&kind)

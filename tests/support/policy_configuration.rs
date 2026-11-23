@@ -95,8 +95,15 @@ pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[&str]) {
         || ordinary_content::policy_loadout(&s.rules, &s.game, actor)
             .is_ok_and(|loadout| loadout.repair_required)
     {
+        // Neutral fixture cards can be installed even when several comparison
+        // configurations use the same stored turn.
+        let player = s.game.players.get_mut(actor).unwrap();
+        let access_before_setup = player.free_configuration;
+        player.free_configuration = true;
+        player.last_policy_change_turn = None;
         s.execute(actor, Command::SetPolicies { policies: target })
             .unwrap();
+        s.game.players.get_mut(actor).unwrap().free_configuration = access_before_setup;
     }
 }
 

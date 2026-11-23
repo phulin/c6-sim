@@ -21,7 +21,7 @@ impl crate::model::Player {
         matches!(self.government_phase, GovernmentPhase::Anarchy { .. })
     }
     pub fn active_government(&self) -> Option<&str> {
-        (!self.in_anarchy()).then_some(self.government.as_str())
+        (!self.in_anarchy() && !self.government.is_empty()).then_some(self.government.as_str())
     }
     pub(crate) fn generated_yields(
         &self,
@@ -81,6 +81,14 @@ pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, adoption:
     let old = std::mem::take(&mut p.policies);
     let previous = previous_policy_slots(rules, &old, capacity);
     let unassigned_active = old.unassigned_active().to_vec();
+    if uses_stock_access(rules) {
+        p.free_configuration = stock_configuration_open(p);
+        p.last_government_adoption_turn = Some(game.turn);
+        p.last_policy_change_turn = None;
+    } else {
+        p.free_configuration = false;
+    }
+    p.free_government_destinations.clear();
     let prior = p.government_history.record_adoption(adoption.destination);
     p.government_phase = if prior == 0 {
         GovernmentPhase::Stable
@@ -120,6 +128,11 @@ pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId
         })
     {
         p.government_phase = GovernmentPhase::Stable;
+        if uses_stock_access(rules) {
+            p.last_government_adoption_turn = Some(game.turn);
+            p.last_policy_change_turn = None;
+            p.free_configuration = true;
+        }
         let old = std::mem::take(&mut p.policies);
         let previous = old
             .buffered_slots()
@@ -191,14 +204,15 @@ pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player, turn: u32) -> 
     }) {
         return Err("invalid newly unlocked government destination".into());
     }
-    if p.government.is_empty()
-        && matches!(
-            p.kind,
-            crate::model::PlayerKind::Barbarian | crate::model::PlayerKind::FreeCities
-        )
+    if p.last_government_adoption_turn
+        .is_some_and(|last| last > turn || p.kind != crate::model::PlayerKind::Major)
     {
+        return Err("invalid last government adoption turn".into());
+    }
+    if can_lack_government(rules, p) {
         if p.government_history.is_empty()
             && p.last_adopted_government_by_tier.is_empty()
+            && p.last_government_adoption_turn.is_none()
             && !p.in_anarchy()
         {
             return Ok(());
@@ -357,7 +371,7 @@ pub(crate) fn unit_combat_strength(rules: &Ruleset, game: &Game, unit: crate::id
         .map_or(0, |effect| effect.strength)
 }
 
-/// Provisional price curve for paid government adoption.
+/// Price curve for government adoption in authored rulesets.
 /// Values are hundredths of Gold; no purchase discounts apply.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigurationPricing {
@@ -427,8 +441,9 @@ pub fn paid_configuration_cost(
     i32::try_from(amount.div_ceil(100))
         .map_err(|_| "political configuration price exceeds supported treasury".into())
 }
-/// General price for a government or policy change. Use `government_configuration_quote`
-/// for a destination that may have a free adoption on its unlock turn.
+/// General government or policy price. In the stock rules this reports the price
+/// of unlocking a locked policy loadout. Use `policy_unlock_quote` for purchase eligibility
+/// and `government_configuration_quote` for a specific government.
 pub fn configuration_quote(
     rules: &Ruleset,
     game: &Game,
@@ -511,6 +526,39 @@ pub(crate) fn has_affordable_government_destination(
     })
 }
 
+pub(crate) fn can_lack_government(rules: &Ruleset, p: &crate::model::Player) -> bool {
+    use crate::model::PlayerKind;
+    p.government.is_empty()
+        && (matches!(p.kind, PlayerKind::Barbarian | PlayerKind::FreeCities)
+            || uses_stock_access(rules) && p.kind == PlayerKind::Major)
+}
+
+pub(crate) fn uses_stock_access(rules: &Ruleset) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+}
+
+fn require_configuration_player(p: &crate::model::Player) -> Result<(), String> {
+    if p.kind != crate::model::PlayerKind::Major || p.in_anarchy() {
+        return Err("political configuration unavailable".into());
+    }
+    Ok(())
+}
+
+fn stock_configuration_open(p: &crate::model::Player) -> bool {
+    // Earlier snapshots kept the unlock from a civic in the eligible destination set.
+    p.free_configuration || !p.free_government_destinations.is_empty()
+}
+
+fn stock_adoption_available(p: &crate::model::Player, turn: u32) -> Result<(), String> {
+    if p.last_government_adoption_turn == Some(turn) {
+        return Err("government has already changed this turn".into());
+    }
+    if !p.government.is_empty() && !stock_configuration_open(p) {
+        return Err("unlock policies before changing government".into());
+    }
+    Ok(())
+}
+
 fn adoption_quote(
     rules: &Ruleset,
     game: &Game,
@@ -518,17 +566,22 @@ fn adoption_quote(
     destination: GovernmentKey<'_>,
     repair: bool,
 ) -> Result<ConfigurationQuote, String> {
-    configuration_price(
+    require_configuration_player(player)?;
+    if uses_stock_access(rules) {
+        stock_adoption_available(player, game.turn)?;
+        return Ok(make_quote(player, 0, true, repair));
+    }
+    authored_government_quote(
         rules,
         game,
         player,
         player
             .free_government_destinations
             .contains_key(destination),
-        false,
         repair,
     )
 }
+
 pub(crate) fn quote_with_repair(
     rules: &Ruleset,
     game: &Game,
@@ -540,52 +593,151 @@ pub(crate) fn quote_with_repair(
         .players
         .get(actor)
         .ok_or("unknown configuration player")?;
-    configuration_price(
-        rules,
-        game,
-        p,
-        false,
-        kind == ConfigurationKind::Policies,
-        repair,
-    )
+    require_configuration_player(p)?;
+    match kind {
+        ConfigurationKind::Government if uses_stock_access(rules) => {
+            stock_adoption_available(p, game.turn)?;
+            Ok(make_quote(p, 0, true, repair))
+        }
+        ConfigurationKind::Government => authored_government_quote(rules, game, p, false, repair),
+        ConfigurationKind::Policies => policy_price(rules, game, actor, p, repair),
+    }
 }
-fn configuration_price(
+
+/// The paid Unlock Policies decision, when there is an access lock to remove.
+/// The quote includes affordability so callers can display a disabled purchase.
+pub fn policy_unlock_quote(
     rules: &Ruleset,
     game: &Game,
-    p: &crate::model::Player,
-    free_adoption: bool,
-    policies: bool,
+    actor: PlayerId,
+) -> Result<ConfigurationQuote, String> {
+    if !uses_stock_access(rules) {
+        return Err("explicit Unlock Policies is unavailable in this ruleset".into());
+    }
+    let p = game
+        .players
+        .get(actor)
+        .ok_or("unknown configuration player")?;
+    require_configuration_player(p)?;
+    if p.government.is_empty() || stock_configuration_open(p) {
+        return Err("political configuration already unlocked".into());
+    }
+    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
+    let quote = policy_price(rules, game, actor, p, repair)?;
+    if quote.gold_cost == 0 {
+        return Err("paid Unlock Policies is unnecessary".into());
+    }
+    Ok(quote)
+}
+
+pub(crate) fn policy_change_quote(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
     repair: bool,
 ) -> Result<ConfigurationQuote, String> {
-    if p.kind != crate::model::PlayerKind::Major || p.in_anarchy() {
-        return Err("political configuration unavailable".into());
+    let p = game
+        .players
+        .get(actor)
+        .ok_or("unknown configuration player")?;
+    require_configuration_player(p)?;
+    if uses_stock_access(rules) {
+        if p.government.is_empty() {
+            return Err("select a government before setting policies".into());
+        }
+        if p.last_policy_change_turn == Some(game.turn) {
+            return Err("policies have already changed this turn".into());
+        }
     }
-    let free_opportunity = p.free_configuration || free_adoption;
-    let speed = crate::environment::speed_percent(game);
-    let gold_cost = if free_opportunity || policies && repair {
+    let quote = policy_price(rules, game, actor, p, repair)?;
+    if uses_stock_access(rules) && quote.gold_cost > 0 {
+        return Err("unlock policies before changing the policy loadout".into());
+    }
+    Ok(quote)
+}
+
+pub(crate) fn policy_confirmation_blocked(
+    rules: &Ruleset,
+    p: &crate::model::Player,
+    turn: u32,
+) -> bool {
+    uses_stock_access(rules) && (p.government.is_empty() || p.last_policy_change_turn == Some(turn))
+}
+
+pub(crate) fn confirm_policy_change(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let p = game.players.get_mut(actor).unwrap();
+    p.last_policy_change_turn = Some(game.turn);
+    if !uses_stock_access(rules) {
+        p.free_configuration = false;
+    }
+}
+
+fn policy_price(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    p: &crate::model::Player,
+    repair: bool,
+) -> Result<ConfigurationQuote, String> {
+    let stock = uses_stock_access(rules);
+    let access_open = if stock {
+        stock_configuration_open(p)
+    } else {
+        p.free_configuration
+    };
+    let free = access_open
+        || repair
+        || stock
+            && crate::ordinary_content::policy_slots(rules, game, actor).is_ok_and(|slots| {
+                (p.policies.len() as u64) < slots.into_iter().map(u64::from).sum()
+            });
+    let cost = if free {
         0
-    } else if policies {
+    } else {
         let elapsed_turns = p
             .last_policy_change_turn
             .map_or(0, |last| game.turn.saturating_sub(last).saturating_sub(1));
         paid_policy_unlock_cost(
-            speed,
+            crate::environment::speed_percent(game),
             crate::city_economy::research_progress_percent(rules, p),
             elapsed_turns,
         )?
+    };
+    Ok(make_quote(p, cost, access_open, repair))
+}
+
+fn authored_government_quote(
+    rules: &Ruleset,
+    game: &Game,
+    p: &crate::model::Player,
+    free_adoption: bool,
+    repair: bool,
+) -> Result<ConfigurationQuote, String> {
+    let free = p.free_configuration || free_adoption;
+    let cost = if free {
+        0
     } else {
         paid_configuration_cost(
             &rules.political_configuration_pricing,
             p.civics.len(),
-            speed,
+            crate::environment::speed_percent(game),
         )?
     };
-    Ok(ConfigurationQuote {
+    Ok(make_quote(p, cost, free, repair))
+}
+
+fn make_quote(
+    p: &crate::model::Player,
+    gold_cost: i32,
+    free_opportunity: bool,
+    repair_required: bool,
+) -> ConfigurationQuote {
+    ConfigurationQuote {
         gold_cost,
         affordable: gold_cost == 0 || p.gold >= gold_cost,
         free_opportunity,
-        repair_required: repair,
-    })
+        repair_required,
+    }
 }
 fn destination_available(
     player: &crate::model::Player,
@@ -596,10 +748,22 @@ fn destination_available(
 }
 pub(crate) fn unlocked_government_destinations(
     rules: &Ruleset,
+    game: &Game,
     player: &crate::model::Player,
 ) -> BTreeSet<Key> {
-    if player.in_anarchy() {
+    if require_configuration_player(player).is_err() {
         return BTreeSet::new();
+    }
+    if uses_stock_access(rules) {
+        if stock_adoption_available(player, game.turn).is_err() {
+            return BTreeSet::new();
+        }
+        return rules
+            .governments
+            .iter()
+            .filter(|(key, government)| destination_available(player, key, government))
+            .map(|(key, _)| key.clone())
+            .collect();
     }
     player
         .free_government_destinations
@@ -614,6 +778,9 @@ pub(crate) fn unlocked_government_destinations(
         .collect()
 }
 pub(crate) fn open_new_governments(rules: &Ruleset, p: &mut crate::model::Player, civic: &str) {
+    if uses_stock_access(rules) {
+        return;
+    }
     for (key, government) in &rules.governments {
         if government.requirements.civic.as_deref() == Some(civic)
             && destination_available(p, key, government)
@@ -622,6 +789,35 @@ pub(crate) fn open_new_governments(rules: &Ruleset, p: &mut crate::model::Player
         }
     }
 }
+pub(crate) fn clear_configuration_access(p: &mut crate::model::Player) {
+    p.free_configuration = false;
+    p.free_government_destinations.clear();
+}
+
+pub(crate) fn settle_civic_access(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    // Called once per player per world turn, before the civic earns its Culture.
+    if !uses_stock_access(rules) {
+        return;
+    }
+    let environment = &game.systems.environment;
+    let new_age = environment.world_era_started == game.turn
+        && environment
+            .eras
+            .get(&actor)
+            .is_some_and(|era| era.age != crate::environment::Age::Normal);
+    if new_age
+        || game
+            .players
+            .get(actor)
+            .unwrap()
+            .civic_research
+            .selected
+            .is_none()
+    {
+        open_configuration(game, actor);
+    }
+}
+
 pub(crate) fn open_configuration(game: &mut Game, actor: PlayerId) {
     if let Some(p) = game.players.get_mut(actor)
         && p.kind == crate::model::PlayerKind::Major
@@ -629,14 +825,32 @@ pub(crate) fn open_configuration(game: &mut Game, actor: PlayerId) {
         p.free_configuration = true;
     }
 }
-/// Ephemeral before/after values belong to transition owners, never serialized caches.
+pub(crate) fn grant_policy_configuration(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    open_configuration(game, actor);
+    if uses_stock_access(rules) {
+        let p = game.players.get_mut(actor).unwrap();
+        p.last_policy_change_turn = None;
+    }
+}
+
+/// Government-specific modifiers open access on addition and removal. Generic
+/// grants open access when they add slots, including acquisition of a Wonder.
 pub(crate) fn slots_changed(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     previous: Option<[u32; 4]>,
+    government_specific: bool,
 ) {
-    if previous != crate::ordinary_content::policy_slots(rules, game, actor).ok() {
-        open_configuration(game, actor);
+    let current = crate::ordinary_content::policy_slots(rules, game, actor).ok();
+    if previous == current {
+        return;
+    }
+    let capacity = |slots: [u32; 4]| slots.into_iter().map(u64::from).sum::<u64>();
+    if !uses_stock_access(rules)
+        || government_specific
+        || current.map_or(0, capacity) > previous.map_or(0, capacity)
+    {
+        grant_policy_configuration(rules, game, actor);
     }
 }

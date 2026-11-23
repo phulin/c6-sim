@@ -24,7 +24,7 @@ use crate::{
     },
     fortifications::FortifiedSiteId,
     geography::Sight,
-    government::{self, ConfigurationKind, ConfigurationQuote},
+    government::{self, ConfigurationQuote},
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{City, District, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
     ordinary_content,
@@ -318,16 +318,17 @@ impl<'g> PlayerView<'g> {
             Command::SetGovernment { government } => {
                 Ok(self.government_option(government).is_some())
             }
+            Command::UnlockPolicies => Ok(self.policy_unlock_option().is_some()),
             Command::SetPolicies { policies } => Ok(self.can_configure_government()
                 && ordinary_content::policy_loadout_allowed(
                     self.rules, self.game, self.actor, policies,
                 )
                 .is_ok()
-                && government::configuration_quote(
+                && government::policy_change_quote(
                     self.rules,
                     self.game,
                     self.actor,
-                    ConfigurationKind::Policies,
+                    !ordinary_content::policy_loadout_ready(self.rules, self.game, self.actor),
                 )
                 .is_ok_and(|quote| quote.affordable)),
             Command::EndTurn => Ok(self.can_end_turn()),
@@ -427,6 +428,23 @@ impl<'g> PlayerView<'g> {
             .filter(|quote| quote.affordable)
     }
 
+    /// The Gold quote for a currently selectable Unlock Policies decision.
+    pub fn policy_unlock_option(&self) -> Option<ConfigurationQuote> {
+        if !self.can_configure_government() {
+            return None;
+        }
+        government::policy_unlock_quote(self.rules, self.game, self.actor)
+            .ok()
+            .filter(|quote| quote.affordable)
+    }
+
+    pub(crate) fn government_orders(&self) -> impl Iterator<Item = Command> {
+        self.government_options()
+            .into_iter()
+            .map(|(government, _)| Command::SetGovernment { government })
+            .chain(self.policy_unlock_option().map(|_| Command::UnlockPolicies))
+    }
+
     /// Selectable complete replacements for the current policy loadout.
     pub fn policy_loadout_options(&self) -> Result<Option<PolicyLoadoutOptions>, Error> {
         if !self.can_configure_government() {
@@ -438,16 +456,18 @@ impl<'g> PlayerView<'g> {
 
     pub(crate) fn may_offer_government_options(&self) -> bool {
         self.can_configure_government()
-            && (government::has_affordable_government_destination(
-                self.rules,
-                self.game,
-                self.player,
-            ) || ordinary_content::may_replace_policies(
-                self.rules,
-                self.game,
-                self.actor,
-                self.player,
-            ))
+            && (self.policy_unlock_option().is_some()
+                || government::has_affordable_government_destination(
+                    self.rules,
+                    self.game,
+                    self.player,
+                )
+                || ordinary_content::may_replace_policies(
+                    self.rules,
+                    self.game,
+                    self.actor,
+                    self.player,
+                ))
     }
 
     fn can_configure_government(&self) -> bool {

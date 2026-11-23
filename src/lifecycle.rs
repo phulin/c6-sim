@@ -430,7 +430,7 @@ impl CityTransfer {
         crate::culture::retire_city_archaeologists(rules, game, city);
         crate::espionage::reconcile(rules, game);
         for (actor, slots) in previous_slots {
-            crate::government::slots_changed(rules, game, actor, slots);
+            crate::government::slots_changed(rules, game, actor, slots, false);
         }
         crate::district_pricing::refresh(rules, game, old_owner);
         let recipient = game.cities.get(city).unwrap().owner;
@@ -598,7 +598,7 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
 
     crate::espionage::reconcile(rules, game);
     let _ = crate::air::reconcile(rules, game);
-    crate::government::slots_changed(rules, game, owner, previous_slots);
+    crate::government::slots_changed(rules, game, owner, previous_slots, false);
     crate::district_pricing::refresh(rules, game, owner);
 }
 

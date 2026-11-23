@@ -405,11 +405,7 @@ impl RandomPolicy {
     }
 
     fn choose_government(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
-        let commands: Vec<_> = view
-            .government_options()
-            .into_iter()
-            .map(|(government, _)| Command::SetGovernment { government })
-            .collect();
+        let commands: Vec<_> = view.government_orders().collect();
         let governments = (!commands.is_empty()).then_some(Family {
             choices: ActionFamily::Base(commands),
             availability: Availability::Known,

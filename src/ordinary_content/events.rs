@@ -376,9 +376,11 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             if let Some(d) = installed_infrastructure_rule(rules, kind)
                 && d.tier > 0
             {
-                crate::government::open_configuration(game, *actor);
                 plaza_title(game, *actor, d.tier);
-                award_legacy(rules, game, *actor, d.tier);
+                let unlocked_legacy = award_legacy(rules, game, *actor, d.tier);
+                if unlocked_legacy || !crate::government::uses_stock_access(rules) {
+                    crate::government::grant_policy_configuration(rules, game, *actor);
+                }
                 // Separate physical-completion callback, even after lifetime rewards.
                 if d.key == "intelligence_agency" {
                     grant_units(rules, game, *actor, *city, "spy", 1)
@@ -627,15 +629,15 @@ fn plaza_title(game: &mut Game, actor: PlayerId, slot: u8) {
         player.governor_titles += 1;
     }
 }
-fn award_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u8) {
+fn award_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u8) -> bool {
     let Some(player) = game.players.get(actor) else {
-        return;
+        return false;
     };
     if !(1..=3).contains(&tier) || government_tier(rules, &player.government) < tier {
-        return;
+        return false;
     }
     let Some(identity) = player.last_adopted_government_by_tier.get(&tier) else {
-        return;
+        return false;
     };
     let state = &mut game.systems.ordinary_content;
     let earned = state.legacy_cards.entry(actor).or_default();
@@ -647,8 +649,9 @@ fn award_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u8) {
             .and_then(|key| rules.governments.get(key))
             .is_some_and(|d| d.tier == tier)
     }) {
-        return;
+        return false;
     }
+    let previous_count = earned.len();
     earned.extend(
         rules
             .policies
@@ -656,4 +659,5 @@ fn award_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u8) {
             .filter(|(_, p)| p.eligibility.legacy_government.as_ref() == Some(identity))
             .map(|(k, _)| k.clone()),
     );
+    earned.len() != previous_count
 }

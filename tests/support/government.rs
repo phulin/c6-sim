@@ -15,7 +15,9 @@ pub fn enter(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .insert("political_philosophy".into());
     for key in ["autocracy", "chiefdom"] {
         // Independent fixture opportunities preserve the zero-Gold anarchy scenario.
-        s.game.players.get_mut(actor).unwrap().free_configuration = true;
+        let player = s.game.players.get_mut(actor).unwrap();
+        player.free_configuration = true;
+        player.last_government_adoption_turn = None;
         s.execute(
             actor,
             Command::SetGovernment {

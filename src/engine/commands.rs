@@ -125,6 +125,7 @@ pub enum Command {
     SetGovernment {
         government: String,
     },
+    UnlockPolicies,
     SetPolicies {
         policies: Vec<String>,
     },

@@ -15,6 +15,7 @@ use std::{collections::BTreeSet, sync::Arc};
 const A: PlayerId = PlayerId(0);
 fn rules() -> Ruleset {
     let mut r = Ruleset::stock();
+    r.id = "authored-policy-configuration-fixture".into();
     r.policies.clear();
     for (key, slot) in [
         ("m1", PolicySlot::Military),
@@ -1834,4 +1835,273 @@ fn scoped_configuration_choices_match_action_space_across_free_paid_and_anarchy(
     assert!(s.game.players.get(A).unwrap().in_anarchy());
     assert!(assert_configuration_choices(&s).is_none());
     assert!(s.player_view().unwrap().government_options().is_empty());
+}
+
+fn stock_configuration_fixture() -> Simulator {
+    let mut s = fixture(Ruleset::stock());
+    assert!(grant(&mut s, "code_of_laws", true));
+    assert!(grant(&mut s, "political_philosophy", true));
+    for actor in [A, PlayerId(1)] {
+        ready_end(&mut s, actor);
+    }
+    s
+}
+
+fn government_order(key: &str) -> Command {
+    Command::SetGovernment {
+        government: key.into(),
+    }
+}
+
+fn policy_order(cards: &[&str]) -> Command {
+    Command::SetPolicies {
+        policies: cards.iter().copied().map(str::to_owned).collect(),
+    }
+}
+
+fn first_policy_order(s: &Simulator) -> Command {
+    let view = s.player_view().unwrap();
+    let policies = view
+        .policy_loadout_options()
+        .unwrap()
+        .unwrap()
+        .first_change()
+        .unwrap();
+    Command::SetPolicies { policies }
+}
+
+fn finish_round(s: &mut Simulator) {
+    s.execute(A, Command::EndTurn).unwrap();
+    s.execute(PlayerId(1), Command::EndTurn).unwrap();
+}
+
+#[test]
+fn stock_paid_unlock_is_explicit_and_shared_with_government() {
+    let mut s = stock_configuration_fixture();
+    set(&mut s, &["discipline", "urban_planning"]);
+    finish_round(&mut s);
+    let change = government_order("oligarchy");
+    let replace = policy_order(&["discipline", "god_king"]);
+    let fee = government::policy_unlock_quote(&s.rules, &s.game, A)
+        .unwrap()
+        .gold_cost;
+    let changed_turn = s.game.players.get(A).unwrap().last_policy_change_turn;
+    assert!(fee > 0);
+    s.game.players.get_mut(A).unwrap().gold = fee - 1;
+    reject_pure(&mut s, Command::UnlockPolicies);
+    assert!(s.player_view().unwrap().policy_unlock_option().is_none());
+
+    s.game.players.get_mut(A).unwrap().gold = fee;
+    let view = s.player_view().unwrap();
+    assert!(view.allows(&Command::UnlockPolicies).unwrap());
+    assert!(
+        view.action_space()
+            .unwrap()
+            .contains(&Command::UnlockPolicies)
+    );
+    assert_eq!(view.policy_unlock_option().unwrap().gold_cost, fee);
+    assert!(view.government_options().is_empty());
+    assert!(view.policy_loadout_options().unwrap().is_none());
+    reject_pure(&mut s, change.clone());
+    reject_pure(&mut s, replace.clone());
+
+    s.execute(A, Command::UnlockPolicies).unwrap();
+    let player = s.game.players.get(A).unwrap();
+    assert_eq!(player.gold, 0);
+    assert_eq!(player.last_policy_change_turn, changed_turn);
+    reject_pure(&mut s, Command::UnlockPolicies);
+    s.execute(A, replace).unwrap();
+    s.execute(A, change).unwrap();
+    let player = s.game.players.get(A).unwrap();
+    assert_eq!(player.gold, 0);
+    assert_eq!(player.last_policy_change_turn, None);
+    assert_eq!(player.last_government_adoption_turn, Some(s.game.turn));
+    assert!(player.free_configuration);
+}
+
+#[test]
+fn stock_civic_opens_old_destinations_and_adoption_reopens_policy_confirmation() {
+    let mut s = stock_configuration_fixture();
+    set(&mut s, &["discipline", "urban_planning"]);
+    let initial_turn = s.game.turn;
+    s.execute(A, Command::EndTurn).unwrap();
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    s.execute(PlayerId(1), Command::EndTurn).unwrap();
+    assert_eq!(s.game.turn, initial_turn + 1);
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+
+    assert!(grant(&mut s, "military_tradition", true));
+    let change = government_order("classical_republic");
+    let replace = policy_order(&["discipline", "god_king"]);
+    assert_eq!(
+        s.player_view()
+            .unwrap()
+            .government_option("classical_republic")
+            .unwrap()
+            .gold_cost,
+        0
+    );
+    let gold = s.game.players.get(A).unwrap().gold;
+    s.execute(A, replace).unwrap();
+    reject_pure(&mut s, policy_order(&["discipline", "urban_planning"]));
+    s.execute(A, change).unwrap();
+    let policy_fill = first_policy_order(&s);
+    s.execute(A, policy_fill).unwrap();
+    reject_pure(&mut s, government_order("autocracy"));
+    assert!(s.player_view().unwrap().government_options().is_empty());
+    assert_eq!(s.game.players.get(A).unwrap().gold, gold);
+
+    let snapshot = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    reject_pure(&mut restored, government_order("autocracy"));
+    let mut old: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    old["game"]["players"]["slots"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("last_government_adoption_turn");
+    let old = Simulator::from_snapshot_json(s.rules.clone(), &old.to_string()).unwrap();
+    assert!(
+        old.game
+            .players
+            .get(A)
+            .unwrap()
+            .last_government_adoption_turn
+            .is_none()
+    );
+}
+
+#[test]
+fn stock_vacancy_only_opens_policy_edit_and_keeps_the_same_turn_lock() {
+    let mut s = stock_configuration_fixture();
+    let player = s.game.players.get_mut(A).unwrap();
+    player.free_configuration = false;
+    player.gold = 100_000;
+    assert!(
+        s.player_view()
+            .unwrap()
+            .policy_loadout_options()
+            .unwrap()
+            .is_some()
+    );
+    reject_pure(&mut s, Command::UnlockPolicies);
+    reject_pure(&mut s, government_order("oligarchy"));
+    set(&mut s, &["discipline", "urban_planning"]);
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .policies
+        .remove("urban_planning");
+    reject_pure(&mut s, policy_order(&["discipline", "god_king"]));
+    reject_pure(&mut s, Command::UnlockPolicies);
+    assert!(
+        !s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
+    assert!(s.player_view().unwrap().can_end_turn());
+}
+
+#[test]
+fn stock_anarchy_return_reopens_policy_access_and_stamps_adoption_turn() {
+    let mut s = stock_configuration_fixture();
+    s.execute(A, government_order("oligarchy")).unwrap();
+    let fill = first_policy_order(&s);
+    s.execute(A, fill).unwrap();
+    finish_round(&mut s);
+    assert!(grant(&mut s, "military_tradition", true));
+    s.execute(A, government_order("chiefdom")).unwrap();
+    assert!(s.game.players.get(A).unwrap().in_anarchy());
+    reject_pure(&mut s, Command::UnlockPolicies);
+    reject_pure(&mut s, government_order("autocracy"));
+
+    for _ in 0..government::return_duration(1) {
+        finish_round(&mut s);
+    }
+    let player = s.game.players.get(A).unwrap();
+    assert!(!player.in_anarchy());
+    assert!(player.free_configuration);
+    assert_eq!(player.last_policy_change_turn, None);
+    assert_eq!(player.last_government_adoption_turn, Some(s.game.turn));
+    reject_pure(&mut s, government_order("autocracy"));
+}
+
+#[test]
+fn stock_first_adoption_and_idle_civic_access_are_distinct() {
+    let mut s = stock_configuration_fixture();
+    let p = s.game.players.get_mut(A).unwrap();
+    p.free_configuration = false;
+    p.government.clear();
+    p.government_history.clear();
+    let snapshot = s.snapshot_json().unwrap();
+    let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    assert_eq!(s.game.players.get(A).unwrap().active_government(), None);
+    s.execute(A, government_order("chiefdom")).unwrap();
+    assert_eq!(
+        s.game.players.get(A).unwrap().active_government(),
+        Some("chiefdom")
+    );
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
+    let fill = first_policy_order(&s);
+    s.execute(A, fill).unwrap();
+    reject_pure(&mut s, government_order("autocracy"));
+
+    s.execute(A, Command::EndTurn).unwrap();
+    s.game.players.get_mut(A).unwrap().civic_research.selected = None;
+    s.execute(PlayerId(1), Command::EndTurn).unwrap();
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert!(
+        s.player_view()
+            .unwrap()
+            .government_option("autocracy")
+            .is_some()
+    );
+}
+
+#[test]
+fn stock_legacy_snapshot_uses_its_civic_unlock_for_old_destinations() {
+    let mut s = stock_configuration_fixture();
+    set(&mut s, &["discipline", "urban_planning"]);
+    finish_round(&mut s);
+    let snapshot = s.snapshot_json().unwrap();
+    let mut old: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    old["game"]["players"]["slots"][0]["free_government_destinations"] =
+        serde_json::json!(["autocracy"]);
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &old.to_string()).unwrap();
+    reject_pure(&mut restored, Command::UnlockPolicies);
+    restored.execute(A, government_order("oligarchy")).unwrap();
+    assert!(restored.game.players.get(A).unwrap().free_configuration);
+}
+
+#[test]
+fn stock_age_transition_grants_access_on_the_owners_culture_settlement() {
+    use c6_sim::environment::Age;
+
+    let mut s = stock_configuration_fixture();
+    set(&mut s, &["discipline", "urban_planning"]);
+    let turn = s.game.turn;
+    let other = PlayerId(1);
+    let environment = &mut s.game.systems.environment;
+    environment.world_era_transition_turn = Some(turn + 1);
+    for actor in [A, other] {
+        let era = environment.eras.get_mut(&actor).unwrap();
+        era.start_score = 0;
+        era.dark_threshold = 0;
+        era.golden_threshold = 10;
+    }
+    environment.eras.get_mut(&A).unwrap().age = Age::Golden;
+    s.game.players.get_mut(A).unwrap().era_score = 10;
+    assert!(!s.game.players.get(other).unwrap().free_configuration);
+
+    finish_round(&mut s);
+    assert_eq!(s.game.systems.environment.world_era_started, turn + 1);
+    assert_eq!(s.game.systems.environment.eras[&A].age, Age::Golden);
+    assert_eq!(s.game.systems.environment.eras[&other].age, Age::Normal);
+    assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert_eq!(
+        s.game.players.get(A).unwrap().last_policy_change_turn,
+        Some(turn)
+    );
+    assert!(!s.game.players.get(other).unwrap().free_configuration);
 }

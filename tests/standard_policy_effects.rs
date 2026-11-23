@@ -38,7 +38,9 @@ fn slot(sim: &mut Simulator, keys: &[&str]) {
     definition.economic_slots = 0;
     definition.diplomatic_slots = 0;
     definition.wildcard_slots = keys.len() as u32;
-    sim.game.players.get_mut(actor).unwrap().free_configuration = true;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.free_configuration = true;
+    player.last_policy_change_turn = None;
     let loadout = ordinary_content::policy_loadout(&sim.rules, &sim.game, actor).unwrap();
     for key in keys {
         let card = loadout.cards.iter().find(|card| card.key == *key).unwrap();
@@ -269,7 +271,9 @@ fn propaganda_legacy_martial_law_and_defense_of_the_motherland_apply_weariness()
     slot(&mut sim, &["propaganda", "gov_fascism"]);
     diplomacy::record_combat(&sim.rules, &mut sim.game, actor, opponent, true, false);
     assert_eq!(sim.game.systems.diplomacy.weariness[&actor], 48);
-    sim.game.players.get_mut(actor).unwrap().free_configuration = true;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.free_configuration = true;
+    player.last_government_adoption_turn = None;
     sim.execute(
         actor,
         Command::SetGovernment {
@@ -280,7 +284,9 @@ fn propaganda_legacy_martial_law_and_defense_of_the_motherland_apply_weariness()
     slot(&mut sim, &["propaganda", "martial_law"]);
     diplomacy::record_combat(&sim.rules, &mut sim.game, actor, opponent, true, false);
     assert_eq!(sim.game.systems.diplomacy.weariness[&actor], 76);
-    sim.game.players.get_mut(actor).unwrap().free_configuration = true;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.free_configuration = true;
+    player.last_government_adoption_turn = None;
     sim.execute(
         actor,
         Command::SetGovernment {

@@ -1742,7 +1742,9 @@ pub(crate) fn settle_round_world_era(rules: &Ruleset, game: &mut Game) {
             e.remaining_dedications = if e.age == Age::Heroic { 3 } else { 1 };
             e.dedication = None;
             e.dedications.clear();
-            crate::government::open_configuration(game, id);
+            if !crate::government::uses_stock_access(rules) {
+                crate::government::open_configuration(game, id);
+            }
             crate::engine::emit_game_event(
                 game,
                 crate::engine::GameEvent::EraChanged { actor: id, era },

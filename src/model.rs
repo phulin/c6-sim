@@ -236,8 +236,11 @@ pub struct Player {
     /// Adoption order within each installed tier; counts cannot reconstruct it.
     pub last_adopted_government_by_tier: BTreeMap<u8, Key>,
     pub government_phase: crate::government::GovernmentPhase,
-    /// Unconsumed political configuration opportunity; expires at own EndTurn entry.
+    /// Policy and government access granted for this turn.
     pub free_configuration: bool,
+    /// Last turn on which a government was adopted or restored after anarchy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_government_adoption_turn: Option<u32>,
     /// Newly unlocked government destinations available for one free adoption this activation.
     #[serde(
         default,

@@ -11,8 +11,9 @@ pub(super) fn end_turn(
     compiled: Option<ActivationRules<'_, '_>>,
 ) {
     let player = game.players.get_mut(actor).unwrap();
-    player.free_configuration = false;
-    player.free_government_destinations.clear();
+    if !crate::government::uses_stock_access(rules) {
+        crate::government::clear_configuration_access(player);
+    }
     for &id in &player.units {
         let unit = game.units.get_mut(id).unwrap();
         if unit.standing_order == crate::model::StandingOrder::Hold {
@@ -147,11 +148,18 @@ fn advance_sequence(
             next_activation(game, previous).expect("a surviving major has an activation");
         let round = round || voting_finished;
         let next = if round {
-            if !voting_finished && crate::congress::open_voting(rules, game, events) {
-                if matches!(game.phase, Phase::WorldCongress(_)) {
-                    return;
+            if !voting_finished {
+                if crate::government::uses_stock_access(rules) {
+                    for (_, player) in game.players.iter_mut().filter(|(_, player)| player.alive) {
+                        crate::government::clear_configuration_access(player);
+                    }
                 }
-                settle_semantic_effects(rules, game, events);
+                if crate::congress::open_voting(rules, game, events) {
+                    if matches!(game.phase, Phase::WorldCongress(_)) {
+                        return;
+                    }
+                    settle_semantic_effects(rules, game, events);
+                }
             }
             voting_finished = false;
             advance_round(rules, game, events);
@@ -638,6 +646,7 @@ fn settle_owner_income<'r>(
     if refresh {
         income = OwnerIncome::read(rules, game, actor, improvements);
     }
+    crate::government::settle_civic_access(rules, game, actor);
     if income.settle_research(rules, game, actor, ResearchKind::Civic, events, research) {
         income = OwnerIncome::read(rules, game, actor, improvements);
     }

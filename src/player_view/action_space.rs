@@ -109,11 +109,7 @@ fn add_primitives(
         ResearchKind::ALL
             .into_iter()
             .flat_map(|kind| research.direct(kind))
-            .chain(
-                view.government_options()
-                    .into_iter()
-                    .map(|(government, _)| Command::SetGovernment { government }),
-            )
+            .chain(view.government_orders())
             .chain(unit_orders)
             .chain(citizen_orders)
             .chain(view.captured_city_options().into_iter().flatten())

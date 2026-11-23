@@ -32,7 +32,7 @@ impl NpcPolicy {
         }
         if obligations.contains(&Obligation::PolicyLoadout) {
             let loadout = view.policy_loadout_options()?;
-            let mut commands: Vec<_> = government_orders(view).collect();
+            let mut commands: Vec<_> = view.government_orders().collect();
             commands.extend(
                 loadout.and_then(|options| {
                     ActionFamily::PolicyLoadout(options).sample(&mut Rng::new(0))
@@ -382,12 +382,6 @@ fn required_orders(view: &PlayerView<'_>) -> Vec<Command> {
     commands
 }
 
-fn government_orders(view: &PlayerView<'_>) -> impl Iterator<Item = Command> {
-    view.government_options()
-        .into_iter()
-        .map(|(government, _)| Command::SetGovernment { government })
-}
-
 fn policy_loadout_representative(view: &PlayerView<'_>, rng: &mut Rng) -> Option<Command> {
     ActionFamily::PolicyLoadout(view.policy_loadout_options().ok().flatten()?).sample(rng)
 }
@@ -408,7 +402,7 @@ fn representative_rng(view: &PlayerView<'_>) -> Rng {
 fn residual_base_orders(view: &PlayerView<'_>, units: &[(UnitId, &Unit)]) -> Vec<Command> {
     // Direct choices and destinations already competed at 7,500 in the positive pass.
     // An eligible research choice would have skipped this fallback.
-    let mut commands: Vec<_> = government_orders(view).collect();
+    let mut commands: Vec<_> = view.government_orders().collect();
     commands.extend(
         units
             .iter()

@@ -330,9 +330,9 @@ pub struct PolicyLoadoutView {
     pub repair_required: bool,
     pub effects_enabled: bool,
     pub policy_quote: Option<crate::government::ConfigurationQuote>,
-    /// General government quote, before any destination-specific waiver.
+    /// General rate for an available change of government.
     pub government_quote: Option<crate::government::ConfigurationQuote>,
-    /// Eligible destinations with their own free adoption on the civic unlock activation.
+    /// Eligible destinations currently available for free adoption.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub free_government_destinations: BTreeSet<Key>,
 }
@@ -526,7 +526,7 @@ pub(crate) fn policy_slots_at_turn(
     turn: u32,
 ) -> Result<[u32; 4], String> {
     let p = game.players.get(actor).ok_or("unknown policy player")?;
-    if p.in_anarchy() {
+    if p.in_anarchy() || p.government.is_empty() {
         return Ok([0; 4]);
     }
     let gov = rules
@@ -808,7 +808,9 @@ pub fn policy_loadout(
             repair_required,
         )
         .ok(),
-        free_government_destinations: crate::government::unlocked_government_destinations(rules, p),
+        free_government_destinations: crate::government::unlocked_government_destinations(
+            rules, game, p,
+        ),
     })
 }
 pub(crate) fn policy_loadout_options(
@@ -832,24 +834,20 @@ pub(crate) fn policy_loadout_options(
     let repair_required = policy_repair_required(rules, player, slots, maximum_cards, |key| {
         cards.iter().any(|card| &card.key == key)
     });
-    Ok(crate::government::quote_with_repair(
-        rules,
-        game,
-        actor,
-        crate::government::ConfigurationKind::Policies,
-        repair_required,
+    Ok(
+        crate::government::policy_change_quote(rules, game, actor, repair_required)
+            .ok()
+            .and_then(|quote| {
+                PolicyLoadoutOptions {
+                    slots,
+                    cards,
+                    current: player.policies.iter().cloned().collect(),
+                    maximum_cards,
+                    quote,
+                }
+                .selectable()
+            }),
     )
-    .ok()
-    .and_then(|quote| {
-        PolicyLoadoutOptions {
-            slots,
-            cards,
-            current: player.policies.iter().cloned().collect(),
-            maximum_cards,
-            quote,
-        }
-        .selectable()
-    }))
 }
 
 pub(crate) fn may_replace_policies(
@@ -860,14 +858,8 @@ pub(crate) fn may_replace_policies(
 ) -> bool {
     // Optional draws only occur once the current loadout is valid. A changed
     // complete loadout must therefore include an eligible new card.
-    if !crate::government::quote_with_repair(
-        rules,
-        game,
-        actor,
-        crate::government::ConfigurationKind::Policies,
-        false,
-    )
-    .is_ok_and(|quote| quote.affordable)
+    if !crate::government::policy_change_quote(rules, game, actor, false)
+        .is_ok_and(|quote| quote.affordable)
     {
         return false;
     }

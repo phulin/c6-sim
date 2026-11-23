@@ -150,10 +150,7 @@ impl RandomPolicy {
 
     fn choose_policy_loadout(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
         let options = view.policy_loadout_options()?;
-        let governments = view
-            .government_options()
-            .into_iter()
-            .map(|(government, _)| Command::SetGovernment { government });
+        let governments = view.government_orders();
         let obligations = view.obligations();
         let mut actions = ActionSpace::default();
         actions.extend_finite(governments, obligations);
