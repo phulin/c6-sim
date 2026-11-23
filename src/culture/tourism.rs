@@ -1,6 +1,7 @@
-//! Tourism is stored in hundredths, with independent lifetime pressure per opponent.
+//! Tourism uses hundredths, with independent lifetime pressure and Q8 carry per opponent.
 use super::*;
 use crate::congress::{WorkTourismEffect, work_tourism_effect};
+use crate::content::STOCK_RULESET_ID;
 use crate::modifier::{TourismPolicyScope, policy_tourism_percents};
 use crate::ordinary_content::{
     TourismSource, no_religious_tourism_penalty, wonder_tourism_effects,
@@ -275,10 +276,18 @@ fn era_number(era: Era) -> i32 {
 #[derive(Default)]
 struct TourismOutput {
     secular: i64,
+    secular_by_city: Option<BTreeMap<CityId, i64>>,
     religious_by_city: BTreeMap<CityId, i64>,
 }
 
 impl TourismOutput {
+    fn add_secular(&mut self, city: CityId, amount: i64) {
+        self.secular += amount;
+        if let Some(by_city) = &mut self.secular_by_city {
+            *by_city.entry(city).or_default() += amount;
+        }
+    }
+
     fn totals(&self) -> TourismSources {
         TourismSources {
             secular: self.secular,
@@ -318,6 +327,7 @@ pub fn tourism_sources_in_city(
 #[derive(Clone, Copy)]
 enum TourismScope {
     Empire,
+    EmpireByCity { include_adjacency: bool },
     City(CityId),
 }
 
@@ -342,7 +352,10 @@ fn tourism_sources_in(
     if matches!(scope, TourismScope::City(city) if !owned(game, actor, city)) {
         return TourismOutput::default();
     }
-    let mut out = TourismOutput::default();
+    let mut out = TourismOutput {
+        secular_by_city: matches!(scope, TourismScope::EmpireByCity { .. }).then(BTreeMap::new),
+        ..TourismOutput::default()
+    };
     let (mut art_tourism, mut music_tourism) = (0, 0);
     for (source, percent) in
         policy_tourism_percents(rules, game, actor, TourismPolicyScope::SourceOutput)
@@ -419,7 +432,7 @@ fn tourism_sources_in(
         if kind == WorkKind::Relic {
             *out.religious_by_city.entry(slot.city).or_default() += n;
         } else {
-            out.secular += n;
+            out.add_secular(slot.city, n);
         }
     }
     for (key, &city) in game.world.operational_wonders() {
@@ -431,8 +444,8 @@ fn tourism_sources_in(
                 percent += 100;
             }
             let unlock_era = rules.wonder_unlock_era(key).unwrap_or(Era::Ancient);
-            out.secular +=
-                i64::from((2 + (era_number(p.era) - era_number(unlock_era)).max(0)) * percent);
+            let amount = (2 + (era_number(p.era) - era_number(unlock_era)).max(0)) * percent;
+            out.add_secular(city, i64::from(amount));
         }
     }
     let park_percent = i64::from(crate::environment::park_tourism_percent(game, actor));
@@ -444,7 +457,7 @@ fn tourism_sources_in(
                 .map(|p| i64::from(crate::geography::appeal_value(game, *p).max(0)) * 100)
                 .sum::<i64>();
             let local = city_bonuses.get(&park.city).map_or(0, |b| b.national_parks);
-            out.secular += n * (park_percent + local) / 100;
+            out.add_secular(park.city, n * (park_percent + local) / 100);
         }
     }
     // Public ability wording scopes Flight Tourism to cities near the current
@@ -471,13 +484,14 @@ fn tourism_sources_in(
                 })
             })
         {
-            out.secular += 100;
+            out.add_secular(d.city, 100);
         }
-        out.secular += i64::from(match d.kind.as_str() {
+        let district_bonus = match d.kind.as_str() {
             "campus" => empire_bonus(game, actor, EmpireBonusKind::CampusTourism),
             "industrial_zone" => empire_bonus(game, actor, EmpireBonusKind::IndustrialTourism),
             _ => 0,
-        });
+        };
+        out.add_secular(d.city, i64::from(district_bonus));
         // Convert current Culture adjacency, excluding building and city Culture.
         // Ordinary global and per-rival Tourism modifiers apply downstream once.
         if p.technologies.contains("flight")
@@ -487,11 +501,8 @@ fn tourism_sources_in(
                 .get(d.kind.as_str())
                 .is_some_and(|def| def.flight_culture_adjacency_tourism)
         {
-            out.secular += i64::from(
-                crate::query::district_adjacency(rules, game, d.plot, &d.kind)
-                    .culture
-                    .max(0),
-            );
+            let culture = crate::query::district_adjacency(rules, game, d.plot, &d.kind).culture;
+            out.add_secular(d.city, i64::from(culture.max(0)));
         }
     }
     for (_, r) in game.world.religions.iter() {
@@ -515,12 +526,12 @@ fn tourism_sources_in(
                 ("renaissance_walls", 300),
             ] {
                 if building_operational(game, c, wall) {
-                    out.secular += n;
+                    out.add_secular(c, n);
                 }
             }
         }
     }
-    out.secular += improvement_tourism(
+    improvement_tourism(
         rules,
         game,
         actor,
@@ -528,18 +539,36 @@ fn tourism_sources_in(
         scope,
         &city_bonuses,
         empire_seaside_percent,
+        &mut out,
     );
     for &city in p.cities.iter().filter(|&&city| included(city)) {
         if owned(game, actor, city) {
-            out.secular += i64::from(crate::ordinary_content::building_tourism(rules, game, city));
-            out.secular += i64::from(crate::environment::renewable_power_tourism(
-                rules, game, city,
-            )) * 100;
-            out.secular += i64::from(crate::congress::competition_tourism(rules, game, city));
+            let buildings = crate::ordinary_content::building_tourism(rules, game, city);
+            let renewable = crate::environment::renewable_power_tourism(rules, game, city);
+            let competition = crate::congress::competition_tourism(rules, game, city);
+            out.add_secular(
+                city,
+                i64::from(buildings) + i64::from(renewable) * 100 + i64::from(competition),
+            );
         }
+    }
+    if matches!(
+        scope,
+        TourismScope::EmpireByCity {
+            include_adjacency: true
+        }
+    ) {
+        city_adjacency_tourism(rules, game, actor, |city, amount| {
+            out.add_secular(city, amount)
+        });
     }
     let global = global_tourism_percent(rules, game, actor);
     out.secular = out.secular * i64::from(global.max(0)) / 100;
+    if let Some(by_city) = &mut out.secular_by_city {
+        for secular in by_city.values_mut() {
+            *secular = *secular * i64::from(global) / 100;
+        }
+    }
     for religious in out.religious_by_city.values_mut() {
         *religious = *religious * i64::from(global) / 100;
     }
@@ -554,15 +583,15 @@ fn improvement_tourism(
     scope: TourismScope,
     city_bonuses: &BTreeMap<CityId, CityTourismBonuses>,
     empire_seaside_percent: i64,
-) -> i64 {
+    output: &mut TourismOutput,
+) {
     let scoped_city = match scope {
-        TourismScope::Empire => None,
+        TourismScope::Empire | TourismScope::EmpireByCity { .. } => None,
         TourismScope::City(city) => Some(city),
     };
     let has_flight = player.technologies.contains("flight");
     // Attribute each plot to its first eligible city if territories overlap.
     let mut counted = BTreeSet::new();
-    let mut total = 0;
     for &city in &player.cities {
         let Some(c) = game.cities.get(city).filter(|c| c.owner == actor) else {
             continue;
@@ -603,13 +632,12 @@ fn improvement_tourism(
                 });
             let adjacency = crate::query::improvement_adjacency::effects(rules, game, plot).1;
             let tourism = direct + i64::from(base) + i64::from(flight) + i64::from(adjacency);
-            total += tourism * improvement_percent / 100;
+            output.add_secular(city, tourism * improvement_percent / 100);
         }
         if scoped_city == Some(city) {
             break;
         }
     }
-    total
 }
 
 /// Pure Flight conversion from the same tile composition used by citizen yields.
@@ -659,7 +687,20 @@ fn global_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 
 
 /// Kenzo Tange's city district tourism uses the authoritative adjacency query.
 pub(super) fn adjacency_tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
-    let mut total = 0i64;
+    let mut total = 0;
+    let global = i64::from(global_tourism_percent(rules, game, actor));
+    city_adjacency_tourism(rules, game, actor, |_, amount| {
+        total += amount * global / 100
+    });
+    total
+}
+
+fn city_adjacency_tourism(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    mut add: impl FnMut(CityId, i64),
+) {
     for (_, d) in game
         .districts
         .iter()
@@ -670,7 +711,7 @@ pub(super) fn adjacency_tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -
             continue;
         }
         let yields = crate::query::district_adjacency(rules, game, d.plot, &d.kind);
-        let mut n = i64::from(
+        let amount = i64::from(
             yields.food
                 + yields.production
                 + yields.science
@@ -678,10 +719,8 @@ pub(super) fn adjacency_tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -
                 + yields.faith
                 + yields.gold / 2,
         ) * i64::from(multiplier);
-        n = n * i64::from(global_tourism_percent(rules, game, actor)) / 100;
-        total += n;
+        add(d.city, amount);
     }
-    total
 }
 pub fn tourism_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     (i64::from(tourism(rules, game, actor)) + adjacency_tourism(rules, game, actor))
@@ -694,7 +733,7 @@ pub fn tourism_to_with_rules(
     target: PlayerId,
 ) -> i64 {
     let sources = OnceCell::new();
-    tourism_pressure(rules, game, actor, target, &sources, true)
+    tourism_pressure(rules, game, actor, target, &sources, true).hundredths()
 }
 pub fn tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     let s = tourism_sources(rules, game, actor);
@@ -727,13 +766,13 @@ fn trade_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId, target: 
     } else {
         25
     };
-    // The ordinary bonus uses either direction. Approximate Online Communities
-    // and the Great Merchant increases using their published outbound wording.
-    if !outgoing {
+    let stock = rules.id == STOCK_RULESET_ID;
+    if !outgoing && !stock {
         return base;
     }
+    // Stock Online Communities and the Great Merchants use the same connection as the base bonus.
     base + i64::from(empire_bonus(game, actor, EmpireBonusKind::TradeTourism))
-        + policy_tourism_percents(rules, game, actor, TourismPolicyScope::OutboundTradeRoute)
+        + TourismPolicyScope::trade_route_percents(rules, game, actor, outgoing)
             .map(|(_, percent)| i64::from(percent))
             .sum::<i64>()
 }
@@ -759,12 +798,101 @@ pub fn government_tourism_percent(a: &str, b: &str) -> i32 {
         }
     }
 }
-pub fn tourism_to(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
-    let sources = OnceCell::new();
-    tourism_pressure(rules, game, actor, target, &sources, false)
+
+fn rival_government_tourism_percent(rules: &Ruleset, source: &Player, target: &Player) -> i32 {
+    if rules.id == STOCK_RULESET_ID
+        && (!rules.governments.contains_key(&source.government)
+            || !rules.governments.contains_key(&target.government))
+    {
+        return 0;
+    }
+    government_tourism_percent(&source.government, &target.government)
 }
 
-pub(super) struct PressureSources {
+pub fn tourism_to(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
+    let sources = OnceCell::new();
+    tourism_pressure(rules, game, actor, target, &sources, false).hundredths()
+}
+
+// Both hundredths (64 units) and Q8 values (25 units) are exact in 1/6400 Tourism.
+pub(super) const TOURISM_REMAINDER_SCALE: u8 = 64;
+const TOURISM_HUNDREDTH: i128 = TOURISM_REMAINDER_SCALE as i128;
+const Q8_SCALE: i128 = 256;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct TourismPressure(i128);
+
+impl TourismPressure {
+    fn from_hundredths(amount: i64) -> Self {
+        Self(i128::from(amount) * TOURISM_HUNDREDTH)
+    }
+
+    fn apply_stock_percent(nominal: i128, percent: i64) -> Self {
+        let pressure_q8 = (nominal * Q8_SCALE).saturating_mul(i128::from(percent)) / 100;
+        Self::from_q8(pressure_q8)
+    }
+
+    fn from_q8(raw: i128) -> Self {
+        Self(raw.saturating_mul(25))
+    }
+
+    fn hundredths(self) -> i64 {
+        (self.0 / TOURISM_HUNDREDTH).min(i128::from(i64::MAX)) as i64
+    }
+}
+
+pub(super) struct NominalCityTourism {
+    secular: i64,
+    religious: i64,
+    film_studio: bool,
+}
+
+fn stock_city_tourism(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    include_adjacency: bool,
+) -> Vec<NominalCityTourism> {
+    let Some(player) = game.players.get(actor) else {
+        return Vec::new();
+    };
+    let scope = TourismScope::EmpireByCity { include_adjacency };
+    let mut output = tourism_sources_in(rules, game, actor, scope);
+    let mut secular = output.secular_by_city.take().unwrap_or_default();
+    player
+        .cities
+        .iter()
+        .copied()
+        .filter(|&city| owned(game, actor, city))
+        .map(|city| NominalCityTourism {
+            secular: secular.remove(&city).unwrap_or_default() / 100,
+            religious: output.religious_by_city.remove(&city).unwrap_or_default() / 100,
+            film_studio: building_operational(game, city, "film_studio"),
+        })
+        .collect()
+}
+
+fn stock_alliance_tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> TourismPressure {
+    let Some(partner) = crate::diplomacy::cultural_alliance_partner(game, actor) else {
+        return TourismPressure::default();
+    };
+    let nominal: i128 = stock_city_tourism(rules, game, partner, true)
+        .iter()
+        .map(|city| i128::from((city.secular + city.religious).max(0)))
+        .sum();
+    let share_q8 = Q8_SCALE / i128::from(crate::diplomacy::TOURISM_SHARE_DIVISOR);
+    TourismPressure::from_q8(nominal * share_q8)
+}
+
+pub(super) enum PressureSources {
+    Stock {
+        cities: Vec<NominalCityTourism>,
+        alliance: TourismPressure,
+    },
+    Authored(AuthoredPressureSources),
+}
+
+pub(super) struct AuthoredPressureSources {
     empire: TourismOutput,
     adjacency: i64,
     film: OnceCell<TourismOutput>,
@@ -772,14 +900,28 @@ pub(super) struct PressureSources {
 
 impl PressureSources {
     fn new(rules: &Ruleset, game: &Game, actor: PlayerId, include_adjacency: bool) -> Self {
-        Self {
-            empire: empire_tourism_sources(rules, game, actor),
-            adjacency: if include_adjacency {
-                adjacency_tourism(rules, game, actor)
-            } else {
-                0
-            },
-            film: OnceCell::new(),
+        if rules.id == STOCK_RULESET_ID {
+            Self::Stock {
+                cities: stock_city_tourism(rules, game, actor, include_adjacency),
+                alliance: stock_alliance_tourism(rules, game, actor),
+            }
+        } else {
+            Self::Authored(AuthoredPressureSources {
+                empire: empire_tourism_sources(rules, game, actor),
+                adjacency: if include_adjacency {
+                    adjacency_tourism(rules, game, actor)
+                } else {
+                    0
+                },
+                film: OnceCell::new(),
+            })
+        }
+    }
+
+    fn has_religious_tourism(&self) -> bool {
+        match self {
+            Self::Stock { cities, .. } => cities.iter().any(|city| city.religious > 0),
+            Self::Authored(sources) => !sources.empire.religious_by_city.is_empty(),
         }
     }
 }
@@ -791,34 +933,20 @@ pub(super) fn tourism_pressure(
     target: PlayerId,
     sources: &OnceCell<PressureSources>,
     include_adjacency: bool,
-) -> i64 {
+) -> TourismPressure {
     let Some(p) = game.players.get(actor) else {
-        return 0;
+        return TourismPressure::default();
     };
     let Some(q) = game.players.get(target) else {
-        return 0;
+        return TourismPressure::default();
     };
     if actor == target || q.kind != PlayerKind::Major || same_team(p, q) {
-        return 0;
+        return TourismPressure::default();
     }
     let sources =
         sources.get_or_init(|| PressureSources::new(rules, game, actor, include_adjacency));
-    let film = (q.era >= Era::Modern).then(|| {
-        sources.film.get_or_init(|| {
-            let mut bonus_output = TourismOutput::default();
-            for &city in &p.cities {
-                if building_operational(game, city, "film_studio") {
-                    let bonus = tourism_sources_in_city(rules, game, actor, city);
-                    bonus_output.secular += bonus.secular;
-                    bonus_output.religious_by_city.insert(city, bonus.religious);
-                }
-            }
-            bonus_output
-        })
-    });
-    let secular = sources.empire.secular + film.map_or(0, |bonus| bonus.secular);
     let valid_religion = |id: &ReligionId| game.world.religions.contains(*id);
-    let has_mismatch = !sources.empire.religious_by_city.is_empty()
+    let has_mismatch = sources.has_religious_tourism()
         && p.religion.filter(valid_religion).is_some_and(|home| {
             crate::religion::empire_majority(game, target)
                 .filter(valid_religion)
@@ -830,28 +958,14 @@ pub(super) fn tourism_pressure(
             && rules.civics.contains_key("the_enlightenment"));
     let reduced_by_enlightenment =
         has_enlightenment && !no_religious_tourism_penalty(rules, game, actor);
-    let religious: i64 = sources
-        .empire
-        .religious_by_city
-        .iter()
-        .map(|(&city, &base)| {
-            let bonus = film
-                .and_then(|bonus| bonus.religious_by_city.get(&city))
-                .copied()
-                .unwrap_or(0);
-            let mut local = base + bonus;
-            if has_mismatch {
-                local /= 2;
-            }
-            if reduced_by_enlightenment {
-                local /= 2;
-            }
-            local
-        })
-        .sum();
-    let mut percent = 100 + i64::from(government_tourism_percent(&p.government, &q.government));
-    // Permission is directional: the destination must open its borders to the source.
-    if crate::diplomacy::has_open_borders(rules, game, target, actor) {
+    let mut percent = 100 + i64::from(rival_government_tourism_percent(rules, p, q));
+    let stock = rules.id == STOCK_RULESET_ID;
+    let open_borders = if stock {
+        crate::diplomacy::has_actual_open_borders(game, target, actor)
+    } else {
+        crate::diplomacy::has_open_borders(rules, game, target, actor)
+    };
+    if open_borders {
         percent += 25;
     }
     percent += trade_tourism_percent(rules, game, actor, target);
@@ -863,7 +977,71 @@ pub(super) fn tourism_pressure(
                 .sum::<i64>();
     }
     let percent = percent.max(0);
-    ((secular + religious) * percent / 100).max(0) + sources.adjacency * percent / 100
+    let qualifying_era = q.era >= Era::Modern;
+    match sources {
+        PressureSources::Stock { cities, alliance } => {
+            let nominal: i128 = cities
+                .iter()
+                .map(|city| {
+                    let mut religious = city.religious;
+                    if religious > 0 {
+                        if reduced_by_enlightenment {
+                            religious /= 2;
+                        }
+                        if has_mismatch {
+                            religious /= 2;
+                        }
+                    }
+                    let total = i128::from((city.secular + religious).max(0));
+                    if qualifying_era && city.film_studio {
+                        total * 2
+                    } else {
+                        total
+                    }
+                })
+                .sum();
+            let own = TourismPressure::apply_stock_percent(nominal, percent);
+            TourismPressure(own.0.saturating_add(alliance.0))
+        }
+        PressureSources::Authored(sources) => {
+            let film = qualifying_era.then(|| {
+                sources.film.get_or_init(|| {
+                    let mut bonus_output = TourismOutput::default();
+                    for &city in &p.cities {
+                        if building_operational(game, city, "film_studio") {
+                            let bonus = tourism_sources_in_city(rules, game, actor, city);
+                            bonus_output.secular += bonus.secular;
+                            bonus_output.religious_by_city.insert(city, bonus.religious);
+                        }
+                    }
+                    bonus_output
+                })
+            });
+            let secular = sources.empire.secular + film.map_or(0, |bonus| bonus.secular);
+            let religious: i64 = sources
+                .empire
+                .religious_by_city
+                .iter()
+                .map(|(&city, &base)| {
+                    let bonus = film
+                        .and_then(|bonus| bonus.religious_by_city.get(&city))
+                        .copied()
+                        .unwrap_or(0);
+                    let mut local = base + bonus;
+                    if has_mismatch {
+                        local /= 2;
+                    }
+                    if reduced_by_enlightenment {
+                        local /= 2;
+                    }
+                    local
+                })
+                .sum();
+            TourismPressure::from_hundredths(
+                ((secular + religious) * percent / 100).max(0) + sources.adjacency * percent / 100,
+            )
+        }
+    }
 }
 pub fn record_culture(game: &mut Game, actor: PlayerId, amount: i32) {
     let n = game
@@ -899,6 +1077,20 @@ pub(crate) fn accrue_tourism_batch(
     actor: PlayerId,
     amounts: impl IntoIterator<Item = (PlayerId, i64)>,
 ) {
+    accrue_precise_tourism_batch(
+        game,
+        actor,
+        amounts
+            .into_iter()
+            .map(|(target, amount)| (target, TourismPressure::from_hundredths(amount))),
+    );
+}
+
+pub(super) fn accrue_precise_tourism_batch(
+    game: &mut Game,
+    actor: PlayerId,
+    amounts: impl IntoIterator<Item = (PlayerId, TourismPressure)>,
+) {
     let mut amounts = amounts.into_iter().peekable();
     if amounts.peek().is_none() {
         return;
@@ -914,18 +1106,35 @@ pub(crate) fn accrue_tourism_batch(
     }
     initialize_visiting_tourists(game);
     let mut targets = BTreeSet::new();
-    let pressures = game
-        .systems
-        .culture
-        .tourism_by_target
-        .entry(actor)
-        .or_default();
+    let state = &mut game.systems.culture;
+    let pressures = state.tourism_by_target.entry(actor).or_default();
+    let mut remainders = state
+        .tourism_remainder_by_target
+        .remove(&actor)
+        .unwrap_or_default();
     for (target, amount) in amounts {
+        let old_remainder = remainders.remove(&target).unwrap_or_default();
+        let old_remainder = if pressures.contains_key(&target) {
+            old_remainder
+        } else {
+            0
+        };
         let entry = pressures.entry(target).or_default();
-        *entry = entry.saturating_add(amount.max(0));
+        let previous = i128::from(*entry) * TOURISM_HUNDREDTH + i128::from(old_remainder);
+        let total = previous.saturating_add(amount.0.max(0));
+        let hundredths = total.div_euclid(TOURISM_HUNDREDTH);
+        *entry = hundredths.min(i128::from(i64::MAX)) as i64;
+        let remainder = total.rem_euclid(TOURISM_HUNDREDTH) as u8;
+        if remainder != 0 && *entry < i64::MAX {
+            remainders.insert(target, remainder);
+        }
         targets.insert(target);
     }
+    if !remainders.is_empty() {
+        state.tourism_remainder_by_target.insert(actor, remainders);
+    }
 
+    // The threshold uses whole hundredths, so only carried hundredths can change a visit count.
     let threshold = tourist_threshold(game);
     let settled: Vec<_> = targets
         .into_iter()

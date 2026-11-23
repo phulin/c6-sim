@@ -520,12 +520,16 @@ fn city_local_global_rival_film_studio_and_end_turn_snapshot_pressure() {
         .effects
         .push(WonderEffect::RenewablePowerTourism);
     assert_eq!(culture::tourism_to(&s.rules, &s.game, a, b) - without, 1800);
-    s.game
-        .players
-        .get_mut(b)
-        .unwrap()
-        .civics
-        .remove("early_empire");
+    s.game.systems.diplomacy.treaties.push(diplomacy::Treaty {
+        agreement: 0,
+        from: b,
+        to: a,
+        terms: diplomacy::Terms {
+            open_borders: true,
+            ..Default::default()
+        },
+        until: s.game.turn + 1,
+    });
     let open_with = culture::tourism_to(&s.rules, &s.game, a, b);
     Arc::make_mut(&mut s.rules)
         .wonders
@@ -537,6 +541,7 @@ fn city_local_global_rival_film_studio_and_end_turn_snapshot_pressure() {
         open_with - culture::tourism_to(&s.rules, &s.game, a, b),
         2250
     );
+    s.game.systems.diplomacy.treaties.pop();
     Arc::make_mut(&mut s.rules)
         .wonders
         .get_mut("biosphere")

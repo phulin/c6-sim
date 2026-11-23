@@ -193,23 +193,25 @@ fn modifiers_kenzo_and_live_per_rival_settlement_do_not_double_convert() {
         .unwrap()
         .met
         .insert(PlayerId(1));
-    let expected = culture::tourism_to_with_rules(&r, &g, PlayerId(0), PlayerId(1));
-    // Before Early Empire the destination grants implicit Open Borders (+25%).
-    assert_eq!(expected, 375);
-    g.players
-        .get_mut(PlayerId(1))
-        .unwrap()
-        .civics
-        .insert("early_empire".into());
     assert_eq!(
         culture::tourism_to_with_rules(&r, &g, PlayerId(0), PlayerId(1)),
         300
     );
-    g.players
-        .get_mut(PlayerId(1))
-        .unwrap()
-        .civics
-        .remove("early_empire");
+    g.systems
+        .diplomacy
+        .treaties
+        .push(c6_sim::diplomacy::Treaty {
+            agreement: 0,
+            from: PlayerId(1),
+            to: PlayerId(0),
+            terms: c6_sim::diplomacy::Terms {
+                open_borders: true,
+                ..Default::default()
+            },
+            until: g.turn + 1,
+        });
+    let expected = culture::tourism_to_with_rules(&r, &g, PlayerId(0), PlayerId(1));
+    assert_eq!(expected, 375);
     culture::on_player_turn(&r, &mut g, PlayerId(0));
     assert_eq!(
         g.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)],

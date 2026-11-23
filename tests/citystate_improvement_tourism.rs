@@ -436,15 +436,23 @@ fn flight_excludes_intrinsic_map_yields_but_keeps_external_faith() {
         "national multiplier rounds once after tile conversion"
     );
     s.game
-        .players
-        .get_mut(PlayerId(1))
-        .unwrap()
-        .civics
-        .remove("early_empire");
+        .systems
+        .diplomacy
+        .treaties
+        .push(c6_sim::diplomacy::Treaty {
+            agreement: 0,
+            from: PlayerId(1),
+            to: a,
+            terms: c6_sim::diplomacy::Terms {
+                open_borders: true,
+                ..Default::default()
+            },
+            until: s.game.turn + 1,
+        });
     assert_eq!(
         culture::tourism_to(&s.rules, &s.game, a, PlayerId(1)),
-        651,
-        "existing per-rival Open Borders applies once"
+        625,
+        "Open Borders applies once to the city's five nominal Tourism"
     );
 }
 

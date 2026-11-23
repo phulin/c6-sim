@@ -175,7 +175,11 @@ pub struct State {
     pub exhausted_sites: BTreeSet<PlotId>,
     pub parks: Vec<Park>,
     pub lifetime_culture: BTreeMap<PlayerId, i64>,
+    /// Lifetime Tourism in whole hundredths, by source and destination.
     pub tourism_by_target: BTreeMap<PlayerId, BTreeMap<PlayerId, i64>>,
+    /// Units of 1/6400 Tourism below the whole hundredths in `tourism_by_target`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tourism_remainder_by_target: BTreeMap<PlayerId, BTreeMap<PlayerId, u8>>,
     /// Recipient, then origin of the settled visitor count. None marks an older save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visiting_tourists_by_origin: Option<BTreeMap<PlayerId, BTreeMap<PlayerId, i64>>>,

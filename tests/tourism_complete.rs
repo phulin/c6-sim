@@ -4,6 +4,7 @@ use c6_sim::{
     city_economy,
     content::stock_ruleset,
     culture::{self, ArtKind, Slot, Work, WorkKind},
+    diplomacy::{Terms, Treaty},
     engine::{grant_research, transfer_city},
     hex::{Board, Hex},
     ids::*,
@@ -117,6 +118,138 @@ fn district(g: &mut Game, city: CityId, kind: &str, plot: PlotId, buildings: &[&
     p.district = Some(id);
 }
 
+fn grant_open_borders(game: &mut Game, from: PlayerId, to: PlayerId) {
+    game.systems.diplomacy.treaties.push(Treaty {
+        agreement: 0,
+        from,
+        to,
+        terms: Terms {
+            open_borders: true,
+            ..Terms::default()
+        },
+        until: game.turn + 1,
+    });
+}
+
+#[test]
+fn stock_tourism_open_borders_require_a_grant_from_the_destination() {
+    let (rules, mut game, home, away) = fixture();
+    let (actor, target) = (PlayerId(0), PlayerId(1));
+    game.world.wonders.insert("pyramids".into(), home);
+    game.world.wonders.insert("hanging_gardens".into(), away);
+    let pressure = |game: &Game| {
+        (
+            culture::tourism_to(&rules, game, actor, target),
+            culture::tourism_to(&rules, game, target, actor),
+        )
+    };
+    assert!(c6_sim::diplomacy::has_open_borders(
+        &rules, &game, target, actor
+    ));
+    assert_eq!(pressure(&game), (200, 200));
+    game.diplomacy.relation_mut(actor, target).friendship = true;
+    assert_eq!(pressure(&game), (200, 200));
+    grant_open_borders(&mut game, actor, target);
+    assert_eq!(pressure(&game), (200, 250));
+    grant_open_borders(&mut game, target, actor);
+    assert_eq!(pressure(&game), (250, 250));
+    game.diplomacy.relation_mut(actor, target).alliance = true;
+    assert_eq!(pressure(&game), (250, 250));
+    game.turn += 1;
+    assert_eq!(pressure(&game), (250, 250));
+    game.diplomacy.relation_mut(actor, target).alliance = false;
+    assert_eq!(pressure(&game), (200, 200));
+}
+
+#[test]
+fn stock_pressure_truncates_each_nominal_city_source_before_combining_cities() {
+    let (rules, mut game, home, _) = fixture();
+    let (actor, target) = (PlayerId(0), PlayerId(1));
+    let plot = PlotId(120);
+    let second = game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot,
+        territory: [plot].into(),
+        ..City::default()
+    });
+    let player = game.players.get_mut(actor).unwrap();
+    player.cities.push(second);
+    player.technologies.insert("computers".into());
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(actor);
+    tile.city = Some(second);
+    game.world.wonders.insert("pyramids".into(), home);
+    game.world.wonders.insert("hanging_gardens".into(), second);
+    assert_eq!(culture::tourism_with_rules(&rules, &game, actor), 500);
+    assert_eq!(
+        culture::tourism_to_with_rules(&rules, &game, actor, target),
+        400
+    );
+}
+
+#[test]
+fn fractional_stock_pressure_survives_save_and_carries_into_visit_settlement() {
+    let (rules, mut game, home, _) = fixture();
+    let (actor, target) = (PlayerId(0), PlayerId(1));
+    game.players.get_mut(target).unwrap().government = "democracy".into();
+    game.world.wonders.insert("pyramids".into(), home);
+    let threshold = culture::tourist_threshold(&game);
+    culture::record_culture(&mut game, target, 10_000);
+    culture::accrue_tourism(&mut game, actor, target, threshold - 319);
+    let query = |game: &Game| culture::tourism_to_with_rules(&rules, game, actor, target);
+    assert_eq!(query(&game), 159); // 2 Tourism × 80% = 409/256 after Q8 truncation.
+    culture::on_player_turn(&rules, &mut game, actor);
+    assert_eq!(
+        game.systems.culture.tourism_by_target[&actor][&target],
+        threshold - 160
+    );
+    assert_eq!(
+        game.systems.culture.tourism_remainder_by_target[&actor][&target],
+        49
+    );
+    let snapshot = serde_json::to_string(&game).unwrap();
+    let mut restored: Game = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(query(&restored), 159);
+    assert_eq!(culture::visiting_tourists(&restored, actor), 0);
+    culture::on_player_turn(&rules, &mut restored, actor);
+    assert_eq!(
+        restored.systems.culture.tourism_by_target[&actor][&target],
+        threshold
+    );
+    assert_eq!(
+        restored.systems.culture.tourism_remainder_by_target[&actor][&target],
+        34
+    );
+    assert_eq!(culture::visiting_tourists(&restored, actor), 1);
+
+    let mut legacy: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    legacy["systems"]["culture"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tourism_remainder_by_target");
+    let mut legacy: Game = serde_json::from_value(legacy).unwrap();
+    culture::on_player_turn(&rules, &mut legacy, actor);
+    assert_eq!(
+        legacy.systems.culture.tourism_by_target[&actor][&target],
+        threshold - 1
+    );
+    assert_eq!(culture::visiting_tourists(&legacy, actor), 0);
+
+    culture::accrue_tourism(&mut restored, actor, target, i64::MAX);
+    assert_eq!(
+        restored.systems.culture.tourism_by_target[&actor][&target],
+        i64::MAX
+    );
+    assert!(
+        !restored
+            .systems
+            .culture
+            .tourism_remainder_by_target
+            .contains_key(&actor)
+    );
+}
+
 #[test]
 fn space_tourism_reduces_recurring_pressure_towards_the_policy_owner() {
     let (rules, mut game, home, away) = fixture();
@@ -131,15 +264,17 @@ fn space_tourism_reduces_recurring_pressure_towards_the_policy_owner() {
     }
     game.world.wonders.insert("pyramids".into(), home);
     game.world.wonders.insert("hanging_gardens".into(), away);
+    grant_open_borders(&mut game, target, actor);
     let recurring = |rules: &Ruleset, game: &Game, from, to| {
         culture::tourism_to_with_rules(rules, game, from, to)
     };
     let base = i64::from(culture::tourism_with_rules(&rules, &game, actor));
     let reverse = recurring(&rules, &game, target, actor);
     let to_third = recurring(&rules, &game, actor, third);
-    assert!(base > 0 && reverse > 0 && to_third > 0);
+    assert_eq!(base, 200);
+    assert!(reverse > 0 && to_third > 0);
     // +25 for open borders and -40 for a different advanced government.
-    assert_eq!(recurring(&rules, &game, actor, target), base * 85 / 100);
+    assert_eq!(recurring(&rules, &game, actor, target), 169);
 
     let mut sim = c6_sim::Simulator {
         rules: std::sync::Arc::new(rules),
@@ -150,7 +285,7 @@ fn space_tourism_reduces_recurring_pressure_towards_the_policy_owner() {
     p.civics.insert("exodus_imperative".into());
     p.free_configuration = true;
     configuration_fixture::select(&mut sim, target, &[key]);
-    let reduced = base * 65 / 100;
+    let reduced = 129;
     assert_eq!(recurring(&sim.rules, &sim.game, actor, target), reduced);
     assert_eq!(recurring(&sim.rules, &sim.game, target, actor), reverse);
     assert_eq!(recurring(&sim.rules, &sim.game, actor, third), to_third);
@@ -163,6 +298,9 @@ fn space_tourism_reduces_recurring_pressure_towards_the_policy_owner() {
     let legacy: PolicyEffect = serde_json::from_str(r#"{"Tourism":["Incoming",-20]}"#).unwrap();
     legacy_rules.policies.get_mut(key).unwrap().effects = vec![legacy];
     assert_eq!(recurring(&legacy_rules, &sim.game, actor, target), reduced);
+    legacy_rules.policies.get_mut(key).unwrap().effects =
+        vec![PolicyEffect::Tourism(TourismSource::Incoming, -100)];
+    assert_eq!(recurring(&legacy_rules, &sim.game, actor, target), 0);
     let serialized = serde_json::to_string(&*sim.rules).unwrap();
     let round_trip: Ruleset = serde_json::from_str(&serialized).unwrap();
     assert_eq!(
@@ -177,10 +315,7 @@ fn space_tourism_reduces_recurring_pressure_towards_the_policy_owner() {
         .unwrap()
         .civics
         .remove("exodus_imperative");
-    assert_eq!(
-        recurring(&sim.rules, &ineligible, actor, target),
-        base * 85 / 100
-    );
+    assert_eq!(recurring(&sim.rules, &ineligible, actor, target), 169);
 
     sim.game.active_player = actor;
     culture::on_player_turn(&sim.rules, &mut sim.game, actor);
@@ -195,7 +330,7 @@ fn space_tourism_reduces_recurring_pressure_towards_the_policy_owner() {
 }
 
 #[test]
-fn tourism_cards_apply_to_great_work_sources_and_qualifying_outbound_routes() {
+fn tourism_cards_apply_to_great_work_sources_and_qualifying_trade_partners() {
     let (mut rules, mut game, home, away) = fixture();
     let [actor, target, third] = [PlayerId(0), PlayerId(1), PlayerId(2)];
     configuration_fixture::neutral_government(&mut rules, &mut game, actor, [0, 3, 0, 0]);
@@ -242,13 +377,10 @@ fn tourism_cards_apply_to_great_work_sources_and_qualifying_outbound_routes() {
     let base = i64::from(culture::tourism(&sim.rules, game, actor));
     assert!(base > 0);
     let no_route = culture::tourism_to(&sim.rules, game, actor, third);
-    assert_eq!(
-        culture::tourism_to(&sim.rules, game, actor, target),
-        base * 125 / 100
-    );
-    // An incoming route has the standard bonus. The card requires an outgoing route.
+    assert_eq!(culture::tourism_to(&sim.rules, game, actor, target), base);
+    // One live connection is enough in either direction for the card and the base bonus.
     for (owner, origin, destination, percent) in
-        [(target, away, home, 150), (actor, home, away, 200)]
+        [(target, away, home, 175), (actor, home, away, 175)]
     {
         let plot = game.cities.get(origin).unwrap().plot;
         let trader = game.units.insert(Unit {
@@ -1469,9 +1601,12 @@ fn religious_tourism_halves_each_city_subtotal_before_combining_them() {
         .insert("second_religious_wonder".into(), second);
     let sources = culture::tourism_sources(&r, &g, actor);
     assert_eq!(sources.religious, 2020);
+    assert_eq!(sources.secular, 500);
+    // Each city contributes 2 nominal nonreligious and 10 nominal Religious Tourism.
+    // Both religious reductions leave 2 Religious Tourism from each city.
     assert_eq!(
-        culture::tourism_to(&r, &g, actor, target) - sources.secular,
-        504, // Each city retains 1010 / 2 / 2, with truncation before adding.
+        culture::tourism_to(&r, &g, actor, target),
+        800,
     );
 }
 

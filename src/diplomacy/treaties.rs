@@ -566,6 +566,11 @@ pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: 
     {
         return true;
     }
+    has_actual_open_borders(game, owner, visitor)
+}
+
+/// A directional Open Borders grant or the corresponding access from an alliance.
+pub(crate) fn has_actual_open_borders(game: &Game, owner: PlayerId, visitor: PlayerId) -> bool {
     game.diplomacy
         .relation(owner, visitor)
         .is_some_and(|r| r.alliance)

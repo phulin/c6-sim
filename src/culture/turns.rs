@@ -1,4 +1,6 @@
-use super::tourism::{eligible_rival, tourism_pressure};
+use super::tourism::{
+    TOURISM_REMAINDER_SCALE, accrue_precise_tourism_batch, eligible_rival, tourism_pressure,
+};
 use super::*;
 
 /// Run the Culture turn hooks for standalone callers.
@@ -67,7 +69,7 @@ pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId)
             (target, pressure)
         })
         .collect();
-    accrue_tourism_batch(game, actor, targets);
+    accrue_precise_tourism_batch(game, actor, targets);
     vec![]
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
@@ -121,6 +123,27 @@ pub fn validate_state(game: &Game) -> Vec<String> {
         })
     {
         errors.push("invalid settled Visiting Tourist pair".into());
+    }
+    let culture = &game.systems.culture;
+    if culture
+        .tourism_remainder_by_target
+        .iter()
+        .any(|(&actor, rivals)| {
+            !major(actor)
+                || rivals.is_empty()
+                || rivals.iter().any(|(&rival, &remainder)| {
+                    actor == rival
+                        || !major(rival)
+                        || !(1..TOURISM_REMAINDER_SCALE).contains(&remainder)
+                        || !culture
+                            .tourism_by_target
+                            .get(&actor)
+                            .and_then(|totals| totals.get(&rival))
+                            .is_some_and(|&total| (0..i64::MAX).contains(&total))
+                })
+        })
+    {
+        errors.push("invalid fractional Tourism pressure".into());
     }
     if !site_history::valid_history(game) {
         errors.push("invalid archaeology history plot, participants or generation state".into());

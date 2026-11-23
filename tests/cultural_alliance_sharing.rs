@@ -377,7 +377,7 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
     );
     assert_eq!(
         culture::tourism_to_with_rules(&sim.rules, &sim.game, A, C),
-        200
+        159
     );
 
     alliance(&mut sim.game).experience = 24_000;
@@ -412,8 +412,10 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
             .all(|rival| rival.visiting_tourists_from == 0)
     );
 
-    let vs_b = i64::from(total) * 125 / 100;
-    let vs_c = (own + secular + religious / 2) * 80 / 100;
+    // The ally contributes 8 nominal nonreligious and 10 nominal religious Tourism.
+    // Their shared Q8 output is added separately after each rival coefficient.
+    let vs_b = 608;
+    let vs_c = 518;
     assert_eq!(
         culture::tourism_to_with_rules(&sim.rules, &sim.game, A, B),
         vs_b
@@ -439,6 +441,12 @@ fn sharing_follows_ownership_anarchy_war_death_and_expiry() {
     let shared_culture = recurring_culture(&sim, A);
     assert!(shared_culture > normal_culture);
     assert_eq!(culture::tourism(&sim.rules, &sim.game, A), 40);
+    sim.game.players.get_mut(C).unwrap().government = "democracy".into();
+    // A has no own Tourism. B's 2 Tourism still contributes 102/256 towards C.
+    assert_eq!(
+        culture::tourism_to_with_rules(&sim.rules, &sim.game, A, C),
+        39
+    );
 
     let anarchy = GovernmentPhase::Anarchy {
         remaining_owner_settlements: 1,

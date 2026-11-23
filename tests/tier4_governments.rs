@@ -4,7 +4,9 @@ mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
-    Command, MovementPoints, Simulator, culture, environment,
+    Command, MovementPoints, Simulator, culture,
+    diplomacy::{Terms, Treaty},
+    environment,
     ids::*,
     model::*,
     ordinary_content, production, query,
@@ -789,11 +791,12 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
         .insert("early_empire".into());
     let ordinary = culture::tourism(&s.rules, &s.game, PlayerId(0));
     let total = culture::tourism_with_rules(&s.rules, &s.game, PlayerId(0));
+    let bilateral = |percent| (i64::from(total) / 100 * 256) * percent / 100 * 100 / 256;
     assert!(ordinary > 0);
     assert!(total > ordinary);
     assert_eq!(
         culture::tourism_to_with_rules(&s.rules, &s.game, PlayerId(0), PlayerId(1)),
-        i64::from(total)
+        bilateral(100)
     );
     // Compare identical government identities under installed definitions with perk removed.
     let mut rules = (*s.rules).clone();
@@ -817,25 +820,14 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
             );
             s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government,
             );
+            s.game.systems.diplomacy.treaties.clear();
             if borders {
-                s.game
-                    .players
-                    .get_mut(PlayerId(1))
-                    .unwrap()
-                    .civics
-                    .remove("early_empire");
-            } else {
-                s.game
-                    .players
-                    .get_mut(PlayerId(1))
-                    .unwrap()
-                    .civics
-                    .insert("early_empire".into());
+                grant_tourism_open_borders(&mut s.game);
             }
             let percent = 100 - if different { 40 } else { 0 } + if borders { 25 } else { 0 };
             assert_eq!(
                 culture::tourism_to_with_rules(&s.rules, &s.game, PlayerId(0), PlayerId(1)),
-                i64::from(total) * percent / 100
+                bilateral(percent)
             );
         }
     }
@@ -845,6 +837,19 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
         s.game.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)],
         expected
     );
+}
+
+fn grant_tourism_open_borders(game: &mut Game) {
+    game.systems.diplomacy.treaties.push(Treaty {
+        agreement: 0,
+        from: PlayerId(1),
+        to: PlayerId(0),
+        terms: Terms {
+            open_borders: true,
+            ..Terms::default()
+        },
+        until: game.turn + 1,
+    });
 }
 
 #[test]
@@ -1127,7 +1132,7 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
     rival.government_history = c6_sim::government::initial_history(&rival.government);
     rival.last_adopted_government_by_tier =
         c6_sim::government::initial_tier_history(&s.rules, &rival.government);
-    // No Early Empire: implicit Open Borders remains directional and supplies +25%.
+    grant_tourism_open_borders(&mut s.game);
     let foreign_plot = p[2];
     let foreign = s.game.cities.insert(City {
         owner: PlayerId(1),
@@ -1164,7 +1169,10 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
     let total = culture::tourism_with_rules(&s.rules, &s.game, PlayerId(0));
     assert!(total > culture::tourism(&s.rules, &s.game, PlayerId(0)));
     let expected = culture::tourism_to_with_rules(&s.rules, &s.game, PlayerId(0), PlayerId(1));
-    assert_eq!(expected, i64::from(total) * 150 / 100);
+    assert_eq!(
+        expected,
+        (i64::from(total) / 100 * 256) * 150 / 100 * 100 / 256
+    );
     culture::on_player_turn(&s.rules, &mut s.game, PlayerId(0));
     assert_eq!(
         s.game.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)],

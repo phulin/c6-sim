@@ -127,6 +127,23 @@ fn writing(g: &mut Game, city: CityId) {
 fn pressure(r: &Ruleset, g: &Game, target: u32) -> i64 {
     culture::tourism_to_with_rules(r, g, PlayerId(0), PlayerId(target))
 }
+
+fn grant_open_borders(game: &mut Game) {
+    game.systems
+        .diplomacy
+        .treaties
+        .push(c6_sim::diplomacy::Treaty {
+            agreement: 0,
+            from: PlayerId(1),
+            to: PlayerId(0),
+            terms: c6_sim::diplomacy::Terms {
+                open_borders: true,
+                ..Default::default()
+            },
+            until: game.turn + 1,
+        });
+}
+
 #[test]
 fn bakuhan_cancels_the_ordinary_bonus_from_a_trade_partner() {
     let (r, mut g, [a, b, c]) = fixture();
@@ -145,35 +162,45 @@ fn bakuhan_cancels_the_ordinary_bonus_from_a_trade_partner() {
 }
 
 #[test]
-fn ordinary_trade_tourism_is_reciprocal_and_outbound_bonuses_apply_once() {
-    let (r, mut g, [a, b, c]) = fixture();
+fn stock_trade_tourism_and_its_bonuses_apply_once_in_either_direction() {
+    let (mut r, mut g, [a, b, c]) = fixture();
     writing(&mut g, a);
     g.world.wonders.insert("pyramids".into(), b);
     let actor = g.players.get_mut(PlayerId(0)).unwrap();
     actor.leader = "trajan".into();
+    actor.government = "merchant_republic".into();
     actor.civics.insert("social_media".into());
     actor.policies.insert("online_communities".into());
+    r.policies.insert(
+        "authored_trade_tourism".into(),
+        r.policies["online_communities"].clone(),
+    );
+    actor.policies.insert("authored_trade_tourism".into());
     g.systems
         .culture
         .people_effects
         .empire
         .entry(PlayerId(0))
         .or_default()
-        .insert(EmpireBonusKind::TradeTourism, 25);
+        .insert(EmpireBonusKind::TradeTourism, 50);
 
     let incoming = route(&r, &mut g, PlayerId(1), b, a);
     route(&r, &mut g, PlayerId(2), c, b);
-    assert_eq!((pressure(&r, &g, 1), pressure(&r, &g, 2)), (250, 200));
+    assert_eq!((pressure(&r, &g, 1), pressure(&r, &g, 2)), (450, 200));
     assert_eq!(culture::tourism_to(&r, &g, PlayerId(1), PlayerId(0)), 250);
 
+    let mut authored_rules = r.clone();
+    authored_rules.id = "authored-trade-tourism".into();
+    assert_eq!(pressure(&authored_rules, &g, 1), 250);
+
     let outgoing = route(&r, &mut g, PlayerId(0), a, b);
-    assert_eq!(pressure(&r, &g, 1), 400);
+    assert_eq!(pressure(&r, &g, 1), 550);
     let trader = g.trade_routes.get(outgoing).unwrap().trader;
     g.units.get_mut(trader).unwrap().hp = 0;
-    assert_eq!(pressure(&r, &g, 1), 250);
+    assert_eq!(pressure(&r, &g, 1), 450);
     g.units.get_mut(trader).unwrap().hp = 100;
     trade::cancel(&mut g, incoming);
-    assert_eq!(pressure(&r, &g, 1), 400);
+    assert_eq!(pressure(&r, &g, 1), 550);
     assert_eq!(culture::tourism_to(&r, &g, PlayerId(1), PlayerId(0)), 250);
     trade::cancel(&mut g, outgoing);
     assert_eq!(pressure(&r, &g, 1), 200);
@@ -239,11 +266,7 @@ fn stacks_with_government_merchant_policy_and_open_borders_once() {
     let (r, mut g, [a, b, _]) = fixture();
     writing(&mut g, a);
     route(&r, &mut g, PlayerId(0), a, b);
-    g.players
-        .get_mut(PlayerId(1))
-        .unwrap()
-        .civics
-        .remove("early_empire");
+    grant_open_borders(&mut g);
     let p = g.players.get_mut(PlayerId(0)).unwrap();
     p.technologies.insert("computers".into());
     p.civics.insert("environmentalism".into());
@@ -261,13 +284,13 @@ fn stacks_with_government_merchant_policy_and_open_borders_once() {
     // 200 * (100 -10 government +25 Computers +25 Environmentalism)% =280.
     // Rival factor 100 +25 borders +50 merchants +50 policy =225%.
     assert_eq!(culture::tourism(&r, &g, PlayerId(0)), 280);
-    assert_eq!(pressure(&r, &g, 1), 630);
+    assert_eq!(pressure(&r, &g, 1), 450);
     g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
-    assert_eq!(pressure(&r, &g, 1), 700);
+    assert_eq!(pressure(&r, &g, 1), 500);
     // Rival government penalty remains independent of the route clause.
     g.players.get_mut(PlayerId(1)).unwrap().government = "communism".into();
     g.players.get_mut(PlayerId(0)).unwrap().leader = "tokugawa".into();
-    assert_eq!(pressure(&r, &g, 1), 518); // 280 *185 /100.
+    assert_eq!(pressure(&r, &g, 1), 369); // 2 nominal Tourism × 185% in Q8.
 }
 #[test]
 fn normal_sources_and_kenzo_share_the_same_route_modifier() {
@@ -310,11 +333,8 @@ fn normal_sources_and_kenzo_share_the_same_route_modifier() {
         culture::tourism_to(&r, &g, PlayerId(0), PlayerId(1)),
         ordinary * 125 / 100
     );
-    // Existing Kenzo path truncates separately from normal sources.
-    assert_eq!(
-        pressure(&r, &g, 1),
-        ordinary * 125 / 100 + (full - ordinary) * 125 / 100
-    );
+    // The route adjustment applies once to the combined recurring sources.
+    assert_eq!(pressure(&r, &g, 1), full * 125 / 100);
 }
 #[test]
 fn converted_improvement_and_power_tourism_reach_route_settlement() {
@@ -713,13 +733,9 @@ fn district_tourism_shares_global_rival_film_studio_and_turn_snapshot_paths() {
     g.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
     route(&r, &mut g, PlayerId(0), near, rival);
     assert_eq!(secular(&r, &g), 560); // 400 *140% global.
-    assert_eq!(pressure(&r, &g, 1), 560); // Bakuhan cancels the route bonus.
-    g.players
-        .get_mut(PlayerId(1))
-        .unwrap()
-        .civics
-        .remove("early_empire");
-    assert_eq!(pressure(&r, &g, 1), 700); // Existing borders modifier.
+    assert_eq!(pressure(&r, &g, 1), 500); // The cities provide 4 and 1 nominal Tourism.
+    grant_open_borders(&mut g);
+    assert_eq!(pressure(&r, &g, 1), 625);
     let district = g.cities.get(near).unwrap().districts[0];
     g.districts
         .get_mut(district)
@@ -727,7 +743,7 @@ fn district_tourism_shares_global_rival_film_studio_and_turn_snapshot_paths() {
         .buildings
         .install("film_studio".into());
     g.players.get_mut(PlayerId(1)).unwrap().era = Era::Modern;
-    assert_eq!(pressure(&r, &g, 1), 1225); // (560 +420 city-local copy) *125%.
+    assert_eq!(pressure(&r, &g, 1), 1125); // (4 with Film Studio doubled + 1) × 125%.
     let serialized = serde_json::to_string(&g).unwrap();
     let expected = pressure(&r, &g, 1);
     culture::tourism_sources_in_city(&r, &g, PlayerId(0), near);

@@ -1,9 +1,10 @@
 //! Policy Tourism terms evaluated at the scope selected by the caller.
 use super::Operation;
 use crate::{
+    content::STOCK_RULESET_ID,
     ids::PlayerId,
     model::Game,
-    ordinary_content::{PolicyEffect, TourismSource, active_policy_effects},
+    ordinary_content::{PolicyEffect, TourismSource, active_policy_definitions},
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,39 @@ impl TourismPolicyScope {
             TourismSource::Incoming => Self::IncomingFromRival,
             _ => Self::SourceOutput,
         }
+    }
+
+    pub(crate) fn trade_route_percents<'a>(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        owner: PlayerId,
+        outgoing: bool,
+    ) -> impl Iterator<Item = (TourismSource, i32)> + 'a {
+        let stock = rules.id == STOCK_RULESET_ID;
+        Self::OutboundTradeRoute.percents_for_policies(rules, game, owner, move |key| {
+            outgoing || (stock && key == "online_communities")
+        })
+    }
+
+    fn percents_for_policies<'a>(
+        self,
+        rules: &'a Ruleset,
+        game: &'a Game,
+        owner: PlayerId,
+        includes: impl Fn(&str) -> bool + 'a,
+    ) -> impl Iterator<Item = (TourismSource, i32)> + 'a {
+        active_policy_definitions(rules, game, owner)
+            .filter(move |(key, _)| includes(key))
+            .flat_map(|(_, policy)| &policy.effects)
+            .filter_map(move |effect| match *effect {
+                PolicyEffect::TourismModifier(modifier) if modifier.scope == self => {
+                    modifier.percent()
+                }
+                PolicyEffect::Tourism(source, percent) if Self::for_source(source) == self => {
+                    Some((source, percent))
+                }
+                _ => None,
+            })
     }
 }
 
@@ -63,13 +97,5 @@ pub(crate) fn policy_tourism_percents<'a>(
     owner: PlayerId,
     scope: TourismPolicyScope,
 ) -> impl Iterator<Item = (TourismSource, i32)> + 'a {
-    active_policy_effects(rules, game, owner).filter_map(move |effect| match *effect {
-        PolicyEffect::TourismModifier(modifier) if modifier.scope == scope => modifier.percent(),
-        PolicyEffect::Tourism(source, percent)
-            if TourismPolicyScope::for_source(source) == scope =>
-        {
-            Some((source, percent))
-        }
-        _ => None,
-    })
+    scope.percents_for_policies(rules, game, owner, |_| true)
 }
