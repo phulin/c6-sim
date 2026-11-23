@@ -345,7 +345,7 @@ pub(crate) fn refresh_visibility_with_sites(
     passage: Option<&PassageSight>,
     sites: &mut intelligence::Sites,
 ) {
-    *sites = intelligence::Sites::new(game);
+    sites.rebuild_for_publication(game);
     refresh(rules, game, passage, None, None, sites);
 }
 
@@ -575,7 +575,9 @@ fn refresh(
         }
     }
     let mut passage_players = BTreeSet::new();
-    let mut cliff_sight = CliffSight::new(&game.board);
+    let refresh_all_cliffs =
+        changed_entities.is_none() || sites.cliff_topology_changed(&game.board);
+    let mut cliff_sight = None;
     let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
     for sight in observers {
         let id = sight.actor;
@@ -665,10 +667,13 @@ fn refresh(
         if let Some(player) = game.players.get_mut(id) {
             let visible = new_visible.as_ref().unwrap_or(&player.visible);
             let observed = glimpsed.as_ref().unwrap_or(visible);
-            cliff_sight.record(&game.board, visible, &mut player.known_cliff_edges);
-            if passage_for_player.is_some() {
-                for sight in &waypoint_sight {
-                    cliff_sight.record(&game.board, sight, &mut player.known_cliff_edges);
+            if refresh_all_cliffs || sight.recalculate || passage_for_player.is_some() {
+                let cliff_sight = cliff_sight.get_or_insert_with(|| CliffSight::new(&game.board));
+                cliff_sight.record(&game.board, visible, &mut player.known_cliff_edges);
+                if passage_for_player.is_some() {
+                    for sight in &waypoint_sight {
+                        cliff_sight.record(&game.board, sight, &mut player.known_cliff_edges);
+                    }
                 }
             }
             player.discovered.extend(observed.iter().copied());
@@ -1994,6 +1999,71 @@ mod tests {
 
         cliff_sight.record(&board, &BTreeSet::from([origin, below]), &mut known);
         assert_eq!(known.get(&(origin, below)), Some(&true));
+    }
+
+    #[test]
+    fn scoped_cliff_publication_refreshes_topology_and_repairs_unseeded_knowledge() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (observer, fogged) = (PlayerId(0), PlayerId(1));
+        let (west, ridge, east) = (PlotId(1), PlotId(2), PlotId(3));
+        for coast in [west, east] {
+            game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+        }
+        game.board.get_mut(ridge).unwrap().hills = true;
+        assert!(game.board.set_cliff(west, ridge, true));
+        add_sight_unit(&mut game, observer, ridge, "warrior");
+        add_sight_unit(&mut game, fogged, PlotId(12), "warrior");
+        game.players
+            .get_mut(fogged)
+            .unwrap()
+            .known_cliff_edges
+            .extend([((west, ridge), true), ((ridge, east), false)]);
+
+        let mut sites = intelligence::Sites::default();
+        refresh_visibility_with_sites(&rules, &mut game, None, &mut sites);
+        let check_scoped = |game: &mut Game, sites: &mut intelligence::Sites| {
+            let mut full = game.clone();
+            refresh_visibility(&rules, &mut full);
+            assert!(refresh_visibility_for_changes(
+                &rules,
+                game,
+                None,
+                &BTreeSet::new(),
+                &BTreeSet::from([ridge]),
+                &BTreeSet::new(),
+                sites,
+            ));
+            assert_eq!(
+                serde_json::to_vec(game).unwrap(),
+                serde_json::to_vec(&full).unwrap()
+            );
+        };
+        check_scoped(&mut game, &mut sites);
+
+        assert!(game.board.set_cliff(west, ridge, false));
+        assert!(game.board.set_cliff(ridge, east, true));
+        check_scoped(&mut game, &mut sites);
+        let active = &game.players.get(observer).unwrap().known_cliff_edges;
+        assert_eq!(active.get(&(west, ridge)), Some(&false));
+        assert_eq!(active.get(&(ridge, east)), Some(&true));
+        let memories = &game.players.get(fogged).unwrap().known_cliff_edges;
+        assert_eq!(memories.get(&(west, ridge)), Some(&true));
+        assert_eq!(memories.get(&(ridge, east)), Some(&false));
+
+        let mut loaded: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        loaded
+            .players
+            .get_mut(observer)
+            .unwrap()
+            .known_cliff_edges
+            .clear();
+        let mut fresh_sites = intelligence::Sites::new(&loaded);
+        check_scoped(&mut loaded, &mut fresh_sites);
+        assert_eq!(
+            serde_json::to_vec(&loaded).unwrap(),
+            serde_json::to_vec(&game).unwrap()
+        );
     }
 
     #[test]

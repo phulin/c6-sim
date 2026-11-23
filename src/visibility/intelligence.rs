@@ -343,6 +343,7 @@ pub(crate) struct Sites {
     cities: BTreeMap<PlotId, Vec<CityId>>,
     districts: BTreeMap<PlotId, Vec<DistrictId>>,
     ground_sight: Option<crate::geography::GroundSight>,
+    published_cliffs: Option<BTreeSet<(PlotId, PlotId)>>,
 }
 
 struct UnitPlacement {
@@ -367,6 +368,15 @@ impl Sites {
             result.districts.entry(district.plot).or_default().push(id);
         }
         result
+    }
+
+    pub(super) fn rebuild_for_publication(&mut self, game: &Game) {
+        let published_cliffs = self.published_cliffs.take();
+        *self = Self {
+            published_cliffs,
+            ..Self::new(game)
+        };
+        self.cliff_topology_changed(&game.board);
     }
 
     fn add_unit(&mut self, id: UnitId, unit: &Unit) {
@@ -399,6 +409,15 @@ impl Sites {
 
     pub(super) fn ground_sight(&self) -> Option<&crate::geography::GroundSight> {
         self.ground_sight.as_ref()
+    }
+
+    /// Check cliff topology once for all observers in a scoped publication.
+    pub(super) fn cliff_topology_changed(&mut self, board: &crate::hex::Board) -> bool {
+        if self.published_cliffs.as_ref() == Some(&board.cliff_edges) {
+            return false;
+        }
+        self.published_cliffs = Some(board.cliff_edges.clone());
+        true
     }
 
     pub(super) fn update_units(
