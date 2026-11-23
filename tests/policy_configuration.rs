@@ -1383,12 +1383,20 @@ fn destroying_a_completed_wonder_detaches_its_policy_slot_grant() {
 #[test]
 fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
     use c6_sim::congress::{self as c, Agenda, Command as C, Resolution, Session, Side, Target};
-    let mut s = fixture(rules());
+    let mut rules = rules();
+    for key in ["e3", "e4"] {
+        rules
+            .policies
+            .insert(key.into(), rules.policies["e2"].clone());
+    }
+    let mut s = fixture(rules);
     grant(&mut s, "code_of_laws", true);
-    set(&mut s, &["m1", "e1"]);
     for (_, p) in s.game.players.iter_mut() {
+        p.civics.insert("political_philosophy".into());
+        p.government = "oligarchy".into();
         p.diplomatic_favor = 1000;
     }
+    set(&mut s, &["m1", "m2", "e1", "e2"]);
     s.game.phase = c6_sim::model::Phase::WorldCongress(c6_sim::congress::VotingSession::Regular);
     s.game.systems.congress.session = Some(Session {
         opened: s.game.turn,
@@ -1402,7 +1410,7 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
         let vote = C::Vote {
             agenda: 0,
             side: Side::A,
-            target: Target::Government("chiefdom".into()),
+            target: Target::Government("oligarchy".into()),
             votes: 1,
         };
         c::validate(&s.rules, &s.game, actor, &vote).unwrap();
@@ -1411,15 +1419,15 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
     s.game.active_player = A;
     assert_eq!(
         ordinary_content::policy_slots(&s.rules, &s.game, A).unwrap(),
-        [1, 1, 0, 1]
+        [2, 1, 0, 2]
     );
     assert!(s.game.players.get(A).unwrap().free_configuration);
     assert!(s.game.players.get(PlayerId(1)).unwrap().free_configuration);
-    set(&mut s, &["m1", "e1", "e2"]);
+    set(&mut s, &["m1", "m2", "e1", "e2", "e3"]);
     s.game.players.get_mut(A).unwrap().gold = 50_000;
     let replacement = assert_configuration_choices(&s).unwrap();
-    assert_eq!(replacement.slots, [1, 1, 0, 1]);
-    assert_eq!(replacement.maximum_cards, 3);
+    assert_eq!(replacement.slots, [2, 1, 0, 2]);
+    assert_eq!(replacement.maximum_cards, 5);
     assert!(!replacement.quote.repair_required);
     let expiry = s
         .game
@@ -1436,18 +1444,18 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
     assert!(s.game.players.get(A).unwrap().free_configuration);
     assert_eq!(
         ordinary_content::policy_slots(&s.rules, &s.game, A).unwrap(),
-        [1, 1, 0, 0]
+        [2, 1, 0, 1]
     );
     assert!(!ordinary_content::policy_effects_enabled(
         &s.rules, &s.game, A
     ));
     assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
     let repair = assert_configuration_choices(&s).unwrap();
-    assert_eq!(repair.slots, [1, 1, 0, 0]);
-    assert_eq!(repair.current.len(), 3);
-    assert_eq!(repair.maximum_cards, 2);
+    assert_eq!(repair.slots, [2, 1, 0, 1]);
+    assert_eq!(repair.current.len(), 5);
+    assert_eq!(repair.maximum_cards, 4);
     assert!(repair.quote.repair_required);
-    set(&mut s, &["m1", "e1"]);
+    set(&mut s, &["m1", "m2", "e1", "e2"]);
     assert!(ordinary_content::policy_effects_enabled(
         &s.rules, &s.game, A
     ));
