@@ -129,6 +129,8 @@ pub struct State {
     luxury_targets: Option<Vec<Target>>,
     pending_session: Option<PendingSession>,
     queued_emergencies: Vec<PendingEmergency>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stock_emergencies: Vec<StockEmergency>,
     pub scored: Vec<ScoredCompetition>,
     pub(crate) last_favor_round: Option<u32>,
     pub(crate) favor_snapshots: BTreeMap<PlayerId, FavorSnapshot>,
@@ -464,7 +466,7 @@ pub(crate) fn advance_voting(rules: &Ruleset, game: &mut Game, events: &mut Vec<
     }
 }
 
-fn regular_session_interval(game: &Game) -> u32 {
+fn scaled_thirty_turn_duration(game: &Game) -> u32 {
     match crate::environment::speed_percent(game) {
         50 => 20,
         67 => 25,
@@ -503,7 +505,7 @@ fn select_session(game: &mut Game) {
     if game.world.era < Era::Medieval {
         return;
     }
-    let regular_due = count_regular_round(game) >= regular_session_interval(game);
+    let regular_due = count_regular_round(game) >= scaled_thirty_turn_duration(game);
     let state = &mut game.systems.congress;
     if state
         .pending_session
@@ -644,7 +646,7 @@ fn collect_opening_targets(
 
 fn next_regular_session_turn(game: &Game) -> Option<u32> {
     let opened = game.systems.congress.last_session;
-    (opened != 0).then(|| opened.saturating_add(regular_session_interval(game)))
+    (opened != 0).then(|| opened.saturating_add(scaled_thirty_turn_duration(game)))
 }
 
 fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {

@@ -371,6 +371,11 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "missing city owner or founder",
         )?;
         require(
+            c.owner_before_occupation
+                .is_none_or(|owner| game.players.contains(owner)),
+            "missing city owner before occupation",
+        )?;
+        require(
             c.liberator
                 .is_none_or(|liberator| game.players.contains(liberator)),
             "missing city liberator",

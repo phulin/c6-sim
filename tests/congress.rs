@@ -672,6 +672,10 @@ fn military_emergency_capture_qualifies_regardless_of_victory_standings() {
         .unwrap();
 
         assert_eq!(sim.game.cities.get(city).unwrap().owner, aggressor);
+        assert_eq!(
+            sim.game.cities.get(city).unwrap().owner_before_occupation,
+            Some(victim)
+        );
         let opportunities = &sim.game.systems.congress.opportunities;
         assert_eq!(
             opportunities.len(),
@@ -689,6 +693,42 @@ fn military_emergency_capture_qualifies_regardless_of_victory_standings() {
         );
         assert_eq!(opportunities[0].eligible_proposers, [victim, observer]);
     }
+}
+
+#[test]
+fn city_capture_and_cession_preserve_the_owner_before_an_existing_occupation() {
+    use c6_sim::engine::{AttackMode, AttackTarget};
+
+    let (mut sim, _, city, _, _) = fortified_sites::fixture();
+    let [attacker, occupier] = [PlayerId(0), PlayerId(1)];
+    let former_owner = sim.game.players.insert(Player::default());
+    let state = sim.game.cities.get_mut(city).unwrap();
+    state.occupied = true;
+    state.owner_before_occupation = Some(former_owner);
+    state.hp = 1;
+    let from = sim.game.board.neighbors(state.plot)[0];
+    sim.game.systems.diplomacy.occupations.insert(
+        city,
+        c6_sim::diplomacy::Occupation {
+            occupier,
+            victim: former_owner,
+            grievances: 0,
+        },
+    );
+    let warrior = fortified_sites::unit(&mut sim, attacker.0, "warrior", from);
+    fortified_sites::activate(&mut sim, attacker);
+    sim.execute(
+        attacker,
+        fortified_sites::attack(warrior, AttackTarget::City(city), AttackMode::Melee),
+    )
+    .unwrap();
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.owner, attacker);
+    assert_eq!(state.owner_before_occupation, Some(former_owner));
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, occupier).unwrap();
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.owner, occupier);
+    assert_eq!(state.owner_before_occupation, Some(former_owner));
 }
 
 #[test]
@@ -753,7 +793,14 @@ fn military_emergency_preserves_capture_and_sponsorship_requirements() {
     assert!(c::validate(&rules, &game, victim, &request).is_err());
     game.cities.get_mut(city).unwrap().owner = third_party;
     assert!(c::validate(&rules, &game, victim, &request).is_ok());
+    game.cities.get_mut(city).unwrap().owner_before_occupation = Some(third_party);
+    assert!(c::validate(&rules, &game, victim, &request).is_err());
+    game.cities.get_mut(city).unwrap().owner_before_occupation = None;
     let mut legacy = serde_json::to_value(&game).unwrap();
+    legacy["systems"]["congress"]
+        .as_object_mut()
+        .unwrap()
+        .remove("stock_emergencies");
     legacy["systems"]["congress"]["opportunities"][0]
         .as_object_mut()
         .unwrap()
@@ -851,6 +898,22 @@ fn military_emergency_requires_external_join_and_rewards_liberation() {
             join: false,
         }),
     );
+    assert!(!g.systems.congress.competitions[0].started);
+    assert!(g.systems.congress.competitions[0].scores.is_empty());
+    let mut eliminated = g.clone();
+    eliminated.players.get_mut(PlayerId(2)).unwrap().alive = false;
+    eliminated.turn += 1;
+    c::on_round(&r, &mut eliminated);
+    assert!(eliminated.systems.congress.competitions[0].started);
+    assert!(!eliminated.systems.congress.competitions[0].resolved);
+    eliminated.turn += 1;
+    c::on_round(&r, &mut eliminated);
+    assert!(eliminated.systems.congress.competitions[0].resolved);
+    assert!(eliminated.systems.congress.emergency_results[0].members_won);
+
+    assert_eq!(g.systems.congress.competitions[0].deadline, g.turn + 31);
+    g.turn += 1;
+    c::on_round(&r, &mut g);
     assert!(
         g.diplomacy
             .relation(PlayerId(1), PlayerId(2))
@@ -858,10 +921,154 @@ fn military_emergency_requires_external_join_and_rewards_liberation() {
             .at_war
     );
     c::record_emergency_contribution(&mut g, PlayerId(1), PlayerId(2), 1);
+    g.turn += 1;
     g.cities.get_mut(city).unwrap().owner = PlayerId(0);
     c::on_round(&r, &mut g);
     assert!(g.systems.congress.competitions[0].resolved);
     assert_eq!(g.players.get(PlayerId(1)).unwrap().diplomatic_favor, 1100);
+    g.cities.get_mut(city).unwrap().owner = PlayerId(2);
+    c::city_captured(&r, &mut g, city, PlayerId(0), PlayerId(2));
+    assert_eq!(g.systems.congress.opportunities.len(), 1);
+    c::on_round(&r, &mut g);
+    c::city_captured(&r, &mut g, city, PlayerId(0), PlayerId(2));
+    assert_eq!(g.systems.congress.opportunities.len(), 1);
+    g.turn += 1;
+    c::on_round(&r, &mut g);
+    c::city_captured(&r, &mut g, city, PlayerId(0), PlayerId(2));
+    assert_eq!(g.systems.congress.opportunities.len(), 2);
+}
+
+fn military_proposal_fixture() -> (Ruleset, Game, CityId, CityId) {
+    let (rules, mut game) = fixture();
+    let [victim, observer, target] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    game.turn = 20;
+    game.world.era = Era::Classical;
+    for (_, player) in game.players.iter_mut() {
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        player.diplomatic_favor = 0;
+    }
+    let plots: Vec<_> = game
+        .board
+        .plots
+        .iter()
+        .enumerate()
+        .filter(|(_, tile)| tile.terrain == Terrain::Grassland && tile.wonder.is_none())
+        .map(|(index, _)| PlotId(index as u32))
+        .take(4)
+        .collect();
+    for (owner, &plot) in [victim, observer, target, target].iter().zip(&plots) {
+        let city = fortified_sites::city(&mut game, owner.0, plot);
+        c6_sim::production::select(&rules, &mut game, city, Production::Unit("warrior".into()))
+            .unwrap();
+        game.systems
+            .geography
+            .continents
+            .insert(plot, c6_sim::geography::ContinentId(0));
+    }
+    let [first, second] = game.players.get(target).unwrap().cities[..] else {
+        panic!("expected two target cities");
+    };
+    game.cities.get_mut(second).unwrap().founder = victim;
+    (rules, game, first, second)
+}
+
+#[test]
+fn invalid_military_proposal_blocks_its_key_until_the_round_tick() {
+    let (rules, mut game, invalid, valid) = military_proposal_fixture();
+    let [victim, observer, target] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    c::city_captured(&rules, &mut game, invalid, victim, target);
+    c::city_captured(&rules, &mut game, valid, victim, target);
+    assert_eq!(game.systems.congress.opportunities.len(), 1);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    sim.execute(victim, EngineCommand::EndTurn)
+        .unwrap_or_else(|error| panic!("{error}: {:?}", sim.decision().mandatory));
+    assert_eq!((sim.game.turn, sim.game.active_player), (20, observer));
+
+    // The reason becomes valid again, but the activation has closed this opportunity.
+    sim.game.cities.get_mut(invalid).unwrap().founder = victim;
+    sim.game.world.era = Era::Modern;
+    sim.game.players.get_mut(observer).unwrap().diplomatic_favor = 1000;
+    let proposal = EngineCommand::System(SystemCommand::Congress(Command::Emergency(
+        EmergencyCommand::Propose { opportunity: 0 },
+    )));
+    let snapshot = sim.snapshot_json().unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(!view.allows(&proposal).unwrap());
+    assert!(
+        !view
+            .optional_congress_options()
+            .iter()
+            .any(|f| f.choices.contains(&proposal))
+    );
+    assert!(sim.execute(observer, proposal).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    for sim in [&mut sim, &mut replay] {
+        c::city_captured(&sim.rules, &mut sim.game, valid, victim, target);
+        assert_eq!(sim.game.systems.congress.opportunities.len(), 1);
+        sim.execute(observer, EngineCommand::EndTurn).unwrap();
+        sim.execute(target, EngineCommand::EndTurn).unwrap();
+        assert_eq!(sim.game.turn, 21);
+        c::city_captured(&sim.rules, &mut sim.game, valid, victim, target);
+        assert_eq!(sim.game.systems.congress.opportunities.len(), 2);
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn a_queued_emergency_can_be_averted_before_the_special_session_opens() {
+    let (rules, mut game, contested, second) = military_proposal_fixture();
+    let [victim, observer, target] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    game.world.era = Era::Modern;
+    game.cities.get_mut(contested).unwrap().founder = victim;
+    game.players.get_mut(victim).unwrap().diplomatic_favor = 1000;
+    c::city_captured(&rules, &mut game, contested, victim, target);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let propose = |opportunity| {
+        EngineCommand::System(SystemCommand::Congress(Command::Emergency(
+            EmergencyCommand::Propose { opportunity },
+        )))
+    };
+    sim.execute(victim, propose(0)).unwrap();
+    assert_eq!(sim.game.players.get(victim).unwrap().diplomatic_favor, 970);
+    let snapshot = sim.snapshot_json().unwrap();
+    for with_other_request in [false, true] {
+        let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        if with_other_request {
+            c::disaster(&mut sim.game, victim);
+            sim.execute(victim, propose(1)).unwrap();
+        }
+        sim.game.turn += 1;
+        c::on_round(&sim.rules, &mut sim.game);
+        let favor = sim.game.players.get(victim).unwrap().diplomatic_favor;
+        sim.game.cities.get_mut(contested).unwrap().founder = target;
+        sim.execute(victim, EngineCommand::EndTurn).unwrap();
+        assert_eq!(sim.game.active_player, observer);
+        assert_eq!(
+            sim.game.players.get(victim).unwrap().diplomatic_favor,
+            favor
+        );
+        c::validate_state(&sim.rules, &sim.game).unwrap();
+        let count = sim.game.systems.congress.opportunities.len();
+        c::city_captured(&sim.rules, &mut sim.game, second, victim, target);
+        assert_eq!(sim.game.systems.congress.opportunities.len(), count);
+        assert_eq!(
+            c::open_voting(&sim.rules, &mut sim.game, &mut Vec::new()),
+            with_other_request
+        );
+        let competitions = &sim.game.systems.congress.competitions;
+        assert_eq!(competitions.len(), usize::from(with_other_request));
+        assert!(
+            competitions
+                .iter()
+                .all(|c| matches!(c.kind, EmergencyKind::Aid { .. }))
+        );
+        assert!(sim.game.systems.congress.emergency_results.is_empty());
+    }
 }
 #[test]
 fn timed_effects_change_real_unit_stats_and_production_validation() {

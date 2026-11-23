@@ -103,10 +103,58 @@ impl EmergencyKind {
         )
     }
 
+    fn stock_key(&self, game: &Game) -> Option<StockEmergencyKey> {
+        Some(match *self {
+            Self::Military { aggressor, .. } => StockEmergencyKey::Military(aggressor),
+            Self::CityState { aggressor, .. } => StockEmergencyKey::CityState(aggressor),
+            Self::Religious { .. } => StockEmergencyKey::Religious(self.voting_target(game)?),
+            _ => return None,
+        })
+    }
+
     fn turns(&self) -> u32 {
         self.armed().map_or(30, ArmedKind::standard_turns)
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+enum StockEmergencyKey {
+    Military(PlayerId),
+    CityState(PlayerId),
+    Religious(PlayerId),
+}
+
+impl StockEmergencyKey {
+    fn target(self) -> PlayerId {
+        match self {
+            Self::Military(target) | Self::CityState(target) | Self::Religious(target) => target,
+        }
+    }
+
+    fn lockout(self) -> u32 {
+        match self {
+            Self::Military(_) | Self::CityState(_) => 1,
+            Self::Religious(_) => 10,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum StockEmergencyTiming {
+    Pending { start: u32 },
+    Active { start: u32 },
+    Complete { end: u32, completed_at: u32 },
+    Retired,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct StockEmergency {
+    key: StockEmergencyKey,
+    // Retired records preserve whether an existing opportunity ID is closed.
+    opportunity: Option<usize>,
+    timing: StockEmergencyTiming,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Opportunity {
     pub kind: EmergencyKind,
@@ -181,6 +229,15 @@ impl Competition {
             && !self.resolved
             && self.responses.is_empty()
             && self.ballots.is_empty()
+    }
+
+    fn awaiting_stock_activation(&self) -> bool {
+        self.kind.uses_trigger_sponsors()
+            && self.announced
+            && self.prepared_electorate
+            && !self.started
+            && !self.resolved
+            && self.deadline != 0
     }
 
     fn voter(&self, game: &Game, actor: PlayerId) -> Option<EmergencyVoter> {
@@ -267,15 +324,24 @@ fn trigger_opportunity(game: &mut Game, kind: EmergencyKind) {
     else {
         return;
     };
-    let same_group = |other: &EmergencyKind| {
-        std::mem::discriminant(other) == std::mem::discriminant(&kind)
-            && other.voting_target(game) == Some(target)
+    let Some(key) = kind.stock_key(game) else {
+        return;
     };
+    let same_group = |other: &EmergencyKind| other.stock_key(game) == Some(key);
     let state = &game.systems.congress;
     if state
-        .opportunities
+        .stock_emergencies
         .iter()
-        .any(|o| !o.proposed && o.expires >= game.turn && same_group(&o.kind))
+        .any(|record| record.key == key && record.timing != StockEmergencyTiming::Retired)
+        || state.opportunities.iter().enumerate().any(|(index, o)| {
+            !o.proposed
+                && o.expires >= game.turn
+                && same_group(&o.kind)
+                && !state
+                    .stock_emergencies
+                    .iter()
+                    .any(|record| record.opportunity == Some(index))
+        })
         || state
             .queued_emergencies
             .iter()
@@ -289,7 +355,13 @@ fn trigger_opportunity(game: &mut Game, kind: EmergencyKind) {
     }
     let eligible_proposers = emergency_invitees(game, &kind);
     if eligible_proposers.len() >= 2 {
-        game.systems.congress.opportunities.push(Opportunity {
+        let state = &mut game.systems.congress;
+        state.stock_emergencies.push(StockEmergency {
+            key,
+            opportunity: Some(state.opportunities.len()),
+            timing: StockEmergencyTiming::Pending { start: game.turn },
+        });
+        state.opportunities.push(Opportunity {
             kind,
             expires: u32::MAX,
             proposed: false,
@@ -504,25 +576,135 @@ fn stock_proposal_kind(
         .filter(|id| game.cities.get(*id).is_some_and(|c| c.plot == plot))
         .or_else(|| game.board.get(plot).and_then(|tile| tile.city))?;
     let state = game.cities.get(city).filter(|c| c.plot == plot)?;
+    let previous_owner = state
+        .owner_before_occupation
+        .or_else(|| {
+            game.systems
+                .diplomacy
+                .occupations
+                .get(&city)
+                .map(|o| o.victim)
+        })
+        .unwrap_or_else(|| kind.victim());
+    let occupied_by_new_owner = state.owner != state.founder && state.owner != previous_owner;
     match &mut kind {
-        EmergencyKind::Military {
-            victim,
-            city: original,
-            ..
-        } if state.owner != state.founder && state.owner != *victim => {
+        EmergencyKind::Military { city: original, .. } if occupied_by_new_owner => {
             *original = city;
         }
         EmergencyKind::CityState {
             aggressor,
             city: original,
             ..
-        } if state.owner == *aggressor => {
+        } if state.owner == *aggressor && occupied_by_new_owner => {
             *original = city;
         }
         EmergencyKind::Religious { city: original, .. } => *original = city,
         _ => return None,
     }
     Some(kind)
+}
+
+pub(crate) fn refresh_stock_emergency_proposals(game: &mut Game, actor: PlayerId) {
+    if game.phase != Phase::Decisions {
+        return;
+    }
+    for index in 0..game.systems.congress.stock_emergencies.len() {
+        let state = &game.systems.congress;
+        let record = &state.stock_emergencies[index];
+        let StockEmergencyTiming::Pending { start } = record.timing else {
+            continue;
+        };
+        let target = record.key.target();
+        let Some(player) = game.players.get(target).filter(|p| is_living_major(p)) else {
+            continue;
+        };
+        if target != actor && !player.met.contains(&actor) {
+            continue;
+        }
+        let Some(opportunity) = record.opportunity.and_then(|i| state.opportunities.get(i)) else {
+            continue;
+        };
+        if let Some(plot) = opportunity.trigger_plot
+            && stock_proposal_kind(game, opportunity, plot).is_none()
+        {
+            let queued = state
+                .queued_emergencies
+                .iter()
+                .position(|request| request.kind.stock_key(game) == Some(record.key));
+            let state = &mut game.systems.congress;
+            state.stock_emergencies[index].timing = StockEmergencyTiming::Complete {
+                end: start,
+                completed_at: game.turn,
+            };
+            if let Some(queued) = queued {
+                state.queued_emergencies.remove(queued);
+                if state
+                    .pending_session
+                    .is_some_and(|session| session.kind == SessionKind::Special)
+                    && state.queued_emergencies.is_empty()
+                    && !state
+                        .competitions
+                        .iter()
+                        .any(|c| legacy_special_due(c, game.turn))
+                {
+                    state.pending_session = None;
+                    select_session(game);
+                }
+            }
+        }
+    }
+}
+
+fn complete_stock_emergency(game: &mut Game, index: usize, end: Option<u32>) {
+    let Some(key) = game.systems.congress.competitions[index]
+        .kind
+        .stock_key(game)
+    else {
+        return;
+    };
+    let state = &mut game.systems.congress;
+    if let Some(record) = state
+        .stock_emergencies
+        .iter_mut()
+        .find(|record| record.key == key && record.timing != StockEmergencyTiming::Retired)
+    {
+        let end = match (record.timing, end) {
+            (StockEmergencyTiming::Pending { start }, None)
+                if record
+                    .opportunity
+                    .is_some_and(|i| state.opportunities.get(i).is_some_and(|o| o.proposed)) =>
+            {
+                start
+            }
+            (StockEmergencyTiming::Active { .. }, Some(end)) => end,
+            (StockEmergencyTiming::Complete { end: previous, .. }, Some(end)) => previous.max(end),
+            _ => return,
+        };
+        record.timing = StockEmergencyTiming::Complete {
+            end,
+            completed_at: game.turn,
+        };
+    } else if let Some(end) = end {
+        state.stock_emergencies.push(StockEmergency {
+            key,
+            opportunity: None,
+            timing: StockEmergencyTiming::Complete {
+                end,
+                completed_at: game.turn,
+            },
+        });
+    }
+}
+
+fn retire_stock_emergencies(game: &mut Game) {
+    for record in &mut game.systems.congress.stock_emergencies {
+        if let StockEmergencyTiming::Complete { end, completed_at } = record.timing
+            && game.turn > completed_at
+            && u64::from(game.turn) >= u64::from(end) + u64::from(record.key.lockout())
+        {
+            record.timing = StockEmergencyTiming::Retired;
+        }
+    }
 }
 
 fn eligible_sponsor(game: &Game, actor: PlayerId, kind: &EmergencyKind) -> bool {
@@ -779,7 +961,15 @@ fn proposal_kind(
             && (o.kind.aid() || eligible_sponsor(game, actor, &o.kind))
     };
     let unavailable = "emergency unavailable or sponsor ineligible";
-    if o.proposed || o.expires < game.turn || !sponsor || player.diplomatic_favor < PROPOSAL_COST {
+    if o.proposed
+        || o.expires < game.turn
+        || !sponsor
+        || player.diplomatic_favor < PROPOSAL_COST
+        || state.stock_emergencies.iter().any(|record| {
+            record.opportunity == Some(opportunity)
+                && !matches!(record.timing, StockEmergencyTiming::Pending { .. })
+        })
+    {
         return Err(unavailable.into());
     }
     if let Some(plot) = o.trigger_plot {
@@ -981,7 +1171,7 @@ pub fn send_aid_project_completed(game: &mut Game, actor: PlayerId) {
 }
 
 pub(super) fn legacy_special_due(c: &Competition, turn: u32) -> bool {
-    !c.started && !c.resolved && c.opens <= turn
+    !c.started && !c.resolved && !c.awaiting_stock_activation() && c.opens <= turn
 }
 
 pub(super) fn open_special(game: &mut Game) -> Vec<usize> {
@@ -1072,42 +1262,114 @@ pub(super) fn resolve_special(game: &mut Game, agenda: Vec<usize>, events: &mut 
         }
         if !passed {
             game.systems.congress.competitions[i].resolved = true;
+            complete_stock_emergency(game, i, None);
             events.push("Emergency proposal rejected".into());
             continue;
         }
-        let previous_movement = emergency_movement_grants(game);
         let kind = &game.systems.congress.competitions[i].kind;
-        let duration = if kind.aid() {
-            regular_session_interval(game).saturating_add(1)
+        let stock_key = kind.stock_key(game);
+        let duration = if kind.aid() || stock_key.is_some() {
+            scaled_thirty_turn_duration(game).saturating_add(1)
         } else {
             scaled_turns(game, kind.turns())
         };
-        let c = &mut game.systems.congress.competitions[i];
-        c.started = true;
-        c.deadline = game.turn.saturating_add(duration);
-        c.last_scored_turn = game.turn;
-        for (&id, &join) in &c.responses {
-            if game.players.get(id).is_some_and(|p| {
-                if c.kind.aid() {
-                    c.aid_member(id) && is_living_major(p)
-                } else {
-                    join && p.alive
-                }
-            }) {
-                c.scores.entry(id).or_default();
-            }
+        let state = &mut game.systems.congress;
+        state.competitions[i].deadline = game.turn.saturating_add(duration);
+        if let Some(record) = state.stock_emergencies.iter_mut().find(|record| {
+            Some(record.key) == stock_key
+                && matches!(record.timing, StockEmergencyTiming::Pending { .. })
+                && record
+                    .opportunity
+                    .is_some_and(|i| state.opportunities.get(i).is_some_and(|o| o.proposed))
+        }) {
+            record.timing = StockEmergencyTiming::Active { start: game.turn };
+            events.push("Emergency proposal approved".into());
+        } else {
+            activate_emergency(game, i, events);
         }
-        start_emergency_diplomacy(game, i);
-        reconcile_emergency_movement_grants(game, previous_movement);
-        events.push("Emergency started".into());
+    }
+}
+
+fn activate_emergency(game: &mut Game, index: usize, events: &mut Vec<String>) {
+    let previous_movement = emergency_movement_grants(game);
+    let c = &mut game.systems.congress.competitions[index];
+    c.started = true;
+    c.last_scored_turn = game.turn;
+    for (&id, &join) in &c.responses {
+        if game.players.get(id).is_some_and(|p| {
+            if c.kind.aid() {
+                c.aid_member(id) && is_living_major(p)
+            } else {
+                join && p.alive
+            }
+        }) {
+            c.scores.entry(id).or_default();
+        }
+    }
+    start_emergency_diplomacy(game, index);
+    reconcile_emergency_movement_grants(game, previous_movement);
+    events.push("Emergency started".into());
+}
+
+fn stock_activation_record<'g>(game: &'g Game, c: &Competition) -> Option<(u32, &'g Opportunity)> {
+    let state = &game.systems.congress;
+    let key = c.kind.stock_key(game)?;
+    state.stock_emergencies.iter().find_map(|record| {
+        if record.key == key
+            && let StockEmergencyTiming::Active { start } = record.timing
+        {
+            return Some((start, state.opportunities.get(record.opportunity?)?));
+        }
+        None
+    })
+}
+
+fn activate_stock_emergency(game: &mut Game, index: usize, events: &mut Vec<String>) {
+    let c = &game.systems.congress.competitions[index];
+    let Some((start, opportunity)) = stock_activation_record(game, c) else {
+        return;
+    };
+    if start.checked_add(1) != Some(game.turn) {
+        return;
+    }
+    let has_members = c
+        .responses
+        .iter()
+        .any(|(&id, &join)| join && game.players.get(id).is_some_and(is_living_major));
+    if has_members
+        && let Some(plot) = opportunity.trigger_plot
+        && let Some(kind) = stock_proposal_kind(game, opportunity, plot)
+    {
+        game.systems.congress.competitions[index].kind = kind;
+        activate_emergency(game, index, events);
+        return;
+    }
+    game.systems.congress.competitions[index].resolved = true;
+    complete_stock_emergency(game, index, Some(start));
+    if has_members {
+        events.push("Emergency averted".into());
     }
 }
 
 pub(super) fn emergency_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    retire_stock_emergencies(game);
     let mut events = vec![];
     for i in 0..game.systems.congress.competitions.len() {
         let c = &game.systems.congress.competitions[i];
-        if c.resolved || !c.started {
+        if c.resolved {
+            continue;
+        }
+        if !c.started {
+            if c.awaiting_stock_activation() {
+                activate_stock_emergency(game, i, &mut events);
+            }
+            continue;
+        }
+        if c.kind
+            .stock_key(game)
+            .is_some_and(|key| game.players.get(key.target()).is_none_or(|p| !p.alive))
+        {
+            finish_emergency(rules, game, i, true, &mut events);
             continue;
         }
         if !game.systems.congress.competitions[i].kind.aid() {
@@ -1302,6 +1564,7 @@ fn finish_emergency(
     events: &mut Vec<String>,
 ) {
     let previous_movement = emergency_movement_grants(game);
+    complete_stock_emergency(game, index, Some(game.turn.saturating_sub(1)));
     let c = &mut game.systems.congress.competitions[index];
     c.resolved = true;
     let kind = c.kind.clone();
@@ -1421,6 +1684,40 @@ pub(super) fn legal_emergency(game: &Game, actor: PlayerId) -> Vec<EmergencyComm
 }
 pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
     let price = VotePrice::for_game(game);
+    let mut tracked_opportunities = BTreeSet::new();
+    let mut occupied_keys = BTreeSet::new();
+    let state = &game.systems.congress;
+    for record in &state.stock_emergencies {
+        let valid_opportunity = record.opportunity.map_or(
+            matches!(
+                record.timing,
+                StockEmergencyTiming::Complete { .. } | StockEmergencyTiming::Retired
+            ),
+            |index| {
+                tracked_opportunities.insert(index)
+                    && state.opportunities.get(index).is_some_and(|opportunity| {
+                        opportunity.trigger_plot.is_some()
+                            && opportunity.kind.stock_key(game) == Some(record.key)
+                    })
+            },
+        );
+        let valid_timing = match record.timing {
+            StockEmergencyTiming::Pending { start } | StockEmergencyTiming::Active { start } => {
+                start <= game.turn
+            }
+            StockEmergencyTiming::Complete { end, completed_at } => {
+                end <= completed_at && completed_at <= game.turn
+            }
+            StockEmergencyTiming::Retired => true,
+        };
+        if !game.players.contains(record.key.target())
+            || !valid_opportunity
+            || !valid_timing
+            || record.timing != StockEmergencyTiming::Retired && !occupied_keys.insert(record.key)
+        {
+            return Err("invalid stock emergency lifecycle".into());
+        }
+    }
     for request in &game.systems.congress.queued_emergencies {
         if !game.players.contains(request.kind.victim())
             || request
@@ -1462,6 +1759,12 @@ pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
         }
     }
     for c in &game.systems.congress.competitions {
+        if c.awaiting_stock_activation()
+            && !stock_activation_record(game, c)
+                .is_some_and(|(start, o)| c.opens == start && o.proposed && game.turn == start)
+        {
+            return Err("invalid approved stock emergency waiting for activation".into());
+        }
         if c.awaiting_preparation()
             && c.kind
                 .voting_target(game)

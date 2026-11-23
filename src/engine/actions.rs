@@ -2278,6 +2278,19 @@ fn combat(
                             events.push(format!("Barbarians razed city {}", c.0));
                         }
                     } else {
+                        let before_occupation = game
+                            .systems
+                            .diplomacy
+                            .occupations
+                            .get(&c)
+                            .filter(|occupation| occupation.occupier == owner)
+                            .map_or(owner, |occupation| {
+                                game.cities
+                                    .get(c)
+                                    .unwrap()
+                                    .owner_before_occupation
+                                    .unwrap_or(occupation.victim)
+                            });
                         let capture_conversion =
                             crate::civilization::conquest::capture_conversion(rules, game, id, c);
                         let fortification_capture =
@@ -2311,6 +2324,7 @@ fn combat(
                         city.hp = 100;
                         city.population = population;
                         city.occupied = false;
+                        city.owner_before_occupation = Some(before_occupation);
                         if city.founder != attacker.owner {
                             crate::diplomacy::reset_loyalty(rules, game, c, 50);
                         }

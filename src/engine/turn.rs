@@ -292,6 +292,7 @@ fn begin_activation(
     }
     events.extend(crate::espionage::settle_opening_siphons(rules, game, actor));
     settle_semantic_effects(rules, game, events);
+    crate::congress::refresh_stock_emergency_proposals(game, actor);
     ready_player(rules, game, actor);
     true
 }

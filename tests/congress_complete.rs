@@ -873,6 +873,186 @@ fn religious_opportunity_keeps_the_sponsor_roster_through_diplomacy_changes() {
 }
 
 #[test]
+fn rejected_religious_emergency_retires_ten_turns_after_its_trigger() {
+    let (rules, mut game) = fixture_with_speed(GameSpeed::Online);
+    let [victim, sponsor, target] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    let city = game.cities.insert(City {
+        owner: victim,
+        founder: victim,
+        population: 4,
+        ..Default::default()
+    });
+    let old = game.world.religions.insert(Religion {
+        founder: victim,
+        holy_city: Some(city),
+        ..Default::default()
+    });
+    game.world.religions.insert(Religion {
+        founder: sponsor,
+        ..Default::default()
+    });
+    let imposed = game.world.religions.insert(Religion {
+        founder: target,
+        ..Default::default()
+    });
+    let retrigger = |game: &mut Game| {
+        c6_sim::religion::force_majority(game, city, old);
+        c6_sim::religion::force_majority(game, city, imposed);
+    };
+    let trigger_turn = game.turn;
+    retrigger(&mut game);
+    assert_eq!(game.systems.congress.opportunities.len(), 1);
+    game.turn += 4;
+    command(
+        &rules,
+        &mut game,
+        victim.0,
+        EmergencyCommand::Propose { opportunity: 0 },
+    );
+    for actor in [victim, sponsor] {
+        command(
+            &rules,
+            &mut game,
+            actor.0,
+            EmergencyCommand::Respond {
+                competition: 0,
+                join: false,
+            },
+        );
+    }
+    assert!(game.systems.congress.competitions[0].resolved);
+    assert!(!game.systems.congress.competitions[0].started);
+
+    // An old resolved competition has no saved trigger or retirement history.
+    let mut old_snapshot = serde_json::to_value(&game).unwrap();
+    old_snapshot["systems"]["congress"]
+        .as_object_mut()
+        .unwrap()
+        .remove("stock_emergencies");
+    let mut legacy: Game = serde_json::from_value(old_snapshot).unwrap();
+    c::validate_state(&rules, &legacy).unwrap();
+    retrigger(&mut legacy);
+    assert_eq!(legacy.systems.congress.opportunities.len(), 2);
+
+    game.turn = trigger_turn + 9;
+    c::on_round(&rules, &mut game);
+    retrigger(&mut game);
+    assert_eq!(game.systems.congress.opportunities.len(), 1);
+    game.turn += 1;
+    retrigger(&mut game);
+    assert_eq!(game.systems.congress.opportunities.len(), 1);
+    c::on_round(&rules, &mut game);
+    retrigger(&mut game);
+    assert_eq!(game.systems.congress.opportunities.len(), 2);
+}
+
+#[test]
+fn city_state_emergency_retires_on_the_round_after_its_deadline() {
+    let (rules, mut game) = fixture_with_speed(GameSpeed::Quick);
+    let [first, second, target] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    let city_state = game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    let city = game.cities.insert(City {
+        owner: target,
+        founder: city_state,
+        ..Default::default()
+    });
+    game.players.get_mut(city_state).unwrap().capital_identity =
+        Some(c6_sim::capital::CapitalIdentity {
+            first_founded_plot: PlotId(0),
+            domination_city: city,
+        });
+    for actor in [first, second] {
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .envoys
+            .insert(city_state, 1);
+    }
+    let retrigger = |game: &mut Game| c::city_captured(&rules, game, city, city_state, target);
+    retrigger(&mut game);
+    command(
+        &rules,
+        &mut game,
+        first.0,
+        EmergencyCommand::Propose { opportunity: 0 },
+    );
+    for actor in [first, second] {
+        command(
+            &rules,
+            &mut game,
+            actor.0,
+            EmergencyCommand::Respond {
+                competition: 0,
+                join: true,
+            },
+        );
+    }
+    let deadline = game.turn + 26;
+    assert_eq!(game.systems.congress.competitions[0].deadline, deadline);
+
+    let snapshot = serde_json::to_string(&game).unwrap();
+    let mut averted: Game = serde_json::from_str(&snapshot).unwrap();
+    c::validate_state(&rules, &averted).unwrap();
+    averted.cities.get_mut(city).unwrap().owner = city_state;
+    averted.turn += 1;
+    let events = c::on_round(&rules, &mut averted);
+    assert!(events.iter().any(|event| event == "Emergency averted"));
+    let competition = &averted.systems.congress.competitions[0];
+    assert!(competition.resolved);
+    assert!(!competition.started);
+    assert_eq!(competition.responses.get(&first), Some(&true));
+    assert!(competition.scores.is_empty());
+    assert!(averted.systems.congress.emergency_results.is_empty());
+    assert!(
+        !averted
+            .diplomacy
+            .relation(first, target)
+            .is_some_and(|r| r.at_war)
+    );
+    averted.cities.get_mut(city).unwrap().owner = target;
+    retrigger(&mut averted);
+    assert_eq!(averted.systems.congress.opportunities.len(), 1);
+    averted.turn += 1;
+    c::on_round(&rules, &mut averted);
+    retrigger(&mut averted);
+    assert_eq!(averted.systems.congress.opportunities.len(), 2);
+
+    let mut empty: Game = serde_json::from_str(&snapshot).unwrap();
+    for actor in [first, second] {
+        empty.players.get_mut(actor).unwrap().alive = false;
+    }
+    empty.turn += 1;
+    let events = c::on_round(&rules, &mut empty);
+    let competition = &empty.systems.congress.competitions[0];
+    assert!(competition.resolved);
+    assert!(!competition.started);
+    assert!(empty.systems.congress.emergency_results.is_empty());
+    assert!(!events.iter().any(|event| event == "Emergency averted"));
+
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert!(game.systems.congress.competitions[0].started);
+    assert!(!game.systems.congress.competitions[0].resolved);
+    game.turn = deadline - 1;
+    c::on_round(&rules, &mut game);
+    assert!(!game.systems.congress.competitions[0].resolved);
+    game.turn = deadline;
+    c::on_round(&rules, &mut game);
+    assert!(game.systems.congress.competitions[0].resolved);
+    assert!(!game.systems.congress.emergency_results[0].members_won);
+    retrigger(&mut game);
+    assert_eq!(game.systems.congress.opportunities.len(), 1);
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    retrigger(&mut game);
+    assert_eq!(game.systems.congress.opportunities.len(), 2);
+}
+
+#[test]
 fn religious_emergency_needs_sixteen_actual_consecutive_rounds() {
     let (rules, mut game) = fixture();
     let city = game.cities.insert(City {
@@ -915,6 +1095,8 @@ fn religious_emergency_needs_sixteen_actual_consecutive_rounds() {
             },
         );
     }
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
     assert!(
         !game
             .diplomacy

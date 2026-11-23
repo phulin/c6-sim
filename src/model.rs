@@ -350,6 +350,9 @@ pub struct City {
     pub religious_pressure_order: Vec<ReligionId>,
     pub governor: Option<Key>,
     pub occupied: bool,
+    /// Owner at the start of the city's latest occupation, retained after peace or cession.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_before_occupation: Option<PlayerId>,
     /// The player who liberated this city and whose foreign pressure it ignores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub liberator: Option<PlayerId>,

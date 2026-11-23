@@ -157,6 +157,10 @@ fn join_all(rules: &Ruleset, game: &mut Game, index: usize) {
             },
         );
     }
+    if !game.systems.congress.competitions[index].started {
+        game.turn += 1;
+        c::on_round(rules, game);
+    }
     assert!(game.systems.congress.competitions[index].started);
 }
 fn restore(rules: &Ruleset, game: Game) -> Simulator {
@@ -1512,6 +1516,8 @@ fn military_electorate_uses_current_contact_cities_teams_and_diplomacy() {
             votes: 2,
         },
     );
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
     let competition = &game.systems.congress.competitions[0];
     assert!(competition.started);
     assert_eq!(
