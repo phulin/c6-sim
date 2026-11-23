@@ -1358,15 +1358,7 @@ pub(crate) fn confirm_spatial_acquisition(
     }
     let mut natural_wonders = BTreeSet::new();
     let geography = &game.systems.geography;
-    if player.discovered.contains(&site)
-        && let Some(knowledge) = geography.knowledge.get(&c.owner)
-        && knowledge.wonders.iter().any(|id| {
-            geography
-                .wonders
-                .get(id)
-                .is_some_and(|w| w.tiles.contains(&site))
-        })
-    {
+    if crate::geography::known_natural_wonder_at(game, c.owner, site).is_some() {
         natural_wonders.insert(site);
     }
     let map = PlacementMap {

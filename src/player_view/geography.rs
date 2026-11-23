@@ -39,11 +39,6 @@ impl PlayerView<'_> {
 
     /// Natural Wonder identity on a discovered plot after the actor learns of it.
     pub fn known_natural_wonder_at(&self, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
-        if !self.player.discovered.contains(&plot) {
-            return None;
-        }
-        let (id, kind) = geography::natural_wonder_at(self.game, plot)?;
-        let knowledge = self.game.systems.geography.knowledge.get(&self.actor)?;
-        knowledge.wonders.contains(&id).then_some((id, kind))
+        geography::known_natural_wonder_at(self.game, self.actor, plot)
     }
 }

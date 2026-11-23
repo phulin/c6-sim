@@ -653,7 +653,7 @@ fn generated_coastal_lowlands_fill_a_map_wide_quota() {
             },
         )
         .unwrap();
-        let coast = eligible_coastal_land(&game.board);
+        let coast = eligible_coastal_land(&game);
         let mut lowland_count = 0;
         for (&id, hazard) in &game.systems.environment.hazards {
             if let Some(elevation) = hazard.lowland {
@@ -671,7 +671,8 @@ fn generated_coastal_lowlands_fill_a_map_wide_quota() {
     assert_eq!(elevations, [1, 2, 3].into());
 }
 
-fn eligible_coastal_land(board: &Board) -> BTreeSet<PlotId> {
+fn eligible_coastal_land(game: &Game) -> BTreeSet<PlotId> {
+    let board = &game.board;
     let seas: BTreeSet<_> = connected_components(board, is_water)
         .into_iter()
         .filter(|basin| basin.len() > 9)
@@ -683,6 +684,7 @@ fn eligible_coastal_land(board: &Board) -> BTreeSet<PlotId> {
             let tile = board.get(id).unwrap();
             is_passable_land(tile)
                 && !tile.hills
+                && natural_wonder_at(game, id).is_none()
                 && board.neighbors(id).iter().any(|n| seas.contains(n))
         })
         .collect()
@@ -726,7 +728,7 @@ fn primordial_has_more_eligible_hazards_at_any_disaster_intensity() {
         // density effect from differences in coastline and mountain counts.
         let mut ordinary = game.clone();
         init_game(&mut ordinary);
-        let coast = eligible_coastal_land(&game.board);
+        let coast = eligible_coastal_land(&game);
         let mut lowlands = [0; 2];
         for (&id, hazard) in &environment.hazards {
             let default_hazard = &ordinary.systems.environment.hazards[&id];

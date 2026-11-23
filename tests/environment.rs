@@ -4,7 +4,9 @@ use c6_sim::{
     Command as EngineCommand, Simulator,
     action_space::ActionFamily,
     environment::*,
-    geography::{has_freshwater, natural_wonder_at, volcano_profile},
+    geography::{
+        Discovery, NaturalWonder, has_freshwater, natural_wonder_at, place_wonder, volcano_profile,
+    },
     hex::Board,
     ids::*,
     model::*,
@@ -89,6 +91,202 @@ fn lake_only_shores_are_excluded_but_dual_shores_qualify() {
     game.board.get_mut(dual_shores[0]).unwrap().hills = true;
     init_game(&mut game);
     assert!(coastal_lowlands(&game).is_empty());
+}
+
+#[test]
+fn natural_wonders_are_excluded_from_lowland_generation_and_lose_the_whole_feature_on_submergence()
+{
+    let rules = Ruleset::stock();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            barbarians: false,
+            tribal_villages: false,
+            natural_wonder_pool: Some(Vec::new()),
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    game.board = Board::new(
+        8,
+        8,
+        false,
+        Plot {
+            terrain: Terrain::Ocean,
+            ..Plot::default()
+        },
+    );
+    game.units = Default::default();
+    game.systems.geography = Default::default();
+    let [first, second, coast_one, coast_two] = [PlotId(9), PlotId(10), PlotId(22), PlotId(41)];
+    for plot in [first, second, coast_one, coast_two] {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+    }
+    let wonder = place_wonder(
+        &mut game,
+        NaturalWonder::CliffsOfDover,
+        [first, second].into(),
+    )
+    .unwrap();
+
+    init_game(&mut game);
+    let lowlands = coastal_lowlands(&game);
+    assert_eq!(lowlands.len(), 1);
+    assert!(lowlands.contains_key(&coast_one) || lowlands.contains_key(&coast_two));
+
+    // Older and authored snapshots can mark one member as a Coastal Lowland.
+    for hazard in game.systems.environment.hazards.values_mut() {
+        hazard.lowland = None;
+    }
+    game.systems
+        .environment
+        .hazards
+        .get_mut(&first)
+        .unwrap()
+        .lowland = Some(1);
+    let actor = game.active_player;
+    let geography = &mut game.systems.geography;
+    geography
+        .knowledge
+        .entry(actor)
+        .or_default()
+        .wonders
+        .insert(wonder);
+    geography.first_discoverers.insert(wonder, actor);
+    geography.discoveries.push(Discovery::NaturalWonder {
+        player: actor,
+        wonder,
+        first: true,
+    });
+    game.systems.environment.co2_per_point = 1;
+    game.world.co2 = 10;
+    on_round(&rules, &mut game);
+
+    assert_eq!(game.board.get(first).unwrap().terrain, Terrain::Coast);
+    assert_eq!(game.board.get(second).unwrap().terrain, Terrain::Grassland);
+    assert_eq!(natural_wonder_at(&game, first), None);
+    assert_eq!(natural_wonder_at(&game, second), None);
+    let geography = &game.systems.geography;
+    assert!(geography.knowledge[&actor].wonders.contains(&wonder));
+    assert_eq!(geography.first_discoverers[&wonder], actor);
+    assert_eq!(geography.discoveries.len(), 1);
+    let next = place_wonder(&mut game, NaturalWonder::MatoTipila, [coast_one].into()).unwrap();
+    assert!(next > wonder);
+}
+
+#[test]
+fn submerged_natural_wonder_stays_in_fog_memory_until_observed() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            natural_wonder_pool: Some(Vec::new()),
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let actor = game.active_player;
+    let plot = game
+        .board
+        .ids()
+        .find(|&plot| {
+            let tile = game.board.get(plot).unwrap();
+            is_passable_land(tile)
+                && tile.resource.is_none()
+                && !game.players.get(actor).unwrap().visible.contains(&plot)
+                && !game.units.iter().any(|(_, unit)| unit.plot == plot)
+        })
+        .unwrap();
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Desert;
+    tile.hills = false;
+    let wonder = place_wonder(&mut game, NaturalWonder::DelicateArch, [plot].into()).unwrap();
+    let tile = game.board.get(plot).unwrap().clone();
+    let player = game.players.get_mut(actor).unwrap();
+    player.discovered.insert(plot);
+    player.known_plots.insert(plot, tile);
+    game.systems
+        .geography
+        .knowledge
+        .entry(actor)
+        .or_default()
+        .wonders
+        .insert(wonder);
+    for hazard in game.systems.environment.hazards.values_mut() {
+        hazard.lowland = None;
+    }
+    game.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .lowland = Some(1);
+    let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+    let remembered = Some((wonder, NaturalWonder::DelicateArch));
+    assert_eq!(
+        sim.player_view().unwrap().known_natural_wonder_at(plot),
+        remembered
+    );
+
+    sim.game.systems.environment.co2_per_point = 1;
+    sim.game.world.co2 = 10;
+    on_round(&rules, &mut sim.game);
+    assert_eq!(natural_wonder_at(&sim.game, plot), None);
+    assert_eq!(
+        sim.player_view().unwrap().known_natural_wonder_at(plot),
+        remembered
+    );
+    let saved = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(Arc::clone(&rules), &saved).unwrap();
+    assert_eq!(sim.snapshot_json().unwrap(), saved);
+    assert_eq!(
+        sim.player_view().unwrap().known_natural_wonder_at(plot),
+        remembered
+    );
+
+    let rival = sim.game.players.ids().find(|&id| id != actor).unwrap();
+    sim.game
+        .players
+        .get_mut(rival)
+        .unwrap()
+        .discovered
+        .insert(plot);
+    sim.game.active_player = rival;
+    assert_eq!(
+        sim.player_view().unwrap().known_natural_wonder_at(plot),
+        None
+    );
+    sim.game.active_player = actor;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(plot);
+    c6_sim::geography::refresh_discoveries(&rules, &mut sim.game);
+    assert_eq!(
+        sim.player_view().unwrap().known_natural_wonder_at(plot),
+        None
+    );
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&plot);
+    assert_eq!(
+        sim.player_view().unwrap().known_natural_wonder_at(plot),
+        None
+    );
+    assert!(
+        sim.game.systems.geography.knowledge[&actor]
+            .wonders
+            .contains(&wonder)
+    );
 }
 
 #[test]
@@ -797,7 +995,7 @@ fn world_era_countdown_keeps_the_deadline_in_a_legacy_ancient_snapshot() {
 
 #[test]
 fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
-    let (rules, mut g, _, c) = fixture();
+    let (rules, mut g, owner, c) = fixture();
     // Pin Duel climate scaling and the neutral deforestation band.
     g.systems.environment.co2_per_point = 250_000;
     vegetation_fixture::neutral_climate(&mut g);
@@ -809,7 +1007,9 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
         .entry(plot)
         .or_default()
         .lowland = Some(1);
+    g.cities.get_mut(c).unwrap().territory.insert(plot);
     let tile = g.board.get_mut(plot).unwrap();
+    tile.owner = Some(owner);
     tile.city = None;
     tile.terrain = Terrain::Grassland;
     tile.road = c6_sim::RouteTier::Ancient;
@@ -833,6 +1033,7 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
     on_round(&rules, &mut g);
     assert_eq!(g.systems.environment.climate_phase, 4);
     assert!(g.systems.environment.hazards[&plot].submerged);
+    assert!(!g.systems.environment.hazards[&plot].flooded);
     assert_eq!(g.board.get(plot).unwrap().terrain, Terrain::Coast);
     let submerged = g.board.get(plot).unwrap();
     assert!(submerged.improvement.is_none());
@@ -855,6 +1056,412 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
     on_round(&rules, &mut g);
     assert_eq!(g.systems.environment.climate_phase, 6);
     assert!(!g.systems.environment.hazards[&center].flooded);
+}
+
+#[test]
+fn stock_coastal_flooding_changes_only_the_scheduled_tier() {
+    let (rules, mut game, owner, city) = fixture();
+    for hazard in game.systems.environment.hazards.values_mut() {
+        hazard.lowland = None;
+    }
+    let center = game.cities.get(city).unwrap().plot;
+    let neighbors = game.board.neighbors(center);
+    let (owned, neutral, second_tier) = (neighbors[0], neighbors[1], neighbors[2]);
+    for (plot, tier) in [(center, 1), (owned, 1), (neutral, 1), (second_tier, 2)] {
+        game.systems
+            .environment
+            .hazards
+            .entry(plot)
+            .or_default()
+            .lowland = Some(tier);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.owner = (plot != neutral).then_some(owner);
+        tile.road = c6_sim::RouteTier::Ancient;
+    }
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .extend([owned, second_tier]);
+    game.board.get_mut(neutral).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    let district = game.districts.insert(District {
+        city,
+        plot: owned,
+        kind: "holy_site".into(),
+        buildings: ["shrine".into(), "dar_e_mehr".into()].into(),
+        ..District::default()
+    });
+    game.board.get_mut(owned).unwrap().district = Some(district);
+    game.cities.get_mut(city).unwrap().districts.push(district);
+    let barrier_district = game.cities.get(city).unwrap().districts[0];
+
+    game.systems.environment.emissions.insert(owner, i32::MAX);
+    assert_eq!(climate_phase_for_emissions(&game), 7);
+    for phase in 1..=6 {
+        game.turn += 1;
+        on_round(&rules, &mut game);
+        assert_eq!(game.systems.environment.climate_phase, phase);
+        let affected = game
+            .systems
+            .environment
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::SeaRise {
+                    phase: event_phase,
+                    affected,
+                    ..
+                } if *event_phase == phase => Some(affected),
+                _ => None,
+            })
+            .unwrap();
+        let affected = affected.iter().copied().collect::<BTreeSet<_>>();
+        let env = &game.systems.environment;
+        assert!(!env.hazards[&center].flooded);
+        assert!(!env.hazards[&center].submerged);
+        assert!(!env.hazards[&second_tier].flooded);
+        assert!(!env.hazards[&second_tier].submerged);
+        if phase == 2 {
+            assert_eq!(affected, [owned, neutral].into());
+            assert!(env.hazards[&owned].flooded);
+            assert!(env.hazards[&neutral].flooded);
+            let district = game.districts.get(district).unwrap();
+            assert!(district.pillaged);
+            assert!(district.buildings.is_pillaged("shrine"));
+            assert!(district.buildings.is_unpillaged("dar_e_mehr"));
+            let tile = game.board.get(neutral).unwrap();
+            assert!(tile.route_is_pillaged());
+            assert!(!tile.improvement.as_ref().unwrap().pillaged);
+            game.board.get_mut(neutral).unwrap().route_pillaged = false;
+            // A pillaged barrier still prevents the owning city's natural transition.
+            let buildings = &mut game.districts.get_mut(barrier_district).unwrap().buildings;
+            buildings.install("flood_barrier".into());
+            buildings.set_pillaged("flood_barrier", true);
+        } else if phase == 3 {
+            assert!(affected.is_empty());
+            assert!(!game.board.get(neutral).unwrap().route_is_pillaged());
+            game.districts
+                .get_mut(barrier_district)
+                .unwrap()
+                .buildings
+                .remove("flood_barrier");
+        } else if phase == 4 {
+            assert_eq!(affected, [owned, neutral].into());
+            assert!(env.hazards[&owned].submerged);
+            assert!(!env.hazards[&owned].flooded);
+            assert!(env.hazards[&neutral].submerged);
+            assert!(!env.hazards[&neutral].flooded);
+            assert!(!game.districts.contains(district));
+            assert!(game.board.get(neutral).unwrap().improvement.is_none());
+            assert!(!game.board.get(neutral).unwrap().road.exists());
+            let buildings = &mut game.districts.get_mut(barrier_district).unwrap().buildings;
+            buildings.install("flood_barrier".into());
+            buildings.set_pillaged("flood_barrier", true);
+        } else {
+            assert!(affected.is_empty());
+            assert!(!game.board.get(neutral).unwrap().route_is_pillaged());
+        }
+    }
+}
+
+#[test]
+fn stock_coastal_submergence_preserves_compatible_resources() {
+    let (rules, mut game, owner, city) = fixture();
+    for hazard in game.systems.environment.hazards.values_mut() {
+        hazard.lowland = None;
+    }
+    let center = game.cities.get(city).unwrap().plot;
+    game.board.get_mut(center).unwrap().terrain = Terrain::Grassland;
+    let plots = game.board.neighbors(center);
+    for (plot, resource) in plots
+        .iter()
+        .copied()
+        .zip(["amber", "oil", "wheat", "turtles"])
+    {
+        game.cities.get_mut(city).unwrap().territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(owner);
+        tile.terrain = if resource == "oil" {
+            Terrain::Desert
+        } else {
+            Terrain::Grassland
+        };
+        tile.resource = Some(resource.into());
+        tile.feature = None;
+        tile.hills = false;
+        game.systems
+            .environment
+            .hazards
+            .entry(plot)
+            .or_default()
+            .lowland = Some(1);
+    }
+    game.systems.environment.co2_per_point = 1;
+    game.world.co2 = 10;
+    on_round(&rules, &mut game);
+    for (&plot, resource) in plots.iter().zip([Some("amber"), Some("oil"), None, None]) {
+        assert!(game.systems.environment.hazards[&plot].submerged);
+        let tile = game.board.get(plot).unwrap();
+        assert_eq!(tile.terrain, Terrain::Coast);
+        assert_eq!(tile.resource.as_deref(), resource);
+        assert_eq!(tile.owner, Some(owner));
+    }
+}
+
+#[test]
+fn stock_coastal_submergence_handles_occupants_before_terrain_changes() {
+    use c6_sim::{
+        MovementPoints,
+        espionage::{Mission, MissionState, Spy},
+        trade::TradeRoute,
+    };
+
+    let (rules, mut game, owner, city) = fixture();
+    for hazard in game.systems.environment.hazards.values_mut() {
+        hazard.lowland = None;
+    }
+    let center = game.cities.get(city).unwrap().plot;
+    let neighbors = game.board.neighbors(center);
+    let (route_plot, other_center, spy_plot) = (neighbors[0], neighbors[1], neighbors[2]);
+    let other_city = game.cities.insert(City {
+        owner,
+        plot: other_center,
+        territory: [other_center].into(),
+        hp: 200,
+        ..City::default()
+    });
+    game.players.get_mut(owner).unwrap().cities.push(other_city);
+    game.board.get_mut(other_center).unwrap().city = Some(other_city);
+    for plot in [route_plot, spy_plot] {
+        game.cities.get_mut(city).unwrap().territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.owner = Some(owner);
+        game.systems
+            .environment
+            .hazards
+            .entry(plot)
+            .or_default()
+            .lowland = Some(1);
+    }
+    let target = game.districts.insert(District {
+        city,
+        kind: "commercial_hub".into(),
+        plot: spy_plot,
+        ..District::default()
+    });
+    game.board.get_mut(spy_plot).unwrap().district = Some(target);
+    game.cities.get_mut(city).unwrap().districts.push(target);
+
+    let movement = MovementPoints::from_whole(2);
+    let make_unit = |game: &mut Game, owner, kind: &str, plot| {
+        let unit = game.units.insert(Unit {
+            owner,
+            kind: kind.into(),
+            plot,
+            hp: 100,
+            movement,
+            ..Unit::default()
+        });
+        game.players.get_mut(owner).unwrap().units.push(unit);
+        unit
+    };
+    let warrior = make_unit(&mut game, owner, "warrior", route_plot);
+    let on_route = make_unit(&mut game, owner, "trader", route_plot);
+    let idle_trader = make_unit(&mut game, owner, "trader", spy_plot);
+    let route = game.trade_routes.insert(TradeRoute {
+        owner,
+        origin: other_city,
+        destination: city,
+        trader: on_route,
+        path: vec![other_center, route_plot, center],
+        path_domains: vec![],
+        path_index: 1,
+        elapsed_turns: 1,
+        returning: false,
+        started_turn: None,
+    });
+    let spy_owner = game
+        .players
+        .iter()
+        .find(|(id, player)| *id != owner && player.kind == PlayerKind::Major)
+        .unwrap()
+        .0;
+    let spy = make_unit(&mut game, spy_owner, "spy", other_center);
+    game.systems.espionage.spies.insert(
+        spy,
+        Spy {
+            owner: spy_owner,
+            level: 1,
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            promotion_offers: Default::default(),
+            status: MissionState::Active {
+                city,
+                owner,
+                mission: Mission::SiphonFunds,
+                district: Some(target),
+                due: game.turn + 5,
+            },
+            intel: vec![],
+        },
+    );
+
+    game.systems.environment.co2_per_point = 1;
+    game.world.co2 = 10;
+    on_round(&rules, &mut game);
+    let warrior = game.units.get(warrior).unwrap();
+    assert_eq!(warrior.plot, route_plot);
+    assert!(!warrior.embarked);
+    assert_eq!(warrior.movement, movement);
+    assert!(!game.trade_routes.contains(route));
+    let returned_trader = game.units.get(on_route).unwrap();
+    assert_eq!(returned_trader.plot, other_center);
+    assert!(returned_trader.movement.is_empty());
+    let idle_trader = game.units.get(idle_trader).unwrap();
+    assert_eq!(idle_trader.plot, center);
+    assert!(idle_trader.movement.is_empty());
+    assert!(!game.districts.contains(target));
+    assert_eq!(game.units.get(spy).unwrap().plot, center);
+    assert_eq!(
+        game.systems.espionage.spies[&spy].status,
+        MissionState::Ready { city, owner }
+    );
+}
+
+#[test]
+fn snapshot_preserves_a_land_unit_left_on_a_submerged_coast() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    let (warrior, plot) = game
+        .units
+        .iter()
+        .find_map(|(id, unit)| {
+            (unit.owner == game.active_player && unit.kind == "warrior").then_some((id, unit.plot))
+        })
+        .unwrap();
+    for hazard in game.systems.environment.hazards.values_mut() {
+        hazard.lowland = None;
+    }
+    game.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .lowland = Some(1);
+    let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+    sim.game.systems.environment.co2_per_point = 1;
+    sim.game.world.co2 = 10;
+    on_round(&rules, &mut sim.game);
+    c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
+
+    let saved = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(rules, &saved).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), saved);
+    let unit = restored.game.units.get(warrior).unwrap();
+    assert_eq!(unit.plot, plot);
+    assert!(!unit.embarked);
+    assert_eq!(
+        restored.game.board.get(plot).unwrap().terrain,
+        Terrain::Coast
+    );
+}
+
+#[test]
+fn stock_coastal_submergence_uses_revealed_alternate_plots_in_hex_order() {
+    let rules = Ruleset::stock();
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    let owner = game.active_player;
+    game.board = Board::new(7, 7, false, Plot::default());
+    game.systems.geography = Default::default();
+    game.systems.environment.hazards.clear();
+    game.units = Default::default();
+    let origin = game.board.id_at(c6_sim::hex::Hex { q: 2, r: 3 }).unwrap();
+    let west = game.board.id_at(c6_sim::hex::Hex { q: 1, r: 3 }).unwrap();
+    let southwest = game.board.id_at(c6_sim::hex::Hex { q: 1, r: 4 }).unwrap();
+    game.board.get_mut(origin).unwrap().terrain = Terrain::Mountain;
+    game.systems
+        .environment
+        .hazards
+        .entry(origin)
+        .or_default()
+        .lowland = Some(1);
+    let unit = game.units.insert(Unit {
+        owner,
+        kind: "warrior".into(),
+        plot: origin,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Unit::default()
+    });
+    let player = game.players.get_mut(owner).unwrap();
+    player.units = vec![unit];
+    player.discovered = [origin, west, southwest].into();
+
+    game.systems.environment.co2_per_point = 1;
+    game.world.co2 = 10;
+    on_round(&rules, &mut game);
+
+    let warrior = game.units.get(unit).unwrap();
+    assert_eq!(warrior.plot, west);
+    assert!(!warrior.embarked);
+    assert_eq!(warrior.movement, c6_sim::MovementPoints::from_whole(2));
+}
+
+#[test]
+fn stock_coastal_submergence_preserves_the_lost_wonders_great_work_identity() {
+    use c6_sim::culture::{Slot, Work, WorkKind};
+
+    let (rules, mut game, owner, city) = fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    let plot = game.board.neighbors(center)[0];
+    let wonder = "broadway";
+    game.cities.get_mut(city).unwrap().territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(owner);
+    tile.terrain = Terrain::Grassland;
+    tile.wonder = Some(wonder.into());
+    tile.improvement = None;
+    game.world.wonders.insert(wonder.into(), city);
+    game.systems.culture.works.push(Work {
+        name: "Great Work".into(),
+        creator: "test".into(),
+        kind: WorkKind::Writing,
+        era: Era::Modern,
+        origin: owner,
+        location: Slot {
+            city,
+            building: wonder.into(),
+            index: 0,
+        }
+        .into(),
+    });
+    game.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .lowland = Some(1);
+    game.systems.environment.co2_per_point = 1;
+    game.world.co2 = 4;
+    on_round(&rules, &mut game);
+    assert!(flood_at(&game, plot));
+    assert!(game.world.operational_wonder(wonder).is_some());
+    assert!(game.systems.culture.destroyed_works.is_empty());
+
+    game.world.co2 = 10;
+    on_round(&rules, &mut game);
+    assert!(game.systems.environment.hazards[&plot].submerged);
+    assert!(!game.world.wonders.contains_key(wonder));
+    assert!(game.board.get(plot).unwrap().wonder.is_none());
+    assert_eq!(game.systems.culture.works[0].name, "Great Work");
+    assert!(game.systems.culture.destroyed_works.contains(&0));
 }
 
 #[test]

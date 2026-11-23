@@ -241,15 +241,7 @@ impl<'a> Decisions<'a> {
     }
 
     fn known_natural_wonder_at(&self, plot: PlotId) -> bool {
-        self.player.discovered.contains(&plot)
-            && self
-                .game
-                .systems
-                .geography
-                .knowledge
-                .get(&self.actor)
-                .zip(crate::geography::natural_wonder_at(self.game, plot))
-                .is_some_and(|(knowledge, (wonder, _))| knowledge.wonders.contains(&wonder))
+        crate::geography::known_natural_wonder_at(self.game, self.actor, plot).is_some()
     }
 
     fn park_appeal_disclosed(&self, plot: PlotId) -> bool {

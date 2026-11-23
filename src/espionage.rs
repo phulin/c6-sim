@@ -616,6 +616,34 @@ pub(crate) fn deployed_plot(game: &Game, id: UnitId) -> Option<PlotId> {
     game.cities.get(city).map(|city| city.plot)
 }
 
+/// Abort an active operation after its plot is lost to rising seas.
+pub(crate) fn abort_submerged_operation(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    plot: PlotId,
+) {
+    if !game.units.contains(id) || !game.systems.espionage.spies.contains_key(&id) {
+        return;
+    }
+    let tile_owner = game.board.get(plot).and_then(|tile| tile.owner);
+    let host = game
+        .cities
+        .iter()
+        .find(|(_, city)| tile_owner == Some(city.owner) && city.territory.contains(&plot));
+    let Some((city, host)) = host else {
+        crate::lifecycle::remove_unit(rules, game, id);
+        return;
+    };
+    let (owner, center) = (host.owner, host.plot);
+    return_home(game, id);
+    game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Ready { city, owner };
+    if let Some(unit) = game.units.relocate(id, center) {
+        unit.embarked = false;
+        unit.resume_attention();
+    }
+}
+
 pub(crate) fn evacuate_to_capital(game: &mut Game, id: UnitId) {
     let owner = game.systems.espionage.spies[&id].owner;
     return_home(game, id);

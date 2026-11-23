@@ -1756,3 +1756,12 @@ pub(crate) fn on_district_removed(game: &mut Game, district: &crate::model::Dist
         }
     }
 }
+
+/// Retain the created Work identity after the Wonder's physical slot is lost.
+pub(crate) fn on_wonder_removed(game: &mut Game, city: CityId, wonder: &str) {
+    for (index, work) in game.systems.culture.works.iter().enumerate() {
+        if work.location.city() == Some(city) && work.location.building() == Some(wonder) {
+            game.systems.culture.destroyed_works.insert(index as u32);
+        }
+    }
+}

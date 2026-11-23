@@ -25,6 +25,12 @@ pub struct WonderInstance {
     pub kind: NaturalWonder,
     pub tiles: BTreeSet<PlotId>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RetiredWonder {
+    pub instance: WonderInstance,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub remembered: BTreeMap<PlayerId, BTreeSet<PlotId>>,
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Knowledge {
     pub continents: BTreeSet<ContinentId>,
@@ -65,6 +71,8 @@ pub struct State {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub river_names: BTreeMap<RiverId, river_names::NamedRiver>,
     pub wonders: BTreeMap<WonderId, WonderInstance>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retired_wonders: BTreeMap<WonderId, RetiredWonder>,
     pub knowledge: BTreeMap<PlayerId, Knowledge>,
     pub first_discoverers: BTreeMap<WonderId, PlayerId>,
     pub discoveries: Vec<Discovery>,
@@ -80,6 +88,72 @@ pub fn natural_wonder_at(game: &Game, plot: PlotId) -> Option<(WonderId, Natural
         .find(|(_, w)| w.tiles.contains(&plot))
         .map(|(id, w)| (*id, w.kind))
 }
+/// Published Natural Wonder identity, including remembered sites under fog.
+pub(crate) fn known_natural_wonder_at(
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+) -> Option<(WonderId, NaturalWonder)> {
+    let player = game.players.get(actor)?;
+    if !player.discovered.contains(&plot) {
+        return None;
+    }
+    let geography = &game.systems.geography;
+    let known = &geography.knowledge.get(&actor)?.wonders;
+    natural_wonder_at(game, plot)
+        .filter(|(id, _)| known.contains(id))
+        .or_else(|| {
+            if player.visible.contains(&plot) {
+                return None;
+            }
+            geography
+                .retired_wonders
+                .iter()
+                .rev()
+                .find_map(|(&id, retired)| {
+                    retired
+                        .remembered
+                        .get(&actor)
+                        .is_some_and(|plots| plots.contains(&plot))
+                        .then_some((id, retired.instance.kind))
+                })
+        })
+}
+
+/// Remove the active linked footprint and retain discovery records and fog memory.
+pub(crate) fn remove_wonder(game: &mut Game, id: WonderId) {
+    let geography = &mut game.systems.geography;
+    let Some(instance) = geography.wonders.remove(&id) else {
+        return;
+    };
+    if instance.kind == NaturalWonder::Pamukkale {
+        geography.pamukkale_amenities.clear();
+    }
+    let remembered = geography
+        .knowledge
+        .iter()
+        .filter_map(|(&actor, knowledge)| {
+            if !knowledge.wonders.contains(&id) {
+                return None;
+            }
+            let player = game.players.get(actor)?;
+            let plots: BTreeSet<_> = instance
+                .tiles
+                .intersection(&player.discovered)
+                .copied()
+                .collect();
+            (!plots.is_empty()).then_some((actor, plots))
+        })
+        .collect();
+    geography.retired_wonders.insert(
+        id,
+        RetiredWonder {
+            instance,
+            remembered,
+        },
+    );
+}
+
 /// Natural wonders that can contribute plot yields within a city's territory.
 pub(crate) struct CityPlotWonders<'a> {
     sources: Vec<(WonderId, &'a WonderInstance)>,
@@ -198,14 +272,16 @@ pub fn place_wonder(
             return Err("natural wonder habitat mismatch".into());
         }
     }
-    let id = WonderId(
-        game.systems
-            .geography
-            .wonders
-            .keys()
-            .next_back()
-            .map_or(0, |x| x.0 + 1),
-    );
+    let geography = &game.systems.geography;
+    let high_id = geography
+        .wonders
+        .keys()
+        .next_back()
+        .max(geography.retired_wonders.keys().next_back());
+    let id = match high_id {
+        Some(id) => WonderId(id.0.checked_add(1).ok_or("natural wonder IDs exhausted")?),
+        None => WonderId(0),
+    };
     for p in &tiles {
         if !d.passable || d.habitat == Habitat::InlandLake {
             crate::movement::portals::remove_entrance(game, *p);
@@ -1468,6 +1544,18 @@ pub(crate) fn refresh_discoveries_with_passage(
         let major = p.kind == PlayerKind::Major;
         let journey = passage_players.contains(&actor).then_some(journey_sight);
         let geography = &mut game.systems.geography;
+        for retired in geography.retired_wonders.values_mut() {
+            if let std::collections::btree_map::Entry::Occupied(mut remembered) =
+                retired.remembered.entry(actor)
+            {
+                remembered.get_mut().retain(|plot| {
+                    !p.visible.contains(plot) && !journey.is_some_and(|plots| plots.contains(plot))
+                });
+                if remembered.get().is_empty() {
+                    remembered.remove();
+                }
+            }
+        }
         let knowledge = geography.knowledge.entry(actor).or_default();
         if knowledge.home_continent.is_none() {
             let home_plot = p
@@ -1666,12 +1754,33 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             }
         }
     }
+    let exists = |id: &WonderId| s.wonders.contains_key(id) || s.retired_wonders.contains_key(id);
+    for (id, retired) in &s.retired_wonders {
+        let definition = definition(retired.instance.kind);
+        if s.wonders.contains_key(id)
+            || retired.instance.tiles.len() != definition.shape.offsets().len()
+            || !footprint_valid(&game.board, &retired.instance.tiles, definition.shape)
+            || retired.remembered.iter().any(|(actor, plots)| {
+                plots.is_empty()
+                    || !plots.is_subset(&retired.instance.tiles)
+                    || game
+                        .players
+                        .get(*actor)
+                        .is_none_or(|p| !plots.is_subset(&p.discovered))
+                    || s.knowledge
+                        .get(actor)
+                        .is_none_or(|knowledge| !knowledge.wonders.contains(id))
+            })
+        {
+            return Err("invalid retired Natural Wonder".into());
+        }
+    }
     for (p, k) in &s.knowledge {
         if game.players.get(*p).is_none()
             || k.continents
                 .iter()
                 .any(|c| !s.continent_names.contains_key(c))
-            || k.wonders.iter().any(|w| !s.wonders.contains_key(w))
+            || k.wonders.iter().any(|w| !exists(w))
             || k.home_continent
                 .is_some_and(|c| !s.continent_names.contains_key(&c))
         {
@@ -1686,7 +1795,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     if s.first_discoverers
         .iter()
-        .any(|(w, p)| !s.wonders.contains_key(w) || game.players.get(*p).is_none())
+        .any(|(w, p)| !exists(w) || game.players.get(*p).is_none())
         || s.unit_gifts.keys().any(|u| game.units.get(*u).is_none())
         || s.fjord_visits.keys().any(|u| game.units.get(*u).is_none())
         || s.pamukkale_amenities
