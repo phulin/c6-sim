@@ -851,6 +851,12 @@ fn refresh(
         let circumnavigated = major_observer
             && observed != &*observer.visible
             && completes_circumnavigation(game, id, observed.iter().copied());
+        let revealed_resources = game
+            .systems
+            .culture
+            .people_effects
+            .revealed_resources
+            .get(&id);
         if let Some(player) = game.players.get_mut(id) {
             let visible = new_visible
                 .as_ref()
@@ -878,37 +884,20 @@ fn refresh(
                     }
                 }
             }
-            player.discovered.extend(observed.iter().copied());
-            let revealed = game
-                .systems
-                .culture
-                .people_effects
-                .revealed_resources
-                .get(&id);
-            for &plot in observed {
-                let Some(actual) = game.board.get(plot) else {
-                    continue;
-                };
-                let hidden = actual.resource.as_deref().is_some_and(|resource| {
+            publish_observed_plots(
+                &game.board,
+                observed,
+                &mut player.discovered,
+                &mut player.known_plots,
+                |resource| {
                     rules
                         .resources
                         .get(resource)
-                        .and_then(|r| r.reveal_technology.as_ref())
+                        .and_then(|definition| definition.reveal_technology.as_ref())
                         .is_some_and(|tech| !player.technologies.contains(tech))
-                        && !revealed.is_some_and(|resources| resources.contains(resource))
-                });
-                // Most visible plots are unchanged; skip cloning their remembered copy.
-                if let Some(known) = player.known_plots.get(&plot)
-                    && known_plot_matches(known, actual, hidden)
-                {
-                    continue;
-                }
-                let mut known = actual.clone();
-                if hidden {
-                    known.resource = None;
-                }
-                player.known_plots.insert(plot, known);
-            }
+                        && !revealed_resources.is_some_and(|resources| resources.contains(resource))
+                },
+            );
             if let Some(visible) = new_visible {
                 player.visible = visible.plots.into();
             }
@@ -978,6 +967,60 @@ fn refresh(
         &passage_players,
         &journey_sight,
     );
+}
+
+fn publish_observed_plots(
+    board: &crate::hex::Board,
+    observed: &BTreeSet<PlotId>,
+    discovered: &mut BTreeSet<PlotId>,
+    known_plots: &mut Shared<BTreeMap<PlotId, Plot>>,
+    resource_hidden: impl Fn(&str) -> bool,
+) {
+    let Some((&first, &last)) = observed.first().zip(observed.last()) else {
+        return;
+    };
+    let newly_discovered: Vec<_> = observed.difference(discovered).copied().collect();
+    if !newly_discovered.is_empty() {
+        discovered.extend(newly_discovered);
+    }
+
+    let mut updates = Vec::new();
+    let mut check = |plot, remembered: Option<&Plot>| {
+        let Some(actual) = board.get(plot) else {
+            return;
+        };
+        let hidden = actual.resource.as_deref().is_some_and(&resource_hidden);
+        if remembered.is_some_and(|known| known_plot_matches(known, actual, hidden)) {
+            return;
+        }
+        let mut known = actual.clone();
+        if hidden {
+            known.resource = None;
+        }
+        updates.push((plot, known));
+    };
+    // When sight covers much of the remembered map, walk both sets in plot
+    // order. A small visible area can use lookups to skip distant history.
+    if known_plots.len() <= observed.len().saturating_mul(2) {
+        let mut known = known_plots.range(first..=last);
+        let mut next = known.next();
+        for &plot in observed {
+            while next.is_some_and(|(&id, _)| id < plot) {
+                next = known.next();
+            }
+            check(
+                plot,
+                next.filter(|&(&id, _)| id == plot).map(|(_, tile)| tile),
+            );
+        }
+    } else {
+        for &plot in observed {
+            check(plot, known_plots.get(&plot));
+        }
+    }
+    if !updates.is_empty() {
+        known_plots.extend(updates);
+    }
 }
 
 /// Whether remembered knowledge already equals the actual plot, with its resource

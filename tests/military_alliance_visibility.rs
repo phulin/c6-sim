@@ -372,3 +372,50 @@ fn sight_does_not_cross_agreements_and_war_retracts_only_alliance_sight() {
     assert!(sees(&sim.game, ALLY, THIRD_PLOT));
     assert!(!sees(&sim.game, ALLY, PLAYER_PLOT));
 }
+
+#[test]
+fn terrain_publication_updates_visible_memory_with_dense_and_sparse_history() {
+    for wide_history in [false, true] {
+        let mut sim = fixture();
+        let turn = sim.game.turn;
+        military_alliance(&mut sim.game, 8000, turn + 2);
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let player = sim.game.players.get_mut(PLAYER).unwrap();
+        if wide_history {
+            for index in 0..sim.game.board.plots.len() {
+                let plot = PlotId(index as u32);
+                player.discovered.insert(plot);
+                player.known_plots.entry(plot).or_default();
+            }
+        }
+        player.discovered.insert(THIRD_PLOT);
+        player.known_plots.insert(THIRD_PLOT, Plot::default());
+        player.discovered.remove(&PLAYER_PLOT);
+        player.known_plots.remove(&ALLY_PLOT);
+        assert_eq!(
+            player.known_plots.len() > player.visible.len() * 2,
+            wide_history
+        );
+        let before = sim.game.clone();
+        sim.game.board.get_mut(PLAYER_PLOT).unwrap().terrain = Terrain::Plains;
+        sim.game.board.get_mut(ALLY_PLOT).unwrap().resource = Some("uranium".into());
+        sim.game.board.get_mut(THIRD_PLOT).unwrap().terrain = Terrain::Desert;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+        let player = sim.game.players.get(PLAYER).unwrap();
+        assert!(player.visible.contains(&PLAYER_PLOT));
+        assert!(player.discovered.contains(&PLAYER_PLOT));
+        assert_eq!(player.known_plots[&PLAYER_PLOT].terrain, Terrain::Plains);
+        assert!(player.visible.contains(&ALLY_PLOT));
+        assert_eq!(player.known_plots[&ALLY_PLOT].resource, None);
+        assert!(!player.visible.contains(&THIRD_PLOT));
+        assert_eq!(player.known_plots[&THIRD_PLOT].terrain, Terrain::Grassland);
+        let previous = before.players.get(PLAYER).unwrap();
+        assert!(!previous.discovered.contains(&PLAYER_PLOT));
+        assert!(!previous.known_plots.contains_key(&ALLY_PLOT));
+        assert_eq!(
+            previous.known_plots[&PLAYER_PLOT].terrain,
+            Terrain::Grassland
+        );
+    }
+}
