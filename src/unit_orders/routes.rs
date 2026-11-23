@@ -276,7 +276,7 @@ fn plan_route(
                 tunnel: tunnel_exits.contains(&to),
             };
             let mut landing = Landing::Open;
-            let mut price = crate::MovementPoints::ZERO;
+            let mut cost: Option<movement::StepCost> = None;
             let mut embarked = 0;
             for (index, (id, member)) in members.iter().enumerate() {
                 let member_landing = movement::fact_member_landing(
@@ -292,13 +292,13 @@ fn plan_route(
                 if landing == Landing::Blocked {
                     break;
                 }
-                let Some((edge_price, state)) =
+                let Some((edge_cost, state)) =
                     movement::route_step(rules, facts, *id, member, edge)
                 else {
                     landing = Landing::Blocked;
                     break;
                 };
-                price = price.max(edge_price);
+                cost = Some(cost.map_or(edge_cost, |cost| cost.combine(edge_cost)));
                 embarked |= u8::from(state) << index;
             }
             if landing == Landing::Blocked {
@@ -318,6 +318,11 @@ fn plan_route(
             {
                 continue;
             }
+            let Some(mut price) =
+                cost.and_then(|cost| movement::route_price(rules, facts, &members, cost))
+            else {
+                continue;
+            };
             let passing_through = landing == Landing::PassThrough;
             let mut transit = None;
             let mut ready = true;

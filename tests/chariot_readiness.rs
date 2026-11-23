@@ -233,7 +233,7 @@ fn logistics_and_escorts_use_chariot_activation_budget() {
             });
             activate(&mut s);
             let expected = if mobility == Some(false) { 3 } else { base + 2 };
-            assert_eq!(budget(&s, id), Mp::from_whole(expected));
+            assert_eq!(budget(&s, id), Mp::from_whole(base + 2));
             for i in 1..=expected {
                 step(&mut s, id, PlotId(i as u32));
             }
@@ -270,7 +270,7 @@ fn land_only_profile_and_feature_approximations_remain_shared() {
         s.game.units.get_mut(id).unwrap().embarked = true;
         assert_eq!(
             readiness::movement_allowance(&s.rules, &s.game, id),
-            Mp::from_whole(base)
+            Mp::from_whole(2)
         );
         s.game.units.get_mut(id).unwrap().embarked = false;
         for terrain in [Terrain::Coast, Terrain::Ocean, Terrain::Mountain] {

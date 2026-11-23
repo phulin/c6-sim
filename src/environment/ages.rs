@@ -1342,8 +1342,17 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
 
 /// Naval and embarked movement is determined by the unit's actual definition.
 pub fn naval_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
-    if let Some(u) = game.units.get(unit)
-        && golden_dedication(game, u.owner, Dedication::HicSuntDracones)
+    game.units
+        .get(unit)
+        .map_or(0, |unit| naval_movement_bonus_for(rules, game, unit))
+}
+
+pub(crate) fn naval_movement_bonus_for(
+    rules: &Ruleset,
+    game: &Game,
+    u: &crate::model::Unit,
+) -> i32 {
+    if golden_dedication(game, u.owner, Dedication::HicSuntDracones)
         && (u.embarked
             || rules
                 .units

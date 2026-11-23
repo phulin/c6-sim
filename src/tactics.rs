@@ -35,6 +35,10 @@ pub struct UnitTactics {
     /// The compatibility anchor's position in the ordered formation.
     #[serde(default, skip_serializing_if = "escorts::anchor_first")]
     pub escort_anchor_index: usize,
+    /// Whether the stock formation has spent movement this activation. The
+    /// anchor stores the flag while linked, and a retained singleton keeps it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub escort_has_moved: bool,
 }
 impl Default for UnitTactics {
     fn default() -> Self {
@@ -42,6 +46,7 @@ impl Default for UnitTactics {
             formation: 1,
             escort: None,
             escort_anchor_index: 0,
+            escort_has_moved: false,
         }
     }
 }
@@ -152,7 +157,9 @@ fn civilian(rules: &Ruleset, u: &Unit) -> bool {
 mod escorts;
 pub(crate) use escorts::{
     EscortGroup, active_group as active_escort, compatible_members as compatible_escort_members,
-    group_from as escort_group_from, linked as is_escorted, participants as movement_participants,
+    group_from as escort_group_from, lends_movement as grants_escort_movement,
+    linked as is_escorted, mark_movement as mark_escort_movement,
+    movement_marked as escort_movement_marked, participants as movement_participants,
     shared_movement as escort_movement_allowance,
 };
 pub use escorts::{
@@ -384,11 +391,15 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .apply(rules, game);
         }
         Command::UnlinkEscort { unit } => {
-            let members: Vec<_> = movement_participants(game, unit).collect();
-            for member in members {
-                game.units.get_mut(member).unwrap().standing_order = StandingOrder::None;
+            if rules.id == crate::content::STOCK_RULESET_ID {
+                escorts::unlink(rules, game, unit);
+            } else {
+                let members: Vec<_> = movement_participants(game, unit).collect();
+                for member in members {
+                    game.units.get_mut(member).unwrap().standing_order = StandingOrder::None;
+                }
+                detach_unit(rules, game, unit);
             }
-            detach_unit(rules, game, unit);
         }
         Command::Promote { .. } => unreachable!("unit promotions use a prepared action"),
     }

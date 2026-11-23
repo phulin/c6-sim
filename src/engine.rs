@@ -709,7 +709,7 @@ impl Simulator {
             routes::advance_activation(rules, game, &mut events, publication);
         }
         Ok(Report {
-            movement: movement.map(|attempt| attempt.finish(game)),
+            movement: movement.map(|attempt| attempt.finish(rules, game)),
             events,
             next_player: (game.phase != Phase::Finished).then_some(game.active_player),
             round: game.turn,

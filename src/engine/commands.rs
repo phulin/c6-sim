@@ -266,7 +266,7 @@ pub struct MovementOutcome {
     pub unit: UnitId,
     pub from: PlotId,
     pub attempted: PlotId,
-    /// Exact movement remaining for a surviving unit, in movement points.
+    /// Exact movement available to the surviving unit or its Escort Formation.
     #[serde(default)]
     pub remaining: Option<crate::MovementPoints>,
     pub result: MovementResult,

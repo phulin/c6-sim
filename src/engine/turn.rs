@@ -455,6 +455,9 @@ fn ready_player(
             crate::religion::on_unit_turn(rules, game, id);
         }
         readiness.apply(game.units.get_mut(id).unwrap());
+        if stock && let Some(state) = game.systems.tactics.units.get_mut(&id) {
+            state.escort_has_moved = false;
+        }
     }
     if stock {
         crate::unit_orders::check_starting_orders(rules, game, actor);
@@ -488,7 +491,7 @@ impl UnitReadiness {
         can_recover: bool,
     ) -> Self {
         Self {
-            movement: crate::readiness::movement_allowance(rules, game, id)
+            movement: crate::readiness::stored_allowance(rules, game, id)
                 .with_whole_bonus(movement_bonus),
             attacks: crate::tactics::attacks_per_turn(game, id),
             recovery_eligible: can_recover

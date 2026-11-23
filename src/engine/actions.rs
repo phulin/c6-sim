@@ -180,13 +180,13 @@ impl MovementAttempt {
     }
 
     // Transition callbacks can remove or relocate the initiating unit.
-    pub(super) fn finish(self, game: &Game) -> MovementOutcome {
+    pub(super) fn finish(self, rules: &Ruleset, game: &Game) -> MovementOutcome {
         let unit = game.units.get(self.unit);
         MovementOutcome {
             unit: self.unit,
             from: self.from,
             attempted: self.to,
-            remaining: unit.map(|u| u.movement),
+            remaining: unit.map(|_| query::remaining_movement(rules, game, self.unit)),
             result: match unit {
                 Some(u) if u.plot != self.from => MovementResult::Moved { to: u.plot },
                 Some(_) => MovementResult::Stopped,
@@ -302,7 +302,6 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 rules.units[u.kind.as_str()].domain != Domain::Air,
                 "use Air commands for aircraft",
             )?;
-            require(!u.movement.is_empty(), "unit has no movement")?;
             let plan = query::movement::prepare_step(rules, game, *unit, *to)?;
             return Ok(PreparedAction::Move {
                 attempt: MovementAttempt {
@@ -1504,6 +1503,7 @@ fn apply_move_with_passage(
                 crate::tactics::place_moving_unit(game, step.id, to, step.remaining, step.embarked);
                 game.units.get_mut(step.id).unwrap().movement_start = step.allowance;
             }
+            crate::tactics::mark_escort_movement(rules, game, unit);
             // Passage is already committed. A grant must see the vacated
             // origin and occupied destination when it checks deployment.
             for waypoint in passage {

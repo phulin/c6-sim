@@ -166,6 +166,12 @@ fn prepare_route(
         return Err("unit requires a domain-specific movement order".into());
     }
     let group = crate::tactics::escort_group_from(&game.systems.tactics.units, id)?;
+    if rules.id == STOCK_RULESET_ID
+        && group.is_some()
+        && order == StandingOrder::AutomateExploration
+    {
+        return Err("a unit in an Escort Formation cannot automate exploration".into());
+    }
     if group.is_some_and(|group| {
         !group.co_located(unit.plot, |peer| game.units.get(peer).map(|unit| unit.plot))
     }) {
@@ -713,6 +719,9 @@ pub(crate) fn exploration_stop_reason(
     id: UnitId,
     unit: &Unit,
 ) -> Option<&'static str> {
+    if rules.id == STOCK_RULESET_ID && crate::tactics::is_escorted(game, id) {
+        return Some("the unit is in an Escort Formation");
+    }
     let player = game.players.get(unit.owner)?;
     if visibility::unit_sight(rules, game, id).is_some_and(|sight| {
         spots_hostile(game, unit.owner, &sight, |target, enemy| {

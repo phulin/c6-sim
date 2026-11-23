@@ -90,7 +90,7 @@ pub(super) fn advance(
             stop(game, id, reason, events);
             return;
         }
-        if unit.movement.is_empty() || blocked(rules, game) {
+        if crate::query::remaining_movement(rules, game, id).is_empty() || blocked(rules, game) {
             return;
         }
         let from = unit.plot;

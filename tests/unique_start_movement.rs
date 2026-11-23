@@ -553,9 +553,8 @@ fn embarked_supply_convoy_grants_naval_escort_movement_through_detachment() {
         .unwrap();
 
     activate(&mut s);
-    let linked = base_convoy.min(base_ship).with_whole_bonus(1);
-    assert_eq!(budget(&s, ship), linked);
-    assert_eq!(budget(&s, convoy), linked);
+    assert_eq!(budget(&s, ship), base_ship.with_whole_bonus(1));
+    assert_eq!(budget(&s, convoy), base_convoy.with_whole_bonus(1));
     let unlink = Tactical::UnlinkEscort { unit: ship };
     s.execute(A, Command::System(SystemCommand::Tactics(unlink)))
         .unwrap();
@@ -938,8 +937,8 @@ fn escorts_limit_readiness_and_mobility_provider_lends_conditional_budget() {
         .unwrap();
         activate(&mut s);
         let expected = if mobility { 4 } else { 2 };
-        assert_eq!(budget(&s, id), Mp::from_whole(expected));
-        assert_eq!(budget(&s, peer), Mp::from_whole(expected));
+        assert_eq!(budget(&s, id), Mp::from_whole(4));
+        assert_eq!(budget(&s, peer), Mp::from_whole(2));
         for i in 1..=expected {
             step(&mut s, id, PlotId(i as u32));
         }
@@ -949,6 +948,14 @@ fn escorts_limit_readiness_and_mobility_provider_lends_conditional_budget() {
             PlotId(expected as u32)
         );
         no_step(&mut s, id, PlotId(expected as u32 + 1));
+        let unlink = Tactical::UnlinkEscort { unit: peer };
+        s.execute(A, Command::System(SystemCommand::Tactics(unlink)))
+            .unwrap();
+        assert_eq!(budget(&s, id), Mp::from_whole(4 - expected));
+        assert_eq!(budget(&s, peer), Mp::ZERO);
+        if !mobility {
+            step(&mut s, id, PlotId(expected as u32 + 1));
+        }
     }
 }
 

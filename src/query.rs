@@ -1344,12 +1344,54 @@ fn onboard_sight<'a>(
         })
 }
 
+/// Live movement available to an ordinary move. Stock formations project their
+/// pace from the individual members' remaining movement.
+pub(crate) fn remaining_movement(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+) -> crate::MovementPoints {
+    let Some(unit) = game.units.get(id) else {
+        return crate::MovementPoints::ZERO;
+    };
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && let Some(group) = crate::tactics::active_escort(rules, game, id)
+    {
+        return group.movement_allowance(rules, game, |member| {
+            let unit = game.units.get(member).unwrap();
+            effective_personal_movement(game, member, unit, unit.movement)
+        });
+    }
+    unit.movement
+}
+
+fn effective_personal_movement(
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    movement: crate::MovementPoints,
+) -> crate::MovementPoints {
+    if attack_ended_movement(game, id, unit) {
+        crate::MovementPoints::ZERO
+    } else {
+        movement
+    }
+}
+
+fn attack_ended_movement(game: &Game, id: UnitId, unit: &Unit) -> bool {
+    unit.activity == crate::model::UnitActivity::Attacked
+        && !crate::tactics::moves_after_attacking(game, id)
+}
+
 /// Capture only the participants affected by a formation-changing operation.
 pub(crate) fn escort_allowances(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
 ) -> Vec<(UnitId, crate::MovementPoints)> {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return Vec::new();
+    }
     crate::tactics::movement_participants(game, id)
         .filter_map(|member| unit_stats(rules, game, member).map(|s| (member, s.movement)))
         .collect()
@@ -1436,15 +1478,56 @@ pub(crate) fn injury_reduction_percent(rules: &Ruleset, game: &Game, owner: Play
         .sum()
 }
 
+fn personal_movement_on_surface(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    (plot, tile, emergency_bonus): (PlotId, &Plot, i32),
+    embarked: bool,
+) -> Option<crate::MovementPoints> {
+    let projected = Unit {
+        plot,
+        embarked,
+        ..unit.clone()
+    };
+    unescorted_stats_for(
+        rules,
+        game,
+        id,
+        &projected,
+        Some((tile, emergency_bonus)),
+        false,
+    )
+    .map(|stats| stats.movement)
+}
+
+fn stock_embarked_base(owner: &Player) -> i32 {
+    2 + [("square_rigging", 1), ("steam_power", 2), ("combustion", 1)]
+        .into_iter()
+        .filter_map(|(technology, bonus)| owner.technologies.contains(technology).then_some(bonus))
+        .sum::<i32>()
+}
+
 fn unescorted_stats(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
     defending: bool,
 ) -> Option<UnitStats> {
-    let unit = game.units.get(id)?;
+    unescorted_stats_for(rules, game, id, game.units.get(id)?, None, defending)
+}
+
+fn unescorted_stats_for(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    destination: Option<(&Plot, i32)>,
+    defending: bool,
+) -> Option<UnitStats> {
     let d = rules.units.get(unit.kind.as_str())?;
-    game.players.get(unit.owner)?;
+    let owner = game.players.get(unit.owner)?;
     let melee = if defending {
         unit_base_melee_defense(game, unit, d)
     } else {
@@ -1467,7 +1550,15 @@ fn unescorted_stats(
         + crate::tactics::formation_strength(rules, game, id)
         + crate::diplomacy::levied_strength_bonus(game, id)
         + crate::congress::combat_modifier(game, class);
-    let mut movement = d.movement;
+    let mut movement = if rules.id == crate::content::STOCK_RULESET_ID
+        && unit.embarked
+        && d.domain == Domain::Land
+        && !d.can_fight_while_embarked
+    {
+        stock_embarked_base(owner)
+    } else {
+        d.movement
+    };
     for effect in unit_modifier_effects(rules, game, unit, d.class) {
         match *effect {
             Effect::CombatStrength(v) => strength += v,
@@ -1475,19 +1566,25 @@ fn unescorted_stats(
             _ => {}
         }
     }
+    let tile = destination
+        .map(|(tile, _)| tile)
+        .or_else(|| game.board.get(unit.plot));
     movement += unit.training_movement_bonus()
         + aura_movement
         + crate::diplomacy::levied_movement_bonus(game, id)
         + retired_movement
-        + crate::civilization::complete::movement_bonus(rules, game, id)
+        + crate::civilization::complete::movement_bonus_for(rules, game, unit, tile)
         + crate::geography::movement_bonus(game, id)
-        + crate::environment::naval_movement_bonus(rules, game, id)
+        + crate::environment::naval_movement_bonus_for(rules, game, unit)
         + crate::tactics::movement_bonus(rules, game, id)
         + crate::environment::unit_movement_bonus(game, unit.owner, &unit.kind)
         + crate::rock_bands::movement_bonus(game, id)
         + crate::religion::movement_bonus(rules, game, unit)
         + crate::ordinary_content::unit_movement_bonus(rules, game, id)
-        + crate::congress::emergency_movement_bonus(game, unit.owner, unit.plot);
+        + destination.map_or_else(
+            || crate::congress::emergency_movement_bonus(game, unit.owner, unit.plot),
+            |(_, bonus)| bonus,
+        );
     let policy_range = if d.ranged > 0 || d.bombard > 0 {
         crate::ordinary_content::active_policy_effects(rules, game, unit.owner)
             .filter_map(|effect| {

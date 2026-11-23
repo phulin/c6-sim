@@ -1,6 +1,7 @@
 use super::{UnitTactics, has, military};
 use crate::{
     MovementPoints,
+    content::STOCK_RULESET_ID,
     ids::{PlotId, UnitId},
     model::{Game, StandingOrder, Unit},
     rules::{Domain, Ruleset, UnitClass},
@@ -236,6 +237,8 @@ pub(super) struct Link {
     anchor: UnitId,
     newcomer: UnitId,
     incumbent: UnitId,
+    selected: UnitId,
+    target: UnitId,
     members: Vec<UnitId>,
 }
 
@@ -286,6 +289,8 @@ impl Link {
                     anchor,
                     newcomer,
                     incumbent: anchor,
+                    selected: actor_id,
+                    target: target_id,
                     members: vec![actor_id, target_id],
                 });
             }
@@ -322,6 +327,8 @@ impl Link {
             anchor: anchor_id,
             newcomer,
             incumbent: group.anchor,
+            selected: actor_id,
+            target: target_id,
             members,
         })
     }
@@ -331,7 +338,7 @@ impl Link {
     }
 }
 
-fn lends_movement(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+pub(crate) fn lends_movement(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     has(game, id, "escort_mobility")
         || game
             .units
@@ -350,20 +357,79 @@ pub(crate) fn shared_movement(
     let Some(group) = active_group(rules, game, id) else {
         return own;
     };
-    let mut slowest = own;
-    let mut provider: Option<MovementPoints> = None;
-    for member in group.members() {
-        let movement = if member == id {
+    group.movement_allowance(rules, game, |member| {
+        if member == id {
             own
         } else {
             individual(member)
-        };
-        slowest = slowest.min(movement);
-        if lends_movement(rules, game, member) {
-            provider = Some(provider.map_or(movement, |current| current.max(movement)));
+        }
+    })
+}
+
+impl EscortGroup<'_> {
+    pub(crate) fn has_moved(self, rules: &Ruleset, game: &Game) -> bool {
+        movement_marked(game, self.anchor)
+            || self
+                .members()
+                .any(|id| personal_movement_spent(rules, game, id))
+    }
+
+    pub(crate) fn movement_allowance(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        individual: impl Fn(UnitId) -> MovementPoints,
+    ) -> MovementPoints {
+        let mut slowest = individual(self.anchor);
+        let mut provider = lends_movement(rules, game, self.anchor).then_some(slowest);
+        for &member in self.companions {
+            let movement = individual(member);
+            slowest = slowest.min(movement);
+            if lends_movement(rules, game, member) {
+                provider = Some(provider.map_or(movement, |current| current.max(movement)));
+            }
+        }
+        match provider {
+            Some(provider) if rules.id == STOCK_RULESET_ID => slowest.max(provider),
+            Some(provider) => provider,
+            None => slowest,
         }
     }
-    provider.unwrap_or(slowest)
+}
+
+pub(crate) fn movement_marked(game: &Game, id: UnitId) -> bool {
+    game.systems
+        .tactics
+        .units
+        .get(&id)
+        .is_some_and(|state| state.escort_has_moved)
+}
+
+fn personal_movement_spent(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+    game.units
+        .get(id)
+        .is_some_and(|unit| unit.movement < crate::readiness::individual_allowance(rules, game, id))
+}
+
+fn set_movement_mark(game: &mut Game, id: UnitId, moved: bool) {
+    if moved {
+        game.systems
+            .tactics
+            .units
+            .entry(id)
+            .or_default()
+            .escort_has_moved = true;
+    } else if let Some(state) = game.systems.tactics.units.get_mut(&id) {
+        state.escort_has_moved = false;
+    }
+}
+
+pub(crate) fn mark_movement(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    if rules.id == STOCK_RULESET_ID
+        && let Some(group) = group(game, id)
+    {
+        set_movement_mark(game, group.anchor, true);
+    }
 }
 
 fn movement_provider(rules: &Ruleset, game: &Game, group: EscortGroup<'_>) -> Option<UnitId> {
@@ -418,6 +484,7 @@ fn set_group(game: &mut Game, anchor: UnitId, members: Vec<UnitId>) {
         let state = units.entry(peer).or_default();
         state.escort = Some(EscortMembership::Companion { anchor });
         state.escort_anchor_index = 0;
+        state.escort_has_moved = false;
     }
     let state = units.entry(anchor).or_default();
     state.escort = Some(EscortMembership::Anchor { companions });
@@ -430,8 +497,29 @@ impl Link {
             anchor,
             newcomer,
             incumbent,
+            selected,
+            target,
             members,
         } = self;
+        if rules.id == STOCK_RULESET_ID {
+            let retained = group(game, incumbent);
+            let moved = retained.map_or_else(
+                || {
+                    movement_marked(game, selected)
+                        || personal_movement_spent(rules, game, selected)
+                        || personal_movement_spent(rules, game, target)
+                },
+                |group| {
+                    group.has_moved(rules, game) || personal_movement_spent(rules, game, newcomer)
+                },
+            );
+            for member in [selected, target] {
+                game.units.get_mut(member).unwrap().resume_attention();
+            }
+            set_group(game, anchor, members);
+            set_movement_mark(game, anchor, moved);
+            return;
+        }
         let original = active_group(rules, game, incumbent);
         let already_linked = original.is_some();
         let original_provider = original.and_then(|group| movement_provider(rules, game, group));
@@ -456,7 +544,7 @@ impl Link {
 }
 
 pub(super) fn loan_after_promotion(rules: &Ruleset, game: &mut Game, id: UnitId) {
-    if game.units.get(id).is_some_and(|u| !u.movement.is_empty()) {
+    if rules.id != STOCK_RULESET_ID && game.units.get(id).is_some_and(|u| !u.movement.is_empty()) {
         lend_movement(rules, game, id, None);
     }
 }
@@ -465,11 +553,13 @@ fn clear_member(game: &mut Game, id: UnitId) {
     let state = game.systems.tactics.units.get_mut(&id).unwrap();
     state.escort = None;
     state.escort_anchor_index = 0;
+    state.escort_has_moved = false;
 }
 
-fn unlink(rules: &Ruleset, game: &mut Game, id: UnitId) {
+pub(super) fn unlink(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(group) = group(game, id) else { return };
     let mut anchor = group.anchor;
+    let moved = rules.id == STOCK_RULESET_ID && group.has_moved(rules, game);
     let remaining: Vec<_> = group
         .ordered_members()
         .filter(|&member| member != id)
@@ -477,6 +567,7 @@ fn unlink(rules: &Ruleset, game: &mut Game, id: UnitId) {
     clear_member(game, id);
     if let [peer] = remaining.as_slice() {
         clear_member(game, *peer);
+        anchor = *peer;
     } else {
         if id == anchor {
             anchor = remaining
@@ -491,6 +582,7 @@ fn unlink(rules: &Ruleset, game: &mut Game, id: UnitId) {
         }
         set_group(game, anchor, remaining);
     }
+    set_movement_mark(game, anchor, moved);
 }
 
 pub fn detach_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {

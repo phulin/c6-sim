@@ -227,6 +227,47 @@ fn railroad_passage_spends_per_edge_for_every_escort_member() {
 }
 
 #[test]
+fn railroad_passage_uses_group_allowance_when_the_selected_member_is_exhausted() {
+    let (mut sim, line) = fixture();
+    let provider = add(&mut sim, ACTOR, "keshig", line[0]);
+    let builder = add(&mut sim, ACTOR, "builder", line[0]);
+    let support = add(&mut sim, ACTOR, "battering_ram", line[0]);
+    add(&mut sim, ACTOR, "warrior", line[1]);
+    add(&mut sim, ACTOR, "builder", line[2]);
+    for plot in &line[..=3] {
+        sim.game.board.get_mut(*plot).unwrap().road = RouteTier::Railroad;
+    }
+    reveal(&mut sim, &line);
+    for civilian in [builder, support] {
+        sim.execute(
+            ACTOR,
+            Command::System(SystemCommand::Tactics(tactics::Command::LinkEscort {
+                military: provider,
+                civilian,
+            })),
+        )
+        .unwrap();
+    }
+    for (id, movement) in [(provider, Mp::ONE), (builder, Mp::ZERO)] {
+        sim.game.units.get_mut(id).unwrap().movement = movement;
+    }
+    assert_eq!(
+        sim.player_view().unwrap().plan_move_to(builder, line[3]),
+        Some(line[1..=3].to_vec())
+    );
+    move_to(&mut sim, builder, line[3]);
+    for (id, remaining) in [
+        (provider, Mp::from_quarters(1)),
+        (builder, Mp::ZERO),
+        (support, Mp::from_quarters(5)),
+    ] {
+        let member = sim.game.units.get(id).unwrap();
+        assert_eq!(member.plot, line[3]);
+        assert_eq!(member.movement, remaining);
+    }
+}
+
+#[test]
 fn zone_of_control_and_exhausting_embarkation_make_a_stack_impassable() {
     for embarked in [false, true] {
         let (mut sim, line) = fixture();

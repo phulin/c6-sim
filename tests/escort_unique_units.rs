@@ -92,7 +92,7 @@ fn linked(s: &mut Simulator, a: UnitId, b: UnitId) {
     );
 }
 #[test]
-fn keshig_lends_remaining_budget_to_support_and_relinks_without_free_distance() {
+fn keshig_moves_exhausted_support_and_relinks_without_refilling_it() {
     let mut s = fixture(false);
     let k = add(&mut s, "keshig", Mp::from_quarters(13));
     let c = add(&mut s, "battering_ram", Mp::ZERO);
@@ -102,17 +102,30 @@ fn keshig_lends_remaining_budget_to_support_and_relinks_without_free_distance() 
         query::unit_stats(&s.rules, &s.game, c).unwrap().movement,
         Mp::from_whole(4)
     );
-    assert_eq!(s.game.units.get(c).unwrap().movement, Mp::from_quarters(13));
+    assert_eq!(s.game.units.get(c).unwrap().movement, Mp::ZERO);
     let next = s.game.board.neighbors(PlotId(0))[0];
     s.game.board.get_mut(next).unwrap().hills = true;
-    s.execute(PlayerId(0), Command::MoveUnit { unit: c, to: next })
-        .unwrap();
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let command = Command::MoveUnit { unit: c, to: next };
+    let view = s.player_view().unwrap();
+    assert!(view.allows(&command).unwrap());
+    assert!(view.move_unit_destinations(c).contains(&next));
+    assert_eq!(
+        view.move_unit_remaining(c, next),
+        Some(Mp::from_quarters(5))
+    );
+    assert_eq!(
+        view.move_unit_remaining(k, next),
+        Some(Mp::from_quarters(5))
+    );
+    let outcome = s.execute(PlayerId(0), command).unwrap().movement.unwrap();
+    assert_eq!(outcome.remaining, Some(Mp::from_quarters(5)));
     assert_eq!(s.game.units.get(k).unwrap().movement, Mp::from_quarters(5));
-    assert_eq!(s.game.units.get(c).unwrap().movement, Mp::from_quarters(5));
+    assert_eq!(s.game.units.get(c).unwrap().movement, Mp::ZERO);
     for _ in 0..3 {
         order(&mut s, Tactical::UnlinkEscort { unit: c });
         linked(&mut s, k, c);
-        assert_eq!(s.game.units.get(c).unwrap().movement, Mp::from_quarters(5));
+        assert_eq!(s.game.units.get(c).unwrap().movement, Mp::ZERO);
     }
     let third = s
         .game
@@ -126,9 +139,265 @@ fn keshig_lends_remaining_budget_to_support_and_relinks_without_free_distance() 
     s.execute(PlayerId(0), Command::MoveUnit { unit: k, to: third })
         .unwrap();
     assert_eq!(s.game.units.get(k).unwrap().movement, Mp::from_quarters(4));
-    assert_eq!(s.game.units.get(c).unwrap().movement, Mp::from_quarters(4));
+    assert_eq!(s.game.units.get(c).unwrap().movement, Mp::ZERO);
     assert_eq!(s.game.rng, rng);
 }
+#[test]
+fn formation_mobility_uses_the_providers_effective_movement_after_an_attack() {
+    let mut s = fixture(false);
+    let actor = PlayerId(0);
+    let provider = add(&mut s, "keshig", Mp::from_whole(4));
+    let civilian = add(&mut s, "builder", Mp::from_whole(2));
+    linked(&mut s, provider, civilian);
+    let to = s.game.board.neighbors(PlotId(0))[0];
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let command = Command::MoveUnit { unit: civilian, to };
+    assert!(s.validate(actor, &command).is_ok());
+
+    let unit = s.game.units.get_mut(provider).unwrap();
+    unit.activity = UnitActivity::Attacked;
+    assert!(s.validate(actor, &command).is_err());
+    assert!(!s.player_view().unwrap().allows(&command).unwrap());
+    assert_eq!(
+        s.game.units.get(provider).unwrap().movement,
+        Mp::from_whole(4)
+    );
+
+    s.game
+        .units
+        .get_mut(provider)
+        .unwrap()
+        .promotions
+        .insert("elite_guard".into());
+    assert!(s.validate(actor, &command).is_ok());
+    assert!(s.player_view().unwrap().allows(&command).unwrap());
+}
+
+#[test]
+fn authored_escort_mobility_keeps_the_existing_copied_allowance() {
+    let mut s = fixture(false);
+    Arc::make_mut(&mut s.rules).id = "authored-escort".into();
+    s.game.ruleset_id = s.rules.id.clone();
+    let provider = add(&mut s, "keshig", Mp::from_whole(4));
+    let civilian = add(&mut s, "builder", Mp::ZERO);
+    linked(&mut s, provider, civilian);
+    assert_eq!(
+        s.game.units.get(civilian).unwrap().movement,
+        Mp::from_whole(4)
+    );
+    order(&mut s, Tactical::UnlinkEscort { unit: civilian });
+    assert_eq!(
+        s.game.units.get(civilian).unwrap().movement,
+        Mp::from_whole(2)
+    );
+}
+
+#[test]
+fn escort_terrain_feature_and_river_discounts_are_shared_independently() {
+    for mobility in [false, true] {
+        let mut s = fixture(false);
+        let actor = PlayerId(0);
+        let full = Mp::from_whole(2);
+        let military = add(&mut s, "warrior", full);
+        let civilian = add(&mut s, "builder", full);
+        s.game
+            .units
+            .get_mut(military)
+            .unwrap()
+            .promotions
+            .insert("alpine".into());
+        s.game
+            .units
+            .get_mut(military)
+            .unwrap()
+            .promotions
+            .insert("amphibious".into());
+        s.game
+            .units
+            .get_mut(civilian)
+            .unwrap()
+            .promotions
+            .insert("ranger".into());
+        Arc::make_mut(&mut s.rules)
+            .units
+            .get_mut("warrior")
+            .unwrap()
+            .escort_mobility = mobility;
+        let to = s.game.board.neighbors(PlotId(0))[0];
+        s.game.board.clear_rivers();
+        s.game.board.set_river(PlotId(0), to, true);
+        let tile = s.game.board.get_mut(to).unwrap();
+        tile.hills = true;
+        tile.feature = Some(Feature::Woods);
+        linked(&mut s, military, civilian);
+        c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+        let price = Mp::from_whole(if mobility { 2 } else { 5 });
+        for unit in [military, civilian] {
+            assert_eq!(
+                query::movement_cost(&s.rules, &s.game, unit, to).unwrap(),
+                price
+            );
+            assert_eq!(
+                s.player_view().unwrap().move_unit_remaining(unit, to),
+                Some(Mp::ZERO)
+            );
+        }
+        s.execute(actor, Command::MoveUnit { unit: civilian, to })
+            .unwrap();
+        assert_eq!(s.game.units.get(military).unwrap().plot, to);
+        assert_eq!(s.game.units.get(civilian).unwrap().plot, to);
+    }
+}
+
+#[test]
+fn escort_retains_moved_status_when_an_exhausted_member_leaves() {
+    let mut s = fixture(false);
+    let actor = PlayerId(0);
+    let full = Mp::from_whole(2);
+    let military = add(&mut s, "warrior", full);
+    let civilian = add(&mut s, "builder", full);
+    let support = add(&mut s, "battering_ram", full);
+    linked(&mut s, military, civilian);
+    linked(&mut s, military, support);
+    let to = s.game.board.neighbors(PlotId(0))[0];
+    let tile = s.game.board.get_mut(to).unwrap();
+    tile.hills = true;
+    tile.feature = Some(Feature::Woods);
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let command = Command::MoveUnit { unit: civilian, to };
+    assert!(s.validate(actor, &command).is_ok());
+    s.game.units.get_mut(support).unwrap().movement = Mp::ZERO;
+    order(&mut s, Tactical::UnlinkEscort { unit: support });
+    for member in [military, civilian] {
+        assert_eq!(s.game.units.get(member).unwrap().movement, full);
+    }
+    let snapshot = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    assert!(restored.validate(actor, &command).is_err());
+    assert!(!restored.player_view().unwrap().allows(&command).unwrap());
+
+    order(&mut restored, Tactical::UnlinkEscort { unit: civilian });
+    let solo = Command::MoveUnit { unit: military, to };
+    assert!(restored.validate(actor, &solo).is_err());
+    assert!(!restored.player_view().unwrap().allows(&solo).unwrap());
+    assert!(restored.validate(actor, &command).is_ok());
+}
+
+#[test]
+fn joining_wakes_only_the_ordered_pair_and_preserves_the_other_members_route() {
+    let mut s = fixture(false);
+    let actor = PlayerId(0);
+    let military = add(&mut s, "warrior", Mp::ZERO);
+    let civilian = add(&mut s, "builder", Mp::ZERO);
+    let support = add(&mut s, "battering_ram", Mp::ZERO);
+    linked(&mut s, military, civilian);
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+    let destination = s.game.board.neighbors(PlotId(0))[0];
+    s.execute(
+        actor,
+        Command::MoveTo {
+            unit: civilian,
+            destination,
+        },
+    )
+    .unwrap();
+    s.execute(actor, Command::SkipUnit { unit: military })
+        .unwrap();
+    s.execute(actor, Command::SleepUnit { unit: support })
+        .unwrap();
+    linked(&mut s, military, support);
+
+    for unit in [military, support] {
+        assert_eq!(
+            s.game.units.get(unit).unwrap().standing_order,
+            StandingOrder::None
+        );
+    }
+    assert_eq!(
+        s.game.units.get(civilian).unwrap().standing_order,
+        StandingOrder::MoveTo { destination }
+    );
+    let explore = Command::AutomateExploration { unit: civilian };
+    assert!(s.validate(actor, &explore).is_err());
+    assert!(!s.player_view().unwrap().allows(&explore).unwrap());
+    tactics::validate_state(&s.rules, &s.game).unwrap();
+}
+
+#[test]
+fn leaving_an_escort_preserves_the_route_and_other_members_waiting_order() {
+    for driver_leaves in [false, true] {
+        let mut s = fixture(false);
+        let actor = PlayerId(0);
+        let military = add(&mut s, "warrior", Mp::ZERO);
+        let civilian = add(&mut s, "builder", Mp::ZERO);
+        linked(&mut s, military, civilian);
+        c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+        let destination = s.game.board.neighbors(PlotId(0))[0];
+        s.execute(
+            actor,
+            Command::MoveTo {
+                unit: civilian,
+                destination,
+            },
+        )
+        .unwrap();
+        s.execute(actor, Command::SkipUnit { unit: military })
+            .unwrap();
+        let selected = if driver_leaves { civilian } else { military };
+        order(&mut s, Tactical::UnlinkEscort { unit: selected });
+
+        assert_eq!(
+            s.game.units.get(civilian).unwrap().standing_order,
+            StandingOrder::MoveTo { destination }
+        );
+        assert_eq!(
+            s.game.units.get(military).unwrap().standing_order,
+            StandingOrder::Hold
+        );
+        for unit in [military, civilian] {
+            assert!(tactics::escort_members(&s.game, unit).is_empty());
+        }
+    }
+}
+
+#[test]
+fn formation_embarkation_clips_personal_movement_before_charging_the_edge() {
+    for (technologies, remaining) in [
+        (&[][..], Mp::ZERO),
+        (&["square_rigging", "steam_power"][..], Mp::ONE),
+    ] {
+        let mut s = fixture(false);
+        let actor = PlayerId(0);
+        let military = add(&mut s, "keshig", Mp::from_whole(4));
+        let civilian = add(&mut s, "builder", Mp::from_whole(2));
+        s.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .extend(technologies.iter().map(|&key| key.into()));
+        linked(&mut s, military, civilian);
+        let to = s.game.board.neighbors(PlotId(0))[0];
+        s.game.board.get_mut(to).unwrap().terrain = Terrain::Coast;
+        c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+        let command = Command::MoveUnit { unit: civilian, to };
+        assert_eq!(
+            s.player_view().unwrap().move_unit_remaining(civilian, to),
+            Some(remaining)
+        );
+        assert_eq!(
+            s.execute(actor, command)
+                .unwrap()
+                .movement
+                .unwrap()
+                .remaining,
+            Some(remaining)
+        );
+        assert_eq!(s.game.units.get(military).unwrap().movement, remaining);
+        assert_eq!(s.game.units.get(civilian).unwrap().movement, Mp::ZERO);
+    }
+}
+
 #[test]
 fn jong_escorts_embarked_military_and_snapshot_keeps_action_contract() {
     let mut s = fixture(true);
@@ -274,7 +543,7 @@ fn civilian_founder_removal_detaches_without_replenishing_provider() {
     assert_eq!(s.game.units.get(k).unwrap().movement, Mp::from_quarters(11));
 }
 #[test]
-fn promotion_can_lend_movement_to_an_exhausted_companion() {
+fn promotion_provides_a_group_allowance_without_refilling_the_exhausted_companion() {
     let mut s = fixture(false);
     let actor = PlayerId(0);
     let h = add(&mut s, "horseman", Mp::ZERO);
@@ -303,9 +572,8 @@ fn promotion_can_lend_movement_to_an_exhausted_companion() {
     assert!(s.execute(actor, command.clone()).is_err());
     assert_eq!(s.snapshot_json().unwrap(), exhausted);
 
-    let spent = Mp::from_quarters(7);
-    let shared_allowance = Mp::from_whole(3);
-    s.game.units.get_mut(h).unwrap().movement = shared_allowance.spend(spent);
+    let remaining = Mp::from_quarters(5);
+    s.game.units.get_mut(h).unwrap().movement = remaining;
     s.validate(actor, &command).unwrap();
     let report = s.execute(actor, command).unwrap();
     assert_eq!(report.events, ["tactical action completed"]);
@@ -314,11 +582,16 @@ fn promotion_can_lend_movement_to_an_exhausted_companion() {
     assert_eq!(horseman.experience, 0);
     assert_eq!(horseman.activity, UnitActivity::Active);
     assert!(horseman.promotions.contains("escort_mobility"));
-    assert_eq!(horseman.movement, horseman_allowance.spend(spent));
+    assert_eq!(horseman.movement, remaining);
     assert_eq!(horseman.movement_start, Some(horseman_allowance));
     let builder = s.game.units.get(c).unwrap();
-    assert_eq!(builder.movement, horseman.movement);
-    assert_eq!(builder.movement_start, horseman.movement_start);
+    assert_eq!(builder.movement, Mp::ZERO);
+    assert_eq!(builder.movement_start, Some(Mp::from_whole(2)));
+    let to = s.game.board.neighbors(builder.plot)[0];
+    assert!(
+        s.validate(actor, &Command::MoveUnit { unit: c, to })
+            .is_ok()
+    );
     assert_eq!(tactics::free_promotion_count(&s.game, h), 0);
     assert_eq!(tactics::promotion_level(&s.game, h), 2);
 }
@@ -518,10 +791,14 @@ fn naval_escort_can_carry_embarked_combat_and_support_together() {
     let snapshot = s.snapshot_json().unwrap();
     let mut s = Simulator::from_snapshot_json(s.rules, &snapshot).unwrap();
     s.execute(actor, move_group).unwrap();
-    for member in [ship, warrior, ram] {
+    for (member, remaining) in [
+        (ship, Mp::from_whole(3)),
+        (warrior, Mp::ZERO),
+        (ram, Mp::ZERO),
+    ] {
         let moved = s.game.units.get(member).unwrap();
         assert_eq!(moved.plot, next);
-        assert_eq!(moved.movement, Mp::from_whole(3));
+        assert_eq!(moved.movement, remaining);
     }
 }
 

@@ -1,13 +1,19 @@
 //! Quote an occupied-tile passage without putting a unit on a transit plot.
+use super::super::attack_ended_movement;
 use super::{
     Entry, Facts, Landing, MemberStep, RouteEdge, StepCost, StepPlan, ZoneOfControlTarget,
-    cost_profile, fact_step_cost, fact_zone_of_control, member_affordability, member_cost_for,
+    cost_profile, fact_formation_transition_cap, fact_step_cost, fact_zone_of_control,
+    formation_affordability, member_affordability, member_cost_for, movement_start,
+    truth_formation_transition_cap,
 };
 use crate::{
-    MovementPoints, geography,
+    MovementPoints,
+    content::STOCK_RULESET_ID,
+    geography,
     ids::{PlotId, UnitId},
     model::{Game, PlayerKind, Unit},
     rules::{Domain, Ruleset},
+    tactics,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -15,27 +21,133 @@ struct MemberBudget {
     remaining: MovementPoints,
     allowance: Option<MovementPoints>,
     ignores_hills: bool,
+    attack_ended_movement: bool,
 }
 
 impl MemberBudget {
-    fn after(mut self, cost: StepCost, delta: i32) -> Option<Self> {
+    fn effective(self) -> MovementPoints {
+        if self.attack_ended_movement {
+            MovementPoints::ZERO
+        } else {
+            self.remaining
+        }
+    }
+
+    fn after(mut self, cost: StepCost, delta: i32, has_moved: bool) -> Option<Self> {
         if self.remaining.is_empty() {
             return None;
         }
         let budget = self.remaining.with_whole_bonus(delta);
         self.allowance = self.allowance.map(|full| full.with_whole_bonus(delta));
-        if member_affordability(Some(cost), budget, self.allowance)
-            != super::Affordability::Affordable
-        {
+        let affordability = if has_moved {
+            formation_affordability(Some(cost), budget, true)
+        } else {
+            member_affordability(Some(cost), budget, self.allowance)
+        };
+        if affordability != super::Affordability::Affordable {
             return None;
         }
         self.remaining = cost.remaining(budget);
         Some(self)
     }
+
+    fn charge(self, cost: StepCost, delta: i32, cap: Option<MovementPoints>) -> Self {
+        let remaining = self.remaining.with_whole_bonus(delta);
+        Self {
+            remaining: cost.remaining_after_cap(remaining, cap),
+            allowance: self.allowance.map(|full| full.with_whole_bonus(delta)),
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct TransitBudget([MemberBudget; 3]);
+pub(crate) struct TransitBudget {
+    members: [MemberBudget; 3],
+    formation_has_moved: bool,
+}
+
+fn stock_group<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    id: UnitId,
+) -> Option<tactics::EscortGroup<'a>> {
+    if rules.id == STOCK_RULESET_ID {
+        tactics::active_escort(rules, game, id)
+    } else {
+        None
+    }
+}
+
+fn has_moved(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+    rules.id == STOCK_RULESET_ID
+        && stock_group(rules, game, id).map_or_else(
+            || tactics::escort_movement_marked(game, id),
+            |group| group.has_moved(rules, game),
+        )
+}
+
+impl TransitBudget {
+    fn can_continue(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        group: Option<tactics::EscortGroup<'_>>,
+        index: impl Fn(UnitId) -> usize,
+        len: usize,
+    ) -> bool {
+        if let Some(group) = group {
+            !group
+                .movement_allowance(rules, game, |id| self.members[index(id)].effective())
+                .is_empty()
+        } else {
+            self.members[..len]
+                .iter()
+                .all(|budget| !budget.remaining.is_empty())
+        }
+    }
+
+    fn charge(
+        &mut self,
+        rules: &Ruleset,
+        game: &Game,
+        group: Option<tactics::EscortGroup<'_>>,
+        index: impl Fn(UnitId) -> usize,
+        len: usize,
+        cost: StepCost,
+        delta: i32,
+        cap: impl Fn(usize) -> Option<MovementPoints>,
+    ) -> Option<()> {
+        let budgets = &mut self.members[..len];
+        if let Some(group) = group {
+            let remaining =
+                group.movement_allowance(rules, game, |id| budgets[index(id)].effective());
+            let adjusted = group.movement_allowance(rules, game, |id| {
+                let budget = budgets[index(id)];
+                if budget.attack_ended_movement {
+                    MovementPoints::ZERO
+                } else {
+                    budget.remaining.with_whole_bonus(delta)
+                }
+            });
+            if remaining.is_empty()
+                || formation_affordability(Some(cost), adjusted, self.formation_has_moved)
+                    != super::Affordability::Affordable
+            {
+                return None;
+            }
+            for (index, budget) in budgets.iter_mut().enumerate() {
+                *budget = budget.charge(cost, delta, cap(index));
+            }
+            self.formation_has_moved = true;
+        } else {
+            for budget in budgets {
+                *budget = budget.after(cost, delta, self.formation_has_moved)?;
+            }
+        }
+        Some(())
+    }
+}
 
 pub(crate) fn route_transit_budget(
     rules: &Ruleset,
@@ -44,9 +156,16 @@ pub(crate) fn route_transit_budget(
     origin: PlotId,
     refreshed: bool,
 ) -> Option<TransitBudget> {
-    let mut budget = TransitBudget::default();
-    for (slot, (id, unit)) in budget.0.iter_mut().zip(members) {
-        let stats = facts.full_movement(rules, *id);
+    let mut budget = TransitBudget {
+        formation_has_moved: !refreshed && has_moved(rules, facts.game, members.first()?.0),
+        ..Default::default()
+    };
+    for (slot, (id, unit)) in budget.members.iter_mut().zip(members) {
+        let stats = if rules.id == STOCK_RULESET_ID && members.len() > 1 {
+            Some(crate::readiness::stored_allowance(rules, facts.game, *id))
+        } else {
+            facts.full_movement(rules, *id)
+        };
         let current_full = unit.movement_start.or(stats);
         let profile = facts.profile(rules, *id)?;
         let mut allowance = current_full;
@@ -61,6 +180,7 @@ pub(crate) fn route_transit_budget(
             remaining: if refreshed { allowance? } else { unit.movement },
             allowance,
             ignores_hills: profile.ignores_hills,
+            attack_ended_movement: !refreshed && attack_ended_movement(facts.game, *id, unit),
         };
     }
     Some(budget)
@@ -89,8 +209,8 @@ pub(crate) fn route_transit_edge(
     let wonders = || adjacent_tiles.iter().filter_map(|&tile| facts.wonder(tile));
     let mut costs = members.iter().enumerate().map(|(index, (id, unit))| {
         let mut profile = facts.profile(rules, *id)?;
-        profile.ignores_hills = budgets.0[index].ignores_hills;
-        let mut cost = fact_step_cost(rules, facts, unit, to, adjacent, || tunnel, profile)?;
+        profile.ignores_hills = budgets.members[index].ignores_hills;
+        let mut cost = fact_step_cost(rules, facts, (*id, unit, profile), to, adjacent, || tunnel)?;
         if passing_through && profile.affected_by_zone_of_control {
             let in_water = super::super::is_water(destination)
                 && (!profile.land_transition
@@ -109,16 +229,37 @@ pub(crate) fn route_transit_edge(
     for peer in costs {
         cost = cost.combine(peer?);
     }
-    for (index, ((_, unit), budget)) in members.iter().zip(&mut budgets.0).enumerate() {
-        *budget = budget.after(cost, delta)?;
-        if passing_through {
-            if budget.remaining.is_empty()
-                || route_forced_stop(rules, facts, unit, to, embarked & (1 << index) != 0)
-            {
+    let cost = cost.with_tunnel()?;
+    let group = stock_group(rules, facts.game, members[0].0);
+    budgets.charge(
+        rules,
+        facts.game,
+        group,
+        |id| members.iter().position(|(peer, _)| *peer == id).unwrap(),
+        members.len(),
+        cost,
+        delta,
+        |index| {
+            let (id, unit) = &members[index];
+            fact_formation_transition_cap(rules, facts, *id, unit, to, embarked & (1 << index) != 0)
+        },
+    )?;
+    if passing_through {
+        for (index, ((_, unit), budget)) in members.iter().zip(&mut budgets.members).enumerate() {
+            if route_forced_stop(rules, facts, unit, to, embarked & (1 << index) != 0) {
                 return None;
             }
             budget.ignores_hills |=
                 geography::entry_hill_discount(&rules.units[unit.kind.as_str()], wonders());
+        }
+        if !budgets.can_continue(
+            rules,
+            facts.game,
+            group,
+            |id| members.iter().position(|(peer, _)| *peer == id).unwrap(),
+            members.len(),
+        ) {
+            return None;
         }
     }
     Some((budgets, cost.price))
@@ -169,13 +310,24 @@ pub(crate) fn prepare_transit(
         .iter()
         .map(|&id| {
             let mut unit = game.units.get(id)?.clone();
-            unit.movement_start = unit
-                .movement_start
-                .or_else(|| super::super::unit_stats(rules, game, id).map(|s| s.movement));
+            unit.movement_start = movement_start(rules, game, id, &unit);
             Some((id, unit, cost_profile(rules, game, id)?))
         })
         .collect::<Option<Vec<_>>>()
         .ok_or(first)?;
+    let stock_group = group.filter(|_| rules.id == STOCK_RULESET_ID);
+    let mut budgets = TransitBudget {
+        formation_has_moved: has_moved(rules, game, id),
+        ..Default::default()
+    };
+    for (budget, (id, unit, profile)) in budgets.members.iter_mut().zip(&members) {
+        *budget = MemberBudget {
+            remaining: unit.movement,
+            allowance: unit.movement_start,
+            ignores_hills: profile.ignores_hills,
+            attack_ended_movement: attack_ended_movement(game, *id, unit),
+        };
+    }
     let mut through = Vec::with_capacity(path.len() - 1);
     for (index, &to) in path.iter().enumerate() {
         let passing_through = index + 1 < path.len();
@@ -199,19 +351,35 @@ pub(crate) fn prepare_transit(
         let lead = &members[0].1;
         let delta = crate::congress::emergency_movement_bonus(game, lead.owner, to)
             - crate::congress::emergency_movement_bonus(game, lead.owner, lead.plot);
-        for (id, unit, profile) in &mut members {
-            let budget = MemberBudget {
-                remaining: unit.movement,
-                allowance: unit.movement_start,
-                ignores_hills: profile.ignores_hills,
-            };
-            let adjusted = budget.after(cost.ok_or(to)?, delta).ok_or(to)?;
+        let index_of = |id| participants.iter().position(|&peer| peer == id).unwrap();
+        budgets
+            .charge(
+                rules,
+                game,
+                stock_group,
+                index_of,
+                members.len(),
+                cost.and_then(StepCost::with_tunnel).ok_or(to)?,
+                delta,
+                |index| {
+                    let (id, unit, _) = &members[index];
+                    let embarked = crate::bridges::embarked_after(rules, game, unit, to);
+                    truth_formation_transition_cap(rules, game, *id, unit, to, embarked)
+                },
+            )
+            .ok_or(to)?;
+        if passing_through
+            && !budgets.can_continue(rules, game, stock_group, index_of, members.len())
+        {
+            return Err(to);
+        }
+        for ((id, unit, profile), adjusted) in members.iter_mut().zip(budgets.members) {
             unit.movement = adjusted.remaining;
             unit.movement_start = adjusted.allowance;
             unit.embarked = crate::bridges::embarked_after(rules, game, unit, to);
             unit.plot = to;
             if passing_through {
-                if unit.movement.is_empty() || forced_stop(rules, game, *id, unit, to) {
+                if forced_stop(rules, game, *id, unit, to) {
                     return Err(to);
                 }
                 if !profile.ignores_hills {

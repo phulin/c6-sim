@@ -339,33 +339,32 @@ impl<'a> Facts<'a> {
     }
 
     pub fn movement_delta(self, owner: PlayerId, from: &Plot, to: &Plot) -> Option<i32> {
-        let Self { game, .. } = self;
+        Some(self.movement_bonus(owner, to) - self.movement_bonus(owner, from))
+    }
 
-        let bonus = |plot: &Plot| {
-            game.systems
-                .congress
-                .competitions
-                .iter()
-                .filter(|c| {
-                    c.announced
-                        && c.started
-                        && !c.resolved
-                        && c.deadline > game.turn
-                        && c.responses.get(&owner) == Some(&true)
-                        && c.kind.aggressor() == plot.owner
-                })
-                .map(|c| {
-                    c.kind
-                        .armed()
-                        .map_or(0, crate::congress::ArmedKind::active_movement)
-                })
-                .sum::<i32>()
-        };
-        Some(if game.players.get(owner).is_some_and(|p| p.alive) {
-            bonus(to) - bonus(from)
-        } else {
-            0
-        })
+    pub(super) fn movement_bonus(self, owner: PlayerId, plot: &Plot) -> i32 {
+        let Self { game, .. } = self;
+        if !game.players.get(owner).is_some_and(|p| p.alive) {
+            return 0;
+        }
+        game.systems
+            .congress
+            .competitions
+            .iter()
+            .filter(|c| {
+                c.announced
+                    && c.started
+                    && !c.resolved
+                    && c.deadline > game.turn
+                    && c.responses.get(&owner) == Some(&true)
+                    && c.kind.aggressor() == plot.owner
+            })
+            .map(|c| {
+                c.kind
+                    .armed()
+                    .map_or(0, crate::congress::ArmedKind::active_movement)
+            })
+            .sum::<i32>()
     }
 
     pub(super) fn projects_zoc(
@@ -452,7 +451,7 @@ impl<'a> Navigation<'a> {
 
     pub(crate) fn destinations(&self) -> Vec<PlotId> {
         let query = self.query;
-        if query.unit.movement.is_empty() {
+        if !query.has_movement() {
             return vec![];
         }
         let adjacent = query.geometry.neighbors(query.unit.plot);
@@ -475,10 +474,7 @@ impl<'a> Navigation<'a> {
 
     fn assess(&self, to: PlotId, quote_remaining: bool) -> StepAssessment {
         let query = self.query;
-        if query.unit.movement.is_empty()
-            || query.geometry.hex(to).is_none()
-            || query.unit.plot == to
-        {
+        if !query.has_movement() || query.geometry.hex(to).is_none() || query.unit.plot == to {
             return StepAssessment::Blocked;
         }
         query.assess(

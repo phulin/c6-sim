@@ -426,7 +426,12 @@ pub fn experience_percent(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
 }
 
 pub fn movement_bonus(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
-    let Some(u) = g.units.get(id) else { return 0 };
+    g.units.get(id).map_or(0, |unit| {
+        movement_bonus_for(r, g, unit, g.board.get(unit.plot))
+    })
+}
+
+pub(crate) fn movement_bonus_for(r: &Ruleset, g: &Game, u: &Unit, tile: Option<&Plot>) -> i32 {
     let mut n = 0;
     if u.embarked
         && (owns(r, g, u.owner, Trait::Mana)
@@ -443,18 +448,14 @@ pub fn movement_bonus(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
         n += 2;
     }
     if owns(r, g, u.owner, Trait::DriveAggressors)
-        && g.board.get(u.plot).is_some_and(|t| {
+        && tile.is_some_and(|t| {
             matches!(
                 t.feature,
                 Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
             )
         })
     {
-        n += if g
-            .board
-            .get(u.plot)
-            .is_some_and(|t| t.owner == Some(u.owner))
-        {
+        n += if tile.is_some_and(|t| t.owner == Some(u.owner)) {
             2
         } else {
             1
