@@ -20,7 +20,10 @@ fn fixture() -> (Ruleset, Game) {
 }
 
 fn fixture_with_barbarians(barbarians: bool) -> (Ruleset, Game) {
-    let rules = stock_ruleset();
+    fixture_with_rules(stock_ruleset(), barbarians)
+}
+
+fn fixture_with_rules(rules: Ruleset, barbarians: bool) -> (Ruleset, Game) {
     let mut game = new_game(
         &rules,
         GameConfig {
@@ -82,9 +85,9 @@ fn moments(game: &Game, actor: PlayerId) -> Vec<(HistoricMoment, i32)> {
 }
 #[test]
 fn authored_offers_require_acceptance_and_gold_outlasts_shorter_directional_access() {
-    let (mut rules, mut game) = fixture();
+    let mut rules = stock_ruleset();
     rules.id = "authored-deal-duration".into();
-    game.ruleset_id = rules.id.clone();
+    let (rules, mut game) = fixture_with_rules(rules, false);
     game.turn = 1;
     let a = PlayerId(0);
     let b = PlayerId(1);

@@ -125,6 +125,7 @@ fn authored_lease_rules(sim: &mut Simulator) {
     let rules = Arc::make_mut(&mut sim.rules);
     rules.id = "authored-luxury-cancellation".into();
     sim.game.ruleset_id = rules.id.clone();
+    sim.game.systems.geography.river_names.clear();
 }
 
 fn accept(sim: &mut Simulator, target: u32, id: u32) {

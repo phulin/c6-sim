@@ -2799,7 +2799,7 @@ fn stock_gold_per_turn_checks_registered_installments_in_the_next_offer() {
     let recipient = PlayerId(1);
     stock_deal_income(&mut game, payer, 500);
     let rules = Arc::new(rules);
-    let budget = |game| {
+    let budget = |game: &Game| {
         let view = decision_fixture(&rules, game, payer);
         view.player_view().unwrap().diplomatic_terms_budget()
     };
@@ -2815,10 +2815,9 @@ fn stock_gold_per_turn_checks_registered_installments_in_the_next_offer() {
         30,
     );
     assert_eq!(budget(&game).gold_per_turn_limit, Some(0));
-    let mut game = game;
     game.turn = 30;
     assert_eq!(budget(&game).gold_per_turn_limit, Some(0));
-    let mut sim = Simulator::new(rules, game).unwrap();
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
     sim.game.active_player = recipient;
     super::owner_activation::next_activation(&mut sim, recipient);
     assert!(sim.game.systems.diplomacy.gold_installments.is_empty());
