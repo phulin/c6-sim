@@ -1731,7 +1731,7 @@ fn accepted_war_obligations_use_complete_war_lifecycle_and_preserve_peace_locks(
         .unwrap()
         .resources
         .insert("silk".into(), 1);
-    stock_deal_income(&mut g, PlayerId(0), 300);
+    stock_deal_income(&r, &mut g, PlayerId(0), 300);
     deal(
         &r,
         &mut g,
@@ -2207,7 +2207,7 @@ fn negotiated_ranges_and_proposals_use_saved_speed() {
         (GameSpeed::Marathon, 30, 90),
     ] {
         let (r, mut g) = fixture_at_speed(speed);
-        stock_deal_income(&mut g, actor, 300);
+        stock_deal_income(&r, &mut g, actor, 300);
         let g = serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
         let sim = decision_fixture(&r, &g, actor);
         let before = sim.snapshot_json().unwrap();
@@ -2286,7 +2286,7 @@ fn epic_deal_gold_expires_after_30_turns_and_preserves_longer_open_borders() {
     g.turn = 1;
     let sender = PlayerId(0);
     let receiver = PlayerId(1);
-    let income_city = stock_deal_income(&mut g, sender, 300);
+    let income_city = stock_deal_income(&r, &mut g, sender, 300);
     g.players.get_mut(sender).unwrap().gold = 3_000;
     let initial_receiver_gold = g.players.get(receiver).unwrap().gold;
     let proposal = |gold_per_turn| Command::Propose {
@@ -2407,7 +2407,7 @@ fn check_unrelated_player_expiration(open_borders: bool) {
     let first = PlayerId(0);
     let payer = PlayerId(1);
     let recipient = PlayerId(2);
-    let income_city = stock_deal_income(&mut game, payer, 300);
+    let income_city = stock_deal_income(&rules, &mut game, payer, 300);
     act(
         &rules,
         &mut game,
@@ -2677,7 +2677,7 @@ mod government_fixture;
 fn stock_installment_receipts_are_suspended_during_the_recipients_anarchy() {
     let (r, mut g) = fixture();
     g.turn = 1;
-    let income_city = stock_deal_income(&mut g, PlayerId(0), 300);
+    let income_city = stock_deal_income(&r, &mut g, PlayerId(0), 300);
     government_fixture::enter(&r, &mut g, PlayerId(1));
     let before_a = g.players.get(PlayerId(0)).unwrap().gold;
     let before_b = g.players.get(PlayerId(1)).unwrap().gold;
@@ -2708,7 +2708,7 @@ fn stock_installment_receipts_are_suspended_during_the_recipients_anarchy() {
     assert!(sim.game.players.get(PlayerId(1)).unwrap().in_anarchy());
 }
 
-fn stock_deal_income(game: &mut Game, owner: PlayerId, gold: i32) -> CityId {
+fn stock_deal_income(rules: &Ruleset, game: &mut Game, owner: PlayerId, gold: i32) -> CityId {
     use c6_sim::{
         modifier::{Condition, Effect, Modifier, Target},
         yields::Yields,
@@ -2716,9 +2716,17 @@ fn stock_deal_income(game: &mut Game, owner: PlayerId, gold: i32) -> CityId {
     let settler = game.players.get(owner).unwrap().units[0];
     let plot = game.units.get(settler).unwrap().plot;
     let id = city(game, owner.0, owner.0, plot.0);
+    let district = game.districts.insert(District {
+        city: id,
+        kind: "city_center".into(),
+        plot,
+        ..District::default()
+    });
+    c6_sim::fortifications::initialize_district(rules, game, district);
     let river = game.board.get(plot).unwrap().river;
     *game.board.get_mut(plot).unwrap() = Plot {
         city: Some(id),
+        district: Some(district),
         owner: Some(owner),
         terrain: Terrain::Grassland,
         river,
@@ -2726,6 +2734,7 @@ fn stock_deal_income(game: &mut Game, owner: PlayerId, gold: i32) -> CityId {
     };
     let city = game.cities.get_mut(id).unwrap();
     city.population = 1;
+    city.districts.push(district);
     city.modifiers.push(Modifier {
         target: Target::City,
         condition: Condition::Always,
@@ -2747,7 +2756,7 @@ fn stock_gold_per_turn_uses_current_income_and_pays_the_recipient_through_bankru
         level: c6_sim::setup::GameDifficulty::Deity,
         human_player: payer,
     });
-    let city = stock_deal_income(&mut game, payer, 500);
+    let city = stock_deal_income(&rules, &mut game, payer, 500);
     game.players.get_mut(payer).unwrap().gold = 0;
     let rules = Arc::new(rules);
     let view = decision_fixture(&rules, &game, payer);
@@ -2805,7 +2814,7 @@ fn stock_gold_per_turn_checks_registered_installments_in_the_next_offer() {
     game.turn = 1;
     let payer = PlayerId(0);
     let recipient = PlayerId(1);
-    stock_deal_income(&mut game, payer, 500);
+    stock_deal_income(&rules, &mut game, payer, 500);
     let rules = Arc::new(rules);
     let budget = |game: &Game| {
         let view = decision_fixture(&rules, game, payer);
@@ -2882,7 +2891,7 @@ fn stock_ongoing_deal_survives_elimination_and_expires_at_a_third_partys_checkpo
     let outsider = PlayerId(0);
     let payer = PlayerId(1);
     let recipient = PlayerId(2);
-    let income_city = stock_deal_income(&mut game, payer, 300);
+    let income_city = stock_deal_income(&rules, &mut game, payer, 300);
     game.players
         .get_mut(payer)
         .unwrap()
@@ -2913,9 +2922,11 @@ fn stock_ongoing_deal_survives_elimination_and_expires_at_a_third_partys_checkpo
         },
     );
     // Remove the fixture income source so normal last-unit defeat can run.
-    let plot = game.cities.remove(income_city).unwrap().plot;
-    let tile = game.board.get_mut(plot).unwrap();
+    let city = game.cities.remove(income_city).unwrap();
+    game.districts.remove(city.districts[0]);
+    let tile = game.board.get_mut(city.plot).unwrap();
     tile.city = None;
+    tile.district = None;
     tile.owner = None;
     let player = game.players.get_mut(payer).unwrap();
     player.cities.clear();
@@ -2924,6 +2935,7 @@ fn stock_ongoing_deal_survives_elimination_and_expires_at_a_third_partys_checkpo
     game.active_player = payer;
     d::enact_war_obligation(&mut game, payer, recipient).unwrap();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    configuration_fixture::repair(&mut sim, payer);
     for unit in units {
         sim.execute(payer, c6_sim::Command::DisbandUnit { unit })
             .unwrap();
