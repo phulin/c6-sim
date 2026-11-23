@@ -720,6 +720,7 @@ fn scheduled_special_session_never_supplies_policy_votes() {
     let view = sim.player_view().unwrap();
     assert_eq!(view.player(), PlayerId(1));
     assert!(view.optional_congress_options().is_empty());
+    assert_eq!(view.congress_resolution(0), None);
     assert!(!view.allows(&proposal).unwrap());
     assert_eq!(
         view.congress_options()

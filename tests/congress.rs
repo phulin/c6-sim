@@ -261,6 +261,17 @@ fn checked_ballots_use_current_favor_and_settle_in_agenda_order() {
         assert_eq!(sim.snapshot_json().unwrap(), before);
     };
 
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.congress_resolution(0),
+        Some(Resolution::DiplomaticVictory)
+    );
+    assert_eq!(
+        view.congress_resolution(1),
+        Some(Resolution::MercenaryCompanies)
+    );
+    assert_eq!(view.congress_resolution(usize::MAX), None);
+
     reject(&mut sim, Command::Abstain { agenda: usize::MAX });
     reject(&mut sim, ballot(1, Side::B, Target::Player(actor), 2));
     let gold = Target::Currency("gold".into());
@@ -279,12 +290,22 @@ fn checked_ballots_use_current_favor_and_settle_in_agenda_order() {
         })
     );
     assert_eq!(sim.game.players.get(actor).unwrap().diplomatic_favor, 0);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    assert_eq!(
+        view.congress_resolution(0),
+        Some(Resolution::DiplomaticVictory)
+    );
+    assert_eq!(view.congress_resolution(1), None);
     reject(&mut sim, Command::Abstain { agenda: 1 });
     reject(&mut sim, ballot(0, Side::A, Target::Player(actor), 2));
 
     let report = submit(&mut sim, ballot(0, Side::A, Target::Player(actor), 1)).unwrap();
     let congress = &sim.game.systems.congress;
     assert!(congress.session.is_none());
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.congress_resolution(0), None);
+    assert_eq!(view.congress_resolution(1), None);
     assert_eq!(
         congress
             .history
@@ -1069,6 +1090,8 @@ fn old_snapshot_preserves_normal_activations_and_previously_cast_ballots() {
     let mut sim = Simulator::from_snapshot_json(sim.rules, &old.to_string()).unwrap();
     assert_eq!(sim.game.active_player, actors[1]);
     assert_eq!(sim.game.phase, Phase::Decisions);
+    assert!(sim.game.systems.congress.session.is_some());
+    assert_eq!(sim.player_view().unwrap().congress_resolution(0), None);
     assert_eq!(
         sim.game.players.get(actors[0]).unwrap().diplomatic_favor,
         990
@@ -1080,6 +1103,10 @@ fn old_snapshot_preserves_normal_activations_and_previously_cast_ballots() {
     assert_eq!(sim.game.active_player, actors[1]);
     assert_eq!(sim.game.turn, 30);
     assert_eq!(sim.game.phase, Phase::WorldCongress(VotingSession::Regular));
+    assert_eq!(
+        sim.player_view().unwrap().congress_resolution(0),
+        Some(Resolution::DiplomaticVictory)
+    );
     assert_eq!(
         sim.game.systems.congress.session.as_ref().unwrap().agenda[0]
             .ballots
