@@ -531,7 +531,7 @@ pub(crate) fn prepare(
             mission, district, ..
         } => {
             let (city, owner) =
-                assessment::Assessment::truth(game, actor, id).start(*mission, *district)?;
+                assessment::Assessment::truth(rules, game, actor, id).start(*mission, *district)?;
             if *mission == Mission::SiphonFunds {
                 let target = district
                     .and_then(|id| game.districts.get(id))

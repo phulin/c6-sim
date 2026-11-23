@@ -230,8 +230,7 @@ pub(crate) fn transfer_unit(
         game.systems.npc.units.remove(&unit);
         game.systems.npc.captives.remove(&unit);
     }
-    let state = game.units.get_mut(unit).unwrap();
-    state.owner = recipient;
+    let state = game.units.transfer_owner(unit, recipient).unwrap();
     state.standing_order = StandingOrder::None;
     if matches!(transfer, UnitTransfer::Exhaust) {
         state.mark_activity();

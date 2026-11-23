@@ -113,7 +113,7 @@ fn spy_options<'a>(
                         .map(|d| Some(d.district)),
                 );
             for district in candidates {
-                if assessment.start(definition.mission, district).is_ok() {
+                if assessment.can_offer(definition.mission, district) {
                     starts.push(Command::Start {
                         spy: id,
                         mission: definition.mission,
@@ -185,7 +185,7 @@ impl<'a> Borrowed<'a> {
     }
 
     fn assessment(&self, id: UnitId, spy: Option<&'a Spy>) -> assessment::Assessment<'a> {
-        assessment::Assessment::borrowed(self.game, self.actor, self.player, id, spy)
+        assessment::Assessment::borrowed(self.rules, self.game, self.actor, self.player, id, spy)
     }
 
     pub(crate) fn ids(&self) -> BTreeSet<UnitId> {

@@ -72,15 +72,67 @@ pub(super) fn target_plot(game: &Game, city: CityId, target: Option<DistrictId>)
     }
 }
 
-/// All operational guards that cover the target, in stable unit order, with their effective rank.
-pub(super) fn covering_counterspies(
+/// Select the guard and its contribution to the mission's needed roll.
+pub(super) fn counterspy(rules: &Ruleset, game: &Game, op: &Operation) -> Option<(UnitId, i32)> {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return authored_counterspy(game, op.city, op.district);
+    }
+    let plot = target_plot(game, op.city, op.district)?;
+    let owner = game.board.get(plot)?.owner?;
+    game.units
+        .ids_for_owner_in_slot_order(owner)
+        .find_map(|id| {
+            let unit = game.units.get(id)?;
+            if unit.owner != owner || unit.kind != "spy" || unit.hp <= 0 {
+                return None;
+            }
+            let spy = game.systems.espionage.spies.get(&id)?;
+            let MissionState::Active {
+                city,
+                owner: host,
+                mission: Mission::Counterspy,
+                district,
+                ..
+            } = spy.status
+            else {
+                return None;
+            };
+            if spy.owner != owner || host != owner {
+                return None;
+            }
+            // An active order keeps covering its plot until it finishes on the owner's turn.
+            let guarded = target_plot(game, city, district)?;
+            let adjacent = game.board.distance(plot, guarded)? < 2;
+            let surveillance = spy.promotions.contains(&Promotion::Surveillance);
+            if !adjacent && !(surveillance && city == op.city) {
+                return None;
+            }
+            let seduction = matches!(
+                op.mission,
+                Mission::DisruptRocketry
+                    | Mission::GreatWorkHeist
+                    | Mission::RecruitPartisans
+                    | Mission::SabotageProduction
+                    | Mission::SiphonFunds
+                    | Mission::StealTechBoost
+            ) && spy.promotions.contains(&Promotion::Seduction);
+            let strength = if op.mission == Mission::FabricateScandal {
+                0
+            } else {
+                3 + i32::from(spy.level)
+                    + i32::from(adjacent && surveillance)
+                    + 2 * i32::from(seduction)
+            };
+            Some((id, strength))
+        })
+}
+
+fn authored_counterspy(
     game: &Game,
     city: CityId,
     target: Option<DistrictId>,
-) -> Vec<(UnitId, i32)> {
-    let Some(plot) = target_plot(game, city, target) else {
-        return vec![];
-    };
+) -> Option<(UnitId, i32)> {
+    let plot = target_plot(game, city, target)?;
     game.systems
         .espionage
         .spies
@@ -123,7 +175,7 @@ pub(super) fn covering_counterspies(
                 + i32::from(adjacent && surveillance);
             Some((id, strength))
         })
-        .collect()
+        .max_by_key(|&(id, level)| (level, std::cmp::Reverse(id)))
 }
 
 pub(super) fn actual_defense(rules: &Ruleset, game: &Game, actor: PlayerId, op: &Operation) -> i32 {

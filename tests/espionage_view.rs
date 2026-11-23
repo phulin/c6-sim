@@ -765,6 +765,67 @@ fn city_state_suzerainty_and_city_center_guard_choices_share_admission() {
 }
 
 #[test]
+fn stock_counterspy_menu_omits_occupied_plots_but_allows_explicit_assignments() {
+    let (rules, mut game, spy, home, _, _) = fixture();
+    let actor = PlayerId(0);
+    establish(&rules, &mut game, spy, home);
+    let center_plot = game.cities.get(home).unwrap().plot;
+    let center = game.board.get(center_plot).unwrap().district.unwrap();
+    game.districts.get_mut(center).unwrap().pillaged = true;
+    let guard = |spy, district| Command::Start {
+        spy,
+        mission: Mission::Counterspy,
+        district,
+    };
+    assert!(choices(&rules, &game, actor).contains(&guard(spy, Some(center))));
+    assert!(!choices(&rules, &game, actor).contains(&guard(spy, None)));
+
+    act(&rules, &mut game, actor, guard(spy, None));
+    let second = game.units.insert(Unit {
+        owner: actor,
+        kind: "spy".into(),
+        plot: center_plot,
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(second);
+    espionage::on_player_turn(&rules, &mut game, actor);
+    game.systems
+        .espionage
+        .spies
+        .get_mut(&second)
+        .unwrap()
+        .status = MissionState::Ready {
+        city: home,
+        owner: actor,
+    };
+    let MissionState::Active { due, .. } = game.systems.espionage.spies[&spy].status else {
+        panic!("Counterspy must be active");
+    };
+    game.turn = due;
+    let explicit = guard(second, Some(center));
+    assert!(!choices(&rules, &game, actor).contains(&explicit));
+    assert!(espionage::validate(&rules, &game, actor, &explicit).is_ok());
+    let sim = at_actor(&rules, &game, actor);
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .allows(&engine_order(explicit.clone()))
+            .unwrap()
+    );
+
+    game.systems.air.fallout.insert(center_plot, game.turn + 1);
+    assert!(espionage::validate(&rules, &game, actor, &explicit).is_err());
+    let sim = at_actor(&rules, &game, actor);
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .allows(&engine_order(explicit))
+            .unwrap()
+    );
+}
+
+#[test]
 fn many_fogged_agents_enumerate_only_mission_shaped_targets() {
     let (r, mut g, spy, _, away, district) = fixture();
     establish(&r, &mut g, spy, away);

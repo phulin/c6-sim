@@ -77,6 +77,7 @@ fn fixture_with_barbarians(
         p.capital = Some(city);
         let tile = g.board.get_mut(plot).unwrap();
         tile.city = Some(city);
+        tile.owner = Some(owner);
         tile.district = Some(center);
     }
     let p = g.players.get_mut(a).unwrap();
@@ -100,7 +101,9 @@ fn fixture_with_barbarians(
         ..Default::default()
     });
     g.cities.get_mut(away).unwrap().districts.push(district);
-    g.board.get_mut(PlotId(6)).unwrap().district = Some(district);
+    let tile = g.board.get_mut(PlotId(6)).unwrap();
+    tile.owner = Some(b);
+    tile.district = Some(district);
     (r, g, spy, home, away, district)
 }
 fn act(r: &Ruleset, g: &mut Game, actor: PlayerId, c: Command) {
@@ -1647,7 +1650,7 @@ fn defenders_reduce_actual_success_and_detection_yields_pending_choice() {
     );
     // The same roll succeeds quietly without the guard and fails with detection
     // against a Master Spy counterspying in the target district.
-    g.rng.gameplay = mission_rng(185..186);
+    g.rng.gameplay = mission_rng(200..201);
     let mut no_guard = g.clone();
     no_guard.systems.espionage.spies.remove(&defender);
     g.turn += 8;
@@ -1673,6 +1676,149 @@ fn defenders_reduce_actual_success_and_detection_yields_pending_choice() {
     assert!(matches!(
         g.systems.espionage.spies[&spy].status,
         MissionState::EscapeChoice { .. }
+    ));
+}
+
+#[test]
+fn stock_counterspy_uses_first_covering_roster_slot_and_finishes_on_interception() {
+    let (rules, mut game, spy, _, target, district) = fixture();
+    let (actor, defender) = (PlayerId(0), PlayerId(1));
+    let neighboring_plot = PlotId(7);
+    assert_eq!(game.board.distance(PlotId(6), neighboring_plot), Some(1));
+    let neighbor = game.cities.insert(City {
+        owner: defender,
+        founder: defender,
+        plot: neighboring_plot,
+        territory: [neighboring_plot].into(),
+        ..Default::default()
+    });
+    let tile = game.board.get_mut(neighboring_plot).unwrap();
+    tile.city = Some(neighbor);
+    tile.owner = Some(defender);
+    game.players
+        .get_mut(defender)
+        .unwrap()
+        .cities
+        .push(neighbor);
+
+    let reserve = game.units.insert(Unit {
+        owner: defender,
+        kind: "warrior".into(),
+        hp: 100,
+        ..Default::default()
+    });
+    let add_guard = |game: &mut Game| {
+        let id = game.units.insert(Unit {
+            owner: defender,
+            kind: "spy".into(),
+            plot: PlotId(5),
+            hp: 100,
+            ..Default::default()
+        });
+        game.players.get_mut(defender).unwrap().units.push(id);
+        id
+    };
+    let veteran = add_guard(&mut game);
+    game.units.remove(reserve).unwrap();
+    let first = add_guard(&mut game);
+    assert!(veteran < first);
+
+    establish(&rules, &mut game, spy, target);
+    act(
+        &rules,
+        &mut game,
+        actor,
+        Command::Start {
+            spy,
+            mission: Mission::SiphonFunds,
+            district: Some(district),
+        },
+    );
+    let MissionState::Active { due, .. } = game.systems.espionage.spies[&spy].status else {
+        panic!("mission must be active");
+    };
+    espionage::on_player_turn(&rules, &mut game, defender);
+    for (guard, city, guarded, level) in [
+        (first, neighbor, None, 0),
+        (veteran, target, Some(district), 2),
+    ] {
+        let agent = game.systems.espionage.spies.get_mut(&guard).unwrap();
+        agent.status = MissionState::Ready {
+            city,
+            owner: defender,
+        };
+        agent.level = level;
+        act(
+            &rules,
+            &mut game,
+            defender,
+            Command::Start {
+                spy: guard,
+                mission: Mission::Counterspy,
+                district: guarded,
+            },
+        );
+    }
+    // The first guard is still queued when the attacker settles on the same turn.
+    if let MissionState::Active { due: guard_due, .. } =
+        &mut game.systems.espionage.spies.get_mut(&first).unwrap().status
+    {
+        *guard_due = due;
+    }
+    game.turn = due;
+    let mut escapes = game.clone();
+    game.rng.gameplay = mission_rng(100..101);
+    espionage::on_player_turn(&rules, &mut game, actor);
+    assert_eq!(
+        game.systems.espionage.spies[&spy].status,
+        MissionState::Captured { captor: defender },
+    );
+    assert_eq!(game.systems.espionage.spies[&first].level, 1);
+    assert_eq!(
+        game.systems.espionage.spies[&first].status,
+        MissionState::Ready {
+            city: neighbor,
+            owner: defender
+        },
+    );
+    assert_eq!(game.systems.espionage.spies[&veteran].level, 2);
+    assert!(matches!(
+        game.systems.espionage.spies[&veteran].status,
+        MissionState::Active { .. }
+    ));
+
+    escapes.rng.gameplay = mission_rng(135..136);
+    espionage::on_player_turn(&rules, &mut escapes, actor);
+    assert_eq!(
+        escapes.systems.espionage.spies[&spy].status,
+        MissionState::EscapeChoice {
+            city: target,
+            captor: defender
+        },
+    );
+    let wire = serde_json::to_value(&escapes.systems.espionage).unwrap();
+    assert!(wire["pursuit"].get(spy.0.to_string()).is_none());
+    escapes.rng.gameplay = (0..1000)
+        .map(c6_sim::rng::Rng::new)
+        .find(|rng| (80..95).contains(&rng.clone().below(100).unwrap()))
+        .unwrap();
+    act(
+        &rules,
+        &mut escapes,
+        actor,
+        Command::Escape {
+            spy,
+            route: EscapeRoute::Foot,
+        },
+    );
+    assert_eq!(
+        escapes.systems.espionage.spies[&spy].status,
+        MissionState::Captured { captor: defender },
+    );
+    assert_eq!(escapes.systems.espionage.spies[&first].level, 0);
+    assert!(matches!(
+        escapes.systems.espionage.spies[&first].status,
+        MissionState::Active { .. }
     ));
 }
 #[test]
@@ -1952,8 +2098,10 @@ fn scandal_targets_one_ranked_rival_and_supports_city_state_deployment() {
 }
 
 #[test]
-fn interception_credit_and_chancery_science_settle_only_after_escape_choice() {
-    let (r, mut g, spy, _, away, d) = fixture();
+fn authored_pursuit_credit_and_chancery_science_settle_after_escape_choice() {
+    let (mut r, mut g, spy, _, away, d) = fixture();
+    r.id = "authored-counterspy".into();
+    g.ruleset_id = r.id.clone();
     let attacker = PlayerId(0);
     let defender = PlayerId(1);
     g.districts.get_mut(d).unwrap().kind = "campus".into();

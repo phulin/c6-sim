@@ -262,14 +262,11 @@ fn resolve_offense(
 ) -> (bool, MissionOutcome) {
     let spy = &game.systems.espionage.spies[&id];
     let actor = spy.owner;
-    let guards = covering_counterspies(game, op.city, op.district);
-    let strongest = guards
-        .iter()
-        .copied()
-        .max_by_key(|&(id, level)| (level, std::cmp::Reverse(id)));
+    let guard = counterspy(rules, game, &op);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let mut context = offensive_context(rules, game, id, spy, &op);
     context.defensive_levels = actual_defense(rules, game, actor, &op);
-    context.counterspy_levels = strongest.map_or(0, |(_, level)| level);
+    context.counterspy_levels = guard.map_or(0, |(_, level)| level);
     let outcome = outcome_table(spy, op.mission, context)
         .expect("offensive mission with a chance of failure")
         .draw(&mut game.rng.gameplay);
@@ -280,7 +277,7 @@ fn resolve_offense(
     let effect = passed.then(|| op.effect(rules, game, id)).flatten();
     let succeeded = effect.is_some();
     game.systems.espionage.siphon_estimates.remove(&id);
-    let counterspy = strongest.map(|(guard, _)| guard);
+    let counterspy = guard.filter(|_| !stock).map(|(id, _)| id);
     let pursuit = match effect {
         Some(OperationEffect::Loot(reward)) if detected => {
             Some(Pursuit::Loot { counterspy, reward })
@@ -336,6 +333,9 @@ fn resolve_offense(
         }
     }
     if outcome.intercepted() {
+        if stock && let Some((guard, _)) = guard {
+            reward_counterspy(game, guard);
+        }
         capture_or_kill(rules, game, id, op.owner, outcome == MissionOutcome::Killed);
     } else {
         let spy = game.systems.espionage.spies.get_mut(&id).unwrap();
@@ -352,6 +352,14 @@ fn resolve_offense(
         };
     }
     (succeeded, outcome)
+}
+
+fn reward_counterspy(game: &mut Game, id: UnitId) {
+    let MissionState::Active { city, owner, .. } = game.systems.espionage.spies[&id].status else {
+        unreachable!("the selected Counterspy has an active assignment");
+    };
+    award_experience(game, id);
+    game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Ready { city, owner };
 }
 
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {

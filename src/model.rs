@@ -1287,7 +1287,33 @@ pub struct Unit {
 pub struct UnitStore {
     store: Store<UnitId, Shared<StoredUnit>>,
     last_plot_entry: u64,
+    owner_rosters: Shared<BTreeMap<PlayerId, Shared<OwnerUnitRoster>>>,
     names: Option<Arc<UnitTypeNames>>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct OwnerUnitRoster {
+    slots: Vec<Option<UnitId>>,
+    released: Vec<usize>,
+}
+
+impl OwnerUnitRoster {
+    fn insert(&mut self, id: UnitId) {
+        if let Some(slot) = self.released.pop() {
+            self.slots[slot] = Some(id);
+        } else {
+            self.slots.push(Some(id));
+        }
+    }
+
+    fn remove(&mut self, id: UnitId) -> bool {
+        let Some(slot) = self.slots.iter().position(|&slot| slot == Some(id)) else {
+            return false;
+        };
+        self.slots[slot] = None;
+        self.released.push(slot);
+        true
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1328,10 +1354,14 @@ impl Serialize for UnitStore {
             }
         }
 
-        let mut saved = serializer.serialize_struct("UnitStore", 3)?;
+        let has_rosters = !self.owner_rosters.is_empty();
+        let mut saved = serializer.serialize_struct("UnitStore", 3 + usize::from(has_rosters))?;
         saved.serialize_field("slots", &Slots(&self.store))?;
         saved.serialize_field("last_plot_entry", &self.last_plot_entry)?;
         saved.serialize_field("plot_entries", &PlotEntries(&self.store))?;
+        if has_rosters {
+            saved.serialize_field("owner_rosters", &self.owner_rosters)?;
+        }
         saved.end()
     }
 }
@@ -1374,12 +1404,15 @@ impl<'de> Deserialize<'de> for UnitStore {
             last_plot_entry: u64,
             #[serde(default, deserialize_with = "deserialize_plot_entries")]
             plot_entries: BTreeMap<UnitId, PlotEntry>,
+            #[serde(default)]
+            owner_rosters: Option<BTreeMap<PlayerId, Shared<OwnerUnitRoster>>>,
         }
 
         let Saved {
             mut store,
             last_plot_entry,
             plot_entries,
+            owner_rosters,
         } = Saved::deserialize(deserializer)?;
         // Leave room for future placements even in a snapshot with an authored counter.
         if last_plot_entry > i64::MAX as u64 {
@@ -1408,11 +1441,25 @@ impl<'de> Deserialize<'de> for UnitStore {
                 return Err(serde::de::Error::custom("invalid unit plot entry order"));
             }
         }
-        Ok(Self {
+        let owner_rosters = owner_rosters.unwrap_or_else(|| {
+            // Older snapshots have no owner information for tombstoned units.
+            // Allocate their live units in stable ID order.
+            let mut rosters: BTreeMap<PlayerId, Shared<OwnerUnitRoster>> = BTreeMap::new();
+            for (id, slot) in store.iter() {
+                rosters.entry(slot.unit.owner).or_default().insert(id);
+            }
+            rosters
+        });
+        let units = Self {
             store,
             last_plot_entry,
+            owner_rosters: owner_rosters.into(),
             names: None,
-        })
+        };
+        if !units.owner_rosters_valid(|_| true) {
+            return Err(serde::de::Error::custom("invalid owner-local unit roster"));
+        }
+        Ok(units)
     }
 }
 
@@ -1426,7 +1473,71 @@ impl UnitStore {
             unit.kind.bind(names);
         }
         let plot_entry = Some(self.next_plot_entry(unit.plot));
-        self.store.insert(StoredUnit { unit, plot_entry }.into())
+        let owner = unit.owner;
+        let id = self.store.insert(StoredUnit { unit, plot_entry }.into());
+        self.owner_rosters.entry(owner).or_default().insert(id);
+        id
+    }
+
+    /// Occupied owner-local slots in ascending order.
+    pub(crate) fn ids_for_owner_in_slot_order(
+        &self,
+        owner: PlayerId,
+    ) -> impl Iterator<Item = UnitId> + '_ {
+        self.owner_rosters
+            .get(&owner)
+            .into_iter()
+            .flat_map(|roster| roster.slots.iter().copied().flatten())
+    }
+
+    pub(crate) fn owner_rosters_valid(&self, has_owner: impl Fn(PlayerId) -> bool) -> bool {
+        let mut seen = BTreeSet::new();
+        for (&owner, roster) in self.owner_rosters.iter() {
+            let released: BTreeSet<_> = roster.released.iter().copied().collect();
+            if !has_owner(owner)
+                || roster.slots.is_empty()
+                || released.len() != roster.released.len()
+                || released.iter().any(|&slot| slot >= roster.slots.len())
+            {
+                return false;
+            }
+            for (slot, &unit) in roster.slots.iter().enumerate() {
+                let available = released.contains(&slot);
+                match unit {
+                    Some(id)
+                        if !available
+                            && seen.insert(id)
+                            && self.get(id).is_some_and(|u| u.owner == owner) => {}
+                    None if available => {}
+                    _ => return false,
+                }
+            }
+        }
+        seen.len() == self.len()
+    }
+
+    fn release_owner_slot(&mut self, owner: PlayerId, id: UnitId) {
+        if self
+            .owner_rosters
+            .get_mut(&owner)
+            .is_some_and(|roster| roster.remove(id))
+        {
+            return;
+        }
+        // Raw fixture edits can change Unit.owner without transferring the slot.
+        self.owner_rosters
+            .values_mut()
+            .any(|roster| roster.remove(id));
+    }
+
+    pub(crate) fn transfer_owner(&mut self, id: UnitId, recipient: PlayerId) -> Option<&mut Unit> {
+        let owner = self.get(id)?.owner;
+        if owner != recipient {
+            self.release_owner_slot(owner, id);
+            self.owner_rosters.entry(recipient).or_default().insert(id);
+            self.get_mut(id).unwrap().owner = recipient;
+        }
+        self.get_mut(id)
     }
 
     /// Update a validated placement and return the unit for the caller's action bookkeeping.
@@ -1504,7 +1615,9 @@ impl UnitStore {
     }
 
     pub fn remove(&mut self, id: UnitId) -> Option<Unit> {
-        self.store.remove(id).map(|slot| slot.into_inner().unit)
+        let unit = self.store.remove(id)?.into_inner().unit;
+        self.release_owner_slot(unit.owner, id);
+        Some(unit)
     }
 
     pub(crate) fn bind_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {
@@ -2510,6 +2623,76 @@ mod plot_entry_tests {
                 .to_string()
                 .contains("duplicate plot entry for unit")
         );
+    }
+}
+
+#[cfg(test)]
+mod owner_unit_roster_tests {
+    use super::{PlayerId, Unit, UnitStore};
+
+    fn resident(owner: PlayerId) -> Unit {
+        Unit {
+            owner,
+            ..Unit::default()
+        }
+    }
+
+    #[test]
+    fn owner_unit_slots_reuse_in_release_order_and_transfer_between_rosters() {
+        let (first_owner, second_owner) = (PlayerId(0), PlayerId(1));
+        let mut units = UnitStore::new();
+        let first = units.insert(resident(first_owner));
+        let second = units.insert(resident(first_owner));
+        let third = units.insert(resident(first_owner));
+        let other = units.insert(resident(second_owner));
+        units.remove(second).unwrap();
+        units.remove(first).unwrap();
+        let snapshot = serde_json::to_value(&units).unwrap();
+        let mut units: UnitStore = serde_json::from_value(snapshot).unwrap();
+        let replacement = units.insert(resident(first_owner));
+        assert!(replacement > other);
+        assert_eq!(
+            units
+                .ids_for_owner_in_slot_order(first_owner)
+                .collect::<Vec<_>>(),
+            [replacement, third],
+        );
+        units.transfer_owner(other, first_owner).unwrap();
+        assert_eq!(
+            units
+                .ids_for_owner_in_slot_order(first_owner)
+                .collect::<Vec<_>>(),
+            [replacement, other, third],
+        );
+        assert!(
+            units
+                .ids_for_owner_in_slot_order(second_owner)
+                .next()
+                .is_none()
+        );
+        assert_eq!(units.get(other).unwrap().owner, first_owner);
+        assert!(units.owner_rosters_valid(|_| true));
+    }
+
+    #[test]
+    fn owner_unit_slots_migrate_absent_metadata_and_reject_mismatched_membership() {
+        let (first_owner, second_owner) = (PlayerId(0), PlayerId(1));
+        let mut units = UnitStore::new();
+        let first = units.insert(resident(first_owner));
+        let other = units.insert(resident(second_owner));
+        let last = units.insert(resident(first_owner));
+        let mut legacy = serde_json::to_value(&units).unwrap();
+        legacy.as_object_mut().unwrap().remove("owner_rosters");
+        let resumed: UnitStore = serde_json::from_value(legacy).unwrap();
+        assert_eq!(
+            resumed
+                .ids_for_owner_in_slot_order(first_owner)
+                .collect::<Vec<_>>(),
+            [first, last],
+        );
+        let mut malformed = serde_json::to_value(&resumed).unwrap();
+        malformed["owner_rosters"]["0"]["slots"][0] = serde_json::json!(other);
+        assert!(serde_json::from_value::<UnitStore>(malformed).is_err());
     }
 }
 

@@ -12,10 +12,11 @@ pub(super) struct Assessment<'a> {
     spy: Option<&'a Spy>,
     facts: Facts<'a>,
     control_changed: bool,
+    stock: bool,
 }
 
 impl<'a> Assessment<'a> {
-    pub(super) fn truth(game: &'a Game, actor: PlayerId, id: UnitId) -> Self {
+    pub(super) fn truth(rules: &Ruleset, game: &'a Game, actor: PlayerId, id: UnitId) -> Self {
         Self {
             actor,
             id,
@@ -30,10 +31,12 @@ impl<'a> Assessment<'a> {
                 .is_some_and(|(city, owner)| {
                     game.cities.get(city).is_none_or(|c| c.owner != owner)
                 }),
+            stock: rules.id == crate::content::STOCK_RULESET_ID,
         }
     }
 
     pub(super) fn borrowed(
+        rules: &Ruleset,
         game: &'a Game,
         actor: PlayerId,
         player: &'a Player,
@@ -52,7 +55,46 @@ impl<'a> Assessment<'a> {
                         .and_then(|map| map.observed_host(city))
                         .is_some_and(|known| known != owner)
                 }),
+            stock: rules.id == crate::content::STOCK_RULESET_ID,
         }
+    }
+
+    fn game(&self) -> &'a Game {
+        match self.facts {
+            Facts::Truth(game) | Facts::Borrowed(game, _) => game,
+        }
+    }
+
+    pub(super) fn can_offer(&self, mission: Mission, district: Option<DistrictId>) -> bool {
+        let Ok((city, _)) = self.start(mission, district) else {
+            return false;
+        };
+        if !self.stock || mission != Mission::Counterspy {
+            return true;
+        }
+        let game = self.game();
+        let Some(plot) = target_plot(game, city, district) else {
+            return false;
+        };
+        // The wire accepts a City Center alias. The menu lists its district once.
+        if district.is_none()
+            && game.cities.get(city).is_some_and(|host| {
+                host.districts.iter().any(|&id| {
+                    game.districts
+                        .get(id)
+                        .is_some_and(|district| district.plot == plot)
+                })
+            })
+        {
+            return false;
+        }
+        !game.units.ids_for_owner_in_slot_order(self.actor).any(|id| {
+            game.units.get(id).is_some_and(|unit| unit.kind == "spy" && unit.hp > 0)
+                && game.systems.espionage.spies.get(&id).is_some_and(|spy| {
+                    matches!(spy.status, MissionState::Active { city, district, mission: Mission::Counterspy, .. }
+                        if target_plot(game, city, district) == Some(plot))
+                })
+        })
     }
 
     fn host_allowed(&self, owner: PlayerId) -> bool {
@@ -112,20 +154,45 @@ impl<'a> Assessment<'a> {
         {
             return Err("mission unavailable for this host".into());
         }
+        if self.stock && mission == Mission::Counterspy {
+            let game = self.game();
+            let host = game
+                .cities
+                .get(city)
+                .filter(|host| host.owner == self.actor)
+                .ok_or("own city required")?;
+            let plot = if let Some(id) = district {
+                game.districts
+                    .get(id)
+                    .filter(|d| {
+                        d.city == city
+                            && host.districts.contains(&id)
+                            && crate::production::district_completed(d)
+                    })
+                    .map(|d| d.plot)
+                    .ok_or("own completed district required")?
+            } else {
+                host.plot
+            };
+            if crate::air::fallout_at(game, plot) {
+                return Err("Counterspy target has Fallout".into());
+            }
+            return Ok((city, owner));
+        }
+
         let duplicate = |id, spy: &Spy| {
             id != self.id
                 && spy.owner == self.actor
                 && matches!(spy.status, MissionState::Active { city: host, mission: active, district: guarded, due, .. }
                 if host == city && active == mission && due > turn && (mission != Mission::Counterspy || guarded == district))
         };
-        let assigned = match self.facts {
-            Facts::Truth(g) | Facts::Borrowed(g, _) => g
-                .systems
-                .espionage
-                .spies
-                .iter()
-                .any(|(&id, s)| duplicate(id, s)),
-        };
+        let assigned = self
+            .game()
+            .systems
+            .espionage
+            .spies
+            .iter()
+            .any(|(&id, s)| duplicate(id, s));
         if assigned {
             return Err("mission already assigned in this city".into());
         }
