@@ -5,7 +5,7 @@ use crate::{
 };
 
 impl PlayerView<'_> {
-    /// Global River names on a charted bank, including banks currently under fog.
+    /// Readable River names from an authored catalog or historical name key on a charted bank.
     pub fn known_river_names_at(&self, plot: PlotId) -> impl Iterator<Item = (RiverId, &str)> {
         self.player
             .discovered

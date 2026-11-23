@@ -418,7 +418,7 @@ fn river_names_accept_legacy_saves_without_replaying_already_visible_plots() {
     assert!(game.board.set_river_id(bank, other_bank, RiverId(u32::MAX)));
     let simulator = crate::engine::Simulator::new(rules.clone(), game).unwrap();
     let snapshot = simulator.snapshot_json().unwrap();
-    let saved: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    let mut saved: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
     assert!(
         saved["game"]["systems"]["geography"]
             .get("river_names")
@@ -430,4 +430,22 @@ fn river_names_accept_legacy_saves_without_replaying_already_visible_plots() {
     refresh_visibility(&rules, &mut loaded.game);
     assert!(loaded.game.systems.geography.river_names.is_empty());
     assert_eq!(loaded.game.rng.gameplay, expected);
+
+    let river = RiverId(u32::MAX);
+    saved["game"]["systems"]["geography"]["river_names"] = serde_json::json!({
+        river.0.to_string(): {"name_key": "nile", "discoverer": actor, "banks": [bank, other_bank]},
+    });
+    let historical =
+        crate::engine::Simulator::from_snapshot_json(rules.clone(), &saved.to_string()).unwrap();
+    let name = &historical.game.systems.geography.river_names[&river];
+    assert_eq!(name.name_key, "nile");
+    assert_eq!(name.stock_name_ordinal, None);
+    assert_eq!(
+        historical
+            .player_view()
+            .unwrap()
+            .known_river_names_at(bank)
+            .next(),
+        Some((river, "Nile River")),
+    );
 }

@@ -1018,15 +1018,18 @@ fn inferred_floodplains(
         .collect()
 }
 
-/// Currently floodable plots mapped to an explicit river, including shared members.
+/// Currently floodable plots mapped to an explicit river, in plot ID order.
 pub fn river_flood_candidates(game: &Game, river: RiverId) -> Vec<PlotId> {
-    game.board
+    let mut plots: Vec<_> = game
+        .board
         .river_floodplains(river)
         .into_iter()
         .flatten()
         .copied()
         .filter(|&plot| game.board.get(plot).is_some_and(floodplain))
-        .collect()
+        .collect();
+    plots.sort_unstable();
+    plots
 }
 
 /// Initial footprint of a particular river at ordinary severity.
