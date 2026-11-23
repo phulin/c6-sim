@@ -2,6 +2,7 @@
 use crate::{ids::Id, model::Key};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
+    borrow::Borrow,
     cmp::Ordering,
     collections::BTreeMap,
     hash::{Hash, Hasher},
@@ -28,8 +29,15 @@ impl<I: Id> RuleNames<I> {
         self.keys.len() == map.len() && self.keys.iter().eq(map.keys())
     }
 
-    pub(super) fn resolve(&self, key: &str) -> Option<I> {
-        resolve_key(&self.keys, key, String::as_str)
+    pub(crate) fn resolve<Q: Ord + ?Sized>(&self, key: &Q) -> Option<I>
+    where
+        Key: Borrow<Q>,
+    {
+        resolve_key(&self.keys, key, Borrow::borrow)
+    }
+
+    pub(crate) fn keys(&self) -> &[Key] {
+        &self.keys
     }
 
     pub(super) fn bound_key(self: &Arc<Self>, id: I) -> RuleKey<I> {
@@ -41,10 +49,10 @@ impl<I: Id> RuleNames<I> {
 }
 
 /// Resolve over a sorted catalog, including borrowed entries in standalone queries.
-pub(super) fn resolve_key<I: Id, T>(
+pub(super) fn resolve_key<I: Id, T, Q: Ord + ?Sized>(
     entries: &[T],
-    key: &str,
-    entry_key: impl Fn(&T) -> &str,
+    key: &Q,
+    entry_key: impl Fn(&T) -> &Q,
 ) -> Option<I> {
     entries
         .binary_search_by(|entry| entry_key(entry).cmp(key))
@@ -73,7 +81,6 @@ impl<I: Id> RuleKey<I> {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn id_for(&self, names: &Arc<RuleNames<I>>) -> Option<I> {
         self.bound_id(names)
             .or_else(|| names.resolve(self.as_str()))

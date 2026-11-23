@@ -1145,7 +1145,7 @@ impl EffectActivation {
                 game.players.get(owner).is_some_and(|p| p.cities.iter().all(|city|
                     crate::captured_infrastructure::prepare(rules, game, *city, actor).is_ok()))),
             PersonEffect::AnnexTile=>matches!(target,Target::Plot(id) if game.board.get(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&game.players.get(actor).is_some_and(|p|p.cities.iter().any(|c|game.cities.get(*c).is_some_and(|c|game.board.distance(c.plot,*id).is_some_and(|n|n<=3))))),
-            PersonEffect::TileLuxury=>game.board.get(plot).and_then(|t|t.resource.as_ref()).and_then(|r|rules.resources.get(r)).is_some_and(|r|r.class==ResourceClass::Luxury),
+            PersonEffect::TileLuxury=>game.board.get(plot).and_then(|t|t.resource.as_deref()).and_then(|r|rules.resources.get(r)).is_some_and(|r|r.class==ResourceClass::Luxury),
             PersonEffect::Building(base) => {
                 let key = civilization::replacement_for(
                     rules,
@@ -1543,13 +1543,13 @@ impl EffectActivation {
                         .or_default() += copies;
                 }
                 PersonEffect::TileLuxury => {
-                    let key = game.board.get(plot).unwrap().resource.clone().unwrap();
+                    let key = game.board.get(plot).unwrap().resource.as_deref().unwrap();
                     *game
                         .players
                         .get_mut(actor)
                         .unwrap()
                         .resources
-                        .entry(key)
+                        .entry(key.to_owned())
                         .or_default() += 1;
                 }
                 PersonEffect::AnnexTile => {
@@ -2348,7 +2348,7 @@ pub fn person_trade_yields(
         .filter(|p| {
             game.board
                 .get(**p)
-                .and_then(|t| t.resource.as_ref())
+                .and_then(|t| t.resource.as_deref())
                 .and_then(|k| rules.resources.get(k))
                 .is_some_and(|r| r.class == ResourceClass::Strategic)
         })

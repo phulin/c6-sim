@@ -2059,7 +2059,7 @@ fn great_zimbabwe_counts_live_bonus_resources_within_three_hexes_of_its_origin()
         game.cities.get_mut(city).unwrap().territory.insert(plot);
         let tile = game.board.get_mut(plot).unwrap();
         tile.owner = Some(owner);
-        tile.resource = resource.map(str::to_owned);
+        tile.resource = resource.map(Into::into);
     }
     game.board.get_mut(PlotId(0)).unwrap().resource = Some("silk".into());
     let mut commercial_hub = District {

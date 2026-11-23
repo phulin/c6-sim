@@ -1,6 +1,7 @@
 use super::{
     BuildingDef, DecisionRules, ProjectDef, Requirements, Ruleset, UnitDef,
     compiled_buildings::BuildingTypeId, compiled_projects::ProjectId,
+    compiled_resources::CompiledResources,
 };
 use crate::{
     ids::Id,
@@ -76,7 +77,7 @@ pub(super) struct Prerequisites<'r> {
 
 pub(super) struct CompiledConstruction<'r> {
     research: Domains,
-    resource_names: Arc<ResourceTypeNames>,
+    resources: CompiledResources<'r>,
     buildings: Vec<(&'r BuildingDef, Prerequisites<'r>)>,
 }
 
@@ -88,7 +89,7 @@ impl<'r> CompiledConstruction<'r> {
     ) -> Self {
         let mut compiled = Self {
             research,
-            resource_names,
+            resources: CompiledResources::new(rules, resource_names),
             buildings: Vec::new(),
         };
         let buildings = rules
@@ -107,7 +108,7 @@ impl<'r> CompiledConstruction<'r> {
                 requirements.civic.as_deref(),
             ),
             resource: requirements.resource.as_deref().map(|key| {
-                self.resource_names.resolve(key).map_or(
+                self.resources.names.resolve(key).map_or(
                     ResourceRequirement::Named(key),
                     ResourceRequirement::Installed,
                 )
@@ -144,6 +145,10 @@ pub(crate) struct ConstructionCatalog<'a, 'r> {
 }
 
 impl<'a, 'r> ConstructionCatalog<'a, 'r> {
+    pub(crate) fn resources(&self) -> &'a CompiledResources<'r> {
+        &self.rules.construction.resources
+    }
+
     pub(crate) fn new(rules: &'a DecisionRules<'r>) -> Self {
         Self {
             rules,
@@ -160,7 +165,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         match requirement {
             Some(ResourceRequirement::Installed(id)) => player
                 .resources
-                .get_installed(&self.rules.construction.resource_names, *id)
+                .get_installed(&self.resources().names, *id)
                 .is_some_and(|amount| *amount > 0),
             Some(ResourceRequirement::Named(key)) => query::has_resource(player, key),
             None => true,

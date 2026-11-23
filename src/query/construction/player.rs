@@ -270,6 +270,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             flood_barrier_lowlands: OnceCell::new(),
             map: PlacementMap {
                 geometry: game.board.geometry(),
+                resources: self.catalog.as_ref().map(ConstructionCatalog::resources),
                 tiles: Tiles::Known {
                     plots: &self.actor.known_plots,
                     visible: &self.actor.visible,
@@ -585,7 +586,7 @@ pub(crate) struct CityConstruction<'v, 'a, 'r> {
     id: CityId,
     city: &'r City,
     quotes: CityPurchaseQuotes<'v, 'r>,
-    map: PlacementMap<'r>,
+    map: PlacementMap<'a>,
     air_training: OnceCell<Result<Check, &'static str>>,
     flood_barrier_lowlands: OnceCell<Check>,
 }
@@ -1119,6 +1120,7 @@ impl CityConstruction<'_, '_, '_> {
         PlacementMap {
             geometry,
             tiles: self.map.tiles,
+            resources: self.map.resources,
             districts,
             natural_wonders,
             continents: self.map.continents,

@@ -195,7 +195,7 @@ pub(super) fn apply_investment(
             tile.improvement = None;
             // Resource removal is restricted to bonus resources; the placement
             // validator remains responsible for strategic/luxury restrictions.
-            if tile.resource.as_ref().is_some_and(|key| {
+            if tile.resource.as_deref().is_some_and(|key| {
                 rules
                     .resources
                     .get(key)

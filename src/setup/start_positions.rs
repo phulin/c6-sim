@@ -1,14 +1,15 @@
 use crate::{
     civilization::{StartBias, StartBiasTier, TieredStartBias},
     hex::{Board, Hex},
-    ids::PlotId,
+    ids::{Id, PlotId},
     model::{Feature, Plot, Terrain},
     query::{is_navigable_water, is_passable_land, terrain_feature_yields},
+    resources::{ResourceTypeId, ResourceTypeNames},
     rules::{ResourceClass, ResourceDef, Ruleset},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
-use std::{cmp::Reverse, str::FromStr};
+use std::{cmp::Reverse, str::FromStr, sync::Arc};
 
 /// Controls the quality of major civilizations' starting neighborhoods.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +43,7 @@ impl StartPosition {
         self,
         board: &mut Board,
         rules: &Ruleset,
+        names: &Arc<ResourceTypeNames>,
         starts: &[PlotId],
         deposit_limit: usize,
     ) {
@@ -51,10 +53,10 @@ impl StartPosition {
         for &start in starts {
             let ring = workable_ring(board, start);
             add_hills(board, rules, &ring, 2);
-            add_food(board, rules, start, &ring, 1, deposit_limit);
+            add_food(board, rules, names, start, &ring, 1, deposit_limit);
             if self == Self::Legendary {
                 add_hills(board, rules, &ring, 4);
-                add_food(board, rules, start, &ring, 2, deposit_limit + 1);
+                add_food(board, rules, names, start, &ring, 2, deposit_limit + 1);
             }
         }
     }
@@ -118,7 +120,7 @@ fn matches_tile(bias: &StartBias, tile: &Plot) -> bool {
             tile.terrain == *terrain && hills.is_none_or(|hills| tile.hills == hills)
         }
         StartBias::Feature(feature) => tile.feature == Some(*feature),
-        StartBias::Resource(key) => tile.resource.as_ref() == Some(key),
+        StartBias::Resource(key) => tile.resource.as_deref() == Some(key.as_str()),
         StartBias::Coast | StartBias::River => false,
     }
 }
@@ -368,7 +370,7 @@ fn opening_land_yields(rules: &Ruleset, plot: &Plot) -> Yields {
 
 fn deposit<'a>(rules: &'a Ruleset, plot: &Plot) -> Option<&'a ResourceDef> {
     plot.resource
-        .as_ref()
+        .as_deref()
         .and_then(|key| rules.resources.get(key))
 }
 
@@ -408,6 +410,7 @@ fn add_hills(board: &mut Board, rules: &Ruleset, ring: &[PlotId], target: usize)
 fn add_food(
     board: &mut Board,
     rules: &Ruleset,
+    names: &Arc<ResourceTypeNames>,
     start: PlotId,
     ring: &[PlotId],
     target: usize,
@@ -439,7 +442,8 @@ fn add_food(
         }
         let eligible: Vec<_> = rules
             .resources
-            .iter()
+            .values()
+            .enumerate()
             .filter(|(_, def)| {
                 def.class == ResourceClass::Bonus
                     && def.reveal_technology.is_none()
@@ -447,10 +451,10 @@ fn add_food(
                     && def.yields.production >= 0
                     && def.can_generate_on(plot)
             })
-            .map(|(key, _)| key)
+            .map(|(index, _)| ResourceTypeId::from_index(index))
             .collect();
         if !eligible.is_empty() {
-            plot.resource = Some(eligible[id.0 as usize % eligible.len()].clone());
+            plot.resource = Some(names.kind(eligible[id.0 as usize % eligible.len()]));
             needed -= 1;
         }
     }
@@ -593,7 +597,13 @@ mod tests {
         let starts = choose_land_starts(&board, &[coastal()], 1, None, 0, 0).unwrap();
         assert_eq!(starts, [start]);
         balance_land_starts(&mut board, &rules, &starts);
-        StartPosition::Legendary.enrich(&mut board, &rules, &starts, 2);
+        StartPosition::Legendary.enrich(
+            &mut board,
+            &rules,
+            &ResourceTypeNames::new(&rules),
+            &starts,
+            2,
+        );
 
         assert!(ring[..2].iter().all(|&id| {
             let plot = board.get(id).unwrap();

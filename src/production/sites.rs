@@ -57,7 +57,7 @@ pub(crate) fn place_wonder(
         tile.upgrade_route(road);
     }
     tile.improvement = None;
-    if tile.resource.as_ref().is_some_and(|key| {
+    if tile.resource.as_deref().is_some_and(|key| {
         rules
             .resources
             .get(key)

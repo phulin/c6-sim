@@ -33,7 +33,7 @@ fn ring_quality(rules: &Ruleset, game: &Game, start: PlotId) -> (usize, usize) {
         }
         let bonus = plot
             .resource
-            .as_ref()
+            .as_deref()
             .map(|key| &rules.resources[key])
             .filter(|def| def.reveal_technology.is_some())
             .map(|def| def.yields)
@@ -100,7 +100,7 @@ fn seeded_start_modes_improve_major_rings_while_preserving_placement_and_geograp
                         assert_eq!(plot.hills, before.hills);
                         assert_eq!(plot.resource, before.resource);
                     }
-                    if let Some(key) = &plot.resource {
+                    if let Some(key) = plot.resource.as_deref() {
                         assert!(rules.resources[key].can_generate_on(plot));
                     }
                 }
@@ -123,7 +123,7 @@ fn seeded_start_modes_improve_major_rings_while_preserving_placement_and_geograp
                         if !is_passable_land(plot) {
                             return false;
                         }
-                        let deposit = plot.resource.as_ref().map(|key| &rules.resources[key]);
+                        let deposit = plot.resource.as_deref().map(|key| &rules.resources[key]);
                         let hidden = deposit
                             .filter(|def| def.reveal_technology.is_some())
                             .map_or(0, |def| def.yields.production);
@@ -240,7 +240,7 @@ fn hidden_strategic_yields_do_not_change_generated_start_neighborhoods() {
                         .get(plot)
                         .unwrap()
                         .resource
-                        .as_ref()
+                        .as_deref()
                         .is_some_and(|key| rules.resources[key].class == ResourceClass::Strategic)
                 })
         );
@@ -292,7 +292,7 @@ fn first_ring_deposit_tuning_respects_the_resolved_resources_setting() {
                     if before.resource.is_some() {
                         assert_eq!(plot.resource, before.resource);
                     }
-                    if let Some(key) = &plot.resource {
+                    if let Some(key) = plot.resource.as_deref() {
                         occupied_after += 1;
                         if before.resource.is_none() {
                             let def = &rules.resources[key];

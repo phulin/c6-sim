@@ -1183,7 +1183,7 @@ fn pantheon_plot_rules_distinguish_resource_classes_and_live_appeal() {
         (Some("iron"), 0),
         (None, 0),
     ] {
-        g.board.get_mut(plot).unwrap().resource = resource.map(str::to_owned);
+        g.board.get_mut(plot).unwrap().resource = resource.map(Into::into);
         assert_eq!(yields(&g).faith, faith);
     }
 

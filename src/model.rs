@@ -1,7 +1,7 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::{
     InstalledPolicies, compiled_districts::DistrictKind, compiled_projects::ProjectKind,
-    compiled_units::UnitKind,
+    compiled_resources::ResourceKind, compiled_units::UnitKind,
 };
 use crate::{
     hex::Board,
@@ -143,7 +143,7 @@ pub struct Plot {
     pub hills: bool,
     pub feature: Option<Feature>,
     pub original_vegetation: OriginalVegetation,
-    pub resource: Option<Key>,
+    pub resource: Option<ResourceKind>,
     pub river: bool,
     pub owner: Option<PlayerId>,
     pub city: Option<CityId>,
@@ -1419,18 +1419,46 @@ impl Game {
         names
     }
 
-    pub(crate) fn bind_resource_types(&mut self, rules: &Ruleset) -> Arc<ResourceTypeNames> {
-        let names = self
-            .players
+    fn resource_names(&self, rules: &Ruleset) -> Option<&Arc<ResourceTypeNames>> {
+        self.players
             .iter()
             .find_map(|(_, player)| player.resources.names())
             .filter(|names| names.matches(rules))
+    }
+
+    pub(crate) fn bind_resource_types(&mut self, rules: &Ruleset) -> Arc<ResourceTypeNames> {
+        let names = self
+            .resource_names(rules)
             .map_or_else(|| ResourceTypeNames::new(rules), Arc::clone);
-        for (_, player) in self.players.iter_mut() {
-            player.resources.bind(&names);
-            player.reserved_resources.bind(&names);
+        for tile in &mut self.board.plots {
+            if let Some(resource) = &mut tile.resource {
+                resource.bind(&names);
+            }
         }
+        for (_, player) in self.players.iter_mut() {
+            for tile in player.known_plots.values_mut() {
+                if let Some(resource) = &mut tile.resource {
+                    resource.bind(&names);
+                }
+            }
+        }
+        self.bind_resource_balances(&names);
         names
+    }
+
+    pub(crate) fn ensure_resource_types(&mut self, rules: &Ruleset) -> Arc<ResourceTypeNames> {
+        let Some(names) = self.resource_names(rules).cloned() else {
+            return self.bind_resource_types(rules);
+        };
+        self.bind_resource_balances(&names);
+        names
+    }
+
+    pub(crate) fn bind_resource_balances(&mut self, names: &Arc<ResourceTypeNames>) {
+        for (_, player) in self.players.iter_mut() {
+            player.resources.bind(names);
+            player.reserved_resources.bind(names);
+        }
     }
 }
 

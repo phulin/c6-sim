@@ -169,7 +169,7 @@ fn resource_and_clearance_rejections_are_atomic_including_special_reveal() {
     ] {
         let (rules, mut game, actor, city, plot) = fixture();
         let p = game.board.get_mut(plot).unwrap();
-        p.resource = resource.map(str::to_owned);
+        p.resource = resource.map(Into::into);
         p.feature = feature;
         if let Some(tech) = tech {
             game.players

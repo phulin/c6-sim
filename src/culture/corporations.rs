@@ -454,7 +454,7 @@ pub fn monopoly_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -
             .board
             .plots
             .iter()
-            .filter(|t| t.resource.as_ref() == Some(key))
+            .filter(|t| t.resource.as_deref() == Some(key.as_str()))
             .count();
         let own = control_count(rules, game, actor, key);
         if all == 0 || own * 100 < all * 60 {
@@ -472,7 +472,7 @@ pub fn monopoly_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -
             .count();
         let active = game.board.plots.iter().any(|t| {
             t.owner == Some(actor)
-                && t.resource.as_ref() == Some(key)
+                && t.resource.as_deref() == Some(key.as_str())
                 && t.improvement
                     .as_ref()
                     .is_some_and(|i| i.kind == "industry" || i.kind == "corporation")
@@ -535,7 +535,7 @@ pub fn monopoly_gold(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
             .board
             .plots
             .iter()
-            .filter(|t| t.resource.as_ref() == Some(key))
+            .filter(|t| t.resource.as_deref() == Some(key.as_str()))
             .count();
         if all == 0 {
             continue;

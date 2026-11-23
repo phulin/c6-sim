@@ -586,7 +586,7 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
         }
     }
     if has(Trait::AgeOfSteam)
-        && p.resource.as_ref().is_some_and(|key| {
+        && p.resource.as_deref().is_some_and(|key| {
             r.resources
                 .get(key)
                 .is_some_and(|d| d.class == ResourceClass::Strategic)
@@ -731,7 +731,7 @@ pub(crate) fn amenity_sources(r: &Ruleset, g: &Game, id: CityId) -> (i32, i32) {
             .filter(|plot| {
                 g.board
                     .get(**plot)
-                    .and_then(|p| p.resource.as_ref())
+                    .and_then(|p| p.resource.as_deref())
                     .and_then(|k| r.resources.get(k))
                     .is_some_and(|d| d.class == ResourceClass::Luxury)
             })

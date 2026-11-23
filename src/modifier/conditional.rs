@@ -1461,7 +1461,7 @@ impl RecipientLocation {
             }
             RecipientCondition::Freshwater => crate::geography::has_freshwater(game, self.plot),
             RecipientCondition::ResourceClass(class) => plot
-                .and_then(|plot| plot.resource.as_ref())
+                .and_then(|plot| plot.resource.as_deref())
                 .and_then(|resource| rules?.resources.get(resource))
                 .is_some_and(|resource| resource.class == *class),
             RecipientCondition::Fact(Condition::Terrain(terrain)) => {

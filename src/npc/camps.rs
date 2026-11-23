@@ -327,7 +327,7 @@ fn unit_for(
                         game.board
                             .plots
                             .iter()
-                            .any(|p| p.resource.as_ref() == Some(resource))
+                            .any(|p| p.resource.as_deref() == Some(resource.as_str()))
                     })))
         })
         .max_by_key(|(key, d)| (d.era, d.melee.max(d.ranged), std::cmp::Reverse(*key)))

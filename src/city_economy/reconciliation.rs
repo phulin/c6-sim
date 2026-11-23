@@ -78,7 +78,7 @@ impl CitizenChanges {
                     amenity_owners.extend(tile.owner);
                     let resource = tile
                         .resource
-                        .as_ref()
+                        .as_deref()
                         .and_then(|key| rules.resources.get(key))
                         .map(|resource| resource.class);
                     changed_luxuries |= resource == Some(ResourceClass::Luxury);

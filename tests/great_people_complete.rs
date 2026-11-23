@@ -784,7 +784,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                     .find(|(_, r)| r.class == c6_sim::rules::ResourceClass::Luxury)
                     .unwrap()
                     .0
-                    .clone(),
+                    .into(),
             );
             target = Target::Plot(plot);
         }

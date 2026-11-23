@@ -341,7 +341,7 @@ fn two_side_panama_feature_resource_gates_and_explicit_choice() {
         .unwrap()
         .0
         .clone();
-    game.board.get_mut(a).unwrap().resource = Some(luxury);
+    game.board.get_mut(a).unwrap().resource = Some(luxury.into());
     assert!(production::select(&rules, &mut game, city, order.clone()).is_err());
     game.board.get_mut(a).unwrap().resource = None;
     game.board.get_mut(a).unwrap().feature = Some(Feature::Woods);

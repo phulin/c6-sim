@@ -185,7 +185,7 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
             format!("unknown wonder {kind}"),
         )?;
     }
-    if let Some(k) = &plot.resource {
+    if let Some(k) = plot.resource.as_deref() {
         require(
             rules
                 .resources

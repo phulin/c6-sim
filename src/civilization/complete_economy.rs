@@ -51,7 +51,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     }
     if has(Trait::Magnificences)
         && t.resource
-            .as_ref()
+            .as_deref()
             .and_then(|k| r.resources.get(k))
             .is_some_and(|d| d.class == ResourceClass::Luxury)
         && t.improvement.as_ref().is_some_and(|i| !i.pillaged)
@@ -73,7 +73,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
         }
         if has(Trait::TaSeti)
             && i.kind == "mine"
-            && let Some(d) = t.resource.as_ref().and_then(|k| r.resources.get(k))
+            && let Some(d) = t.resource.as_deref().and_then(|k| r.resources.get(k))
         {
             out += match d.class {
                 ResourceClass::Strategic => y(0, 1, 0, 0, 0, 0),
@@ -190,7 +190,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                     .iter()
                     .filter(|t| {
                         t.resource
-                            .as_ref()
+                            .as_deref()
                             .and_then(|k| r.resources.get(k))
                             .is_some_and(|d| d.class == ResourceClass::Bonus)
                     })
@@ -199,7 +199,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                     .iter()
                     .filter(|t| {
                         t.resource
-                            .as_ref()
+                            .as_deref()
                             .and_then(|k| r.resources.get(k))
                             .is_some_and(|d| d.class == ResourceClass::Luxury)
                     })
@@ -829,7 +829,7 @@ pub(crate) fn district_adjacency_with_sources(
             .iter()
             .filter(|t| {
                 t.resource
-                    .as_ref()
+                    .as_deref()
                     .and_then(|k| r.resources.get(k))
                     .is_some_and(|d| d.class == ResourceClass::Strategic)
             })
@@ -1159,9 +1159,9 @@ pub fn improvement_tourism(g: &Game, id: PlotId) -> i32 {
         "kampung" => ns
             .iter()
             .filter(|t| {
-                t.resource.as_ref().is_some_and(|key| {
+                t.resource.as_deref().is_some_and(|key| {
                     matches!(
-                        key.as_str(),
+                        key,
                         "fish" | "crabs" | "whales" | "pearls" | "turtles" | "amber"
                     )
                 })

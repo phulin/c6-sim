@@ -11,7 +11,10 @@ use crate::hex::{Board, HexGeometry};
 use crate::model::Terrain as TileTerrain;
 use crate::ordinary_content::WonderPlacement;
 use crate::production::ConstructionStatus;
-use crate::rules::{ProjectDef, compiled_construction::ConstructionCatalog};
+use crate::rules::{
+    ProjectDef, ResourceDef, compiled_construction::ConstructionCatalog,
+    compiled_resources::CompiledResources,
+};
 use crate::space_race::{ExpeditionDestination, SpaceProject, expedition_destination};
 use crate::unit_economy::{self, ResourcePayment};
 use serde::{Deserialize, Serialize};
@@ -902,6 +905,7 @@ impl<'a> DistrictFacts<'a> {
 struct PlacementMap<'a> {
     geometry: HexGeometry,
     tiles: Tiles<'a>,
+    resources: Option<&'a CompiledResources<'a>>,
     districts: BTreeMap<DistrictId, DistrictFacts<'a>>,
     natural_wonders: BTreeSet<PlotId>,
     continents: &'a BTreeMap<PlotId, ContinentId>,
@@ -911,6 +915,17 @@ struct PlacementMap<'a> {
     rivers: OnceCell<RiverNetwork>,
 }
 impl<'a> PlacementMap<'a> {
+    fn resource_definition<'r>(
+        &'r self,
+        rules: &'r Ruleset,
+        kind: &ResourceKind,
+    ) -> Option<&'r ResourceDef> {
+        match self.resources {
+            Some(resources) => resources.definition(kind),
+            None => rules.resources.get(kind.as_str()),
+        }
+    }
+
     fn tile(&self, id: PlotId) -> Option<&Plot> {
         match self.tiles {
             Tiles::Truth(board) => board.get(id),
@@ -1108,6 +1123,7 @@ fn truth_map(game: &Game) -> PlacementMap<'_> {
     PlacementMap {
         geometry: game.board.geometry(),
         tiles: Tiles::Truth(&game.board),
+        resources: None,
         districts: game
             .districts
             .iter()
@@ -1231,6 +1247,7 @@ pub(crate) fn confirm_spatial_acquisition(
     let map = PlacementMap {
         geometry,
         tiles,
+        resources: None,
         districts,
         natural_wonders,
         continents: &geography.continents,
@@ -1508,7 +1525,7 @@ fn district_placement<'a>(
     require(
         check_tile(tile, |tile| {
             tile.resource.as_ref().is_none_or(|key| {
-                rules.resources.get(key).is_none_or(|resource| {
+                map.resource_definition(rules, key).is_none_or(|resource| {
                     resource.class != ResourceClass::Bonus
                         || resource
                             .harvest
@@ -1530,7 +1547,7 @@ fn district_placement<'a>(
                 && p.feature != Some(Feature::Ice)
                 && !map.natural_wonders.contains(&plot)
                 && p.resource.as_ref().is_none_or(|key| {
-                    rules.resources.get(key).is_none_or(|resource| {
+                    map.resource_definition(rules, key).is_none_or(|resource| {
                         resource.class == ResourceClass::Bonus
                             || resource
                                 .reveal_technology
@@ -1810,19 +1827,20 @@ fn wonder_placement(
     require(
         check_tile(tile, |p| {
             p.resource.as_ref().is_none_or(|key| {
-                rules.resources.get(key).is_some_and(|r| match r.class {
-                    ResourceClass::Bonus => r
-                        .harvest
-                        .as_ref()
-                        .is_some_and(|h| player.technologies.contains(&h.technology)),
-                    ResourceClass::Luxury => false,
-                    ResourceClass::Strategic => {
-                        r.reveal_technology
+                map.resource_definition(rules, key)
+                    .is_some_and(|r| match r.class {
+                        ResourceClass::Bonus => r
+                            .harvest
                             .as_ref()
-                            .is_some_and(|t| !player.technologies.contains(t))
-                            && !facts.revealed_resources.contains(key)
-                    }
-                })
+                            .is_some_and(|h| player.technologies.contains(&h.technology)),
+                        ResourceClass::Luxury => false,
+                        ResourceClass::Strategic => {
+                            r.reveal_technology
+                                .as_ref()
+                                .is_some_and(|t| !player.technologies.contains(t))
+                                && !facts.revealed_resources.contains(key.as_str())
+                        }
+                    })
             })
         }),
         "wonder resource cannot be removed or resource removal technology missing",

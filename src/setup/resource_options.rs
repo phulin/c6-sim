@@ -1,10 +1,12 @@
 use crate::{
+    ids::Id,
     model::{Feature, Plot, Terrain},
+    resources::{ResourceTypeId, ResourceTypeNames},
     rng::Rng,
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
-use std::str::FromStr;
+use std::{str::FromStr, sync::Arc};
 
 /// Controls the density of ordinary map resources during setup.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +72,13 @@ impl ResourceDistribution {
         }
     }
 
-    pub(super) fn place(&mut self, plot: &mut Plot, rules: &Ruleset, map: &mut Rng) {
+    pub(super) fn place(
+        &mut self,
+        plot: &mut Plot,
+        rules: &Ruleset,
+        names: &Arc<ResourceTypeNames>,
+        map: &mut Rng,
+    ) {
         if plot.terrain == Terrain::Mountain || plot.feature == Some(Feature::Ice) {
             return;
         }
@@ -85,14 +93,15 @@ impl ResourceDistribution {
         };
         let options: Vec<_> = rules
             .resources
-            .iter()
+            .values()
+            .enumerate()
             .filter(|(_, resource)| resource.can_generate_on(plot))
-            .map(|(key, _)| key)
+            .map(|(index, _)| ResourceTypeId::from_index(index))
             .collect();
         if let Some(index) = choice_rng.below(options.len() as u32)
             && roll < self.chance
         {
-            plot.resource = Some(options[index as usize].clone());
+            plot.resource = Some(names.kind(options[index as usize]));
         }
     }
 }

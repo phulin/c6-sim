@@ -16,6 +16,7 @@ pub(crate) mod compiled_construction;
 pub(crate) mod compiled_districts;
 mod compiled_policies;
 pub(crate) mod compiled_projects;
+pub(crate) mod compiled_resources;
 pub(crate) mod compiled_units;
 mod rule_keys;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};

@@ -1,37 +1,10 @@
-use crate::{model::Key, rules::Ruleset};
+use crate::{
+    ids::Id,
+    model::Key,
+    resources::{ResourceTypeId, ResourceTypeNames},
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeMap};
 use std::{borrow::Borrow, collections::BTreeMap, fmt, ops::Index, sync::Arc};
-
-/// An ordinal in an installed resource catalog's lexical key order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ResourceTypeId(usize);
-
-#[derive(Debug)]
-pub(crate) struct ResourceTypeNames {
-    keys: Box<[Key]>,
-}
-
-impl ResourceTypeNames {
-    pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
-        Arc::new(Self {
-            keys: rules.resources.keys().cloned().collect(),
-        })
-    }
-
-    pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
-        self.keys.len() == rules.resources.len() && self.keys.iter().eq(rules.resources.keys())
-    }
-
-    pub(crate) fn resolve<Q: Ord + ?Sized>(&self, key: &Q) -> Option<ResourceTypeId>
-    where
-        Key: Borrow<Q>,
-    {
-        self.keys
-            .binary_search_by(|probe| probe.borrow().cmp(key))
-            .ok()
-            .map(ResourceTypeId)
-    }
-}
 
 /// Authoritative player balances, serialized as a lexical map of resource keys.
 #[derive(Clone, Default)]
@@ -63,18 +36,18 @@ impl ResourceBalances {
             self.named.extend(
                 previous
                     .names
-                    .keys
+                    .keys()
                     .iter()
                     .zip(previous.slots)
                     .filter_map(|(key, slot)| slot.map(|amount| (key.clone(), amount))),
             );
         }
-        let mut slots = vec![None; names.keys.len()].into_boxed_slice();
+        let mut slots = vec![None; names.keys().len()].into_boxed_slice();
         self.named.retain(|key, amount| {
             let Some(id) = names.resolve(key) else {
                 return true;
             };
-            slots[id.0] = Some(*amount);
+            slots[id.index()] = Some(*amount);
             false
         });
         self.bound = Some(BoundBalances {
@@ -90,9 +63,9 @@ impl ResourceBalances {
     ) -> Option<&i32> {
         match &self.bound {
             Some(bound) if Arc::ptr_eq(&bound.names, names) => {
-                bound.slots.get(id.0).and_then(Option::as_ref)
+                bound.slots.get(id.index()).and_then(Option::as_ref)
             }
-            _ => self.get(names.keys.get(id.0)?),
+            _ => self.get(names.keys().get(id.index())?),
         }
     }
 
@@ -103,7 +76,7 @@ impl ResourceBalances {
         if let Some(bound) = &self.bound
             && let Some(id) = bound.names.resolve(key)
         {
-            return bound.slots[id.0].as_ref();
+            return bound.slots[id.index()].as_ref();
         }
         self.named.get(key)
     }
@@ -115,7 +88,7 @@ impl ResourceBalances {
         if let Some(bound) = &mut self.bound
             && let Some(id) = bound.names.resolve(key)
         {
-            return bound.slots[id.0].as_mut();
+            return bound.slots[id.index()].as_mut();
         }
         self.named.get_mut(key)
     }
@@ -138,7 +111,7 @@ impl ResourceBalances {
         if let Some(bound) = &mut self.bound
             && let Some(id) = bound.names.resolve(&key)
         {
-            return bound.slots[id.0].replace(amount);
+            return bound.slots[id.index()].replace(amount);
         }
         self.named.insert(key, amount)
     }
@@ -150,7 +123,7 @@ impl ResourceBalances {
         if let Some(bound) = &mut self.bound
             && let Some(id) = bound.names.resolve(key)
         {
-            return bound.slots[id.0].take();
+            return bound.slots[id.index()].take();
         }
         self.named.remove(key)
     }
@@ -164,7 +137,7 @@ impl ResourceBalances {
 
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Key, &mut i32) -> bool) {
         if let Some(bound) = &mut self.bound {
-            for (key, slot) in bound.names.keys.iter().zip(bound.slots.iter_mut()) {
+            for (key, slot) in bound.names.keys().iter().zip(bound.slots.iter_mut()) {
                 if slot.as_mut().is_some_and(|amount| !keep(key, amount)) {
                     *slot = None;
                 }
@@ -191,7 +164,7 @@ impl ResourceBalances {
             .flat_map(|bound| {
                 bound
                     .names
-                    .keys
+                    .keys()
                     .iter()
                     .zip(bound.slots.iter())
                     .filter_map(|(key, slot)| slot.as_ref().map(|amount| (key, amount)))
@@ -225,7 +198,7 @@ impl<'a> ResourceBalanceEntry<'a> {
         if let Some(bound) = &mut balances.bound
             && let Some(id) = bound.names.resolve(&key)
         {
-            return bound.slots[id.0].get_or_insert(0);
+            return bound.slots[id.index()].get_or_insert(0);
         }
         balances.named.entry(key).or_default()
     }
@@ -298,7 +271,7 @@ impl<'de> Deserialize<'de> for ResourceBalances {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::ResourceDef;
+    use crate::rules::{ResourceDef, Ruleset};
 
     fn catalog(keys: &[&str]) -> Arc<ResourceTypeNames> {
         let rules = Ruleset {

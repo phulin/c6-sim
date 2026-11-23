@@ -627,7 +627,7 @@ pub fn citystate_extra_city_yields(rules: &Ruleset, game: &Game, city: CityId) -
             .filter_map(|&id| game.board.get(id))
             .filter(|p| p.city.is_some() || p.improvement.as_ref().is_some_and(|i| !i.pillaged))
             .filter_map(|p| p.resource.as_ref())
-            .filter(|k| rules.resources.contains_key(*k))
+            .filter(|k| rules.resources.contains_key(k.as_str()))
             .collect();
         out.production += types.len() as i32
             * if game
@@ -715,7 +715,7 @@ pub fn citystate_science_percent(rules: &Ruleset, game: &Game, city: CityId) -> 
         .filter(|k| {
             rules
                 .resources
-                .get(*k)
+                .get(k.as_str())
                 .is_some_and(|r| r.class == crate::rules::ResourceClass::Strategic)
         })
         .collect();
@@ -1536,7 +1536,7 @@ pub fn special_improvement_yields(
             let count = neighbors()
                 .filter(|n| {
                     n.resource
-                        .as_ref()
+                        .as_deref()
                         .and_then(|k| rules.resources.get(k))
                         .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
                         || n.district
@@ -1568,7 +1568,7 @@ pub fn special_improvement_yields(
             y.gold += neighbors()
                 .filter(|n| {
                     n.resource
-                        .as_ref()
+                        .as_deref()
                         .and_then(|k| rules.resources.get(k))
                         .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
                 })
@@ -1955,7 +1955,7 @@ pub fn citystate_route_resource_yields(
             .filter(|k| {
                 rules
                     .resources
-                    .get(*k)
+                    .get(k.as_str())
                     .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
             })
             .collect::<std::collections::BTreeSet<_>>()
@@ -2018,13 +2018,13 @@ pub fn amenity_resource_keys(
                     if let Some(tile) = game.board.get(plot)
                         && crate::resources::connected_deposit(rules, game, plot).is_some()
                         && tile.owner == Some(actor)
-                        && let Some(key) = &tile.resource
+                        && let Some(key) = tile.resource.as_deref()
                         && rules
                             .resources
                             .get(key)
                             .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
                     {
-                        resources.insert(key.clone());
+                        resources.insert(key.to_owned());
                     }
                 }
             }

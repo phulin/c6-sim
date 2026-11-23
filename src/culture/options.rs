@@ -270,7 +270,7 @@ pub(super) fn activation(
         PersonEffect::ProjectProduction(_)=>target_city.and_then(|c|facts.city(c)).is_some_and(|c|matches!(&c.production,Some(Production::Project(k)) if super::people::space_project(k))),
         PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain|PersonEffect::AbsorbCityState=>target_city.is_some_and(|id|facts.city_state(id)),
         PersonEffect::AnnexTile=>matches!(t,Target::Plot(id) if facts.tile(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&facts.any_city(|c|facts.distance(c.plot,*id)<=3)),
-        PersonEffect::TileLuxury=>facts.tile(plot).and_then(|t|t.resource.as_ref()).and_then(|k|rules.resources.get(k)).is_some_and(|r|r.class==ResourceClass::Luxury),
+        PersonEffect::TileLuxury=>facts.tile(plot).and_then(|t|t.resource.as_deref()).and_then(|k|rules.resources.get(k)).is_some_and(|r|r.class==ResourceClass::Luxury),
         PersonEffect::Building(base) => {
             let key = civilization::replacement_for(rules, facts.player(), ContentKind::Building, base);
             let Some(definition) = rules.buildings.get(key) else {

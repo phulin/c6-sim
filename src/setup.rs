@@ -527,6 +527,7 @@ pub fn new_game_with_roster(
         config.sea_level,
     );
     let snow_line = map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
+    let resource_names = crate::resources::ResourceTypeNames::new(rules);
     let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
     let projection =
         map_options::LatitudeProjection::new(config.map_profile, board.width, board.height);
@@ -561,7 +562,12 @@ pub fn new_game_with_roster(
             plot.hills = false;
             plot.feature = Some(Feature::Reef);
         }
-        resources.place(board.get_mut(id).unwrap(), rules, &mut rng.map);
+        resources.place(
+            board.get_mut(id).unwrap(),
+            rules,
+            &resource_names,
+            &mut rng.map,
+        );
     }
     let offset = rng.map.below(area).unwrap();
     let mainland = (config.map_profile == MapProfile::Terra)
@@ -882,6 +888,7 @@ pub fn new_game_with_roster(
     config.start_position.enrich(
         &mut game.board,
         rules,
+        &resource_names,
         &starts[..roster.len()],
         resources.start_deposit_limit(),
     );
@@ -913,6 +920,7 @@ pub fn new_game_with_roster(
     crate::npc::seed_outposts(rules, &mut game);
     game.research_layout = crate::research::layout::generate(rules, &mut game.rng.gameplay)?;
     crate::district_pricing::initialize(rules, &mut game);
+    game.bind_resource_balances(&resource_names);
     crate::engine::initialize_first_activation(rules, &mut game);
     Ok(game)
 }

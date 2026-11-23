@@ -410,7 +410,7 @@ pub(crate) fn feitoria_site<'a>(
         }
         resource |= tile
             .resource
-            .as_ref()
+            .as_deref()
             .and_then(|key| r.resources.get(key))
             .is_some_and(|d| matches!(d.class, ResourceClass::Bonus | ResourceClass::Luxury));
         land |= !matches!(tile.terrain, Terrain::Coast | Terrain::Ocean);

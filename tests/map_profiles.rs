@@ -1965,7 +1965,7 @@ fn resource_density_scales_all_three_classes_across_map_profiles() {
                         assert!(!game.systems.npc.villages.contains(&id));
                         assert!(c6_sim::geography::natural_wonder_at(game, id).is_none());
                     }
-                    if let Some(key) = &plot.resource {
+                    if let Some(key) = plot.resource.as_deref() {
                         let resource = &rules.resources[key];
                         assert!(resource.can_generate_on(plot));
                         let class = match resource.class {

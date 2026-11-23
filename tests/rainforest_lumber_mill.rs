@@ -142,7 +142,7 @@ fn placement_keeps_stock_resource_profile_and_rejects_other_conflicts() {
         prerequisites(&mut sim, actor, true, true);
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.feature = Some(Feature::Rainforest);
-        tile.resource = resource.map(str::to_owned);
+        tile.resource = resource.map(Into::into);
         choice(&mut sim, actor, command(unit, plot), true);
         assert_eq!(
             sim.game.board.get(plot).unwrap().resource.as_deref(),

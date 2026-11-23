@@ -613,7 +613,7 @@ impl Simulator {
         research.bind_membership(&mut self.game);
         self.game.bind_district_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
-        let resource_names = self.game.bind_resource_types(&self.rules);
+        let resource_names = self.game.ensure_resource_types(&self.rules);
         let building_names = self.game.bind_building_types(&self.rules);
         self.game.bind_policy_types(&self.rules);
         let project_names = self.game.bind_project_types(&self.rules);

@@ -167,7 +167,7 @@ pub(crate) fn place_sides(rules: &Ruleset, game: &mut Game, city: CityId, plan: 
         let tile = game.board.get_mut(side.plot).unwrap();
         tile.district = Some(id);
         tile.improvement = None;
-        if tile.resource.as_ref().is_some_and(|key| {
+        if tile.resource.as_deref().is_some_and(|key| {
             rules
                 .resources
                 .get(key)

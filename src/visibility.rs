@@ -54,13 +54,13 @@ pub(crate) fn reveal_attempted_plot(
     };
     if known
         .resource
-        .as_ref()
+        .as_deref()
         .and_then(|key| rules.resources.get(key))
         .and_then(|r| r.reveal_technology.as_ref())
         .is_some_and(|tech| !player.technologies.contains(tech))
         && !known
             .resource
-            .as_ref()
+            .as_deref()
             .is_some_and(|key| crate::culture::resource_revealed(game, actor, key))
     {
         known.resource = None;
@@ -682,7 +682,7 @@ fn refresh(
                 let Some(actual) = game.board.get(plot) else {
                     continue;
                 };
-                let hidden = actual.resource.as_ref().is_some_and(|resource| {
+                let hidden = actual.resource.as_deref().is_some_and(|resource| {
                     rules
                         .resources
                         .get(resource)

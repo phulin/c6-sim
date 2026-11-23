@@ -582,7 +582,7 @@ impl<'a> Decisions<'a> {
             && !movement.is_empty()
             && self.player.technologies.contains("economics")
             && tile.owner == Some(self.actor)
-            && tile.resource.as_ref().is_some_and(|key| {
+            && tile.resource.as_deref().is_some_and(|key| {
                 corporations::control_count(self.rules, self.game, self.actor, key) >= 2
             })
             && tile

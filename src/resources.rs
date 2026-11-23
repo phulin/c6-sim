@@ -8,8 +8,8 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod balances;
+pub(crate) use crate::rules::compiled_resources::{ResourceTypeId, ResourceTypeNames};
 pub use balances::ResourceBalances;
-pub(crate) use balances::{ResourceTypeId, ResourceTypeNames};
 
 pub(crate) fn resource_revealed(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> bool {
     rules.resources.get(key).is_some_and(|def| {

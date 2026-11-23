@@ -1302,7 +1302,7 @@ fn balanced_fixture<const N: usize>(
         rules.resources.insert(kind.clone(), resource);
         *sim.game.board.get_mut(plot).unwrap() = Plot {
             terrain: Terrain::Desert,
-            resource: Some(kind),
+            resource: Some(kind.into()),
             owner: Some(actor),
             ..Default::default()
         };
