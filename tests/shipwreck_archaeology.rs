@@ -422,7 +422,7 @@ fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
     }
 }
 #[test]
-fn aquarium_and_stave_church_use_revealed_owned_typed_sites_and_operational_buildings() {
+fn aquarium_and_stave_church_use_revealed_owned_typed_sites_and_intact_buildings() {
     let (mut sim, city, unit, actor) = fixture();
     let district = sim.game.cities.get(city).unwrap().districts[0];
     sim.game
@@ -490,8 +490,8 @@ fn aquarium_and_stave_church_use_revealed_owned_typed_sites_and_operational_buil
         .buildings
         .set_pillaged("stave_church", false);
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
-    assert_eq!(yields(&sim).science, 0);
-    assert_eq!(yields(&sim).production, 0);
+    assert_eq!(yields(&sim).science, 100);
+    assert_eq!(yields(&sim).production, 100);
     sim.game.districts.get_mut(district).unwrap().pillaged = false;
     sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Ocean;
     assert_eq!(yields(&sim).science, 100);
