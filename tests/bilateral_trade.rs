@@ -287,17 +287,32 @@ fn city_queries_and_owned_income_aggregate_remain_actual() {
         c6_sim::query::city_yields(&r, &g, b).gold - before_b.gold,
         300
     );
-    let own = trade::observe(&r, &g, PlayerId(0));
-    assert_eq!(own.routes[0].owned.as_ref().unwrap().yields.food, 400);
-    let p = g.players.get_mut(PlayerId(0)).unwrap();
+    let mut sim = Simulator {
+        rules: std::sync::Arc::new(r),
+        game: g,
+    };
+    let own = sim.player_view().unwrap();
+    assert_eq!(own.player(), PlayerId(0));
+    assert_eq!(own.trade_capacity(), 1);
+    let route_food = |view: &c6_sim::player_view::PlayerView<'_>| {
+        view.trade_routes()
+            .next()
+            .unwrap()
+            .owned
+            .unwrap()
+            .yields
+            .food
+    };
+    assert_eq!(route_food(&own), 400);
+    let p = sim.game.players.get_mut(PlayerId(0)).unwrap();
     p.visible.remove(&PlotId(2));
     p.visible.remove(&PlotId(3));
-    let own = trade::observe(&r, &g, PlayerId(0));
-    assert_eq!(own.routes[0].owned.as_ref().unwrap().yields.food, 400);
-    let other = trade::observe(&r, &g, PlayerId(1));
-    assert!(other.routes[0].owned.is_none());
+    assert_eq!(route_food(&sim.player_view().unwrap()), 400);
+    sim.game.active_player = PlayerId(1);
+    let other = sim.player_view().unwrap();
+    assert!(other.trade_routes().next().unwrap().owned.is_none());
     assert_eq!(
-        c6_sim::query::city_yields(&r, &g, a).food - before_a.food,
+        c6_sim::query::city_yields(&sim.rules, &sim.game, a).food - before_a.food,
         400
     );
 }

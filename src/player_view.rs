@@ -12,6 +12,7 @@ mod religion;
 mod required_systems;
 mod space_race;
 mod tactics;
+mod trade;
 use crate::{
     MovementPoints,
     action_space::{Availability, Family, FoundCityOptions, NameConstraint, PolicyLoadoutOptions},
@@ -32,7 +33,6 @@ use crate::{
     rules::Ruleset,
     systems::SystemCommand,
     tactics::{Command as TacticalCommand, local_actions::Borrowed as LocalTactics},
-    trade,
     unit_orders::policy as unit_orders,
     visibility::{intelligence::PlayerEntityKnowledge, known_player},
 };
@@ -44,6 +44,7 @@ pub use crate::query::construction::player::{
 pub use crate::visibility::KnownPlayer;
 
 pub use crate::tactics::local_actions::{TacticalAvailability, TacticalTarget};
+pub use trade::{OwnedTradeRouteView, TradeRouteView};
 
 /// Read-only access to the active player's own state, knowledge and choices.
 pub struct PlayerView<'g> {
@@ -372,9 +373,7 @@ impl<'g> PlayerView<'g> {
             Command::System(SystemCommand::Civilization(order)) => {
                 Ok(self.allows_civilization(order))
             }
-            Command::System(SystemCommand::Trade(order)) => Ok(self.is_alive()
-                && self.can_offer_unit_orders()
-                && trade::allows_order(self.rules, self.game, self.actor, order)),
+            Command::System(SystemCommand::Trade(order)) => Ok(self.allows_trade(order)),
             Command::System(SystemCommand::ResolveCapturedCity { city, disposition }) => {
                 Ok(self.allows_capture(*city, *disposition))
             }
@@ -468,19 +467,6 @@ impl<'g> PlayerView<'g> {
     fn city_economy_choices(&self, city: CityId) -> Option<CityEconomyChoices<'g>> {
         let choices = CityEconomyChoices::new(self.rules, self.game, self.actor, city)?;
         (self.is_alive() && self.can_offer_unit_orders()).then_some(choices)
-    }
-
-    /// Selectable trade orders for one owned Trader, in advertisement order.
-    pub fn trade_options(&self, trader: UnitId) -> Vec<trade::Command> {
-        if self.is_alive() && self.can_offer_unit_orders() {
-            trade::orders_for_trader(self.rules, self.game, self.actor, trader)
-        } else {
-            Vec::new()
-        }
-    }
-
-    pub(crate) fn may_offer_trade_options(&self, unit: &Unit) -> bool {
-        trade::is_trader(&unit.kind) && !unit.movement.is_empty() && !self.player.cities.is_empty()
     }
 
     /// Selectable research commands for one tree, in direct, destination and
@@ -1129,7 +1115,11 @@ mod tests {
 
     mod trade_selection {
         use super::*;
-        use crate::{hex::Board, modifier, trade::Command as Order};
+        use crate::{
+            hex::Board,
+            modifier,
+            trade::{self, Command as Order},
+        };
 
         struct TradeFixture {
             sim: Simulator,
@@ -1310,6 +1300,7 @@ mod tests {
                 transfer.clone(),
             ];
             assert_eq!(view.trade_options(f.trader), expected);
+            assert_eq!(view.trade_orders(), expected);
             let advertised = view
                 .action_space()
                 .unwrap()
@@ -1406,6 +1397,7 @@ mod tests {
             assert!(
                 matches!(view.action_space(), Err(Error::Invalid(message)) if message == "unknown government")
             );
+            assert!(view.trade_orders().is_empty());
             for order in [f.establish(f.trader), f.change_origin(f.trader)] {
                 assert!(trade::allows_order(
                     &f.sim.rules,

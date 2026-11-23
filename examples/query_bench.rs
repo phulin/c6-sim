@@ -14,7 +14,7 @@ use c6_sim::{
     research_boosts::{self, Event, Historical},
     rules::Ruleset,
     setup::{GameConfig, new_game},
-    tactics, trade,
+    tactics,
     visibility::{refresh_visibility, unit_visible},
 };
 use std::{
@@ -304,10 +304,10 @@ fn navigation_probe(
     Ok(())
 }
 
-fn trade_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
+fn trade_probe(rules: &Arc<Ruleset>, iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
     let actor = PlayerId(0);
     let rival = PlayerId(1);
-    println!("board,cities,traders,origins,orders,ordered_checksum,trade_us");
+    println!("board,cities,traders,origins,orders,ordered_checksum,trade_orders_us");
     for (coastal, nearby_only, origins) in [
         (false, false, &[][..]),
         (false, true, &[1][..]),
@@ -316,7 +316,7 @@ fn trade_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::erro
         (false, false, &[1, 2, 9][..]),
         (true, false, &[2][..]),
     ] {
-        let mut game = new_game(
+        let game = new_game(
             rules,
             GameConfig {
                 seed: 42,
@@ -328,11 +328,23 @@ fn trade_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::erro
                 ..GameConfig::default()
             },
         )?;
+        let mut sim = Simulator {
+            rules: Arc::clone(rules),
+            game,
+        };
+        for (_, player) in sim.game.players.iter_mut() {
+            player.civilization = "rome".into();
+            player.leader = "trajan".into();
+        }
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.civics.insert("foreign_trade".into());
+        player.technologies.insert("shipbuilding".into());
+        configure_policies(&mut sim)?;
+
+        let game = &mut sim.game;
         game.board = Board::new(64, 40, false, Plot::default());
         game.units = Default::default();
         for (_, player) in game.players.iter_mut() {
-            player.civilization = "rome".into();
-            player.leader = "trajan".into();
             player.units.clear();
             player.known_cliff_edges.clear();
         }
@@ -374,8 +386,6 @@ fn trade_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::erro
         }
         let player = game.players.get_mut(actor).unwrap();
         player.met.insert(rival);
-        player.civics.insert("foreign_trade".into());
-        player.technologies.insert("shipbuilding".into());
         player.visible = game.board.ids().collect();
         player.discovered = (*player.visible).clone();
         player.known_plots = game
@@ -395,16 +405,17 @@ fn trade_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::erro
             });
             player.units.push(id);
         }
-        let orders = trade::observe(rules, &game, actor)
-            .available_orders
-            .unwrap();
+        let view = sim.player_view()?;
+        assert_eq!(view.player(), actor);
+        assert!(!view.obligations().contains(&Obligation::PolicyLoadout));
+        let orders = view.trade_orders();
         let checksum = serde_json::to_vec(&orders)?
             .into_iter()
             .fold(0xcbf29ce484222325_u64, |hash, byte| {
                 (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
             });
         let time = micros(iterations, || {
-            black_box(trade::observe(rules, &game, actor));
+            black_box(view.trade_orders());
         });
         let origin_count = origins
             .iter()

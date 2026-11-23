@@ -881,84 +881,6 @@ impl PlunderPlan {
         )]
     }
 }
-/// Foreign observations reveal a currently visible traveller, never its hidden itinerary.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RouteView {
-    pub id: TradeRouteId,
-    pub owner: PlayerId,
-    pub trader: UnitId,
-    pub plot: PlotId,
-    pub owned: Option<OwnedRouteView>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct OwnedRouteView {
-    pub origin: CityId,
-    pub destination: CityId,
-    pub path: Vec<PlotId>,
-    #[serde(default)]
-    pub path_domains: Vec<RouteDomain>,
-    pub returning: bool,
-    pub remaining_turns: u32,
-    pub yields: crate::yields::Yields,
-}
-pub fn visible_routes(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Vec<RouteView> {
-    if !game.players.contains(viewer) {
-        return Vec::new();
-    }
-    game.trade_routes
-        .iter()
-        .filter_map(|(id, r)| {
-            let unit = game.units.get(r.trader)?;
-            if !crate::visibility::unit_visible(rules, game, viewer, r.trader) {
-                return None;
-            }
-            Some(RouteView {
-                id,
-                owner: r.owner,
-                trader: r.trader,
-                plot: unit.plot,
-                owned: (r.owner == viewer).then(|| OwnedRouteView {
-                    origin: r.origin,
-                    destination: r.destination,
-                    path: r.path.clone(),
-                    path_domains: r.path_domains.clone(),
-                    returning: r.returning,
-                    remaining_turns: remaining_turns(game, r),
-                    yields: route_yields(rules, game, r),
-                }),
-            })
-        })
-        .collect()
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Observation {
-    /// Own currently usable route capacity; None means this view was imported without the fact.
-    #[serde(default)]
-    pub capacity: Option<usize>,
-    /// Current route-selection permissions for owned, idle Traders. No hidden
-    /// destination records, itinerary, yields or denial reasons are disclosed.
-    /// Missing imported permission context is distinct from an empty menu.
-    #[serde(default)]
-    pub available_orders: Option<Vec<Command>>,
-    pub routes: Vec<RouteView>,
-    pub trading_posts: Vec<CityId>,
-}
-pub fn observe(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Observation {
-    let capacity = crate::query::trade_capacity(rules, game, viewer);
-    Observation {
-        capacity: Some(capacity),
-        available_orders: Some(available_orders(rules, game, viewer, || capacity)),
-        routes: visible_routes(rules, game, viewer),
-        trading_posts: game
-            .systems
-            .trade
-            .trading_posts
-            .iter()
-            .filter_map(|(city, owners)| owners.contains(&viewer).then_some(*city))
-            .collect(),
-    }
-}
-
 /// Actor-bounded endpoint identity, checked before consulting a live city record.
 fn known_destination_ids(player: &Player) -> BTreeSet<CityId> {
     player
@@ -1084,9 +1006,8 @@ fn extend_orders(
     );
 }
 
-/// The public trade-selection menu is a bounded permission query, not a
-/// remote-city query. Only remembered endpoints and owned cities are candidates;
-/// admission's domain rules supply current permission without rewriting memory.
+/// The trade menu considers remembered endpoints and owned cities.
+/// Admission uses current permissions and leaves the actor's map memory intact.
 pub(crate) fn available_orders(
     rules: &Ruleset,
     game: &Game,

@@ -858,18 +858,42 @@ fn world_era_extends_running_route() {
 }
 #[test]
 fn foreign_views_never_include_an_itinerary() {
-    let (r, mut g, _, b, u) = fixture(5);
-    start(&r, &mut g, u, b);
-    let foreign = trade::visible_routes(&r, &g, PlayerId(1));
+    let (rules, mut game, origin, destination, trader) = fixture(5);
+    let route = start(&rules, &mut game, trader, destination);
+    let (owner, other) = (PlayerId(0), PlayerId(1));
+    trade::establish_post(&rules, &mut game, destination, owner);
+    trade::establish_post(&rules, &mut game, origin, other);
+    game.active_player = other;
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    let foreign = view.trade_routes().collect::<Vec<_>>();
     assert_eq!(foreign.len(), 1);
-    assert!(foreign[0].owned.is_none());
-    g.players.get_mut(PlayerId(1)).unwrap().visible.clear();
-    assert!(trade::visible_routes(&r, &g, PlayerId(1)).is_empty());
-    assert!(
-        trade::visible_routes(&r, &g, PlayerId(0))[0]
-            .owned
-            .is_some()
+    let sighting = &foreign[0];
+    assert_eq!(
+        (sighting.id, sighting.owner, sighting.trader, sighting.plot),
+        (route, owner, trader, PlotId(1))
     );
+    assert!(sighting.owned.is_none());
+    assert!(view.trading_posts().eq([origin]));
+
+    sim.game.players.get_mut(other).unwrap().visible.clear();
+    assert!(sim.player_view().unwrap().trade_routes().next().is_none());
+
+    sim.game.active_player = owner;
+    let view = sim.player_view().unwrap();
+    let owned = view.trade_routes().next().unwrap().owned.unwrap();
+    assert_eq!((owned.origin, owned.destination), (origin, destination));
+    assert_eq!(
+        owned.path,
+        &[PlotId(0), PlotId(1), PlotId(2), PlotId(3), PlotId(4)]
+    );
+    assert_eq!(owned.path_domains, [trade::RouteDomain::Land; 5]);
+    assert!(!owned.returning);
+    assert_eq!(owned.remaining_turns, 23);
+    assert!(view.trading_posts().eq([destination]));
 }
 #[test]
 fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
@@ -1193,11 +1217,6 @@ fn foreign_trading_posts_pay_gold_in_route_quotes_and_turn_settlement() {
     let settle_gold = |mut game: Game| {
         let preview = preview_gold(&game);
         let route = start(&rules, &mut game, trader, destination);
-        let view = trade::visible_routes(&rules, &game, owner)
-            .into_iter()
-            .find(|view| view.id == route)
-            .unwrap();
-        assert_eq!(view.owned.unwrap().yields.gold, preview);
         let player = game.players.get_mut(owner).unwrap();
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
@@ -1206,6 +1225,9 @@ fn foreign_trading_posts_pay_gold_in_route_quotes_and_turn_settlement() {
             rules: Arc::new(rules.clone()),
             game,
         };
+        let view = sim.player_view().unwrap();
+        let observed = view.trade_routes().find(|view| view.id == route).unwrap();
+        assert_eq!(observed.owned.unwrap().yields.gold, preview);
         for city in [origin, domestic_relay, domestic] {
             sim.execute(
                 owner,
