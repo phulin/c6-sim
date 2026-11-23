@@ -338,6 +338,12 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
     use c6_sim::engine::{Command as EngineCommand, Simulator};
     use std::sync::Arc;
     let (mut r, mut g, _, home, away, _) = fixture();
+    // This fixture adds its third major after stock victory registration.
+    g.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != VictoryKind::Culture),
+    );
     for (_, p) in g.players.iter_mut() {
         if p.kind != PlayerKind::Major {
             p.alive = false;
