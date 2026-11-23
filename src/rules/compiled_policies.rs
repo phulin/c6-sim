@@ -191,7 +191,7 @@ pub struct InstalledPolicies {
     names: Option<Arc<PolicyNames>>,
     ids: Vec<PolicyId>,
     named: Vec<Key>,
-    layout: Option<PolicyLayout>,
+    layout: Option<Box<PolicyLayout>>,
 }
 
 #[derive(Clone, Debug)]
@@ -360,12 +360,12 @@ impl InstalledPolicies {
             }
         }
         unassigned_active.sort_unstable();
-        self.layout = Some(PolicyLayout {
+        self.layout = Some(Box::new(PolicyLayout {
             slots,
             effects_detached,
             unassigned_active,
             buffered_slots: None,
-        });
+        }));
     }
 
     pub(crate) fn buffer_slots(
