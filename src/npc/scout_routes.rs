@@ -55,12 +55,13 @@ impl ScoutRoutes {
                 offered.entry((*unit, return_to)).or_default().insert(*to);
             }
         }
+        let knows = |plot| facts.known_plot(plot).is_some();
         offered.retain(|(_, home), destinations| {
             home.is_some()
                 || destinations.len() > 1
-                    && !destinations.iter().any(|&plot| {
-                        facts.known_plot(plot).is_none() || borders_unknown(facts, geometry, plot)
-                    })
+                    && !destinations
+                        .iter()
+                        .any(|&plot| !knows(plot) || borders_unknown(geometry, plot, knows))
         });
         if offered.is_empty() {
             return Self::default();
@@ -75,6 +76,7 @@ impl ScoutRoutes {
 
         let mut preferred = BTreeMap::new();
         let mut reached = Vec::new();
+        let mut known = Vec::new();
         for ((unit, home), destinations) in offered {
             let (Some(caps), Some(origin)) =
                 (facts.scout_capabilities(unit), facts.scout_origin(unit))
@@ -90,7 +92,19 @@ impl ScoutRoutes {
                 Some(home) => {
                     return_steps(&search, &caps, origin, home, &destinations, &mut reached)
                 }
-                None => exploration_steps(&search, &caps, origin, &destinations, &mut reached),
+                None => {
+                    if known.is_empty() {
+                        known.resize(geometry.plot_count(), None);
+                    }
+                    exploration_steps(
+                        &search,
+                        &caps,
+                        origin,
+                        &destinations,
+                        &mut reached,
+                        &mut known,
+                    )
+                }
             };
             if !best.is_empty() {
                 preferred.insert(unit, best);
@@ -162,12 +176,16 @@ fn return_steps(
     }
 }
 
-fn borders_unknown(facts: &PolicyFacts<'_>, geometry: HexGeometry, plot: PlotId) -> bool {
+fn borders_unknown(
+    geometry: HexGeometry,
+    plot: PlotId,
+    mut knows: impl FnMut(PlotId) -> bool,
+) -> bool {
     let mut neighbors = [PlotId(0); 6];
     geometry
         .neighbors_into(plot, &mut neighbors)
         .iter()
-        .any(|neighbor| facts.known_plot(*neighbor).is_none())
+        .any(|&neighbor| !knows(neighbor))
 }
 
 fn exploration_steps(
@@ -176,6 +194,7 @@ fn exploration_steps(
     origin: PlotId,
     offered: &BTreeSet<PlotId>,
     reached: &mut [u8],
+    known: &mut [Option<bool>],
 ) -> BTreeSet<PlotId> {
     // Each offer begins at depth zero, including distant tunnel exits.
     // Exclude the origin from continuations unless it is itself offered.
@@ -191,6 +210,10 @@ fn exploration_steps(
     }
 
     let geometry = search.geometry;
+    // Adjacent continuations often ask about the same remembered plot.
+    let mut knows = |plot: PlotId| {
+        *known[plot.index()].get_or_insert_with(|| search.facts.known_plot(plot).is_some())
+    };
     let mut next_layer = Vec::new();
     let mut adjacent = [PlotId(0); 6];
     let mut steps = 0;
@@ -219,7 +242,7 @@ fn exploration_steps(
         let frontier: Vec<_> = layer
             .iter()
             .copied()
-            .filter(|&plot| borders_unknown(search.facts, geometry, plot))
+            .filter(|&plot| borders_unknown(geometry, plot, &mut knows))
             .collect();
         if !frontier.is_empty() {
             layer = frontier;
