@@ -959,14 +959,6 @@ pub fn observe(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Observation {
     }
 }
 
-pub(crate) fn observe_routes(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Observation {
-    Observation {
-        capacity: None,
-        available_orders: None,
-        routes: visible_routes(rules, game, viewer),
-        trading_posts: Vec::new(),
-    }
-}
 /// Actor-bounded endpoint identity, checked before consulting a live city record.
 fn known_destination_ids(player: &Player) -> BTreeSet<CityId> {
     player

@@ -875,10 +875,10 @@ mod tests {
     use super::*;
     use crate::{
         MovementPoints,
-        engine::{Simulator, observed_primitive_choices},
+        engine::Simulator,
         model::StandingOrder,
         setup::{GameConfig, new_game},
-        visibility::{observe_movement, refresh_visibility},
+        visibility::refresh_visibility,
     };
     use std::sync::Arc;
 
@@ -2663,13 +2663,14 @@ mod tests {
         assert!(!view.allows(&capture(second)).unwrap());
     }
 
-    fn exported_orders(sim: &Simulator, id: UnitId) -> Vec<Command> {
-        let actor = sim.game.active_player;
-        let mut view = observe_movement(&sim.rules, &sim.game, actor).unwrap();
-        view.pending_obligations = observed_obligations(&sim.rules, &sim.game, actor);
-        observed_primitive_choices(&sim.rules, &sim.game, &view)
-            .into_iter()
+    fn exported_orders(export: &Observation, id: UnitId) -> Vec<Command> {
+        export
+            .action_choices
+            .as_ref()
+            .unwrap()
+            .iter()
             .filter(|command| unit_orders::unit(command) == Some(id))
+            .cloned()
             .collect()
     }
 
@@ -2683,6 +2684,7 @@ mod tests {
         sim.game.units.get_mut(scout).unwrap().standing_order = StandingOrder::Sleep;
         sim.game.units.get_mut(scout).unwrap().movement = MovementPoints::ZERO;
         let view = sim.player_view().unwrap();
+        let export = view.export().unwrap();
         for (unit, expected) in [
             (
                 warrior,
@@ -2714,7 +2716,7 @@ mod tests {
                 ],
             ),
         ] {
-            assert_eq!(expected, exported_orders(&sim, unit));
+            assert_eq!(expected, exported_orders(&export, unit));
             assert_eq!(expected, view.unit_order_options(unit).collect::<Vec<_>>());
             for order in expected {
                 assert!(view.allows(&order).unwrap());
@@ -2774,7 +2776,7 @@ mod tests {
         let view = sim.player_view().unwrap();
         assert_eq!(view.unit_order_options(warrior).count(), 0);
         assert!(!view.allows(&skip).unwrap());
-        assert!(exported_orders(&sim, warrior).is_empty());
+        assert!(exported_orders(&view.export().unwrap(), warrior).is_empty());
     }
 
     #[test]
@@ -2808,13 +2810,14 @@ mod tests {
         );
         let a = clear.player_view().unwrap();
         let b = hidden.player_view().unwrap();
+        let export = b.export().unwrap();
         for unit in [warrior, scout] {
             let skip = Command::SkipUnit { unit };
             assert!(a.allows(&skip).unwrap());
             assert!(b.allows(&skip).unwrap());
             let choices = a.unit_order_options(unit).collect::<Vec<_>>();
             assert_eq!(choices, b.unit_order_options(unit).collect::<Vec<_>>());
-            assert_eq!(choices, exported_orders(&hidden, unit));
+            assert_eq!(choices, exported_orders(&export, unit));
         }
         let skip = Command::SkipUnit { unit: warrior };
         assert!(clear.validate(actor, &skip).is_ok());
@@ -2832,7 +2835,7 @@ mod tests {
         let view = hidden.player_view().unwrap();
         assert!(view.is_visible(fogged));
         assert!(!view.allows(&skip).unwrap());
-        assert!(!exported_orders(&hidden, warrior).contains(&skip));
+        assert!(!exported_orders(&view.export().unwrap(), warrior).contains(&skip));
     }
 
     #[test]

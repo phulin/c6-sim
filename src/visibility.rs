@@ -1193,8 +1193,6 @@ fn reveal_radius(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ObservationMode {
     Basic,
-    #[cfg(test)]
-    Movement,
     Decision,
 }
 
@@ -1216,26 +1214,20 @@ fn observe_base(
     unit_types: Option<&CompiledUnits<'_>>,
 ) -> Result<Observation, String> {
     let mut player = game.players.get(player_id).ok_or("unknown player")?.clone();
-    #[cfg(test)]
-    let include_policy_facts = mode != ObservationMode::Movement;
-    #[cfg(not(test))]
-    let include_policy_facts = true;
-    if include_policy_facts {
-        let mut governors = std::mem::take(&mut player.governors);
-        crate::diplomacy::filter_observed_governor_history(&mut governors, &player);
-        player.governors = governors;
-        player.resources.retain(|key, _| {
-            !rules
-                .resources
-                .get(key)
-                .is_some_and(|resource| resource.class == crate::rules::ResourceClass::Luxury)
-        });
-        player
+    let mut governors = std::mem::take(&mut player.governors);
+    crate::diplomacy::filter_observed_governor_history(&mut governors, &player);
+    player.governors = governors;
+    player.resources.retain(|key, _| {
+        !rules
             .resources
-            .extend(crate::resources::luxury_availability(
-                rules, game, player_id,
-            ));
-    }
+            .get(key)
+            .is_some_and(|resource| resource.class == crate::rules::ResourceClass::Luxury)
+    });
+    player
+        .resources
+        .extend(crate::resources::luxury_availability(
+            rules, game, player_id,
+        ));
     let mut cities = Vec::new();
     let mut owned_districts = Vec::new();
     for (id, city) in game.cities.iter() {
@@ -1250,28 +1242,23 @@ fn observe_base(
         cities.push((id, CityView::new(rules, game, id, city, player_id)));
     }
     owned_districts.sort_unstable_by_key(|(id, _)| *id);
-    let (city_economy, air, espionage, founding) = if include_policy_facts {
-        let mut city_economy = game.systems.city_economy.clone();
-        city_economy
-            .cities
-            .retain(|id, _| game.cities.get(*id).is_some_and(|c| c.owner == player_id));
-        let mut air = game.systems.air.clone();
-        air.aircraft
-            .retain(|id, _| game.units.get(*id).is_some_and(|u| u.owner == player_id));
-        air.arsenals.retain(|id, _| *id == player_id);
-        air.fallout.retain(|id, _| player.visible.contains(id));
-        let espionage = crate::espionage::observe(rules, game, player_id);
-        let founding = player
-            .units
-            .iter()
-            .filter_map(|&id| {
-                crate::founding::assess(rules, game, player_id, id).map(|fact| (id, fact))
-            })
-            .collect();
-        (city_economy, air, espionage, founding)
-    } else {
-        Default::default()
-    };
+    let mut city_economy = game.systems.city_economy.clone();
+    city_economy
+        .cities
+        .retain(|id, _| game.cities.get(*id).is_some_and(|c| c.owner == player_id));
+    let mut air = game.systems.air.clone();
+    air.aircraft
+        .retain(|id, _| game.units.get(*id).is_some_and(|u| u.owner == player_id));
+    air.arsenals.retain(|id, _| *id == player_id);
+    air.fallout.retain(|id, _| player.visible.contains(id));
+    let espionage = crate::espionage::observe(rules, game, player_id);
+    let founding = player
+        .units
+        .iter()
+        .filter_map(|&id| {
+            crate::founding::assess(rules, game, player_id, id).map(|fact| (id, fact))
+        })
+        .collect();
     let great_person_occupants =
         crate::query::great_person_occupants(game, |plot| player.visible.contains(&plot)).collect();
     let expedition_destination_hundredths =
@@ -1321,28 +1308,18 @@ fn observe_base(
         player,
         expedition_speed: None,
         expedition_destination_hundredths,
-        entity_knowledge: if include_policy_facts {
-            game.systems
-                .entity_knowledge
-                .shared_for_player(player_id)
-                .cloned()
-        } else {
-            None
-        },
+        entity_knowledge: game
+            .systems
+            .entity_knowledge
+            .shared_for_player(player_id)
+            .cloned(),
         cities,
         units: Vec::new(),
         great_person_occupants,
         city_economy,
         air,
         espionage,
-        geography: if include_policy_facts {
-            crate::geography::observe(game, player_id)
-        } else {
-            crate::geography::Observation {
-                wonders: crate::geography::observed_wonders(game, player_id),
-                ..Default::default()
-            }
-        },
+        geography: crate::geography::observe(game, player_id),
     };
     if mode == ObservationMode::Basic {
         view.units
@@ -1352,7 +1329,7 @@ fn observe_base(
             }));
         view.units.sort_unstable_by_key(|(id, _)| *id);
     } else {
-        populate_movement_facts(rules, game, player_id, &mut view, mode, unit_types);
+        populate_movement_facts(rules, game, player_id, &mut view, unit_types);
     }
     Ok(view)
 }
@@ -1380,7 +1357,6 @@ fn populate_movement_facts(
     game: &Game,
     actor: PlayerId,
     view: &mut Observation,
-    mode: ObservationMode,
     unit_types: Option<&CompiledUnits<'_>>,
 ) {
     let definition = |kind: &UnitKind| match unit_types {
@@ -1430,10 +1406,8 @@ fn populate_movement_facts(
             if let Some(stats) = crate::query::unit_stats(rules, game, id) {
                 view.owned_unit_stats.insert(id, stats);
             }
-            if mode == ObservationMode::Decision {
-                view.upgrade_facts
-                    .insert(id, crate::unit_economy::adapter::upgrade_facts(game, id));
-            }
+            view.upgrade_facts
+                .insert(id, crate::unit_economy::adapter::upgrade_facts(game, id));
         } else if let Some(fact) = definition(&unit.kind).and_then(|definition| {
             crate::query::movement::ZoneOfControlFact::from_unit(definition, unit, &own_religions)
         }) {
@@ -1479,26 +1453,6 @@ fn populate_movement_facts(
             entry.insert(contact.into());
         }
     }
-}
-
-/// Uses the same disclosed movement facts as a policy frame without computing
-/// quotes, construction choices, research plans or intelligence operations.
-#[cfg(test)]
-pub(crate) fn observe_movement(
-    rules: &crate::rules::Ruleset,
-    game: &Game,
-    actor: PlayerId,
-) -> Result<Observation, String> {
-    let mut view = observe_base(rules, game, actor, ObservationMode::Movement, None)?;
-    view.construction = Some(crate::query::construction::ConstructionFacts {
-        wonder_sites: crate::query::construction::observe_wonder_sites(game, actor),
-        ..Default::default()
-    });
-    view.domains.congress = Some(crate::congress::observe_movement(game, actor));
-    view.domains.trade = Some(crate::trade::observe_routes(rules, game, actor));
-    view.domains.tactics = Some(crate::tactics::observe_movement(rules, game, actor));
-    view.domains.npc = Some(crate::npc::observe_movement(game, actor));
-    Ok(view)
 }
 
 /// Full external-policy view, assembled only through each domain's visibility contract.
@@ -1780,6 +1734,7 @@ impl<'a> UnitSight<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player_view::PlayerView;
 
     fn sight_scenario(rules: &crate::rules::Ruleset, city_states: u32) -> Game {
         let mut game = crate::setup::new_game(
@@ -1847,10 +1802,10 @@ mod tests {
         let hidden_unit = add_sight_unit(&mut game, rival, hidden, "warrior");
         refresh_visibility(&rules, &mut game);
         let player = game.players.get(actor).unwrap();
-        let before = observe_with_rules(&rules, &game, actor).unwrap();
+        let view = PlayerView::new(&rules, &game).unwrap();
+        let before = view.export().unwrap();
         let basic = observe(&rules, &game, actor).unwrap();
-        let movement = observe_movement(&rules, &game, actor).unwrap();
-        for view in [&before, &basic, &movement] {
+        for view in [&before, &basic] {
             let owned = view.units.iter().find(|(id, _)| *id == own_unit).unwrap();
             assert!(std::ptr::eq(
                 owned.1.owned.as_deref().unwrap(),
@@ -1876,6 +1831,17 @@ mod tests {
                 .units
                 .iter()
                 .any(|(id, unit)| *id == public_unit && unit.owned.is_none())
+        );
+        assert!(std::ptr::eq(
+            view.owned_unit(own_unit).unwrap(),
+            game.units.get(own_unit).unwrap(),
+        ));
+        assert!(view.owned_unit(public_unit).is_none());
+        assert!(!view.is_visible(frontier));
+        assert!(view.move_unit_destinations(own_unit).contains(&destination));
+        assert_eq!(
+            crate::unit_orders::plan_move_to(&rules, &before, own_unit, destination),
+            Some(vec![destination])
         );
         let serialized = serde_json::to_string(&before).unwrap();
         let mut simulator = crate::engine::Simulator {
@@ -2135,13 +2101,11 @@ mod tests {
         );
         assert_eq!(
             observe(&rules, &game, observer).unwrap().entity_knowledge,
-            Some(seen)
+            Some(seen.clone())
         );
-        assert!(
-            observe_movement(&rules, &game, observer)
-                .unwrap()
-                .entity_knowledge
-                .is_none()
+        assert_eq!(
+            PlayerView::new(&rules, &game).unwrap().entity_knowledge(),
+            Some(&*seen)
         );
         assert!(
             observe_decision(
@@ -2608,51 +2572,75 @@ mod tests {
         ])
         .into();
 
-        let basic = observe(&rules, &game, actor).unwrap();
-        assert!(basic.domains.world_rankings.is_none());
-        assert_eq!(
-            basic.units.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-            own_units
-        );
-        assert!(basic.unit_movement.is_empty());
-
         for sparse in [false, true] {
             if sparse {
                 let known = &mut game.players.get_mut(actor).unwrap().known_plots;
                 known.extend((3..10).map(|id| (PlotId(id), Plot::default())));
             }
-            let movement = observe_movement(&rules, &game, actor).unwrap();
-            let full = observe_with_rules(&rules, &game, actor).unwrap();
+            let view = PlayerView::new(&rules, &game).unwrap();
+            let facts = view.movement_facts();
+            let basic = observe(&rules, &game, actor).unwrap();
+            let full = view.export().unwrap();
             let expected_units: Vec<_> = own_units.iter().copied().chain([shown]).collect();
-            for view in [&basic, &movement, &full] {
+            for export in [&basic, &full] {
                 assert_eq!(
-                    view.owned_districts
+                    export
+                        .owned_districts
                         .iter()
                         .map(|(id, _)| *id)
                         .collect::<Vec<_>>(),
                     [center_district, campus]
                 );
                 assert_eq!(
-                    view.known_river_edges,
+                    export.known_river_edges,
                     BTreeSet::from([(center, remembered)])
                 );
             }
-            for view in [&movement, &full] {
+            assert_eq!(
+                basic.units.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                own_units
+            );
+            assert!(basic.unit_movement.is_empty());
+            assert!(basic.embark_facilities.is_empty());
+            assert!(basic.upgrade_facts.is_empty());
+            assert!(basic.domains.world_rankings.is_none());
+            assert_eq!(
+                full.units.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                expected_units
+            );
+            assert_eq!(
+                full.unit_movement.keys().copied().collect::<Vec<_>>(),
+                own_units
+            );
+            assert_eq!(full.embark_facilities, BTreeSet::from([center]));
+            assert_eq!(full.known_tiles[&center].owner, Some(border_owner));
+            assert!(full.known_players.contains_key(&border_owner));
+            assert!(!full.known_players.contains_key(&hidden_rival));
+
+            for &unit in &own_units {
                 assert_eq!(
-                    view.units.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-                    expected_units
+                    facts.capabilities(&rules, unit),
+                    full.unit_movement.get(&unit).copied()
                 );
-                assert_eq!(
-                    view.unit_movement.keys().copied().collect::<Vec<_>>(),
-                    own_units
-                );
-                assert_eq!(view.embark_facilities, BTreeSet::from([center]));
-                assert_eq!(view.known_tiles[&center].owner, Some(border_owner));
-                assert!(view.known_players.contains_key(&border_owner));
-                assert!(!view.known_players.contains_key(&hidden_rival));
             }
-            assert!(movement.upgrade_facts.is_empty());
-            assert!(movement.domains.world_rankings.is_none());
+            assert!(facts.river(center, remembered));
+            assert!(!facts.river(remembered, frontier));
+            assert!(facts.embark_facility(center));
+            assert!(!facts.embark_facility(remembered));
+            assert!(
+                facts.units_at_with_publication(&rules, frontier, false, |unit| unit.id == shown)
+            );
+            assert!(
+                !facts
+                    .units_at_with_publication(&rules, frontier, false, |unit| unit.kind == "spy")
+            );
+            assert!(view.is_visible(center));
+            assert!(!view.is_visible(remembered));
+            assert_eq!(view.known_plot(center).unwrap().owner, Some(border_owner));
+            assert_eq!(
+                view.known_plot(remembered).unwrap().owner,
+                Some(hidden_rival)
+            );
             assert_eq!(
                 full.domains
                     .world_rankings
