@@ -101,6 +101,14 @@ fn establish(r: &Ruleset, g: &mut Game, spy: UnitId, city: CityId) {
     g.turn += 3;
     espionage::on_player_turn(r, g, PlayerId(0));
 }
+fn active_simulator(rules: &Ruleset, game: &Game, actor: PlayerId) -> Simulator {
+    assert_eq!(game.active_player, actor);
+    Simulator {
+        rules: Arc::new(rules.clone()),
+        game: game.clone(),
+    }
+}
+
 fn mission_rng(rolls: std::ops::Range<u32>) -> c6_sim::rng::Rng {
     (0..10_000)
         .map(c6_sim::rng::Rng::new)
@@ -195,16 +203,22 @@ fn quick_speed_truncates_a_linguist_mission_after_reduction() {
         game.systems.environment.speed_percent = speed;
         let mission = Mission::GainSources;
         assert_eq!(
-            espionage::observe(&rules, &game, actor).mission_turns[&spy][&mission],
-            unreduced_turns
+            active_simulator(&rules, &game, actor)
+                .player_view()
+                .unwrap()
+                .spy_mission_turns(spy, mission),
+            Some(unreduced_turns)
         );
         let agent = game.systems.espionage.spies.get_mut(&spy).unwrap();
         agent.level = 1;
         agent.promotions.insert(Promotion::Linguist);
         let rng = game.rng.clone();
         assert_eq!(
-            espionage::observe(&rules, &game, actor).mission_turns[&spy][&mission],
-            4
+            active_simulator(&rules, &game, actor)
+                .player_view()
+                .unwrap()
+                .spy_mission_turns(spy, mission),
+            Some(4)
         );
         act(
             &rules,
@@ -514,11 +528,6 @@ fn siphon_retains_the_highest_spy_sample_in_both_seat_orders() {
             sim.game.systems.research_boosts.players[&actor].counters[&Historical::SpySucceeded],
             1
         );
-        assert!(
-            espionage::observe(&sim.rules, &sim.game, defender)
-                .agents
-                .is_empty()
-        );
         let victim_gold = gold(&sim, defender);
         let income = budget_income(&sim, defender);
         let city_gold = query::city_yields(&sim.rules, &sim.game, city).gold;
@@ -527,6 +536,11 @@ fn siphon_retains_the_highest_spy_sample_in_both_seat_orders() {
             (sim.game.turn, sim.game.active_player),
             (due + u32::from(defender < actor), defender),
         );
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.player(), defender);
+        assert_eq!(view.spy_status(spy), None);
+        assert_eq!(view.spy_sources_until(spy), None);
+        assert_eq!(view.spy_mission_turns(spy, Mission::SiphonFunds), None);
         assert_eq!(
             gold(&sim, defender) - victim_gold,
             income - peak.min(city_gold / 100 * 100)
@@ -818,8 +832,11 @@ fn travel_sources_cap_pure_queries_and_snapshot() {
     g.turn += 1;
     espionage::on_player_turn(&r, &mut g, PlayerId(0));
     assert_eq!(
-        espionage::observe(&r, &g, PlayerId(0)).agents[&spy].sources_until,
-        g.turn + 24
+        active_simulator(&r, &g, PlayerId(0))
+            .player_view()
+            .unwrap()
+            .spy_sources_until(spy),
+        Some(g.turn + 24)
     );
     assert_eq!(g.rng, before);
     let encoded = serde_json::to_string(&g).unwrap();
@@ -1060,12 +1077,23 @@ fn fog_reconnaissance_counterspy_and_control_cleanup() {
         espionage::success_probability(&r, &g, spy, Mission::StealTechBoost, Some(d)),
         "estimated probability must not disclose counterspy rank"
     );
-    assert!(
-        !espionage::observe(&r, &g, PlayerId(0))
-            .agents
-            .contains_key(&defender)
+    let attacker = PlayerId(0);
+    let sim = active_simulator(&r, &g, attacker);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.spy_status(defender), None);
+    assert_eq!(view.spy_sources_until(defender), None);
+    assert_eq!(view.spy_mission_turns(defender, Mission::Counterspy), None);
+    let turns = view.spy_mission_turns(spy, Mission::StealTechBoost);
+    assert_eq!(turns, Some(8));
+    assert_eq!(view.spy_mission_turns(spy, Mission::Counterspy), None);
+    g.cities.get_mut(away).unwrap().owner = attacker;
+    assert_eq!(
+        active_simulator(&r, &g, attacker)
+            .player_view()
+            .unwrap()
+            .spy_mission_turns(spy, Mission::StealTechBoost),
+        turns,
     );
-    g.cities.get_mut(away).unwrap().owner = PlayerId(0);
     espionage::reconcile(&r, &mut g);
     assert_eq!(g.systems.espionage.spies[&spy].status, MissionState::Home);
     assert!(espionage::validate(&r, &g, PlayerId(0), &Command::Travel { spy, city: home }).is_ok());
@@ -1073,12 +1101,11 @@ fn fog_reconnaissance_counterspy_and_control_cleanup() {
 #[test]
 fn pending_escape_capture_release_and_promote_are_external() {
     let (r, mut g, spy, _, away, _) = fixture();
+    let owner = PlayerId(0);
+    let captor = PlayerId(1);
     establish(&r, &mut g, spy, away);
     let s = g.systems.espionage.spies.get_mut(&spy).unwrap();
-    s.status = MissionState::EscapeChoice {
-        city: away,
-        captor: PlayerId(1),
-    };
+    s.status = MissionState::EscapeChoice { city: away, captor };
     let state = g.rng.clone();
     espionage::on_player_turn(&r, &mut g, PlayerId(0));
     assert_eq!(state, g.rng);
@@ -1101,14 +1128,28 @@ fn pending_escape_capture_release_and_promote_are_external() {
             route: EscapeRoute::Foot,
         },
     );
+    let sim = active_simulator(&r, &g, owner);
+    let view = sim.player_view().unwrap();
     assert_eq!(
-        g.systems.espionage.spies[&spy].status,
-        MissionState::Captured {
-            captor: PlayerId(1)
-        }
+        view.spy_status(spy),
+        Some(&MissionState::Captured { captor })
     );
-    assert!(espionage::validate(&r, &g, PlayerId(0), &Command::Release { spy }).is_err());
-    act(&r, &mut g, PlayerId(1), Command::Release { spy });
+    let release = Command::Release { spy };
+    assert!(espionage::validate(&r, &g, owner, &release).is_err());
+    g.active_player = captor;
+    let sim = active_simulator(&r, &g, captor);
+    let view = sim.player_view().unwrap();
+    assert!(view.espionage_spies().any(|id| id == spy));
+    assert_eq!(view.spy_status(spy), None);
+    assert_eq!(view.spy_sources_until(spy), None);
+    assert!(
+        view.allows(&EngineCommand::System(SystemCommand::Espionage(
+            release.clone()
+        )))
+        .unwrap()
+    );
+    act(&r, &mut g, captor, release);
+    g.active_player = owner;
     let s = g.systems.espionage.spies.get_mut(&spy).unwrap();
     s.level = 1;
     s.promotion_pending = true;
@@ -1540,8 +1581,11 @@ fn city_sources_and_mission_clocks_apply_to_the_correct_owner_and_scope() {
     );
     act(&r, &mut g, actor, Command::Recall { spy });
     assert_eq!(
-        espionage::observe(&r, &g, actor).agents[&second].sources_until,
-        g.turn + 48
+        active_simulator(&r, &g, actor)
+            .player_view()
+            .unwrap()
+            .spy_sources_until(second),
+        Some(g.turn + 48)
     );
     act(&r, &mut g, actor, Command::Travel { spy, city: home });
     g.turn += 2;
@@ -1720,10 +1764,15 @@ fn interception_credit_and_chancery_science_settle_only_after_escape_choice() {
     ));
     assert_eq!(g.systems.espionage.spies[&guard].level, 0);
     assert_eq!(g.players.get(defender).unwrap().research.overflow, 0);
-    assert!(
-        !espionage::observe(&r, &g, attacker)
-            .agents
-            .contains_key(&guard)
+    let sim = active_simulator(&r, &g, attacker);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.spy_status(guard), None);
+    assert_eq!(
+        view.spy_status(spy),
+        Some(&MissionState::EscapeChoice {
+            city: away,
+            captor: defender
+        }),
     );
     let saved = serde_json::to_value(&g).unwrap();
     // Counterspy-only pursuit values were scalar IDs in older saves.
@@ -1869,7 +1918,16 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         espionage::success_probability(&sim.rules, &sim.game, spy, mission, Some(district)),
         50
     );
-    assert!(espionage::observe(&sim.rules, &sim.game, actor).unrestricted_promotions);
+    let mut probe = active_simulator(&sim.rules, &sim.game, actor);
+    let agent = probe.game.systems.espionage.spies.get_mut(&spy).unwrap();
+    agent.level = 1;
+    agent.promotion_pending = true;
+    agent.promotion_offers.insert(Promotion::AceDriver);
+    let outside_offer = EngineCommand::System(SystemCommand::Espionage(Command::Promote {
+        spy,
+        promotion: Promotion::Linguist,
+    }));
+    assert!(probe.player_view().unwrap().allows(&outside_offer).unwrap());
     sim.game.cities.get_mut(home).unwrap().production = Some(Production::Unit("spy".into()));
     assert_eq!(
         c6_sim::query::production_yield(&sim.rules, &sim.game, home, 100),
@@ -1889,9 +1947,26 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         espionage::success_probability(&query_rules, game, spy, mission, Some(district))
     };
     assert_eq!(estimate(&protected.game), estimate(&sim.game));
+    protected.game.active_player = actor;
+    let before = sim.player_view().unwrap();
+    let after = protected.player_view().unwrap();
+    assert_eq!(before.player(), actor);
+    assert_eq!(after.player(), actor);
+    assert_eq!(before.spy_status(spy), after.spy_status(spy));
+    assert_eq!(before.spy_sources_until(spy), after.spy_sources_until(spy));
+    assert_eq!(before.spy_mission_turns(spy, mission), Some(6));
     assert_eq!(
-        serde_json::to_value(espionage::observe(&protected.rules, &protected.game, actor)).unwrap(),
-        serde_json::to_value(espionage::observe(&sim.rules, &sim.game, actor)).unwrap()
+        before.spy_mission_turns(spy, mission),
+        after.spy_mission_turns(spy, mission)
+    );
+    assert!(before.spy_travel_quote(spy, away).is_some());
+    assert_eq!(
+        before.spy_travel_quote(spy, away),
+        after.spy_travel_quote(spy, away)
+    );
+    assert_eq!(
+        serde_json::to_value(before.espionage_options(spy)).unwrap(),
+        serde_json::to_value(after.espionage_options(spy)).unwrap(),
     );
     // Cryptography moves N from 13 to 15, so this success requires an escape
     // from the protected city.
@@ -1994,8 +2069,11 @@ fn authored_legacy_spy_effects_stack_and_keep_the_started_counterspy_clock() {
     // First truncate 16 * 70% to 11 turns, then apply the 181% game speed.
     let turns = 19;
     assert_eq!(
-        espionage::observe(&rules, &game, actor).mission_turns[&spy][&mission],
-        turns
+        active_simulator(&rules, &game, actor)
+            .player_view()
+            .unwrap()
+            .spy_mission_turns(spy, mission),
+        Some(turns)
     );
     act(
         &rules,
@@ -2014,8 +2092,11 @@ fn authored_legacy_spy_effects_stack_and_keep_the_started_counterspy_clock() {
     assert_eq!(spy_offensive_levels(&rules, &game, actor), 0);
     assert_eq!(spy_defensive_levels(&rules, &game, actor), 0);
     assert_eq!(spy_duration_percent(&rules, &game, actor), 0);
+    let sim = active_simulator(&rules, &game, actor);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.spy_mission_turns(spy, mission), None);
     assert!(
-        matches!(game.systems.espionage.spies[&spy].status, MissionState::Active { due, .. } if due == game.turn + turns)
+        matches!(view.spy_status(spy), Some(MissionState::Active { due, .. }) if *due == game.turn + turns)
     );
 }
 

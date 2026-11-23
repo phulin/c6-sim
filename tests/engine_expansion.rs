@@ -482,9 +482,8 @@ fn schema_seven_legacy_spy_choices_and_sources_load_without_rng() {
         ),
         estimate
     );
-    assert_eq!(
-        espionage::observe(&loaded.rules, &loaded.game, actor).agents[&spy].sources_until,
-        expires
-    );
+    let view = loaded.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    assert_eq!(view.spy_sources_until(spy), Some(expires));
     assert_eq!(loaded.game.systems.espionage.spies[&spy].sources_until, 0);
 }

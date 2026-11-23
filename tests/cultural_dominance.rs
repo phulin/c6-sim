@@ -183,8 +183,13 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
                 }
                 dominate(&mut g, A, B);
                 let rng = g.rng.clone();
-                let turns =
-                    espionage::observe(&r, &g, A).mission_turns[&spy][&Mission::GainSources];
+                let staged = c6_sim::Simulator {
+                    rules: r.clone().into(),
+                    game: g.clone(),
+                };
+                let view = staged.player_view().unwrap();
+                assert_eq!(view.player(), A);
+                let turns = view.spy_mission_turns(spy, Mission::GainSources).unwrap();
                 let percent = 50 - 25 * u32::from(linguist) - 25 * u32::from(policy);
                 assert_eq!(turns, (8 * percent / 100) * speed / 100);
                 assert_eq!(g.rng, rng);
@@ -203,10 +208,17 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
                 culture::accrue_tourism(&mut g, A, B, 0);
                 assert!(!culture::culturally_dominates(&g, A, B));
                 let encoded = serde_json::to_string(&g).unwrap();
-                let loaded: Game = serde_json::from_str(&encoded).unwrap();
-                assert!(
-                    matches!(loaded.systems.espionage.spies[&spy].status,MissionState::Active{due: d,..} if d==due)
-                );
+                let loaded = c6_sim::Simulator {
+                    rules: staged.rules,
+                    game: serde_json::from_str(&encoded).unwrap(),
+                };
+                let view = loaded.player_view().unwrap();
+                assert_eq!(view.player(), A);
+                assert_eq!(view.spy_mission_turns(spy, Mission::GainSources), None);
+                assert!(matches!(
+                    view.spy_status(spy),
+                    Some(MissionState::Active { due: active_due, .. }) if *active_due == due
+                ));
                 espionage::on_player_turn(&r, &mut g, A);
                 let status = &g.systems.espionage.spies[&spy].status;
                 if turns == 0 {

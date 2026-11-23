@@ -1,11 +1,35 @@
 use super::PlayerView;
 use crate::{
     action_space::Family,
-    espionage::{Choices, Command, TravelQuote},
+    espionage::{self, Choices, Command, Mission, MissionState, TravelQuote},
     ids::{CityId, UnitId},
 };
 
 impl PlayerView<'_> {
+    /// Recorded status of one owned spy, including the due turn of an active mission.
+    pub fn spy_status(&self, spy: UnitId) -> Option<&MissionState> {
+        self.game
+            .systems
+            .espionage
+            .owned_spy(self.actor, spy)
+            .map(|agent| &agent.status)
+    }
+
+    /// The source network's expiry at one owned spy's assigned city. Zero means
+    /// the spy has no recorded expiry.
+    pub fn spy_sources_until(&self, spy: UnitId) -> Option<u32> {
+        self.game
+            .systems
+            .espionage
+            .owned_spy_sources_until(self.actor, spy)
+    }
+
+    /// Estimate the start-time duration for an owned spy at a Ready location.
+    /// Use espionage options to determine whether a particular order is selectable.
+    pub fn spy_mission_turns(&self, spy: UnitId, mission: Mission) -> Option<u32> {
+        espionage::staged_mission_turns(self.rules, self.game, self.actor, spy, mission)
+    }
+
     /// Owned spies and held prisoners in unit ID order.
     pub fn espionage_spies(&self) -> impl Iterator<Item = UnitId> + use<> {
         self.espionage_choices()

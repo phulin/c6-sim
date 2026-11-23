@@ -33,6 +33,20 @@ pub struct State {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     siphon_debt: BTreeMap<CityId, SiphonDebt>,
 }
+
+impl State {
+    pub(crate) fn owned_spy(&self, actor: PlayerId, id: UnitId) -> Option<&Spy> {
+        self.spies.get(&id).filter(|spy| spy.owner == actor)
+    }
+
+    pub(crate) fn owned_spy_sources_until(&self, actor: PlayerId, id: UnitId) -> Option<u32> {
+        let spy = self.owned_spy(actor, id)?;
+        let network =
+            location(&spy.status).and_then(|(city, _)| self.sources.get(&actor)?.get(&city));
+        Some(network.map_or(spy.sources_until, |source| source.until))
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 enum Pursuit {
@@ -423,6 +437,25 @@ fn host_allows_mission(
     }
 }
 
+pub(crate) fn staged_mission_turns(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+    mission: Mission,
+) -> Option<u32> {
+    let spy = game.systems.espionage.owned_spy(actor, id)?;
+    let MissionState::Ready { owner, .. } = spy.status else {
+        return None;
+    };
+    if owner != actor && !game.players.get(actor)?.met.contains(&owner) {
+        return None;
+    }
+    let kind = game.players.get(owner)?.kind;
+    host_allows_mission(actor, owner, kind, mission)
+        .then(|| mission_duration(rules, game, spy, mission, owner))
+}
+
 fn holds_prisoner(actor: PlayerId, spy: &Spy) -> bool {
     matches!(spy.status, MissionState::Captured { captor } if captor == actor)
 }
@@ -740,109 +773,6 @@ pub fn diplomatic_visibility(game: &Game, observer: PlayerId, target: PlayerId) 
         (s.owner == observer && matches!(s.status, MissionState::Active { owner, mission: Mission::ListeningPost, due, .. } if owner == target && due > game.turn))
             .then_some(if s.level >= 2 { 2 } else { 1 })
     }).max().unwrap_or(0)
-}
-/// Policy projection: only owned agents and prisoners held by the observer.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Observation {
-    pub agents: BTreeMap<UnitId, Spy>,
-    pub prisoners: BTreeMap<UnitId, PlayerId>,
-    pub capacity: usize,
-    #[serde(default)]
-    pub unrestricted_promotions: bool,
-    #[serde(default)]
-    pub prohibited_missions: BTreeSet<Mission>,
-    #[serde(default)]
-    pub barred_hosts: BTreeSet<PlayerId>,
-    /// Current destination quotes for owned spies that can relocate now.
-    #[serde(default)]
-    pub travel_quotes: BTreeMap<UnitId, BTreeMap<CityId, TravelQuote>>,
-    /// Current start-time estimates for established owned agents, by mission.
-    /// Active due dates remain authoritative and are never recomputed.
-    #[serde(default)]
-    pub mission_turns: BTreeMap<UnitId, BTreeMap<Mission, u32>>,
-}
-pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
-    let barred_hosts = game
-        .players
-        .get(actor)
-        .into_iter()
-        .flat_map(|p| p.met.iter().copied())
-        .filter(|&host| !allowed_host(game, actor, host))
-        .collect();
-    Observation {
-        travel_quotes: travel::observe(game, actor),
-        mission_turns: game
-            .systems
-            .espionage
-            .spies
-            .iter()
-            .filter(|(_, spy)| spy.owner == actor)
-            .filter_map(|(&id, spy)| {
-                let MissionState::Ready { owner, .. } = spy.status else {
-                    return None;
-                };
-                Some((
-                    id,
-                    MISSIONS
-                        .into_iter()
-                        .filter(|d| {
-                            host_allows_mission(
-                                actor,
-                                owner,
-                                game.players
-                                    .get(owner)
-                                    .map_or(PlayerKind::Major, |p| p.kind),
-                                d.mission,
-                            )
-                        })
-                        .map(|d| {
-                            (
-                                d.mission,
-                                mission_duration(rules, game, spy, d.mission, owner),
-                            )
-                        })
-                        .collect(),
-                ))
-            })
-            .collect(),
-        agents: game
-            .systems
-            .espionage
-            .spies
-            .iter()
-            .filter(|(_, s)| s.owner == actor)
-            .map(|(&id, s)| {
-                let mut s = s.clone();
-                if let Some((city, _)) = location(&s.status)
-                    && let Some(source) = game
-                        .systems
-                        .espionage
-                        .sources
-                        .get(&actor)
-                        .and_then(|cities| cities.get(&city))
-                {
-                    s.sources_until = source.until;
-                }
-                (id, s)
-            })
-            .collect(),
-        prisoners: game
-            .systems
-            .espionage
-            .spies
-            .iter()
-            .filter(|(_, s)| holds_prisoner(actor, s))
-            .map(|(&id, s)| (id, s.owner))
-            .collect(),
-        capacity: capacity(game, actor),
-        unrestricted_promotions: all_promotions(rules, game, actor),
-        prohibited_missions: MISSIONS
-            .into_iter()
-            .map(|d| d.mission)
-            .filter(|&mission| !crate::congress::mission_allowed(game, mission))
-            .collect(),
-        barred_hosts,
-    }
 }
 /// Rechecking production must not count the selected city's own queued agent twice.
 pub fn can_produce_spy_in_city(game: &Game, actor: PlayerId, city: CityId) -> bool {
