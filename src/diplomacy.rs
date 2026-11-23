@@ -22,7 +22,9 @@ use crate::{
     systems::is_at_war,
     yields::Yields,
 };
-pub use agendas::{HiddenAgenda, HistoricalAgenda, LeaderAgendas};
+pub use agendas::{
+    AgendaVisibility, HiddenAgenda, HiddenAgendaAssignment, HistoricalAgenda, LeaderAgendas,
+};
 pub use alliances::*;
 pub use citystates::*;
 pub use governors::*;
@@ -38,9 +40,9 @@ pub use treaties::*;
 pub struct State {
     #[serde(skip_serializing_if = "first_impressions::FirstImpressions::is_empty")]
     pub(crate) first_impressions: first_impressions::FirstImpressions,
-    /// The agenda sampled for each opening major seat.
+    /// Hidden Agendas in assignment order, indexed by their major seat.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    hidden_agendas: BTreeMap<PlayerId, HiddenAgenda>,
+    hidden_agendas: BTreeMap<PlayerId, agendas::HiddenAgendaAssignments>,
     #[serde(skip_serializing_if = "opinion::AgendaObservations::is_empty")]
     agenda_observations: opinion::AgendaObservations,
     pub offers: Vec<Offer>,

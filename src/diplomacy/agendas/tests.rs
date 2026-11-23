@@ -2,8 +2,8 @@ use super::*;
 use crate::{
     Simulator,
     civilization::CivilizationSelection,
-    diplomacy::{DiplomaticMission, diplomatic_visibility, directed_key},
-    model::Player,
+    diplomacy::{Alliance, AllianceKind, DiplomaticMission, diplomatic_visibility, directed_key},
+    model::{Diplomacy, Player},
     player_view::PlayerView,
     rules::Ruleset,
     setup::{GameConfig, StartEra, new_game_with_roster},
@@ -28,6 +28,34 @@ fn config() -> GameConfig {
     }
 }
 
+fn select_ancient(
+    rng: &mut Rng,
+    weights: &[u32],
+    exclusions: &[HiddenAgenda],
+) -> Option<HiddenAgenda> {
+    select(
+        rng,
+        ANCIENT_POOL,
+        weights,
+        |agenda| !exclusions.contains(&agenda),
+        |_| false,
+    )
+}
+
+fn open(agenda: HiddenAgenda) -> HiddenAgendaAssignment {
+    HiddenAgendaAssignment {
+        agenda,
+        visibility: AgendaVisibility::Open,
+    }
+}
+
+fn secret(agenda: HiddenAgenda) -> HiddenAgendaAssignment {
+    HiddenAgendaAssignment {
+        agenda,
+        visibility: AgendaVisibility::Secret,
+    }
+}
+
 fn setup(rules: &Ruleset, config: GameConfig) -> Game {
     let roster = [
         CivilizationSelection {
@@ -46,8 +74,8 @@ fn setup(rules: &Ruleset, config: GameConfig) -> Game {
 fn ancient_setup_samples_majors_after_first_impressions() {
     let rules = Ruleset::stock();
     let game = setup(&rules, config());
-    assert_eq!(hidden_agenda(&game, TEDDY), Some(Populous));
-    assert_eq!(hidden_agenda(&game, HOJO), Some(Exploitative));
+    assert_eq!(hidden_agendas(&game, TEDDY), &[open(Populous)]);
+    assert_eq!(hidden_agendas(&game, HOJO), &[open(Exploitative)]);
 
     let mut checkpoint = game.clone();
     checkpoint.systems.diplomacy.hidden_agendas.clear();
@@ -76,19 +104,38 @@ fn preferences_weight_in_place_without_an_extra_roll() {
         ("ludwig_ii", WonderAdvocate, 28),
         ("jayavarman_vii", Sympathizer, 21),
     ] {
-        let weights = weights(preferences(leader));
+        let weights = weights(ANCIENT_POOL, preferences(leader));
         assert_eq!(weights.iter().sum::<u32>(), bound);
         for (agenda, weight) in ANCIENT_POOL.iter().copied().zip(weights) {
             assert_eq!(weight, if agenda == preferred { bound - 19 } else { 1 });
         }
     }
 
+    assert_eq!(
+        weights(NATIONALISM_POOL, preferences("rough_rider_teddy")),
+        [1; 29]
+    );
+    let later_gandhi = weights(NATIONALISM_POOL, preferences("gandhi"));
+    assert_eq!(later_gandhi.iter().sum::<u32>(), 270);
+    assert_eq!(
+        NATIONALISM_POOL
+            .iter()
+            .copied()
+            .zip(later_gandhi)
+            .filter(|&(_, weight)| weight > 1)
+            .collect::<Vec<_>>(),
+        [(NukeLover, 189), (Populous, 54)]
+    );
+
     let mut rng = Rng::stock_gameplay(593_443_712);
-    let weights = weights(preferences("gandhi"));
-    assert_eq!(select(&mut rng, &weights, &[]), Some(Populous));
+    let weights = weights(ANCIENT_POOL, preferences("gandhi"));
+    assert_eq!(select_ancient(&mut rng, &weights, &[]), Some(Populous));
     assert_eq!(rng.state, 2_561_508_793);
     assert_eq!(weights[11], 4);
-    assert_eq!(super::weights(preferences("teddy_roosevelt")), [1; 20]);
+    assert_eq!(
+        super::weights(ANCIENT_POOL, preferences("teddy_roosevelt")),
+        [1; 20]
+    );
 }
 
 #[test]
@@ -96,7 +143,7 @@ fn exclusivity_rejects_after_drawing_and_falls_back_in_pool_order() {
     let mut rng = Rng::stock_gameplay(2);
     let hojo = historical_agenda("hojo_tokimune").unwrap();
     assert_eq!(
-        select(&mut rng, &[1; 20], hojo.ancient_exclusions()),
+        select_ancient(&mut rng, &[1; 20], hojo.exclusions()),
         Some(FunLoving)
     );
     assert_eq!(rng.state, 1_495_354_192);
@@ -104,10 +151,10 @@ fn exclusivity_rejects_after_drawing_and_falls_back_in_pool_order() {
     let mut rng = Rng::stock_gameplay(3);
     let catherine = historical_agenda("catherine_de_medici").unwrap();
     assert_eq!(
-        select(
+        select_ancient(
             &mut rng,
-            &weights(preferences("catherine_de_medici")),
-            catherine.ancient_exclusions(),
+            &weights(ANCIENT_POOL, preferences("catherine_de_medici")),
+            catherine.exclusions(),
         ),
         Some(Devout)
     );
@@ -117,7 +164,7 @@ fn exclusivity_rejects_after_drawing_and_falls_back_in_pool_order() {
     let mut rng = Rng::stock_gameplay(2_711_817);
     let frederick = historical_agenda("frederick_barbarossa").unwrap();
     assert_eq!(
-        select(&mut rng, &[1; 20], frederick.ancient_exclusions()),
+        select_ancient(&mut rng, &[1; 20], frederick.exclusions()),
         Some(Civilized)
     );
     assert_eq!(rng.state, 75_120_154);
@@ -126,7 +173,10 @@ fn exclusivity_rejects_after_drawing_and_falls_back_in_pool_order() {
     let mut weights = [1; 20];
     weights[0] = 0;
     let mut rng = Rng::stock_gameplay(2_711_817);
-    assert_eq!(select(&mut rng, &weights, &[Civilized]), Some(Devout));
+    assert_eq!(
+        select_ancient(&mut rng, &weights, &[Civilized]),
+        Some(Devout)
+    );
     assert_eq!(rng.state, 75_120_154);
 }
 
@@ -143,34 +193,34 @@ fn assignment_skips_non_majors_and_does_not_cap_duplicates() {
         kind: PlayerKind::CityState,
         ..Player::default()
     });
+    let third_major = game.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::Major,
+        leader: "hojo_tokimune".into(),
+        ..Player::default()
+    });
     game.players.get_mut(TEDDY).unwrap().leader = "hojo_tokimune".into();
     game.systems.diplomacy.hidden_agendas.clear();
-    game.rng.gameplay = Rng::stock_gameplay(507);
+    game.rng.gameplay = Rng::stock_gameplay(2_422);
     initialize(&mut game);
-    for major in [TEDDY, HOJO] {
-        assert_eq!(hidden_agenda(&game, major), Some(Exploitative));
+    for major in [TEDDY, HOJO, third_major] {
+        assert_eq!(hidden_agendas(&game, major), &[open(Exploitative)]);
     }
-    assert_eq!(hidden_agenda(&game, dead), None);
-    assert_eq!(hidden_agenda(&game, city_state), None);
-    assert_eq!(game.rng.gameplay.state, 1_273_226_353);
-
-    let later = setup(
-        &rules,
-        GameConfig {
-            start_era: StartEra::Classical,
-            ..config()
-        },
-    );
-    assert!(later.systems.diplomacy.hidden_agendas.is_empty());
-    let mut same = later.clone();
-    initialize(&mut same);
-    assert_eq!(later.rng, same.rng);
+    assert!(hidden_agendas(&game, dead).is_empty());
+    assert!(hidden_agendas(&game, city_state).is_empty());
+    assert_eq!(game.rng.gameplay.state, 1_285_259_341);
 }
 
 #[test]
 fn disclosure_requires_contact_and_directional_open_access() {
     let rules = Ruleset::stock();
     let mut game = setup(&rules, config());
+    game.systems
+        .diplomacy
+        .hidden_agendas
+        .get_mut(&HOJO)
+        .unwrap()
+        .push(CityStateAlly, AgendaVisibility::Secret);
     for (_, player) in game.players.iter_mut() {
         player.met.clear();
     }
@@ -185,7 +235,7 @@ fn disclosure_requires_contact_and_directional_open_access() {
         .diplomatic_agendas(TEDDY)
         .unwrap();
     assert_eq!(own.historical, historical_agenda("teddy_roosevelt"));
-    assert_eq!(own.hidden, Some(Populous));
+    assert_eq!(own.hidden, vec![open(Populous)]);
     assert_eq!(
         PlayerView::new(&rules, &game)
             .unwrap()
@@ -205,7 +255,7 @@ fn disclosure_requires_contact_and_directional_open_access() {
         view.diplomatic_agendas(HOJO),
         Some(LeaderAgendas {
             historical: historical_agenda("hojo_tokimune"),
-            hidden: None,
+            hidden: Vec::new(),
         })
     );
 
@@ -224,7 +274,7 @@ fn disclosure_requires_contact_and_directional_open_access() {
             .diplomatic_agendas(HOJO)
             .unwrap()
             .hidden,
-        None
+        Vec::new()
     );
 
     game.players
@@ -239,8 +289,29 @@ fn disclosure_requires_contact_and_directional_open_access() {
             .diplomatic_agendas(HOJO)
             .unwrap()
             .hidden,
-        Some(Exploitative)
+        vec![open(Exploitative)]
     );
+    game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(TEDDY, HOJO),
+        Alliance {
+            a: TEDDY,
+            b: HOJO,
+            kind: AllianceKind::Research,
+            experience: 0,
+            until: game.turn + 30,
+            boost_elapsed: 0,
+        },
+    );
+    assert_eq!(diplomatic_visibility(&game, TEDDY, HOJO), 3);
+    assert_eq!(
+        PlayerView::new(&rules, &game)
+            .unwrap()
+            .diplomatic_agendas(HOJO)
+            .unwrap()
+            .hidden,
+        vec![open(Exploitative), secret(CityStateAlly)]
+    );
+
     game.active_player = HOJO;
     assert_eq!(
         PlayerView::new(&rules, &game)
@@ -248,18 +319,180 @@ fn disclosure_requires_contact_and_directional_open_access() {
             .diplomatic_agendas(TEDDY)
             .unwrap()
             .hidden,
-        None
+        Vec::new()
+    );
+
+    assert_eq!(
+        PlayerView::new(&rules, &game)
+            .unwrap()
+            .diplomatic_agendas(HOJO)
+            .unwrap()
+            .hidden,
+        vec![open(Exploitative), secret(CityStateAlly)]
     );
 
     game.players.get_mut(TEDDY).unwrap().kind = PlayerKind::CityState;
     assert!(validate(&game).is_ok());
-    assert_eq!(hidden_agenda(&game, TEDDY), Some(Populous));
+    assert_eq!(hidden_agendas(&game, TEDDY), &[open(Populous)]);
     assert_eq!(
         PlayerView::new(&rules, &game)
             .unwrap()
             .diplomatic_agendas(TEDDY),
         None
     );
+}
+
+#[test]
+fn nationalism_does_not_reroll_a_duplicate_but_retries_conflicting_agendas() {
+    let rules = Ruleset::stock();
+    for (seed, expected, rng_state) in [
+        // Exploitative is already assigned, so its ticket goes straight to fallback.
+        (2, AirPower, 2_207_042_835),
+        // Environmentalist conflicts with Exploitative. The next ticket is Great White Fleet.
+        (16, GreatWhiteFleet, 4_261_788_942),
+    ] {
+        let mut game = setup(&rules, config());
+        game.players
+            .get_mut(HOJO)
+            .unwrap()
+            .civics
+            .insert(NATIONALISM.into());
+        game.rng.gameplay = Rng::stock_gameplay(seed);
+        on_civic_completed(&mut game, HOJO, NATIONALISM);
+        assert_eq!(
+            hidden_agendas(&game, HOJO),
+            &[open(Exploitative), secret(expected)]
+        );
+        assert_eq!(game.rng.gameplay.state, rng_state);
+    }
+}
+
+#[test]
+fn nationalism_prefilters_caps_and_obsolete_religion_before_weighting() {
+    let rules = Ruleset::stock();
+    let mut game = setup(&rules, config());
+    let owner = game.players.insert(Player {
+        kind: PlayerKind::Major,
+        ..Player::default()
+    });
+    let state = &mut game.systems.diplomacy;
+    state
+        .hidden_agendas
+        .get_mut(&TEDDY)
+        .unwrap()
+        .push(NukeLover, AgendaVisibility::Secret);
+    state
+        .hidden_agendas
+        .entry(owner)
+        .or_default()
+        .push(NukeLover, AgendaVisibility::Secret);
+
+    // The second assignment belongs to a defeated major.
+    assert!(!available_in_nationalism_pool(&game, NukeLover));
+    let pool: Vec<_> = NATIONALISM_POOL
+        .iter()
+        .copied()
+        .filter(|&agenda| available_in_nationalism_pool(&game, agenda))
+        .collect();
+    let weight = weights(&pool, preferences("gandhi"));
+    let populous = pool.iter().position(|&agenda| agenda == Populous).unwrap();
+    assert_eq!(weight[populous], 6);
+
+    // A late World Era in an Ancient Start leaves these choices available.
+    game.world.era = Era::Information;
+    assert!(available_in_nationalism_pool(&game, Intolerant));
+    assert!(available_in_nationalism_pool(&game, Zealot));
+    game.world.start_era = StartEra::Industrial;
+    assert!(!available_in_nationalism_pool(&game, Intolerant));
+    assert!(!available_in_nationalism_pool(&game, Zealot));
+}
+
+#[test]
+fn nationalism_completion_assigns_only_the_completing_major() {
+    use crate::engine::{Command, GameEvent, emit_game_event, grant_research};
+
+    let rules = Arc::new(Ruleset::stock());
+    let mut simulator = Simulator::new(rules.clone(), setup(&rules, config())).unwrap();
+    let before = simulator.game.rng.clone();
+
+    fn settle(simulator: &mut Simulator) {
+        let wait = simulator
+            .decision()
+            .legal_commands
+            .into_iter()
+            .find(|command| matches!(command, Command::SkipUnit { .. } | Command::WakeUnit { .. }))
+            .expect("an opening unit can wait or wake");
+        simulator.execute(TEDDY, wait).unwrap();
+    }
+
+    assert!(grant_research(&rules, &mut simulator.game, HOJO, "steel", false).unwrap());
+    settle(&mut simulator);
+    assert_eq!(simulator.game.rng, before);
+    assert_eq!(hidden_agendas(&simulator.game, HOJO), &[open(Exploitative)]);
+
+    assert!(grant_research(&rules, &mut simulator.game, HOJO, NATIONALISM, true).unwrap());
+    settle(&mut simulator);
+    let assignment = hidden_agendas(&simulator.game, HOJO);
+    assert_eq!(assignment.len(), 2);
+    assert_eq!(assignment[0], open(Exploitative));
+    assert_eq!(assignment[1].visibility, AgendaVisibility::Secret);
+    assert_eq!(hidden_agendas(&simulator.game, TEDDY), &[open(Populous)]);
+    assert_ne!(simulator.game.rng.gameplay, before.gameplay);
+    assert_eq!(simulator.game.rng.map, before.map);
+    assert_eq!(simulator.game.rng.policy, before.policy);
+
+    let checkpoint = simulator.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(rules.clone(), &checkpoint).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), checkpoint);
+    assert!(!grant_research(&rules, &mut restored.game, HOJO, NATIONALISM, true).unwrap());
+    let rng = restored.game.rng.clone();
+    emit_game_event(
+        &mut restored.game,
+        GameEvent::ResearchCompleted {
+            actor: HOJO,
+            key: NATIONALISM.into(),
+            civic: true,
+        },
+    );
+    // Re-dispatching the same completion leaves the assignment and stream alone.
+    settle(&mut restored);
+    assert_eq!(restored.game.rng, rng);
+    assert_eq!(hidden_agendas(&restored.game, HOJO), assignment);
+}
+
+#[test]
+fn later_starts_assign_hidden_agendas_from_seeded_civics() {
+    let rules = Ruleset::stock();
+    for (era, grant_nationalism) in [
+        (StartEra::Classical, false),
+        (StartEra::Industrial, false),
+        (StartEra::Modern, true),
+        (StartEra::Atomic, true),
+        (StartEra::Information, true),
+    ] {
+        let mut game = setup(
+            &rules,
+            GameConfig {
+                start_era: era,
+                ..config()
+            },
+        );
+        for actor in [TEDDY, HOJO] {
+            let player = game.players.get(actor).unwrap();
+            let assignments = hidden_agendas(&game, actor);
+            assert_eq!(player.civics.contains(NATIONALISM), grant_nationalism);
+            assert_eq!(assignments.len(), 1 + usize::from(grant_nationalism));
+            assert_eq!(assignments[0].visibility, AgendaVisibility::Open);
+            if grant_nationalism {
+                assert_eq!(assignments[1].visibility, AgendaVisibility::Secret);
+                let expected = if actor == TEDDY { FunLoving } else { Gossip };
+                assert_eq!(assignments[1].agenda, expected);
+            }
+        }
+        let rng = game.rng.clone();
+        initialize(&mut game);
+        assert_eq!(game.rng, rng);
+    }
 }
 
 #[test]
@@ -276,6 +509,10 @@ fn snapshot_preserves_assignment_and_legacy_snapshots_do_not_reroll() {
     );
 
     let mut legacy: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(
+        legacy["game"]["systems"]["diplomacy"]["hidden_agendas"]["0"],
+        "AGENDA_POPULOUS"
+    );
     let mut malformed = legacy.clone();
     malformed["game"]["systems"]["diplomacy"]["hidden_agendas"]["999"] =
         serde_json::to_value(Populous).unwrap();
@@ -283,6 +520,14 @@ fn snapshot_preserves_assignment_and_legacy_snapshots_do_not_reroll() {
         .err()
         .unwrap();
     assert!(format!("{error:?}").contains("invalid Hidden Agenda owner"));
+    malformed = legacy.clone();
+    malformed["game"]["systems"]["diplomacy"]["hidden_agendas"]["0"] =
+        serde_json::to_value([open(Populous), secret(Populous)]).unwrap();
+    let error = Simulator::from_snapshot_json(rules.clone(), &malformed.to_string())
+        .err()
+        .unwrap();
+    assert!(format!("{error:?}").contains("invalid Hidden Agenda assignments"));
+
     legacy["game"]["systems"]["diplomacy"]
         .as_object_mut()
         .unwrap()
@@ -294,7 +539,7 @@ fn snapshot_preserves_assignment_and_legacy_snapshots_do_not_reroll() {
         legacy.player_view().unwrap().diplomatic_agendas(TEDDY),
         Some(LeaderAgendas {
             historical: historical_agenda("teddy_roosevelt"),
-            hidden: None,
+            hidden: Vec::new(),
         })
     );
 }

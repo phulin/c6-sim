@@ -1,11 +1,13 @@
 use super::*;
 use crate::{
     MovementPoints, culture,
-    diplomacy::{DiplomaticMission, directed_key, on_players_met},
+    diplomacy::{
+        AgendaVisibility, Alliance, AllianceKind, DiplomaticMission, directed_key, on_players_met,
+    },
     geography::{NaturalWonder, WonderId, WonderInstance},
     hex::Hex,
     ids::{DistrictId, PlotId},
-    model::{City, Feature, Improvement, Player, Plot, Unit},
+    model::{City, Diplomacy, Feature, Improvement, Player, Plot, Unit},
     player_view::PlayerView,
     rules::Ruleset,
     setup::{DifficultySettings, GameConfig, GameDifficulty, GameSpeed, new_game},
@@ -35,8 +37,17 @@ fn fixture(agenda: HiddenAgenda) -> (Ruleset, Game) {
     }
     let state = &mut game.systems.diplomacy;
     state.agenda_observations = AgendaObservations::default();
-    state.hidden_agendas.insert(OWNER, agenda);
-    state.hidden_agendas.insert(SUBJECT, agenda);
+    state.hidden_agendas.clear();
+    state
+        .hidden_agendas
+        .entry(OWNER)
+        .or_default()
+        .push(agenda, AgendaVisibility::Open);
+    state
+        .hidden_agendas
+        .entry(SUBJECT)
+        .or_default()
+        .push(agenda, AgendaVisibility::Open);
     (rules, game)
 }
 
@@ -54,9 +65,9 @@ fn add_city(game: &mut Game, owner: PlayerId, population: u32) {
 }
 
 fn agenda_modifier(game: &Game, owner: PlayerId, subject: PlayerId) -> Option<i8> {
-    contributions(game, owner, subject)
-        .find(|(source, _)| matches!(source, OpinionSource::HiddenAgenda(_)))
-        .map(|(_, modifier)| modifier)
+    contributions_with_visibility(game, owner, subject)
+        .find(|(source, _, _)| matches!(source, OpinionSource::HiddenAgenda(_)))
+        .map(|(_, modifier, _)| modifier)
 }
 
 #[test]
@@ -194,7 +205,9 @@ fn feature_changes_use_the_plot_owner_and_observers_who_had_met_at_the_time() {
     game.systems
         .diplomacy
         .hidden_agendas
-        .insert(later_observer, HiddenAgenda::Exploitative);
+        .entry(later_observer)
+        .or_default()
+        .push(HiddenAgenda::Exploitative, AgendaVisibility::Open);
     let plot = PlotId(0);
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = Some(SUBJECT);
@@ -356,7 +369,7 @@ fn opinion_shows_incoming_scores_and_discloses_reasons_and_identities_separately
                 },
             }
         );
-        assert_eq!(view.diplomatic_agendas(OWNER).unwrap().hidden, None);
+        assert!(view.diplomatic_agendas(OWNER).unwrap().hidden.is_empty());
     }
 
     game.players
@@ -379,4 +392,69 @@ fn opinion_shows_incoming_scores_and_discloses_reasons_and_identities_separately
     let view = PlayerView::new(&rules, &game).unwrap();
     assert!(view.diplomatic_opinion(OWNER).unwrap().is_empty());
     assert!(view.diplomatic_opinion(SUBJECT).unwrap().is_empty());
+}
+
+#[test]
+fn both_agendas_contribute_and_their_sources_require_separate_access_levels() {
+    let (rules, mut game) = fixture(HiddenAgenda::Populous);
+    game.systems
+        .diplomacy
+        .hidden_agendas
+        .get_mut(&OWNER)
+        .unwrap()
+        .push(HiddenAgenda::Exploitative, AgendaVisibility::Secret);
+    add_city(&mut game, OWNER, 2);
+    add_city(&mut game, SUBJECT, 5);
+    meet(&rules, &mut game, OWNER, SUBJECT);
+    meet(&rules, &mut game, SUBJECT, OWNER);
+    on_national_park(&mut game, SUBJECT);
+    game.turn += AGENDA_DELAY;
+    on_activation(&mut game, OWNER);
+
+    game.active_player = SUBJECT;
+    game.players
+        .get_mut(SUBJECT)
+        .unwrap()
+        .technologies
+        .insert("printing".into());
+    game.systems.diplomacy.missions.insert(
+        directed_key(SUBJECT, OWNER),
+        DiplomaticMission {
+            from: SUBJECT,
+            to: OWNER,
+            embassy: false,
+        },
+    );
+    let open = PlayerView::new(&rules, &game)
+        .unwrap()
+        .diplomatic_opinion(OWNER)
+        .unwrap();
+    assert_eq!(
+        open[0].source,
+        Some(OpinionSource::HiddenAgenda(HiddenAgenda::Populous))
+    );
+    let exploitative = open.last().unwrap();
+    assert_eq!(exploitative.modifier, -10);
+    assert_eq!(exploitative.source, None);
+
+    game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(OWNER, SUBJECT),
+        Alliance {
+            a: OWNER,
+            b: SUBJECT,
+            kind: AllianceKind::Research,
+            experience: 0,
+            until: game.turn + 30,
+            boost_elapsed: 0,
+        },
+    );
+    let secret = PlayerView::new(&rules, &game)
+        .unwrap()
+        .diplomatic_opinion(OWNER)
+        .unwrap();
+    assert_eq!(secret.len(), open.len());
+    assert_eq!(
+        secret.last().unwrap().source,
+        Some(OpinionSource::HiddenAgenda(HiddenAgenda::Exploitative))
+    );
 }

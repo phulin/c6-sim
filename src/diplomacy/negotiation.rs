@@ -1318,6 +1318,9 @@ pub fn on_game_event(
                 },
                 3,
             );
+            if *civic {
+                super::agendas::on_civic_completed(game, *actor, key);
+            }
             if *civic
                 && key == "early_empire"
                 && game

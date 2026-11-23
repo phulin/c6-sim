@@ -10,6 +10,12 @@ Each modifier moves one point toward zero every ten owner activations at every G
 
 An authored scenario can change a player's current role while retaining its historical setup seat. A saved First Impression applies and decays while both players are major civilizations.
 
+## Hidden Agendas
+
+Each stock major civilization receives one Hidden Agenda at setup. Completing Nationalism assigns a second Hidden Agenda to that civilization. At Modern and later starts, the starting Nationalism grant supplies the second assignment during setup.
+
+`PlayerView::diplomatic_agendas` reports a met leader's Historical Agenda, then discloses the opening Hidden Agenda at Open Diplomatic Visibility and the Nationalism assignment at Secret. A player can see both of its own assignments. Populous and Exploitative can affect a leader's opinion of another civilization. Assignment weights include fixed leader preferences. The simulator does not model the stock Grand Strategy AI's additional agenda weights during play.
+
 ## Negotiated agreements
 
 Policies submit typed offers and choose whether to accept, decline or withdraw. Terms can combine immediate transfers, Gold per turn, luxury leases, cities, Great Works, captive spies, missions, Open Borders, friendship, alliances, peace and Joint War. Submission checks public constraints and the proposer's assets. Acceptance checks both sides against current assets, applying the complete deal together or resolving it as unavailable. Offers expire and reserve no assets while pending.

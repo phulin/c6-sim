@@ -7,7 +7,7 @@ use crate::{
         DiplomaticMission, EnvoyInfluenceProgress, GoldInstallments, GossipKind, GossipReport,
         GovernorKind, Grievance, LeaderAgendas, LoyaltyBreakdown, Offer, OpinionContribution,
         Promise, Quest, Treaty,
-        agendas::{OPEN_VISIBILITY, historical_agenda},
+        agendas::{disclosed_hidden_agendas, historical_agenda},
     },
     ids::{CityId, PlayerId},
     model::{Diplomacy, Governor, PlayerKind},
@@ -24,16 +24,9 @@ impl<'g> PlayerView<'g> {
         if leader.kind != PlayerKind::Major {
             return None;
         }
-        let hidden = if owner
-            || diplomacy::diplomatic_visibility(self.game, self.actor, subject) >= OPEN_VISIBILITY
-        {
-            diplomacy::agendas::hidden_agenda(self.game, subject)
-        } else {
-            None
-        };
         Some(LeaderAgendas {
             historical: historical_agenda(&leader.leader),
-            hidden,
+            hidden: disclosed_hidden_agendas(self.game, self.actor, subject),
         })
     }
 

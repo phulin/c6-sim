@@ -100,11 +100,10 @@ pub(super) fn on_contact(game: &mut Game, owner: PlayerId, subject: PlayerId) {
 }
 
 pub(crate) fn on_activation(game: &mut Game, owner: PlayerId) {
-    let Some(agenda @ (HiddenAgenda::Populous | HiddenAgenda::Exploitative)) =
-        agendas::hidden_agenda(game, owner)
-    else {
+    let has_exploitative = agendas::has_hidden_agenda(game, owner, HiddenAgenda::Exploitative);
+    if !has_exploitative && !agendas::has_hidden_agenda(game, owner, HiddenAgenda::Populous) {
         return;
-    };
+    }
     let state = &game.systems.diplomacy.agenda_observations;
     let Some(contacts) = state.contacts.get(&owner) else {
         return;
@@ -116,7 +115,7 @@ pub(crate) fn on_activation(game: &mut Game, owner: PlayerId) {
                 && major_contact(game, owner, subject)
         })
         .map(|(&subject, _)| {
-            let modifier = (agenda == HiddenAgenda::Exploitative).then(|| {
+            let modifier = has_exploitative.then(|| {
                 exploitative(
                     improvement_percent(game, subject),
                     state.exploitative_history(owner, subject),
@@ -164,8 +163,8 @@ fn record_observation(
     subject: PlayerId,
     counter: impl Fn(&mut ExploitativeHistory) -> &mut u64,
 ) {
-    for (&owner, &agenda) in &state.hidden_agendas {
-        if agenda == HiddenAgenda::Exploitative
+    for (&owner, assignments) in &state.hidden_agendas {
+        if assignments.contains(HiddenAgenda::Exploitative)
             && owner != subject
             && players
                 .get(owner)
@@ -195,8 +194,7 @@ pub(super) fn validate(game: &Game) -> Result<(), String> {
                     || contact.eligible && game.turn - contact.turn < AGENDA_DELAY
                     || contact.exploitative_modifier.is_some_and(|modifier| {
                         !contact.eligible
-                            || agendas::hidden_agenda(game, owner)
-                                != Some(HiddenAgenda::Exploitative)
+                            || !agendas::has_hidden_agenda(game, owner, HiddenAgenda::Exploitative)
                             || ![-10, 0, 10].contains(&modifier)
                     })
             })
@@ -205,7 +203,7 @@ pub(super) fn validate(game: &Game) -> Result<(), String> {
         }
     }
     for (&owner, subjects) in &state.exploitative {
-        if agendas::hidden_agenda(game, owner) != Some(HiddenAgenda::Exploitative)
+        if !agendas::has_hidden_agenda(game, owner, HiddenAgenda::Exploitative)
             || subjects.iter().any(|(&subject, history)| {
                 subject == owner
                     || !game.players.contains(subject)
@@ -218,44 +216,41 @@ pub(super) fn validate(game: &Game) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn contributions(
+fn contributions_with_visibility(
     game: &Game,
     owner: PlayerId,
     subject: PlayerId,
-) -> impl Iterator<Item = (OpinionSource, i8)> {
-    let (impression, agenda) = if major_contact(game, owner, subject) {
-        let impression = first_impressions::first_impression(game, owner, subject)
-            .map(|modifier| (OpinionSource::FirstImpression, modifier));
-        (impression, hidden_agenda_contribution(game, owner, subject))
-    } else {
-        (None, None)
-    };
-    [impression, agenda]
-        .into_iter()
+) -> impl Iterator<Item = (OpinionSource, i8, i32)> {
+    let met = major_contact(game, owner, subject);
+    let impression = met
+        .then(|| first_impressions::first_impression(game, owner, subject))
         .flatten()
-        .filter(|&(_, modifier)| modifier != 0)
-}
-
-fn hidden_agenda_contribution(
-    game: &Game,
-    owner: PlayerId,
-    subject: PlayerId,
-) -> Option<(OpinionSource, i8)> {
-    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
-        return None;
-    }
+        .map(|modifier| (OpinionSource::FirstImpression, modifier, LIMITED_VISIBILITY));
     let state = &game.systems.diplomacy.agenda_observations;
-    let contact = state.contact(owner, subject)?;
-    if !contact.eligible {
-        return None;
-    }
-    let agenda = agendas::hidden_agenda(game, owner)?;
-    let modifier = match agenda {
-        HiddenAgenda::Populous => populous(population(game, owner), population(game, subject)),
-        HiddenAgenda::Exploitative => contact.exploitative_modifier?,
-        _ => return None,
-    };
-    Some((OpinionSource::HiddenAgenda(agenda), modifier))
+    let contact = state.contact(owner, subject).filter(|contact| {
+        met && contact.eligible && game.ruleset_id == crate::content::STOCK_RULESET_ID
+    });
+    let agendas = agendas::hidden_agendas(game, owner)
+        .iter()
+        .filter_map(move |assignment| {
+            let contact = contact?;
+            let modifier = match assignment.agenda {
+                HiddenAgenda::Populous => {
+                    populous(population(game, owner), population(game, subject))
+                }
+                HiddenAgenda::Exploitative => contact.exploitative_modifier?,
+                _ => return None,
+            };
+            Some((
+                OpinionSource::HiddenAgenda(assignment.agenda),
+                modifier,
+                assignment.visibility.level(),
+            ))
+        });
+    impression
+        .into_iter()
+        .chain(agendas)
+        .filter(|&(_, modifier, _)| modifier != 0)
 }
 
 pub(crate) fn observed_contributions(
@@ -267,13 +262,9 @@ pub(crate) fn observed_contributions(
         return None;
     }
     let visibility = diplomatic_visibility(game, subject, owner);
-    let mut observed: Vec<_> = contributions(game, owner, subject)
-        .map(|(source, modifier)| {
-            let source_visibility = match source {
-                OpinionSource::FirstImpression => LIMITED_VISIBILITY,
-                OpinionSource::HiddenAgenda(_) => agendas::OPEN_VISIBILITY,
-            };
-            OpinionContribution {
+    let mut observed: Vec<_> = contributions_with_visibility(game, owner, subject)
+        .map(
+            |(source, modifier, source_visibility)| OpinionContribution {
                 source: (visibility >= source_visibility).then_some(source),
                 modifier,
                 reason: if visibility >= LIMITED_VISIBILITY {
@@ -281,8 +272,8 @@ pub(crate) fn observed_contributions(
                 } else {
                     "Unknown Reason"
                 },
-            }
-        })
+            },
+        )
         .collect();
     observed.sort_by_key(|contribution| std::cmp::Reverse(contribution.modifier));
     Some(observed)

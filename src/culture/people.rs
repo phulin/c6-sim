@@ -4090,6 +4090,9 @@ mod stock_timeline_tests {
         for _ in 0..participants * 128 {
             expected_rng.below(100).unwrap();
         }
+        // Teddy's first Hidden Agenda and the Nationalism grant both precede these races.
+        assert_eq!(expected_rng.below(20), Some(6));
+        assert_eq!(expected_rng.below(38), Some(27));
         for size in [2, 1, 3, 3, 3, 1, 4, 2] {
             expected_rng.below(size).unwrap();
         }
