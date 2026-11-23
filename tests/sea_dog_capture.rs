@@ -48,7 +48,9 @@ fn fixture() -> (Ruleset, Game) {
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut g.board.plots {
         *p = Plot {
             terrain: Terrain::Coast,
@@ -246,9 +248,9 @@ fn defending_sea_dog_never_captures() {
 #[test]
 fn snapshot_and_queries_preserve_next_capture() {
     let (mut s, a, b) = scenario(55, 8);
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     let saved = serde_json::to_string(&s.game).unwrap();
-    let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    let _ = c6_sim::action_space::from_observation(&s.rules, &o);
+    let _ = s.player_view().unwrap().attack_options(a);
     assert_eq!(serde_json::to_string(&s.game).unwrap(), saved);
     let mut resumed = Simulator {
         rules: s.rules.clone(),
@@ -393,9 +395,9 @@ fn military_escort_blocks_victim_hex_and_prize_uses_first_legal_water_berth() {
     // alternatives remain legal. This also exercises deterministic tie breaking.
     let blocker = unit(&mut s.game, 0, "galley", candidates[0], 100);
     let expected = candidates[1];
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     let before = serde_json::to_string(&s.game).unwrap();
-    let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    let _ = c6_sim::action_space::from_observation(&s.rules, &o);
+    let _ = s.player_view().unwrap().attack_options(a);
     assert_eq!(serde_json::to_string(&s.game).unwrap(), before);
     let mut resumed = Simulator {
         rules: s.rules.clone(),
@@ -519,6 +521,7 @@ fn hidden_blocker_does_not_change_discovered_commands_but_blocks_prize() {
     let mut candidates = s.game.board.neighbors(victim_plot);
     candidates.retain(|p| *p != PlotId(0));
     candidates.sort();
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     let hidden = unit(&mut s.game, 1, "galley", candidates[0], 100);
     s.game
         .players
@@ -527,9 +530,20 @@ fn hidden_blocker_does_not_change_discovered_commands_but_blocks_prize() {
         .visible
         .remove(&candidates[0]);
     let saved = serde_json::to_string(&s.game).unwrap();
-    let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    assert!(!o.units.iter().any(|(id, _)| *id == hidden));
-    let choices = c6_sim::action_space::from_observation(&s.rules, &o);
+    let view = s.player_view().unwrap();
+    assert!(!view.is_visible(candidates[0]));
+    assert!(
+        view.entity_knowledge()
+            .unwrap()
+            .units
+            .current(hidden)
+            .is_none()
+    );
+    let choices = view.attack_options(a);
+    assert!(
+        view.attack_availability(a, c6_sim::engine::AttackMode::Ranged, AttackTarget::Unit(b))
+            .is_some()
+    );
     let mut without = s.game.clone();
     without.units.remove(hidden);
     without
@@ -538,10 +552,13 @@ fn hidden_blocker_does_not_change_discovered_commands_but_blocks_prize() {
         .unwrap()
         .units
         .retain(|id| *id != hidden);
-    let clean = c6_sim::visibility::observe_with_rules(&s.rules, &without, PlayerId(0)).unwrap();
+    let without = Simulator {
+        rules: s.rules.clone(),
+        game: without,
+    };
     assert_eq!(
-        serde_json::to_string(&choices).unwrap(),
-        serde_json::to_string(&c6_sim::action_space::from_observation(&s.rules, &clean)).unwrap()
+        serde_json::to_value(&choices).unwrap(),
+        serde_json::to_value(without.player_view().unwrap().attack_options(a)).unwrap()
     );
     assert_eq!(serde_json::to_string(&s.game).unwrap(), saved);
     attack(&mut s, a, b);

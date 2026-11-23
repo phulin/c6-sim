@@ -3,14 +3,13 @@
 mod support;
 
 use c6_sim::{
-    Simulator, action_space, air,
+    Simulator, air,
     diplomacy::{Alliance, AllianceKind},
     engine::{AttackMode, AttackTarget, Command},
     ids::{PlayerId, PlotId, UnitId},
     model::{Diplomacy, Era, Production, Terrain, UnitActivity},
     systems::SystemCommand,
     tactics::{self, combat_damage},
-    visibility,
 };
 use std::sync::Arc;
 use support::{activate, attack, fixture, unit, walls};
@@ -31,8 +30,7 @@ fn embarked(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> U
 }
 
 fn advertised(sim: &Simulator, command: &Command) -> bool {
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-    action_space::from_observation(&sim.rules, &view).contains(command)
+    sim.player_view().unwrap().allows(command).unwrap()
 }
 
 #[test]

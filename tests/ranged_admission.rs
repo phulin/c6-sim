@@ -3,9 +3,11 @@ mod legacy_fortifications;
 use c6_sim::{
     action_space::{ActionFamily, Availability},
     engine::{AttackTarget, Command, Simulator},
+    fortifications::FortifiedSiteId,
     geography::{self, Sight},
     ids::*,
     model::*,
+    player_view::TacticalAvailability,
     rules::Ruleset,
     setup::{GameConfig, new_game},
 };
@@ -31,7 +33,9 @@ fn fixture() -> (Simulator, UnitId, UnitId, PlotId) {
         p.units.clear();
     }
     s.game.board.cliff_edges.clear();
-    for (_, player) in s.game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in s.game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for t in &mut s.game.board.plots {
         t.terrain = Terrain::Grassland;
         t.hills = false;
@@ -59,6 +63,7 @@ fn fixture() -> (Simulator, UnitId, UnitId, PlotId) {
         .diplomacy
         .relation_mut(PlayerId(0), PlayerId(1))
         .at_war = true;
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     for (_, p) in s.game.players.iter_mut() {
         p.visible = [from, mid, to].into();
         p.discovered.extend([from, mid, to]);
@@ -70,8 +75,9 @@ fn fixture() -> (Simulator, UnitId, UnitId, PlotId) {
     (s, attacker, target, mid)
 }
 fn advertised(s: &Simulator, attacker: UnitId, target: UnitId) -> Vec<Availability> {
-    let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    c6_sim::tactics::action_options(&s.rules, &o)
+    s.player_view()
+        .unwrap()
+        .attack_options(attacker)
         .into_iter()
         .filter_map(|f| match f.choices {
             ActionFamily::Attack(a)
@@ -164,13 +170,12 @@ fn city_bombardment_uses_clear_blocked_and_unknown_actor_rays() {
         .push(city);
     let command = c6_sim::tactics::Command::CityRangedAttack { city, target };
     let offered = |s: &Simulator| {
-        let o = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-        c6_sim::tactics::action_options(&s.rules, &o)
+        s.player_view()
+            .unwrap()
+            .defensive_strike_options(FortifiedSiteId::City(city))
             .into_iter()
-            .filter_map(|f| match f.choices {
-                ActionFamily::Tactics(c) if c.contains(&command) => Some(f.availability),
-                _ => None,
-            })
+            .filter(|option| option.target == target)
+            .map(|option| option.availability)
             .collect::<Vec<_>>()
     };
     assert!(!offered(&s).is_empty());
@@ -193,7 +198,7 @@ fn city_bombardment_uses_clear_blocked_and_unknown_actor_rays() {
         .remove(&mid);
     assert!(matches!(
         offered(&s).as_slice(),
-        [Availability::Unconfirmed { .. }]
+        [TacticalAvailability::Unconfirmed]
     ));
     let cmd = Command::System(c6_sim::systems::SystemCommand::Tactics(command));
     let before = s.snapshot_json().unwrap();

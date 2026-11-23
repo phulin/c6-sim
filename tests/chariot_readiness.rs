@@ -1,7 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    Command, MovementPoints as Mp, Simulator, action_space,
+    Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
     ids::{PlayerId, PlotId, UnitId},
     model::{Feature, Terrain, Unit},
@@ -75,16 +75,16 @@ fn budget(s: &Simulator, id: UnitId) -> Mp {
 fn step(s: &mut Simulator, id: UnitId, to: PlotId) {
     visibility::refresh_visibility(&s.rules, &mut s.game);
     let cmd = Command::MoveUnit { unit: id, to };
-    let observed = visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
-    assert!(action_space::from_observation(&s.rules, &observed).contains(&cmd));
-    assert!(s.decision().legal_commands.contains(&cmd));
+    let view = s.player_view().unwrap();
+    assert!(view.move_unit_destinations(id).contains(&to));
+    assert!(view.allows(&cmd).unwrap());
     s.execute(A, cmd).unwrap();
 }
 fn no_step(s: &mut Simulator, id: UnitId, to: PlotId) {
     let cmd = Command::MoveUnit { unit: id, to };
-    let observed = visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
-    assert!(!action_space::from_observation(&s.rules, &observed).contains(&cmd));
-    assert!(!s.decision().legal_commands.contains(&cmd));
+    let view = s.player_view().unwrap();
+    assert!(!view.move_unit_destinations(id).contains(&to));
+    assert!(!view.allows(&cmd).unwrap());
     let before = s.snapshot_json().unwrap();
     assert!(s.execute(A, cmd).is_err());
     assert_eq!(before, s.snapshot_json().unwrap());
@@ -206,7 +206,8 @@ fn logistics_and_escorts_use_chariot_activation_budget() {
                 .unwrap()
                 .policies
                 .insert("logistics".into());
-            s.game.players
+            s.game
+                .players
                 .get_mut(A)
                 .unwrap()
                 .civics

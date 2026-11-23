@@ -13,7 +13,6 @@ use c6_sim::{
     setup::{GameConfig, new_game},
     systems::SystemCommand,
     tactics::{self, Command as Tactical},
-    visibility::{self, Observation},
 };
 
 const ACTOR: PlayerId = PlayerId(0);
@@ -82,18 +81,14 @@ fn show_all(sim: &mut Simulator) {
         .collect();
 }
 
-fn actor_view(sim: &Simulator) -> Observation {
-    visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap()
-}
-
 fn paradrop(unit: UnitId, to: PlotId) -> Command {
     Command::System(SystemCommand::Tactics(Tactical::Paradrop { unit, to }))
 }
 
 fn offers(sim: &Simulator, unit: UnitId) -> Vec<PlotId> {
-    let observation = actor_view(sim);
-    c6_sim::action_space::from_observation(&sim.rules, &observation)
-        .families
+    sim.player_view()
+        .unwrap()
+        .tactical_options(unit)
         .into_iter()
         .filter_map(|family| match family.choices {
             ActionFamily::Tactics(choices) => Some(choices),
@@ -153,7 +148,12 @@ fn friendly_launch_uses_wrapped_hex_range_and_the_engine_movement_result() {
 
     let cmd = paradrop(unit, SEVEN_WRAPPED);
     assert!(matches!(
-        sim.decision().action_space.availability(&cmd),
+        sim.player_view()
+            .unwrap()
+            .tactical_options(unit)
+            .into_iter()
+            .find(|family| family.choices.contains(&cmd))
+            .map(|family| family.availability),
         Some(Availability::Conditional { .. })
     ));
     let cmd = serde_json::from_str(&serde_json::to_string(&cmd).unwrap()).unwrap();
@@ -371,7 +371,10 @@ fn paradrop_shares_friendly_great_person_slots_and_rejects_foreign_great_people(
         activations: 0,
         charge_grants: Default::default(),
     });
-    assert!(actor_view(&sim).great_person_occupants.is_empty());
+    assert!(matches!(
+        sim.game.systems.culture.people.last().unwrap().location,
+        PersonLocation::Unit(id) if id == prophet
+    ));
     allowed(&sim, unit, prophet_landing, true);
 
     for (definition, owner, plot) in [
@@ -400,11 +403,13 @@ fn paradrop_shares_friendly_great_person_slots_and_rejects_foreign_great_people(
         MovementResult::Moved { to: SEVEN_WRAPPED }
     );
     assert_eq!(sim.game.units.get(prophet).unwrap().plot, prophet_landing);
-    let view = actor_view(&sim);
     assert_eq!(
-        view.great_person_occupants
+        sim.game.systems.culture.people
             .iter()
-            .filter(|person| person.plot == SEVEN_WRAPPED)
+            .filter(|person| {
+                person.owner == ACTOR
+                    && matches!(person.location, PersonLocation::OnMap { plot, .. } if plot == SEVEN_WRAPPED)
+            })
             .count(),
         1
     );

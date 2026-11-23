@@ -1,10 +1,13 @@
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
+    Simulator,
     air::{self, Base, Command, Target},
     content::stock_ruleset,
+    engine::Currency,
     ids::*,
     model::*,
+    player_view::ConstructionMethod,
     rules::Ruleset,
     setup::{GameConfig, new_game},
     tactics::{self, EngineerWork, PillageTarget},
@@ -34,12 +37,20 @@ fn fixture() -> (Ruleset, Game) {
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut g.board.plots {
         *p = Plot::default();
     }
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (r, g)
+}
+fn simulator(rules: &Ruleset, game: &Game) -> Simulator {
+    Simulator {
+        rules: rules.clone().into(),
+        game: game.clone(),
+    }
 }
 fn unit(g: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
     let id = g.units.insert(Unit {
@@ -204,11 +215,24 @@ fn construction_deployment_does_not_treat_neutral_airstrip_as_recruitment_infras
     air::reconcile(&r, &mut g);
     assert_eq!(g.systems.air.aircraft[&fighter].base, Base::City(home));
     let blocker = unit(&mut g, 1, "warrior", strip.0);
+    let player = g.players.get_mut(actor).unwrap();
+    player.technologies.insert("advanced_flight".into());
+    player.resources.insert("aluminum".into(), 100);
+    player.gold = 10_000;
 
     let assert_no_recruitment = |game: &Game| {
-        let observation = c6_sim::visibility::observe_with_rules(&r, game, actor).unwrap();
-        let facts = observation.construction.unwrap();
-        assert!(facts.cities[&home].air_deployment_plots.is_empty());
+        let sim = simulator(&r, game);
+        let view = sim.player_view().unwrap();
+        let production = Production::Unit("fighter".into());
+        assert_eq!(
+            view.assess_construction(
+                home,
+                &production,
+                ConstructionMethod::Purchase(Currency::Gold)
+            )
+            .unwrap_err(),
+            "aircraft training requires an operational Aerodrome in this city"
+        );
         assert_eq!(
             c6_sim::query::deployment_plot(&r, game, home, "fighter"),
             None
@@ -361,9 +385,11 @@ fn airstrip_construction_respects_shared_worker_site_protection() {
     };
     let check = |g: &Game, allowed: bool| {
         let before = serde_json::to_value(g).unwrap();
-        let o = c6_sim::visibility::observe_with_rules(&r, g, actor).unwrap();
+        let sim = simulator(&r, g);
         assert_eq!(
-            tactics::action_options(&r, &o)
+            sim.player_view()
+                .unwrap()
+                .tactical_options(worker)
                 .iter()
                 .any(|f| matches!(&f.choices, ActionFamily::Tactics(v) if v.contains(&command))),
             allowed
@@ -403,7 +429,6 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
         action_space::{ActionFamily, Availability},
         engine::Command as Core,
         systems::SystemCommand,
-        visibility::{Observation, observe_with_rules},
     };
     use std::sync::Arc;
 
@@ -444,14 +469,15 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
         .unwrap()
         .known_plots
         .insert(PlotId(1), site);
-    let observed_contribution = |o: &Observation| {
-        tactics::action_options(&r, o)
+    let observed_contribution =
+        |sim: &Simulator| {
+            sim.player_view().unwrap().tactical_options(worker)
             .into_iter()
             .find(|f| matches!(&f.choices, ActionFamily::Tactics(orders) if orders.contains(&cmd)))
             .map(|f| f.availability)
-    };
+        };
     assert!(matches!(
-        observed_contribution(&observe_with_rules(&r, &g, actor).unwrap()),
+        observed_contribution(&simulator(&r, &g)),
         Some(Availability::Conditional { .. })
     ));
     tactics::validate(&r, &g, actor, &cmd).unwrap();
@@ -469,26 +495,34 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
         game: g.clone(),
     };
     c6_sim::production::add(&r, &mut funded.game, c, cost - cost / 5).unwrap();
-    let wire = serde_json::to_vec(&observe_with_rules(&r, &funded.game, actor).unwrap()).unwrap();
-    let mut observed: Observation = serde_json::from_slice(&wire).unwrap();
-    assert_eq!(observed.game_speed_percent, None);
-    assert_eq!(observed_contribution(&observed), None);
-    observed.visible.remove(&PlotId(1));
+    assert_eq!(observed_contribution(&funded), None);
+    let mut remembered = simulator(&r, &funded.game);
+    remembered
+        .game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&PlotId(1));
+    assert!(
+        remembered
+            .player_view()
+            .unwrap()
+            .known_plot(PlotId(1))
+            .is_some()
+    );
     assert!(matches!(
-        observed_contribution(&observed),
+        observed_contribution(&remembered),
         Some(Availability::Conditional { .. })
     ));
     funded.game.systems.environment.speed_percent = c6_sim::setup::GameSpeed::Epic.percent();
     assert!(matches!(
-        observed_contribution(&observe_with_rules(&r, &funded.game, actor).unwrap()),
+        observed_contribution(&funded),
         Some(Availability::Conditional { .. })
     ));
     let higher_cost = c6_sim::query::production_cost_in_city(&r, &funded.game, c, &item).unwrap();
     c6_sim::production::add(&r, &mut funded.game, c, higher_cost - cost).unwrap();
-    assert_eq!(
-        observed_contribution(&observe_with_rules(&r, &funded.game, actor).unwrap()),
-        None
-    );
+    assert_eq!(observed_contribution(&funded), None);
     assert!(tactics::validate(&r, &funded.game, actor, &cmd).is_err());
     let unchanged = serde_json::to_vec(&funded.game).unwrap();
     assert!(funded.execute(actor, core.clone()).is_err());
@@ -590,9 +624,10 @@ fn engine_commands_neutral_strip_observation_and_snapshot_roundtrip() {
         .unwrap()
         .known_plots
         .insert(plot, tile);
-    let o = c6_sim::visibility::observe_with_rules(&r, &sim.game, actor).unwrap();
     assert!(
-        tactics::action_options(&r, &o)
+        sim.player_view()
+            .unwrap()
+            .tactical_options(worker)
             .iter()
             .any(|f| matches!(&f.choices,ActionFamily::Tactics(v) if v.contains(&cmd)))
     );
@@ -639,7 +674,8 @@ fn engine_commands_neutral_strip_observation_and_snapshot_roundtrip() {
 fn remembered_neutral_rebase_permissions_hide_occupants_and_admit_offered_commands() {
     use c6_sim::action_space::{ActionFamily, Availability};
     let (r, mut g) = fixture();
-    let worker = engineer(&r, &mut g, 0, 3, EngineerWork::Airstrip);
+    let strip = PlotId(5);
+    let worker = engineer(&r, &mut g, 0, strip.0, EngineerWork::Airstrip);
     g.units.remove(worker);
     g.players
         .get_mut(PlayerId(0))
@@ -649,33 +685,41 @@ fn remembered_neutral_rebase_permissions_hide_occupants_and_admit_offered_comman
     city(&mut g, 0, 0);
     let plane = unit(&mut g, 0, "fighter", 0);
     air::reconcile(&r, &mut g);
-    let tile = g.board.get(PlotId(3)).unwrap().clone();
+    let tile = g.board.get(strip).unwrap().clone();
     let player = g.players.get_mut(PlayerId(0)).unwrap();
-    player.known_plots.insert(PlotId(3), tile);
-    player.visible.remove(&PlotId(3));
+    player.known_plots.insert(strip, tile);
+    player.visible.remove(&strip);
     let cmd = Command::Rebase {
         unit: plane,
-        base: Base::Airstrip(PlotId(3)),
+        base: Base::Airstrip(strip),
     };
-    let o = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    let offered = air::action_options(&r, &o);
+    let clear = simulator(&r, &g);
+    let view = clear.player_view().unwrap();
+    assert!(!view.is_visible(strip));
+    assert!(view.known_plot(strip).is_some());
+    let offered = view.air_options(plane);
     assert!(offered.iter().any(
         |f| matches!(&f.choices,ActionFamily::Air(v) if v.contains(&cmd))
             && matches!(f.availability, Availability::Known)
     ));
     air::validate(&r, &g, PlayerId(0), &cmd).unwrap();
-    unit(&mut g, 1, "warrior", 3);
-    let hidden = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    assert_eq!(
-        serde_json::to_value(&o.known_tiles).unwrap(),
-        serde_json::to_value(&hidden.known_tiles).unwrap()
-    );
-    assert_eq!(
-        serde_json::to_value(&o.units).unwrap(),
-        serde_json::to_value(&hidden.units).unwrap()
+    let blocker = unit(&mut g, 1, "warrior", strip.0);
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
+    let blocked = simulator(&r, &g);
+    let hidden = blocked.player_view().unwrap();
+    assert!(!hidden.is_visible(strip));
+    assert_eq!(view.known_plot(strip), hidden.known_plot(strip));
+    assert!(
+        hidden
+            .entity_knowledge()
+            .unwrap()
+            .units
+            .current(blocker)
+            .is_none()
     );
     assert!(
-        !air::action_options(&r, &hidden)
+        !hidden
+            .air_options(plane)
             .iter()
             .any(|f| matches!(&f.choices,ActionFamily::Air(v) if v.contains(&cmd)))
     );
@@ -692,9 +736,12 @@ fn remembered_neutral_rebase_permissions_hide_occupants_and_admit_offered_comman
         unit: plane,
         base: Base::Airstrip(PlotId(6)),
     };
-    let o = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
+    let sim = simulator(&r, &g);
+    let view = sim.player_view().unwrap();
+    assert!(view.known_plot(PlotId(6)).is_none());
     assert!(
-        !air::action_options(&r, &o)
+        !view
+            .air_options(plane)
             .iter()
             .any(|f| matches!(&f.choices, ActionFamily::Air(v) if v.contains(&guessed)))
     );
@@ -739,13 +786,13 @@ fn current_permission_excludes_hidden_capacity_and_stale_destroyed_bases() {
         }
         air::reconcile(&r, &mut g);
         let before = g.rng.clone();
-        let o = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
+        let sim = simulator(&r, &g);
         let invalid = Command::Rebase {
             unit: plane,
             base: Base::Airstrip(PlotId(3)),
         };
         assert!(air::validate(&r, &g, PlayerId(0), &invalid).is_err());
-        for family in air::action_options(&r, &o) {
+        for family in sim.player_view().unwrap().air_options(plane) {
             if let ActionFamily::Air(commands) = family.choices {
                 for command in commands
                     .into_iter()
@@ -761,10 +808,11 @@ fn current_permission_excludes_hidden_capacity_and_stale_destroyed_bases() {
 }
 
 #[test]
-fn exhausted_aircraft_return_order_survives_large_neutral_memory_without_rebase_domain() {
+fn exhausted_aircraft_return_order_survives_large_neutral_memory() {
     use c6_sim::action_space::ActionFamily;
 
     let (r, mut g) = fixture();
+    g.board = c6_sim::hex::Board::new(200, 100, true, Plot::default());
     city(&mut g, 0, 0);
     let fighter = unit(&mut g, 0, "fighter", 0);
     air::reconcile(&r, &mut g);
@@ -776,18 +824,20 @@ fn exhausted_aircraft_return_order_survives_large_neutral_memory_without_rebase_
     for _ in 0..100 {
         unit(&mut g, 1, "warrior", 2);
     }
-    let mut view = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    view.domains.air_rebase = None;
-    view.width = 200;
-    view.height = 100;
-    let expected = serde_json::to_value(air::action_options(&r, &view)).unwrap();
-    // Large remembered terrain is irrelevant to an exhausted fighter's return
-    // order. No movement-ready fighter needs remembered bases for Patrol.
-    view.known_tiles
+    let mut sim = simulator(&r, &g);
+    let expected = serde_json::to_value(sim.player_view().unwrap().air_options(fighter)).unwrap();
+    // These remembered plots are outside current sight and irrelevant to Return to Base.
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .known_plots
         .extend((10_000..20_000).map(|id| (PlotId(id), Plot::default())));
-    let before = serde_json::to_value(&view).unwrap();
-    let rng = g.rng.clone();
-    let options = air::action_options(&r, &view);
+    let before = serde_json::to_value(&sim.game).unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(!view.is_visible(PlotId(10_000)));
+    assert!(view.known_plot(PlotId(10_000)).is_some());
+    let options = view.air_options(fighter);
     assert_eq!(serde_json::to_value(&options).unwrap(), expected);
     assert!(
         options
@@ -801,7 +851,5 @@ fn exhausted_aircraft_return_order_survives_large_neutral_memory_without_rebase_
             .any(|f| matches!(&f.choices, ActionFamily::Air(commands)
         if commands.iter().any(|command| matches!(command, Command::Rebase { .. }))))
     );
-    assert!(view.domains.air_rebase.is_none());
-    assert_eq!(serde_json::to_value(&view).unwrap(), before);
-    assert_eq!(g.rng, rng);
+    assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
 }

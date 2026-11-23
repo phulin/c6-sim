@@ -80,6 +80,7 @@ fn arena(kind: &str, distance: u32) -> (Simulator, UnitId, UnitId) {
     // Siege starts at its full budget, including the serialized activation baseline.
     let movement = game.units.get(a).unwrap().movement;
     game.units.get_mut(a).unwrap().movement_start = Some(movement);
+    visibility::refresh_visibility(&rules, &mut game);
     for (_, p) in game.players.iter_mut() {
         p.discovered = (*p.visible).clone();
         p.known_plots = game
@@ -100,12 +101,9 @@ fn arena(kind: &str, distance: u32) -> (Simulator, UnitId, UnitId) {
     )
 }
 fn attacks(s: &Simulator) -> Vec<(Availability, Command)> {
-    let o = visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    observed_attacks(&s.rules, &o)
-}
-fn observed_attacks(rules: &Ruleset, o: &visibility::Observation) -> Vec<(Availability, Command)> {
-    tactics::action_options(rules, o)
-        .into_iter()
+    let view = s.player_view().unwrap();
+    view.owned_units()
+        .flat_map(|(id, _)| view.attack_options(id))
         .flat_map(|f| {
             if let ActionFamily::Attack(a) = f.choices {
                 a.targets
@@ -135,16 +133,16 @@ fn command(a: UnitId, b: UnitId, mode: AttackMode) -> Command {
     }
 }
 
-fn assert_borrowed_attacks_match_export(s: &Simulator, attacker: UnitId) {
+fn assert_scoped_attacks_match_action_space(s: &Simulator, attacker: UnitId) {
     let view = s.player_view().unwrap();
     let borrowed = view.attack_options(attacker);
     let actions = view.action_space().unwrap();
-    let exported = actions.families.iter().filter(|family| {
+    let materialized = actions.families.iter().filter(|family| {
         matches!(&family.choices, ActionFamily::Attack(options) if options.attacker == attacker)
     }).collect::<Vec<_>>();
     assert_eq!(
         serde_json::to_value(&borrowed).unwrap(),
-        serde_json::to_value(exported).unwrap(),
+        serde_json::to_value(materialized).unwrap(),
     );
     for family in borrowed {
         let ActionFamily::Attack(options) = family.choices else {
@@ -177,7 +175,7 @@ fn confirmed_sight_candidates_validate_and_execute_on_equivalent_states() {
     ] {
         let (mut s, a, b) = arena(kind, distance);
         visibility::refresh_visibility(&s.rules, &mut s.game);
-        assert_borrowed_attacks_match_export(&s, a);
+        assert_scoped_attacks_match_action_space(&s, a);
         let expected = command(a, b, mode);
         let offered = attacks(&s);
         assert!(
@@ -212,6 +210,7 @@ fn category_and_initiator_gates_are_shared() {
             let at = s.game.units.get(b).unwrap().plot;
             unit(&s.rules, &mut s.game, 1, "warrior", at);
         }
+        visibility::refresh_visibility(&s.rules, &mut s.game);
         let c = command(a, b, AttackMode::Melee);
         assert!(
             !attacks(&s).iter().any(|(_, offered)| offered == &c),
@@ -280,14 +279,14 @@ fn stale_ranged_sight_stays_unconfirmed_and_hidden_obstructions_do_not_filter_it
         offered == &c && matches!(availability, Availability::Unconfirmed { .. })
     }));
     assert!(s.validate(PlayerId(0), &c).is_err());
-    assert_borrowed_attacks_match_export(&s, a);
+    assert_scoped_attacks_match_action_space(&s, a);
     for mid in s.game.board.neighbors(from) {
         if s.game.board.distance(mid, to) == Some(1) {
             s.game.board.get_mut(mid).unwrap().terrain = Terrain::Mountain;
         }
     }
     assert_eq!(before, attacks(&s));
-    assert_borrowed_attacks_match_export(&s, a);
+    assert_scoped_attacks_match_action_space(&s, a);
 }
 
 #[test]
@@ -331,7 +330,7 @@ fn a_concealed_guard_or_its_last_sighting_cannot_filter_the_borrowed_choices() {
 
     for world in [&mut concealed, &mut departed] {
         visibility::refresh_visibility(&world.rules, &mut world.game);
-        assert_borrowed_attacks_match_export(world, attacker);
+        assert_scoped_attacks_match_action_space(world, attacker);
         let known = world
             .game
             .systems
@@ -395,7 +394,7 @@ fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
     tile.district = Some(site);
     tile.owner = Some(enemy);
     visibility::refresh_visibility(&s.rules, &mut s.game);
-    assert_borrowed_attacks_match_export(&s, attacker);
+    assert_scoped_attacks_match_action_space(&s, attacker);
     {
         let view = s.player_view().unwrap();
         assert!(
@@ -425,7 +424,7 @@ fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
         .unwrap()
         .inner_hp = 0;
     visibility::refresh_visibility(&s.rules, &mut s.game);
-    assert_borrowed_attacks_match_export(&s, attacker);
+    assert_scoped_attacks_match_action_space(&s, attacker);
     let view = s.player_view().unwrap();
     assert!(
         view.attack_availability(attacker, AttackMode::Melee, AttackTarget::District(site))
@@ -484,7 +483,7 @@ fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
 
     let shot = command(a, b, AttackMode::Ranged);
     assert!(!attacks(&base).iter().any(|(_, offered)| offered == &shot));
-    assert_borrowed_attacks_match_export(&base, a);
+    assert_scoped_attacks_match_action_space(&base, a);
     assert!(
         base.validate(owner, &shot)
             .unwrap_err()
@@ -527,15 +526,17 @@ fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
                 tactics::Command::CityRangedAttack { city, target: b },
             ));
             assert!(sim.validate(owner, &city_shot).is_err());
-            let view = visibility::observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
+            let view = sim.player_view().unwrap();
             assert!(
-                !c6_sim::action_space::from_observation(&sim.rules, &view).contains(&city_shot)
+                view.defensive_strike_options(c6_sim::fortifications::FortifiedSiteId::City(city))
+                    .is_empty()
             );
+            assert!(!view.allows(&city_shot).unwrap());
         }
         assert!(attacks(&sim).iter().any(|(availability, offered)| {
             offered == &shot && !matches!(availability, Availability::Unconfirmed { .. })
         }));
-        assert_borrowed_attacks_match_export(&sim, a);
+        assert_scoped_attacks_match_action_space(&sim, a);
         sim.execute(owner, shot.clone()).unwrap();
     }
 }
@@ -588,11 +589,13 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
         assert_eq!(unit.attacks_remaining, 1);
         assert_eq!(unit.movement.is_empty(), !silent_running);
         assert_eq!(sim.validate(owner, &movement).is_ok(), silent_running);
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
-        let options = c6_sim::action_space::from_observation(&sim.rules, &view);
-        assert!(options.contains(&shot));
-        assert_borrowed_attacks_match_export(&sim, a);
-        assert_eq!(options.contains(&movement), silent_running);
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&shot).unwrap());
+        assert_scoped_attacks_match_action_space(&sim, a);
+        assert_eq!(
+            view.move_unit_destinations(a).contains(&destination),
+            silent_running
+        );
         if silent_running {
             let mut skipped = Simulator {
                 rules: sim.rules.clone(),
@@ -601,7 +604,7 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
             skipped
                 .execute(owner, Command::SkipUnit { unit: a })
                 .unwrap();
-            assert!(skipped.decision().action_space.contains(&shot));
+            assert!(skipped.player_view().unwrap().allows(&shot).unwrap());
             skipped.execute(owner, shot.clone()).unwrap();
             let attacker = skipped.game.units.get(a).unwrap();
             assert!(attacker.needs_orders());
@@ -609,9 +612,20 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
         }
 
         // Readiness alone produces no attack choice when there is no target.
-        let mut no_target = view;
-        no_target.units.retain(|(id, _)| *id != b);
-        assert!(observed_attacks(&sim.rules, &no_target).is_empty());
+        let mut no_target = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        no_target.game.units.remove(b);
+        no_target
+            .game
+            .players
+            .get_mut(PlayerId(1))
+            .unwrap()
+            .units
+            .retain(|id| *id != b);
+        visibility::refresh_visibility(&no_target.rules, &mut no_target.game);
+        assert!(attacks(&no_target).is_empty());
 
         // A saved activation preserves the second shot and its spent movement.
         let saved = serde_json::to_vec(&sim.game).unwrap();
@@ -664,6 +678,7 @@ fn robot_bridge_arrival_matches_authoritative_nonembarking_surface() {
             .known_plots
             .insert(center, s.game.board.get(center).unwrap().clone());
     }
+    visibility::refresh_visibility(&s.rules, &mut s.game);
     assert!(c6_sim::bridges::deck(&s.rules, &s.game, center));
     assert!(!c6_sim::bridges::land_edge(&s.rules, &s.game, from, center));
     let c = command(a, b, AttackMode::Melee);
@@ -705,6 +720,7 @@ fn exhausted_friendly_and_distant_targets_are_rejected_without_state_changes() {
             }
             _ => unreachable!(),
         }
+        visibility::refresh_visibility(&s.rules, &mut s.game);
         let before = serde_json::to_vec(&s.game).unwrap();
         let c = command(a, b, AttackMode::Ranged);
         assert!(
@@ -717,180 +733,133 @@ fn exhausted_friendly_and_distant_targets_are_rejected_without_state_changes() {
 }
 
 #[test]
-fn sparse_melee_observations_keep_unknown_entry_conditional() {
+fn missing_melee_terrain_keeps_entry_conditional() {
     let (mut s, a, b) = arena("warrior", 1);
+    let actor = PlayerId(0);
     let target = s.game.units.get(b).unwrap().plot;
     let c = command(a, b, AttackMode::Melee);
-    let complete = visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    let offered = |o: &visibility::Observation| {
-        tactics::action_options(&s.rules, o)
-            .into_iter()
-            .find_map(|f| {
-                if let ActionFamily::Attack(options) = f.choices
-                    && options.attacker == a
-                    && options.mode == AttackMode::Melee
-                    && options.targets.contains(&AttackTarget::Unit(b))
-                {
-                    Some(f.availability)
-                } else {
-                    None
-                }
-            })
+    let offered = |s: &Simulator| {
+        s.player_view()
+            .unwrap()
+            .attack_availability(a, AttackMode::Melee, AttackTarget::Unit(b))
     };
-    for missing in ["tile", "capabilities", "both"] {
-        let mut sparse = complete.clone();
-        if missing != "capabilities" {
-            sparse.known_tiles.remove(&target);
-        }
-        if missing != "tile" {
-            sparse.unit_movement.remove(&a);
-        }
-        assert!(
-            matches!(offered(&sparse), Some(Availability::Conditional { .. })),
-            "{missing}"
-        );
-    }
-    let mut known_blocked = complete.clone();
-    known_blocked.known_tiles.get_mut(&target).unwrap().terrain = Terrain::Mountain;
-    assert_eq!(offered(&known_blocked), None);
-    // A conditional proposal does not bypass authoritative terrain admission.
-    s.validate(PlayerId(0), &c).unwrap();
+    let mut tile = s
+        .game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .remove(&target)
+        .unwrap();
+    assert!(matches!(
+        offered(&s),
+        Some(Availability::Conditional { .. })
+    ));
+    s.validate(actor, &c).unwrap();
     s.game.board.get_mut(target).unwrap().terrain = Terrain::Mountain;
+    assert!(matches!(
+        offered(&s),
+        Some(Availability::Conditional { .. })
+    ));
     let before = serde_json::to_vec(&s.game).unwrap();
-    assert!(s.execute(PlayerId(0), c).is_err());
+    assert!(s.execute(actor, c).is_err());
     assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
+    tile.terrain = Terrain::Mountain;
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(target, tile);
+    assert_eq!(offered(&s), None);
 }
 
 #[test]
-fn dense_import_preserves_wrapped_targets_input_order_and_custom_range() {
-    let (s, a, _) = arena("immortal", 1);
-    let mut sparse = visibility::observe_with_rules(&s.rules, &s.game, PlayerId(0)).unwrap();
-    sparse.width = 2;
-    sparse.height = 8;
-    sparse.wrap_x = true;
-    sparse.visible = (0..15).map(PlotId).collect();
-    sparse.known_tiles = (0..16)
-        .map(|i| (PlotId(i), s.game.board.get(PlotId(i)).unwrap().clone()))
-        .collect();
-    sparse.owned_unit_stats.get_mut(&a).unwrap().range = 2;
-    let enemy = |plot| visibility::UnitView {
-        owner: PlayerId(1),
-        kind: "warrior".into(),
-        plot: PlotId(plot),
-        hp: 100,
-        embarked: false,
-        patrolling: false,
-        grounded_at_airfield: false,
-        owned: None,
-    };
-    sparse.units.retain(|(id, _)| *id == a);
-    sparse.units.extend([
-        (UnitId(8), enemy(2)),
-        (UnitId(3), enemy(1)),
-        (UnitId(8), enemy(2)),
-    ]);
-    sparse.cities = [(CityId(7), PlotId(3)), (CityId(2), PlotId(0))]
-        .into_iter()
-        .map(|(id, plot)| {
-            (
-                id,
-                visibility::CityView {
-                    owner: PlayerId(1),
-                    founder: PlayerId(1),
-                    name: String::new(),
-                    plot,
-                    population: 1,
-                    hp: 100,
-                    walls: 0,
-                    capital: false,
-                    protected_capital: false,
-                    owned: None,
-                },
-            )
-        })
-        .collect();
-    sparse.domains.tactics.as_mut().unwrap().fortified_sites =
-        [(DistrictId(9), PlotId(0)), (DistrictId(4), PlotId(3))]
-            .into_iter()
-            .map(|(id, plot)| {
-                (
-                    id,
-                    c6_sim::fortifications::FortifiedSiteView {
-                        city: CityId(7),
-                        owner: PlayerId(1),
-                        plot,
-                        inner_hp: 100,
-                        capacity: 0,
-                        remaining: 0,
-                        completed: true,
-                        owned: None,
-                    },
-                )
-            })
-            .collect();
-
-    let mut dense = sparse.clone();
-    let distant = (20..80).rev().map(UnitId).collect::<Vec<_>>();
-    dense
+fn dense_wrapped_battlefield_preserves_local_targets_and_custom_range() {
+    let (mut s, a, wrapped) = arena("immortal", 1);
+    s.game.board = c6_sim::hex::Board::new(16, 12, true, Plot::default());
+    s.game.units.get_mut(wrapped).unwrap().plot = PlotId(15);
+    let adjacent = unit(&s.rules, &mut s.game, 1, "warrior", PlotId(1));
+    Arc::make_mut(&mut s.rules)
         .units
-        .extend(distant.iter().map(|&id| (id, enemy(14))));
-    dense
-        .units
-        .extend([(UnitId(80), enemy(15)), (UnitId(81), enemy(16))]);
-
-    let expected = observed_attacks(&s.rules, &sparse);
-    assert_eq!(observed_attacks(&s.rules, &dense), expected);
-    let melee = expected
-        .iter()
-        .filter_map(|(_, command)| match command {
-            Command::Attack {
-                mode: AttackMode::Melee,
-                target,
-                ..
-            } => Some(*target),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        melee,
-        [
-            AttackTarget::Unit(UnitId(8)),
-            AttackTarget::Unit(UnitId(3)),
-            AttackTarget::Unit(UnitId(8)),
-            AttackTarget::City(CityId(7)),
-            AttackTarget::City(CityId(2)),
-            AttackTarget::District(DistrictId(4)),
-            AttackTarget::District(DistrictId(9)),
-        ]
-    );
-
-    let mut unclear = dense.clone();
-    unclear.visible.remove(&PlotId(2));
-    unclear.visible.remove(&PlotId(3));
-    unclear.units.push((UnitId(82), enemy(4)));
+        .get_mut("scout")
+        .unwrap()
+        .sight = 4;
+    let observers = [PlotId(132), PlotId(140)];
+    for plot in observers {
+        unit(&s.rules, &mut s.game, 0, "scout", plot);
+    }
+    visibility::refresh_visibility(&s.rules, &mut s.game);
+    let view = s.player_view().unwrap();
+    let expected = serde_json::to_value(view.attack_options(a)).unwrap();
     assert!(
-        observed_attacks(&s.rules, &unclear)
-            .iter()
-            .any(|(availability, offered)| {
-                matches!(availability, Availability::Unconfirmed { .. })
-                    && offered == &command(a, UnitId(82), AttackMode::Ranged)
-            })
+        view.attack_availability(a, AttackMode::Melee, AttackTarget::Unit(wrapped))
+            .is_some()
+    );
+    assert!(
+        view.attack_availability(a, AttackMode::Ranged, AttackTarget::Unit(adjacent))
+            .is_some()
     );
 
-    dense.owned_unit_stats.get_mut(&a).unwrap().range = u32::MAX;
-    let ranged = observed_attacks(&s.rules, &dense)
-        .into_iter()
-        .filter_map(|(_, command)| match command {
-            Command::Attack {
-                mode: AttackMode::Ranged,
-                target: AttackTarget::Unit(id),
-                ..
-            } => Some(id),
-            _ => None,
+    let distant_plots = (0..s.game.board.plots.len() as u32)
+        .rev()
+        .map(PlotId)
+        .filter(|&plot| {
+            !observers.contains(&plot)
+                && view.is_visible(plot)
+                && s.game.board.distance(PlotId(0), plot).unwrap() > 4
         })
+        .take(60)
         .collect::<Vec<_>>();
+    assert_eq!(distant_plots.len(), 60);
+    let unseen_plot = s
+        .game
+        .board
+        .ids()
+        .find(|&plot| !view.is_visible(plot))
+        .unwrap();
+    let distant = distant_plots
+        .into_iter()
+        .map(|plot| unit(&s.rules, &mut s.game, 1, "warrior", plot))
+        .collect::<Vec<_>>();
+    let unseen = unit(&s.rules, &mut s.game, 1, "warrior", unseen_plot);
+    visibility::refresh_visibility(&s.rules, &mut s.game);
     assert_eq!(
-        ranged,
-        [vec![UnitId(8), UnitId(3), UnitId(8)], distant].concat()
+        serde_json::to_value(s.player_view().unwrap().attack_options(a)).unwrap(),
+        expected
     );
+
+    // Longer authored range includes all currently known distant contacts in ID order.
+    Arc::make_mut(&mut s.rules)
+        .units
+        .get_mut("immortal")
+        .unwrap()
+        .range = u32::MAX;
+    let view = s.player_view().unwrap();
+    assert!(!view.is_visible(unseen_plot));
+    assert!(
+        view.attack_availability(a, AttackMode::Ranged, AttackTarget::Unit(unseen))
+            .is_none()
+    );
+    let mut offered = Vec::new();
+    for family in view.attack_options(a) {
+        let ActionFamily::Attack(options) = family.choices else {
+            panic!("attack query returned another action family");
+        };
+        if options.mode != AttackMode::Ranged {
+            continue;
+        }
+        let ids = options
+            .targets
+            .into_iter()
+            .filter_map(|target| match target {
+                AttackTarget::Unit(id) if distant.contains(&id) => Some(id),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+        offered.extend(ids);
+    }
+    offered.sort_unstable();
+    assert_eq!(offered, distant);
 }

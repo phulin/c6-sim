@@ -1,5 +1,6 @@
 use c6_sim::{
     MovementPoints,
+    action_space::{ActionFamily, Availability},
     air::{self, Base, BombingTarget, Command},
     content::stock_ruleset,
     culture,
@@ -34,7 +35,9 @@ fn fixture() -> (Ruleset, Game, UnitId) {
         p.met.extend([PlayerId(0), PlayerId(1)]);
     }
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for plot in &mut g.board.plots {
         *plot = Plot::default();
     }
@@ -124,8 +127,21 @@ fn choices(r: &Ruleset, g: &Game) -> Vec<Command> {
         .collect()
 }
 fn advertised(r: &Ruleset, g: &Game, command: &Command) -> bool {
-    let o = c6_sim::visibility::observe_with_rules(r, g, PlayerId(0)).unwrap();
-    c6_sim::action_space::from_observation(r, &o).contains(&engine_command(command.clone()))
+    let Command::Pillage { unit, .. } = *command else {
+        panic!("expected an Air Pillage order");
+    };
+    let sim = Simulator {
+        rules: r.clone().into(),
+        game: g.clone(),
+    };
+    sim.player_view()
+        .unwrap()
+        .air_options(unit)
+        .iter()
+        .any(|family| {
+            !matches!(family.availability, Availability::Unconfirmed { .. })
+                && matches!(&family.choices, ActionFamily::Air(orders) if orders.contains(command))
+        })
 }
 fn refresh_bomber(g: &mut Game, id: UnitId) {
     let u = g.units.get_mut(id).unwrap();
@@ -644,9 +660,19 @@ fn gathering_storm_aerodrome_capacity_controls_rebase_permissions() {
         base,
     };
     let assert_rebase_permission = |g: &Game, allowed| {
-        let observation = c6_sim::visibility::observe_with_rules(&r, g, actor).unwrap();
-        let actions = c6_sim::action_space::from_observation(&r, &observation);
-        assert_eq!(actions.contains(&engine_command(rebase.clone())), allowed);
+        let mut sim = Simulator {
+            rules: r.clone().into(),
+            game: g.clone(),
+        };
+        sim.game.active_player = actor;
+        let orders = sim.player_view().unwrap().air_options(inbound);
+        assert_eq!(
+            orders.iter().any(|family| {
+                !matches!(family.availability, Availability::Unconfirmed { .. })
+                    && matches!(&family.choices, ActionFamily::Air(orders) if orders.contains(&rebase))
+            }),
+            allowed
+        );
         assert_eq!(air::legal_commands(&r, g, actor).contains(&rebase), allowed);
         assert_eq!(air::validate(&r, g, actor, &rebase).is_ok(), allowed);
     };

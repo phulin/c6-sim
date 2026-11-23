@@ -36,7 +36,9 @@ fn fixture() -> (Ruleset, Game) {
             .extend((0..game.board.plots.len()).map(|n| PlotId(n as u32)));
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut game.board.plots {
         p.terrain = Terrain::Grassland;
         p.feature = None;
@@ -241,7 +243,7 @@ fn normal_unit_orders_distinguish_ranged_bombard_and_naval_ranged() {
             .promotions
             .insert(promotion.into());
         let before = plain.game.rng.clone();
-        plain.decision();
+        let _ = c6_sim::query::unit_stats(&plain.rules, &plain.game, attacker);
         assert_eq!(before, plain.game.rng);
         let command = Command::Attack {
             mode: plain.rules.units[attacker_kind].attack_modes[0],
@@ -292,11 +294,7 @@ fn land_ranged_attacks_apply_the_naval_strength_penalty() {
             attacker,
             target: AttackTarget::Unit(defender),
         };
-        let observation =
-            c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        assert!(
-            c6_sim::action_space::from_observation(&sim.rules, &observation).contains(&command)
-        );
+        sim.validate(actor, &command).unwrap();
         sim.execute(actor, command.clone()).unwrap();
         assert_eq!(sim.game.units.get(defender).unwrap().hp, 100 - damage);
         assert_eq!(sim.game.rng, expected_rng);

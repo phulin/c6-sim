@@ -82,8 +82,14 @@ fn order(unit: UnitId, target: UnitId) -> c6_sim::engine::Command {
     }))
 }
 fn advertised(r: &Ruleset, g: &Game, order: &c6_sim::engine::Command) -> bool {
-    let o = c6_sim::visibility::observe_with_rules(r, g, PlayerId(0)).unwrap();
-    c6_sim::action_space::from_observation(r, &o).contains(order)
+    let mut sim = Simulator {
+        rules: r.clone().into(),
+        game: g.clone(),
+    };
+    if matches!(order, c6_sim::Command::Attack { .. }) {
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    }
+    sim.player_view().unwrap().allows(order).unwrap()
 }
 fn patrol(g: &mut Game, id: UnitId, plot: u32) {
     g.units.get_mut(id).unwrap().plot = PlotId(plot);
@@ -530,21 +536,17 @@ fn dogfight_discovery_execution_and_snapshot_state() {
             target: Target::Unit(d)
         })
     );
-    let view = c6_sim::visibility::observe_with_rules(&r, &g, PlayerId(0)).unwrap();
-    assert!(
-        view.units
-            .iter()
-            .find(|(id, _)| *id == d)
-            .unwrap()
-            .1
-            .patrolling
-    );
-    assert!(!view.air.aircraft.contains_key(&d));
-    assert_eq!(before, g.rng);
-    let mut sim = c6_sim::engine::Simulator {
+    let mut sim = Simulator {
         rules: r.into(),
         game: g,
     };
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let view = sim.player_view().unwrap();
+    let defender = view.entity_knowledge().unwrap().units.current(d).unwrap();
+    assert!(defender.patrolling);
+    assert_eq!(defender.plot, PlotId(3));
+    assert!(view.owned_unit(d).is_none());
+    assert_eq!(before, sim.game.rng);
     sim.execute(PlayerId(0), cmd).unwrap();
     for id in [a, d] {
         assert!(sim.game.units.get(id).unwrap().hp < 100);
