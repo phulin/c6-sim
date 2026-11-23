@@ -151,6 +151,11 @@ fn ordinary_melee_and_ranged_rewards_once_and_cleanup() {
             execute(&mut s, command);
         }
         assert_clean(&s.game, b);
+        let wire = serde_json::to_value(&s.game.units).unwrap();
+        let held = &wire["owner_rosters"]["1"]["slots"][0];
+        assert_eq!(held["id"], serde_json::json!(b));
+        assert_eq!(held["unit"]["kind"], "warrior");
+        assert_eq!(held["unit"]["owner"], 1);
         assert_eq!(kill_count(&s.game, 0, kind), 1);
         assert_eq!(gold(&s.game, 0), before + 2000);
         assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);

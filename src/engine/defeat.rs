@@ -45,7 +45,7 @@ impl Killer {
 }
 
 /// Capture immutable facts and run entity-dependent rewards, then remove the
-/// victim before semantic capture callbacks use its slot. Reciprocal damage can
+/// victim from the map before semantic capture callbacks. Reciprocal damage can
 /// already have removed the killer; only survivors receive healing/capture rolls.
 pub(crate) fn resolve(
     rules: &Ruleset,
@@ -95,7 +95,7 @@ pub(crate) fn resolve(
     if let Some(id) = live {
         crate::ordinary_content::award_earlier_era_kill(rules, game, id, victim_id);
     }
-    crate::lifecycle::remove_unit(rules, game, victim_id);
+    crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, victim_id);
     super::events::dispatch_event(
         rules,
         game,

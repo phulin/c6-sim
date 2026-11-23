@@ -333,10 +333,10 @@ fn resolve_offense(
         }
     }
     if outcome.intercepted() {
+        capture_or_kill(rules, game, id, op.owner, outcome == MissionOutcome::Killed);
         if stock && let Some((guard, _)) = guard {
             reward_counterspy(game, guard);
         }
-        capture_or_kill(rules, game, id, op.owner, outcome == MissionOutcome::Killed);
     } else {
         let spy = game.systems.espionage.spies.get_mut(&id).unwrap();
         spy.status = if detected {
@@ -355,8 +355,14 @@ fn resolve_offense(
 }
 
 fn reward_counterspy(game: &mut Game, id: UnitId) {
-    let MissionState::Active { city, owner, .. } = game.systems.espionage.spies[&id].status else {
-        unreachable!("the selected Counterspy has an active assignment");
+    let Some(&MissionState::Active {
+        city,
+        owner,
+        mission: Mission::Counterspy,
+        ..
+    }) = game.systems.espionage.spies.get(&id).map(|spy| &spy.status)
+    else {
+        return;
     };
     award_experience(game, id);
     game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Ready { city, owner };
