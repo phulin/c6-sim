@@ -180,6 +180,9 @@ fn rabblerousing_refunds_only_matching_successful_diplomatic_victory_reductions(
     let target = PlayerId(1);
     let other = PlayerId(2);
     slot(&mut sim, &["future_counter_diplomatic"]);
+    for voter in [actor, other] {
+        sim.game.players.get_mut(voter).unwrap().met.insert(target);
+    }
     sim.game.players.get_mut(actor).unwrap().diplomatic_favor = 1000;
     sim.game
         .players
@@ -209,7 +212,12 @@ fn rabblerousing_refunds_only_matching_successful_diplomatic_victory_reductions(
             &sim.rules,
             &mut sim.game,
             voter,
-            congress::Command::Abstain { agenda: 0 },
+            congress::Command::Vote {
+                agenda: 0,
+                side: congress::Side::A,
+                target: congress::Target::Player(target),
+                votes: 1,
+            },
         );
     }
     assert_eq!(sim.game.players.get(actor).unwrap().diplomatic_favor, 970);

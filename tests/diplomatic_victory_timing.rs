@@ -79,6 +79,7 @@ fn start_session(sim: &mut Simulator, resolutions: &[Resolution]) {
     sim.game.world.era = Era::Modern;
     for actor in [A, B, C] {
         let player = sim.game.players.get_mut(actor).unwrap();
+        player.met.extend([A, B, C]);
         player.research.selected = Some("mining".into());
         player.civic_research.selected = Some("code_of_laws".into());
     }
@@ -103,16 +104,14 @@ fn ballot(
     sim: &mut Simulator,
     actor: PlayerId,
     agenda: usize,
-    vote: Option<(Side, Target)>,
+    side: Side,
+    target: Target,
 ) -> Report {
-    let vote = match vote {
-        Some((side, target)) => congress::Command::Vote {
-            agenda,
-            side,
-            target,
-            votes: 1,
-        },
-        None => congress::Command::Abstain { agenda },
+    let vote = congress::Command::Vote {
+        agenda,
+        side,
+        target,
+        votes: 1,
     };
     sim.execute(actor, Command::System(SystemCommand::Congress(vote)))
         .unwrap()
@@ -128,7 +127,8 @@ fn closing_ballot_qualifies_two_majors_and_the_next_eligible_activation_wins() {
             &mut sim,
             actor,
             0,
-            Some((Side::A, Target::District("campus".into()))),
+            Side::A,
+            Target::District("campus".into()),
         );
         assert_eq!(report.next_player, Some(next));
     }
@@ -140,7 +140,7 @@ fn closing_ballot_qualifies_two_majors_and_the_next_eligible_activation_wins() {
     unit_state.movement = MovementPoints::ZERO;
     unit_state.standing_order = StandingOrder::MoveTo { destination };
 
-    let report = ballot(&mut sim, C, 0, None);
+    let report = ballot(&mut sim, C, 0, Side::B, Target::District("campus".into()));
     assert_eq!((report.round, report.next_player), (2, None));
     assert_eq!((points(&sim, A), points(&sim, B)), (20, 20));
     assert!(sim.game.systems.congress.session.is_none());
@@ -184,19 +184,17 @@ fn a_point_loss_later_in_the_same_congress_session_prevents_victory() {
         &[Resolution::UrbanDevelopment, Resolution::DiplomaticVictory],
     );
     set_points(&mut sim, A, 19);
-    ballot(
-        &mut sim,
-        A,
-        0,
-        Some((Side::A, Target::District("campus".into()))),
+    ballot(&mut sim, A, 0, Side::A, Target::District("campus".into()));
+    assert_eq!(
+        ballot(&mut sim, A, 1, Side::A, Target::Player(A)).next_player,
+        Some(B)
     );
-    assert_eq!(ballot(&mut sim, A, 1, None).next_player, Some(B));
 
-    ballot(&mut sim, B, 0, None);
-    let report = ballot(&mut sim, B, 1, Some((Side::B, Target::Player(A))));
+    ballot(&mut sim, B, 0, Side::A, Target::District("campus".into()));
+    let report = ballot(&mut sim, B, 1, Side::B, Target::Player(A));
     assert_eq!(report.next_player, Some(C));
-    ballot(&mut sim, C, 0, None);
-    let report = ballot(&mut sim, C, 1, Some((Side::B, Target::Player(A))));
+    ballot(&mut sim, C, 0, Side::B, Target::District("campus".into()));
+    let report = ballot(&mut sim, C, 1, Side::B, Target::Player(A));
     assert_eq!(
         report
             .events

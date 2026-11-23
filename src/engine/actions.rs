@@ -234,6 +234,14 @@ fn validate_action_actor<'g>(
     cmd: &Command,
 ) -> Result<&'g Player, String> {
     let p = game.players.get(actor).ok_or("player does not exist")?;
+    if matches!(
+        cmd,
+        Command::System(SystemCommand::Congress(
+            crate::congress::Command::Abstain { .. }
+        ))
+    ) {
+        return Err("Regular Sessions require an explicit vote".into());
+    }
     if matches!(game.phase, Phase::WorldCongress(_)) {
         require(
             matches!(cmd, Command::System(SystemCommand::Congress(order)) if crate::congress::is_required(order)),
@@ -811,10 +819,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 crate::diplomacy::QuestIssuePlan::prepare(rules, game, actor, *target, quest)?;
             return Ok(PreparedAction::IssueQuest { plan, command });
         }
-        Command::System(SystemCommand::Congress(
-            cmd
-            @ (crate::congress::Command::Vote { .. } | crate::congress::Command::Abstain { .. }),
-        )) => {
+        Command::System(SystemCommand::Congress(cmd @ crate::congress::Command::Vote { .. })) => {
             return crate::congress::prepare_ballot(rules, game, actor, cmd)
                 .map(PreparedAction::CongressBallot);
         }
@@ -1035,7 +1040,7 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
     match game.phase {
         Phase::Finished => return vec![],
         Phase::WorldCongress(_) => {
-            return crate::congress::pending_decision(game, actor)
+            return crate::congress::pending_decision(rules, game, actor)
                 .map(|_| Obligation::Congress)
                 .into_iter()
                 .collect();

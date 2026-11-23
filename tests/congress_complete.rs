@@ -762,7 +762,7 @@ fn scheduled_special_session_never_supplies_policy_votes() {
     assert!(!competition.started);
     assert!(competition.responses.is_empty());
     assert!(competition.ballots[&PlayerId(0)].approve);
-    assert!(c::pending_decision(&sim.game, PlayerId(1)).is_some());
+    assert!(c::pending_decision(&sim.rules, &sim.game, PlayerId(1)).is_some());
 }
 #[test]
 fn religious_opportunity_keeps_the_sponsor_roster_through_diplomacy_changes() {

@@ -2,7 +2,7 @@
 //! See `docs/diplomacy.md#world-congress`.
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 mod catalog;
 pub use catalog::*;
 mod scoring;
@@ -17,7 +17,7 @@ mod ordinary_effects;
 pub use ordinary_effects::*;
 mod resolutions;
 pub use resolutions::targets;
-use resolutions::{live_target_valid, regular_agenda, stored_target_valid};
+use resolutions::{regular_agenda, stored_target_valid};
 mod choices;
 pub use choices::*;
 mod effects;
@@ -48,6 +48,45 @@ pub struct Session {
     pub participants: Vec<PlayerId>,
     pub agenda: Vec<Agenda>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+enum OpeningTargets {
+    Shared(Vec<Target>),
+    PerVoter(BTreeMap<PlayerId, Vec<Target>>),
+}
+
+impl OpeningTargets {
+    fn for_voter(&self, actor: PlayerId) -> &[Target] {
+        match self {
+            Self::Shared(list) => list,
+            Self::PerVoter(lists) => lists.get(&actor).map(Vec::as_slice).unwrap_or_default(),
+        }
+    }
+
+    fn is_valid(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        participants: &[PlayerId],
+        resolution: Resolution,
+    ) -> bool {
+        let valid_targets = |list: &[Target]| {
+            let mut unique = std::collections::BTreeSet::new();
+            list.iter().all(|target| {
+                stored_target_valid(rules, game, resolution, target) && unique.insert(target)
+            })
+        };
+        match self {
+            Self::Shared(list) => valid_targets(list),
+            Self::PerVoter(lists) => {
+                lists.len() == participants.len()
+                    && participants
+                        .iter()
+                        .all(|actor| lists.get(actor).is_some_and(|list| valid_targets(list)))
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VotingSession {
     Regular,
@@ -94,6 +133,8 @@ pub struct State {
     pub prize_credits: BTreeMap<PlayerId, PrizeCredits>,
     pub emergency_results: Vec<ArmedResult>,
     pub session: Option<Session>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    regular_opening_targets: Option<Vec<OpeningTargets>>,
     pub active: Vec<Enactment>,
     pub history: Vec<Enactment>,
     pub last_session: u32,
@@ -108,6 +149,7 @@ pub enum Command {
         target: Target,
         votes: u32,
     },
+    /// Kept for deserializing older commands. Regular Sessions require a vote.
     Abstain {
         agenda: usize,
     },
@@ -186,43 +228,107 @@ fn majors(game: &Game) -> Vec<PlayerId> {
         .map(|(id, _)| id)
         .collect()
 }
+fn target_offered_to(game: &Game, actor: PlayerId, target: &Target) -> bool {
+    match target {
+        Target::Player(target) => {
+            *target == actor
+                || game
+                    .players
+                    .get(actor)
+                    .is_some_and(|voter| voter.met.contains(target))
+        }
+        _ => true,
+    }
+}
+
+fn opening_targets<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    agenda: usize,
+    resolution: Resolution,
+) -> Cow<'a, [Target]> {
+    game.systems
+        .congress
+        .regular_opening_targets
+        .as_ref()
+        .and_then(|lists| lists.get(agenda))
+        .map_or_else(
+            || {
+                let mut list = targets(rules, game, resolution);
+                list.retain(|target| target_offered_to(game, actor, target));
+                Cow::Owned(list)
+            },
+            |list| Cow::Borrowed(list.for_voter(actor)),
+        )
+}
+
+fn unanswered_regular_agendas(
+    game: &Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = (usize, &Agenda)> {
+    game.systems
+        .congress
+        .session
+        .as_ref()
+        .filter(move |s| s.participants.contains(&actor) && living_major(game, actor).is_ok())
+        .into_iter()
+        .flat_map(|s| s.agenda.iter().enumerate())
+        .filter(move |(_, a)| !a.ballots.contains_key(&actor))
+}
+
+fn has_regular_target(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    agenda: usize,
+    resolution: Resolution,
+) -> bool {
+    !opening_targets(rules, game, actor, agenda, resolution).is_empty()
+}
+
+pub(crate) fn ballot_resolution(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    agenda: usize,
+) -> Option<Resolution> {
+    if game.phase != Phase::WorldCongress(VotingSession::Regular) {
+        return None;
+    }
+    unanswered_regular_agendas(game, actor)
+        .find(|(index, item)| {
+            *index == agenda && has_regular_target(rules, game, actor, agenda, item.resolution)
+        })
+        .map(|(_, item)| item.resolution)
+}
+
 pub fn ballot_options(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<BallotOptions> {
-    let (Phase::WorldCongress(VotingSession::Regular), Some(s)) =
-        (&game.phase, &game.systems.congress.session)
-    else {
-        return vec![];
-    };
-    if !s.participants.contains(&actor) {
+    if game.phase != Phase::WorldCongress(VotingSession::Regular) {
         return vec![];
     }
     let favor = game.players.get(actor).map_or(0, |p| p.diplomatic_favor);
     let price = VotePrice::for_game(game);
     let max_votes = price.max_votes(favor);
-    s.agenda
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| !a.ballots.contains_key(&actor))
-        .map(|(i, a)| BallotOptions {
-            agenda: i,
-            resolution: a.resolution,
-            targets: targets(rules, game, a.resolution),
-            max_votes,
-            price,
+    unanswered_regular_agendas(game, actor)
+        .filter_map(|(agenda, item)| {
+            let resolution = item.resolution;
+            let targets = opening_targets(rules, game, actor, agenda, resolution).into_owned();
+            (!targets.is_empty()).then_some(BallotOptions {
+                agenda,
+                resolution,
+                targets,
+                max_votes,
+                price,
+            })
         })
         .collect()
 }
-pub fn pending_decision(game: &Game, actor: PlayerId) -> Option<String> {
+pub fn pending_decision(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<String> {
     match &game.phase {
-        Phase::WorldCongress(VotingSession::Regular) => game
-            .systems
-            .congress
-            .session
-            .as_ref()
-            .is_some_and(|s| {
-                s.participants.contains(&actor)
-                    && s.agenda.iter().any(|a| !a.ballots.contains_key(&actor))
-            })
-            .then(|| "World Congress ballot: vote with explicit option/target or abstain".into()),
+        Phase::WorldCongress(VotingSession::Regular) => unanswered_regular_agendas(game, actor)
+            .any(|(agenda, item)| has_regular_target(rules, game, actor, agenda, item.resolution))
+            .then(|| "World Congress ballot: choose an option, target, and vote count".into()),
         Phase::WorldCongress(VotingSession::Special { agenda }) => {
             emergency_pending(game, actor, agenda)
         }
@@ -234,7 +340,6 @@ pub fn is_required(cmd: &Command) -> bool {
     matches!(
         cmd,
         Command::Vote { .. }
-            | Command::Abstain { .. }
             | Command::Emergency(EmergencyCommand::Respond { .. } | EmergencyCommand::Vote { .. })
     )
 }
@@ -261,7 +366,7 @@ fn living_major(game: &Game, actor: PlayerId) -> Result<&Player, String> {
 pub(crate) struct BallotPlan {
     actor: PlayerId,
     agenda: usize,
-    ballot: Option<Ballot>,
+    ballot: Ballot,
 }
 
 pub(crate) fn prepare_ballot(
@@ -270,48 +375,38 @@ pub(crate) fn prepare_ballot(
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<BallotPlan, String> {
+    let Command::Vote {
+        agenda,
+        side,
+        target,
+        votes,
+    } = cmd
+    else {
+        return Err("Regular Sessions require an explicit vote".into());
+    };
     let player = living_major(game, actor)?;
     if game.phase != Phase::WorldCongress(VotingSession::Regular) {
         return Err("Regular Session voting is closed".into());
     }
-    let agenda = match cmd {
-        Command::Vote { agenda, .. } | Command::Abstain { agenda } => *agenda,
-        Command::Emergency(_) => unreachable!("only ordinary ballots are prepared"),
-    };
-    let resolution = game
-        .systems
-        .congress
-        .session
-        .as_ref()
-        .filter(|s| s.participants.contains(&actor))
-        .and_then(|s| s.agenda.get(agenda))
-        .filter(|a| !a.ballots.contains_key(&actor))
-        .map(|a| a.resolution)
+    let agenda = *agenda;
+    let resolution = unanswered_regular_agendas(game, actor)
+        .find(|(index, _)| *index == agenda)
+        .map(|(_, item)| item.resolution)
         .ok_or("no unanswered ballot")?;
     if !resolution.supported() {
         return Err("Congress resolution integration is incomplete".into());
     }
-    let ballot = if let Command::Vote {
-        side,
-        target,
-        votes,
-        ..
-    } = cmd
-    {
-        let favor_before = player.diplomatic_favor.max(0);
-        let cost = VotePrice::for_game(game)
-            .affordable_cost(*votes, favor_before)
-            .filter(|_| live_target_valid(rules, game, resolution, target))
-            .ok_or("invalid target or unaffordable vote count")?;
-        Some(Ballot {
-            side: *side,
-            target: target.clone(),
-            votes: *votes,
-            cost,
-            favor_before,
-        })
-    } else {
-        None
+    let favor_before = player.diplomatic_favor.max(0);
+    let cost = VotePrice::for_game(game)
+        .affordable_cost(*votes, favor_before)
+        .filter(|_| opening_targets(rules, game, actor, agenda, resolution).contains(target))
+        .ok_or("invalid target or unaffordable vote count")?;
+    let ballot = Ballot {
+        side: *side,
+        target: target.clone(),
+        votes: *votes,
+        cost,
+        favor_before,
     };
     Ok(BallotPlan {
         actor,
@@ -338,12 +433,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
 
 impl BallotPlan {
     pub(crate) fn apply(self, game: &mut Game) -> Vec<String> {
-        if let Some(ballot) = &self.ballot {
-            game.players.get_mut(self.actor).unwrap().diplomatic_favor -= ballot.cost;
-        }
+        game.players.get_mut(self.actor).unwrap().diplomatic_favor -= self.ballot.cost;
         game.systems.congress.session.as_mut().unwrap().agenda[self.agenda]
             .ballots
-            .insert(self.actor, self.ballot);
+            .insert(self.actor, Some(self.ballot));
         vec!["Congress ballot recorded".into()]
     }
 }
@@ -355,7 +448,7 @@ pub(crate) fn advance_voting(rules: &Ruleset, game: &mut Game, events: &mut Vec<
     };
     if let Some(next) = majors(game)
         .into_iter()
-        .find(|&actor| pending_decision(game, actor).is_some())
+        .find(|&actor| pending_decision(rules, game, actor).is_some())
     {
         game.active_player = next;
         return;
@@ -482,6 +575,7 @@ pub fn open_voting(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) -
                     agenda,
                 });
             }
+            capture_regular_targets(rules, game);
             game.phase = Phase::WorldCongress(VotingSession::Regular);
             events.push("World Congress session opened".into());
         }
@@ -502,6 +596,49 @@ pub fn open_voting(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) -
     true
 }
 
+fn capture_regular_targets(rules: &Ruleset, game: &mut Game) {
+    let state = &game.systems.congress;
+    if state.regular_opening_targets.is_none()
+        && let Some(session) = &state.session
+    {
+        game.systems.congress.regular_opening_targets = Some(
+            session
+                .agenda
+                .iter()
+                .map(|item| collect_opening_targets(rules, game, session, item.resolution))
+                .collect(),
+        );
+    }
+}
+
+fn collect_opening_targets(
+    rules: &Ruleset,
+    game: &Game,
+    session: &Session,
+    resolution: Resolution,
+) -> OpeningTargets {
+    let shared = targets(rules, game, resolution);
+    if matches!(shared.first(), Some(Target::Player(_))) {
+        let lists: BTreeMap<_, _> = session
+            .participants
+            .iter()
+            .copied()
+            .map(|actor| {
+                let choices = shared
+                    .iter()
+                    .filter(|target| target_offered_to(game, actor, target))
+                    .cloned()
+                    .collect();
+                (actor, choices)
+            })
+            .collect();
+        if lists.values().any(|choices| choices != &shared) {
+            return OpeningTargets::PerVoter(lists);
+        }
+    }
+    OpeningTargets::Shared(shared)
+}
+
 fn next_regular_session_turn(game: &Game) -> Option<u32> {
     let opened = game.systems.congress.last_session;
     (opened != 0).then(|| opened.saturating_add(regular_session_interval(game)))
@@ -517,7 +654,10 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             )
         })
         .collect();
-    let s = game.systems.congress.session.take().unwrap();
+    capture_regular_targets(rules, game);
+    let state = &mut game.systems.congress;
+    let s = state.session.take().unwrap();
+    let opening_targets = state.regular_opening_targets.take().unwrap();
     // A scored competition needs the next session date from a real opening.
     let scored_deadline = next_regular_session_turn(game)
         .map(|next| next.saturating_sub(1))
@@ -536,11 +676,34 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             .then_with(|| other_id.cmp(id))
     };
     let mut events = vec![];
-    for a in s.agenda {
-        let ballots: Vec<_> = a
-            .ballots
+    for (a, targets) in s.agenda.into_iter().zip(opening_targets) {
+        let mut effective_ballots = a.ballots;
+        for &actor in &s.participants {
+            if living_major(game, actor).is_err() {
+                continue;
+            }
+            let Some(target) = targets.for_voter(actor).first() else {
+                continue;
+            };
+            let ballot = effective_ballots.entry(actor).or_default();
+            if ballot.as_ref().is_none_or(|ballot| ballot.votes == 0) {
+                *ballot = Some(Ballot {
+                    side: Side::A,
+                    target: target.clone(),
+                    votes: 1,
+                    cost: 0,
+                    favor_before: remaining_favor[&actor].max(0),
+                });
+            }
+        }
+        let ballots: Vec<_> = effective_ballots
             .iter()
-            .filter_map(|(p, b)| b.as_ref().map(|b| (*p, b)))
+            .filter_map(|(&actor, ballot)| {
+                ballot
+                    .as_ref()
+                    .filter(|ballot| ballot.votes > 0)
+                    .map(|ballot| (actor, ballot))
+            })
             .collect();
         if ballots.is_empty() {
             continue;
@@ -653,15 +816,13 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         immediate_effect(rules, game, &e, &mut events);
         if let Resolution::ScoredCompetition(kind) = e.resolution {
             if side == Side::A {
-                let members = a
-                    .ballots
-                    .iter()
+                let members = effective_ballots
+                    .into_iter()
                     .filter_map(|(id, ballot)| {
                         ballot
-                            .as_ref()
-                            .filter(|ballot| ballot.side == Side::A)
-                            .filter(|_| game.players.get(*id).is_some_and(|p| p.alive))
-                            .map(|_| *id)
+                            .filter(|ballot| ballot.votes > 0 && ballot.side == Side::A)
+                            .filter(|_| game.players.get(id).is_some_and(|p| p.alive))
+                            .map(|_| id)
                     })
                     .collect();
                 // Late ballots can leave no scoring turns before the next regular session.
@@ -827,7 +988,6 @@ fn round_carbon_excess(game: &Game, actor: PlayerId) -> i64 {
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let mut out = vec![];
     for o in ballot_options(rules, game, actor) {
-        out.push(Command::Abstain { agenda: o.agenda });
         for side in [Side::A, Side::B] {
             for target in &o.targets {
                 for votes in [1, 2, 3, o.max_votes]
@@ -902,7 +1062,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             .players
             .get(game.active_player)
             .is_some_and(is_living_major)
-            || pending_decision(game, game.active_player).is_none())
+            || pending_decision(rules, game, game.active_player).is_none())
     {
         return Err("active Congress voter has no unanswered ballot".into());
     }
@@ -923,6 +1083,14 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         {
             return Err("invalid Congress session participants or opening turn".into());
         }
+        if let Some(lists) = &state.regular_opening_targets
+            && (lists.len() != s.agenda.len()
+                || lists.iter().zip(&s.agenda).any(|(targets, agenda)| {
+                    !targets.is_valid(rules, game, &s.participants, agenda.resolution)
+                }))
+        {
+            return Err("invalid Congress opening targets".into());
+        }
         for a in &s.agenda {
             if !a.resolution.supported() {
                 return Err(
@@ -934,13 +1102,18 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     return Err("Congress ballot by nonparticipant".into());
                 }
                 if let Some(b) = b
-                    && (price.affordable_cost(b.votes, b.favor_before) != Some(b.cost)
-                        || !stored_target_valid(rules, game, a.resolution, &b.target))
+                    && (if b.votes == 0 {
+                        b.cost != 0
+                    } else {
+                        price.affordable_cost(b.votes, b.favor_before) != Some(b.cost)
+                    } || !stored_target_valid(rules, game, a.resolution, &b.target))
                 {
                     return Err("invalid persisted Congress ballot".into());
                 }
             }
         }
+    } else if state.regular_opening_targets.is_some() {
+        return Err("Congress opening targets require an active regular session".into());
     }
     for e in game
         .systems
@@ -955,4 +1128,181 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     validate_emergency_state(game)?;
     validate_competition_state(game)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::setup::{GameConfig, new_game};
+
+    fn regular_session(resolution: Resolution) -> (Ruleset, Game) {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 4,
+                city_states: 0,
+                barbarians: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let participants = majors(&game);
+        for (_, player) in game.players.iter_mut() {
+            player.met.extend(participants.iter().copied());
+        }
+        game.systems.congress.session = Some(Session {
+            opened: game.turn,
+            participants,
+            agenda: vec![Agenda {
+                resolution,
+                ballots: BTreeMap::new(),
+            }],
+        });
+        (rules, game)
+    }
+
+    #[test]
+    fn regular_tally_defaults_absent_null_and_zero_ballots_to_the_saved_opening_target() {
+        let (rules, mut game) = regular_session(Resolution::TradePolicy);
+        let mut events = vec![];
+        assert!(open_voting(&rules, &mut game, &mut events));
+        let [target, legacy, zero, absent] = [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)];
+        let target_player = Target::Player(target);
+        assert_eq!(
+            ballot_options(&rules, &game, absent)[0].targets[0],
+            target_player
+        );
+        let ballots = &mut game.systems.congress.session.as_mut().unwrap().agenda[0].ballots;
+        ballots.insert(legacy, None);
+        ballots.insert(
+            zero,
+            Some(Ballot {
+                side: Side::B,
+                target: Target::Player(zero),
+                votes: 0,
+                cost: 0,
+                favor_before: 0,
+            }),
+        );
+        game.players.get_mut(target).unwrap().alive = false;
+        advance_voting(&rules, &mut game, &mut events);
+        assert_eq!(game.active_player, absent);
+        assert_eq!(
+            ballot_options(&rules, &game, absent)[0].targets[0],
+            target_player
+        );
+
+        let mut restored: Game =
+            serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        assert!(validate_state(&rules, &restored).is_ok());
+        let rng = restored.rng.clone();
+        let favor = |game: &Game| {
+            game.players
+                .iter()
+                .map(|(_, player)| player.diplomatic_favor)
+                .collect::<Vec<_>>()
+        };
+        let original_favor = favor(&restored);
+        restored.phase = Phase::Decisions;
+        resolve(&rules, &mut restored);
+        let enactment = &restored.systems.congress.history[0];
+        assert_eq!(
+            (enactment.side, &enactment.target),
+            (Side::A, &target_player)
+        );
+        for (actor, expected) in [(target, 0), (legacy, 1), (zero, 1), (absent, 1)] {
+            assert_eq!(
+                restored
+                    .players
+                    .get(actor)
+                    .unwrap()
+                    .diplomatic_victory_points,
+                expected
+            );
+        }
+        assert_eq!(favor(&restored), original_favor);
+        assert_eq!(restored.rng, rng);
+    }
+
+    #[test]
+    fn player_target_choices_and_default_use_each_voters_opening_contacts() {
+        let (rules, mut game) = regular_session(Resolution::TradePolicy);
+        let isolated = PlayerId(0);
+        let met = PlayerId(1);
+        let unrelated = PlayerId(3);
+        // This voter has met only player 1. Self is still first.
+        game.players.get_mut(isolated).unwrap().met = [met].into();
+        // These voters cannot target player 0, so their default is player 1.
+        for actor in [met, PlayerId(2), unrelated] {
+            game.players.get_mut(actor).unwrap().met.remove(&isolated);
+        }
+        assert!(open_voting(&rules, &mut game, &mut vec![]));
+        assert_eq!(
+            ballot_options(&rules, &game, isolated)[0].targets,
+            [Target::Player(isolated), Target::Player(met)]
+        );
+        assert_eq!(
+            ballot_options(&rules, &game, unrelated)[0].targets,
+            [
+                Target::Player(met),
+                Target::Player(PlayerId(2)),
+                Target::Player(unrelated)
+            ]
+        );
+        assert!(
+            validate(
+                &rules,
+                &game,
+                isolated,
+                &Command::Vote {
+                    agenda: 0,
+                    side: Side::A,
+                    target: Target::Player(unrelated),
+                    votes: 1,
+                }
+            )
+            .is_err()
+        );
+        game.players
+            .get_mut(unrelated)
+            .unwrap()
+            .met
+            .insert(isolated);
+        let mut restored: Game =
+            serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        assert!(validate_state(&rules, &restored).is_ok());
+        restored.phase = Phase::Decisions;
+        resolve(&rules, &mut restored);
+        assert_eq!(
+            restored.systems.congress.history[0].target,
+            Target::Player(met)
+        );
+        assert_eq!(
+            restored
+                .players
+                .get(unrelated)
+                .unwrap()
+                .diplomatic_victory_points,
+            1
+        );
+        assert_eq!(
+            restored
+                .players
+                .get(isolated)
+                .unwrap()
+                .diplomatic_victory_points,
+            0
+        );
+    }
+
+    #[test]
+    fn a_legacy_agenda_with_no_opening_targets_resolves_without_a_ballot() {
+        let (rules, mut game) = regular_session(Resolution::WorldReligion);
+        assert!(game.world.religions.is_empty());
+        assert!(open_voting(&rules, &mut game, &mut vec![]));
+        assert_eq!(game.phase, Phase::Decisions);
+        assert!(game.systems.congress.session.is_none());
+        assert!(game.systems.congress.history.is_empty());
+    }
 }

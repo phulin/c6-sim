@@ -62,6 +62,11 @@ fn vote(rules: &Ruleset, game: &mut Game, actor: PlayerId, side: Side, target: T
 }
 fn enact(rules: &Ruleset, game: &mut Game, resolution: Resolution, target: Target, side: Side) {
     let normal_actor = game.active_player;
+    if let Target::Player(target) = &target {
+        for actor in [ACTOR, PlayerId(1), PlayerId(2)] {
+            game.players.get_mut(actor).unwrap().met.insert(*target);
+        }
+    }
     session(game, resolution);
     for actor in [ACTOR, PlayerId(1), PlayerId(2)] {
         vote(rules, game, actor, side, target.clone());
@@ -144,6 +149,9 @@ fn expire(game: &mut Game) {
 fn every_ordinary_resolution_is_admitted_and_ballot_replay_is_deterministic() {
     let (rules, mut game) = fixture();
     let rules = Arc::new(rules);
+    for (_, player) in game.players.iter_mut() {
+        player.met.extend([ACTOR, PlayerId(1), PlayerId(2)]);
+    }
     game.world.religions.insert(Religion {
         founder: ACTOR,
         ..Default::default()

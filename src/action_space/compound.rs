@@ -153,7 +153,6 @@ pub struct BallotOptions {
     pub targets: Vec<crate::congress::Target>,
     pub votes: Quantity,
     pub favor: i32,
-    pub abstain: bool,
     #[serde(default, skip_serializing_if = "VotePrice::is_standard")]
     pub price: VotePrice,
 }
@@ -174,16 +173,10 @@ impl BallotOptions {
                         .affordable_cost(*votes, self.favor.max(0))
                         .is_some()
             }
-            crate::congress::Command::Abstain { agenda } => self.abstain && *agenda == self.agenda,
             _ => false,
         }
     }
     pub fn sample(&self, rng: &mut Rng) -> Option<crate::congress::Command> {
-        if self.abstain && rng.below(4) == Some(0) {
-            return Some(crate::congress::Command::Abstain {
-                agenda: self.agenda,
-            });
-        }
         let c = crate::congress::Command::Vote {
             agenda: self.agenda,
             side: if rng.below(2)? == 0 {

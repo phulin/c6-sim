@@ -149,21 +149,21 @@ fn approve_competition(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
         .clone();
     for actor in participants {
         for option in c::ballot_options(rules, game, actor) {
-            let command = if option.resolution == Resolution::ScoredCompetition(kind) {
-                c::Command::Vote {
-                    agenda: option.agenda,
-                    side: if actor == PlayerId(3) {
-                        Side::B
-                    } else {
-                        Side::A
-                    },
-                    target: Target::Competition(kind),
-                    votes: 1,
-                }
-            } else {
-                c::Command::Abstain {
-                    agenda: option.agenda,
-                }
+            let command = c::Command::Vote {
+                agenda: option.agenda,
+                // Keep Player 0's ordinary-resolution votes on the losing side so the
+                // victory-point assertions measure only the competition prizes.
+                side: if (option.resolution == Resolution::ScoredCompetition(kind)
+                    && actor != PlayerId(3))
+                    || (option.resolution != Resolution::ScoredCompetition(kind)
+                        && actor == PlayerId(0))
+                {
+                    Side::A
+                } else {
+                    Side::B
+                },
+                target: option.targets.last().unwrap().clone(),
+                votes: 1,
             };
             vote(rules, game, actor, command);
         }
@@ -425,12 +425,17 @@ fn rejection_and_unanswered_ballots_never_enroll_or_start() {
     game.turn += 100;
     c::on_round(&rules, &mut game);
     assert!(game.systems.congress.scored.is_empty());
-    assert!(c::pending_decision(&game, PlayerId(1)).is_some());
+    assert!(c::pending_decision(&rules, &game, PlayerId(1)).is_some());
     vote(
         &rules,
         &mut game,
         PlayerId(1),
-        c::Command::Abstain { agenda: 0 },
+        c::Command::Vote {
+            agenda: 0,
+            side: Side::B,
+            target: Target::Competition(ScoredKind::WorldGames),
+            votes: 1,
+        },
     );
     assert!(game.systems.congress.scored.is_empty());
 }

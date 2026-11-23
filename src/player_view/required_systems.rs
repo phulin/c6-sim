@@ -95,20 +95,10 @@ impl PlayerView<'_> {
 
     /// Resolution on an unanswered Regular Session ballot offered to this player.
     pub fn congress_resolution(&self, agenda: usize) -> Option<congress::Resolution> {
-        if self.game.phase != crate::model::Phase::WorldCongress(congress::VotingSession::Regular)
-            || !self.can_offer_congress_decisions()
-        {
+        if !self.can_offer_congress_decisions() {
             return None;
         }
-        self.game
-            .systems
-            .congress
-            .session
-            .as_ref()
-            .filter(|session| session.participants.contains(&self.actor))
-            .and_then(|session| session.agenda.get(agenda))
-            .filter(|item| !item.ballots.contains_key(&self.actor))
-            .map(|item| item.resolution)
+        congress::ballot_resolution(self.rules, self.game, self.actor, agenda)
     }
 
     /// Selectable World Congress ballots, emergency decisions and aid contributions.

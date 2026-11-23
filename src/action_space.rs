@@ -241,7 +241,6 @@ impl ActionSpace {
                         max: ballot.max_votes,
                     },
                     favor,
-                    abstain: true,
                     price: ballot.price,
                 }),
                 Availability::Known,

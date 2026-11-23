@@ -171,27 +171,6 @@ pub(super) fn regular_agenda(rules: &Ruleset, game: &mut Game) -> Vec<Agenda> {
     agenda
 }
 
-pub(super) fn live_target_valid(
-    rules: &Ruleset,
-    game: &Game,
-    resolution: Resolution,
-    target: &Target,
-) -> bool {
-    stored_target_valid(rules, game, resolution, target)
-        && match target {
-            Target::Player(id) => game.players.get(*id).is_some_and(is_living_major),
-            Target::GreatPersonClass(key) => crate::culture::Class::ALL
-                .into_iter()
-                .find(|class| class.key() == key)
-                .is_some_and(|class| crate::culture::candidate(game, class).is_some()),
-            Target::Governor(kind) => governor_eligible(game, *kind),
-            Target::CityState(category) => {
-                living_city_state_types(game).any(|kind| kind == *category)
-            }
-            _ => true,
-        }
-}
-
 pub(super) fn stored_target_valid(
     rules: &Ruleset,
     game: &Game,

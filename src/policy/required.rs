@@ -601,7 +601,7 @@ mod tests {
 
         let order = |command| Command::System(SystemCommand::Congress(command));
         for (command, allowed) in [
-            (order(Vote::Abstain { agenda: 1 }), true),
+            (order(Vote::Abstain { agenda: 1 }), false),
             (order(Vote::Abstain { agenda: 2 }), false),
             (
                 order(Vote::Vote {

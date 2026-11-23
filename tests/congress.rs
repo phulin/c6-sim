@@ -87,7 +87,7 @@ fn vote(r: &Ruleset, g: &mut Game, actor: u32, side: Side, target: Target, votes
 fn explicit_ballots_increasing_cost_refunds_and_outcome_target_tally() {
     let (r, mut g) = fixture();
     session(&mut g, Resolution::DiplomaticVictory);
-    assert!(pending_decision(&g, PlayerId(0)).is_some());
+    assert!(pending_decision(&r, &g, PlayerId(0)).is_some());
     assert_eq!(vote_cost(4), 60);
     assert_eq!(vote_cost(u32::MAX), i64::MAX);
     vote(&r, &mut g, 0, Side::A, Target::Player(PlayerId(0)), 3);
@@ -107,8 +107,8 @@ fn explicit_ballots_increasing_cost_refunds_and_outcome_target_tally() {
     assert_eq!(g.players.get(PlayerId(2)).unwrap().diplomatic_favor, 1000);
     session(&mut g, Resolution::DiplomaticVictory);
     vote(&r, &mut g, 0, Side::B, Target::Player(PlayerId(0)), 1);
-    act(&r, &mut g, 1, Command::Abstain { agenda: 0 });
-    act(&r, &mut g, 2, Command::Abstain { agenda: 0 });
+    vote(&r, &mut g, 1, Side::B, Target::Player(PlayerId(0)), 1);
+    vote(&r, &mut g, 2, Side::A, Target::Player(PlayerId(2)), 1);
     assert_eq!(
         g.players
             .get(PlayerId(0))
@@ -230,8 +230,18 @@ fn checked_ballots_use_current_favor_and_settle_in_agenda_order() {
             ballots: BTreeMap::new(),
         });
     for other in [1, 2] {
-        act(&rules, &mut game, other, Command::Abstain { agenda: 0 });
-        act(&rules, &mut game, other, Command::Abstain { agenda: 1 });
+        vote(&rules, &mut game, other, Side::A, Target::Player(actor), 1);
+        act(
+            &rules,
+            &mut game,
+            other,
+            Command::Vote {
+                agenda: 1,
+                side: Side::A,
+                target: Target::Currency("production".into()),
+                votes: 1,
+            },
+        );
     }
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let ballot = |agenda, side, target, votes| Command::Vote {
@@ -335,34 +345,38 @@ fn checked_ballots_use_current_favor_and_settle_in_agenda_order() {
 }
 
 #[test]
-fn new_ballots_require_live_targets_while_saved_ballots_keep_their_target() {
-    let (rules, mut game) = fixture();
-    session(&mut game, Resolution::DiplomaticVictory);
-    let target = PlayerId(2);
-    vote(&rules, &mut game, 0, Side::A, Target::Player(target), 1);
-    game.players.get_mut(target).unwrap().alive = false;
+fn regular_ballots_reuse_opening_targets_while_legacy_sessions_reconstruct_them() {
+    let (rules, mut legacy) = fixture();
+    session(&mut legacy, Resolution::DiplomaticVictory);
+    let mut opened = legacy.clone();
+    opened.phase = Phase::Decisions;
+    assert!(c::open_voting(&rules, &mut opened, &mut Vec::new()));
 
-    c::validate_state(&rules, &game).unwrap();
+    let target_id = PlayerId(2);
+    let target = Target::Player(target_id);
     let voter = PlayerId(1);
-    assert!(
-        !ballot_options(&rules, &game, voter)[0]
-            .targets
-            .contains(&Target::Player(target))
-    );
-    assert!(
-        c::validate(
-            &rules,
-            &game,
-            voter,
-            &Command::Vote {
-                agenda: 0,
-                side: Side::A,
-                target: Target::Player(target),
-                votes: 1,
-            },
-        )
-        .is_err()
-    );
+    let command = Command::Vote {
+        agenda: 0,
+        side: Side::A,
+        target: target.clone(),
+        votes: 1,
+    };
+    for (state, keeps_opening_targets) in [(&mut opened, true), (&mut legacy, false)] {
+        vote(&rules, state, 0, Side::A, target.clone(), 1);
+        state.players.get_mut(target_id).unwrap().alive = false;
+
+        c::validate_state(&rules, state).unwrap();
+        assert_eq!(
+            ballot_options(&rules, state, voter)[0]
+                .targets
+                .contains(&target),
+            keeps_opening_targets
+        );
+        assert_eq!(
+            c::validate(&rules, state, voter, &command).is_ok(),
+            keeps_opening_targets
+        );
+    }
 }
 
 #[test]
@@ -393,6 +407,7 @@ fn deterministic_ties_expiry_and_pure_legal_space() {
     assert_eq!(before, g.rng.gameplay.state);
     g.players.get_mut(PlayerId(0)).unwrap().diplomatic_favor = 100;
     vote(&r, &mut g, 0, Side::B, Target::UnitClass("melee".into()), 2);
+    g.players.get_mut(PlayerId(2)).unwrap().alive = false;
     vote(
         &r,
         &mut g,
@@ -401,7 +416,6 @@ fn deterministic_ties_expiry_and_pure_legal_space() {
         Target::UnitClass("ranged".into()),
         2,
     );
-    act(&r, &mut g, 2, Command::Abstain { agenda: 0 });
     assert_eq!(combat_modifier(&g, "melee"), -5);
     g.turn = 30;
     c::on_round(&r, &mut g);
@@ -446,13 +460,20 @@ fn tied_ordinary_ballots_use_percentage_then_pre_refund_favor_then_player_id() {
             // Player 1 spends another 10 on the first item and receives a full refund.
             let gold = Target::Currency("gold".into());
             vote(&rules, &mut game, 1, Side::A, gold.clone(), 2);
-            vote(&rules, &mut game, 2, Side::B, gold, 3);
-            act(&rules, &mut game, 0, Command::Abstain { agenda: 0 });
+            vote(&rules, &mut game, 2, Side::B, gold, 4);
+            game.players.get_mut(PlayerId(2)).unwrap().alive = false;
 
             let mut replay: Game =
                 serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
             for state in [&mut game, &mut replay] {
-                act(&rules, state, 2, Command::Abstain { agenda: 1 });
+                vote(
+                    &rules,
+                    state,
+                    0,
+                    Side::A,
+                    Target::Currency("production".into()),
+                    1,
+                );
                 let history = &state.systems.congress.history;
                 assert_eq!(history.len(), 2);
                 assert_eq!(history[0].side, Side::B);
@@ -474,7 +495,7 @@ fn snapshot_replay_preserves_unanswered_ballots() {
     let mut replay: Game = serde_json::from_str(&json).unwrap();
     for state in [&mut g, &mut replay] {
         vote(&r, state, 1, Side::B, Target::Currency("gold".into()), 1);
-        act(&r, state, 2, Command::Abstain { agenda: 0 });
+        vote(&r, state, 2, Side::A, Target::Currency("faith".into()), 1);
     }
     assert_eq!(
         serde_json::to_string(&g).unwrap(),
@@ -484,18 +505,39 @@ fn snapshot_replay_preserves_unanswered_ballots() {
     assert_eq!(purchase_percent(&g, "faith"), 0);
 }
 #[test]
-fn congress_obligation_blocks_end_turn_until_explicit_abstention() {
+fn congress_obligation_blocks_end_turn_until_an_explicit_vote() {
     let (r, mut g) = fixture();
     g.turn = 1;
     session(&mut g, Resolution::DiplomaticVictory);
     let mut sim = Simulator::new(Arc::new(r), g).unwrap();
     assert!(sim.execute(PlayerId(0), EngineCommand::EndTurn).is_err());
+    let abstain = Command::Abstain { agenda: 0 };
+    let order = EngineCommand::System(SystemCommand::Congress(abstain.clone()));
+    let view = sim.player_view().unwrap();
+    assert!(!view.allows(&order).unwrap());
+    assert!(
+        view.congress_options()
+            .iter()
+            .all(|family| !family.choices.contains(&order))
+    );
+    assert!(!c::legal_commands(&sim.rules, &sim.game, PlayerId(0)).contains(&abstain));
+    assert!(
+        sim.execute(PlayerId(0), order)
+            .unwrap_err()
+            .to_string()
+            .contains("explicit vote")
+    );
     sim.execute(
         PlayerId(0),
-        EngineCommand::System(SystemCommand::Congress(Command::Abstain { agenda: 0 })),
+        EngineCommand::System(SystemCommand::Congress(Command::Vote {
+            agenda: 0,
+            side: Side::A,
+            target: Target::Player(PlayerId(0)),
+            votes: 1,
+        })),
     )
     .unwrap();
-    assert!(pending_decision(&sim.game, PlayerId(0)).is_none());
+    assert!(pending_decision(&sim.rules, &sim.game, PlayerId(0)).is_none());
 }
 #[test]
 fn aid_requires_proposal_and_invitation_and_conserves_gold() {
@@ -511,7 +553,7 @@ fn aid_requires_proposal_and_invitation_and_conserves_gold() {
         0,
         Command::Emergency(EmergencyCommand::Propose { opportunity: 0 }),
     );
-    assert!(pending_decision(&g, PlayerId(1)).is_some());
+    assert!(pending_decision(&r, &g, PlayerId(1)).is_some());
     for (actor, approve, votes) in [(0, true, 1), (1, true, 1), (2, false, 2)] {
         act(
             &r,
@@ -1076,11 +1118,18 @@ fn special_voting_uses_the_round_boundary_and_defers_a_due_regular_session() {
         }
         assert_eq!(sim.game.turn, 31);
         assert_eq!(sim.game.phase, Phase::WorldCongress(VotingSession::Regular));
-        let abstain =
-            |agenda| EngineCommand::System(SystemCommand::Congress(Command::Abstain { agenda }));
         for actor in actors {
             for ballot in c::ballot_options(&sim.rules, &sim.game, actor) {
-                sim.execute(actor, abstain(ballot.agenda)).unwrap();
+                sim.execute(
+                    actor,
+                    EngineCommand::System(SystemCommand::Congress(Command::Vote {
+                        agenda: ballot.agenda,
+                        side: Side::A,
+                        target: ballot.targets[0].clone(),
+                        votes: 1,
+                    })),
+                )
+                .unwrap();
             }
         }
         assert_eq!(sim.game.turn, 32);
@@ -1160,6 +1209,9 @@ fn old_snapshot_preserves_normal_activations_and_previously_cast_ballots() {
     session(&mut game, Resolution::DiplomaticVictory);
     game.systems.congress.last_session = game.turn;
     vote(&rules, &mut game, 0, Side::A, Target::Player(actors[0]), 2);
+    game.systems.congress.session.as_mut().unwrap().agenda[0]
+        .ballots
+        .insert(actors[2], None);
     game.phase = Phase::Decisions;
     let sim = Simulator::new(Arc::new(rules), game).unwrap();
     let mut old: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
@@ -1181,8 +1233,13 @@ fn old_snapshot_preserves_normal_activations_and_previously_cast_ballots() {
         sim.game.players.get(actors[0]).unwrap().diplomatic_favor,
         990
     );
-    let abstain = EngineCommand::System(SystemCommand::Congress(Command::Abstain { agenda: 0 }));
-    assert!(sim.validate(actors[1], &abstain).is_err());
+    let ballot = EngineCommand::System(SystemCommand::Congress(Command::Vote {
+        agenda: 0,
+        side: Side::A,
+        target: Target::Player(actors[0]),
+        votes: 1,
+    }));
+    assert!(sim.validate(actors[1], &ballot).is_err());
     sim.execute(actors[1], EngineCommand::EndTurn).unwrap();
     sim.execute(actors[2], EngineCommand::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, actors[1]);
@@ -1196,14 +1253,21 @@ fn old_snapshot_preserves_normal_activations_and_previously_cast_ballots() {
         sim.game.systems.congress.session.as_ref().unwrap().agenda[0]
             .ballots
             .len(),
-        1
+        2
     );
-    sim.execute(actors[1], abstain.clone()).unwrap();
-    sim.execute(actors[2], abstain).unwrap();
+    sim.execute(actors[1], ballot).unwrap();
     assert_eq!(sim.game.active_player, actors[0]);
     assert_eq!(sim.game.turn, 31);
     assert!(sim.game.systems.congress.session.is_none());
     assert_eq!(sim.game.systems.congress.history.len(), 1);
+    assert_eq!(
+        sim.game
+            .players
+            .get(actors[2])
+            .unwrap()
+            .diplomatic_victory_points,
+        1
+    );
     assert_eq!(
         sim.game.players.get(actors[0]).unwrap().diplomatic_favor,
         990

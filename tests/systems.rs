@@ -347,10 +347,13 @@ fn congress_waits_for_explicit_votes_and_uses_favor_cost() {
             .iter()
             .all(|agenda| agenda.ballots.is_empty())
     );
+    let agenda_count = game.systems.congress.session.as_ref().unwrap().agenda.len();
     game.players.get_mut(a).unwrap().diplomatic_favor = 30;
+    game.players.get_mut(b).unwrap().diplomatic_favor = 10;
     let option = congress::ballot_options(&rules, &game, a).remove(0);
+    let first_agenda = option.agenda;
     let command = SystemCommand::Congress(Command::Vote {
-        agenda: option.agenda,
+        agenda: first_agenda,
         side: Side::A,
         target: option.targets[0].clone(),
         votes: 3,
@@ -365,15 +368,22 @@ fn congress_waits_for_explicit_votes_and_uses_favor_cost() {
     assert!(game.systems.congress.session.is_some());
     for actor in [a, b] {
         for option in congress::ballot_options(&rules, &game, actor) {
-            let command = SystemCommand::Congress(Command::Abstain {
+            let command = SystemCommand::Congress(Command::Vote {
                 agenda: option.agenda,
+                side: if actor == a { Side::A } else { Side::B },
+                target: option.targets[0].clone(),
+                votes: if actor == b && option.agenda != first_agenda {
+                    2
+                } else {
+                    1
+                },
             });
             assert!(systems::validate(&rules, &game, actor, &command).is_ok());
             systems::apply(&rules, &mut game, actor, command);
         }
     }
     assert!(game.systems.congress.session.is_none());
-    assert_eq!(game.systems.congress.history.len(), 1);
+    assert_eq!(game.systems.congress.history.len(), agenda_count);
     assert_eq!(game.players.get(a).unwrap().diplomatic_victory_points, 1);
 }
 

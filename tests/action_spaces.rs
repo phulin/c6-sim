@@ -51,7 +51,6 @@ fn ballot_all_sides_targets_and_affordable_vote_counts() {
         targets: vec![Target::Player(PlayerId(7)), Target::Player(PlayerId(8))],
         votes: Quantity { min: 1, max: 101 },
         favor: 50_500,
-        abstain: true,
         price: Default::default(),
     };
     assert!(options.contains(&C::Vote {

@@ -448,7 +448,12 @@ fn governance_doctrine_checks_access_after_all_amani_assignments_are_removed() {
             &sim.rules,
             &mut sim.game,
             FORMER,
-            congress::Command::Abstain { agenda: 0 },
+            congress::Command::Vote {
+                agenda: 0,
+                side: Side::B,
+                target: Target::Governor(GovernorKind::Amani),
+                votes: 1,
+            },
         );
         let events = congress::apply(
             &sim.rules,
