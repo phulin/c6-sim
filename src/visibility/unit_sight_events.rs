@@ -119,12 +119,18 @@ pub(super) fn collect_moved_unit_sight(
         if !relevant_owner {
             continue;
         }
-        let Some(source) = SightSource::from_unit(rules, game, id, unit) else {
+        let Some((source, definition)) = SightSource::from_unit(rules, game, id, unit) else {
             continue;
         };
-        let range =
-            crate::query::unit_sight_range_with_carriers(rules, game, id, Some(carrier_ranges))
-                .unwrap_or(2);
+        let range = crate::query::unit_sight_range_with_carriers(
+            rules,
+            game,
+            id,
+            unit,
+            definition,
+            Some(carrier_ranges),
+        )
+        .unwrap_or(2);
         owners
             .entry(unit.owner)
             .or_insert_with(|| SightPlots::new(game.board.plots.len()))

@@ -212,7 +212,7 @@ fn detects_concealed_at<'a>(
     mut detectors: impl Iterator<Item = (UnitId, &'a Unit)>,
 ) -> bool {
     detectors.any(|(detector, own)| {
-        let Some(source) = SightSource::from_unit(rules, game, detector, own) else {
+        let Some((source, definition)) = SightSource::from_unit(rules, game, detector, own) else {
             return false;
         };
         let distance = game.board.distance(source.plot, plot).unwrap_or(u32::MAX);
@@ -222,6 +222,8 @@ fn detects_concealed_at<'a>(
                     rules,
                     game,
                     detector,
+                    own,
+                    definition,
                     carrier_ranges,
                 )
                 .is_some_and(|range| distance <= range)
@@ -254,29 +256,30 @@ struct SightSource {
 }
 
 impl SightSource {
-    fn from_unit(
-        rules: &crate::rules::Ruleset,
+    fn from_unit<'r>(
+        rules: &'r crate::rules::Ruleset,
         game: &Game,
         id: UnitId,
         unit: &Unit,
-    ) -> Option<Self> {
+    ) -> Option<(Self, Option<&'r crate::rules::UnitDef>)> {
         use crate::rules::{Domain, UnitClass};
 
         if unit.kind == "spy" {
             return None;
         }
-        if let Some(definition) = rules.units.get(unit.kind.as_str())
-            && definition.domain == Domain::Air
-        {
+        let definition = rules.units.get(unit.kind.as_str());
+        let source = if let Some(definition) = definition.filter(|def| def.domain == Domain::Air) {
             if definition.class != UnitClass::AirFighter || unit.hp <= 0 {
                 return None;
             }
-            return Some(Self {
+            Self {
                 plot: game.systems.air.aircraft.get(&id)?.patrol?,
                 line: SightLine::Flying,
-            });
-        }
-        Some(Self::surface_at(game, id, unit.plot))
+            }
+        } else {
+            Self::surface_at(game, id, unit.plot)
+        };
+        Some((source, definition))
     }
 
     fn surface_at(game: &Game, id: UnitId, plot: PlotId) -> Self {
@@ -483,13 +486,15 @@ fn collect_base_sight(
             continue;
         }
         let visible = base_sight.get_mut(&unit.owner).expect("active sight owner");
-        let Some(source) = SightSource::from_unit(rules, game, unit_id, unit) else {
+        let Some((source, definition)) = SightSource::from_unit(rules, game, unit_id, unit) else {
             continue;
         };
         let range = crate::query::unit_sight_range_with_carriers(
             rules,
             game,
             unit_id,
+            unit,
+            definition,
             Some(carrier_ranges),
         )
         .unwrap_or(2);
@@ -1207,12 +1212,15 @@ pub(crate) fn unit_sight<'a>(
     observer: UnitId,
 ) -> Option<UnitSight<'a>> {
     let unit = game.units.get(observer)?;
+    let (source, definition) = SightSource::from_unit(rules, game, observer, unit)?;
     Some(UnitSight::from_source(
         rules,
         game,
         observer,
-        SightSource::from_unit(rules, game, observer, unit)?,
-        crate::query::unit_sight_range(rules, game, observer)?,
+        source,
+        crate::query::unit_sight_range_with_carriers(
+            rules, game, observer, unit, definition, None,
+        )?,
     ))
 }
 
@@ -1243,7 +1251,14 @@ pub(crate) fn based_aircraft_alert_sight<'a>(
         game,
         observer,
         SightSource::surface_at(game, observer, plot),
-        crate::query::unit_sight_range(rules, game, observer)?,
+        crate::query::unit_sight_range_with_carriers(
+            rules,
+            game,
+            observer,
+            unit,
+            Some(definition),
+            None,
+        )?,
     ))
 }
 
@@ -1255,14 +1270,16 @@ fn unit_sight_at<'a>(
     embarked: bool,
 ) -> Option<UnitSight<'a>> {
     let unit = game.units.get(observer)?;
-    let mut source = SightSource::from_unit(rules, game, observer, unit)?;
+    let (mut source, definition) = SightSource::from_unit(rules, game, observer, unit)?;
     source.plot = plot;
     Some(UnitSight::from_source(
         rules,
         game,
         observer,
         source,
-        crate::query::unit_sight_range_with_embarkation(rules, game, observer, embarked)?,
+        crate::query::unit_sight_range_with_embarkation(
+            rules, game, observer, unit, definition, embarked,
+        )?,
     ))
 }
 
@@ -1752,6 +1769,43 @@ mod tests {
             current.districts.current(district).unwrap().construction,
             crate::production::ConstructionStatus::Complete
         );
+    }
+
+    #[test]
+    fn published_and_waypoint_sight_keep_unlisted_units_and_embarked_bonuses() {
+        let rules = crate::rules::Ruleset::stock();
+        for wrap in [false, true] {
+            let mut game = sight_scenario(&rules, 0);
+            game.board = crate::hex::Board::new(18, 1, wrap, Plot::default());
+            let owner = PlayerId(0);
+            let player = game.players.get_mut(owner).unwrap();
+            player.civilization = "phoenicia".into();
+            player.leader = "dido".into();
+
+            let unlisted = add_sight_unit(&mut game, owner, PlotId(0), "unlisted_unit");
+            refresh_visibility(&rules, &mut game);
+            let visible = &game.players.get(owner).unwrap().visible;
+            assert!(visible.contains(&PlotId(2)));
+            assert!(!visible.contains(&PlotId(3)));
+            assert_eq!(visible.contains(&PlotId(17)), wrap);
+            assert!(unit_sight(&rules, &game, unlisted).is_none());
+
+            let origin = PlotId(8);
+            let settler = add_sight_unit(&mut game, owner, origin, "settler");
+            let base = rules.units.get("settler").unwrap().sight;
+            assert_eq!(unit_sight(&rules, &game, settler).unwrap().range, base);
+            let sight = unit_sight_at(&rules, &game, settler, PlotId(9), true).unwrap();
+            assert_eq!(sight.range, base + 2);
+            assert_eq!(sight.source.plot, PlotId(9));
+            game.units.get_mut(settler).unwrap().embarked = true;
+            assert_eq!(unit_sight(&rules, &game, settler).unwrap().range, base + 2);
+            assert_eq!(
+                unit_sight_at(&rules, &game, settler, origin, false)
+                    .unwrap()
+                    .range,
+                base
+            );
+        }
     }
 
     #[test]

@@ -509,7 +509,7 @@ pub(crate) fn sight_bonus_for(r: &Ruleset, g: &Game, unit: &Unit, embarked: bool
     };
     u32::from(has(r, p, Trait::PortaCerco))
         + 2 * u32::from(
-            has(r, p, Trait::MediterraneanColonies) && unit.kind == "settler" && embarked,
+            embarked && unit.kind == "settler" && has(r, p, Trait::MediterraneanColonies),
         )
 }
 

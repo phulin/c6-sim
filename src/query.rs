@@ -1143,17 +1143,20 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
 
 /// Effective sight without computing movement, combat strength, or escort effects.
 pub(crate) fn unit_sight_range(rules: &Ruleset, game: &Game, id: UnitId) -> Option<u32> {
-    unit_sight_range_with_carriers(rules, game, id, None)
+    let unit = game.units.get(id)?;
+    let definition = rules.units.get(unit.kind.as_str());
+    unit_sight_range_with_carriers(rules, game, id, unit, definition, None)
 }
 
 pub(crate) fn unit_sight_range_with_carriers(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
+    unit: &Unit,
+    definition: Option<&UnitDef>,
     carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
 ) -> Option<u32> {
-    let unit = game.units.get(id)?;
-    let definition = rules.units.get(unit.kind.as_str())?;
+    let definition = definition?;
     game.players.get(unit.owner)?;
     Some(effective_sight(
         rules,
@@ -1169,13 +1172,14 @@ pub(crate) fn unit_sight_range_with_embarkation(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
+    unit: &Unit,
+    definition: Option<&UnitDef>,
     embarked: bool,
 ) -> Option<u32> {
-    let unit = game.units.get(id)?;
     if unit.embarked == embarked {
-        return unit_sight_range(rules, game, id);
+        return unit_sight_range_with_carriers(rules, game, id, unit, definition, None);
     }
-    let definition = rules.units.get(unit.kind.as_str())?;
+    let definition = definition?;
     game.players.get(unit.owner)?;
     // Only land units change embarkation, so carrier sight is irrelevant here.
     Some(intrinsic_sight(rules, game, id, unit, definition, embarked))
