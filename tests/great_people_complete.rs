@@ -1722,6 +1722,402 @@ fn alfred_nobel_scales_lifetime_recruitment_credit_at_activation() {
     }
 }
 
+fn stock_patronage_game() -> c6_sim::Simulator {
+    let rules = std::sync::Arc::new(stock_ruleset());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    c6_sim::Simulator::new(rules, game).unwrap()
+}
+
+#[test]
+fn stock_patronage_quotes_and_debits_the_same_whole_currency() {
+    use c6_sim::culture::{EmpireBonusKind, Payment};
+
+    let mut sim = stock_patronage_game();
+    let actor = sim.game.active_player;
+    let class = Class::Scientist;
+    let candidate = culture::candidate(&sim.game, class).unwrap();
+    assert_eq!(
+        sim.game.systems.culture.people_effects.races[&class].cost,
+        6_000
+    );
+    sim.game
+        .systems
+        .culture
+        .people_effects
+        .empire
+        .entry(actor)
+        .or_default()
+        .insert(EmpireBonusKind::FreePeoplePoints, 2_500);
+    sim.game
+        .systems
+        .congress
+        .bonuses
+        .entry(actor)
+        .or_default()
+        .free_great_person_points = 25;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points
+        .insert_class(class, 550);
+    assert_eq!(culture::patronage_cost(&sim.game, actor, candidate), 27_500);
+    assert_eq!(
+        culture::faith_patronage_cost(&sim.rules, &sim.game, actor, candidate),
+        20_000
+    );
+    let snapshot = sim.snapshot_json().unwrap();
+
+    for (payment, gold, faith) in [
+        (Payment::Gold, 27_500_i32, 0),
+        (Payment::Faith, 0, 20_000_i32),
+    ] {
+        let mut sim = c6_sim::Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        let command = stacking_command(Command::Recruit { class, payment });
+        let player = sim.game.players.get_mut(actor).unwrap();
+        (player.gold, player.faith) = (gold.saturating_sub(1), faith.saturating_sub(1));
+        let before = sim.snapshot_json().unwrap();
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&command)
+        );
+        assert!(sim.execute(actor, command.clone()).is_err());
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+
+        let player = sim.game.players.get_mut(actor).unwrap();
+        (player.gold, player.faith) = (gold, faith);
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&command)
+        );
+        sim.execute(actor, command).unwrap();
+        let player = sim.game.players.get(actor).unwrap();
+        assert_eq!((player.gold, player.faith), (0, 0));
+        assert_eq!(player.great_people_points.get_class(class), Some(&50));
+        assert!(sim.game.systems.culture.claimed.contains(&candidate.id));
+        assert_eq!(
+            culture::empire_bonus(&sim.game, actor, EmpireBonusKind::FreePeoplePoints),
+            2_500
+        );
+        assert_eq!(
+            sim.game.systems.congress.bonuses[&actor].free_great_person_points,
+            25
+        );
+    }
+}
+
+#[test]
+fn stock_points_recruitment_uses_free_points_for_eligibility_and_keeps_overflow() {
+    use c6_sim::culture::Payment;
+
+    for (stored, free, expected) in [(1_050, 50, 0), (6_175, 0, 175)] {
+        let mut sim = stock_patronage_game();
+        let actor = sim.game.active_player;
+        let class = Class::Scientist;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .great_people_points
+            .insert_class(class, stored);
+        sim.game
+            .systems
+            .congress
+            .bonuses
+            .entry(actor)
+            .or_default()
+            .free_great_person_points = free;
+        let command = stacking_command(Command::Recruit {
+            class,
+            payment: Payment::Points,
+        });
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&command)
+        );
+        sim.execute(actor, command).unwrap();
+        assert_eq!(
+            sim.game
+                .players
+                .get(actor)
+                .unwrap()
+                .great_people_points
+                .get_class(class),
+            Some(&expected)
+        );
+        assert_eq!(
+            sim.game.systems.congress.bonuses[&actor].free_great_person_points,
+            free
+        );
+    }
+}
+
+#[test]
+fn stock_patronage_discounts_apply_in_native_currency_units() {
+    use c6_sim::culture::Payment;
+
+    let mut sim = stock_patronage_game();
+    let actor = sim.game.active_player;
+    let class = Class::Scientist;
+    let candidate = culture::candidate(&sim.game, class).unwrap();
+    let settler = sim
+        .game
+        .units
+        .iter()
+        .find_map(|(id, unit)| (unit.owner == actor && unit.kind == "settler").then_some(id))
+        .unwrap();
+    sim.execute(
+        actor,
+        c6_sim::Command::FoundCity {
+            settler,
+            name: "Patronage".into(),
+        },
+    )
+    .unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civilization = "mali".into();
+    player.leader = "sundiata_keita".into();
+    player.great_people_points.insert_class(class, 5_550);
+    let city = player.capital.unwrap();
+    let plot = sim.game.cities.get(city).unwrap().plot;
+    sim.game.world.wonders.insert("oracle".into(), city);
+    sim.game.board.get_mut(plot).unwrap().wonder = Some("oracle".into());
+    assert_eq!(culture::patronage_cost(&sim.game, actor, candidate), 22_100);
+    assert_eq!(
+        culture::faith_patronage_cost(&sim.rules, &sim.game, actor, candidate),
+        15_000
+    );
+
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.great_people_points.insert_class(class, 6_050);
+    player.faith = 11_300;
+    assert_eq!(
+        culture::faith_patronage_cost(&sim.rules, &sim.game, actor, candidate),
+        11_300
+    );
+    sim.execute(
+        actor,
+        stacking_command(Command::Recruit {
+            class,
+            payment: Payment::Faith,
+        }),
+    )
+    .unwrap();
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.faith, 0);
+    assert_eq!(player.great_people_points.get_class(class), Some(&50));
+}
+
+#[test]
+fn stock_pedro_refund_settles_once_before_clamping_and_preserves_q8_on_save() {
+    use c6_sim::culture::Payment;
+
+    let class = Class::Scientist;
+    let mut sim = stock_patronage_game();
+    let actor = sim.game.active_player;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civilization = "brazil".into();
+    player.leader = "pedro_ii".into();
+    player.great_people_points.insert_class(class, 5_050);
+    sim.game
+        .systems
+        .congress
+        .bonuses
+        .entry(actor)
+        .or_default()
+        .free_great_person_points = 10;
+    let snapshot = sim.snapshot_json().unwrap();
+    sim.execute(
+        actor,
+        stacking_command(Command::Recruit {
+            class,
+            payment: Payment::Points,
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .great_people_points
+            .get_class(class),
+        Some(&250)
+    );
+
+    let mut sim = c6_sim::Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let candidate = culture::candidate(&sim.game, class).unwrap();
+    sim.game
+        .systems
+        .culture
+        .people_effects
+        .pass_discounts
+        .insert(candidate.id.clone(), 1_200);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.great_people_points.insert_class(class, 550);
+    player.gold = 69_500;
+    assert_eq!(culture::patronage_cost(&sim.game, actor, candidate), 69_500);
+    sim.execute(
+        actor,
+        stacking_command(Command::Recruit {
+            class,
+            payment: Payment::Gold,
+        }),
+    )
+    .unwrap();
+    let points = &sim.game.players.get(actor).unwrap().great_people_points;
+    assert_eq!(points.get_class(class), Some(&1_009));
+    assert_eq!(
+        serde_json::to_value(points).unwrap()[class.key()],
+        serde_json::json!({ "hundredths": 1009, "remainder": 49 })
+    );
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = c6_sim::Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(
+        &restored
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .great_people_points,
+        points
+    );
+    culture::grant_person(&restored.rules, &mut restored.game, actor, class).unwrap();
+    restored
+        .execute(
+            actor,
+            c6_sim::Command::ChooseResearch {
+                technology: "pottery".into(),
+            },
+        )
+        .unwrap();
+    assert!(restored.game.flow.pending_events.is_empty());
+    assert_eq!(
+        &restored
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .great_people_points,
+        points
+    );
+    let amended = &mut restored
+        .game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points;
+    amended.insert_class(class, 1_009);
+    assert_eq!(serde_json::to_value(amended).unwrap()[class.key()], 1_009);
+}
+
+#[test]
+fn stock_patronage_respects_a_pending_claim() {
+    use c6_sim::culture::Payment;
+
+    let mut sim = stock_patronage_game();
+    let actor = sim.game.active_player;
+    let rival = PlayerId(1);
+    let class = Class::Scientist;
+    let candidate = culture::candidate(&sim.game, class).unwrap();
+    sim.game.players.get_mut(actor).unwrap().gold = 200_000;
+    let quote = culture::patronage_cost(&sim.game, actor, candidate);
+    let command = stacking_command(Command::Recruit {
+        class,
+        payment: Payment::Gold,
+    });
+    for (claimant, expected) in [(actor, quote), (rival, i32::MAX)] {
+        sim.game
+            .systems
+            .culture
+            .people_effects
+            .races
+            .get_mut(&class)
+            .unwrap()
+            .reservation = Some(claimant);
+        assert_eq!(
+            culture::patronage_cost(&sim.game, actor, candidate),
+            expected
+        );
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&command)
+        );
+        assert!(sim.execute(actor, command.clone()).is_err());
+    }
+}
+
+#[test]
+fn stock_standing_points_price_rounds_down_at_the_draw_and_survives_world_era_changes() {
+    use c6_sim::culture::Payment;
+
+    let mut sim = stock_patronage_game();
+    let actor = sim.game.active_player;
+    let class = Class::Scientist;
+    let candidate = culture::candidate(&sim.game, class).unwrap();
+    assert_eq!(
+        sim.game.systems.culture.people_effects.races[&Class::Artist].cost,
+        24_000
+    );
+    sim.game.world.era = Era::Classical;
+    sim.game.systems.culture.skipped.extend(
+        culture::roster()
+            .iter()
+            .filter(|d| d.class == class && d.era == Era::Classical && d.id != candidate.id)
+            .map(|d| d.id.clone()),
+    );
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points
+        .insert_class(class, 6_000);
+    sim.execute(
+        actor,
+        stacking_command(Command::Recruit {
+            class,
+            payment: Payment::Points,
+        }),
+    )
+    .unwrap();
+    let next = culture::candidate(&sim.game, class).unwrap();
+    assert_eq!(next.era, Era::Medieval);
+    assert_eq!(
+        sim.game.systems.culture.people_effects.races[&class].cost,
+        15_500
+    );
+    assert_eq!(culture::patronage_cost(&sim.game, actor, next), 252_500);
+
+    sim.game.world.era = Era::Medieval;
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = c6_sim::Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(
+        culture::patronage_cost(&restored.game, actor, next),
+        252_500
+    );
+}
+
 #[test]
 fn race_rng_cost_snapshot_pass_discount_and_patronage_consumption() {
     let (r, mut g, _) = fixture();

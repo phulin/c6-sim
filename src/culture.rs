@@ -656,10 +656,11 @@ fn credit_person_points(
     let Some(player) = game.players.get_mut(actor) else {
         return;
     };
-    let points = player.great_people_points.balance_mut(class);
-    let before = *points;
-    *points = points.saturating_add(amount);
-    let credited = points.saturating_sub(before);
+    let points = &mut player.great_people_points;
+    let before = points.balance(class);
+    let units = i64::from(amount) * GreatPersonPoints::UNITS_PER_HUNDREDTH;
+    points.set_exact_balance(class, points.exact_balance(class) + units);
+    let credited = points.balance(class).saturating_sub(before);
     crate::congress::on_gp_points(game, actor, class, credited);
     if credited != 0 {
         on_person_points_changed(rules, game, actor, class);
@@ -669,33 +670,53 @@ fn credit_person_points(
 struct RecruitmentQuote {
     class: Class,
     points: i32,
-    balance: i32,
+    balance: i64,
+    stock: bool,
+    rival_claim: bool,
 }
 
 impl RecruitmentQuote {
     fn new(game: &Game, actor: PlayerId, definition: &PersonDef) -> Self {
+        if let Some(points) = people::stock_candidate_cost(game, definition) {
+            return Self {
+                class: definition.class,
+                points,
+                balance: game.players.get(actor).map_or(0, |player| {
+                    people::stock_person_points(game, actor, player, definition.class)
+                }),
+                stock: true,
+                rival_claim: people::stock_claimant(game, definition)
+                    .is_some_and(|holder| holder != actor),
+            };
+        }
         Self {
             class: definition.class,
             points: recruitment_cost(game, actor, definition),
-            balance: game
-                .players
-                .get(actor)
-                .map_or(0, |p| Payment::Points.balance(p, definition.class))
-                .saturating_add(crate::congress::free_great_person_points(game, actor)),
+            balance: i64::from(
+                game.players
+                    .get(actor)
+                    .map_or(0, |p| Payment::Points.balance(p, definition.class))
+                    .saturating_add(crate::congress::free_great_person_points(game, actor)),
+            ) * GreatPersonPoints::UNITS_PER_HUNDREDTH,
+            stock: false,
+            rival_claim: false,
         }
     }
 
     fn gold(&self, game: &Game, actor: PlayerId) -> i32 {
-        (self.points - self.balance)
+        let percent = crate::civilization::complete::gp_patronage_percent(game, actor, self.class);
+        if self.stock {
+            return self.stock_patronage(200, 15, 100 - percent);
+        }
+        (self.points - self.balance_hundredths())
             .max(0)
             .saturating_mul(15)
             .saturating_add(20000)
-            * crate::civilization::complete::gp_patronage_percent(game, actor, self.class)
+            * percent
             / 100
     }
 
     fn faith(&self, rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-        let price = 15000 + (self.points - self.balance).max(0) * 10;
         let discount: i32 = crate::ordinary_content::wonder_effects(rules, game, actor)
             .filter_map(|(_, _, effect)| match effect {
                 crate::ordinary_content::WonderEffect::GreatPersonPatronageDiscount(percent) => {
@@ -704,7 +725,32 @@ impl RecruitmentQuote {
                 _ => None,
             })
             .sum();
+        if self.stock {
+            return self.stock_patronage(150, 10, discount);
+        }
+        let price = 15000 + (self.points - self.balance_hundredths()).max(0) * 10;
         price * (100 - discount).max(0) / 100
+    }
+
+    fn stock_patronage(&self, base: i64, per_missing_point: i64, discount: i32) -> i32 {
+        if self.rival_claim {
+            return i32::MAX;
+        }
+        let missing = (i64::from(self.points / 100)
+            - self.balance.div_euclid(GreatPersonPoints::UNITS_PER_POINT))
+        .max(0);
+        let price = base + per_missing_point * missing;
+        let rate = i64::from(discount.max(0)) * 256 / 100;
+        let discounted = price - price * rate / 256;
+        discounted.clamp(1, i64::from(i32::MAX / 100)) as i32 * 100
+    }
+
+    fn balance_hundredths(&self) -> i32 {
+        (self.balance / GreatPersonPoints::UNITS_PER_HUNDREDTH) as i32
+    }
+
+    fn can_pay_points(&self) -> bool {
+        self.balance >= i64::from(self.points) * GreatPersonPoints::UNITS_PER_HUNDREDTH
     }
 
     fn price(&self, rules: &Ruleset, game: &Game, actor: PlayerId, payment: &Payment) -> i32 {

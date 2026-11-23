@@ -10,6 +10,15 @@ pub fn gp_patronage_percent(g: &Game, actor: PlayerId, _class: Class) -> i32 {
     }
 }
 
+pub(crate) fn stock_gp_recruitment_refund_q8(g: &Game, actor: PlayerId, cost: i32) -> i64 {
+    if identity(g, actor).is_some_and(|(_, leader)| leader == "pedro_ii") {
+        let refund = (i64::from(cost) * 20) as f32 / 100.0;
+        (refund * 256.0).floor() as i64
+    } else {
+        0
+    }
+}
+
 pub fn gp_extra_charges(_g: &Game, _actor: PlayerId, _class: Class) -> u32 {
     0
 }
@@ -29,7 +38,7 @@ pub fn gp_recruit(r: &Ruleset, g: &mut Game, actor: PlayerId, class: Class, cost
     let Some((c, l)) = identity(g, actor).map(|(c, l)| (c.to_owned(), l.to_owned())) else {
         return;
     };
-    if l == "pedro_ii" {
+    if l == "pedro_ii" && !g.systems.culture.people_effects.stock_timeline_initialized {
         crate::culture::refund_person_points(r, g, actor, class, cost / 5);
     }
     if c == "sweden" {

@@ -403,7 +403,7 @@ impl<'a> Decisions<'a> {
                     });
         }
         let quote = RecruitmentQuote::new(self.game, self.actor, definition);
-        quote.balance >= quote.points
+        quote.can_pay_points()
             || !self.player.cities.is_empty()
                 && crate::civilization::complete::can_earn_person(self.rules, self.player, class)
                 && (self.player.gold >= quote.gold(self.game, self.actor)
@@ -430,7 +430,7 @@ impl<'a> Decisions<'a> {
                 return people::stock_can_pass(self.rules, self.game, self.actor, definition)
                     .then_some(Availability::Known);
             }
-            return (quote.balance >= quote.points).then_some(Availability::Known);
+            return quote.can_pay_points().then_some(Availability::Known);
         };
         if (!stock && self.player.cities.is_empty())
             || !crate::civilization::complete::can_earn_person(self.rules, self.player, class)
@@ -447,18 +447,17 @@ impl<'a> Decisions<'a> {
                         .filter_map(|id| self.unit(*id))
                         .any(|unit| unit.kind == "great_prophet")
                     || !self.rules.units.contains_key("great_prophet"))
-            || stock
-                && *payment == Payment::Points
-                && !people::stock_can_recruit_with_points(
-                    self.game,
-                    self.actor,
-                    self.player,
-                    definition,
-                )
-            || *payment != Payment::Points
-                && !patronage_available(self.game, self.actor, definition)
-            || payment.balance(self.player, class)
-                < quote.price(self.rules, self.game, self.actor, payment)
+            || match payment {
+                Payment::Points if stock => !people::stock_can_recruit_with_points(
+                    self.game, self.actor, definition, &quote,
+                ),
+                Payment::Points => payment.balance(self.player, class) < quote.points,
+                Payment::Gold | Payment::Faith => {
+                    !patronage_available(self.game, self.actor, definition)
+                        || payment.balance(self.player, class)
+                            < quote.price(self.rules, self.game, self.actor, payment)
+                }
+            }
         {
             return None;
         }

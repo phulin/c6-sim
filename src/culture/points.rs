@@ -8,10 +8,14 @@ use std::{collections::BTreeMap, ops::Index};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GreatPersonPoints {
     classes: [Option<i32>; Class::ALL.len()],
+    remainders: [u8; Class::ALL.len()],
     custom: BTreeMap<Key, i32>,
 }
 
 impl GreatPersonPoints {
+    // Both a hundredth of a point and a native Q8 step fit exactly.
+    pub(super) const UNITS_PER_HUNDREDTH: i64 = 64;
+    pub(super) const UNITS_PER_POINT: i64 = 6400;
     // Save maps have always been emitted in lexical key order.
     const KEY_ORDER: [Class; Class::ALL.len()] = [
         Class::Admiral,
@@ -35,11 +39,19 @@ impl GreatPersonPoints {
     }
 
     pub fn insert_class(&mut self, class: Class, amount: i32) -> Option<i32> {
+        self.remainders[class as usize] = 0;
         self.classes[class as usize].replace(amount)
     }
 
-    pub(super) fn balance_mut(&mut self, class: Class) -> &mut i32 {
-        self.classes[class as usize].get_or_insert(0)
+    pub(super) fn exact_balance(&self, class: Class) -> i64 {
+        i64::from(self.balance(class)) * Self::UNITS_PER_HUNDREDTH
+            + i64::from(self.remainders[class as usize])
+    }
+
+    pub(super) fn set_exact_balance(&mut self, class: Class, units: i64) {
+        let units = units.clamp(0, i64::from(i32::MAX) * Self::UNITS_PER_HUNDREDTH);
+        self.classes[class as usize] = Some((units / Self::UNITS_PER_HUNDREDTH) as i32);
+        self.remainders[class as usize] = (units % Self::UNITS_PER_HUNDREDTH) as u8;
     }
 
     pub(super) fn credit_custom(&mut self, key: &str, amount: i32) {
@@ -64,6 +76,7 @@ impl GreatPersonPoints {
 
     pub fn clear(&mut self) {
         self.classes.fill(None);
+        self.remainders.fill(0);
         self.custom.clear();
     }
 
@@ -97,13 +110,29 @@ impl Index<&str> for GreatPersonPoints {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum SavedBalance {
+    Hundredths(i32),
+    Fractional { hundredths: i32, remainder: u8 },
+}
+
 impl Serialize for GreatPersonPoints {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut named = serializer.serialize_map(Some(
             self.classes.iter().flatten().count() + self.custom.len(),
         ))?;
         for (key, amount) in self.iter() {
-            named.serialize_entry(key, amount)?;
+            let remainder = Class::from_key(key).map_or(0, |class| self.remainders[class as usize]);
+            let balance = if remainder == 0 {
+                SavedBalance::Hundredths(*amount)
+            } else {
+                SavedBalance::Fractional {
+                    hundredths: *amount,
+                    remainder,
+                }
+            };
+            named.serialize_entry(key, &balance)?;
         }
         named.end()
     }
@@ -112,8 +141,33 @@ impl Serialize for GreatPersonPoints {
 impl<'de> Deserialize<'de> for GreatPersonPoints {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut points = Self::default();
-        for (key, amount) in BTreeMap::deserialize(deserializer)? {
-            points.insert(key, amount);
+        for (key, balance) in BTreeMap::<Key, SavedBalance>::deserialize(deserializer)? {
+            match balance {
+                SavedBalance::Hundredths(amount) => {
+                    points.insert(key, amount);
+                }
+                SavedBalance::Fractional {
+                    hundredths,
+                    remainder,
+                } => {
+                    let class = Class::from_key(&key).ok_or_else(|| {
+                        serde::de::Error::custom(
+                            "fractional Great Person points require a standard class",
+                        )
+                    })?;
+                    if !(0..i32::MAX).contains(&hundredths)
+                        || i64::from(remainder) >= Self::UNITS_PER_HUNDREDTH
+                    {
+                        return Err(serde::de::Error::custom(
+                            "fractional Great Person point balance out of range",
+                        ));
+                    }
+                    points.set_exact_balance(
+                        class,
+                        i64::from(hundredths) * Self::UNITS_PER_HUNDREDTH + i64::from(remainder),
+                    );
+                }
+            }
         }
         Ok(points)
     }
