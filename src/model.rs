@@ -337,9 +337,18 @@ impl GovernorDeparture {
     }
 }
 
+fn is_zero_u8(n: &u8) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CityReligionStatus {
     pub majority: Option<ReligionId>,
+    /// Followers in the secular pressure bucket, including when there is no majority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secular_followers: Option<u32>,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub secular_pressure_subunits: u8,
     /// Religions that have held this city's majority with their current pressure bucket.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub initiated: BTreeSet<ReligionId>,
@@ -1691,6 +1700,8 @@ pub struct World {
     pub winner: Option<Victory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub domination: Option<crate::systems::DominationState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub religious_victory: Option<crate::systems::ReligiousVictoryState>,
     /// First absolute round without player decisions due to the match limit.
     /// Zero represents No Turn Limit in snapshots.
     pub turn_limit: u32,

@@ -268,7 +268,7 @@ fn establish_founded_religion(game: &mut Game, city: CityId, religion: ReligionI
     let population = i64::from(state.population);
     if population > 0 {
         let existing = pressure_raw(state, religion);
-        let total = i64::from(secular) * PRESSURE_SCALE + existing;
+        let total = secular_pressure_raw(state, secular) + existing;
         // Twice the rounded-up half is the population plus one for odd populations.
         let threshold = total + (population % 2) * (total / population) + PRESSURE_SCALE;
         let added = (200 * population * PRESSURE_SCALE).max(threshold - existing);

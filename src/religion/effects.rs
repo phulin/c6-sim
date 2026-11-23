@@ -52,19 +52,10 @@ pub(crate) fn religious_rock_pressure(game: &mut Game, actor: PlayerId, city: Ci
     }
     initialize_population(game, city);
     let state = game.cities.get(city).unwrap();
-    let secular =
-        i128::from(game.systems.religion.secular_pressure[&city]) * i128::from(PRESSURE_SCALE);
-    let total = secular
-        + state
-            .religious_pressure
-            .keys()
-            .map(|&faith| i128::from(pressure_raw(state, faith)))
-            .sum::<i128>();
-    let population = i128::from(state.population);
-    let even_population = (population + 1) & !1;
-    let own = i128::from(pressure_raw(state, religion).max(0));
-    let additional = total * even_population / population + 1 - own;
-    let raw = additional.clamp(0, i128::from(i64::MAX) - own) as i64;
+    let secular = game.systems.religion.secular_pressure[&city];
+    let max_additional = i64::MAX - pressure_raw(state, religion).max(0);
+    let raw = pressure_needed_for_majority(state, Some(religion), secular)
+        .min(i128::from(max_additional)) as i64;
     settle_stock_passive_pressure(game, city, religion, raw);
 }
 pub fn production_bonus(
@@ -320,6 +311,7 @@ pub fn on_city_founded(game: &mut Game, city: CityId) {
     let owner = c.owner;
     if game.ruleset_id == crate::content::STOCK_RULESET_ID {
         initialize_population(game, city);
+        crate::systems::retest_after_city_religion_placement(game, city);
     }
     let mut counts = BTreeMap::new();
     for (_, c) in game.cities.iter().filter(|(_, c)| c.owner == owner) {
@@ -399,7 +391,7 @@ pub fn on_population_changed(game: &mut Game, city: CityId, old: u32) {
     }
     game.systems.religion.population.insert(city, pop);
     let secular = game.systems.religion.secular_pressure[&city];
-    recompute_city_followers(game, city, secular, religion);
+    recompute_city_followers_from_population(game, city, secular, religion, old);
     notify_majority_changed(game, city, religion);
     if pop > old {
         crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Population);
@@ -1079,6 +1071,117 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let heal = holy + monastery + bonuses + crate::geography::healing_bonus(game, id);
     let u = game.units.get_mut(id).unwrap();
     u.hp = (u.hp + heal).min(100);
+}
+
+/// A stock transfer can convert a copy of the former city's religion before placing it.
+pub(crate) struct StockTransferReligion {
+    copy: City,
+    secular_pressure: i32,
+    previous_majority: Option<ReligionId>,
+    during_war: bool,
+}
+
+pub(crate) fn prepare_stock_transfer_religion(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    recipient: PlayerId,
+) -> Option<StockTransferReligion> {
+    let old = game.cities.get(city).unwrap();
+    let adjacent = game.board.neighbors(old.plot);
+    if old.population == 0
+        || !game.units.iter().any(|(_, unit)| {
+            unit.hp > 0
+                && adjacent.contains(&unit.plot)
+                && rules
+                    .units
+                    .get(unit.kind.as_str())
+                    .is_some_and(|unit| unit.converts_captured_city)
+        })
+    {
+        return None;
+    }
+    let owner = old.owner;
+    let during_war = crate::systems::is_at_war(game, recipient, owner);
+    let faith = empire_majority(game, recipient);
+    initialize_population(game, city);
+    let mut copy = game.cities.get(city).unwrap().clone();
+    let previous_majority = majority(&copy);
+    let mut secular_pressure = game.systems.religion.secular_pressure[&city];
+    let added = (2 * pressure_needed_for_majority(&copy, faith, secular_pressure))
+        .min(i128::from(i64::MAX)) as i64;
+    if let Some(faith) = faith {
+        let raw = pressure_raw(&copy, faith).saturating_add(added);
+        set_pressure_raw(&mut copy, faith, raw);
+    } else {
+        let raw = secular_pressure_raw(&copy, secular_pressure).saturating_add(added);
+        secular_pressure = set_secular_pressure_raw(&mut copy, raw);
+    }
+    let mut staged = StockTransferReligion {
+        copy,
+        secular_pressure,
+        previous_majority,
+        during_war,
+    };
+    if staged.recompute(staged.copy.population) {
+        // The copy still signals through the former City Center. Its owner still holds
+        // the original city with its unmodified followers at this check.
+        crate::systems::retest_after_city_religion_changed(game, owner);
+    }
+    Some(staged)
+}
+
+impl StockTransferReligion {
+    fn recompute(&mut self, population: u32) -> bool {
+        let previous = majority_signal(&self.copy, majority(&self.copy), self.copy.population);
+        self.copy.population = population;
+        if recompute_with_secular(&mut self.copy, self.secular_pressure) {
+            self.secular_pressure = 50;
+        }
+        let current = majority_signal(&self.copy, majority(&self.copy), population);
+        if previous != current {
+            if let Some(religion) = current.0 {
+                self.copy
+                    .religion_status
+                    .as_mut()
+                    .unwrap()
+                    .initiated
+                    .insert(religion);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn restore(mut self, game: &mut Game, city: CityId, military_capture: bool) {
+        let state = game.cities.get_mut(city).unwrap();
+        let recipient = state.owner;
+        let population = state.population;
+        let changed = self.recompute(population);
+        state.religious_pressure = self.copy.religious_pressure;
+        state.religious_pressure_order = self.copy.religious_pressure_order;
+        state.religious_pressure_subunits = self.copy.religious_pressure_subunits;
+        state.religion_followers = self.copy.religion_followers;
+        state.religion_status = self.copy.religion_status;
+        game.systems
+            .religion
+            .secular_pressure
+            .insert(city, self.secular_pressure);
+        game.systems.religion.population.insert(city, population);
+        record_majority_transition(game, city, self.previous_majority);
+        if changed {
+            crate::systems::retest_after_city_religion_changed(game, recipient);
+        }
+        let source = if military_capture {
+            ConversionSource::MilitaryCapture {
+                during_war: self.during_war,
+            }
+        } else {
+            ConversionSource::Ability
+        };
+        notify_majority_changed_by(game, city, self.previous_majority, Some(recipient), source);
+    }
 }
 
 /// No-majority military conversion removes organized faith. It creates no

@@ -8,12 +8,12 @@ use std::{
 pub(crate) const DIPLOMATIC_VICTORY_POINT_GOAL: u32 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-enum DominationTeam {
+enum MajorTeam {
     Explicit(u32),
     Solo(PlayerId),
 }
 
-impl DominationTeam {
+impl MajorTeam {
     fn of(id: PlayerId, player: &Player) -> Self {
         player.team.map_or(Self::Solo(id), Self::Explicit)
     }
@@ -21,9 +21,9 @@ impl DominationTeam {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DominationState {
-    satisfied: BTreeSet<DominationTeam>,
+    satisfied: BTreeSet<MajorTeam>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending: Option<DominationTeam>,
+    pending: Option<MajorTeam>,
 }
 
 fn uses_stock_domination(game: &Game) -> bool {
@@ -60,11 +60,11 @@ pub(crate) fn retest_domination_after_player_removed(game: &mut Game, removed: P
     let team = game
         .players
         .get(removed)
-        .map(|player| DominationTeam::of(removed, player));
+        .map(|player| MajorTeam::of(removed, player));
     retest_domination(game, team);
 }
 
-fn retest_domination(game: &mut Game, ignore_team: Option<DominationTeam>) {
+fn retest_domination(game: &mut Game, ignore_team: Option<MajorTeam>) {
     if !uses_stock_domination(game)
         || game.world.domination.is_none()
         || !domination_enabled(game)
@@ -99,12 +99,271 @@ pub(crate) fn take_pending_domination(game: &mut Game) -> Option<Victory> {
     }
     major_players(game)
         .filter(|(_, player)| player.alive)
-        .find(|&(id, player)| DominationTeam::of(id, player) == team)
+        .find(|&(id, player)| MajorTeam::of(id, player) == team)
         .map(|(player, _)| Victory {
             player,
             kind: VictoryKind::Domination,
             turn: game.turn,
         })
+}
+
+/// Registered stock team requirements in their notification order.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ReligiousVictoryState {
+    requirements: Vec<ReligiousTeamRequirement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<MajorTeam>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct ReligiousTeamRequirement {
+    team: MajorTeam,
+    /// Each living teammate has a separate cache of opposing major requirements.
+    members: BTreeMap<PlayerId, BTreeMap<PlayerId, bool>>,
+}
+
+impl ReligiousTeamRequirement {
+    fn initialize(game: &Game, team: MajorTeam) -> Self {
+        let subjects = religious_opponents(game, team);
+        let members = game
+            .players
+            .iter()
+            .filter(|&(id, player)| player.alive && MajorTeam::of(id, player) == team)
+            .map(|(id, _)| (id, subjects.clone()))
+            .collect();
+        Self { team, members }
+    }
+
+    fn satisfied(&self) -> bool {
+        self.members
+            .values()
+            .any(|subjects| subjects.values().all(|&satisfied| satisfied))
+    }
+}
+
+impl ReligiousVictoryState {
+    fn retest(&mut self, game: &Game, mut update: impl FnMut(&mut ReligiousTeamRequirement)) {
+        let living_teams = religious_living_teams(game);
+        for requirement in &mut self.requirements {
+            let was_satisfied = requirement.satisfied();
+            update(requirement);
+            if !was_satisfied
+                && requirement.satisfied()
+                && living_teams.len() > 1
+                && living_teams
+                    .iter()
+                    .any(|&(team, _)| team == requirement.team)
+            {
+                self.pending.get_or_insert(requirement.team);
+            }
+        }
+    }
+}
+
+fn uses_stock_religious_victory(game: &Game) -> bool {
+    game.ruleset_id == crate::content::STOCK_RULESET_ID
+}
+
+fn religious_victory_enabled(game: &Game) -> bool {
+    game.world
+        .victory_conditions
+        .is_enabled(VictoryKind::Religion)
+}
+
+fn religious_subject(game: &Game, subject: PlayerId) -> Option<MajorTeam> {
+    religious_team_for_faith(game, crate::religion::empire_majority(game, subject)?)
+}
+
+fn religious_team_for_faith(game: &Game, faith: ReligionId) -> Option<MajorTeam> {
+    let founder = game.world.religions.get(faith)?.founder;
+    let player = game.players.get(founder)?;
+    (player.kind == PlayerKind::Major).then(|| MajorTeam::of(founder, player))
+}
+
+fn religious_opponents(game: &Game, candidate: MajorTeam) -> BTreeMap<PlayerId, bool> {
+    major_players(game)
+        .filter(|&(id, player)| player.alive && MajorTeam::of(id, player) != candidate)
+        .map(|(subject, _)| (subject, religious_subject(game, subject) == Some(candidate)))
+        .collect()
+}
+
+fn religious_living_teams(game: &Game) -> Vec<(MajorTeam, PlayerId)> {
+    let mut living = BTreeMap::new();
+    for (id, player) in major_players(game).filter(|(_, player)| player.alive) {
+        living.entry(MajorTeam::of(id, player)).or_insert(id);
+    }
+    // A defeated first seat still determines its team's initial registration order.
+    major_players(game)
+        .map(|(id, player)| MajorTeam::of(id, player))
+        .filter_map(|team| living.remove(&team).map(|id| (team, id)))
+        .collect()
+}
+
+pub(crate) fn initialize_religious_victory(game: &mut Game) {
+    if uses_stock_religious_victory(game)
+        && religious_victory_enabled(game)
+        && game.world.religious_victory.is_none()
+        && game.phase != Phase::Finished
+    {
+        let requirements = religious_living_teams(game)
+            .into_iter()
+            .map(|(team, _)| ReligiousTeamRequirement::initialize(game, team))
+            .collect();
+        game.world.religious_victory = Some(ReligiousVictoryState {
+            requirements,
+            pending: None,
+        });
+    }
+}
+
+fn update_religious_victory(
+    game: &mut Game,
+    update: impl FnOnce(&Game, &mut ReligiousVictoryState),
+) {
+    if uses_stock_religious_victory(game)
+        && religious_victory_enabled(game)
+        && game.phase != Phase::Finished
+        && let Some(mut state) = game.world.religious_victory.take()
+    {
+        update(game, &mut state);
+        game.world.religious_victory = Some(state);
+    }
+}
+
+pub(crate) fn retest_after_city_religion_changed(game: &mut Game, subject: PlayerId) {
+    retest_religious_subject(game, subject, |game| religious_subject(game, subject));
+}
+
+pub(crate) fn retest_after_city_religion_placement(game: &mut Game, city: CityId) {
+    let Some(state) = game.cities.get(city).filter(|state| state.population > 0) else {
+        return;
+    };
+    let owner = state.owner;
+    retest_religious_subject(game, owner, |game| {
+        let faith = crate::religion::empire_majority_with_secular_city(game, owner, Some(city))?;
+        religious_team_for_faith(game, faith)
+    });
+}
+
+fn retest_religious_subject(
+    game: &mut Game,
+    subject: PlayerId,
+    calculate_faith_team: impl FnOnce(&Game) -> Option<MajorTeam>,
+) {
+    update_religious_victory(game, |game, state| {
+        if state.requirements.is_empty()
+            || !game
+                .players
+                .get(subject)
+                .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+        {
+            return;
+        }
+        let faith_team = calculate_faith_team(game);
+        state.retest(game, |requirement| {
+            for subjects in requirement.members.values_mut() {
+                if let Some(satisfied) = subjects.get_mut(&subject) {
+                    *satisfied = faith_team == Some(requirement.team);
+                }
+            }
+        });
+    });
+}
+
+pub(crate) fn retest_religion_after_player_change(game: &mut Game, subject: PlayerId) {
+    update_religious_victory(game, |game, state| {
+        let Some(player) = game.players.get(subject) else {
+            return;
+        };
+        let team = MajorTeam::of(subject, player);
+        let major = player.kind == PlayerKind::Major;
+        if player.alive {
+            let faith_team = major.then(|| religious_subject(game, subject)).flatten();
+            state.retest(game, |requirement| {
+                if requirement.team == team {
+                    requirement
+                        .members
+                        .insert(subject, religious_opponents(game, team));
+                } else if major {
+                    for subjects in requirement.members.values_mut() {
+                        subjects.insert(subject, faith_team == Some(requirement.team));
+                    }
+                }
+            });
+            if major
+                && !state
+                    .requirements
+                    .iter()
+                    .any(|requirement| requirement.team == team)
+            {
+                state
+                    .requirements
+                    .push(ReligiousTeamRequirement::initialize(game, team));
+            }
+        } else {
+            if religious_living_teams(game).len() < 2 {
+                state.requirements.clear();
+                return;
+            }
+            if !game
+                .players
+                .iter()
+                .any(|(id, player)| player.alive && MajorTeam::of(id, player) == team)
+            {
+                state
+                    .requirements
+                    .retain(|requirement| requirement.team != team);
+            }
+            state.retest(game, |requirement| {
+                if requirement.team == team {
+                    requirement.members.remove(&subject);
+                } else if major {
+                    for subjects in requirement.members.values_mut() {
+                        subjects.remove(&subject);
+                    }
+                }
+            });
+        }
+    });
+}
+
+fn take_pending_religious_victory(game: &mut Game) -> Option<Victory> {
+    let team = game.world.religious_victory.as_mut()?.pending.take()?;
+    if !uses_stock_religious_victory(game) || !religious_victory_enabled(game) {
+        return None;
+    }
+    major_players(game)
+        .find(|&(id, player)| player.alive && MajorTeam::of(id, player) == team)
+        .map(|(player, _)| Victory {
+            player,
+            kind: VictoryKind::Religion,
+            turn: game.turn,
+        })
+}
+
+fn stock_religious_victor(game: &Game) -> Option<PlayerId> {
+    if !religious_victory_enabled(game) {
+        return None;
+    }
+    let teams = religious_living_teams(game);
+    if teams.len() < 2 {
+        return None;
+    }
+    let subjects: Vec<_> = major_players(game)
+        .filter(|(_, player)| player.alive)
+        .map(|(subject, player)| {
+            (
+                MajorTeam::of(subject, player),
+                religious_subject(game, subject),
+            )
+        })
+        .collect();
+    teams.into_iter().find_map(|(team, representative)| {
+        subjects
+            .iter()
+            .all(|&(owner, faith)| owner == team || faith == Some(team))
+            .then_some(representative)
+    })
 }
 
 fn domination_capital_holder(game: &Game, claimant: &Player) -> Option<PlayerId> {
@@ -136,9 +395,9 @@ pub(crate) fn domination_capital_counts(
         .filter(|(_, player)| player.alive)
         .map(|&(id, player)| {
             let team = if stock {
-                DominationTeam::of(id, player)
+                MajorTeam::of(id, player)
             } else {
-                DominationTeam::Solo(id)
+                MajorTeam::Solo(id)
             };
             (id, team)
         })
@@ -217,7 +476,10 @@ pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
     } else {
         authored_domination_winner(game)
     };
-    evaluate_victories(rules, game, None, true, domination)
+    let stock_religious_victor = uses_stock_religious_victory(game)
+        .then(|| stock_religious_victor(game))
+        .flatten();
+    evaluate_victories(rules, game, None, true, domination, stock_religious_victor)
 }
 
 /// Diplomatic Victory uses the starting player. The turn limit uses the round boundary.
@@ -233,14 +495,25 @@ pub(crate) fn victories_at_activation(
         Some(next),
         check_turn_limit,
         authored_domination_winner(game),
+        None,
     )
 }
 
+pub(crate) fn take_pending_stock_victory(game: &mut Game) -> Option<Victory> {
+    let domination = take_pending_domination(game);
+    let religion = take_pending_religious_victory(game);
+    [domination, religion]
+        .into_iter()
+        .flatten()
+        .min_by_key(|victory| (victory.player, victory.kind))
+}
+
 pub(crate) fn victory_after_action(game: &mut Game) -> Option<Victory> {
-    let domination_winner = take_pending_domination(game)
-        .map(|victory| victory.player)
-        .or_else(|| authored_domination_winner(game));
-    let prevailing_religion = prevailing_religion(game);
+    if let Some(victory) = take_pending_stock_victory(game) {
+        return Some(victory);
+    }
+    let domination_winner = authored_domination_winner(game);
+    let prevailing_religion = authored_prevailing_religion(game);
     if domination_winner.is_none() && prevailing_religion.is_none() {
         return None;
     }
@@ -306,17 +579,17 @@ fn authored_domination_winner(game: &Game) -> Option<PlayerId> {
         .filter(|&owner| holders.all(|holder| holder == Some(owner)))
 }
 
-fn domination_candidates(game: &Game) -> Vec<(DominationTeam, PlayerId)> {
+fn domination_candidates(game: &Game) -> Vec<(MajorTeam, PlayerId)> {
     let living_majors = || major_players(game).filter(|(_, player)| player.alive);
     let Some((first, player)) = living_majors().next() else {
         return Vec::new();
     };
-    let first_team = DominationTeam::of(first, player);
+    let first_team = MajorTeam::of(first, player);
     if game
         .players
         .iter()
         .filter(|(_, player)| player.alive)
-        .all(|(id, player)| DominationTeam::of(id, player) == first_team)
+        .all(|(id, player)| MajorTeam::of(id, player) == first_team)
     {
         return vec![(first_team, first)];
     }
@@ -329,27 +602,22 @@ fn domination_candidates(game: &Game) -> Vec<(DominationTeam, PlayerId)> {
         major_players(game).filter_map(|(_, major)| stock_domination_capital_holder(game, major))
     {
         let player = game.players.get(holder).unwrap();
-        let holding_team = DominationTeam::of(holder, player);
+        let holding_team = MajorTeam::of(holder, player);
         if *controlling_team.get_or_insert(holding_team) != holding_team {
             return Vec::new();
         }
     }
     let mut known_teams = BTreeSet::new();
     living_majors()
-        .map(|(id, player)| (DominationTeam::of(id, player), id))
+        .map(|(id, player)| (MajorTeam::of(id, player), id))
         .filter(|&(team, _)| {
             controlling_team.is_none_or(|holder| holder == team) && known_teams.insert(team)
         })
         .collect()
 }
 
-fn prevailing_religion(game: &Game) -> Option<ReligionId> {
-    if !game
-        .world
-        .victory_conditions
-        .is_enabled(VictoryKind::Religion)
-        || !has_rivals(game)
-    {
+fn authored_prevailing_religion(game: &Game) -> Option<ReligionId> {
+    if uses_stock_religious_victory(game) || !religious_victory_enabled(game) || !has_rivals(game) {
         return None;
     }
     let living = || major_players(game).filter(|(_, p)| p.alive);
@@ -370,13 +638,14 @@ fn evaluate_victories(
     diplomatic_candidate: Option<PlayerId>,
     check_turn_limit: bool,
     domination_winner: Option<PlayerId>,
+    stock_religious_victor: Option<PlayerId>,
 ) -> Vec<Victory> {
     let enabled = |kind| game.world.victory_conditions.is_enabled(kind);
     let expedition_destination = crate::space_race::expedition_destination(game);
     let competing = has_rivals(game);
     let tourists =
         enabled(VictoryKind::Culture).then(|| crate::culture::TouristSettlement::new(game));
-    let prevailing_religion = prevailing_religion(game);
+    let prevailing_religion = authored_prevailing_religion(game);
     let mut result = Vec::new();
     for (id, p) in major_players(game).filter(|(_, p)| p.alive) {
         let mut won = Vec::new();
@@ -393,7 +662,9 @@ fn evaluate_victories(
         {
             won.push(VictoryKind::Culture);
         }
-        if p.religion.is_some() && p.religion == prevailing_religion {
+        if stock_religious_victor == Some(id)
+            || (p.religion.is_some() && p.religion == prevailing_religion)
+        {
             won.push(VictoryKind::Religion);
         }
         if enabled(VictoryKind::Diplomacy)
@@ -424,3 +695,6 @@ fn evaluate_victories(
     }
     result
 }
+
+#[cfg(test)]
+mod religious_tests;

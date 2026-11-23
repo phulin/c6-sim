@@ -572,6 +572,7 @@ impl Simulator {
         crate::culture::initialize_stock_archaeology(&rules, &mut game);
         crate::visibility::intelligence::bootstrap(&rules, &mut game);
         crate::systems::initialize_domination(&mut game);
+        crate::systems::initialize_religious_victory(&mut game);
         Ok(Self { rules, game })
     }
     pub fn snapshot_json(&self) -> Result<String, Error> {

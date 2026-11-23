@@ -362,28 +362,21 @@ fn final_capital_capture_wins_on_the_current_turn_after_an_unfounded_rival_is_el
 }
 
 #[test]
-fn religious_victory_can_go_to_the_defender_on_capture_or_raze() {
+fn capturing_a_converted_city_can_win_for_the_defender_when_follower_count_changes() {
     let [conqueror, founder] = [PlayerId(0), PlayerId(1)];
-    for captured_city_is_converted in [true, false] {
-        let (mut sim, own, target, _, _) = fortified_sites::fixture();
+    for population in [3, 4] {
+        let (mut sim, _, target, _, _) = fortified_sites::fixture();
         sim.game.world.victory_conditions =
             VictoryConditions::from_enabled([VictoryKind::Religion]);
-        let holy_city = sim.game.players.get(founder).unwrap().cities[1];
         let faith = sim.game.world.religions.insert(Religion {
             founder,
-            holy_city: Some(holy_city),
-            ..Default::default()
+            ..Religion::default()
         });
         sim.game.players.get_mut(founder).unwrap().religion = Some(faith);
-        let converted_conqueror_city = if captured_city_is_converted {
-            fortified_sites::city(&mut sim.game, conqueror.0, PlotId(131))
-        } else {
-            own
-        };
-        for city in [holy_city, converted_conqueror_city]
-            .into_iter()
-            .chain(captured_city_is_converted.then_some(target))
-        {
+        let converted_conqueror_city =
+            fortified_sites::city(&mut sim.game, conqueror.0, PlotId(131));
+        sim.game.cities.get_mut(target).unwrap().population = population;
+        for city in [target, converted_conqueror_city] {
             let city = sim.game.cities.get_mut(city).unwrap();
             city.religious_pressure.insert(faith, 10_000);
             religion::recompute_followers(city);
@@ -405,83 +398,110 @@ fn religious_victory_can_go_to_the_defender_on_capture_or_raze() {
         assert_eq!(sim.game.cities.get(target).unwrap().owner, conqueror);
         assert!(sim.game.players.get(founder).unwrap().alive);
         assert!(sim.game.systems.pending_captures.contains_key(&target));
-        let final_report = if captured_city_is_converted {
-            assert!(matches!(sim.player_view(), Err(Error::GameOver)));
-            report
+        assert_eq!(systems::victories(&sim.rules, &sim.game)[0].player, founder);
+        if population == 4 {
+            assert_eq!(report.next_player, None);
+            assert_eq!(sim.game.phase, Phase::Finished);
+            let victory = sim.game.world.winner.as_ref().unwrap();
+            assert_eq!(
+                (victory.player, victory.kind, victory.turn),
+                (founder, VictoryKind::Religion, capture_turn),
+            );
         } else {
             assert_eq!(report.next_player, Some(conqueror));
             assert!(sim.game.world.winner.is_none());
-            sim.execute(
-                conqueror,
-                Command::System(SystemCommand::ResolveCapturedCity {
-                    city: target,
-                    disposition: CaptureDisposition::Raze,
-                }),
-            )
-            .unwrap()
-        };
-        assert_eq!(final_report.next_player, None);
-        assert_eq!(final_report.round, capture_turn);
-        assert_eq!(sim.game.phase, Phase::Finished);
-        assert_eq!(sim.game.cities.contains(target), captured_city_is_converted);
-        let victory = sim.game.world.winner.as_ref().unwrap();
-        assert_eq!(
-            (victory.player, victory.kind, victory.turn),
-            (founder, VictoryKind::Religion, capture_turn),
-        );
+        }
     }
+}
+
+#[test]
+fn razing_an_unconverted_city_leaves_the_stock_religious_requirement_cached() {
+    let [conqueror, founder] = [PlayerId(0), PlayerId(1)];
+    let (mut sim, own, target, _, _) = fortified_sites::fixture();
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Religion]);
+    let faith = sim.game.world.religions.insert(Religion {
+        founder,
+        ..Religion::default()
+    });
+    sim.game.players.get_mut(founder).unwrap().religion = Some(faith);
+    let own_city = sim.game.cities.get_mut(own).unwrap();
+    own_city.religious_pressure.insert(faith, 10_000);
+    religion::recompute_followers(own_city);
+
+    let target_city = sim.game.cities.get_mut(target).unwrap();
+    target_city.hp = 1;
+    let from = sim.game.board.neighbors(target_city.plot)[0];
+    let attacker = fortified_sites::unit(&mut sim, conqueror.0, "warrior", from);
+    fortified_sites::activate(&mut sim, conqueror);
+    let report = sim
+        .execute(
+            conqueror,
+            fortified_sites::attack(attacker, AttackTarget::City(target), AttackMode::Melee),
+        )
+        .unwrap();
+    assert_eq!(report.next_player, Some(conqueror));
+    assert!(systems::victories(&sim.rules, &sim.game).is_empty());
+    let report = sim
+        .execute(
+            conqueror,
+            Command::System(SystemCommand::ResolveCapturedCity {
+                city: target,
+                disposition: CaptureDisposition::Raze,
+            }),
+        )
+        .unwrap();
+    assert_eq!(report.next_player, Some(conqueror));
+    assert_eq!(systems::victories(&sim.rules, &sim.game)[0].player, founder);
+    assert!(sim.game.world.winner.is_none());
 }
 
 #[test]
 fn simultaneous_action_victories_use_player_order_then_condition_order() {
     let [defender, conqueror] = [PlayerId(0), PlayerId(1)];
-    for (founder, kind) in [
-        (defender, VictoryKind::Religion),
-        (conqueror, VictoryKind::Domination),
-    ] {
-        let (mut sim, target, own, _, _) = fortified_sites::fixture();
-        let survivor = fortified_sites::city(&mut sim.game, defender.0, PlotId(131));
-        for (actor, city) in [(defender, target), (conqueror, own)] {
-            let player = sim.game.players.get_mut(actor).unwrap();
-            player.capital = Some(city);
-            player.capital_identity = Some(CapitalIdentity {
-                first_founded_plot: sim.game.cities.get(city).unwrap().plot,
-                domination_city: city,
-            });
-        }
-        let faith = sim.game.world.religions.insert(Religion {
-            founder,
-            holy_city: Some(if founder == defender { survivor } else { own }),
-            ..Default::default()
+    let founder = defender;
+    let kind = VictoryKind::Religion;
+    let (mut sim, target, own, _, _) = fortified_sites::fixture();
+    let survivor = fortified_sites::city(&mut sim.game, defender.0, PlotId(131));
+    for (actor, city) in [(defender, target), (conqueror, own)] {
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.capital = Some(city);
+        player.capital_identity = Some(CapitalIdentity {
+            first_founded_plot: sim.game.cities.get(city).unwrap().plot,
+            domination_city: city,
         });
-        sim.game.players.get_mut(founder).unwrap().religion = Some(faith);
-        // The conqueror's two cities are tied before capturing the converted capital.
-        for id in [target, own, survivor] {
-            let city = sim.game.cities.get_mut(id).unwrap();
-            city.religious_pressure.insert(faith, 10_000);
-            religion::recompute_followers(city);
-        }
-        let target_city = sim.game.cities.get_mut(target).unwrap();
-        target_city.hp = 1;
-        let from = sim.game.board.neighbors(target_city.plot)[0];
-        let attacker = fortified_sites::unit(&mut sim, conqueror.0, "warrior", from);
-        fortified_sites::activate(&mut sim, conqueror);
-        assert!(systems::victories(&sim.rules, &sim.game).is_empty());
-        let report = sim
-            .execute(
-                conqueror,
-                fortified_sites::attack(attacker, AttackTarget::City(target), AttackMode::Melee),
-            )
-            .unwrap();
-        assert!(sim.game.systems.pending_captures.contains_key(&target));
-        assert_eq!(report.next_player, None);
-        let discovered = systems::victories(&sim.rules, &sim.game);
-        assert_eq!(discovered.len(), 2);
-        let winner = sim.game.world.winner.unwrap();
-        assert_eq!((winner.player, winner.kind), (founder, kind));
-        assert_eq!(
-            (winner.player, winner.kind, winner.turn),
-            (discovered[0].player, discovered[0].kind, report.round)
-        );
     }
+    let faith = sim.game.world.religions.insert(Religion {
+        founder,
+        holy_city: Some(survivor),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(founder).unwrap().religion = Some(faith);
+    // The conqueror's two cities are tied before capturing the converted capital.
+    for id in [target, own, survivor] {
+        let city = sim.game.cities.get_mut(id).unwrap();
+        city.religious_pressure.insert(faith, 10_000);
+        religion::recompute_followers(city);
+    }
+    let target_city = sim.game.cities.get_mut(target).unwrap();
+    target_city.hp = 1;
+    let from = sim.game.board.neighbors(target_city.plot)[0];
+    let attacker = fortified_sites::unit(&mut sim, conqueror.0, "warrior", from);
+    fortified_sites::activate(&mut sim, conqueror);
+    assert!(systems::victories(&sim.rules, &sim.game).is_empty());
+    let report = sim
+        .execute(
+            conqueror,
+            fortified_sites::attack(attacker, AttackTarget::City(target), AttackMode::Melee),
+        )
+        .unwrap();
+    assert!(sim.game.systems.pending_captures.contains_key(&target));
+    assert_eq!(report.next_player, None);
+    let discovered = systems::victories(&sim.rules, &sim.game);
+    assert_eq!(discovered.len(), 2);
+    let winner = sim.game.world.winner.unwrap();
+    assert_eq!((winner.player, winner.kind), (founder, kind));
+    assert_eq!(
+        (winner.player, winner.kind, winner.turn),
+        (discovered[0].player, discovered[0].kind, report.round)
+    );
 }

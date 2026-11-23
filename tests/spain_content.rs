@@ -547,7 +547,7 @@ fn conquest_converts_current_empire_majority_not_founded_or_unit_faith() {
     }
 }
 #[test]
-fn capture_conversion_is_capability_owned_local_and_military_only() {
+fn transfer_conversion_uses_the_nearby_capability_regardless_of_ownership() {
     for (capable, owner, distance) in [(true, A, 1), (false, A, 1), (true, B, 1), (true, A, 2)] {
         let (mut r, mut g, c) = scenario();
         let faith_id = religion(&mut g, "Current");
@@ -575,7 +575,7 @@ fn capture_conversion_is_capability_owned_local_and_military_only() {
         capture(&mut s, attacker, c[2]);
         assert_eq!(
             religion::majority(s.game.cities.get(c[2]).unwrap()),
-            if capable && owner == A && distance == 1 {
+            if capable && distance == 1 {
                 Some(faith_id)
             } else {
                 None
@@ -586,11 +586,22 @@ fn capture_conversion_is_capability_owned_local_and_military_only() {
     let faith_id = religion(&mut g, "Current");
     faith(&mut g, c[0], faith_id);
     faith(&mut g, c[1], faith_id);
+    let original_faith = religion(&mut g, "Original");
+    faith(&mut g, c[2], original_faith);
+    let third = g.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Player::default()
+    });
     let target = g.cities.get(c[2]).unwrap().plot;
     let neighbor = g.board.neighbors(target)[0];
-    unit(&mut g, A, "conquistador", neighbor);
+    unit(&mut g, third, "conquistador", neighbor);
     c6_sim::engine::transfer_city(&r, &mut g, c[2], A).unwrap();
-    assert_eq!(religion::majority(g.cities.get(c[2]).unwrap()), None);
+    let received = g.cities.get(c[2]).unwrap();
+    assert_eq!(religion::majority(received), Some(faith_id));
+    assert_eq!(received.religious_pressure[&original_faith], 10_000);
+    assert_eq!(received.religious_pressure[&faith_id], 20_600);
+    assert_eq!(received.religious_pressure_subunits[&faith_id], 2);
 }
 #[test]
 fn conquistador_stock_acquisition_upgrade_and_obsolete_effects() {

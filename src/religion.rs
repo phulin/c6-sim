@@ -208,23 +208,33 @@ fn majority_at_population(city: &City, population: u32) -> Option<ReligionId> {
         .find_map(|(&id, &n)| (n > population / 2).then_some(id))
 }
 
-fn empire_cities(game: &Game, actor: PlayerId) -> impl Iterator<Item = &City> {
+fn empire_cities(game: &Game, actor: PlayerId) -> impl Iterator<Item = (CityId, &City)> {
     game.players
         .get(actor)
         .into_iter()
         .flat_map(|player| &player.cities)
-        .filter_map(|id| game.cities.get(*id))
-        .filter(move |city| city.owner == actor)
+        .filter_map(|&id| game.cities.get(id).map(|city| (id, city)))
+        .filter(move |(_, city)| city.owner == actor)
 }
 
 /// Faith followed by strictly more than half of the player's currently owned cities.
 /// Separate from founded faith and from an individual religious unit's faith.
 pub fn empire_majority(game: &Game, actor: PlayerId) -> Option<ReligionId> {
+    empire_majority_with_secular_city(game, actor, None)
+}
+
+pub(crate) fn empire_majority_with_secular_city(
+    game: &Game,
+    actor: PlayerId,
+    secular_city: Option<CityId>,
+) -> Option<ReligionId> {
     let mut counts = BTreeMap::new();
     let mut total = 0;
-    for city in empire_cities(game, actor) {
+    for (id, city) in empire_cities(game, actor) {
         total += 1;
-        if let Some(religion) = majority(city) {
+        if secular_city != Some(id)
+            && let Some(religion) = majority(city)
+        {
             *counts.entry(religion).or_insert(0) += 1;
         }
     }
@@ -236,7 +246,7 @@ pub fn empire_majority(game: &Game, actor: PlayerId) -> Option<ReligionId> {
 pub(crate) fn has_empire_majority(game: &Game, actor: PlayerId, faith: ReligionId) -> bool {
     let mut matching = 0;
     let mut total = 0;
-    for city in empire_cities(game, actor) {
+    for (_, city) in empire_cities(game, actor) {
         total += 1;
         matching += usize::from(majority(city) == Some(faith));
     }
@@ -703,19 +713,61 @@ fn recompute_city_followers(
     secular: i32,
     before: Option<ReligionId>,
 ) -> Option<ReligionId> {
+    let population = game.cities.get(city).unwrap().population;
+    recompute_city_followers_from_population(game, city, secular, before, population)
+}
+
+fn recompute_city_followers_from_population(
+    game: &mut Game,
+    city: CityId,
+    secular: i32,
+    before: Option<ReligionId>,
+    previous_population: u32,
+) -> Option<ReligionId> {
     initialize_city_religion_status(game, city, before);
     let state = game.cities.get_mut(city).unwrap();
-    let previous = before.map(|id| (id, state.religion_followers.get(&id).copied().unwrap_or(0)));
+    let previous = majority_signal(state, before, previous_population);
     if recompute_with_secular(state, secular) {
         game.systems.religion.secular_pressure.insert(city, 50);
     }
     record_majority_transition(game, city, before);
-    let state = game.cities.get_mut(city).unwrap();
-    let status = state.religion_status.as_mut()?;
-    status.majority.filter(|&religion| {
-        previous != Some((religion, state.religion_followers[&religion]))
-            && status.initiated.insert(religion)
-    })
+    let state = game.cities.get(city).unwrap();
+    state.religion_status.as_ref()?;
+    let changed = previous != majority_signal(state, majority(state), state.population);
+    if changed {
+        crate::systems::retest_after_city_religion_changed(game, state.owner);
+    }
+    let status = game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .religion_status
+        .as_mut()
+        .unwrap();
+    status
+        .majority
+        .filter(|&religion| changed && status.initiated.insert(religion))
+}
+
+fn majority_signal(
+    city: &City,
+    majority: Option<ReligionId>,
+    population: u32,
+) -> (Option<ReligionId>, u32) {
+    let followers = if let Some(religion) = majority {
+        city.religion_followers.get(&religion).copied().unwrap_or(0)
+    } else {
+        city.religion_status
+            .as_ref()
+            .and_then(|status| status.secular_followers)
+            .unwrap_or_else(|| {
+                // Legacy snapshots omit followers with no religion.
+                city.religion_followers
+                    .values()
+                    .fold(population, |remaining, &n| remaining.saturating_sub(n))
+            })
+    };
+    (majority, followers)
 }
 
 fn initialize_city_religion_status(game: &mut Game, city: CityId, majority: Option<ReligionId>) {
@@ -736,6 +788,7 @@ fn initialize_city_religion_status(game: &mut Game, city: CityId, majority: Opti
     game.cities.get_mut(city).unwrap().religion_status = Some(CityReligionStatus {
         majority,
         initiated,
+        ..CityReligionStatus::default()
     });
 }
 
@@ -773,6 +826,38 @@ fn record_pressure_bucket(city: &mut City, religion: ReligionId) {
 }
 
 const PRESSURE_SCALE: i64 = 256;
+
+fn secular_pressure_raw(city: &City, whole: i32) -> i64 {
+    i64::from(whole.max(0)) * PRESSURE_SCALE
+        + i64::from(
+            city.religion_status
+                .as_ref()
+                .map_or(0, |status| status.secular_pressure_subunits),
+        )
+}
+
+fn set_secular_pressure_raw(city: &mut City, raw: i64) -> i32 {
+    let raw = raw.clamp(0, i64::from(i32::MAX) * PRESSURE_SCALE + PRESSURE_SCALE - 1);
+    city.religion_status
+        .as_mut()
+        .unwrap()
+        .secular_pressure_subunits = (raw % PRESSURE_SCALE) as u8;
+    (raw / PRESSURE_SCALE) as i32
+}
+
+fn pressure_needed_for_majority(city: &City, religion: Option<ReligionId>, secular: i32) -> i128 {
+    let secular = secular_pressure_raw(city, secular);
+    let total = i128::from(secular)
+        + city
+            .religious_pressure
+            .keys()
+            .map(|&faith| i128::from(pressure_raw(city, faith)))
+            .sum::<i128>();
+    let population = i128::from(city.population.max(1));
+    let even_population = (population + 1) & !1;
+    let own = religion.map_or(secular, |faith| pressure_raw(city, faith));
+    (total * even_population / population + 1 - i128::from(own)).max(0)
+}
 
 fn pressure_raw(city: &City, religion: ReligionId) -> i64 {
     let whole = city.religious_pressure.get(&religion).copied().unwrap_or(0);
@@ -896,7 +981,7 @@ struct PressureFollowers {
 }
 
 fn recompute_stock_followers(city: &mut City, secular: i32) -> bool {
-    let mut buckets: Vec<_> = std::iter::once((None, i64::from(secular.max(0)) * PRESSURE_SCALE))
+    let mut buckets: Vec<_> = std::iter::once((None, secular_pressure_raw(city, secular)))
         .chain(city.religious_pressure_order.iter().filter_map(|&id| {
             city.religious_pressure
                 .contains_key(&id)
@@ -920,6 +1005,8 @@ fn recompute_stock_followers(city: &mut City, secular: i32) -> bool {
         city.religious_pressure_subunits.clear();
         city.religious_pressure_order.clear();
         status.majority = None;
+        status.secular_followers = Some(0);
+        status.secular_pressure_subunits = 0;
         status.initiated.clear();
         return true;
     }
@@ -967,6 +1054,7 @@ fn recompute_stock_followers(city: &mut City, secular: i32) -> bool {
     status.majority = (assigned > 0 && incumbent.followers * 2 >= assigned)
         .then_some(incumbent.religion)
         .flatten();
+    status.secular_followers = Some(u32::try_from(buckets[0].followers).unwrap_or(u32::MAX));
     city.religion_followers = buckets
         .into_iter()
         .filter_map(|bucket| {

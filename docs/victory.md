@@ -22,7 +22,9 @@ At least one living rival is required. Accumulate more visiting tourists than th
 
 ## Religious
 
-Found the religion that holds a strict majority in more than half of the cities of every living major civilization. Each living major needs at least one city before the condition can pass, and the match needs at least two major civilizations. See [religion](culture.md#religion) for pressure and conversions.
+In Gathering Storm, a team needs a religion founded by one of its major civilizations to hold a strict majority of cities in each living opposing major civilization. Each opponent can follow a different teammate's religion. A teammate's religion still counts after that teammate is defeated. Count every held city toward the majority, including cities without a religion and cities with only a Pantheon. An opponent with zero cities blocks victory. At least two living major teams are required when the game receives a victory notification.
+
+The requirement starts silently. A change to a city's majority religion or its majority follower count refreshes the check for that city's current owner. A new or transferred city initially counts as secular during placement. A later religious change can refresh the new owner's check again. A Conquistador next to a transferring city can also trigger a check for the former owner before the transfer. Defeat removes the civilization from its opponents' requirements. Revival adds the civilization back and initializes a fresh check for the revived teammate. Victory requires a transition to a satisfied requirement at a check. When fewer than two living major teams remain, the game removes these requirements. If multiple teams qualify at the same check, the first registered team wins, represented by its lowest living major player ID. World Rankings show each founder's own religion against disclosed living majors. See [religion](culture.md#religion) for pressure and conversions.
 
 ## Diplomatic
 

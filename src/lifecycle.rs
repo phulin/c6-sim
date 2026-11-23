@@ -99,6 +99,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
             }
         }
         crate::systems::retest_domination_after_player_removed(game, owner);
+        crate::systems::retest_religion_after_player_change(game, owner);
     }
 }
 
@@ -383,6 +384,14 @@ impl CityTransfer {
     }
 
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) {
+        self.apply_transfer(rules, game, None);
+    }
+
+    pub(crate) fn apply_military_capture(self, rules: &Ruleset, game: &mut Game, population: u32) {
+        self.apply_transfer(rules, game, Some(population));
+    }
+
+    fn apply_transfer(self, rules: &Ruleset, game: &mut Game, conquest_population: Option<u32>) {
         let Self {
             city,
             old_owner,
@@ -390,18 +399,24 @@ impl CityTransfer {
             revive_recipient,
             normalization,
         } = self;
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
+        let stock_religion = stock
+            .then(|| crate::religion::prepare_stock_transfer_religion(rules, game, city, recipient))
+            .flatten();
         // The old City Center still counts for its original holder during a transfer.
         crate::systems::retest_domination_after_city_change(game);
-        if revive_recipient {
+        let revived = if revive_recipient {
             let player = game.players.get_mut(recipient).unwrap();
-            let restored_major = !player.alive && player.kind == PlayerKind::Major;
+            let revived = !player.alive;
             player.alive = true;
-            if restored_major {
+            if revived && player.kind == PlayerKind::Major {
                 crate::culture::settle_dominance(game);
             }
-        }
+            revived
+        } else {
+            false
+        };
         let air_bases = crate::air::city_transfer_bases(rules, game, city);
-        let stock = rules.id == crate::content::STOCK_RULESET_ID;
         if stock {
             crate::air::evacuate_destroyed_stock_bases(rules, game, &air_bases);
         }
@@ -461,6 +476,21 @@ impl CityTransfer {
         state.workforce = None;
         crate::diplomacy::refresh_stock_grievance_occupation(game, old_owner, recipient);
         crate::capital::city_gained(game, recipient, city);
+        if stock {
+            // Both secular placement pulses see the same city list and zero full
+            // religions in the replacement City Center until the old state is copied.
+            crate::systems::retest_after_city_religion_placement(game, city);
+            let state = game.cities.get_mut(city).unwrap();
+            let old_population = state.population;
+            if let Some(population) = conquest_population {
+                state.population = population;
+            }
+            if let Some(religion) = stock_religion {
+                religion.restore(game, city, conquest_population.is_some());
+            } else if conquest_population.is_some() {
+                crate::religion::on_population_changed(game, city, old_population);
+            }
+        }
         crate::systems::retest_domination_after_city_change(game);
         crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
         claim_territory(game, city, recipient, true);
@@ -517,6 +547,9 @@ impl CityTransfer {
         crate::district_pricing::refresh(rules, game, recipient);
         if crate::city_economy::uses_stored_workforce(rules) {
             crate::city_economy::assign_citizens(rules, game, city);
+        }
+        if revived {
+            crate::systems::retest_religion_after_player_change(game, recipient);
         }
     }
 }

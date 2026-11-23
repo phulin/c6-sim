@@ -157,7 +157,8 @@ fn advance_sequence(
 ) {
     let mut previous = actor;
     let mut voting_finished = voting_finished;
-    while !finish_if_no_surviving_majors(game, events) && !finish_after_pending_domination(game) {
+    while !finish_if_no_surviving_majors(game, events) && !finish_after_pending_stock_victory(game)
+    {
         let (next, round) =
             next_activation(game, previous).expect("a surviving major has an activation");
         let round = round || voting_finished;
@@ -173,14 +174,15 @@ fn advance_sequence(
                         return;
                     }
                     settle_semantic_effects(rules, game, events);
-                    if finish_after_pending_domination(game) {
+                    if finish_after_pending_stock_victory(game) {
                         return;
                     }
                 }
             }
             voting_finished = false;
             advance_round(rules, game, events);
-            if finish_if_no_surviving_majors(game, events) || finish_after_pending_domination(game)
+            if finish_if_no_surviving_majors(game, events)
+                || finish_after_pending_stock_victory(game)
             {
                 return;
             }
@@ -200,8 +202,8 @@ fn advance_sequence(
     }
 }
 
-fn finish_after_pending_domination(game: &mut Game) -> bool {
-    let Some(victory) = crate::systems::take_pending_domination(game) else {
+fn finish_after_pending_stock_victory(game: &mut Game) -> bool {
+    let Some(victory) = crate::systems::take_pending_stock_victory(game) else {
         return false;
     };
     if !game
@@ -318,7 +320,7 @@ fn begin_activation(
     events: &mut Vec<String>,
     compiled: Option<ActivationRules<'_, '_>>,
 ) -> bool {
-    if finish_after_pending_domination(game)
+    if finish_after_pending_stock_victory(game)
         || finish_at_activation(rules, game, actor, starts_round, events)
     {
         return true;
@@ -353,13 +355,13 @@ fn begin_activation(
     if let Some(victory) = science_victory
         && game.players.get(actor).unwrap().alive
     {
-        let _ = crate::systems::take_pending_domination(game);
+        let _ = crate::systems::take_pending_stock_victory(game);
         game.world.winner = Some(victory);
         game.phase = Phase::Finished;
         return true;
     }
     if finish_if_no_surviving_majors(game, events)
-        || finish_after_pending_domination(game)
+        || finish_after_pending_stock_victory(game)
         || finish_at_activation(rules, game, actor, false, events)
     {
         return true;

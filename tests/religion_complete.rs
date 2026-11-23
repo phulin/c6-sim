@@ -552,6 +552,7 @@ fn stock_partial_eviction_keeps_a_live_bucket_that_rounds_to_zero() {
     city.religion_status = Some(CityReligionStatus {
         majority: None,
         initiated: [rival].into(),
+        ..CityReligionStatus::default()
     });
     let plot = adjacent_only(&game, PlotId(11), PlotId(10));
     let unit = add_unit(&mut game, actor, plot, "missionary", Some(faith), 1);

@@ -2430,13 +2430,23 @@ fn combat(
                     };
                     let automatic_keep =
                         city.founder == attacker.owner && before_occupation == attacker.owner;
-                    let capture_conversion =
-                        crate::civilization::conquest::capture_conversion(rules, game, id, c);
+                    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+                    let capture_conversion = (!stock)
+                        .then(|| {
+                            crate::civilization::conquest::capture_conversion(rules, game, id, c)
+                        })
+                        .flatten();
+                    let population = crate::civilization::complete::conquest_population(
+                        rules,
+                        game,
+                        attacker.owner,
+                        old_population,
+                    );
                     let fortification_capture =
                         crate::fortifications::capture_plan(rules, game, c, attacker.owner);
                     // Combat changes HP and outer-defense damage, leaving
                     // ownership, infrastructure and investments intact.
-                    transfer.apply(rules, game);
+                    transfer.apply_military_capture(rules, game, population);
                     crate::fortifications::military_aftermath(rules, game, &fortification_capture);
                     crate::fortifications::defeat_city_occupants(
                         rules,
@@ -2446,12 +2456,6 @@ fn combat(
                         &fortification_capture.old_site_plots,
                         &attacking_killer,
                         events,
-                    );
-                    let population = crate::civilization::complete::conquest_population(
-                        rules,
-                        game,
-                        attacker.owner,
-                        old_population,
                     );
                     let city = game.cities.get_mut(c).unwrap();
                     city.hp = 100;
@@ -2476,7 +2480,9 @@ fn combat(
                         before_occupation,
                     );
                     assign_citizens(rules, game, c);
-                    normalize_followers(game, c, old_population);
+                    if !stock {
+                        normalize_followers(game, c, old_population);
+                    }
                     advance = true;
                     crate::civilization::conquest::on_military_city_capture(rules, game, id, c);
                     if let Some(conversion) = capture_conversion {

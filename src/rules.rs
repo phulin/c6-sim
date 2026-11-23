@@ -237,7 +237,7 @@ pub struct UnitDef {
     /// Non-stacking combat bonus for a living same-owner Religious-class unit nearby.
     #[serde(default)]
     pub religious_support_strength: Option<ReligiousSupportStrength>,
-    /// Military captures with this unit on/adjacent convert to its owner's current empire faith.
+    /// Adjacent city transfers can add pressure for the receiving civilization's majority faith.
     #[serde(default)]
     pub converts_captured_city: bool,
     /// Water-to-land steps have zero movement price; embarkation is unaffected.
