@@ -211,7 +211,20 @@ fn stock_plot_rules_apply_in_city_context_and_follow_terrain_improvements_and_op
         );
     }
 
-    game.districts.get_mut(district).unwrap().pillaged = true;
+    let district_state = game.districts.get_mut(district).unwrap();
+    district_state.pillaged = true;
+    assert_eq!(
+        ordinary::ordinary_building_plot_yields(&rules, &game, city, coast),
+        Yields {
+            food: 0,
+            ..coast_bonus
+        }
+    );
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .pillage_all();
     assert_eq!(
         ordinary::ordinary_building_plot_yields(&rules, &game, city, coast),
         Yields::ZERO
@@ -322,7 +335,7 @@ fn installed_definitions_control_custom_replacements_and_operation_without_rng()
     assert_eq!(ordinary::ordinary_building_housing(&rules, &game, city), 5);
     game.districts.get_mut(district).unwrap().pillaged = true;
     assert_eq!(ordinary::building_effects(&rules, &game, city).count(), 0);
-    assert_eq!(ordinary::ordinary_building_housing(&rules, &game, city), 0);
+    assert_eq!(ordinary::ordinary_building_housing(&rules, &game, city), 5);
     game.districts.get_mut(district).unwrap().pillaged = false;
     game.districts
         .get_mut(district)
@@ -330,6 +343,7 @@ fn installed_definitions_control_custom_replacements_and_operation_without_rng()
         .buildings
         .pillage_all();
     assert_eq!(ordinary::building_effects(&rules, &game, city).count(), 0);
+    assert_eq!(ordinary::ordinary_building_housing(&rules, &game, city), 0);
     assert_eq!(serde_json::to_value(&game).unwrap()["rng"], before_rng);
 }
 
@@ -430,7 +444,7 @@ fn monument_base_and_conditional_culture_follow_loyalty_and_operation() {
     );
 
     game.districts.get_mut(district).unwrap().pillaged = true;
-    assert_eq!(city_building_modifiers(&rules, &game, city).count(), 0);
+    assert_eq!(city_building_modifiers(&rules, &game, city).count(), 1);
     game.districts.get_mut(district).unwrap().pillaged = false;
     game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Placed;
     assert_eq!(city_building_modifiers(&rules, &game, city).count(), 0);
@@ -881,8 +895,26 @@ fn stock_regional_amenities_follow_district_range_base_and_current_ownership() {
     game.districts.get_mut(water_park).unwrap().construction = ConstructionStatus::Placed;
     assert_eq!(
         ordinary::ordinary_building_amenities(&rules, &game, target),
+        2
+    );
+    for key in ["zoo", "stadium"] {
+        game.districts
+            .get_mut(entertainment)
+            .unwrap()
+            .buildings
+            .set_pillaged(key, true);
+    }
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, target),
         0
     );
+    for key in ["zoo", "stadium"] {
+        game.districts
+            .get_mut(entertainment)
+            .unwrap()
+            .buildings
+            .set_pillaged(key, false);
+    }
     game.districts.get_mut(entertainment).unwrap().pillaged = false;
     game.districts.get_mut(water_park).unwrap().construction = ConstructionStatus::Complete;
 

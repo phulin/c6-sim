@@ -184,6 +184,16 @@ fn stockpile_rounds_each_capacity_effect_and_trims_available_stock_at_end_turn()
         sim.game.districts.get_mut(district).unwrap().pillaged = true;
         assert_eq!(
             resource_stockpile_capacity(&sim.rules, &sim.game, actor),
+            cap
+        );
+        sim.game
+            .districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .pillage_all();
+        assert_eq!(
+            resource_stockpile_capacity(&sim.rules, &sim.game, actor),
             base
         );
         unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);

@@ -83,10 +83,7 @@ pub(crate) enum HousingEffect<'a> {
     FreshwaterMinimum,
     MayabWaterAdjustment,
     CoastalTrait(i32),
-    CoastalBuilding {
-        amount: i32,
-        building: &'a str,
-    },
+    CoastalBuilding(i32),
     GovernmentInfrastructure {
         amount: i32,
         source: CityId,
@@ -154,12 +151,7 @@ impl<'a> HousingEvaluator<'a, '_> {
                 -(self.water.whole() - WaterHousing::Dry.whole()).max(0)
             }
             CoastalTrait(amount) if self.neighboring_water => amount,
-            CoastalBuilding { amount, building }
-                if self.neighboring_coast
-                    && has_building(self.rules, self.game, self.city_id, building) =>
-            {
-                amount
-            }
+            CoastalBuilding(amount) if self.neighboring_coast => amount,
             GovernmentInfrastructure {
                 amount,
                 source,
@@ -327,7 +319,7 @@ fn sources(evaluation: &mut HousingEvaluator<'_, '_>) {
                 },
             );
         }
-        for key in district.operating_buildings() {
+        for key in district.intact_buildings() {
             if let Some(definition) = rules.buildings.get(key) {
                 evaluation.add(
                     HousingSource::Building(id, key),

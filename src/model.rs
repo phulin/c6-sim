@@ -608,6 +608,14 @@ impl District {
             .into_iter()
             .flatten()
     }
+
+    /// Installed buildings that supply their own information and modifiers.
+    pub(crate) fn intact_buildings(&self) -> impl Iterator<Item = &Key> {
+        crate::production::district_completed(self)
+            .then(|| self.buildings.unpillaged())
+            .into_iter()
+            .flatten()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -632,8 +640,8 @@ impl BuildingEntry {
     }
 }
 
-/// The district owns all installed buildings in content-key order. The
-/// district's own pillage flag suspends operation without changing this inventory.
+/// The district owns all installed buildings in content-key order.
+/// Each installed building has its own pillage status.
 #[derive(Clone, Default)]
 pub struct BuildingInventory(InstalledBuildings);
 

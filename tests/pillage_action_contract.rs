@@ -351,6 +351,179 @@ fn direct_pillage_marks_a_defensible_district_without_damaging_its_buildings() {
 }
 
 #[test]
+fn direct_encampment_pillage_keeps_intact_barracks_economy() {
+    use c6_sim::{city_economy, culture::Class, query};
+
+    let rules = Arc::new(stock_ruleset());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    for (_, player) in sim.game.players.iter_mut() {
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    sim.execute(ACTOR, EngineCommand::EndTurn).unwrap();
+    let founding = sim
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .unwrap();
+    sim.execute(
+        ENEMY,
+        EngineCommand::FoundCity {
+            settler: founding.settler,
+            name: founding.suggested_name,
+        },
+    )
+    .unwrap();
+    let city = sim.game.players.get(ENEMY).unwrap().cities[0];
+    let site = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            let tile = sim.game.board.get(plot).unwrap();
+            tile.district.is_none()
+                && matches!(tile.terrain, Terrain::Grassland | Terrain::Plains)
+                && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
+        })
+        .unwrap();
+    let fortification = c6_sim::fortifications::DistrictFortification::default();
+    let encampment = sim.game.districts.insert(District {
+        city,
+        plot: site,
+        kind: "encampment".into(),
+        buildings: ["barracks".into()].into(),
+        fortification: Some(fortification.clone()),
+        ..Default::default()
+    });
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(encampment);
+    sim.game.board.get_mut(site).unwrap().district = Some(encampment);
+    sim.execute(
+        ENEMY,
+        EngineCommand::SetProduction {
+            city,
+            production: Production::Unit("scout".into()),
+        },
+    )
+    .unwrap();
+
+    let economy = |sim: &Simulator| {
+        let rules = &sim.rules;
+        let game = &sim.game;
+        (
+            query::city_yields(rules, game, city).production,
+            query::housing(rules, game, city),
+            c6_sim::culture::city_great_people_points(rules, game, city)[&Class::General],
+            city_economy::specialist_slots(rules, game, encampment),
+        )
+    };
+    let income = |sim: &mut Simulator| {
+        let old_actor = sim.game.active_player;
+        sim.game.active_player = ENEMY;
+        let net = sim
+            .player_view()
+            .unwrap()
+            .diplomatic_terms_budget()
+            .net_income;
+        sim.game.active_player = old_actor;
+        net
+    };
+    let whole = economy(&sim);
+    let whole_income = income(&mut sim);
+    assert_eq!(whole.2, 200);
+    assert_eq!(whole.3, 1);
+
+    sim.execute(ENEMY, EngineCommand::EndTurn).unwrap();
+    sim.game.diplomacy.relation_mut(ACTOR, ENEMY).at_war = true;
+    let pillager = add_unit(&mut sim.game, ACTOR, "warrior", site);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        ACTOR,
+        tactical(Command::Pillage {
+            unit: pillager,
+            target: PillageTarget::District,
+        }),
+    )
+    .unwrap();
+    let saved = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &saved).unwrap();
+    let district = sim.game.districts.get(encampment).unwrap();
+    assert!(district.pillaged);
+    assert_eq!(
+        district.buildings.status("barracks"),
+        Some(BuildingStatus::Intact)
+    );
+    assert_eq!(district.fortification, Some(fortification));
+    let intact = economy(&sim);
+    let intact_income = income(&mut sim);
+    assert_eq!(intact, (whole.0, whole.1, 100, 0));
+    assert_eq!(intact_income - whole_income, 100);
+    assert_eq!(
+        tactics::training_experience_percent(&sim.rules, &sim.game, city, "warrior"),
+        25
+    );
+    assert_eq!(
+        c6_sim::ordinary_content::resource_stockpile_capacity(&sim.rules, &sim.game, ENEMY),
+        60
+    );
+
+    let mut damaged = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &saved).unwrap();
+    let district = damaged.game.districts.get_mut(encampment).unwrap();
+    district.buildings.set_pillaged("barracks", true);
+    let barracks_pillaged = economy(&damaged);
+    assert_eq!(barracks_pillaged, (intact.0 - 100, intact.1 - 1, 0, 0));
+    assert_eq!(income(&mut damaged) - intact_income, 100);
+    assert_eq!(
+        tactics::training_experience_percent(&damaged.rules, &damaged.game, city, "warrior"),
+        0
+    );
+    assert_eq!(
+        c6_sim::ordinary_content::resource_stockpile_capacity(&damaged.rules, &damaged.game, ENEMY),
+        50
+    );
+
+    let gold_before = sim.game.players.get(ENEMY).unwrap().gold;
+    for (state, status) in [
+        (&mut sim, BuildingStatus::Intact),
+        (&mut damaged, BuildingStatus::Pillaged),
+    ] {
+        state.execute(ACTOR, EngineCommand::EndTurn).unwrap();
+        let view = state.player_view().unwrap();
+        let district = view.owned_district(encampment).unwrap();
+        assert!(district.pillaged);
+        assert_eq!(district.buildings.status("barracks"), Some(status));
+    }
+    assert_eq!(
+        sim.game.players.get(ENEMY).unwrap().gold - gold_before,
+        intact_income as i32
+    );
+    assert_eq!(
+        damaged.game.players.get(ENEMY).unwrap().gold - sim.game.players.get(ENEMY).unwrap().gold,
+        100
+    );
+}
+
+#[test]
 fn direct_pillage_breaks_worship_building_cost_ties_in_definition_order() {
     let mut sim = fixture();
     let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);

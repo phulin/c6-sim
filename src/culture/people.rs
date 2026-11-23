@@ -3931,19 +3931,17 @@ pub fn city_great_people_points(
         }
     }
     for id in &c.districts {
-        let Some(d) = game
-            .districts
-            .get(*id)
-            .filter(|d| crate::production::district_operational(d))
-        else {
+        let Some(d) = game.districts.get(*id) else {
             continue;
         };
-        if let Some(def) = rules.districts.get(d.kind.as_str()) {
+        if crate::production::district_operational(d)
+            && let Some(def) = rules.districts.get(d.kind.as_str())
+        {
             for (class, n) in &def.great_people_points {
                 *points.entry(*class).or_default() += n + oracle;
             }
         }
-        for key in d.operating_buildings() {
+        for key in d.intact_buildings() {
             if let Some(def) = rules.buildings.get(key) {
                 for (class, n) in &def.great_people_points {
                     *points.entry(*class).or_default() += n;

@@ -219,16 +219,17 @@ fn non_luxury_amenities_with_modifiers(
     let mut total =
         city.amenities_bonus + 2 * i32::from(crate::capital::has_operational_palace(game, city_id));
     for id in &city.districts {
-        if let Some(d) = game.districts.get(*id)
-            && crate::production::district_operational(d)
-        {
+        let Some(d) = game.districts.get(*id) else {
+            continue;
+        };
+        if crate::production::district_operational(d) {
             total += rules
                 .districts
                 .get(d.kind.as_str())
                 .map_or(0, |d| d.amenities);
-            for b in d.operating_buildings() {
-                total += rules.buildings.get(b).map_or(0, |b| b.amenities);
-            }
+        }
+        for b in d.intact_buildings() {
+            total += rules.buildings.get(b).map_or(0, |b| b.amenities);
         }
     }
     for p in &city.territory {
@@ -719,7 +720,7 @@ pub(crate) fn owner_gold_maintenance(rules: &Ruleset, game: &Game, owner: Player
             {
                 maintenance = maintenance.saturating_add(definition.maintenance);
             }
-            for key in district.buildings.unpillaged() {
+            for key in district.intact_buildings() {
                 let Some(definition) = rules.buildings.get(key) else {
                     continue;
                 };
@@ -963,30 +964,31 @@ fn city_yield_inputs<'a>(
     let mut additions = CityYieldAdditions::default();
     additions += crate::city_economy::population_yields(c.population);
     for id in &c.districts {
-        if let Some(d) = game.districts.get(*id)
-            && crate::production::district_operational(d)
-        {
-            if let Some(def) = rules.districts.get(d.kind.as_str()) {
+        let Some(d) = game.districts.get(*id) else {
+            continue;
+        };
+        let operational = crate::production::district_operational(d);
+        let district = rules.districts.get(d.kind.as_str());
+        if operational {
+            if let Some(def) = district {
                 additions += def.base_yields;
             }
             additions += district_adjacency(rules, game, d.plot, &d.kind);
-            for b in d.operating_buildings() {
-                if let Some(def) = rules.buildings.get(b) {
-                    let family = rules
-                        .unique_content
-                        .get(d.kind.as_str())
-                        .and_then(|u| u.replaces.as_deref())
-                        .unwrap_or(&d.kind);
-                    if let Some(district) = rules.districts.get(d.kind.as_str()) {
-                        additions += district.building_bonus_yields;
-                    }
-                    additions += apply_yield_percent(
-                        def.yields,
-                        crate::ordinary_content::building_yield_percent(
-                            rules, game, d.city, family,
-                        ),
-                    );
+        }
+        let family = rules
+            .unique_content
+            .get(d.kind.as_str())
+            .and_then(|u| u.replaces.as_deref())
+            .unwrap_or(&d.kind);
+        for b in d.intact_buildings() {
+            if let Some(def) = rules.buildings.get(b) {
+                if operational && let Some(district) = district {
+                    additions += district.building_bonus_yields;
                 }
+                additions += apply_yield_percent(
+                    def.yields,
+                    crate::ordinary_content::building_yield_percent(rules, game, d.city, family),
+                );
             }
         }
     }
@@ -2252,20 +2254,12 @@ pub(crate) fn modifiers<'a>(
         matches!(m.target, Target::Player | Target::Unit)
             || city.is_some_and(|requested| requested.plot == source.plot)
     };
-    for (_, source) in game.cities.iter().filter(|(_, c)| c.owner == owner) {
+    for (id, source) in game.cities.iter().filter(|(_, c)| c.owner == owner) {
         result.extend(source.modifiers.iter().filter(|m| relevant(source, m)));
-        for id in &source.districts {
-            if let Some(d) = game
-                .districts
-                .get(*id)
-                .filter(|d| crate::production::district_operational(d))
-            {
-                for key in d.operating_buildings() {
-                    if let Some(b) = rules.buildings.get(key) {
-                        result.extend(b.modifiers.iter().filter(|m| relevant(source, m)));
-                    }
-                }
-            }
+        for (_, _, _, building) in
+            crate::ordinary_content::intact_building_definitions(rules, game, id)
+        {
+            result.extend(building.modifiers.iter().filter(|m| relevant(source, m)));
         }
     }
     for (kind, id) in game.world.operational_wonders() {
@@ -3779,6 +3773,16 @@ mod tests {
             assert_eq!(actual, expected);
         }
         game.districts.get_mut(stadium).unwrap().pillaged = true;
+        assert_eq!(environment::city_amenities(&rules, &game, second), 2);
+        game.cities.get_mut(shared_source).unwrap().production = None;
+        assert_eq!(environment::city_amenities(&rules, &game, second), 0);
+        game.districts
+            .get_mut(stadium)
+            .unwrap()
+            .buildings
+            .set_pillaged("stadium", true);
+        game.cities.get_mut(shared_source).unwrap().production =
+            Some(Production::Project("industrial_zone_logistics".into()));
         assert_eq!(environment::city_amenities(&rules, &game, second), 0);
     }
 }

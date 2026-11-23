@@ -434,15 +434,32 @@ pub(crate) fn operating_building_definitions<'a>(
     game: &'a Game,
     city: CityId,
 ) -> impl Iterator<Item = (DistrictId, PlotId, &'a str, &'a BuildingDef)> + 'a {
+    building_definitions(rules, game, city, |district| !district.pillaged)
+}
+
+pub(crate) fn intact_building_definitions<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+) -> impl Iterator<Item = (DistrictId, PlotId, &'a str, &'a BuildingDef)> + 'a {
+    building_definitions(rules, game, city, |_| true)
+}
+
+fn building_definitions<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+    district_filter: impl Fn(&District) -> bool + 'a,
+) -> impl Iterator<Item = (DistrictId, PlotId, &'a str, &'a BuildingDef)> + 'a {
     game.cities
         .get(city)
         .into_iter()
         .flat_map(|c| c.districts.iter())
         .filter_map(|&id| Some((id, game.districts.get(id)?)))
-        .filter(move |(_, district)| district.city == city)
+        .filter(move |(_, district)| district.city == city && district_filter(district))
         .flat_map(|(id, district)| {
             district
-                .operating_buildings()
+                .intact_buildings()
                 .map(move |key| (id, district.plot, key))
         })
         .filter_map(|(id, plot, key)| Some((id, plot, key.as_str(), rules.buildings.get(key)?)))
@@ -635,16 +652,13 @@ pub(crate) fn ordinary_building_housing_sources(
 ) {
     use crate::query::housing::{HousingEffect, HousingSource};
     for (_, _, key, definition) in
-        operating_building_definitions(evaluation.rules, evaluation.game, evaluation.city_id)
+        intact_building_definitions(evaluation.rules, evaluation.game, evaluation.city_id)
     {
         for &effect in &definition.effects {
             if let CoastalCityHousing(amount) = effect {
                 evaluation.add(
                     HousingSource::BuildingAbility(key),
-                    HousingEffect::CoastalBuilding {
-                        amount,
-                        building: key,
-                    },
+                    HousingEffect::CoastalBuilding(amount),
                 );
             }
         }
@@ -658,8 +672,9 @@ pub fn ordinary_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -
 }
 
 pub(crate) fn local_luxury_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let per_type: i32 = building_effects(rules, game, city)
-        .filter_map(|effect| match effect {
+    let per_type: i32 = intact_building_definitions(rules, game, city)
+        .flat_map(|(_, _, _, definition)| &definition.effects)
+        .filter_map(|effect| match *effect {
             AmenitiesPerLocalLuxuryType(amount) => Some(amount),
             _ => None,
         })
@@ -732,12 +747,13 @@ pub fn building_tourism(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 pub fn resource_stockpile_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     let speed = crate::environment::speed_percent(game);
     let scale = |amount| crate::unit_economy::scale_standard_amount(amount, speed);
-    // Each operating building adds its own rounded amount to the base stockpile.
+    // Each intact building adds its own rounded amount to the base stockpile.
     game.cities
         .iter()
         .filter(|(_, c)| c.owner == actor)
-        .flat_map(|(id, _)| building_effects(rules, game, id))
-        .filter_map(|effect| match effect {
+        .flat_map(|(id, _)| intact_building_definitions(rules, game, id))
+        .flat_map(|(_, _, _, definition)| &definition.effects)
+        .filter_map(|effect| match *effect {
             ResourceStockpileCapacity(amount) => Some(scale(amount)),
             _ => None,
         })

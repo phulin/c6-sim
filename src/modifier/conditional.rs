@@ -16,8 +16,8 @@ use crate::{
     },
     ordinary_content::{
         BuildingEffect, CityCondition, POWERED_AMENITY_BUILDINGS, PolicyEffect, TourismSource,
-        WonderEffect, active_policy_definitions, city_condition, operating_building_definitions,
-        public_transportation_yield_rules,
+        WonderEffect, active_policy_definitions, city_condition, intact_building_definitions,
+        operating_building_definitions, public_transportation_yield_rules,
     },
     rules::{BuildingDef, Domain, ResourceClass, Ruleset, UnitClass, UnitDef, WonderDef},
     yields::Yields,
@@ -2628,7 +2628,7 @@ pub(crate) struct BuildingTrainingExperience {
     pub total: i64,
 }
 
-/// Collect instruction once per family, using the strongest operating family member's total.
+/// Collect instruction once per family, using the strongest intact family member's total.
 pub(crate) fn building_training_experience_sources(
     rules: &Ruleset,
     game: &Game,
@@ -2644,7 +2644,7 @@ pub(crate) fn building_training_experience_sources(
         definition,
     };
     let mut families = BTreeMap::<_, BuildingTrainingExperience>::new();
-    for (_, _, building, definition) in operating_building_definitions(rules, game, city) {
+    for (_, _, building, definition) in intact_building_definitions(rules, game, city) {
         let mut amounts = definition
             .modifier_rules
             .iter()
@@ -2739,7 +2739,7 @@ fn local_building_modifiers<'a>(
     powered: impl Fn() -> bool + 'a,
 ) -> impl Iterator<Item = BuildingModifier<'a>> + 'a {
     let facts = RecipientFacts::resolve(rules, game, Recipient::City(city));
-    operating_building_definitions(rules, game, city)
+    intact_building_definitions(rules, game, city)
         .flat_map(|(district, plot, building, definition)| {
             definition
                 .modifier_rules
@@ -2814,7 +2814,7 @@ fn regional_building_sources<'a>(
         .iter()
         .filter(move |(_, city)| city.owner == owner)
         .flat_map(move |(city, _)| {
-            operating_building_definitions(rules, game, city).flat_map(
+            intact_building_definitions(rules, game, city).flat_map(
                 move |(_, plot, building, definition)| {
                     regional_building_values(definition).map(move |value| RegionalBuildingSource {
                         city,
@@ -3063,7 +3063,7 @@ impl<'a> PoweredBuildingAmenities<'a> {
             {
                 continue;
             }
-            for key in district.operating_buildings() {
+            for key in district.intact_buildings() {
                 let Some(building) = buildings
                     .entry(key.as_str())
                     .or_insert_with(|| powered_amenity_building(self.rules, key))
@@ -3136,7 +3136,7 @@ pub(crate) enum PlotBuildingEffect {
     Yields(Yields),
 }
 
-/// Visit each operating city building once, in district and building order.
+/// Visit Building plot modifiers in district and building order.
 pub(crate) fn plot_building_effects<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -3144,7 +3144,7 @@ pub(crate) fn plot_building_effects<'a>(
     plot: PlotId,
 ) -> impl Iterator<Item = PlotBuildingEffect> + 'a {
     let facts = RecipientFacts::resolve(rules, game, Recipient::Plot { city, plot });
-    operating_building_definitions(rules, game, city).flat_map(move |(_, source, _, definition)| {
+    intact_building_definitions(rules, game, city).flat_map(move |(_, source, _, definition)| {
         let facts = facts.clone();
         let legacy = definition
             .effects
