@@ -795,13 +795,15 @@ mod tests {
             add_unit(&mut game, actor, "warrior", PlotId(59));
             let target_plot = PlotId(74);
             let target = if barbarian_target {
-                scout(&mut game, owner, "scout", target_plot)
+                scout(&mut game, owner, "tank", target_plot)
             } else {
                 let rival = PlayerId(1);
                 game.diplomacy.relation_mut(actor, rival).at_war = true;
-                add_unit(&mut game, rival, "scout", target_plot)
+                add_unit(&mut game, rival, "tank", target_plot)
             };
-            game.units.get_mut(target).unwrap().hp = 1;
+            // The strike still damages its target when interception destroys the bomber.
+            let target_hp = if intercepted { 100 } else { 1 };
+            game.units.get_mut(target).unwrap().hp = target_hp;
             if intercepted {
                 game.units.get_mut(attacker).unwrap().hp = 1;
                 scout(&mut game, owner, "anti_air_gun", PlotId(73));
@@ -821,6 +823,9 @@ mod tests {
             .unwrap();
             assert_eq!(sim.game.units.contains(attacker), !intercepted);
             assert_eq!(sim.game.units.contains(target), intercepted);
+            if intercepted {
+                assert!(sim.game.units.get(target).unwrap().hp < target_hp);
+            }
             assert_eq!(sim.game.world.camps[&CAMP].scouting.boldness, expected);
         }
     }
