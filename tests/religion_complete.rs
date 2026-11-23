@@ -2125,7 +2125,9 @@ fn divine_inspiration_counts_local_completed_wonders_after_capture() {
         beliefs: ["divine_inspiration".into()].into(),
         ..Default::default()
     });
-    game.cities.get_mut(city).unwrap().religion_followers = [(religion, 4)].into();
+    let state = game.cities.get_mut(city).unwrap();
+    state.religious_pressure = [(religion, 2_000)].into();
+    religion::recompute_followers(state);
     game.cities.get_mut(other).unwrap().religion_followers = [(religion, 4)].into();
     let planned = game.board.neighbors(PlotId(10))[0];
     game.world.wonder_sites.insert(

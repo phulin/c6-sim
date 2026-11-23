@@ -1655,12 +1655,16 @@ fn work_ethic_uses_local_followers_after_capture_and_dharma_applies_once() {
     let faith = add_faith(&mut game, "Work Ethic");
     let duplicate = add_faith(&mut game, "Also Work Ethic");
     let production = |game: &Game| religion::city_yields(&rules, game, city).production;
-    game.cities.get_mut(city).unwrap().religion_followers = [(faith, 3)].into();
+    let state = game.cities.get_mut(city).unwrap();
+    state.religious_pressure = [(faith, 600)].into();
+    religion::recompute_followers(state);
     assert_eq!(production(&game), 100);
 
     c6_sim::engine::transfer_city(&rules, &mut game, city, captor).unwrap();
     assert_eq!(production(&game), 100);
-    game.cities.get_mut(city).unwrap().religion_followers = [(faith, 1), (duplicate, 1)].into();
+    let state = game.cities.get_mut(city).unwrap();
+    state.religious_pressure = [(faith, 100), (duplicate, 100)].into();
+    religion::recompute_followers(state);
     assert_eq!(production(&game), 0);
 
     let player = game.players.get_mut(captor).unwrap();
