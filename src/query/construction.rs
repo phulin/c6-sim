@@ -3715,18 +3715,23 @@ pub(crate) fn stock_purchase_deployment_available(
                         }
                 }))
     };
-    stock_military_districts(game, city, definition.domain).any(|district| {
-        !district.pillaged
-            && !city
-                .districts
-                .iter()
-                .filter_map(|id| game.districts.get(*id))
-                .find(|first| first.kind == district.kind)
-                .is_some_and(|first| {
-                    stock_enemy_occupies(rules, game, city.owner, first.plot, |_| true)
-                })
-            && free(district.plot)
-    }) || (stock_surface_center(game, city, definition.domain) && free(city.plot))
+    if definition.melee > 0
+        && stock_military_districts(game, city, definition.domain).any(|district| {
+            !district.pillaged
+                && !city
+                    .districts
+                    .iter()
+                    .filter_map(|id| game.districts.get(*id))
+                    .find(|first| first.kind == district.kind)
+                    .is_some_and(|first| {
+                        stock_enemy_occupies(rules, game, city.owner, first.plot, |_| true)
+                    })
+                && free(district.plot)
+        })
+    {
+        return true;
+    }
+    stock_surface_center(game, city, definition.domain) && free(city.plot)
 }
 
 fn stock_recruitment_plot(rules: &Ruleset, game: &Game, city: &City, key: &str) -> Option<PlotId> {
@@ -3751,20 +3756,24 @@ fn stock_recruitment_plot(rules: &Ruleset, game: &Game, city: &City, key: &str) 
         stock_plot_occupants(rules, game, plot)
             .any(|(_, _, other)| other.formation_class() == definition.formation_class())
     };
-    // Later eligible districts replace earlier choices. A Center fallback ends the scan.
-    let mut site = None;
+    // Each eligible district may replace the tentative site or select the City Center.
+    let mut site = city.plot;
     for district in preferred {
-        if center_valid
+        site = if center_valid
             && occupied(district.plot)
             && !occupied(city.plot)
             && (definition.domain != Domain::Sea || stock_naval_center(game, city, true))
         {
-            return center;
-        }
-        site = Some(district.plot);
+            city.plot
+        } else {
+            district.plot
+        };
     }
-    let Some(plot) = site else { return center };
-    stock_recruitment_terrain(game, plot, definition.domain).then_some(plot)
+    if site == city.plot {
+        center
+    } else {
+        stock_recruitment_terrain(game, site, definition.domain).then_some(site)
+    }
 }
 
 pub(crate) struct UnitDeployment {

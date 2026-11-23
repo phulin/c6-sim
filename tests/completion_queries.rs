@@ -2316,7 +2316,7 @@ fn land_combat_purchases_follow_the_live_encampment_and_city_center_slots() {
 }
 
 #[test]
-fn stock_recruitment_uses_last_encampment_until_one_sends_it_to_the_center() {
+fn later_military_districts_override_the_tentative_site_or_city_center() {
     use c6_sim::{Command, Simulator, engine::Currency};
 
     let (rules, mut game, actor, city) = construction_fixture();
@@ -2345,8 +2345,50 @@ fn stock_recruitment_uses_last_encampment_until_one_sends_it_to_the_center() {
     let unit = sim.game.units.ids().next().unwrap();
     assert_eq!(sim.game.units.get(unit).unwrap().plot, last);
     sim.game.units.get_mut(unit).unwrap().plot = first;
+    sim.execute(actor, command.clone()).unwrap();
+    assert_eq!(sim.game.units.get(UnitId(unit.0 + 1)).unwrap().plot, last);
+    let reserve = sim.game.board.neighbors(center)[0];
+    sim.game.units.get_mut(unit).unwrap().plot = reserve;
     sim.execute(actor, command).unwrap();
-    assert_eq!(sim.game.units.get(UnitId(unit.0 + 1)).unwrap().plot, center);
+    assert_eq!(sim.game.units.get(UnitId(unit.0 + 2)).unwrap().plot, center);
+}
+
+#[test]
+fn civilian_purchase_preflight_requires_a_free_city_center_slot() {
+    use c6_sim::{Command, Simulator, engine::Currency};
+
+    let (rules, mut game, actor, city) = construction_fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    let district = game
+        .board
+        .ids()
+        .find(|&plot| game.board.distance(center, plot) == Some(2))
+        .unwrap();
+    add_deployment_district(&mut game, city, district, "encampment");
+    let blocker = game.units.insert(Unit {
+        owner: actor,
+        kind: "builder".into(),
+        plot: center,
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(blocker);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let purchase = Command::Purchase {
+        city,
+        item: Production::Unit("builder".into()),
+        currency: Currency::Gold,
+    };
+    assert!(sim.player_view().unwrap().allows(&purchase).unwrap());
+    let before = sim.snapshot_json().unwrap();
+    assert!(matches!(
+        sim.execute(actor, purchase),
+        Err(c6_sim::engine::Error::Invalid(reason)) if reason == "no room for purchased unit"
+    ));
+    assert_eq!(sim.snapshot_json().unwrap(), before);
 }
 
 #[test]
