@@ -983,7 +983,7 @@ fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_e
 }
 
 #[test]
-fn mission_definition_pillage_scales_and_anarchy_filters_real_command_income() {
+fn mission_definition_pillage_scales_and_credits_faith_during_anarchy() {
     for anarchy in [false, true] {
         for (renamed, amount, raid) in [(false, 25, false), (true, 40, false), (true, 40, true)] {
             let (mut r, mut g, c) = scenario();
@@ -1049,10 +1049,7 @@ fn mission_definition_pillage_scales_and_anarchy_filters_real_command_income() {
                     .unwrap()
                     .pillaged
             );
-            assert_eq!(
-                s.game.players.get(A).unwrap().faith - before,
-                if anarchy { 0 } else { expected }
-            );
+            assert_eq!(s.game.players.get(A).unwrap().faith - before, expected);
             assert_eq!(s.game.rng, rng);
             let mut removed = (*s.rules).clone();
             removed.improvements.get_mut(kind).unwrap().pillage_reward = None;

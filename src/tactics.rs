@@ -636,7 +636,7 @@ fn pillage_movement_cost(game: &Game, unit: UnitId) -> crate::MovementPoints {
 struct InfrastructurePillage {
     damage: InfrastructureDamage,
     family: Key,
-    reward: pillage::Reward,
+    reward: Plunder,
 }
 
 struct PillageEffects {
@@ -673,18 +673,21 @@ fn finish_pillage(
     u.mark_activity();
     u.movement = u.movement.spend(effects.movement_cost);
     let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &pillage.family);
-    let (mut reward, healing) =
-        pillage
-            .reward
-            .scale(rules, game, actor, pillage.damage.district_target());
+    let (mut reward, healing) = pillage::scale_reward(
+        rules,
+        game,
+        actor,
+        pillage.reward,
+        pillage.damage.district_target(),
+    );
     reward += bonus;
     crate::civilization::enkidu::share_plunder(rules, game, effects.shared, reward, healing);
-    let p = game.players.get_mut(actor).unwrap();
-    p.add_generated_gold_saturating(reward.gold);
-    p.add_generated_faith_saturating(reward.faith);
-    crate::research::credit_yields(rules, game, actor, reward.science, reward.culture);
+    let player = game.players.get_mut(actor).unwrap();
+    player.gold = player.gold.saturating_add(reward.gold);
+    player.faith = player.faith.saturating_add(reward.faith);
+    crate::research::credit_direct_yields(rules, game, actor, reward.science, reward.culture);
     let u = game.units.get_mut(unit).unwrap();
-    u.hp = (u.hp + healing).min(100);
+    u.hp = u.hp.saturating_add(healing).min(100);
 }
 /// No recipient means the captor's civilian slot is occupied.
 fn resolve_hostile_civilian_loss(

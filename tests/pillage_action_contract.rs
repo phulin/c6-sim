@@ -143,11 +143,157 @@ fn empty_government_plaza_offers_direct_district_pillage() {
     assert!(sim.validate(ACTOR, &tactical(absent)).is_err());
 
     let before = sim.game.rng.clone();
-    let gold = sim.game.players.get(ACTOR).unwrap().gold;
+    let player = sim.game.players.get(ACTOR).unwrap();
+    let (gold, culture) = (player.gold, player.civic_research.overflow);
     sim.execute(ACTOR, tactical(present)).unwrap();
     assert!(sim.game.districts.get(district).unwrap().pillaged);
-    assert_eq!(sim.game.players.get(ACTOR).unwrap().gold, gold + 5000);
+    let player = sim.game.players.get(ACTOR).unwrap();
+    assert_eq!(player.gold, gold);
+    assert_eq!(player.civic_research.overflow, culture + 2500);
     assert_eq!(sim.game.rng, before);
+}
+
+#[test]
+fn pillage_credits_balances_and_research_progress_during_anarchy() {
+    use c6_sim::{
+        government::GovernmentPhase,
+        research::{self, ResearchKind},
+    };
+
+    let mut sim = fixture();
+    let science = ResearchKind::Technology;
+    let goal = "pottery";
+    research::select(&sim.rules, &mut sim.game, ACTOR, science, goal.into()).unwrap();
+    let cost = research::full_cost(&sim.rules, &sim.game, science, goal).unwrap();
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.research.investments.insert(goal.into(), cost - 1000);
+    player.government_phase = GovernmentPhase::Anarchy {
+        remaining_owner_settlements: 1,
+    };
+    player.policies.clear();
+    let gold = player.gold;
+    let faith = player.faith;
+    let plots: Vec<_> = sim.game.board.ids().take(4).collect();
+    for (plot, kind) in [(plots[0], "mine"), (plots[1], "pasture")] {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.owner = Some(ENEMY);
+        tile.improvement = Some(Improvement {
+            kind: kind.into(),
+            pillaged: false,
+        });
+    }
+    add_district(
+        &mut sim.game,
+        plots[2],
+        "diplomatic_quarter",
+        &["consulate"],
+    );
+    add_district(&mut sim.game, plots[3], "campus", &["library"]);
+    let targets = [
+        PillageTarget::Improvement,
+        PillageTarget::Improvement,
+        PillageTarget::Building("consulate".into()),
+        PillageTarget::Building("library".into()),
+    ];
+    for (plot, target) in plots.into_iter().zip(targets) {
+        let unit = add_unit(&mut sim.game, ACTOR, "warrior", plot);
+        refresh_visibility(&sim.rules, &mut sim.game);
+        sim.execute(ACTOR, tactical(Command::Pillage { unit, target }))
+            .unwrap();
+    }
+    let player = sim.game.players.get(ACTOR).unwrap();
+    assert_eq!(player.gold, gold + 5000);
+    assert_eq!(player.faith, faith + 2500);
+    assert_eq!(player.civic_research.overflow, 2500);
+    assert!(player.technologies.contains(goal));
+    assert_eq!(player.research.overflow, 1500);
+}
+
+#[test]
+fn grand_masters_chapel_adds_fixed_faith_after_positive_pillage_rewards() {
+    let mut sim = fixture();
+    let chapel = add_district(
+        &mut sim.game,
+        PlotId(1),
+        "government_plaza",
+        &["grand_masters_chapel"],
+    );
+    let city = sim.game.districts.get(chapel).unwrap().city;
+    sim.game.cities.get_mut(city).unwrap().owner = ACTOR;
+    sim.game.board.get_mut(PlotId(1)).unwrap().owner = Some(ACTOR);
+    sim.game.players.get_mut(ENEMY).unwrap().cities.clear();
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.cities.push(city);
+    player.civics.insert("military_training".into());
+    player.policies = ["raid".into()].into();
+    sim.game.systems.environment.speed_percent = 67;
+
+    let quote = |kind, district| {
+        tactics::pillage_reward(&sim.rules, &sim.game, ACTOR, kind, district).unwrap()
+    };
+    let (yields, healing) = quote("farm", false);
+    assert_eq!((yields.faith, healing), (1500, 75));
+    let (yields, _) = quote("aqueduct", true);
+    assert!(yields.gold > 0);
+    assert_eq!(yields.faith, 3000);
+    assert_eq!(quote("dam", true), (c6_sim::yields::Yields::ZERO, 0));
+    assert_eq!(quote("fort", false), (c6_sim::yields::Yields::ZERO, 0));
+
+    let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
+    sim.game.units.get_mut(unit).unwrap().hp = 21;
+    let tile = sim.game.board.get_mut(ORIGIN).unwrap();
+    tile.owner = Some(ENEMY);
+    tile.improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let faith = sim.game.players.get(ACTOR).unwrap().faith;
+    sim.execute(
+        ACTOR,
+        tactical(Command::Pillage {
+            unit,
+            target: PillageTarget::Improvement,
+        }),
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(unit).unwrap().hp, 96);
+    assert_eq!(sim.game.players.get(ACTOR).unwrap().faith, faith + 1500);
+
+    let tile = sim.game.board.get_mut(ORIGIN).unwrap();
+    tile.road = RouteTier::Railroad;
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(4);
+    let player = sim.game.players.get(ACTOR).unwrap();
+    let before = (
+        player.gold,
+        player.faith,
+        player.research.clone(),
+        player.civic_research.clone(),
+    );
+    sim.execute(
+        ACTOR,
+        tactical(Command::Pillage {
+            unit,
+            target: PillageTarget::Route,
+        }),
+    )
+    .unwrap();
+    assert!(sim.game.board.get(ORIGIN).unwrap().route_is_pillaged());
+    let player = sim.game.players.get(ACTOR).unwrap();
+    assert_eq!(
+        (
+            player.gold,
+            player.faith,
+            &player.research,
+            &player.civic_research
+        ),
+        (before.0, before.1, &before.2, &before.3)
+    );
+    assert_eq!(sim.game.units.get(unit).unwrap().hp, 96);
+    assert_eq!(
+        sim.game.units.get(unit).unwrap().movement,
+        MovementPoints::from_whole(1)
+    );
 }
 
 #[test]
@@ -220,10 +366,14 @@ fn same_tile_route_pillage_and_repair_apply_only_the_selected_damage() {
 }
 
 #[test]
-fn direct_replacement_pillage_uses_exact_award_when_the_family_has_none() {
+fn direct_replacement_pillage_prefers_the_installed_award() {
     use tactics::Plunder;
 
-    for (family_award, expected) in [(None, 2500), (Some(Plunder::Faith(10)), 1000)] {
+    for (family_award, installed_award, expected) in [
+        (None, Some(Plunder::Faith(25)), 2500),
+        (Some(Plunder::Faith(10)), Some(Plunder::Faith(25)), 2500),
+        (Some(Plunder::Faith(10)), None, 1000),
+    ] {
         let mut sim = fixture();
         let rules = Arc::make_mut(&mut sim.rules);
         rules.improvements.insert(
@@ -236,7 +386,7 @@ fn direct_replacement_pillage_uses_exact_award_when_the_family_has_none() {
         rules.improvements.insert(
             "test_replacement".into(),
             c6_sim::rules::ImprovementDef {
-                pillage_reward: Some(Plunder::Faith(25)),
+                pillage_reward: installed_award,
                 ..Default::default()
             },
         );
@@ -286,7 +436,69 @@ fn direct_replacement_pillage_uses_exact_award_when_the_family_has_none() {
 }
 
 #[test]
-fn signed_tile_reward_percentages_stack_with_legacy_effects_and_leave_healing_fixed() {
+fn tile_pillage_progress_uses_the_pillagers_more_advanced_research_tree() {
+    let mut sim = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    let tech_keys: Vec<_> = rules.technologies.keys().take(6).cloned().collect();
+    let civic_keys: Vec<_> = rules
+        .civics
+        .keys()
+        .filter(|key| key.as_str() != "military_training")
+        .take(6)
+        .cloned()
+        .chain(std::iter::once("military_training".into()))
+        .collect();
+    rules.technologies.retain(|key, _| tech_keys.contains(key));
+    rules.civics.retain(|key, _| civic_keys.contains(key));
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.technologies = tech_keys[..1].iter().cloned().collect();
+    player.civics = civic_keys[..1].iter().cloned().collect();
+    let enemy = sim.game.players.get_mut(ENEMY).unwrap();
+    enemy.technologies = tech_keys.iter().cloned().collect();
+    enemy.civics = civic_keys.iter().cloned().collect();
+
+    // One technology out of six contributes 16% progress.
+    assert_eq!(
+        tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 25),
+        6100
+    );
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .civics
+        .insert(civic_keys[1].clone());
+    // Two civics out of seven contribute 28% progress.
+    assert_eq!(
+        tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 25),
+        8800
+    );
+    sim.game.systems.environment.speed_percent = 67;
+    assert_eq!(
+        tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 25),
+        5800
+    );
+    sim.game.systems.environment.speed_percent = 100;
+    sim.game.players.get_mut(ACTOR).unwrap().technologies = tech_keys.into_iter().collect();
+    assert_eq!(
+        tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 25),
+        25000
+    );
+
+    // At 14% progress Campus plunder grows to 56 Science. Quick drops it to 37,
+    // then Raid increases it to 55.
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.technologies.clear();
+    player.civics = ["military_training".into()].into();
+    player.policies = ["raid".into()].into();
+    sim.game.systems.environment.speed_percent = 67;
+    let (yields, _) = tactics::pillage_reward(rules, &sim.game, ACTOR, "campus", true).unwrap();
+    assert_eq!(yields.science, 5500);
+    assert!(tactics::pillage_reward(rules, &sim.game, ACTOR, "oppidum", true).is_none());
+}
+
+#[test]
+fn signed_tile_reward_percentages_stack_with_legacy_effects_and_apply_to_healing() {
     use c6_sim::{
         modifier::{Operation, PillageRewardChannel, Value},
         ordinary_content::PolicyEffect,
@@ -320,26 +532,30 @@ fn signed_tile_reward_percentages_stack_with_legacy_effects_and_leave_healing_fi
     policy.effects = effects.clone();
     sim.game.systems.environment.speed_percent = 67;
     assert_eq!(
-        tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 1),
-        87
+        tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 100),
+        8700
+    );
+    assert_eq!(
+        tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 25),
+        2000
     );
 
-    for (bonuses, expected) in [
-        ([i32::MAX, i32::MIN], 86),
-        ([i32::MAX, i32::MAX], i32::MAX),
-        ([i32::MIN, i32::MIN], 0),
+    for (bonuses, expected, expected_healing) in [
+        ([i32::MAX, i32::MIN], 8600, 64),
+        ([i32::MAX, i32::MAX], i32::MAX, i32::MAX),
+        ([i32::MIN, i32::MIN], 0, 0),
     ] {
         let policy = rules.policies.get_mut("discipline").unwrap();
         policy.effects.clone_from(&effects);
         policy.effects.extend(bonuses.map(tile_bonus));
         assert_eq!(
-            tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 1),
+            tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 100),
             expected
         );
         let (yields, healing) = tactics::pillage_reward(rules, &sim.game, ACTOR, "farm", false)
             .expect("Farm pillage reward");
         assert_eq!(yields, c6_sim::yields::Yields::ZERO);
-        assert_eq!(healing, 50);
+        assert_eq!(healing, expected_healing);
     }
 
     rules.policies.get_mut("discipline").unwrap().effects = vec![tile_bonus(i32::MAX)];

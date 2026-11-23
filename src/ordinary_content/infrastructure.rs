@@ -677,8 +677,7 @@ pub fn infrastructure_plot_yields(
     }
     out
 }
-/// Explicit simulator parameters where the public ability text omits an amount.
-/// These are independently selected defaults, not claims about an executable game.
+/// Grand Master's Chapel Faith awards in hundredths.
 #[derive(Clone, Copy, Debug)]
 pub struct InfrastructureParameters {
     pub chapel_improvement_faith: i32,

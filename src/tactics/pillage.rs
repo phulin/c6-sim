@@ -3,71 +3,83 @@ use super::*;
 use crate::modifier::{PillageRewardChannel, pillage_reward_percent};
 pub use crate::rules::Plunder;
 use crate::yields::Yields;
-/// Base amounts at Standard speed, before research progress and Raid/Total War.
-/// Unique replacements inherit their family's entry at the caller boundary.
+/// Base plunder amounts for installed stock districts and improvements.
 pub fn plunder(kind: &str, district: bool) -> Option<Plunder> {
     use Plunder::*;
     Some(if district {
         match kind {
-            "campus" | "industrial_zone" | "spaceport" => Science(25),
-            "theater_square" => Culture(25),
-            "holy_site" | "preserve" => Faith(25),
-            "commercial_hub" | "harbor" | "aerodrome" | "canal" | "neighborhood"
-            | "government_plaza" | "diplomatic_quarter" => Gold(50),
-            "aqueduct" | "entertainment_complex" | "water_park" | "dam" => Healing(50),
-            "encampment" | "city_center" => return Option::None,
+            "campus" | "industrial_zone" | "spaceport" | "hansa" => Science(25),
+            "theater_square" | "acropolis" | "government_plaza" | "diplomatic_quarter" => {
+                Culture(25)
+            }
+            "holy_site" | "lavra" => Faith(25),
+            "commercial_hub"
+            | "harbor"
+            | "aerodrome"
+            | "canal"
+            | "neighborhood"
+            | "aqueduct"
+            | "preserve"
+            | "bath"
+            | "mbanza"
+            | "royal_navy_dockyard"
+            | "cothon"
+            | "suguba" => Gold(50),
+            "entertainment_complex" | "street_carnival" | "water_park" | "copacabana" => {
+                Healing(50)
+            }
+            "dam" => Healing(0),
             _ => return Option::None,
         }
     } else {
         match kind {
-            "route" | "feitoria" => None,
-            "farm" | "fishing_boats" | "fishery" | "fort" | "roman_fort" | "pa"
-            | "terrace_farm" | "polder" | "kampung" | "stepwell" | "outback_station"
+            "route" | "feitoria" | "fort" | "roman_fort" | "airstrip" | "missile_silo"
+            | "ski_resort" | "pa" => None,
+            "farm" | "fishing_boats" | "fishery" | "city_park" | "seastead" | "ice_hockey_rink"
+            | "terrace_farm" | "golf_course" | "kampung" | "stepwell" | "outback_station"
             | "mekewap" | "cahokia_mounds" | "hacienda" => Healing(50),
             "quarry" | "plantation" | "alcazar" | "colossal_head" | "kurgan" | "monastery"
             | "mahavihara" | "moai" | "nazca_line" | "nubian_pyramid" | "rock_hewn_church"
-            | "sphinx" | "ziggurat" => Faith(25),
-            "great_wall" => Gold(100),
-            "mine" | "lumber_mill" | "pasture" | "camp" | "oil_well" | "offshore_oil_rig"
-            | "solar_farm" | "wind_farm" | "offshore_wind_farm" | "geothermal_plant"
-            | "seaside_resort" | "ski_resort" | "airstrip" | "missile_silo" | "chateau"
-            | "golf_course" | "ice_hockey_rink" | "open_air_museum" | "pairidaeza" | "batey"
-            | "chemamull" | "seastead" | "industry" | "corporation" | "city_park" => Gold(50),
+            | "sphinx" | "pasture" | "camp" | "chateau" | "open_air_museum" | "polder"
+            | "chemamull" | "pairidaeza" | "batey" => Faith(25),
+            "mine" | "lumber_mill" | "oil_well" | "offshore_oil_rig" | "solar_farm"
+            | "wind_farm" | "offshore_wind_farm" | "geothermal_plant" | "seaside_resort"
+            | "great_wall" | "ziggurat" | "industry" | "corporation" => Gold(50),
             _ => return Option::None,
         }
     })
 }
-/// Scale by the greater proportion of known technology/civics (up to +900%),
-/// then game speed and the equipped pillage policy. Returned in hundredths.
+/// Apply research progress, Game Speed and the pillager's active policy in order.
+/// The whole-yield award is returned in hundredths.
 pub fn scaled_pillage_amount(rules: &Ruleset, game: &Game, actor: PlayerId, base: i32) -> i32 {
-    let Some(p) = game.players.get(actor) else {
+    let Some(player) = game.players.get(actor) else {
         return 0;
     };
-    let tech_total = rules.technologies.len().max(1) as i64;
-    let civic_total = rules.civics.len().max(1) as i64;
-    let tech = p
+    let tech = player
         .technologies
         .iter()
         .filter(|k| rules.technologies.contains_key(*k))
-        .count() as i64;
-    let civic = p
+        .count() as i128;
+    let civic = player
         .civics
         .iter()
         .filter(|k| rules.civics.contains_key(*k))
-        .count() as i64;
-    let (known, total) = if tech * civic_total >= civic * tech_total {
-        (tech, tech_total)
-    } else {
-        (civic, civic_total)
-    };
-    let multiplier = 100 + 900 * known.min(total) / total;
-    let policy =
-        100 + pillage_reward_percent(rules, game, actor, PillageRewardChannel::TilePillage);
-    let amount = i128::from(base)
-        * i128::from(multiplier)
-        * i128::from(crate::environment::speed_percent(game));
-    (amount.saturating_mul(policy) / 10000).clamp(0, i128::from(i32::MAX)) as i32
+        .count() as i128;
+    let tech_percent = 100 * tech / rules.technologies.len().max(1) as i128;
+    let civic_percent = 100 * civic / rules.civics.len().max(1) as i128;
+    let progress = tech_percent.max(civic_percent);
+    let base = i128::from(base.max(0));
+    let developed = base + 9 * base * progress / 100;
+    let at_speed = developed * i128::from(crate::environment::speed_percent(game)) / 100;
+    let award = with_reward_policy(rules, game, actor, at_speed);
+    award.saturating_mul(100).min(i128::from(i32::MAX)) as i32
 }
+
+fn with_reward_policy(rules: &Ruleset, game: &Game, actor: PlayerId, amount: i128) -> i128 {
+    let modifier = pillage_reward_percent(rules, game, actor, PillageRewardChannel::TilePillage);
+    amount.saturating_mul((100 + modifier).max(0)) / 100
+}
+
 pub fn pillage_reward(
     rules: &Ruleset,
     game: &Game,
@@ -75,61 +87,62 @@ pub fn pillage_reward(
     kind: &str,
     district: bool,
 ) -> Option<(Yields, i32)> {
-    reward_for_kind(rules, kind, district).map(|reward| reward.scale(rules, game, actor, district))
+    reward_for_kind(rules, kind, district)
+        .map(|reward| scale_reward(rules, game, actor, reward, district))
 }
 
-pub(super) struct Reward {
-    plunder: Plunder,
-    chapel_faith: bool,
-}
-
-impl Reward {
-    pub(super) fn scale(
-        self,
-        rules: &Ruleset,
-        game: &Game,
-        actor: PlayerId,
-        district: bool,
-    ) -> (Yields, i32) {
-        let mut yields = Yields::ZERO;
-        let mut healing = 0;
-        match self.plunder {
-            Plunder::Gold(n) => yields.gold = scaled_pillage_amount(rules, game, actor, n),
-            Plunder::Faith(n) => yields.faith = scaled_pillage_amount(rules, game, actor, n),
-            Plunder::Science(n) => yields.science = scaled_pillage_amount(rules, game, actor, n),
-            Plunder::Culture(n) => yields.culture = scaled_pillage_amount(rules, game, actor, n),
-            Plunder::Healing(n) => healing = n,
-            Plunder::None => return (Yields::ZERO, 0),
+pub(super) fn scale_reward(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    reward: Plunder,
+    district: bool,
+) -> (Yields, i32) {
+    let mut yields = Yields::ZERO;
+    let mut healing = 0;
+    match reward {
+        Plunder::Gold(n) => yields.gold = scaled_pillage_amount(rules, game, actor, n),
+        Plunder::Faith(n) => yields.faith = scaled_pillage_amount(rules, game, actor, n),
+        Plunder::Science(n) => yields.science = scaled_pillage_amount(rules, game, actor, n),
+        Plunder::Culture(n) => yields.culture = scaled_pillage_amount(rules, game, actor, n),
+        Plunder::Healing(n) => {
+            healing = with_reward_policy(rules, game, actor, i128::from(n.max(0)))
+                .min(i128::from(i32::MAX)) as i32;
         }
-        if self.chapel_faith {
-            let faith = crate::ordinary_content::chapel_pillage_faith(rules, game, actor, district);
-            yields.faith = yields
-                .faith
-                .saturating_add(scaled_pillage_amount(rules, game, actor, faith) / 100);
-        }
-        (yields, healing)
+        Plunder::None => return (Yields::ZERO, 0),
     }
+    if yields != Yields::ZERO || healing > 0 {
+        let faith = crate::ordinary_content::chapel_pillage_faith(rules, game, actor, district);
+        yields.faith = yields.faith.saturating_add(faith);
+    }
+    (yields, healing)
 }
 
-fn reward_for_kind(rules: &Ruleset, kind: &str, district: bool) -> Option<Reward> {
-    let plunder = if district {
-        let reward_kind = if crate::canals::is_canal(rules, kind) {
-            "canal"
-        } else {
-            kind
-        };
-        plunder(reward_kind, true)
+fn reward_for_kind(rules: &Ruleset, kind: &str, district: bool) -> Option<Plunder> {
+    if district {
+        if kind == "oppidum" {
+            return None;
+        }
+        plunder(kind, true)
+            .or_else(|| plunder(base_kind(rules, kind), true))
+            .or_else(|| crate::canals::is_canal(rules, kind).then_some(Plunder::Gold(50)))
+    } else if kind == "route" {
+        Some(Plunder::None)
     } else {
         rules
             .improvements
             .get(kind)
             .and_then(|d| d.pillage_reward)
-            .or_else(|| plunder(base_kind(rules, kind), false))
-    }?;
-    Some(Reward {
-        plunder,
-        chapel_faith: kind != "route",
-    })
+            .or_else(|| plunder(kind, false))
+            .or_else(|| {
+                let family = base_kind(rules, kind);
+                rules
+                    .improvements
+                    .get(family)
+                    .and_then(|d| d.pillage_reward)
+                    .or_else(|| plunder(family, false))
+            })
+    }
 }
 
 /// A district can be pillaged only after its intact buildings are gone. A
@@ -152,7 +165,7 @@ fn district_target_reward<'a>(
     pillaged: bool,
     mut buildings: impl Iterator<Item = &'a str>,
     target: &PillageTarget,
-) -> Option<Reward> {
+) -> Option<Plunder> {
     let reward = district_reward(rules, kind, construction, pillaged)?;
     let exposed = match target {
         PillageTarget::District => buildings.next().is_none(),
@@ -167,18 +180,11 @@ fn district_reward(
     kind: &str,
     construction: crate::production::ConstructionStatus,
     pillaged: bool,
-) -> Option<Reward> {
-    let family = base_kind(rules, kind);
-    if construction != crate::production::ConstructionStatus::Complete
-        || pillaged
-        || kind == "oppidum"
-        || (!crate::canals::is_canal(rules, kind) && plunder(family, true).is_none())
-    {
+) -> Option<Plunder> {
+    if construction != crate::production::ConstructionStatus::Complete || pillaged {
         return None;
     }
-    // Preserve the family award when it exists. The installed passage can
-    // authorize plunder for a replacement whose family has no award.
-    reward_for_kind(rules, family, true).or_else(|| reward_for_kind(rules, kind, true))
+    reward_for_kind(rules, kind, true)
 }
 
 pub(super) fn building_is_exposed<'a>(
@@ -211,13 +217,12 @@ fn base_kind<'a>(rules: &'a Ruleset, kind: &'a str) -> &'a str {
         .unwrap_or(kind)
 }
 
-fn improvement_target_reward(rules: &Ruleset, improvement: &Improvement) -> Option<Reward> {
+fn improvement_target_reward(rules: &Ruleset, improvement: &Improvement) -> Option<Plunder> {
     let kind = improvement.kind.as_str();
     if improvement.pillaged || rules.improvements.get(kind).is_none_or(|d| !d.can_pillage) {
         return None;
     }
-    let installed = reward_for_kind(rules, kind, false)?;
-    reward_for_kind(rules, base_kind(rules, kind), false).or(Some(installed))
+    reward_for_kind(rules, kind, false)
 }
 
 pub(crate) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
@@ -253,14 +258,7 @@ pub(super) fn prepare_infrastructure_pillage(
             )?;
             (district.kind.as_str(), reward)
         }
-        PillageTarget::Route if tile.operational_route().exists() => {
-            let reward =
-                reward_for_kind(rules, base_kind(rules, "route"), false).unwrap_or(Reward {
-                    plunder: Plunder::None,
-                    chapel_faith: false,
-                });
-            ("route", reward)
-        }
+        PillageTarget::Route if tile.operational_route().exists() => ("route", Plunder::None),
         _ => return None,
     };
     Some(InfrastructurePillage {

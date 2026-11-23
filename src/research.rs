@@ -450,6 +450,18 @@ pub(crate) fn credit_income_with_planning(
     }
     let player = game.players.get(actor).ok_or("unknown player")?;
     let amount = player.generated_income(amount);
+    credit_investment(rules, game, actor, kind, amount, compiled)
+}
+
+fn credit_investment(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+    amount: i32,
+    compiled: Option<&Compiled>,
+) -> Result<(), String> {
+    let player = game.players.get(actor).ok_or("unknown player")?;
     let track = kind.track(player);
     let available = i64::from(track.overflow) + i64::from(amount);
     let Some(key) = track.selected.clone() else {
@@ -515,6 +527,25 @@ pub(crate) fn credit_yields(
         .expect("valid technology track");
     credit_income(rules, game, actor, ResearchKind::Civic, culture.max(0))
         .expect("valid civic track");
+}
+
+/// Credit an immediate award in hundredths, including during Anarchy.
+pub(crate) fn credit_direct_yields(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    science: i32,
+    culture: i32,
+) {
+    for (kind, amount) in [
+        (ResearchKind::Technology, science),
+        (ResearchKind::Civic, culture),
+    ] {
+        if amount > 0 {
+            credit_investment(rules, game, actor, kind, amount, None)
+                .expect("valid research track");
+        }
+    }
 }
 
 /// Share from the research publisher before it queues the donor's completion.
