@@ -9,6 +9,7 @@ use c6_sim::{
     model::*,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    visibility,
 };
 use std::sync::Arc;
 
@@ -102,6 +103,7 @@ fn sim(kind: &str, distance: u32) -> (Simulator, UnitId, UnitId) {
             .map(|(n, t)| (PlotId(n as u32), t.clone()))
             .collect();
     }
+    visibility::refresh_visibility(&rules, &mut game);
     (
         Simulator {
             rules: Arc::new(rules),
@@ -126,10 +128,7 @@ fn both_hybrids_offer_explicit_adjacent_modes_and_execute_with_chosen_consequenc
             let before = s.snapshot_json().unwrap();
             let command = order(a, b, mode);
             assert!(
-                s.decision_frame()
-                    .unwrap()
-                    .action_space()
-                    .contains(&command),
+                s.player_view().unwrap().allows(&command).unwrap(),
                 "{kind} {mode:?}"
             );
             s.validate(PlayerId(0), &command).unwrap();
@@ -385,12 +384,7 @@ fn defensive_melee_strength_does_not_offer_or_admit_adjacent_melee_attacks() {
         let (mut s, a, b) = sim(kind, 1);
         let command = order(a, b, AttackMode::Melee);
         let before = s.snapshot_json().unwrap();
-        assert!(
-            !s.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&command)
-        );
+        assert!(!s.player_view().unwrap().allows(&command).unwrap());
         assert!(s.execute(PlayerId(0), command).is_err());
         assert_eq!(s.snapshot_json().unwrap(), before);
     }

@@ -1,5 +1,5 @@
 use c6_sim::{
-    Command, MovementPoints as Mp, RouteTier, Simulator, action_space,
+    Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
     engine::MovementResult,
     ids::{PlayerId, PlotId, UnitId},
@@ -88,8 +88,10 @@ fn command(unit: UnitId, to: PlotId) -> Command {
     Command::MoveUnit { unit, to }
 }
 fn offered(sim: &Simulator, unit: UnitId, to: PlotId) -> bool {
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-    action_space::from_observation(&sim.rules, &view).contains(&command(unit, to))
+    sim.player_view()
+        .unwrap()
+        .allows(&command(unit, to))
+        .unwrap()
 }
 fn reject_unchanged(sim: &mut Simulator, id: UnitId, to: PlotId) {
     let before = sim.snapshot_json().unwrap();
@@ -248,10 +250,19 @@ fn stale_hidden_portal_does_not_change_observed_choices_or_validation() {
     }
     let mut broken = Simulator::new(clear.rules.clone(), clear.game.clone()).unwrap();
     broken.game.board.get_mut(mountains[3]).unwrap().improvement = None;
+    let clear_view = clear.player_view().unwrap();
+    let broken_view = broken.player_view().unwrap();
+    assert!(!broken_view.is_visible(mountains[3]));
     assert_eq!(
-        serde_json::to_value(clear.decision_frame().unwrap().observation()).unwrap(),
-        serde_json::to_value(broken.decision_frame().unwrap().observation()).unwrap()
+        clear_view.known_plot(mountains[3]),
+        broken_view.known_plot(mountains[3])
     );
+    assert_eq!(
+        clear_view.move_unit_destinations(id),
+        broken_view.move_unit_destinations(id)
+    );
+    assert_eq!(clear_view.plan_move_to(id, to), Some(vec![to]));
+    assert_eq!(broken_view.plan_move_to(id, to), Some(vec![to]));
     for sim in [&mut clear, &mut broken] {
         assert!(offered(sim, id, to));
         let before = sim.snapshot_json().unwrap();
@@ -396,10 +407,15 @@ fn hidden_exit_occupants_stop_both_escort_members_without_rng() {
         .unwrap()
         .units
         .push(enemy);
+    let clear_view = clear.player_view().unwrap();
+    let blocked_view = blocked.player_view().unwrap();
+    assert!(!blocked_view.is_visible(to));
+    assert_eq!(clear_view.known_plot(to), blocked_view.known_plot(to));
     assert_eq!(
-        serde_json::to_value(clear.decision_frame().unwrap().observation()).unwrap(),
-        serde_json::to_value(blocked.decision_frame().unwrap().observation()).unwrap()
+        clear_view.move_unit_destinations(soldier),
+        blocked_view.move_unit_destinations(soldier)
     );
+    assert!(offered(&clear, soldier, to));
     assert!(offered(&blocked, soldier, to));
     let rng = blocked.game.rng.clone();
     let result = blocked
@@ -474,12 +490,23 @@ fn undiscovered_portals_do_not_discount_an_ordinary_adjacent_step() {
         kind: "mountain_tunnel".into(),
         pillaged: false,
     });
+    let clear_view = clear.player_view().unwrap();
+    let hidden_view = hidden.player_view().unwrap();
+    assert!(!hidden_view.is_visible(mountains[0]));
     assert_eq!(
-        serde_json::to_value(clear.decision_frame().unwrap().observation()).unwrap(),
-        serde_json::to_value(hidden.decision_frame().unwrap().observation()).unwrap()
+        clear_view.known_plot(mountains[0]),
+        hidden_view.known_plot(mountains[0])
+    );
+    assert_eq!(
+        clear_view.move_unit_destinations(id),
+        hidden_view.move_unit_destinations(id)
     );
     for sim in [&mut clear, &mut hidden] {
         assert!(offered(sim, id, to));
+        assert_eq!(
+            sim.player_view().unwrap().move_unit_remaining(id, to),
+            Some(Mp::ONE)
+        );
         assert_eq!(
             query::movement_cost(&sim.rules, &sim.game, id, to).unwrap(),
             Mp::from_whole(3)
@@ -492,10 +519,16 @@ fn undiscovered_portals_do_not_discount_an_ordinary_adjacent_step() {
 
 #[test]
 fn ordinary_neighbor_order_is_unchanged_and_tunnel_exits_append_in_order() {
-    let (mut sim, id, from, _, mountains) = fixture();
-    let neighbors = sim.game.board.neighbors(from);
-    let initial = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-    let destinations = query::movement::observed_destinations(&initial, id);
+    let (mut sim, id, from, to, mountains) = fixture();
+    let neighbors: Vec<_> = sim
+        .game
+        .board
+        .neighbors(from)
+        .into_iter()
+        .filter(|plot| !mountains.contains(plot))
+        .collect();
+    let destinations = sim.player_view().unwrap().move_unit_destinations(id);
+    assert!(destinations[neighbors.len()..].contains(&to));
     assert_eq!(&destinations[..neighbors.len()], neighbors.as_slice());
     assert!(
         destinations[neighbors.len()..]
@@ -506,10 +539,9 @@ fn ordinary_neighbor_order_is_unchanged_and_tunnel_exits_append_in_order() {
         sim.game.board.get_mut(mountain).unwrap().improvement = None;
     }
     know(&mut sim);
-    let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
     assert_eq!(
-        query::movement::observed_destinations(&view, id),
-        sim.game.board.neighbors(from)
+        sim.player_view().unwrap().move_unit_destinations(id),
+        neighbors
     );
 }
 
@@ -536,8 +568,7 @@ fn neither_portal_can_be_pillaged_by_a_normal_coastal_raid() {
                 target: tactics::PillageTarget::Improvement,
             },
         ));
-        let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-        assert!(!action_space::from_observation(&sim.rules, &view).contains(&command));
+        assert!(!sim.player_view().unwrap().allows(&command).unwrap());
         let before = sim.snapshot_json().unwrap();
         assert!(sim.validate(ACTOR, &command).is_err());
         assert!(sim.execute(ACTOR, command).is_err());

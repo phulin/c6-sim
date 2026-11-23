@@ -1,10 +1,10 @@
 use c6_sim::{
-    Command, MovementPoints as Mp, RouteTier, Simulator, action_space,
+    Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
     engine::MovementResult,
     ids::{PlayerId, PlotId, UnitId},
     model::{Feature, Terrain, Unit},
-    query,
+    query::{self, movement::Affordability},
     setup::{GameConfig, new_game},
     tactics, visibility,
 };
@@ -78,18 +78,12 @@ fn check_step(sim: &mut Simulator, id: UnitId, price: Mp, remainder: Mp) {
         price
     );
     sim.validate(ACTOR, &command).unwrap();
-    let view = sim.decision_frame().unwrap();
-    assert!(view.action_space().contains(&command));
-    assert!(action_space::from_observation(&sim.rules, view.observation()).contains(&command));
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&command).unwrap());
+    assert_eq!(view.move_unit_remaining(id, TO), Some(remainder));
     assert_eq!(sim.snapshot_json().unwrap(), before);
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
-    assert!(
-        restored
-            .decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(restored.player_view().unwrap().allows(&command).unwrap());
     let restored_outcome = restored
         .execute(ACTOR, command.clone())
         .unwrap()
@@ -137,12 +131,7 @@ fn definition_owns_directional_capability_and_embarkation_still_spends() {
         query::movement_cost(&sim.rules, &sim.game, id, FROM).unwrap(),
         Mp::from_whole(3)
     );
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
     sim.execute(ACTOR, command).unwrap();
     assert!(sim.game.units.get(id).unwrap().embarked);
     assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
@@ -219,12 +208,7 @@ fn escort_uses_larger_member_cost_and_zero_budget_blocks_even_free_landing() {
         let command = Command::MoveUnit { unit: id, to: TO };
         let before = sim.snapshot_json().unwrap();
         assert!(sim.validate(ACTOR, &command).is_err());
-        assert!(
-            !sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&command)
-        );
+        assert!(!sim.player_view().unwrap().allows(&command).unwrap());
         assert!(sim.execute(ACTOR, command).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
     }
@@ -249,12 +233,7 @@ fn free_landing_respects_zoc_and_visible_occupancy() {
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let command = Command::MoveUnit { unit: id, to: TO };
     assert!(sim.validate(ACTOR, &command).is_err());
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
 }
 
 #[test]
@@ -264,18 +243,18 @@ fn concealed_impassable_landing_stops_instead_of_becoming_free_movement() {
     sim.game.players.get_mut(ACTOR).unwrap().visible.remove(&TO);
     let mut blocked = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
     blocked.game.board.get_mut(TO).unwrap().terrain = Terrain::Mountain;
-    assert_eq!(
-        serde_json::to_value(sim.decision_frame().unwrap().observation()).unwrap(),
-        serde_json::to_value(blocked.decision_frame().unwrap().observation()).unwrap()
-    );
+    let clear_view = sim.player_view().unwrap();
+    let blocked_view = blocked.player_view().unwrap();
+    assert_eq!(clear_view.known_plot(TO), blocked_view.known_plot(TO));
     let command = Command::MoveUnit { unit: id, to: TO };
-    assert!(
-        blocked
-            .decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    for view in [clear_view, blocked_view] {
+        assert!(!view.is_visible(TO));
+        assert_eq!(
+            view.move_unit_affordability(id, TO),
+            Affordability::Unresolved
+        );
+        assert!(view.allows(&command).unwrap());
+    }
     blocked.validate(ACTOR, &command).unwrap();
     let rng = blocked.game.rng.clone();
     let outcome = blocked.execute(ACTOR, command).unwrap().movement.unwrap();
@@ -332,12 +311,7 @@ fn stock_redcoat_embarkation_and_two_free_escort_members() {
         query::movement_cost(&sim.rules, &sim.game, id, TO).unwrap(),
         Mp::from_whole(3)
     );
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command)
-    );
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
     sim.execute(ACTOR, command).unwrap();
     assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
     assert!(sim.game.units.get(id).unwrap().embarked);

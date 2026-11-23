@@ -1,12 +1,12 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    Command, MovementPoints as Mp, RouteTier, Simulator, action_space,
+    Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
     engine::{MovementResult, grant_research},
     ids::{PlayerId, PlotId, UnitId},
     model::{Era, Feature, Terrain, Unit},
-    query,
+    query::{self, movement::Affordability},
     setup::{GameConfig, new_game},
     tactics::{self, PillageTarget},
     visibility,
@@ -123,8 +123,12 @@ fn a_mixed_road_without_two_bridge_ends_uses_the_full_river_and_terrain_cost() {
         assert_eq!(cost(&sim, unit, TO), Mp::from_whole(5));
         sim.game.units.get_mut(unit).unwrap().movement = Mp::from_whole(4);
         let command = Command::MoveUnit { unit, to: TO };
-        let observation = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-        assert!(!action_space::from_observation(&sim.rules, &observation).contains(&command));
+        let view = sim.player_view().unwrap();
+        assert_eq!(
+            view.move_unit_affordability(unit, TO),
+            Affordability::Unaffordable
+        );
+        assert!(!view.allows(&command).unwrap());
         assert!(sim.validate(ACTOR, &command).is_err());
         sim.game.units.get_mut(unit).unwrap().movement = Mp::from_whole(6);
         let movement = sim.execute(ACTOR, command).unwrap().movement.unwrap();
@@ -133,15 +137,19 @@ fn a_mixed_road_without_two_bridge_ends_uses_the_full_river_and_terrain_cost() {
 }
 
 #[test]
-fn exact_spending_matches_observation_and_survives_snapshot() {
+fn exact_spending_matches_movement_quotes_and_survives_snapshot() {
     let mut sim = fixture();
     let id = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(2));
     route(&mut sim, RouteTier::Industrial, RouteTier::Industrial);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let mut command = Command::MoveUnit { unit: id, to: TO };
     for (to, quarters) in [(TO, 5), (FROM, 2)] {
-        let observed = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
-        assert!(action_space::from_observation(&sim.rules, &observed).contains(&command));
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&command).unwrap());
+        assert_eq!(
+            view.move_unit_remaining(id, to),
+            Some(Mp::from_quarters(quarters))
+        );
         let outcome = sim.execute(ACTOR, command).unwrap().movement.unwrap();
         assert_eq!(outcome.result, MovementResult::Moved { to });
         assert_eq!(outcome.remaining, Some(Mp::from_quarters(quarters)));
@@ -161,13 +169,7 @@ fn exact_spending_matches_observation_and_survives_snapshot() {
         Some(Mp::from_whole(2))
     );
     assert!(sim.validate(ACTOR, &command).is_err());
-    assert!(
-        !action_space::from_observation(
-            &sim.rules,
-            &visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap()
-        )
-        .contains(&command)
-    );
+    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
 }
 
 #[test]
@@ -193,13 +195,7 @@ fn full_allowance_and_escort_participants_share_one_admission_rule() {
     for id in [soldier, civilian] {
         let step = Command::MoveUnit { unit: id, to: TO };
         assert!(sim.validate(ACTOR, &step).is_err());
-        assert!(
-            !action_space::from_observation(
-                &sim.rules,
-                &visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap()
-            )
-            .contains(&step)
-        );
+        assert!(!sim.player_view().unwrap().allows(&step).unwrap());
     }
     sim.game.units.get_mut(civilian).unwrap().movement = full;
     let outcome = sim
@@ -435,29 +431,21 @@ fn identical_navigation_admission_can_resolve_to_move_or_exhausted_escort() {
         unit: soldier,
         to: TO,
     };
-    let clear_view = clear.decision_frame().unwrap();
-    let obstructed_view = obstructed.decision_frame().unwrap();
     assert_eq!(
-        serde_json::to_value(clear_view.observation()).unwrap(),
-        serde_json::to_value(obstructed_view.observation()).unwrap()
+        clear.player_view().unwrap().known_plot(TO),
+        obstructed.player_view().unwrap().known_plot(TO)
     );
-    for (sim, frame, result, plot, movement) in [
-        (
-            &mut clear,
-            clear_view,
-            MovementResult::Moved { to: TO },
-            TO,
-            Mp::ONE,
-        ),
-        (
-            &mut obstructed,
-            obstructed_view,
-            MovementResult::Stopped,
-            FROM,
-            Mp::ZERO,
-        ),
+    for (sim, result, plot, movement) in [
+        (&mut clear, MovementResult::Moved { to: TO }, TO, Mp::ONE),
+        (&mut obstructed, MovementResult::Stopped, FROM, Mp::ZERO),
     ] {
-        assert!(frame.action_space().contains(&command));
+        let view = sim.player_view().unwrap();
+        assert!(!view.is_visible(TO));
+        assert_eq!(
+            view.move_unit_affordability(soldier, TO),
+            Affordability::Unresolved
+        );
+        assert!(view.allows(&command).unwrap());
         let before = sim.snapshot_json().unwrap();
         let rng = sim.game.rng.clone();
         sim.validate(ACTOR, &command).unwrap();
@@ -513,22 +501,21 @@ fn private_music_censorship_stops_an_admitted_rock_band() {
         .insert("music_censorship".into());
 
     let command = Command::MoveUnit { unit: band, to: TO };
-    assert!(clear.game.players.get(ACTOR).unwrap().visible.contains(&TO));
+    let clear_view = clear.player_view().unwrap();
+    let censored_view = censored.player_view().unwrap();
+    assert_eq!(clear_view.known_plot(TO), censored_view.known_plot(TO));
     assert_eq!(
-        serde_json::to_value(clear.decision_frame().unwrap().observation()).unwrap(),
-        serde_json::to_value(censored.decision_frame().unwrap().observation()).unwrap(),
+        clear_view.move_unit_affordability(band, TO),
+        censored_view.move_unit_affordability(band, TO)
     );
     let rng = clear.game.rng.clone();
     for (sim, result) in [
         (&mut clear, MovementResult::Moved { to: TO }),
         (&mut censored, MovementResult::Stopped),
     ] {
-        assert!(
-            sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&command)
-        );
+        let view = sim.player_view().unwrap();
+        assert!(view.is_visible(TO));
+        assert!(view.allows(&command).unwrap());
         sim.validate(ACTOR, &command).unwrap();
         assert_eq!(
             sim.execute(ACTOR, command.clone())

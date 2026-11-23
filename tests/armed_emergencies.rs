@@ -1,6 +1,6 @@
 //! Independent public-reference emergency scenarios; no original-engine parity claim.
 use c6_sim::{
-    MovementPoints, action_space,
+    MovementPoints,
     air::{self, Device, Launcher},
     congress::{self as c, ArmedKind, EmergencyCommand as E, EmergencyKind},
     content::stock_ruleset,
@@ -557,14 +557,11 @@ fn emergency_members_cannot_declare_war_on_each_other_until_the_deadline() {
     let command = Command::System(SystemCommand::Diplomacy(direct.clone()));
     let legacy = Command::System(SystemCommand::DeclareWar { target });
     let outsider = Command::System(SystemCommand::Diplomacy(declaration(PlayerId(3))));
-    let space = |sim: &Simulator| {
-        let observation = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        action_space::from_observation(&sim.rules, &observation)
-    };
+    let allows = |sim: &Simulator, command| sim.player_view().unwrap().allows(command).unwrap();
 
     assert!(c::emergency_peace_locked(&sim.game, actor, target));
-    assert!(!space(&sim).contains(&command));
-    assert!(space(&sim).contains(&outsider));
+    assert!(!allows(&sim, &command));
+    assert!(allows(&sim, &outsider));
     sim.validate(actor, &outsider).unwrap();
     let before = sim.snapshot_json().unwrap();
     let error = sim.execute(actor, command.clone()).unwrap_err();
@@ -579,7 +576,7 @@ fn emergency_members_cannot_declare_war_on_each_other_until_the_deadline() {
     assert_eq!(sim.snapshot_json().unwrap(), before);
 
     sim.game.turn = deadline;
-    assert!(space(&sim).contains(&command));
+    assert!(allows(&sim, &command));
     sim.validate(actor, &legacy).unwrap();
     sim.execute(actor, command).unwrap();
     assert!(query::at_war(&sim.game, actor, target));

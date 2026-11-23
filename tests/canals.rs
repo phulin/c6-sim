@@ -34,13 +34,20 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     )
     .unwrap();
     let actor = sim.game.active_player;
-    let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+    let founding = sim
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
         .unwrap();
-    sim.execute(actor, found).unwrap();
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler: founding.settler,
+            name: founding.suggested_name,
+        },
+    )
+    .unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
     // A controlled owned arena preserves entity identities but replaces geography.
     let center = PlotId(6 * 20 + 8);
@@ -148,20 +155,18 @@ fn ordinary_build_snapshot_naval_path_pillage_repair_and_capture() {
     game.players.get_mut(actor).unwrap().units.push(ship);
     assert!(query::can_enter(&rules, &game, ship, plot));
     visibility::refresh_visibility(&rules, &mut game);
-    let o = visibility::observe_with_rules(&rules, &game, actor).unwrap();
-    assert!(canals::observed_naval_passage(&rules, &o, plot));
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    let entry = Command::MoveUnit {
+        unit: ship,
+        to: plot,
+    };
+    let view = sim.player_view().unwrap();
+    assert!(view.is_visible(plot));
+    assert!(view.allows(&entry).unwrap());
     let snapshot = sim.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert!(query::can_enter(&rules, &restored.game, ship, plot));
-    sim.execute(
-        actor,
-        Command::MoveUnit {
-            unit: ship,
-            to: plot,
-        },
-    )
-    .unwrap();
+    sim.execute(actor, entry).unwrap();
     sim.execute(actor, Command::MoveUnit { unit: ship, to: b })
         .unwrap();
     sim.game.districts.get_mut(id).unwrap().pillaged = true;
@@ -355,7 +360,15 @@ fn two_side_panama_feature_resource_gates_and_explicit_choice() {
         .insert("mining".into());
     visibility::refresh_visibility(&rules, &mut game);
     let sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
-    assert!(sim.decision().legal_commands.iter().any(|c|matches!(c,Command::SetProduction{city:id,production} if *id==city && *production==order)));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .allows(&Command::SetProduction {
+                city,
+                production: order.clone(),
+            })
+            .unwrap()
+    );
     let mut game = sim.game;
     production::select(&rules, &mut game, city, order).unwrap();
     assert_eq!(game.board.get(a).unwrap().feature, None);
@@ -462,7 +475,15 @@ fn ambiguous_ordinary_lots_enumerate_only_two_port_connections() {
             plot,
             layout: DistrictLayout::NavalPassage { ports },
         };
-        assert!(sim.decision().legal_commands.iter().any(|c|matches!(c,Command::SetProduction{city:c,production} if *c==city && *production==item)));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .allows(&Command::SetProduction {
+                    city,
+                    production: item.clone(),
+                })
+                .unwrap()
+        );
         let mut candidate = game.clone();
         production::select(&rules, &mut candidate, city, item).unwrap();
         finish(&rules, &mut candidate, city);
@@ -852,15 +873,15 @@ fn on_map_people_keep_land_canal_surface_and_admiral_maritime_passage() {
             c6_sim::culture::person_move_cost(&sim.rules, &sim.game, person, plot),
             MovementPoints::ONE
         );
-        assert!(sim.decision_frame().unwrap().action_space().contains(&c));
+        assert!(sim.player_view().unwrap().allows(&c).unwrap());
         sim.execute(actor, c).unwrap();
         assert!(!sim.game.systems.culture.people[person as usize].embarked(&sim.game));
         if index == 0 {
             assert!(
-                !sim.decision_frame()
+                !sim.player_view()
                     .unwrap()
-                    .action_space()
-                    .contains(&move_person(people[1], plot))
+                    .allows(&move_person(people[1], plot))
+                    .unwrap()
             );
             sim.execute(actor, move_person(person, bank)).unwrap();
         }

@@ -1,16 +1,16 @@
 use c6_sim::{
     Command, MovementPoints, Simulator,
-    action_space::{self, Availability},
     content::stock_ruleset,
-    culture,
+    culture, diplomacy,
     engine::{Currency, MovementResult},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Plot, Production, Terrain, Unit},
-    production, query, religion,
+    production,
+    query::{self, movement::Affordability},
+    religion,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
-    tactics,
-    visibility::{self, Observation},
+    tactics, visibility,
 };
 
 #[path = "support/policy_configuration.rs"]
@@ -80,10 +80,6 @@ fn fixture() -> (Simulator, UnitId) {
     )
 }
 
-fn observe(sim: &Simulator) -> Observation {
-    visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap()
-}
-
 fn command(unit: UnitId) -> Command {
     Command::MoveUnit { unit, to: TO }
 }
@@ -136,7 +132,7 @@ fn friendly_combat_support_and_civilian_share_a_tile() {
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
         let step = command(moving);
-        assert!(sim.decision_frame().unwrap().action_space().contains(&step));
+        assert!(sim.player_view().unwrap().allows(&step).unwrap());
         assert_eq!(
             sim.execute(ACTOR, step).unwrap().movement.unwrap().result,
             MovementResult::Moved { to: TO }
@@ -147,12 +143,7 @@ fn friendly_combat_support_and_civilian_share_a_tile() {
 
         let duplicate = add_friendly_unit(&mut sim, "siege_tower", FROM);
         let blocked = command(duplicate);
-        assert!(
-            !sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&blocked)
-        );
+        assert!(!sim.player_view().unwrap().allows(&blocked).unwrap());
         let before = sim.snapshot_json().unwrap();
         assert!(sim.execute(ACTOR, blocked).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
@@ -174,12 +165,7 @@ fn support_recruitment_uses_the_city_center_beside_a_builder() {
         city,
         production: production.clone(),
     };
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&select)
-    );
+    assert!(sim.player_view().unwrap().allows(&select).unwrap());
     sim.execute(ACTOR, select).unwrap();
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &production).unwrap();
     production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
@@ -203,12 +189,7 @@ fn builder_purchase_uses_the_city_center_beside_support() {
         currency: Currency::Gold,
     };
     let blocked = buy("battering_ram");
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&blocked)
-    );
+    assert!(!sim.player_view().unwrap().allows(&blocked).unwrap());
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(ACTOR, blocked).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
@@ -218,12 +199,7 @@ fn builder_purchase_uses_the_city_center_beside_support() {
     );
 
     let builder = buy("builder");
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&builder)
-    );
+    assert!(sim.player_view().unwrap().allows(&builder).unwrap());
     sim.execute(ACTOR, builder).unwrap();
     assert!(
         sim.game.units.iter().any(|(_, unit)| {
@@ -244,7 +220,7 @@ fn naturalist_purchase_choices_use_the_city_center_beside_support() {
     let buy = Command::System(SystemCommand::Culture(
         culture::Command::PurchaseNaturalist { city },
     ));
-    assert!(sim.decision_frame().unwrap().action_space().contains(&buy));
+    assert!(sim.player_view().unwrap().allows(&buy).unwrap());
     sim.execute(ACTOR, buy).unwrap();
     assert!(sim.game.units.iter().any(|(_, unit)| {
         unit.owner == ACTOR && unit.kind == "naturalist" && unit.plot == FROM
@@ -260,8 +236,7 @@ fn pantheon_reward_can_deploy_a_builder_beside_support() {
     let choose = Command::System(SystemCommand::Religion(religion::Command::SelectPantheon {
         belief: "fertility_rites".into(),
     }));
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&choose));
+    assert!(sim.player_view().unwrap().allows(&choose).unwrap());
     sim.execute(ACTOR, choose).unwrap();
     assert!(
         sim.game.units.iter().any(|(_, unit)| {
@@ -273,17 +248,11 @@ fn pantheon_reward_can_deploy_a_builder_beside_support() {
 #[test]
 fn visible_unmet_owner_closed_border_is_absent_from_movement_choices() {
     let (mut sim, unit) = fixture();
-    let observation = observe(&sim);
-    assert!(observation.visible.contains(&TO));
-    assert!(!observation.player.met.contains(&OWNER));
-    assert!(!observation.known_players[&OWNER].open_borders);
-    assert!(!action_space::from_observation(&sim.rules, &observation).contains(&command(unit)));
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&command(unit))
-    );
+    let view = sim.player_view().unwrap();
+    assert!(view.is_visible(TO));
+    assert_eq!(view.known_plot(TO).unwrap().owner, Some(OWNER));
+    assert!(view.known_player(OWNER).is_none());
+    assert!(!view.allows(&command(unit)).unwrap());
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(ACTOR, command(unit)).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
@@ -303,16 +272,15 @@ fn visible_unmet_owner_grants_and_war_match_step_execution() {
                 .civics
                 .remove("early_empire");
         }
-        let observation = observe(&sim);
-        assert_eq!(observation.known_players[&OWNER].at_war, war);
-        assert_eq!(observation.known_players[&OWNER].open_borders, !war);
-        assert!(action_space::from_observation(&sim.rules, &observation).contains(&command(unit)));
-        assert!(
-            sim.decision_frame()
-                .unwrap()
-                .action_space()
-                .contains(&command(unit))
+        let view = sim.player_view().unwrap();
+        assert!(view.is_visible(TO));
+        assert!(view.known_player(OWNER).is_none());
+        assert_eq!(query::at_war(&sim.game, ACTOR, OWNER), war);
+        assert_eq!(
+            diplomacy::has_open_borders(&sim.rules, &sim.game, OWNER, ACTOR),
+            !war
         );
+        assert!(view.allows(&command(unit)).unwrap());
         assert_eq!(
             sim.execute(ACTOR, command(unit))
                 .unwrap()
@@ -344,14 +312,18 @@ fn hidden_border_grants_do_not_change_actor_choices_and_obstruction_stops() {
         .unwrap()
         .civics
         .remove("early_empire");
-    let closed_view = observe(&closed);
-    let open_view = observe(&open);
-    assert!(!closed_view.known_players.contains_key(&OWNER));
-    assert_eq!(
-        serde_json::to_value(&closed_view).unwrap(),
-        serde_json::to_value(&open_view).unwrap()
-    );
-    assert!(action_space::from_observation(&closed.rules, &closed_view).contains(&command(unit)));
+    let closed_view = closed.player_view().unwrap();
+    let open_view = open.player_view().unwrap();
+    assert_eq!(closed_view.known_plot(TO), open_view.known_plot(TO));
+    for view in [closed_view, open_view] {
+        assert!(!view.is_visible(TO));
+        assert!(view.known_player(OWNER).is_none());
+        assert_eq!(
+            view.move_unit_affordability(unit, TO),
+            Affordability::Unresolved
+        );
+        assert!(view.allows(&command(unit)).unwrap());
+    }
     assert_eq!(
         closed
             .execute(ACTOR, command(unit))
@@ -409,21 +381,32 @@ fn wrapped_escort_uses_only_disclosed_destination_occupants() {
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
     let step = Command::MoveUnit { unit: civilian, to };
-    let mut observation = observe(&sim);
-    observation.units.reverse();
-    assert!(observation.visible.contains(&to));
-    assert!(!action_space::from_observation(&sim.rules, &observation).contains(&step));
+    sim.game.players.get_mut(ACTOR).unwrap().units.reverse();
+    let view = sim.player_view().unwrap();
+    assert!(view.is_visible(to));
+    assert!(!view.allows(&step).unwrap());
 
-    let mut missing_escort = observation.clone();
-    missing_escort.units.retain(|(id, _)| *id != escort);
-    assert!(matches!(
-        action_space::from_observation(&sim.rules, &missing_escort).availability(&step),
-        Some(Availability::Conditional { .. })
-    ));
+    // The same blocker in a foreign stack only affects the offered step in sight.
+    sim.game.units.get_mut(blocker).unwrap().owner = OWNER;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .units
+        .retain(|&unit| unit != blocker);
+    sim.game.players.get_mut(OWNER).unwrap().units.push(blocker);
+    sim.game.diplomacy.relation_mut(ACTOR, OWNER).at_war = true;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(!sim.player_view().unwrap().allows(&step).unwrap());
 
-    observation.visible.remove(&to);
-    assert!(matches!(
-        action_space::from_observation(&sim.rules, &observation).availability(&step),
-        Some(Availability::Conditional { .. })
-    ));
+    sim.game.players.get_mut(ACTOR).unwrap().visible.remove(&to);
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.move_unit_affordability(civilian, to),
+        Affordability::Unresolved
+    );
+    assert!(view.allows(&step).unwrap());
+
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(!sim.player_view().unwrap().allows(&step).unwrap());
 }

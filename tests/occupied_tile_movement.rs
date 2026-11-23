@@ -148,9 +148,9 @@ fn route_passes_an_occupied_slot_and_keeps_ordinary_moves_endpoint_only() {
         let unit = add(&mut sim, ACTOR, "warrior", line[0]);
         let other = add(&mut sim, owner, "warrior", line[1]);
         reveal(&mut sim, &line);
-        let actor = sim.decision_frame().unwrap();
+        let actor = sim.player_view().unwrap();
         let blocked_step = Command::MoveUnit { unit, to: line[1] };
-        assert!(!actor.action_space().contains(&blocked_step));
+        assert!(!actor.allows(&blocked_step).unwrap());
         assert!(sim.execute(ACTOR, blocked_step).is_err());
         assert_eq!(
             sim.player_view().unwrap().plan_move_to(unit, line[2]),
@@ -324,9 +324,8 @@ fn religious_zone_of_control_at_peace_uses_unit_religion_and_visible_projection(
                 .visible
                 .remove(&projection);
         }
-        let o = sim.decision_frame().unwrap();
         assert_eq!(
-            o.observation().zone_of_control_facts.contains_key(&enemy),
+            visibility::unit_visible(&sim.rules, &sim.game, ACTOR, enemy),
             visible
         );
         assert_eq!(

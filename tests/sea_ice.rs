@@ -1,5 +1,5 @@
 use c6_sim::{
-    Command, MovementPoints, Simulator, action_space, environment,
+    Command, MovementPoints, Simulator, environment,
     geography::{NaturalWonder, place_wonder},
     hex::Board,
     ids::{PlayerId, PlotId, UnitId},
@@ -81,25 +81,15 @@ fn ice_blocks_checked_and_observed_naval_and_embarked_movement() {
             let unit = put_unit(&mut sim, kind, from, embarked);
             visibility::refresh_visibility(&sim.rules, &mut sim.game);
             let command = Command::MoveUnit { unit, to };
-            let frame = sim.decision_frame().unwrap();
-            assert_eq!(
-                frame.observation().known_tiles[&to].feature,
-                Some(Feature::Ice)
-            );
-            assert!(
-                !action_space::from_observation(&sim.rules, frame.observation()).contains(&command)
-            );
+            let view = sim.player_view().unwrap();
+            assert_eq!(view.known_plot(to).unwrap().feature, Some(Feature::Ice));
+            assert!(!view.allows(&command).unwrap());
             assert!(!query::can_enter(&sim.rules, &sim.game, unit, to));
             assert!(sim.execute(ACTOR, command.clone()).is_err());
             assert_eq!(sim.game.units.get(unit).unwrap().plot, from);
             sim.game.board.get_mut(to).unwrap().feature = None;
             visibility::refresh_visibility(&sim.rules, &mut sim.game);
-            assert!(
-                sim.decision_frame()
-                    .unwrap()
-                    .action_space()
-                    .contains(&command)
-            );
+            assert!(sim.player_view().unwrap().allows(&command).unwrap());
             sim.execute(ACTOR, command).unwrap();
             assert_eq!(sim.game.units.get(unit).unwrap().plot, to);
         }
@@ -180,12 +170,7 @@ fn iced_coast_is_unworkable_and_rejects_harbor_placement() {
             layout: Default::default(),
         },
     };
-    assert!(
-        sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&harbor)
-    );
+    assert!(sim.player_view().unwrap().allows(&harbor).unwrap());
     sim.game
         .cities
         .get_mut(city)
@@ -200,12 +185,7 @@ fn iced_coast_is_unworkable_and_rejects_harbor_placement() {
         query::tile_yields(&sim.rules, &sim.game, coast),
         Yields::ZERO
     );
-    assert!(
-        !sim.decision_frame()
-            .unwrap()
-            .action_space()
-            .contains(&harbor)
-    );
+    assert!(!sim.player_view().unwrap().allows(&harbor).unwrap());
     assert!(sim.execute(ACTOR, harbor).is_err());
 }
 

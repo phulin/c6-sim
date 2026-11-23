@@ -1,12 +1,12 @@
 //! Public-documentation simulator profile, without original-engine comparison.
 use c6_sim::{
-    Command, MovementPoints as Mp, Simulator, action_space, cliffs,
+    Command, MovementPoints as Mp, Simulator, cliffs,
     engine::{AttackMode, AttackTarget, MovementResult},
     hex::Board,
     ids::*,
     model::*,
     production::ConstructionStatus,
-    query,
+    query::{self, movement::Affordability},
     rules::{Domain, Ruleset},
     setup::{GameConfig, new_game},
     tactics, visibility,
@@ -74,13 +74,7 @@ fn order(u: UnitId, to: PlotId) -> Command {
     Command::MoveUnit { unit: u, to }
 }
 fn has(s: &Simulator, c: &Command) -> bool {
-    let frame = s.decision_frame().unwrap();
-    let direct = frame.action_space().contains(c);
-    assert_eq!(
-        direct,
-        action_space::from_observation(&s.rules, frame.observation()).contains(c)
-    );
-    direct
+    s.player_view().unwrap().allows(c).unwrap()
 }
 fn tactical(c: tactics::Command) -> Command {
     Command::System(c6_sim::systems::SystemCommand::Tactics(c))
@@ -209,7 +203,7 @@ fn escort_cannot_inherit_commandos_cliff_capability() {
 }
 
 #[test]
-fn hidden_edge_never_leaks_into_observation_and_hidden_block_stops_without_rng() {
+fn hidden_edge_does_not_change_movement_choices_and_stops_without_rng() {
     let mut s = fixture();
     let u = unit(&mut s, A, "warrior", SEA);
     reveal(&mut s);
@@ -223,16 +217,24 @@ fn hidden_edge_never_leaks_into_observation_and_hidden_block_stops_without_rng()
             .get(&(LAND, SEA)),
         Some(&false)
     );
-    let before =
-        serde_json::to_value(visibility::observe_with_rules(&s.rules, &s.game, A).unwrap())
-            .unwrap();
+    let order = order(u, LAND);
+    let view = s.player_view().unwrap();
+    assert!(!view.is_visible(LAND));
+    assert!(view.allows(&order).unwrap());
+    assert_eq!(
+        view.move_unit_affordability(u, LAND),
+        Affordability::Unresolved
+    );
+
     s.game.board.set_cliff(LAND, SEA, true);
-    let after = serde_json::to_value(visibility::observe_with_rules(&s.rules, &s.game, A).unwrap())
-        .unwrap();
-    assert_eq!(before, after);
-    assert!(has(&s, &order(u, LAND)));
+    let view = s.player_view().unwrap();
+    assert!(view.allows(&order).unwrap());
+    assert_eq!(
+        view.move_unit_affordability(u, LAND),
+        Affordability::Unresolved
+    );
     let rng = s.game.rng.clone();
-    let result = s.execute(A, order(u, LAND)).unwrap().movement.unwrap();
+    let result = s.execute(A, order).unwrap().movement.unwrap();
     assert_eq!(result.result, MovementResult::Stopped);
     assert_eq!(s.game.units.get(u).unwrap().plot, SEA);
     assert_eq!(s.game.rng, rng);
@@ -241,7 +243,7 @@ fn hidden_edge_never_leaks_into_observation_and_hidden_block_stops_without_rng()
 #[test]
 fn knowledge_tracks_unknown_positive_and_negative_edges_and_roundtrips() {
     let mut s = fixture();
-    let _u = unit(&mut s, A, "warrior", SEA);
+    let u = unit(&mut s, A, "warrior", SEA);
     assert!(
         !s.game
             .players
@@ -263,8 +265,9 @@ fn knowledge_tracks_unknown_positive_and_negative_edges_and_roundtrips() {
     );
     s.game.players.get_mut(A).unwrap().visible.remove(&LAND);
     s.game.board.set_cliff(LAND, SEA, false);
-    let o = visibility::observe_with_rules(&s.rules, &s.game, A).unwrap();
-    assert_eq!(o.known_cliff_edges.get(&(LAND, SEA)), Some(&true));
+    let view = s.player_view().unwrap();
+    assert!(!view.is_visible(LAND));
+    assert!(!view.allows(&order(u, LAND)).unwrap());
     let json = s.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
     assert_eq!(
