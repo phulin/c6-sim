@@ -601,10 +601,10 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
     refresh_visibility(&sim.rules, &mut sim.game);
     let major = observe_with_rules(&sim.rules, &sim.game, PlayerId(0)).unwrap();
     assert!(major.domains.npc.unwrap().missions.is_empty());
-    let frame = sim.decision_frame().unwrap();
+    let view = sim.player_view().unwrap();
     let mut policy = NpcPolicy::new(3);
     assert_eq!(
-        policy.choose_frame(&frame),
+        policy.choose_view(&view).unwrap(),
         Some(Command::MoveUnit {
             unit: scout,
             to: water
@@ -1679,9 +1679,9 @@ fn barbarian_captive_safety_uses_the_saved_activation_influence_and_checked_step
     assert_eq!(sim.game.units.get(captive).unwrap().plot, capture);
     assert!(sim.game.systems.npc.captive_influence[&capture] > 0);
 
-    let frame = sim.decision_frame().unwrap();
+    let view = sim.player_view().unwrap();
     assert!(!matches!(
-        NpcPolicy::new(3).choose_frame(&frame),
+        NpcPolicy::new(3).choose_view(&view).unwrap(),
         Some(Command::MoveUnit { unit, .. } | Command::MoveTo { unit, .. }) if unit == captive
     ));
 

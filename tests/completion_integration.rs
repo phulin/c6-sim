@@ -37,7 +37,7 @@ fn external_decisions_remain_pure_and_execution_snapshots_stay_valid() {
         let actor = sim.game.active_player;
         let before = sim.snapshot_json().unwrap();
         let decision = sim.decision();
-        let observation = observe(&sim.rules, &sim.game, actor).unwrap();
+        let view = sim.player_view().unwrap();
         assert_eq!(sim.snapshot_json().unwrap(), before, "queries mutate state");
         for command in &decision.legal_commands {
             if decision.action_space.availability(command)
@@ -48,7 +48,8 @@ fn external_decisions_remain_pure_and_execution_snapshots_stay_valid() {
             }
         }
         let command = policy
-            .choose(&observation, &decision)
+            .choose_view(&view)
+            .unwrap()
             .expect("decision deadlock");
         sim.execute(actor, command.clone())
             .unwrap_or_else(|e| panic!("validated {command:?} failed: {e}"));
@@ -229,18 +230,16 @@ fn structured_policy_sampling_preserves_all_game_streams() {
     .unwrap();
     let sim = Simulator::new(rules, game).unwrap();
     let before = sim.game.rng.clone();
-    let decision = sim.decision();
-    let view =
-        c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, decision.player).unwrap();
+    let view = sim.player_view().unwrap();
     let mut first = RandomPolicy::new(9281);
     let mut second = RandomPolicy::new(9281);
     for _ in 0..8 {
-        let chosen = first.choose(&view, &decision);
-        assert_eq!(chosen, second.choose(&view, &decision));
+        let chosen = first.choose_view(&view).unwrap();
+        assert_eq!(chosen, second.choose_view(&view).unwrap());
         assert!(
             chosen
                 .as_ref()
-                .is_some_and(|command| decision.action_space.contains(command))
+                .is_some_and(|command| view.allows(command).unwrap())
         );
     }
     assert_eq!(sim.game.rng, before);

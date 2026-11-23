@@ -45,10 +45,6 @@ impl DecisionFrame {
         &self.action_space.obligations
     }
 
-    pub(super) fn to_legacy(&self) -> Decision {
-        Self::legacy_decision(&self.observation, self.action_space.clone())
-    }
-
     fn legacy_decision(observation: &Observation, action_space: ActionSpace) -> Decision {
         Decision {
             player: observation.player_id,
@@ -99,7 +95,7 @@ impl<'a, 'r> DecisionIndexes<'a, 'r> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Policy, StockPolicy, run_self_play_with_action_budget};
+    use super::super::{StockPolicy, run_self_play_with_action_budget};
     use super::*;
     use crate::{
         action_space::ActionFamily,
@@ -332,7 +328,7 @@ mod tests {
                         rng: policy.rng.clone(),
                         activation: policy.activation.clone(),
                     };
-                    Some((legacy.choose_frame(&full), legacy.rng.state))
+                    Some((legacy.choose_from_snapshot(&full), legacy.rng.state))
                 }
                 StockPolicy::Random(_) => None,
                 StockPolicy::Npc(policy) => {
@@ -340,7 +336,7 @@ mod tests {
                         rng: policy.rng.clone(),
                         activation: policy.activation.clone(),
                     };
-                    Some((legacy.choose_frame(&full), legacy.rng.state))
+                    Some((legacy.choose_from_snapshot(&full), legacy.rng.state))
                 }
             };
             let actual = policy.choose_view(&view).unwrap();
@@ -410,7 +406,7 @@ mod tests {
         let seed = 42;
         let mut oracle = super::super::RandomPolicy::with_budget(seed, 1);
         let mut stock = StockPolicy::Random(super::super::RandomPolicy::with_budget(seed, 1));
-        let expected = oracle.choose_frame(&frame);
+        let expected = oracle.choose_from_snapshot(&frame);
         assert!(matches!(expected, Some(Command::FoundCity { .. })));
         assert_eq!(stock.choose_view(&view).unwrap(), expected);
         let StockPolicy::Random(policy) = &stock else {
@@ -419,7 +415,7 @@ mod tests {
         assert_ne!(policy.rng.state, seed);
         assert_eq!(policy.rng, oracle.rng);
 
-        let expected = oracle.choose_frame(&frame);
+        let expected = oracle.choose_from_snapshot(&frame);
         assert_eq!(expected, Some(Command::EndTurn));
         assert_eq!(stock.choose_view(&view).unwrap(), expected);
         let StockPolicy::Random(policy) = &stock else {

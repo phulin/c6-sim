@@ -1,9 +1,16 @@
 mod borrowed;
 
-use super::{Activation, DecisionFrame, Policy};
+#[cfg(test)]
+use super::DecisionFrame;
+use super::{Activation, Policy};
+#[cfg(test)]
 use crate::{
     action_space::{ActionSpace, resolves},
-    engine::{AttackTarget, Command, Decision, Error, Obligation},
+    engine::Obligation,
+    visibility::Observation,
+};
+use crate::{
+    engine::{AttackTarget, Command, Error},
     fortifications::FortifiedSiteId,
     ids::UnitId,
     model::{PlayerKind, Production},
@@ -11,7 +18,6 @@ use crate::{
     player_view::{PlayerView, TacticalAvailability},
     research::ResearchKind,
     rng::Rng,
-    visibility::Observation,
 };
 
 /// Barbarian raiders and local development/defense for city states and free cities.
@@ -154,6 +160,7 @@ impl NpcPolicy {
         }
     }
 
+    #[cfg(test)]
     fn choose_available(
         &mut self,
         o: &Observation,
@@ -180,6 +187,7 @@ impl NpcPolicy {
         self.choose_best(&facts, choices, &routes)
     }
 
+    #[cfg(test)]
     fn optional(&self, facts: &PolicyFacts<'_>, command: &Command) -> bool {
         self.optional_useful(facts, command) && self.activation.unused(command)
     }
@@ -239,19 +247,19 @@ impl Policy for NpcPolicy {
             &choices.routes,
         ))
     }
+}
 
-    fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
+#[cfg(test)]
+impl NpcPolicy {
+    // TODO: Replace the observation oracle with live choices and fixed seeded
+    // expectations when removing the frame and observation APIs.
+    pub(super) fn choose_from_snapshot(&mut self, frame: &DecisionFrame) -> Option<Command> {
         self.activation.begin(frame.turn(), frame.player());
         self.choose_available(
             frame.observation(),
             frame.action_space(),
             frame.obligations(),
         )
-    }
-
-    fn choose(&mut self, observation: &Observation, decision: &Decision) -> Option<Command> {
-        self.activation.begin(decision.turn, decision.player);
-        self.choose_available(observation, &decision.action_space, &decision.mandatory)
     }
 }
 

@@ -89,7 +89,7 @@ fn budgeted_stock_npcs_bypass_the_export_and_draw_once_for_end_turn() {
         let mut borrowed = budgeted(7, &view);
         let mut once = Rng::new(7);
         once.below(1).unwrap();
-        assert_eq!(legacy.choose_frame(&frame), Some(Command::EndTurn));
+        assert_eq!(legacy.choose_from_snapshot(&frame), Some(Command::EndTurn));
         assert_eq!(borrowed.choose_view(&view).unwrap(), Some(Command::EndTurn));
         assert_same_state(&legacy, &borrowed);
         assert_eq!(borrowed.rng, once);
@@ -115,7 +115,7 @@ fn budgeted_end_turn_matches_denied_authored_transfer_preflight() {
     assert!(!frame.action_space().contains(&Command::EndTurn));
     let mut legacy = budgeted(3, &view);
     let mut borrowed = budgeted(3, &view);
-    assert_eq!(legacy.choose_frame(&frame), None);
+    assert_eq!(legacy.choose_from_snapshot(&frame), None);
     assert_eq!(borrowed.choose_view(&view).unwrap(), None);
     assert_same_state(&legacy, &borrowed);
     assert_eq!(borrowed.rng, Rng::new(3));
@@ -150,7 +150,7 @@ fn captured_city_ties_match_export_order_even_after_budget_is_used() {
         let mut borrowed = budgeted(seed, &view);
         assert_eq!(
             borrowed.choose_view(&view).unwrap(),
-            legacy.choose_frame(&frame),
+            legacy.choose_from_snapshot(&frame),
         );
         assert_same_state(&legacy, &borrowed);
     }
@@ -162,7 +162,7 @@ fn captured_city_ties_match_export_order_even_after_budget_is_used() {
     let frame = sim.decision_frame().unwrap();
     let mut legacy = budgeted(9, &view);
     let mut borrowed = budgeted(9, &view);
-    assert_eq!(legacy.choose_frame(&frame), None);
+    assert_eq!(legacy.choose_from_snapshot(&frame), None);
     assert_eq!(borrowed.choose_view(&view).unwrap(), None);
     assert_same_state(&legacy, &borrowed);
 }
@@ -189,7 +189,7 @@ fn research_and_civic_ties_match_export_order_and_activation() {
         let mut borrowed = NpcPolicy::new(seed);
         assert_eq!(
             borrowed.choose_view(&view).unwrap(),
-            legacy.choose_frame(&frame)
+            legacy.choose_from_snapshot(&frame)
         );
         assert_same_state(&legacy, &borrowed);
     }
@@ -426,7 +426,7 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
             let mut borrowed = NpcPolicy::new(seed);
             assert_eq!(
                 borrowed.choose_view(&view).unwrap(),
-                legacy.choose_frame(&first)
+                legacy.choose_from_snapshot(&first)
             );
             assert_same_state(&legacy, &borrowed);
         }
@@ -467,7 +467,7 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
             assert_eq!(borrowed.borrowed_choices(&view).unwrap().commands, expected);
             assert_eq!(
                 borrowed.choose_view(&view).unwrap(),
-                legacy.choose_frame(&frame),
+                legacy.choose_from_snapshot(&frame),
             );
             assert_same_state(&legacy, &borrowed);
         }
@@ -497,7 +497,7 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
     let mut borrowed = NpcPolicy::new(0);
     assert_eq!(
         borrowed.choose_view(&view).unwrap(),
-        legacy.choose_frame(&frame),
+        legacy.choose_from_snapshot(&frame),
     );
     assert_same_state(&legacy, &borrowed);
     drop(session);
@@ -600,7 +600,7 @@ fn compare_borrowed(sim: &Simulator, expected: &[Command]) {
         let mut legacy = NpcPolicy::new(seed);
         let mut borrowed = NpcPolicy::new(seed);
         let selected = borrowed.choose_view(&view).unwrap();
-        assert_eq!(selected, legacy.choose_frame(&frame));
+        assert_eq!(selected, legacy.choose_from_snapshot(&frame));
         assert_same_state(&legacy, &borrowed);
     }
 }
@@ -783,7 +783,7 @@ fn borrowed_zero_score_orders_keep_citizen_choices_and_activation_order() {
         let selected = borrowed.choose_view(&view).unwrap();
         selected_citizens |=
             matches!(selected, Some(Command::SetCitizenFocus { city: id, .. }) if id == city);
-        assert_eq!(selected, legacy.choose_frame(&frame));
+        assert_eq!(selected, legacy.choose_from_snapshot(&frame));
         assert_same_state(&legacy, &borrowed);
     }
     assert!(selected_citizens);
@@ -873,7 +873,10 @@ fn npc_issues_city_state_quests_in_export_order() {
     for seed in 0..24 {
         let mut legacy = NpcPolicy::new(seed);
         let mut npc = NpcPolicy::new(seed);
-        assert_eq!(npc.choose_view(&view).unwrap(), legacy.choose_frame(&frame));
+        assert_eq!(
+            npc.choose_view(&view).unwrap(),
+            legacy.choose_from_snapshot(&frame)
+        );
         assert_same_state(&legacy, &npc);
     }
 }
@@ -906,7 +909,7 @@ fn npc_matches_zero_score_and_lower_choices_for_each_minor_kind() {
             let mut legacy = NpcPolicy::new(seed);
             let mut npc = NpcPolicy::new(seed);
             for _ in 0..18 {
-                let selected = legacy.choose_frame(&frame);
+                let selected = legacy.choose_from_snapshot(&frame);
                 assert_eq!(npc.choose_view(&view).unwrap(), selected, "{kind:?}");
                 assert_same_state(&legacy, &npc);
                 if let Some(command) = selected {
@@ -963,7 +966,7 @@ fn first_npc_session_uses_redacted_sight_after_authored_unit_changes() {
             target: AttackTarget::Unit(new),
         }),
     );
-    assert_eq!(selected, legacy.choose_frame(&frame));
+    assert_eq!(selected, legacy.choose_from_snapshot(&frame));
     assert_same_state(&legacy, &policy);
 }
 
@@ -1028,7 +1031,7 @@ fn npc_mandatory_policy_loadout_keeps_government_and_compound_ties() {
         for _ in 0..2 {
             assert_eq!(
                 borrowed.choose_view(&view).unwrap(),
-                legacy.choose_frame(&frame)
+                legacy.choose_from_snapshot(&frame)
             );
             assert_same_state(&legacy, &borrowed);
         }

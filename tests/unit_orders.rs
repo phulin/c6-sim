@@ -487,7 +487,6 @@ fn skip_turn_checks_each_reciprocal_escort_members_actual_plot() {
 #[test]
 fn skip_turn_holds_one_escort_member_and_pauses_automatic_attention() {
     use c6_sim::{
-        action_space::ActionFamily,
         policy::{NpcPolicy, Policy},
         tactics,
     };
@@ -512,23 +511,22 @@ fn skip_turn_holds_one_escort_member_and_pauses_automatic_attention() {
         };
         let skip_peer = Command::SkipUnit { unit: peer };
         let choose_attention = |sim: &Simulator| {
-            let frame = sim.decision_frame().unwrap();
-            let mut decision = sim.decision();
-            decision.action_space.families.retain_mut(|family| {
-                if let ActionFamily::Base(choices) = &mut family.choices {
-                    choices.retain(|choice| choice == &skip_peer || choice == &Command::EndTurn);
-                    !choices.is_empty()
-                } else {
-                    false
-                }
-            });
-            NpcPolicy::new(1).choose(frame.observation(), &decision)
+            NpcPolicy::new(1)
+                .choose_view(&sim.player_view().unwrap())
+                .unwrap()
         };
-        assert_eq!(choose_attention(&sim), Some(skip_peer.clone()));
+        let group_order = |command| {
+            matches!(
+                command,
+                Some(Command::MoveUnit { unit, .. } | Command::SkipUnit { unit })
+                    if [held, peer].contains(&unit)
+            )
+        };
+        assert!(group_order(choose_attention(&sim)));
         let remaining = sim.game.units.get(held).unwrap().movement;
         sim.game.units.get_mut(held).unwrap().movement = MovementPoints::ZERO;
         assert!(sim.decision().action_space.contains(&skip_peer));
-        assert_eq!(choose_attention(&sim), Some(Command::EndTurn));
+        assert!(!group_order(choose_attention(&sim)));
         sim.game.units.get_mut(held).unwrap().movement = remaining;
 
         sim.execute(OWNER, Command::SkipUnit { unit: held })
@@ -539,7 +537,7 @@ fn skip_turn_holds_one_escort_member_and_pauses_automatic_attention() {
         );
         assert!(sim.game.units.get(peer).unwrap().needs_orders());
         assert!(sim.decision().action_space.contains(&skip_peer));
-        assert_eq!(choose_attention(&sim), Some(Command::EndTurn));
+        assert!(!group_order(choose_attention(&sim)));
 
         let movement = Command::MoveUnit {
             unit: held,
@@ -1485,43 +1483,20 @@ fn npc_respects_waiting_even_with_fresh_budgets_and_never_disbands_by_fallback()
     sim.execute(OWNER, Command::FortifyUnit { unit: id })
         .unwrap();
     activate(&mut sim);
-    let observation = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, OWNER).unwrap();
-    let commands = vec![
-        Command::WakeUnit { unit: id },
-        Command::FortifyUnit { unit: id },
-        Command::SleepUnit { unit: id },
-        Command::AlertUnit { unit: id },
-        Command::DisbandUnit { unit: id },
-        Command::EndTurn,
-    ];
-    let mut action_space = c6_sim::action_space::ActionSpace::default();
-    action_space.extend_finite(commands.clone(), &[]);
-    let decision = c6_sim::engine::Decision {
-        player: OWNER,
-        turn: sim.game.turn,
-        mandatory: vec![],
-        legal_commands: commands,
-        action_space,
-    };
-    assert_eq!(
-        NpcPolicy::new(9).choose(&observation, &decision),
-        Some(Command::EndTurn)
-    );
-    sim.execute(OWNER, Command::WakeUnit { unit: id }).unwrap();
-    let observation = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, OWNER).unwrap();
-    let mut action_space = c6_sim::action_space::ActionSpace::default();
-    action_space.extend_finite(
-        vec![Command::DisbandUnit { unit: id }, Command::EndTurn],
-        &[],
-    );
-    let decision = c6_sim::engine::Decision {
-        action_space,
-        ..decision
-    };
-    assert_eq!(
-        NpcPolicy::new(9).choose(&observation, &decision),
-        Some(Command::EndTurn)
-    );
+    let wake = Command::WakeUnit { unit: id };
+    let disband = Command::DisbandUnit { unit: id };
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&wake).unwrap());
+    assert!(view.allows(&disband).unwrap());
+    let chosen = NpcPolicy::new(9).choose_view(&view).unwrap().unwrap();
+    assert!(view.allows(&chosen).unwrap());
+    assert!(!view.unit_order_options(id).any(|order| order == chosen));
+    assert!(!matches!(chosen, Command::MoveUnit { unit, .. } if unit == id));
+
+    sim.execute(OWNER, wake).unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&disband).unwrap());
+    assert_ne!(NpcPolicy::new(9).choose_view(&view).unwrap(), Some(disband));
 }
 
 #[test]

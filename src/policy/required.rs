@@ -212,7 +212,6 @@ fn draw<T>(rng: &mut Rng, candidates: &mut Vec<T>) -> Option<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Policy;
     use super::*;
     use crate::{
         engine::Simulator,
@@ -455,7 +454,7 @@ mod tests {
                 let mut exported = RandomPolicy::with_budget(seed, 0);
                 for _ in 0..2 {
                     let order = borrowed.choose_stock_view(&view).unwrap().unwrap();
-                    assert_eq!(exported.choose_frame(&frame), Some(order.clone()));
+                    assert_eq!(exported.choose_from_snapshot(&frame), Some(order.clone()));
                     assert_eq!(borrowed.rng, exported.rng);
                     assert_eq!(borrowed.activation.used, exported.activation.used);
                     assert!(view.allows(&order).unwrap());
@@ -514,7 +513,7 @@ mod tests {
             let mut exported = RandomPolicy::with_budget(seed, 0);
             let order = borrowed.choose_stock_view(&view).unwrap().unwrap();
             assert!(Obligation::CapturedCity(city).resolves(&order));
-            assert_eq!(exported.choose_frame(&frame), Some(order));
+            assert_eq!(exported.choose_from_snapshot(&frame), Some(order));
             assert_eq!(borrowed.rng, exported.rng);
         }
     }
@@ -622,7 +621,7 @@ mod tests {
             let mut exported = RandomPolicy::with_budget(seed, 0);
             let order = borrowed.choose_stock_view(&view).unwrap().unwrap();
             assert!(view.allows(&order).unwrap());
-            assert_eq!(exported.choose_frame(&frame), Some(order));
+            assert_eq!(exported.choose_from_snapshot(&frame), Some(order));
             assert_eq!(borrowed.rng, exported.rng);
         }
 
@@ -761,7 +760,7 @@ mod tests {
                 saw_escape |= escape.resolves(&order);
                 saw_congress |= Obligation::Congress.resolves(&order);
                 assert!(view.allows(&order).unwrap());
-                assert_eq!(exported.choose_frame(&frame), Some(order));
+                assert_eq!(exported.choose_from_snapshot(&frame), Some(order));
                 assert_eq!(borrowed.rng, exported.rng);
             }
             assert!(saw_escape);

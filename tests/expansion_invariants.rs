@@ -83,7 +83,8 @@ fn check_command_trajectory(seed: u64, civs: [&str; 2]) {
                 Box::new(NpcPolicy::new(seed))
             }
         });
-        let command = policy.choose_frame(&frame).expect("policy stalled");
+        let view = sim.player_view().unwrap();
+        let command = policy.choose_view(&view).unwrap().expect("policy stalled");
         assert!(frame.action_space().contains(&command));
         sim.execute(actor, command).unwrap();
         actions += 1;

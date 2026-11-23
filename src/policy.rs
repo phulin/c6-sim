@@ -9,31 +9,20 @@ pub use frame::DecisionFrame;
 pub(crate) use frame::DecisionIndexes;
 pub use npc::NpcPolicy;
 
+#[cfg(test)]
 use crate::action_space::{ActionFamily, ActionSpace};
-use crate::engine::{Command, Decision, Error, Simulator};
+use crate::engine::{Command, Error, Simulator};
 use crate::ids::PlayerId;
 use crate::model::{Phase, PlayerKind};
 use crate::player_view::PlayerView;
 use crate::rng::Rng;
-use crate::visibility::Observation;
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 pub trait Policy {
     /// Select an action from the current actor's borrowed knowledge.
-    fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
-        Ok(self.choose_frame(&view.export_frame()?))
-    }
-
-    /// Select from the structured action space using only actor knowledge.
-    fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
-        self.choose(frame.observation(), &frame.to_legacy())
-    }
-
-    /// Compatibility entry point for policies taking separate observation and decision values.
-    fn choose(&mut self, observation: &Observation, decision: &Decision) -> Option<Command>;
+    fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error>;
 }
 
 #[derive(Clone, Debug)]
@@ -93,7 +82,6 @@ impl Activation {
 /// Empty choices are removed from subsequent draws for that decision. The
 /// End Turn and Civilization abilities share one draw. End Turn is forced at
 /// the action budget. This schedule is seeded and deterministic.
-/// The frame and legacy entry points sample the exported action families.
 pub struct RandomPolicy {
     rng: Rng,
     activation: Activation,
@@ -108,28 +96,6 @@ impl RandomPolicy {
             activation: Activation::new(budget),
         }
     }
-    fn choose_available(&mut self, space: &ActionSpace) -> Option<Command> {
-        let mandatory = !space.obligations.is_empty();
-        if !mandatory && self.activation.count >= self.activation.budget {
-            return space
-                .contains(&Command::EndTurn)
-                .then_some(Command::EndTurn);
-        }
-        if !mandatory {
-            let founding = space
-                .families
-                .iter()
-                .filter(|f| matches!(f.choices, ActionFamily::FoundCity(_)));
-            if let Some(command) =
-                ActionSpace::sample_families(&mut self.rng, founding, &[], ActionFamily::sample)
-            {
-                self.activation.record(&command);
-                return Some(command);
-            }
-        }
-        self.choose_remaining(space)
-    }
-
     fn choose_borrowed_priority(
         &mut self,
         view: &PlayerView<'_>,
@@ -158,6 +124,43 @@ impl RandomPolicy {
             return Ok(ControlFlow::Break(Some(command)));
         }
         Ok(ControlFlow::Continue(()))
+    }
+}
+impl Policy for RandomPolicy {
+    fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
+        self.choose_stock_view(view)
+    }
+}
+
+#[cfg(test)]
+impl RandomPolicy {
+    // TODO: Replace the exported sampling oracle with frozen seeded expectations as
+    // the frame and observation APIs are removed.
+    fn choose_from_snapshot(&mut self, frame: &DecisionFrame) -> Option<Command> {
+        self.activation.begin(frame.turn(), frame.player());
+        self.choose_available(frame.action_space())
+    }
+
+    fn choose_available(&mut self, space: &ActionSpace) -> Option<Command> {
+        let mandatory = !space.obligations.is_empty();
+        if !mandatory && self.activation.count >= self.activation.budget {
+            return space
+                .contains(&Command::EndTurn)
+                .then_some(Command::EndTurn);
+        }
+        if !mandatory {
+            let founding = space
+                .families
+                .iter()
+                .filter(|f| matches!(f.choices, ActionFamily::FoundCity(_)));
+            if let Some(command) =
+                ActionSpace::sample_families(&mut self.rng, founding, &[], ActionFamily::sample)
+            {
+                self.activation.record(&command);
+                return Some(command);
+            }
+        }
+        self.choose_remaining(space)
     }
 
     fn choose_remaining(&mut self, space: &ActionSpace) -> Option<Command> {
@@ -189,25 +192,6 @@ impl RandomPolicy {
         ((mandatory || self.activation.unused(&Command::EndTurn))
             && space.contains(&Command::EndTurn))
         .then_some(Command::EndTurn)
-    }
-}
-impl Policy for RandomPolicy {
-    fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
-        self.choose_stock_view(view)
-    }
-
-    fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
-        self.activation.begin(frame.turn(), frame.player());
-        self.choose_available(frame.action_space())
-    }
-
-    fn choose(&mut self, _: &Observation, decision: &Decision) -> Option<Command> {
-        self.activation.begin(decision.turn, decision.player);
-        let mut space = Cow::Borrowed(&decision.action_space);
-        if space.obligations != decision.mandatory {
-            space.to_mut().obligations.clone_from(&decision.mandatory);
-        }
-        self.choose_available(&space)
     }
 }
 
@@ -260,21 +244,20 @@ mod borrowed_research_tests {
         let mut sim = Simulator::new(rules, game).unwrap();
         let mut session = sim.decision_session();
         let mut borrowed = StockPolicy::Random(RandomPolicy::new(17));
-        let mut legacy = RandomPolicy::new(17);
         for remaining in [2, 1] {
-            let frame = session.decision_frame().unwrap();
             let view = session.player_view().unwrap();
+            let player = view.player();
             assert_eq!(view.obligations().len(), remaining);
             let command = borrowed.choose_view(&view).unwrap().unwrap();
-            assert_eq!(Some(&command), legacy.choose_frame(&frame).as_ref());
+            assert!(
+                view.obligations()
+                    .iter()
+                    .any(|need| need.resolves(&command))
+            );
             assert!(view.allows(&command).unwrap());
-            let StockPolicy::Random(borrowed) = &borrowed else {
-                unreachable!()
-            };
-            assert_eq!(borrowed.rng, legacy.rng);
-            assert_eq!(borrowed.activation.used, legacy.activation.used);
-            session.execute(frame.player(), command).unwrap();
+            session.execute(player, command).unwrap();
         }
+        assert!(session.player_view().unwrap().obligations().is_empty());
     }
 }
 
@@ -327,7 +310,7 @@ fn run_self_play_inner(
         let (turn, player) = (view.turn(), view.player());
         let starts_activation = activation != Some((turn, player));
         if starts_activation {
-            // Commit the draw after discovery succeeds, as with an exported decision.
+            // Commit the draw after the policy successfully queries the view.
             let seed = session.game().rng.policy.clone().next_u64();
             policies.insert(player, StockPolicy::new(view.kind(), seed));
         }

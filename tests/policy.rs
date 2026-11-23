@@ -1,243 +1,223 @@
 use c6_sim::{
-    engine::{AttackTarget, Command, Decision, Obligation},
-    ids::{CityId, PlayerId, UnitId},
-    model::{Player, PlayerKind, Production, Unit},
+    MovementPoints, Simulator,
+    engine::{AttackMode, AttackTarget, Command, Obligation},
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{City, PlayerKind, Plot, Production, Terrain, Unit},
     policy::{NpcPolicy, Policy, RandomPolicy},
-    visibility::{Observation, UnitView},
+    research::ResearchKind,
+    rules::Ruleset,
+    setup::{GameConfig, new_game},
+    visibility::refresh_visibility,
 };
-fn observation(kind: PlayerKind) -> Observation {
-    Observation {
-        founding: Default::default(),
-        domains: Default::default(),
-        construction: None,
-        owned_districts: Default::default(),
-        known_players: Default::default(),
-        known_cliff_edges: Default::default(),
-        cliff_harbors: Default::default(),
-        known_river_edges: Default::default(),
-        unit_movement: Default::default(),
-        zone_of_control_facts: Default::default(),
-        embark_facilities: Default::default(),
-        movement_cost_profiles: Default::default(),
-        owned_unit_stats: Default::default(),
-        upgrade_facts: Default::default(),
-        worker: None,
-        harvest_work: None,
-        pending_obligations: Default::default(),
-        congress_ballots: Default::default(),
-        action_choices: None,
-        geography: Default::default(),
-        air: Default::default(),
-        city_economy: Default::default(),
-        espionage: Default::default(),
-        player_id: PlayerId(0),
-        player: Player {
-            kind,
-            ..Player::default()
+use std::sync::Arc;
+
+const ACTOR: PlayerId = PlayerId(0);
+const RIVAL: PlayerId = PlayerId(1);
+
+fn fixture(kind: PlayerKind) -> Simulator {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            width: 24,
+            height: 16,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
         },
-        expedition_speed: None,
-        expedition_destination_hundredths: None,
-        turn: 1,
-        victory_conditions: Default::default(),
-        difficulty: None,
-        game_speed_percent: None,
-        turn_limit: None,
-        width: 12,
-        height: 8,
-        wrap_x: true,
-        known_tiles: Default::default(),
-        visible: Default::default(),
-        entity_knowledge: None,
-        cities: vec![],
-        units: vec![],
-        great_person_occupants: vec![],
+    )
+    .unwrap();
+    game.units = Default::default();
+    game.systems.geography = Default::default();
+    game.systems.environment.hazards.clear();
+    game.board.plots.fill(Plot {
+        terrain: Terrain::Grassland,
+        ..Default::default()
+    });
+    game.board.river_edges.clear();
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.visible.clear();
+        player.discovered.clear();
+        player.known_plots.clear();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
     }
+    game.players.get_mut(ACTOR).unwrap().kind = kind;
+    game.active_player = ACTOR;
+    game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    Simulator { game, rules }
 }
-fn refresh(d: &mut Decision) {
-    d.action_space = Default::default();
-    d.action_space
-        .extend_finite(d.legal_commands.clone(), &d.mandatory);
+
+fn add_unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId, hp: i32) -> UnitId {
+    let id = sim.game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot,
+        hp,
+        movement: MovementPoints::from_whole(2),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(owner).unwrap().units.push(id);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    id
 }
-fn decision(commands: Vec<Command>) -> Decision {
-    let mut d = Decision {
-        player: PlayerId(0),
-        turn: 1,
-        mandatory: vec![],
-        legal_commands: commands,
-        action_space: Default::default(),
-    };
-    refresh(&mut d);
-    d
-}
-#[test]
-fn random_is_seeded_legal_and_explicitly_ends() {
-    let o = observation(PlayerKind::Major);
-    let d = decision(vec![
-        Command::MoveUnit {
-            unit: UnitId(1),
-            to: c6_sim::ids::PlotId(3),
-        },
-        Command::FortifyUnit { unit: UnitId(1) },
-        Command::EndTurn,
-    ]);
-    let mut a = RandomPolicy::with_budget(19, 2);
-    let mut b = RandomPolicy::with_budget(19, 2);
-    for _ in 0..3 {
-        let chosen = a.choose(&o, &d).unwrap();
-        assert_eq!(Some(chosen.clone()), b.choose(&o, &d));
-        assert!(d.legal_commands.contains(&chosen));
-    }
-    assert_eq!(a.choose(&o, &d), Some(Command::EndTurn));
-}
-#[test]
-fn mandatory_choices_precede_budget_and_end_turn() {
-    let o = observation(PlayerKind::Major);
-    let mut p = RandomPolicy::with_budget(0, 1);
-    let mut d = decision(vec![
-        Command::ChooseResearch {
-            technology: "pottery".into(),
-        },
-        Command::EndTurn,
-    ]);
-    d.mandatory = vec![Obligation::Research];
-    refresh(&mut d);
-    for _ in 0..3 {
-        assert!(matches!(
-            p.choose(&o, &d),
-            Some(Command::ChooseResearch { .. })
-        ));
-    }
-    d.mandatory.clear();
-    refresh(&mut d);
-    assert_eq!(p.choose(&o, &d), Some(Command::EndTurn));
-}
-#[test]
-fn settling_is_not_diluted_by_movement_count() {
-    let o = observation(PlayerKind::Major);
-    let mut p = RandomPolicy::new(8);
-    let found = Command::FoundCity {
-        settler: UnitId(0),
+
+fn add_city(sim: &mut Simulator, owner: PlayerId, plot: PlotId) -> CityId {
+    let id = sim.game.cities.insert(City {
+        owner,
+        founder: owner,
         name: "Capital".into(),
-    };
-    let d = decision(vec![
-        Command::EndTurn,
-        Command::MoveUnit {
-            unit: UnitId(0),
-            to: c6_sim::ids::PlotId(4),
-        },
-        found.clone(),
-    ]);
-    assert_eq!(p.choose(&o, &d), Some(found));
-}
-#[test]
-fn npc_attacks_visible_vulnerable_enemy() {
-    let mut o = observation(PlayerKind::Barbarian);
-    for (id, hp) in [(1, 90), (2, 15)] {
-        o.units.push((
-            UnitId(id),
-            UnitView::from_unit(
-                &Unit {
-                    owner: PlayerId(1),
-                    hp,
-                    ..Unit::default()
-                },
-                o.player_id,
-            ),
-        ));
-    }
-    let strong = Command::Attack {
-        mode: c6_sim::engine::AttackMode::Melee,
-        attacker: UnitId(0),
-        target: AttackTarget::Unit(UnitId(1)),
-    };
-    let weak = Command::Attack {
-        mode: c6_sim::engine::AttackMode::Melee,
-        attacker: UnitId(0),
-        target: AttackTarget::Unit(UnitId(2)),
-    };
-    let d = decision(vec![strong, weak.clone(), Command::EndTurn]);
-    assert_eq!(NpcPolicy::new(1).choose(&o, &d), Some(weak));
-}
-#[test]
-fn city_state_develops_instead_of_expanding() {
-    let o = observation(PlayerKind::CityState);
-    let build = Command::SetProduction {
-        city: CityId(0),
-        production: Production::Building("monument".into()),
-    };
-    let mut d = decision(vec![
-        Command::SetProduction {
-            city: CityId(0),
-            production: Production::Unit("settler".into()),
-        },
-        build.clone(),
-        Command::EndTurn,
-    ]);
-    d.mandatory = vec![Obligation::Production(CityId(0))];
-    refresh(&mut d);
-    assert_eq!(NpcPolicy::new(12).choose(&o, &d), Some(build));
-}
-#[test]
-fn policy_selection_only_mutates_its_private_rng() {
-    let o = observation(PlayerKind::Major);
-    let before = serde_json::to_string(&o).unwrap();
-    let d = decision(vec![Command::EndTurn]);
-    let mut p = RandomPolicy::new(1);
-    p.choose(&o, &d);
-    assert_eq!(before, serde_json::to_string(&o).unwrap());
+        plot,
+        hp: 200,
+        population: 1,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.city = Some(id);
+    tile.owner = Some(owner);
+    sim.game.players.get_mut(owner).unwrap().cities.push(id);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    id
 }
 
 #[test]
-fn city_state_does_not_conquer_other_cities() {
-    let o = observation(PlayerKind::CityState);
-    let d = decision(vec![
-        Command::Attack {
-            mode: c6_sim::engine::AttackMode::Melee,
-            attacker: UnitId(0),
-            target: AttackTarget::City(CityId(1)),
-        },
-        Command::EndTurn,
-    ]);
-    assert_eq!(NpcPolicy::new(12).choose(&o, &d), Some(Command::EndTurn));
+fn random_is_seeded_legal_and_explicitly_ends() {
+    let mut sim = fixture(PlayerKind::Major);
+    add_unit(&mut sim, ACTOR, "warrior", PlotId(100), 100);
+    let view = sim.player_view().unwrap();
+    let mut a = RandomPolicy::with_budget(19, 2);
+    let mut b = RandomPolicy::with_budget(19, 2);
+    for _ in 0..3 {
+        let chosen = a.choose_view(&view).unwrap().unwrap();
+        assert_eq!(Some(chosen.clone()), b.choose_view(&view).unwrap());
+        assert!(view.allows(&chosen).unwrap());
+    }
+    assert_eq!(a.choose_view(&view).unwrap(), Some(Command::EndTurn));
 }
+
+#[test]
+fn mandatory_choices_precede_budget_and_end_turn() {
+    let mut sim = fixture(PlayerKind::Major);
+    sim.game.players.get_mut(ACTOR).unwrap().research.selected = None;
+    let mut policy = RandomPolicy::with_budget(0, 1);
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.obligations(), [Obligation::Research]);
+    let mut last = None;
+    for _ in 0..3 {
+        let choice = policy.choose_view(&view).unwrap().unwrap();
+        assert!(matches!(
+            choice,
+            Command::ChooseResearch { .. }
+                | Command::ChooseResearchDestination {
+                    kind: ResearchKind::Technology,
+                    ..
+                }
+        ));
+        last = Some(choice);
+    }
+    sim.execute(ACTOR, last.unwrap()).unwrap();
+    let view = sim.player_view().unwrap();
+    assert_eq!(policy.choose_view(&view).unwrap(), Some(Command::EndTurn));
+}
+
+#[test]
+fn settling_is_not_diluted_by_movement_count() {
+    let mut sim = fixture(PlayerKind::Major);
+    let settler = add_unit(&mut sim, ACTOR, "settler", PlotId(100), 100);
+    let view = sim.player_view().unwrap();
+    assert!(view.move_unit_destinations(settler).len() > 1);
+    assert!(matches!(
+        RandomPolicy::new(8).choose_view(&view).unwrap(),
+        Some(Command::FoundCity { settler: chosen, .. }) if chosen == settler
+    ));
+}
+
+#[test]
+fn npc_attacks_visible_vulnerable_enemy() {
+    let mut sim = fixture(PlayerKind::Barbarian);
+    let origin = PlotId(100);
+    let attacker = add_unit(&mut sim, ACTOR, "warrior", origin, 100);
+    let neighbors = sim.game.board.neighbors(origin);
+    let strong = add_unit(&mut sim, RIVAL, "warrior", neighbors[0], 90);
+    let weak = add_unit(&mut sim, RIVAL, "warrior", neighbors[1], 15);
+    let attack = |unit| Command::Attack {
+        mode: AttackMode::Melee,
+        attacker,
+        target: AttackTarget::Unit(unit),
+    };
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&attack(strong)).unwrap());
+    assert!(view.allows(&attack(weak)).unwrap());
+    assert_eq!(
+        NpcPolicy::new(1).choose_view(&view).unwrap(),
+        Some(attack(weak))
+    );
+}
+
+#[test]
+fn city_state_develops_instead_of_expanding() {
+    let mut sim = fixture(PlayerKind::CityState);
+    let city = add_city(&mut sim, ACTOR, PlotId(100));
+    add_unit(&mut sim, ACTOR, "builder", PlotId(100), 100);
+    let view = sim.player_view().unwrap();
+    let suggested = NpcPolicy::new(12).choose_view(&view).unwrap().unwrap();
+    assert!(view.allows(&suggested).unwrap());
+    assert!(matches!(
+        suggested,
+        Command::SetProduction { city: target, production: Production::Building(_) | Production::District { .. } } if target == city
+    ));
+}
+
+#[test]
+fn policy_selection_preserves_game_state() {
+    let sim = fixture(PlayerKind::Major);
+    let before = sim.snapshot_json().unwrap();
+    let view = sim.player_view().unwrap();
+    RandomPolicy::new(1).choose_view(&view).unwrap().unwrap();
+    assert_eq!(before, sim.snapshot_json().unwrap());
+}
+
+#[test]
+fn city_states_and_free_cities_do_not_conquer_other_cities() {
+    for kind in [PlayerKind::CityState, PlayerKind::FreeCities] {
+        let mut sim = fixture(kind);
+        let origin = PlotId(100);
+        let attacker = add_unit(&mut sim, ACTOR, "warrior", origin, 100);
+        let rival_plot = sim.game.board.neighbors(origin)[0];
+        let city = add_city(&mut sim, RIVAL, rival_plot);
+        let attack = Command::Attack {
+            mode: AttackMode::Melee,
+            attacker,
+            target: AttackTarget::City(city),
+        };
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&attack).unwrap());
+        for seed in 0..8 {
+            assert_ne!(
+                NpcPolicy::new(seed).choose_view(&view).unwrap(),
+                Some(attack.clone())
+            );
+        }
+    }
+}
+
 #[test]
 fn barbarian_raider_approaches_observed_enemy() {
-    use c6_sim::ids::PlotId;
-    let mut o = observation(PlayerKind::Barbarian);
-    o.wrap_x = false;
-    o.units = vec![
-        (
-            UnitId(0),
-            Unit {
-                owner: PlayerId(0),
-                kind: "warrior".into(),
-                plot: PlotId(25),
-                ..Unit::default()
-            },
-        ),
-        (
-            UnitId(1),
-            Unit {
-                owner: PlayerId(1),
-                plot: PlotId(29),
-                ..Unit::default()
-            },
-        ),
-    ]
-    .into_iter()
-    .map(|(id, u)| (id, UnitView::from_unit(&u, o.player_id)))
-    .collect();
-    let approach = Command::MoveUnit {
-        unit: UnitId(0),
-        to: PlotId(26),
+    let mut sim = fixture(PlayerKind::Barbarian);
+    let origin = PlotId(100);
+    let unit = add_unit(&mut sim, ACTOR, "warrior", origin, 100);
+    let enemy = PlotId(102);
+    add_unit(&mut sim, RIVAL, "warrior", enemy, 100);
+    let view = sim.player_view().unwrap();
+    let command = NpcPolicy::new(1).choose_view(&view).unwrap().unwrap();
+    let Command::MoveUnit { unit: mover, to } = command else {
+        panic!("expected a Warrior move, got {command:?}");
     };
-    let d = decision(vec![
-        Command::MoveUnit {
-            unit: UnitId(0),
-            to: PlotId(24),
-        },
-        approach.clone(),
-        Command::EndTurn,
-    ]);
-    assert_eq!(NpcPolicy::new(1).choose(&o, &d), Some(approach));
+    assert_eq!(mover, unit);
+    assert!(sim.game.board.distance(to, enemy) < sim.game.board.distance(origin, enemy));
 }

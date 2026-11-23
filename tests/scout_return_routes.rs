@@ -1,10 +1,9 @@
 use c6_sim::{
     MovementPoints,
-    action_space::ActionSpace,
-    engine::{Command, Decision, Simulator},
+    engine::{Command, Simulator},
     hex::Hex,
     ids::{PlayerId, PlotId, UnitId},
-    model::{Game, Player, PlayerKind, Plot, Terrain, Unit},
+    model::{Game, Improvement, Player, PlayerKind, Plot, Terrain, Unit},
     npc::{self, CampKind, CampPhase, CampUnit, RaidTarget, Role},
     policy::{NpcPolicy, Policy},
     rules::Ruleset,
@@ -171,16 +170,19 @@ fn returning_scout_takes_the_detour_and_reports_from_the_ring() {
     for (index, to) in path.into_iter().enumerate() {
         sim.game.units.get_mut(scout).unwrap().movement = MovementPoints::from_whole(3);
         assert_eq!(sim.game.world.camps[&home].phase, CampPhase::Scouting);
-        let frame = sim.decision_frame().unwrap();
+        let view = sim.player_view().unwrap();
         if index == 0 {
-            assert!(frame.action_space().contains(&Command::MoveUnit {
-                unit: scout,
-                to: dead_end,
-            }));
+            assert!(
+                view.allows(&Command::MoveUnit {
+                    unit: scout,
+                    to: dead_end,
+                })
+                .unwrap()
+            );
         }
         let command = Command::MoveUnit { unit: scout, to };
-        assert!(frame.action_space().contains(&command));
-        assert_eq!(policy.choose_frame(&frame), Some(command.clone()));
+        assert!(view.allows(&command).unwrap());
+        assert_eq!(policy.choose_view(&view).unwrap(), Some(command.clone()));
         sim.execute(barbarian, command).unwrap();
     }
     assert!(matches!(
@@ -222,14 +224,8 @@ fn returning_scout_uses_the_same_observed_route_or_fallback_across_hidden_change
                 player.discovered.remove(&hidden);
                 player.known_plots.remove(&hidden);
             }
-            let frame = world.decision_frame().unwrap();
-            let decision = world.decision();
-            let mut policy = NpcPolicy::new(19);
-            let chosen = policy.choose_frame(&frame);
-            assert_eq!(
-                NpcPolicy::new(19).choose(frame.observation(), &decision),
-                chosen
-            );
+            let view = world.player_view().unwrap();
+            let chosen = NpcPolicy::new(19).choose_view(&view).unwrap();
             choices.push(chosen);
         }
         assert_eq!(choices, [expected.clone(), expected]);
@@ -267,14 +263,17 @@ fn searching_scout_crosses_explored_terrain_to_reach_the_frontier() {
         path,
         ..
     } = exploration();
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&Command::MoveUnit {
-        unit: scout,
-        to: dead_end,
-    }));
+    let view = sim.player_view().unwrap();
+    assert!(
+        view.allows(&Command::MoveUnit {
+            unit: scout,
+            to: dead_end,
+        })
+        .unwrap()
+    );
     for seed in 0..8 {
         assert_eq!(
-            NpcPolicy::new(seed).choose_frame(&frame),
+            NpcPolicy::new(seed).choose_view(&view).unwrap(),
             Some(Command::MoveUnit {
                 unit: scout,
                 to: path[0]
@@ -285,10 +284,10 @@ fn searching_scout_crosses_explored_terrain_to_reach_the_frontier() {
     let frontier = path[4];
     let mut policy = NpcPolicy::new(4);
     for to in path.into_iter().take(3) {
-        let frame = sim.decision_frame().unwrap();
-        assert!(!frame.observation().known_tiles.contains_key(&frontier));
+        let view = sim.player_view().unwrap();
+        assert!(view.known_plot(frontier).is_none());
         let step = Command::MoveUnit { unit: scout, to };
-        assert_eq!(policy.choose_frame(&frame), Some(step.clone()));
+        assert_eq!(policy.choose_view(&view).unwrap(), Some(step.clone()));
         sim.execute(barbarian, step).unwrap();
     }
     assert!(
@@ -313,22 +312,19 @@ fn searching_scout_routes_using_remembered_terrain_and_ignores_hidden_changes() 
     changed.game.board.get_mut(path[2]).unwrap().terrain = Terrain::Mountain;
     changed.game.board.get_mut(path[4]).unwrap().terrain = Terrain::Ocean;
     for world in [&sim, &changed] {
-        let frame = world.decision_frame().unwrap();
-        let observation = frame.observation();
-        assert!(!observation.visible.contains(&path[2]));
+        let view = world.player_view().unwrap();
+        assert!(!view.is_visible(path[2]));
         assert_eq!(
-            observation.known_tiles[&path[2]].terrain,
+            view.known_plot(path[2]).unwrap().terrain,
             Terrain::Grassland
         );
-        assert!(!observation.known_tiles.contains_key(&path[4]));
-        let expected = Some(Command::MoveUnit {
-            unit: scout,
-            to: path[0],
-        });
-        assert_eq!(NpcPolicy::new(19).choose_frame(&frame), expected);
+        assert!(view.known_plot(path[4]).is_none());
         assert_eq!(
-            NpcPolicy::new(19).choose(observation, &world.decision()),
-            expected
+            NpcPolicy::new(19).choose_view(&view).unwrap(),
+            Some(Command::MoveUnit {
+                unit: scout,
+                to: path[0],
+            })
         );
     }
 }
@@ -351,7 +347,9 @@ fn searching_scout_prefers_an_immediate_frontier() {
     player.known_plots.remove(&adjacent);
     player.discovered.remove(&adjacent);
     assert_eq!(
-        NpcPolicy::new(19).choose_frame(&sim.decision_frame().unwrap()),
+        NpcPolicy::new(19)
+            .choose_view(&sim.player_view().unwrap())
+            .unwrap(),
         Some(Command::MoveUnit {
             unit: scout,
             to: dead_end
@@ -382,14 +380,17 @@ fn searching_naval_scout_routes_through_known_coast() {
             tile.terrain = Terrain::Coast;
         }
     }
-    let frame = sim.decision_frame().unwrap();
-    assert!(frame.action_space().contains(&Command::MoveUnit {
-        unit: scout,
-        to: dead_end
-    }));
+    let view = sim.player_view().unwrap();
+    assert!(
+        view.allows(&Command::MoveUnit {
+            unit: scout,
+            to: dead_end
+        })
+        .unwrap()
+    );
     for seed in 0..8 {
         assert_eq!(
-            NpcPolicy::new(seed).choose_frame(&frame),
+            NpcPolicy::new(seed).choose_view(&view).unwrap(),
             Some(Command::MoveUnit {
                 unit: scout,
                 to: path[0]
@@ -401,16 +402,15 @@ fn searching_naval_scout_routes_through_known_coast() {
 #[test]
 fn searching_scout_preserves_tied_first_steps_across_the_wrap_with_many_offers() {
     let RouteFixture {
-        sim,
+        mut sim,
         barbarian,
         scout,
         ..
     } = exploration();
-    let geometry = sim.game.board.geometry();
-    let frame = sim.decision_frame().unwrap();
-    let mut observation = frame.observation().clone();
-    assert!(observation.wrap_x);
-    let origin = PlotId(7 * observation.width - 1);
+    let board = &mut sim.game.board;
+    let geometry = board.geometry();
+    assert!(board.wrap_x);
+    let origin = PlotId(7 * board.width - 1);
     let start = geometry.hex(origin).unwrap();
     let at = |dq, dr| {
         geometry
@@ -420,98 +420,110 @@ fn searching_scout_preserves_tied_first_steps_across_the_wrap_with_many_offers()
             })
             .unwrap()
     };
-    let (_, unit) = observation
-        .units
-        .iter_mut()
-        .find(|(id, _)| *id == scout)
-        .unwrap();
-    unit.plot = origin;
-    unit.owned.as_mut().unwrap().plot = origin;
     let starts = [at(1, 0), at(0, 1)];
     let merge = at(1, 1);
     let frontier = at(2, 1);
     let unknown = at(3, 1);
-    assert_eq!(starts[0].0 % observation.width, 0);
-    let other_offers: Vec<_> = (0..observation.width * observation.height)
-        .map(PlotId)
-        .filter(|&plot| geometry.distance(plot, frontier).unwrap() > 6)
-        .take(65)
-        .collect();
-    assert_eq!(other_offers.len(), 65);
-    let land: BTreeSet<_> = [origin, merge, frontier]
-        .into_iter()
-        .chain(starts)
-        .chain(other_offers.iter().copied())
-        .collect();
-    observation.known_tiles = (0..observation.width * observation.height)
-        .map(PlotId)
-        .filter(|&plot| plot != unknown)
-        .map(|plot| {
-            let terrain = if land.contains(&plot) {
+    assert_eq!(starts[0].0 % board.width, 0);
+    let land = BTreeSet::from([origin, merge, frontier, starts[0], starts[1]]);
+    for (index, tile) in board.plots.iter_mut().enumerate() {
+        *tile = Plot {
+            terrain: if land.contains(&PlotId(index as u32)) {
                 Terrain::Grassland
             } else {
                 Terrain::Mountain
-            };
-            (
-                plot,
-                Plot {
-                    terrain,
-                    ..Plot::default()
-                },
-            )
-        })
+            },
+            ..Plot::default()
+        };
+    }
+    sim.game.units.get_mut(scout).unwrap().plot = origin;
+    let player = sim.game.players.get_mut(barbarian).unwrap();
+    player.visible = geometry
+        .neighbors(origin)
+        .into_iter()
+        .chain([origin])
         .collect();
-    // Public policy callers can supply extra offers, including remembered
-    // tunnel exits and plot IDs with no geometry in a partial observation.
-    let out_of_range = PlotId(u32::MAX);
-    observation
-        .known_tiles
-        .insert(out_of_range, Plot::default());
+    player.known_plots = board
+        .plots
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(index, tile)| (PlotId(index as u32), tile))
+        .filter(|(plot, _)| *plot != unknown)
+        .collect();
+    player.discovered = player.known_plots.keys().copied().collect();
+    let view = sim.player_view().unwrap();
     let move_to = |to| Command::MoveUnit { unit: scout, to };
-    let decision_for = |legal_commands: Vec<_>| {
-        let mut action_space = ActionSpace::default();
-        action_space.extend_finite(legal_commands.iter().cloned(), &[]);
-        Decision {
-            player: barbarian,
-            turn: frame.turn(),
-            mandatory: vec![],
-            action_space,
-            legal_commands,
-        }
-    };
-    let tied = decision_for(starts.into_iter().map(move_to).collect());
-    let all = decision_for(
+    assert!(
         starts
             .into_iter()
-            .chain(other_offers)
-            .chain([out_of_range])
-            .map(move_to)
-            .collect(),
+            .all(|to| view.allows(&move_to(to)).unwrap())
     );
-    let mut chosen = BTreeSet::new();
-    for seed in 0..32 {
-        let command = NpcPolicy::new(seed).choose(&observation, &all);
-        assert_eq!(command, NpcPolicy::new(seed).choose(&observation, &tied));
-        let Some(Command::MoveUnit { to, .. }) = command else {
-            panic!("expected a Scout move");
-        };
-        chosen.insert(to);
-    }
-    assert_eq!(chosen, BTreeSet::from(starts));
+    let selected: Vec<_> = (0..32)
+        .map(|seed| {
+            let command = NpcPolicy::new(seed).choose_view(&view).unwrap();
+            let Some(Command::MoveUnit { to, .. }) = command else {
+                panic!("expected a Scout move");
+            };
+            to
+        })
+        .collect();
+    assert_eq!(
+        selected.iter().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from(starts)
+    );
 
-    // The same frontier is still reachable through the second offer. Tracing
-    // backward must exclude the first offer when its edge crosses a cliff.
-    observation
-        .unit_movement
-        .get_mut(&scout)
-        .unwrap()
-        .can_embark = true;
-    observation.known_tiles.get_mut(&starts[0]).unwrap().terrain = Terrain::Coast;
+    // Connect the origin to distant tunnel exits that offer no approach to
+    // the frontier. Adding their legal moves must preserve the seeded ties.
+    let board = &mut sim.game.board;
+    let player = sim.game.players.get_mut(barbarian).unwrap();
+    for (index, tile) in board.plots.iter_mut().enumerate() {
+        let plot = PlotId(index as u32);
+        if tile.terrain != Terrain::Mountain || geometry.distance(plot, frontier).unwrap() <= 3 {
+            continue;
+        }
+        let row = plot.0 / board.width;
+        let column = plot.0 % board.width;
+        if row.is_multiple_of(2)
+            && column.is_multiple_of(2)
+            && geometry.distance(plot, frontier).unwrap() > 6
+        {
+            tile.terrain = Terrain::Grassland;
+        } else {
+            tile.improvement = Some(Improvement {
+                kind: "mountain_tunnel".into(),
+                pillaged: false,
+            });
+        }
+        if let Some(known) = player.known_plots.get_mut(&plot) {
+            *known = tile.clone();
+        }
+    }
+    let view = sim.player_view().unwrap();
+    assert!(view.move_unit_destinations(scout).len() > 64);
+    for (seed, to) in selected.into_iter().enumerate() {
+        assert_eq!(
+            NpcPolicy::new(seed as u64).choose_view(&view).unwrap(),
+            Some(move_to(to))
+        );
+    }
+
+    // Both first steps stay available, but a cliff blocks one continuation.
+    let player = sim.game.players.get_mut(barbarian).unwrap();
+    player.technologies.insert("shipbuilding".into());
+    sim.game.board.get_mut(starts[0]).unwrap().terrain = Terrain::Coast;
+    player.known_plots.get_mut(&starts[0]).unwrap().terrain = Terrain::Coast;
     let edge = c6_sim::cliffs::edge(starts[0], merge);
-    observation.known_cliff_edges.insert(edge, true);
+    player.known_cliff_edges.insert(edge, true);
+    let view = sim.player_view().unwrap();
+    assert!(
+        starts
+            .into_iter()
+            .all(|to| view.allows(&move_to(to)).unwrap())
+    );
     for seed in 0..32 {
         assert_eq!(
-            NpcPolicy::new(seed).choose(&observation, &all),
+            NpcPolicy::new(seed).choose_view(&view).unwrap(),
             Some(move_to(starts[1]))
         );
     }
