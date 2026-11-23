@@ -1,5 +1,4 @@
 use super::*;
-use crate::engine::Currency;
 
 impl PlayerView<'_> {
     /// Whether the plot currently shows a Tribal Village.
@@ -86,45 +85,13 @@ impl PlayerView<'_> {
                 continue;
             };
             for category in [Units, Buildings, Districts] {
-                let mut purchases = Vec::new();
-                for currency in [Currency::Gold, Currency::Faith] {
-                    purchases.extend(
-                        local
-                            .candidates(category, ConstructionMethod::Purchase(currency))
-                            .into_iter()
-                            .filter(|(_, choice)| {
-                                !matches!(choice.availability, Availability::Unconfirmed { .. })
-                            })
-                            .map(|(item, _)| (item, currency)),
-                    );
-                }
-                // The construction stream enumerates methods for each item.
-                purchases.sort_by(|(left, _), (right, _)| match (left, right) {
-                    (Production::Unit(left), Production::Unit(right)) => left.cmp(right),
-                    (Production::Building(left), Production::Building(right)) => left.cmp(right),
-                    (
-                        Production::District {
-                            kind: left,
-                            plot: a,
-                            ..
-                        },
-                        Production::District {
-                            kind: right,
-                            plot: b,
-                            ..
-                        },
-                    ) => (a, left).cmp(&(b, right)),
-                    _ => unreachable!("purchases share their construction category"),
-                });
-                commands.extend(
-                    purchases
-                        .into_iter()
-                        .map(|(item, currency)| Command::Purchase {
-                            city,
-                            item,
-                            currency,
-                        }),
-                );
+                commands.extend(local.purchase_candidates(category).into_iter().map(
+                    |(item, currency)| Command::Purchase {
+                        city,
+                        item,
+                        currency,
+                    },
+                ));
             }
         }
         commands
