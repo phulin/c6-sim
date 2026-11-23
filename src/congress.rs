@@ -678,22 +678,24 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = vec![];
     for (a, targets) in s.agenda.into_iter().zip(opening_targets) {
         let mut effective_ballots = a.ballots;
-        for &actor in &s.participants {
-            if living_major(game, actor).is_err() {
-                continue;
-            }
-            let Some(target) = targets.for_voter(actor).first() else {
-                continue;
-            };
-            let ballot = effective_ballots.entry(actor).or_default();
-            if ballot.as_ref().is_none_or(|ballot| ballot.votes == 0) {
-                *ballot = Some(Ballot {
-                    side: Side::A,
-                    target: target.clone(),
-                    votes: 1,
-                    cost: 0,
-                    favor_before: remaining_favor[&actor].max(0),
-                });
+        if !matches!(a.resolution, Resolution::ScoredCompetition(_)) {
+            for &actor in &s.participants {
+                if living_major(game, actor).is_err() {
+                    continue;
+                }
+                let Some(target) = targets.for_voter(actor).first() else {
+                    continue;
+                };
+                let ballot = effective_ballots.entry(actor).or_default();
+                if ballot.as_ref().is_none_or(|ballot| ballot.votes == 0) {
+                    *ballot = Some(Ballot {
+                        side: Side::A,
+                        target: target.clone(),
+                        votes: 1,
+                        cost: 0,
+                        favor_before: remaining_favor[&actor].max(0),
+                    });
+                }
             }
         }
         let ballots: Vec<_> = effective_ballots
@@ -1294,6 +1296,35 @@ mod tests {
                 .diplomatic_victory_points,
             0
         );
+    }
+
+    #[test]
+    fn scored_competition_tally_enrolls_only_explicit_yes_voters() {
+        let kind = ScoredKind::WorldGames;
+        let (rules, mut game) = regular_session(Resolution::ScoredCompetition(kind));
+        game.turn = 30;
+        game.systems.congress.last_session = game.turn;
+        assert!(open_voting(&rules, &mut game, &mut vec![]));
+
+        let voter = PlayerId(0);
+        game.players.get_mut(voter).unwrap().diplomatic_favor = vote_cost(4) as i32;
+        let ballot = Command::Vote {
+            agenda: 0,
+            side: Side::A,
+            target: Target::Competition(kind),
+            votes: 4,
+        };
+        assert!(validate(&rules, &game, voter, &ballot).is_ok());
+        apply(&rules, &mut game, voter, ballot);
+        game.systems.congress.session.as_mut().unwrap().agenda[0]
+            .ballots
+            .insert(PlayerId(1), None);
+
+        game.phase = Phase::Decisions;
+        resolve(&rules, &mut game);
+        let competition = &game.systems.congress.scored[0];
+        assert_eq!(competition.kind, kind);
+        assert_eq!(competition.members, [voter]);
     }
 
     #[test]
