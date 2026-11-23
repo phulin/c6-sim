@@ -2097,7 +2097,9 @@ fn combat(
     if !ranged && !crate::tactics::amphibious(game, id) {
         if attacker.embarked {
             attack -= 10 * i32::from(!attacker_def.can_fight_while_embarked);
-        } else if game.board.is_river_crossing(attacker.plot, plot) {
+        } else if !matches!(target, AttackTarget::City(_))
+            && game.board.is_river_crossing(attacker.plot, plot)
+        {
             attack -= 5;
         }
     }
@@ -2136,7 +2138,7 @@ fn combat(
                 attacking: false,
                 ..attack_ctx
             };
-            query::unit_defensive_strength(rules, game, *t).unwrap()
+            (query::unit_defensive_strength(rules, game, *t).unwrap()
                 + crate::tactics::combat_modifier(rules, game, *t, &defense_ctx)
                 + crate::diplomacy::visibility_combat_bonus(game, u.owner, attacker.owner)
                 + crate::diplomacy::alliance_combat_bonus(game, u.owner, attacker.owner)
@@ -2160,10 +2162,15 @@ fn combat(
                         + super::combat_context::class_modifier(rules, game, *t, id)
                         + crate::tactics::fort_defense_bonus(game, u.plot)
                         + crate::diplomacy::special_improvement_defense(game, u.plot)
-                }
+                })
+            .into()
         }
-        AttackTarget::City(c) => crate::tactics::city_defense_strength(rules, game, *c),
-        AttackTarget::District(d) => crate::fortifications::district_defense(rules, game, *d),
+        AttackTarget::City(c) => {
+            crate::tactics::city_defense_in_combat(rules, game, *c, id, &attack_ctx)
+        }
+        AttackTarget::District(d) => {
+            crate::fortifications::district_defense(rules, game, *d).into()
+        }
     };
     let support_target = defender
         .as_ref()
@@ -2183,13 +2190,13 @@ fn combat(
     } else if nonpositive_defender_base {
         CombatDamageRoll::Rounded(65)
     } else {
-        CombatDamageRoll::from_strengths(attack, defense, roll())
+        CombatDamageRoll::from_fixed_strengths(attack.into(), defense, roll())
     };
     let retaliation = if ranged || support_target || cannot_retaliate_embarked {
         0
     } else {
         let roll = city_retaliation_roll.unwrap_or_else(&mut roll);
-        CombatDamageRoll::from_strengths(defense, attack, roll).against_unit()
+        CombatDamageRoll::from_fixed_strengths(defense, attack.into(), roll).against_unit()
     };
     let city_wall_roll = city_melee.then(roll);
     let damage = rolled_damage.against_unit();
@@ -2231,14 +2238,14 @@ fn combat(
     });
     let attacker_context = crate::tactics::Experience::Unit {
         own_strength: attack,
-        enemy_strength: defense,
+        enemy_strength: defense.rounded(),
         ranged,
         initiated: true,
         defeated_enemy: victim_lost,
         opponent: game.players.get(owner).unwrap().kind,
     };
     let defender_context = crate::tactics::Experience::Unit {
-        own_strength: defense,
+        own_strength: defense.rounded(),
         enemy_strength: attack,
         ranged,
         initiated: false,
@@ -2309,15 +2316,19 @@ fn combat(
             let tower = crate::tactics::bypasses_site_walls(rules, game, id, site_id, method);
             let wall_percent =
                 crate::tactics::site_wall_multiplier(rules, game, id, site_id, method);
-            // A Battering Ram or Akkad can still grant full wall damage at the City Center.
-            let bypass = tower && !(is_city && wall_percent == 100);
+            // At a City Center the Siege Tower removes only the protection of the Garrison.
+            let bypass = tower && !is_city;
             let full_damage = is_city
                 && method == crate::tactics::AttackMethod::Melee
                 && crate::civilization::complete::full_city_damage(rules, game, id, c);
             let wall_amount = if facts.remaining > 0 && !bypass {
                 let roll = city_wall_roll
                     .unwrap_or_else(|| crate::tactics::roll_damage_base(&mut game.rng.gameplay));
-                Some(CombatDamageRoll::from_strengths(attack, defense, roll))
+                Some(CombatDamageRoll::from_fixed_strengths(
+                    attack.into(),
+                    defense,
+                    roll,
+                ))
             } else {
                 None
             };

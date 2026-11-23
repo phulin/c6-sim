@@ -574,7 +574,7 @@ fn city_attack_visibility_rng_and_turn_reset() {
     assert!(tactics::validate(&r, &g, PlayerId(0), &cmd).is_ok());
 }
 #[test]
-fn city_center_injury_reduces_ranged_damage_and_defense_at_rounded_thresholds() {
+fn city_center_injury_reduces_ranged_damage_and_rounds_displayed_strengths() {
     use c6_sim::{Simulator, engine, rng::Rng, systems::SystemCommand};
     use std::sync::Arc;
 
@@ -600,14 +600,14 @@ fn city_center_injury_reduces_ranged_damage_and_defense_at_rounded_thresholds() 
     let rules = Arc::new(rules);
     let full_defense = tactics::city_defense_strength(&rules, &game, city);
 
-    for (inner_hp, outer_damage, penalty, damage) in [
-        (200, 0, 0, 38),
-        (200, 25, 0, 38),
-        (191, 0, 0, 38),
-        (190, 0, 1, 36),
-        (171, 0, 1, 36),
-        (170, 0, 2, 35),
-        (42, 0, 8, 28),
+    for (inner_hp, outer_damage, defense_penalty, strike_penalty, damage) in [
+        (200, 0, 0, 0, 38),
+        (200, 25, 0, 0, 38),
+        (191, 0, 0, 0, 38),
+        (190, 0, 0, 1, 36),
+        (171, 0, 1, 1, 36),
+        (170, 0, 1, 2, 35),
+        (42, 0, 8, 8, 28),
     ] {
         let mut sim = Simulator {
             rules: Arc::clone(&rules),
@@ -618,12 +618,12 @@ fn city_center_injury_reduces_ranged_damage_and_defense_at_rounded_thresholds() 
         center.outer_defense.damage = outer_damage;
         assert_eq!(
             tactics::city_defense_strength(&sim.rules, &sim.game, city),
-            full_defense - penalty,
+            full_defense - defense_penalty,
             "City Center at {inner_hp} HP"
         );
         assert_eq!(
             tactics::city_ranged_strength(&sim.rules, &sim.game, city),
-            25 - penalty,
+            25 - strike_penalty,
             "City Center at {inner_hp} HP"
         );
         sim.execute(

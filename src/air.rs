@@ -680,29 +680,28 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             + diplomacy
             + crate::tactics::combat_modifier(rules, game, unit, &ctx);
         let defense = match target {
-            Target::Unit(id) => {
-                combat::strike_defense(rules, game, id)
-                    + combat::diplomatic_strength(game, defender_owner, actor)
-                    + crate::tactics::combat_modifier(
-                        rules,
-                        game,
-                        id,
-                        &crate::tactics::CombatContext {
-                            opponent: Some(crate::engine::AttackTarget::Unit(unit)),
-                            attacking: false,
-                            ..ctx
-                        },
-                    )
-            }
-            Target::City(id) => crate::tactics::city_defense_strength(rules, game, id),
-            Target::District(id) => fortifications::district_defense(rules, game, id),
+            Target::Unit(id) => (combat::strike_defense(rules, game, id)
+                + combat::diplomatic_strength(game, defender_owner, actor)
+                + crate::tactics::combat_modifier(
+                    rules,
+                    game,
+                    id,
+                    &crate::tactics::CombatContext {
+                        opponent: Some(crate::engine::AttackTarget::Unit(unit)),
+                        attacking: false,
+                        ..ctx
+                    },
+                ))
+            .into(),
+            Target::City(id) => crate::tactics::city_defense_in_combat(rules, game, id, unit, &ctx),
+            Target::District(id) => fortifications::district_defense(rules, game, id).into(),
         };
         let rolled_damage = if matches!(target, Target::Unit(id) if rules.units[game.units.get(id).unwrap().kind.as_str()].class == UnitClass::Support)
         {
             CombatDamageRoll::Rounded(65)
         } else {
             let roll = roll_damage_base(&mut game.rng.gameplay);
-            CombatDamageRoll::from_strengths(attack, defense, roll)
+            CombatDamageRoll::from_fixed_strengths(attack.into(), defense, roll)
         };
         let damage = rolled_damage.against_unit();
         let defender_lost = matches!(target, Target::Unit(id) if game.units.get(id).is_some_and(|u| u.hp <= damage));
@@ -747,7 +746,11 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                     fortifications::site(rules, game, site).unwrap().remaining;
                 let wall_amount = if outer_defenses_remaining > 0 {
                     let roll = roll_damage_base(&mut game.rng.gameplay);
-                    Some(CombatDamageRoll::from_strengths(attack, defense, roll))
+                    Some(CombatDamageRoll::from_fixed_strengths(
+                        attack.into(),
+                        defense,
+                        roll,
+                    ))
                 } else {
                     None
                 };
@@ -770,7 +773,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         let context = match target {
             Target::Unit(id) => crate::tactics::Experience::Unit {
                 own_strength: attack,
-                enemy_strength: defense,
+                enemy_strength: defense.rounded(),
                 ranged: true,
                 initiated: true,
                 defeated_enemy: !game.units.contains(id),
@@ -794,7 +797,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                 game,
                 id,
                 crate::tactics::Experience::Unit {
-                    own_strength: defense,
+                    own_strength: defense.rounded(),
                     enemy_strength: attack,
                     ranged: true,
                     initiated: false,

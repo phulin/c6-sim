@@ -562,7 +562,7 @@ fn conditional_city_strength_uses_the_owning_city_and_keeps_legacy_effect_order(
 }
 
 #[test]
-fn city_defense_counts_operating_wall_replacements_while_the_shell_remains() {
+fn city_defense_counts_installed_wall_replacements_while_the_shell_remains() {
     let (mut s, _, city, _, _) = fixture();
     let city_defense = |s: &Simulator| tactics::city_defense_strength(&s.rules, &s.game, city);
     let base = city_defense(&s);
@@ -572,16 +572,169 @@ fn city_defense_counts_operating_wall_replacements_while_the_shell_remains() {
     let center = center(&s.game, city);
     let district = s.game.districts.get_mut(center).unwrap();
     district.buildings.set_pillaged("tsikhe", true);
-    assert_eq!(city_defense(&s), base + 6);
+    assert_eq!(city_defense(&s), base + 9);
 
     s.game.districts.get_mut(center).unwrap().pillaged = true;
     assert!(f::city_remaining(&s.rules, &s.game, city) > 0);
-    assert_eq!(city_defense(&s), base);
+    assert_eq!(city_defense(&s), base + 9);
+
+    std::sync::Arc::make_mut(&mut s.rules)
+        .buildings
+        .get_mut("tsikhe")
+        .unwrap()
+        .outer_defense_strength = Some(7);
+    assert_eq!(city_defense(&s), base + 13);
 
     s.game.districts.get_mut(center).unwrap().pillaged = false;
     s.game.cities.get_mut(city).unwrap().outer_defense.damage =
         f::capacity(&s.rules, &s.game, city);
     assert_eq!(city_defense(&s), base);
+}
+
+#[test]
+fn city_defense_uses_completed_unpillaged_district_strength_values() {
+    let (mut sim, _, city, _, _) = fixture();
+    let defense = |sim: &Simulator| tactics::city_defense_strength(&sim.rules, &sim.game, city);
+    let baseline = defense(&sim);
+    for (kind, plot) in [("preserve", 23), ("bath", 24), ("canal", 25), ("dam", 26)] {
+        district(&sim.rules, &mut sim.game, city, kind, PlotId(plot), true);
+    }
+    assert_eq!(defense(&sim), baseline);
+
+    let seowon = district(&sim.rules, &mut sim.game, city, "seowon", PlotId(37), false);
+    let neighborhood = district(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        "neighborhood",
+        PlotId(54),
+        true,
+    );
+    assert_eq!(defense(&sim), baseline + 2);
+    sim.game.districts.get_mut(seowon).unwrap().construction =
+        production::ConstructionStatus::Complete;
+    assert_eq!(defense(&sim), baseline + 4);
+
+    sim.game.districts.get_mut(neighborhood).unwrap().pillaged = true;
+    let rules = std::sync::Arc::make_mut(&mut sim.rules);
+    rules
+        .districts
+        .get_mut("seowon")
+        .unwrap()
+        .city_strength_modifier = Some(0);
+    rules
+        .districts
+        .get_mut("dam")
+        .unwrap()
+        .city_strength_modifier = Some(7);
+    assert_eq!(defense(&sim), baseline + 7);
+}
+
+#[test]
+fn bastions_defense_requires_remaining_outer_defenses_and_wall_strength() {
+    let (mut sim, _, city, _, _) = fixture();
+    let defense = |sim: &Simulator| tactics::city_defense_strength(&sim.rules, &sim.game, city);
+    let baseline = defense(&sim);
+    let owner = sim.game.players.get_mut(PlayerId(1)).unwrap();
+    owner.civics.insert("defensive_tactics".into());
+    owner.policies.insert("bastions".into());
+    assert_eq!(defense(&sim), baseline);
+
+    sim.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .technologies
+        .insert("steel".into());
+    assert!(f::city_remaining(&sim.rules, &sim.game, city) > 0);
+    assert_eq!(defense(&sim), baseline);
+
+    walls(&mut sim.game, city, 1);
+    assert_eq!(defense(&sim), baseline + 9);
+    let max = f::capacity(&sim.rules, &sim.game, city);
+    f::outer_mut(&mut sim.game, S::City(city)).unwrap().damage = max;
+    assert_eq!(defense(&sim), baseline);
+}
+
+#[test]
+fn city_state_defense_uses_the_largest_living_envoy_total() {
+    use c6_sim::model::{Governor, Player, PlayerKind};
+
+    let (mut sim, _, city, _, _) = fixture();
+    let city_state = PlayerId(1);
+    let first = PlayerId(0);
+    sim.game.players.get_mut(city_state).unwrap().kind = PlayerKind::CityState;
+    sim.game
+        .systems
+        .tactics
+        .strongest_melee
+        .insert(city_state, 30);
+    let second = sim.game.players.insert(Player {
+        kind: PlayerKind::Major,
+        alive: true,
+        ..Player::default()
+    });
+    let defense = |sim: &Simulator| tactics::city_defense_strength(&sim.rules, &sim.game, city);
+    let base = defense(&sim);
+    let assign = |game: &mut Game, owner, count| {
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .envoys
+            .insert(city_state, count);
+    };
+
+    assign(&mut sim.game, first, 2);
+    assert_eq!(defense(&sim), base + 2);
+    assert_eq!(c6_sim::systems::suzerain(&sim.game, city_state), None);
+
+    assign(&mut sim.game, first, 4);
+    assign(&mut sim.game, second, 4);
+    assert_eq!(defense(&sim), base + 4);
+    assert_eq!(c6_sim::systems::suzerain(&sim.game, city_state), None);
+
+    assign(&mut sim.game, second, 9);
+    sim.game.players.get_mut(second).unwrap().alive = false;
+    assert_eq!(defense(&sim), base + 4);
+
+    let turn = sim.game.turn;
+    sim.game
+        .players
+        .get_mut(first)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "amani".into(),
+            promotions: ["puppeteer".into()].into(),
+            city: Some(city),
+            established_turn: turn,
+            ..Governor::default()
+        });
+    assert_eq!(defense(&sim), base + 12);
+}
+
+#[test]
+fn city_defense_wounds_the_strongest_eligible_garrison_before_comparing_history() {
+    let (mut sim, _, _, _, _) = fixture();
+    let city = siege_city(&sim);
+    let plot = sim.game.cities.get(city).unwrap().plot;
+    let owner = PlayerId(1);
+    let rules = std::sync::Arc::make_mut(&mut sim.rules);
+    rules.units.get_mut("warrior").unwrap().melee = 45;
+    rules.units.get_mut("galley").unwrap().melee = 42;
+    let garrison = unit(&mut sim, 0, "warrior", plot);
+    let unit_state = sim.game.units.get_mut(garrison).unwrap();
+    unit_state.hp = 50;
+    unit_state.embarked = true;
+    unit(&mut sim, owner.0, "galley", plot);
+    unit(&mut sim, owner.0, "fighter", plot);
+    let defense = |sim: &Simulator| tactics::city_defense_strength(&sim.rules, &sim.game, city);
+
+    assert_eq!(defense(&sim), 40);
+    sim.game.units.get_mut(garrison).unwrap().hp = 0;
+    assert_eq!(defense(&sim), 42);
+    sim.game.systems.tactics.strongest_melee.insert(owner, 53);
+    assert_eq!(defense(&sim), 43);
 }
 
 #[test]
@@ -963,10 +1116,11 @@ fn inner_damage_uses_each_sites_pre_attack_outer_defense_integrity() {
 
 #[test]
 fn city_melee_draws_retaliation_garrison_and_outer_defenses_in_order() {
-    for (wall_tier, wall_damage, siege_tower, expected_inner, expected_outer) in [
-        (0, 0, false, 169, 0),
-        (1, 50, false, 184, 54),
-        (1, 50, true, 169, 50),
+    for (wall_tier, wall_damage, siege_tower, battering_ram, expected_inner, expected_outer) in [
+        (0, 0, false, false, 169, 0),
+        (1, 50, false, false, 184, 54),
+        (1, 50, true, false, 169, 54),
+        (1, 50, true, true, 169, 80),
     ] {
         let (mut sim, _, _, _, _) = fixture();
         let city = siege_city(&sim);
@@ -991,6 +1145,10 @@ fn city_melee_draws_retaliation_garrison_and_outer_defenses_in_order() {
         if siege_tower {
             unit(&mut sim, actor.0, "siege_tower", origin);
         }
+        if battering_ram {
+            let second_origin = sim.game.board.neighbors(target)[1];
+            unit(&mut sim, actor.0, "battering_ram", second_origin);
+        }
         sim.game.rng.gameplay.state = 4640;
         let mut rng = sim.game.rng.clone();
         assert_eq!(
@@ -1005,6 +1163,173 @@ fn city_melee_draws_retaliation_garrison_and_outer_defenses_in_order() {
         assert_eq!(view(&sim, site).inner_hp, expected_inner);
         assert_eq!(view(&sim, site).damage, expected_outer);
         assert_eq!(sim.game.rng, rng);
+    }
+}
+
+#[test]
+fn city_center_fractional_injury_affects_both_damage_layers_and_melee_retaliation() {
+    for (mode, kind) in [
+        (AttackMode::Melee, "warrior"),
+        (AttackMode::Ranged, "archer"),
+    ] {
+        for (hp, seed, base_roll, garrison, rolled_incoming, retaliation) in [
+            (190, 1977, 35, false, 36, 34),
+            (189, 1977, 35, false, 36, 34),
+            (191, 1977, 35, false, 35, 34),
+            (190, 336, 27, false, 27, 26),
+            (190, 1977, 35, true, 35, 35),
+        ] {
+            let (mut sim, _, _, _, _) = fixture();
+            let city = siege_city(&sim);
+            let site = S::City(city);
+            let plot = view(&sim, site).plot;
+            let origin = sim.game.board.neighbors(plot)[0];
+            walls(&mut sim.game, city, 1);
+            f::outer_mut(&mut sim.game, site).unwrap().damage = 50;
+            sim.game.cities.get_mut(city).unwrap().hp = hp;
+            sim.game
+                .systems
+                .tactics
+                .strongest_melee
+                .insert(PlayerId(1), 50);
+            let owner = sim.game.players.get_mut(PlayerId(1)).unwrap();
+            owner.civics.insert("nationalism".into());
+            owner.policies.insert("national_identity".into());
+            if garrison {
+                unit(&mut sim, 1, "scout", plot);
+            }
+
+            let rules = std::sync::Arc::make_mut(&mut sim.rules);
+            rules.units.get_mut("warrior").unwrap().melee = 43;
+            rules.units.get_mut("archer").unwrap().ranged = 43 + 17;
+            let attacker = unit(&mut sim, 0, kind, origin);
+            let (draws, wall_divisor, retaliation) = if mode == AttackMode::Melee {
+                unit(&mut sim, 0, "battering_ram", origin);
+                (3, 1, retaliation)
+            } else {
+                (2, 2, 0)
+            };
+            sim.game.rng.gameplay.state = seed;
+            let mut expected_rng = sim.game.rng.clone();
+            for _ in 0..draws {
+                assert_eq!(24 + expected_rng.gameplay.below(12).unwrap(), base_roll);
+            }
+
+            sim.execute(
+                PlayerId(0),
+                attack(attacker, AttackTarget::City(city), mode),
+            )
+            .unwrap();
+            assert_eq!(sim.game.rng, expected_rng);
+            let after = view(&sim, site);
+            assert_eq!(
+                after.inner_hp,
+                hp - (rolled_incoming + 1) / 2,
+                "{mode:?} at {hp} HP, garrison={garrison}"
+            );
+            assert_eq!(
+                after.damage,
+                50 + rolled_incoming as u32 / wall_divisor,
+                "{mode:?} at {hp} HP, garrison={garrison}"
+            );
+            assert_eq!(
+                sim.game.units.get(attacker).unwrap().hp,
+                100 - retaliation,
+                "{mode:?} at {hp} HP, garrison={garrison}"
+            );
+        }
+    }
+}
+
+#[test]
+fn city_center_damage_quantizes_the_signed_exponent_to_fixed_point() {
+    let (mut sim, _, _, _, _) = fixture();
+    let city = siege_city(&sim);
+    let site = S::City(city);
+    let origin = sim.game.board.neighbors(view(&sim, site).plot)[0];
+    sim.game.cities.get_mut(city).unwrap().hp = 190;
+    sim.game
+        .systems
+        .tactics
+        .strongest_melee
+        .insert(PlayerId(1), 30);
+    std::sync::Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("warrior")
+        .unwrap()
+        .melee = 10;
+    let attacker = unit(&mut sim, 0, "warrior", origin);
+    sim.game.rng.gameplay.state = 479;
+    let mut expected_rng = sim.game.rng.clone();
+    assert_eq!(
+        [0; 3].map(|_| 24 + expected_rng.gameplay.below(12).unwrap()),
+        [24, 24, 24]
+    );
+
+    sim.execute(
+        PlayerId(0),
+        attack(attacker, AttackTarget::City(city), AttackMode::Melee),
+    )
+    .unwrap();
+    // The exact 19.53125 defense floors the outgoing exponent to -0.375.
+    assert_eq!(view(&sim, site).inner_hp, 190 - 16);
+    assert_eq!(sim.game.units.get(attacker).unwrap().hp, 100 - 35);
+    assert_eq!(sim.game.rng, expected_rng);
+}
+
+#[test]
+fn city_center_actual_melee_defense_includes_terrain_and_river_crossings() {
+    use c6_sim::model::Feature;
+
+    for (hills, feature, river, amphibious, incoming, retaliation) in [
+        (false, None, false, false, 31, 31),
+        (true, None, false, false, 28, 35),
+        (false, Some(Feature::Floodplains), false, false, 34, 29),
+        (false, None, true, false, 25, 38),
+        (true, None, true, false, 23, 42),
+        (false, None, true, true, 31, 31),
+    ] {
+        let (mut sim, _, _, _, _) = fixture();
+        let city = siege_city(&sim);
+        let site = S::City(city);
+        let plot = view(&sim, site).plot;
+        let origin = sim.game.board.neighbors(plot)[0];
+        sim.game
+            .systems
+            .tactics
+            .strongest_melee
+            .insert(PlayerId(1), 50);
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.hills = hills;
+        tile.feature = feature;
+        sim.game.board.set_river(origin, plot, river);
+        std::sync::Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut("warrior")
+            .unwrap()
+            .melee = 40;
+        let attacker = unit(&mut sim, 0, "warrior", origin);
+        if amphibious {
+            sim.game
+                .units
+                .get_mut(attacker)
+                .unwrap()
+                .promotions
+                .insert("amphibious".into());
+        }
+        sim.game.rng.gameplay.state = 781;
+        assert_eq!(
+            tactics::city_defense_strength(&sim.rules, &sim.game, city),
+            40
+        );
+
+        sim.execute(
+            PlayerId(0),
+            attack(attacker, AttackTarget::City(city), AttackMode::Melee),
+        )
+        .unwrap();
+        assert_eq!(view(&sim, site).inner_hp, 200 - incoming);
+        assert_eq!(sim.game.units.get(attacker).unwrap().hp, 100 - retaliation);
     }
 }
 

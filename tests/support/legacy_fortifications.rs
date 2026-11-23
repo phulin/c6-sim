@@ -1,6 +1,5 @@
 //! Migrate historical HP-only synthetic fixtures to physical perimeter inventory.
-//! Pillaged walls preserve their old lack of economic/building-strength effects;
-//! remaining defense is now derived from installed capacity and absolute injury.
+//! Pillaged Walls supply Outer Defenses capacity. They also add strength while some Outer Defenses HP remains.
 pub fn perimeter(game: &mut c6_sim::model::Game, city: c6_sim::ids::CityId) {
     use c6_sim::model::District;
     let c = game.cities.get(city).unwrap();

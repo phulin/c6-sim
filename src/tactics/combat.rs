@@ -627,15 +627,65 @@ pub(crate) fn roll_damage_base(rng: &mut crate::rng::Rng) -> u32 {
     24 + rng.below(12).unwrap()
 }
 
-fn rounded_combat_damage(difference: i32, base: u32) -> i64 {
-    // The exponential coefficient is stored as a fixed-point fraction.
-    let exponent = difference as f32 * (10.0 / 256.0);
+pub(crate) fn plot_defense(game: &Game, plot: PlotId) -> i32 {
+    game.board.get(plot).map_or(0, |plot| {
+        3 * i32::from(plot.hills)
+            + match plot.feature {
+                Some(Feature::Woods | Feature::Rainforest) => 3,
+                Some(feature) if feature.is_fire_affected() => 3,
+                Some(Feature::Marsh | Feature::Floodplains) => -2,
+                _ => 0,
+            }
+    })
+}
+
+/// Combat Strength in units of 1/256 of a point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct CombatStrength(i64);
+
+impl CombatStrength {
+    const FRACTION_BITS: u32 = 8;
+    const SCALE: i64 = 1 << Self::FRACTION_BITS;
+
+    fn whole(points: i64) -> Self {
+        Self(points * Self::SCALE)
+    }
+
+    pub(crate) fn with_modifiers(self, points: i64) -> Self {
+        Self(self.0 + Self::whole(points).0)
+    }
+
+    pub(crate) fn with_injury(self, damage_percent: i32, reduction_percent: i32) -> Self {
+        let percent_fraction =
+            |percent| (percent as f32 * 0.01 * Self::SCALE as f32).floor() as i64;
+        let fraction = percent_fraction(damage_percent);
+        let penalty_rate = 10 * (Self::SCALE - percent_fraction(reduction_percent));
+        let penalty = (fraction * penalty_rate) >> Self::FRACTION_BITS;
+        Self(self.0 - penalty)
+    }
+
+    pub(crate) fn rounded(self) -> i32 {
+        ((self.0 + Self::SCALE / 2).div_euclid(Self::SCALE))
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    }
+}
+
+impl From<i32> for CombatStrength {
+    fn from(points: i32) -> Self {
+        Self::whole(i64::from(points))
+    }
+}
+
+const DAMAGE_EXPONENT_Q8: i64 = 10;
+
+fn rounded_combat_damage(exponent: f32, base: u32) -> i64 {
     (base as f32 * exponent.exp() + 0.5).floor() as i64
 }
 
 /// Round the base roll multiplied by exp(10/256 * strength difference).
 pub fn combat_damage(difference: i32, base: u32) -> i32 {
-    CombatDamageRoll::Rounded(rounded_combat_damage(difference, base)).resolve(i32::MAX, 0)
+    let exponent = difference as f32 * (DAMAGE_EXPONENT_Q8 as f32 / CombatStrength::SCALE as f32);
+    CombatDamageRoll::Rounded(rounded_combat_damage(exponent, base)).resolve(i32::MAX, 0)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -647,12 +697,25 @@ pub(crate) enum CombatDamageRoll {
 
 impl CombatDamageRoll {
     pub(crate) fn from_strengths(attack: i32, defense: i32, base: u32) -> Self {
-        if defense == 0 {
+        Self::from_fixed_strengths(attack.into(), defense.into(), base)
+    }
+
+    pub(crate) fn from_fixed_strengths(
+        attack: CombatStrength,
+        defense: CombatStrength,
+        base: u32,
+    ) -> Self {
+        if defense.0 == 0 {
             Self::Maximum
-        } else if attack == 0 {
+        } else if attack.0 == 0 {
             Self::Minimum
         } else {
-            Self::Rounded(rounded_combat_damage(attack.saturating_sub(defense), base))
+            let exponent =
+                ((attack.0 - defense.0) * DAMAGE_EXPONENT_Q8) >> CombatStrength::FRACTION_BITS;
+            Self::Rounded(rounded_combat_damage(
+                exponent as f32 / CombatStrength::SCALE as f32,
+                base,
+            ))
         }
     }
 

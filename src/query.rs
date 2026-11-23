@@ -1346,19 +1346,17 @@ pub(crate) fn unit_injury_penalty(rules: &Ruleset, game: &Game, id: UnitId, unit
     if crate::tactics::ignores_wounded_penalty(game, id) {
         return 0;
     }
-    let wound_reduction: i32 =
-        crate::ordinary_content::active_policy_effects(rules, game, unit.owner)
-            .filter_map(|effect| {
-                if let crate::ordinary_content::PolicyEffect::InjuryPenaltyReduction(percent) =
-                    effect
-                {
-                    Some(percent)
-                } else {
-                    None
-                }
-            })
-            .sum();
+    let wound_reduction = injury_reduction_percent(rules, game, unit.owner);
     apply_percent((100 - unit.hp).max(0) / 10, -wound_reduction.clamp(0, 100))
+}
+
+pub(crate) fn injury_reduction_percent(rules: &Ruleset, game: &Game, owner: PlayerId) -> i32 {
+    crate::ordinary_content::active_policy_effects(rules, game, owner)
+        .filter_map(|effect| match effect {
+            crate::ordinary_content::PolicyEffect::InjuryPenaltyReduction(percent) => Some(percent),
+            _ => None,
+        })
+        .sum()
 }
 
 fn unescorted_stats(

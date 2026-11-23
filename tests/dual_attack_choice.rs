@@ -241,19 +241,31 @@ fn selected_mode_controls_tower_support_and_defender_ranged_promotions() {
         s.game.players.get_mut(PlayerId(1)).unwrap().units.clear();
         let c = city(&mut s.game, 1, to);
         let from = s.game.units.get(a).unwrap().plot;
+        let mut without_tower = Simulator {
+            rules: s.rules.clone(),
+            game: s.game.clone(),
+        };
         unit(&s.rules, &mut s.game, 0, "siege_tower", from);
-        s.execute(
-            PlayerId(0),
-            Command::Attack {
-                attacker: a,
-                target: AttackTarget::City(c),
-                mode,
-            },
-        )
-        .unwrap();
+        for sim in [&mut s, &mut without_tower] {
+            sim.execute(
+                PlayerId(0),
+                Command::Attack {
+                    attacker: a,
+                    target: AttackTarget::City(c),
+                    mode,
+                },
+            )
+            .unwrap();
+        }
         assert_eq!(
-            c6_sim::fortifications::city_remaining(&s.rules, &s.game, c) == 100,
+            s.game.cities.get(c).unwrap().hp < without_tower.game.cities.get(c).unwrap().hp,
             mode == AttackMode::Melee
+        );
+        let remaining = c6_sim::fortifications::city_remaining(&s.rules, &s.game, c);
+        assert!(remaining < 100);
+        assert_eq!(
+            remaining,
+            c6_sim::fortifications::city_remaining(&without_tower.rules, &without_tower.game, c)
         );
         let (mut plain, a, b) = sim("immortal", 1);
         let mut promoted = Simulator {

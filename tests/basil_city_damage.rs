@@ -136,7 +136,7 @@ fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
         let (mut full, a, c, _) = fixture(kind);
         c6_sim::visibility::refresh_visibility(&full.rules, &mut full.game);
         full.game.rng.gameplay = c6_sim::rng::Rng::new(20);
-        // Pillaged fixture walls have no operational building strength bonus.
+        // Match the +3 from surviving Ancient Walls so only damage protection changes.
         let mut unwalled = copy(&full);
         unwalled
             .game
@@ -145,6 +145,17 @@ fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
             .unwrap()
             .outer_defense
             .damage = 100;
+        *unwalled
+            .game
+            .systems
+            .tactics
+            .strongest_melee
+            .get_mut(&PlayerId(1))
+            .unwrap() += 3;
+        assert_eq!(
+            tactics::city_defense_strength(&full.rules, &full.game, c),
+            tactics::city_defense_strength(&unwalled.rules, &unwalled.game, c),
+        );
         let mut ordinary = copy(&full);
         ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = "theodora".into();
         let mut wall_roll = copy(&unwalled);

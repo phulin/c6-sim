@@ -58,7 +58,7 @@ fn ram_and_tower_apply_their_independent_damage_against_ancient_walls() {
         assert!(normal_wall > 0);
         assert!(ram_wall > normal_wall);
         assert_eq!(ram_inner, normal_inner);
-        assert_eq!(tower_wall, 0);
+        assert_eq!(tower_wall, normal_wall);
         assert!(tower_inner > normal_inner);
         assert_eq!(combined, (ram_wall, tower_inner));
     }
@@ -72,7 +72,7 @@ fn ram_does_not_add_wall_damage_to_tower_supported_attacks_against_medieval_wall
     let tower = damage(&sim, city, "swordsman", &[TOWER]);
 
     assert_eq!(damage(&sim, city, "swordsman", &[RAM]), normal);
-    assert_eq!(tower.0, 0);
+    assert_eq!(tower.0, normal.0);
     assert!(tower.1 > normal.1);
     assert_eq!(damage(&sim, city, "swordsman", &[RAM, TOWER]), tower);
 }

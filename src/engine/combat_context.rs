@@ -4,20 +4,8 @@ use crate::{
     model::*,
     query::unit_base_melee_defense,
     rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
-    tactics::{AttackMethod, CombatContext},
+    tactics::{AttackMethod, CombatContext, plot_defense},
 };
-
-fn terrain_defense(game: &Game, plot: PlotId) -> i32 {
-    game.board.get(plot).map_or(0, |p| {
-        3 * i32::from(p.hills)
-            + match p.feature {
-                Some(Feature::Woods | Feature::Rainforest) => 3,
-                Some(feature) if feature.is_fire_affected() => 3,
-                Some(Feature::Marsh | Feature::Floodplains) => -2,
-                _ => 0,
-            }
-    })
-}
 
 pub(crate) fn terrain_and_fortification_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     game.units
@@ -29,7 +17,7 @@ pub(crate) fn terrain_and_fortification_defense(rules: &Ruleset, game: &Game, id
                 .is_some_and(|definition| definition.domain != Domain::Air)
         })
         .map_or(0, |unit| {
-            terrain_defense(game, unit.plot) + crate::tactics::fortification_bonus(rules, game, id)
+            plot_defense(game, unit.plot) + crate::tactics::fortification_bonus(rules, game, id)
         })
 }
 

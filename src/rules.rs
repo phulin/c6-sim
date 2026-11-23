@@ -418,6 +418,10 @@ pub struct ResearchCompletionReward {
 pub struct DistrictDef {
     #[serde(default)]
     pub defensible: bool,
+    /// Combat Strength this completed, unpillaged district supplies to its City Center.
+    /// Omission uses the stock value for the district family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city_strength_modifier: Option<i32>,
     /// Research-progress price multiplier, independent of specialty population capacity.
     #[serde(default)]
     pub research_scaling: bool,
@@ -530,6 +534,10 @@ pub struct BuildingDef {
     pub housing: i32,
     pub amenities: i32,
     pub defense: i32,
+    /// Combat Strength this building supplies while the city has Outer Defenses HP.
+    /// Omission uses the stock value for the building family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outer_defense_strength: Option<i32>,
     pub prerequisite_building: Option<Key>,
     #[serde(default)]
     pub prerequisite_building_any: Vec<Key>,

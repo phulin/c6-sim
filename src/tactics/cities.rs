@@ -81,68 +81,165 @@ fn city_damage_penalty(hp: i32) -> i32 {
     (200 - hp.clamp(0, 200) + 10) / 20
 }
 
-pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
+fn strongest_city_garrison<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    residents: &[UnitId],
+    include_air: bool,
+) -> Option<(UnitId, &'a Unit, i32)> {
+    residents
+        .iter()
+        .filter_map(|&id| {
+            let unit = game.units.get(id)?;
+            let def = rules.units.get(unit.kind.as_str())?;
+            if unit.hp <= 0
+                || crate::query::stacking_layer(def.class) != 0
+                || (!include_air && def.domain == Domain::Air)
+            {
+                return None;
+            }
+            Some((id, unit, base_melee(game, id, unit, def)))
+        })
+        .reduce(|best, candidate| {
+            if candidate.2 > best.2 {
+                candidate
+            } else {
+                best
+            }
+        })
+}
+
+fn garrison_injury_reduction(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> i32 {
+    if ignores_wounded_penalty(game, id) {
+        return 100;
+    }
+    crate::query::injury_reduction_percent(rules, game, unit.owner)
+}
+
+fn district_city_strength(rules: &Ruleset, district: &District) -> i32 {
+    let kind = district.kind.as_str();
+    let Some(definition) = rules.districts.get(kind) else {
         return 0;
+    };
+    definition.city_strength_modifier.unwrap_or_else(|| {
+        let family = rules
+            .unique_content
+            .get(kind)
+            .and_then(|u| u.replaces.as_deref())
+            .unwrap_or(kind);
+        match family {
+            "aerodrome"
+            | "campus"
+            | "commercial_hub"
+            | "diplomatic_quarter"
+            | "encampment"
+            | "entertainment_complex"
+            | "government_plaza"
+            | "harbor"
+            | "holy_site"
+            | "industrial_zone"
+            | "neighborhood"
+            | "spaceport"
+            | "theater_square"
+            | "water_park" => 2,
+            _ => 0,
+        }
+    })
+}
+
+fn city_defense(rules: &Ruleset, game: &Game, city: CityId) -> CombatStrength {
+    let Some(c) = game.cities.get(city) else {
+        return 0.into();
     };
     let Some(p) = game.players.get(c.owner) else {
-        return 0;
+        return 0.into();
     };
-    let baseline = garrisoned_district_base_strength(rules, game, c, c.plot);
-    let districts = c
-        .districts
-        .iter()
-        .filter_map(|id| game.districts.get(*id))
-        .filter(|d| crate::production::district_operational(d))
-        .filter(|d| {
-            !matches!(
+    let residents = game.units.ids_at_plot_in_entry_order(c.plot);
+    let garrison = strongest_city_garrison(rules, game, &residents, false);
+    let garrison_strength = garrison.map_or(0.into(), |(id, unit, strength)| {
+        CombatStrength::from(strength).with_injury(
+            100 - unit.hp.clamp(0, 100),
+            garrison_injury_reduction(rules, game, id, unit),
+        )
+    });
+    let baseline = garrison_strength.max(historical_district_base_strength(game, c).into());
+    let districts = || c.districts.iter().filter_map(|id| game.districts.get(*id));
+    let district_bonus = districts()
+        .filter(|district| crate::production::district_operational(district))
+        .map(|district| i64::from(district_city_strength(rules, district)))
+        .sum::<i64>();
+    let outer_bonus = if crate::fortifications::city_remaining(rules, game, city) > 0 {
+        let wall_strength = districts()
+            .flat_map(|district| district.buildings.installed())
+            .filter_map(|kind| {
                 rules
-                    .unique_content
-                    .get(d.kind.as_str())
-                    .and_then(|u| u.replaces.as_deref())
-                    .unwrap_or(&d.kind),
-                "city_center" | "preserve" | "aqueduct" | "canal" | "dam"
-            )
-        })
-        .count() as i32;
-    let wall_bonus = if crate::fortifications::city_remaining(rules, game, city) > 0 {
-        3 * c
-            .districts
-            .iter()
-            .filter_map(|id| game.districts.get(*id))
-            .flat_map(District::operating_buildings)
-            .map(|k| {
-                rules
-                    .unique_content
-                    .get(k)
-                    .and_then(|u| u.replaces.as_deref())
-                    .unwrap_or(k)
+                    .buildings
+                    .get(kind)
+                    .map(|definition| (kind, definition))
             })
-            .filter(|k| matches!(*k, "ancient_walls" | "medieval_walls" | "renaissance_walls"))
-            .count() as i32
+            .map(|(kind, definition)| {
+                i64::from(definition.outer_defense_strength.unwrap_or_else(|| {
+                    3 * i32::from(crate::fortifications::wall_family(rules, kind))
+                }))
+            })
+            .sum::<i64>();
+        wall_strength
+            + if wall_strength > 0 {
+                i64::from(crate::modifier::city_policy_defense_strength(
+                    rules, game, city,
+                ))
+            } else {
+                0
+            }
     } else {
         0
     };
     let envoy_bonus = if p.kind == PlayerKind::CityState {
-        crate::systems::suzerain(game, c.owner)
-            .and_then(|id| game.players.get(id))
-            .and_then(|p| p.envoys.get(&c.owner))
-            .copied()
-            .unwrap_or(0) as i32
+        i64::from(
+            game.players
+                .iter()
+                .filter(|(_, player)| player.alive)
+                .map(|(id, _)| crate::diplomacy::effective_envoys(game, id, c.owner))
+                .max()
+                .unwrap_or(0),
+        )
     } else {
         0
     };
-    let policy = crate::modifier::city_policy_defense_strength(rules, game, city);
-    (baseline
-        + wall_bonus
-        + 2 * districts
-        + 3 * i32::from(game.board.get(c.plot).is_some_and(|t| t.hills))
-        + 3 * i32::from(crate::capital::has_palace(game, city))
-        + crate::diplomacy::combat_bonus(game, city)
+    let modifiers = outer_bonus
+        + district_bonus
         + envoy_bonus
-        + policy
-        - city_damage_penalty(c.hp))
-    .max(1)
+        + 3 * i64::from(crate::capital::has_palace(game, city))
+        + i64::from(crate::diplomacy::combat_bonus(game, city));
+    let damage_percent = (200 - c.hp.clamp(0, 200)) / 2;
+    let defense = baseline.with_modifiers(modifiers);
+    if damage_percent == 0 {
+        return defense;
+    }
+    let injury_reduction = strongest_city_garrison(rules, game, &residents, true)
+        .map_or(0, |(id, unit, _)| {
+            garrison_injury_reduction(rules, game, id, unit)
+        });
+    defense.with_injury(damage_percent, injury_reduction)
+}
+
+pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    city_defense(rules, game, city).rounded()
+}
+
+pub(crate) fn city_defense_in_combat(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    attacker: UnitId,
+    context: &CombatContext,
+) -> CombatStrength {
+    let river = context.method == AttackMethod::Melee
+        && game.board.is_river_crossing(context.from, context.to)
+        && !amphibious(game, attacker);
+    city_defense(rules, game, city).with_modifiers(i64::from(
+        plot_defense(game, context.to) + 5 * i32::from(river),
+    ))
 }
 pub fn city_ranged_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {

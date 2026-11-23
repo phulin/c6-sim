@@ -773,6 +773,7 @@ fn add_districts(r: &mut Ruleset) {
             id.into(),
             DistrictDef {
                 defensible: id == "encampment",
+                city_strength_modifier: None,
                 research_scaling: false,
                 discount_count: false,
                 discount: crate::district_pricing::Discount::None,
@@ -1325,6 +1326,7 @@ fn add_buildings(r: &mut Ruleset) {
                 housing,
                 amenities,
                 defense,
+                outer_defense_strength: None,
                 prerequisite_building: key(previous),
                 prerequisite_building_any: Vec::new(),
                 mutually_exclusive_buildings: Vec::new(),

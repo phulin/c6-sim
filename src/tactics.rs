@@ -912,8 +912,10 @@ pub(crate) use observation::{
 };
 pub use observation::{concealed, reveals_concealed};
 mod cities;
+pub(crate) use cities::{
+    city_defense_in_combat, garrisoned_district_base_strength, historical_district_base_strength,
+};
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
-pub(crate) use cities::{garrisoned_district_base_strength, historical_district_base_strength};
 mod experience;
 pub use experience::{
     Experience, experience_gain, inherited_experience_percent, shared_experience_gain,

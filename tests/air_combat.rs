@@ -373,6 +373,44 @@ fn city_strike_applies_attacking_alliance_bonus_and_visibility_margin() {
 }
 
 #[test]
+fn air_strike_uses_the_same_fractional_city_defense_for_both_layers() {
+    let (mut rules, mut game) = fixture();
+    city(&mut game, 0, 0);
+    let target = city(&mut game, 1, 3);
+    game.board.get_mut(PlotId(3)).unwrap().hills = true;
+    game.systems.tactics.strongest_melee.insert(PlayerId(1), 50);
+    let center = game.cities.get_mut(target).unwrap();
+    center.hp = 190;
+    center.outer_defense.damage = 50;
+    rules.units.get_mut("bomber").unwrap().bombard = 46;
+    let bomber = unit(&mut game, 0, "bomber", 0);
+    air::reconcile(&rules, &mut game);
+    game.rng.gameplay.state = 1977;
+    let mut expected_rng = game.rng.clone();
+    assert_eq!(
+        [0; 2].map(|_| 24 + expected_rng.gameplay.below(12).unwrap()),
+        [35, 35]
+    );
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+
+    sim.execute(
+        PlayerId(0),
+        c6_sim::Command::System(c6_sim::systems::SystemCommand::Air(Command::Strike {
+            unit: bomber,
+            target: Target::City(target),
+        })),
+    )
+    .unwrap();
+    let center = sim.game.cities.get(target).unwrap();
+    assert_eq!(center.hp, 172);
+    assert_eq!(center.outer_defense.damage, 86);
+    assert_eq!(sim.game.rng, expected_rng);
+}
+
+#[test]
 fn air_strike_strength_distinguishes_land_units_from_ships() {
     let (mut r, mut g) = fixture();
     city(&mut g, 0, 0);
