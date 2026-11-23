@@ -372,7 +372,7 @@ fn spawn(
 ) -> Option<UnitId> {
     let (key, plot) = if matches!(spawn_unit, SpawnUnit::Initial) {
         let (key, def) = tribes::initial_unit(rules, game, owner, kind, role)?;
-        let plot = tribes::initial_unit_site(game, home, owner, role, def)?;
+        let plot = tribes::initial_unit_site(rules, game, home, owner, role, def)?;
         (key.to_owned(), plot)
     } else {
         let key = unit_for(rules, game, kind, role, spawn_unit)?;

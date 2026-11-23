@@ -69,7 +69,9 @@ pub fn camp_tribe_name(game: &Game, plot: PlotId) -> Option<CampTribeName> {
 pub(super) fn classify_stock(game: &Game, plot: PlotId) -> CampKind {
     let passable_land =
         |id, tile: &Plot| is_passable_land(tile) && crate::geography::passable(game, id);
-    if component_below(game, plot, SMALL_AREA_LIMIT, passable_land) || has_naval_coast(game, plot) {
+    if component_below(game, plot, SMALL_AREA_LIMIT, passable_land).is_some()
+        || has_naval_coast(game, plot)
+    {
         CampKind::Naval
     } else if nearby_horses(game, plot, HORSE_RADIUS, |tile| tile.owner.is_none()) {
         CampKind::Horse
@@ -83,7 +85,8 @@ fn has_naval_coast(game: &Game, plot: PlotId) -> bool {
         game.board.get(id).is_some_and(is_navigable_water) && crate::geography::passable(game, id)
     });
     water.clone().count() >= COASTAL_NEIGHBORS
-        && water.any(|id| !component_below(game, id, LAKE_LIMIT + 1, |_, tile| is_water(tile)))
+        && water
+            .any(|id| component_below(game, id, LAKE_LIMIT + 1, |_, tile| is_water(tile)).is_none())
 }
 
 fn component_below(
@@ -91,13 +94,13 @@ fn component_below(
     origin: PlotId,
     limit: usize,
     matches: impl Fn(PlotId, &Plot) -> bool,
-) -> bool {
+) -> Option<BTreeSet<PlotId>> {
     if !game
         .board
         .get(origin)
         .is_some_and(|tile| matches(origin, tile))
     {
-        return false;
+        return None;
     }
     let mut seen = BTreeSet::from([origin]);
     let mut pending = vec![origin];
@@ -106,13 +109,13 @@ fn component_below(
         for &id in game.board.neighbors_into(plot, &mut neighbors) {
             if game.board.get(id).is_some_and(|tile| matches(id, tile)) && seen.insert(id) {
                 if seen.len() >= limit {
-                    return false;
+                    return None;
                 }
                 pending.push(id);
             }
         }
     }
-    true
+    Some(seen)
 }
 
 pub(super) fn draw_name(game: &mut Game, kind: CampKind) -> CampTribeName {
@@ -267,6 +270,7 @@ fn initial_sites(game: &Game, home: PlotId, radius: i32) -> impl Iterator<Item =
 }
 
 pub(super) fn initial_unit_site(
+    rules: &Ruleset,
     game: &Game,
     home: PlotId,
     owner: PlayerId,
@@ -274,31 +278,111 @@ pub(super) fn initial_unit_site(
     unit: &UnitDef,
 ) -> Option<PlotId> {
     let radius = if role == Role::Guardian { 0 } else { 3 };
+    let barbarian = game.players.get(owner)?;
     let capabilities = crate::query::MovementCapabilities {
         domain: unit.domain,
         can_embark: false,
-        can_enter_ocean: game
-            .players
-            .get(owner)?
-            .technologies
-            .contains("cartography"),
+        can_enter_ocean: barbarian.technologies.contains("cartography"),
         archaeologist_borders: false,
     };
-    initial_sites(game, home, radius).find(|&id| {
+    let mut placements = initial_sites(game, home, radius).filter(|&id| {
         game.board.get(id).is_some_and(|tile| {
-            let domain_matches = match unit.domain {
-                Domain::Land => !is_water(tile),
-                Domain::Sea => is_water(tile),
+            let passable_domain = match unit.domain {
+                Domain::Land => is_passable_land(tile),
+                Domain::Sea => is_navigable_water(tile),
                 Domain::Air => false,
             };
-            domain_matches
-                && tile.owner.is_none_or(|player| player == owner)
-                && tile.city.is_none()
+            passable_domain
                 && tile.district.is_none()
-                && crate::query::terrain_entry_allowed(&capabilities, tile)
                 && crate::geography::passable(game, id)
                 && !game.units.iter().any(|(_, unit)| unit.plot == id)
         })
+    });
+    let valid_placement = |id| {
+        game.board.get(id).is_some_and(|tile| {
+            let territorial_entry = tile.owner.is_none_or(|controller| {
+                controller == owner
+                    || crate::systems::is_at_war(game, owner, controller)
+                    || crate::diplomacy::has_open_borders(rules, game, controller, owner)
+            });
+            territorial_entry
+                && tile.city.is_none()
+                && is_water(tile) == (unit.domain == Domain::Sea)
+                && crate::query::terrain_entry_allowed(&capabilities, tile)
+                && crate::geography::passable(game, id)
+                && !crate::fortifications::blocks_entry(game, owner, id)
+        })
+    };
+    placements.find_map(|id| {
+        if valid_placement(id) {
+            return Some(id);
+        }
+        alternate_site(game, id, |target| {
+            valid_placement(target)
+                && (barbarian.discovered.contains(&target)
+                    || barbarian.units.iter().any(|&observer| {
+                        crate::visibility::unit_sight(rules, game, observer)
+                            .is_some_and(|sight| sight.sees_plot(target))
+                    }))
+                && !alternate_occupied(rules, game, owner, unit, target)
+        })
+    })
+}
+
+fn alternate_occupied(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    unit: &UnitDef,
+    target: PlotId,
+) -> bool {
+    game.units.iter().any(|(id, occupant)| {
+        if occupant.plot != target || crate::trade::is_trader(occupant.kind.as_str()) {
+            return false;
+        }
+        rules.units.get(occupant.kind.as_str()).is_none_or(|other| {
+            if occupant.owner == owner {
+                other.domain == unit.domain && other.formation_class() == unit.formation_class()
+            } else {
+                other.class != UnitClass::Religious && !crate::espionage::is_covert_unit(game, id)
+            }
+        })
+    })
+}
+
+fn alternate_site(game: &Game, rejected: PlotId, valid: impl Fn(PlotId) -> bool) -> Option<PlotId> {
+    const RADIUS: i32 = 2;
+    let geometry = game.board.geometry();
+    let center = geometry.hex(rejected)?;
+    let candidates = (-RADIUS..=RADIUS).flat_map(|dq| {
+        ((-RADIUS).max(-dq - RADIUS)..=RADIUS.min(-dq + RADIUS)).filter_map(move |dr| {
+            geometry.id_at(Hex {
+                q: center.q + dq,
+                r: center.r + dr,
+            })
+        })
+    });
+    let mut valid = candidates
+        .filter(|&id| id != rejected && valid(id))
+        .peekable();
+    valid.peek()?;
+
+    let water = is_water(game.board.get(rejected)?);
+    let area = component_below(game, rejected, usize::MAX, |id, tile| {
+        let passable_domain = if water {
+            is_navigable_water(tile)
+        } else {
+            is_passable_land(tile)
+        };
+        passable_domain && crate::geography::passable(game, id)
+    })?;
+    valid.min_by_key(|&id| {
+        let distance = game.board.distance(rejected, id).unwrap();
+        if area.contains(&id) {
+            distance
+        } else {
+            distance * 3
+        }
     })
 }
 
@@ -307,7 +391,7 @@ mod tests {
     use super::{CampTribeNameVariant::*, *};
     use crate::{
         hex::Board,
-        model::{Feature, Player, Terrain},
+        model::{Feature, Player, Terrain, Unit},
         rng::Rng,
         setup::{GameConfig, new_game},
     };
@@ -493,9 +577,9 @@ mod tests {
             .collect();
         assert!(majors.len() > 2);
         for &major in &majors[..majors.len().div_ceil(2)] {
-            let mayor = game.players.get_mut(major).unwrap();
-            mayor.technologies.insert("steam_power".into());
-            mayor.civics.insert("code_of_laws".into());
+            let player = game.players.get_mut(major).unwrap();
+            player.technologies.insert("steam_power".into());
+            player.civics.insert("code_of_laws".into());
         }
         game.players
             .get_mut(majors[0])
@@ -546,13 +630,14 @@ mod tests {
         let third_ring_corner = by_offset(&game, 0, 3);
         let third_ring_edge = by_offset(&game, -1, 3);
         game.board.get_mut(home).unwrap().terrain = Terrain::Mountain;
+        game.board.get_mut(first).unwrap().owner = Some(PlayerId(0));
         assert_eq!(
-            initial_unit_site(&game, home, barbarian, role, def),
+            initial_unit_site(&rules, &game, home, barbarian, role, def),
             Some(first)
         );
         game.board.get_mut(first).unwrap().district = Some(DistrictId(0));
         assert_eq!(
-            initial_unit_site(&game, home, barbarian, role, def),
+            initial_unit_site(&rules, &game, home, barbarian, role, def),
             Some(next)
         );
 
@@ -562,12 +647,61 @@ mod tests {
         }
         game.board.get_mut(third_ring_corner).unwrap().terrain = Terrain::Mountain;
         assert_eq!(
-            initial_unit_site(&game, home, barbarian, role, def),
+            initial_unit_site(&rules, &game, home, barbarian, role, def),
             Some(third_ring_edge)
         );
         assert_eq!(
-            initial_unit_site(&game, home, barbarian, Role::Guardian, def),
+            initial_unit_site(&rules, &game, home, barbarian, Role::Guardian, def),
             None
+        );
+    }
+
+    #[test]
+    fn a_rejected_galley_site_tries_revealed_alternates_before_the_next_ring_entry() {
+        let (rules, mut game, barbarian) = fixture(11, 11, false);
+        let home = PlotId(60);
+        let role = Role::Scout { report: None };
+        let def = &rules.units["galley"];
+        let center = game.board.hex(home).unwrap();
+        let site = |q, r| {
+            game.board
+                .id_at(Hex {
+                    q: center.q + q,
+                    r: center.r + r,
+                })
+                .unwrap()
+        };
+        let (ocean, near, far, next) = (site(0, 1), site(0, 2), site(0, 3), site(-1, 0));
+        game.board.get_mut(ocean).unwrap().terrain = Terrain::Ocean;
+        for id in [near, far, next] {
+            game.board.get_mut(id).unwrap().terrain = Terrain::Coast;
+        }
+        game.players
+            .get_mut(barbarian)
+            .unwrap()
+            .discovered
+            .insert(far);
+        let occupant = game.units.insert(Unit {
+            owner: barbarian,
+            kind: "builder".into(),
+            plot: far,
+            hp: 100,
+            embarked: true,
+            ..Unit::default()
+        });
+        assert_eq!(
+            initial_unit_site(&rules, &game, home, barbarian, role, def),
+            Some(far),
+        );
+        game.units.get_mut(occupant).unwrap().owner = PlayerId(0);
+        assert_eq!(
+            initial_unit_site(&rules, &game, home, barbarian, role, def),
+            Some(next),
+        );
+        crate::engine::create_unit(&rules, &mut game, barbarian, "spearman", home);
+        assert_eq!(
+            initial_unit_site(&rules, &game, home, barbarian, role, def),
+            Some(near),
         );
     }
 }
