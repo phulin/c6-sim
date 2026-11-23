@@ -437,15 +437,17 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 item,
                 Some(*currency),
             )?;
+            let mut item = item.clone();
+            item.bind_building_kind(game.systems.building_names.as_ref());
             let faith = *currency == Currency::Faith;
-            let assessment = query::purchase_assessment(rules, game, *city, item, faith)?;
+            let assessment = query::purchase_assessment(rules, game, *city, &item, faith)?;
             let (currency_cost, placement) = if let Some(plan) = assessment.district_purchase {
                 (
                     plan.currency_cost,
                     CompletionPlacement::PurchasedDistrict(plan.site),
                 )
             } else {
-                let placement = if let Production::Unit(key) = item {
+                let placement = if let Production::Unit(key) = &item {
                     if rules.units[key.as_str()].class == crate::rules::UnitClass::Religious {
                         return Err("use Religion::Purchase for religious units".into());
                     }
@@ -462,7 +464,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 } else {
                     CompletionPlacement::Default
                 };
-                let cost = query::purchase_cost(rules, game, actor, *city, item, faith)
+                let cost = query::purchase_cost(rules, game, actor, *city, &item, faith)
                     .ok_or("item cannot be purchased with this currency")?;
                 (cost, placement)
             };
@@ -475,7 +477,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             )?;
             return Ok(PreparedAction::Purchase {
                 city: *city,
-                item: item.clone(),
+                item,
                 currency: *currency,
                 currency_cost,
                 resource_payment: assessment.resource_payment,
@@ -2548,7 +2550,7 @@ pub(super) fn complete_production(
                 .get_mut(district)
                 .unwrap()
                 .buildings
-                .install(k.clone());
+                .install_kind(&k);
             // Capacity derives from inventory; construction preserves absolute injury.
             crate::religion::building_completed(game, city, &k);
             crate::environment::refresh_city_free_power(rules, game, city);

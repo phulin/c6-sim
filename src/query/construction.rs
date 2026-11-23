@@ -8,7 +8,7 @@ use crate::environment::{
 };
 use crate::geography::ContinentId;
 use crate::hex::{Board, HexGeometry};
-use crate::model::Terrain as TileTerrain;
+use crate::model::{BuildingKind, Terrain as TileTerrain};
 use crate::ordinary_content::WonderPlacement;
 use crate::production::ConstructionStatus;
 use crate::rules::{
@@ -31,7 +31,7 @@ const DAM_RIVER_UNCONFIRMED: &str = "Dam river availability depends on unexplore
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PurchaseItem {
     Unit(UnitOrder),
-    Building(Key),
+    Building(BuildingKind),
     District(Key),
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -223,7 +223,7 @@ pub struct CityConstructionFacts {
     pub has_military_academy: bool,
     #[serde(with = "recruitment_entries")]
     pub unit_recruitment: BTreeMap<UnitOrder, Result<(), RecruitmentDenial>>,
-    pub building_restrictions: BTreeMap<Key, Result<(), String>>,
+    pub building_restrictions: BTreeMap<BuildingKind, Result<(), String>>,
     pub project_restrictions: BTreeMap<ProjectKind, Result<(), String>>,
     #[serde(with = "price_entries")]
     pub prices: BTreeMap<PurchaseItem, PurchasePrices>,
@@ -345,6 +345,17 @@ fn building_gate(
     }
     Ok(())
 }
+fn building_definition<'r>(
+    rules: &'r Ruleset,
+    catalog: Option<&ConstructionCatalog<'_, 'r>>,
+    kind: &BuildingKind,
+) -> Option<&'r BuildingDef> {
+    match catalog {
+        Some(catalog) => catalog.building_definition(kind),
+        None => rules.buildings.get(kind.as_str()),
+    }
+}
+
 fn project_definition<'r>(
     rules: &'r Ruleset,
     catalog: Option<&ConstructionCatalog<'_, 'r>>,
@@ -535,15 +546,13 @@ fn city_order_facts<'a>(
                     ),
                 ));
                 if gold_requested || faith_requested {
+                    let definition = building_definition(rules, catalog, k);
+                    let cost = |faith| city_quotes?.building_cost(k.as_str(), definition?, faith);
                     prices.push((
                         PurchaseItem::Building(k.clone()),
                         PurchasePrices {
-                            gold: city_quotes
-                                .filter(|_| gold_requested)
-                                .and_then(|quotes| quotes.cost(item, false)),
-                            faith: city_quotes
-                                .filter(|_| faith_requested)
-                                .and_then(|quotes| quotes.cost(item, true)),
+                            gold: gold_requested.then(|| cost(false)).flatten(),
+                            faith: faith_requested.then(|| cost(true)).flatten(),
                         },
                     ));
                 }
@@ -780,7 +789,7 @@ where
                 .into_iter()
                 .filter(move |_| buildings)
                 .flat_map(|catalog| catalog.eligible_buildings(owner))
-                .map(|kind| Production::Building(kind.into())),
+                .map(Production::Building),
         )
         .chain(
             authored_projects
@@ -1271,6 +1280,7 @@ pub(crate) fn confirm_spatial_acquisition(
         ..Default::default()
     };
     let context = ConstructionContext {
+        catalog: None,
         content: &ContentAccess::new(rules, player),
         city_id: city,
         city: c,
@@ -1295,6 +1305,7 @@ pub(crate) fn confirm_spatial_acquisition(
 
 #[derive(Clone, Copy)]
 struct ConstructionContext<'a> {
+    catalog: Option<&'a ConstructionCatalog<'a, 'a>>,
     content: &'a ContentAccess<'a>,
     city_id: CityId,
     city: &'a City,
@@ -2233,13 +2244,13 @@ fn eligibility(
             &d.requirements
         }
         Production::Building(k) => {
-            let d = rules.buildings.get(k).ok_or("unknown building")?;
-            let status = |buildings: &BuildingInventory| buildings.status(k);
+            let d = building_definition(rules, context.catalog, k).ok_or("unknown building")?;
+            let status = |buildings: &BuildingInventory| buildings.status_kind(k);
             gate(cf.building_restrictions.get(k), unknown)?;
             if !content.available(ContentKind::Building, k) {
                 return Err("building unavailable to this civilization".into());
             }
-            if k == "hydroelectric_dam"
+            if k.as_str() == "hydroelectric_dam"
                 && map
                     .districts
                     .values()
@@ -2267,12 +2278,12 @@ fn eligibility(
             let buildings = district.buildings.ok_or("own building state unavailable")?;
             let scheduled_buildings = || {
                 scheduled().filter_map(|order| match order {
-                    Production::Building(key) => Some(key),
+                    Production::Building(key) => Some(key.as_str()),
                     _ => None,
                 })
             };
             if buildings.installed().any(|actual| {
-                actual != k
+                actual != k.as_str()
                     && civilization::infrastructure::same_family(
                         rules,
                         ContentKind::Building,
@@ -2292,6 +2303,7 @@ fn eligibility(
             if d.prerequisite_building.as_ref().is_some_and(|key| {
                 !buildings
                     .unpillaged()
+                    .map(String::as_str)
                     .chain(scheduled_buildings())
                     .any(|actual| civilization::is_kind(rules, ContentKind::Building, actual, key))
             }) {
@@ -2301,6 +2313,7 @@ fn eligibility(
                 && !d.prerequisite_building_any.iter().any(|base| {
                     buildings
                         .unpillaged()
+                        .map(String::as_str)
                         .chain(scheduled_buildings())
                         .any(|actual| {
                             civilization::is_kind(rules, ContentKind::Building, actual, base)
@@ -2312,6 +2325,7 @@ fn eligibility(
             if d.mutually_exclusive_buildings.iter().any(|base| {
                 buildings
                     .installed()
+                    .map(String::as_str)
                     .chain(scheduled_buildings())
                     .any(|actual| civilization::is_kind(rules, ContentKind::Building, actual, base))
             }) {
@@ -2906,6 +2920,7 @@ fn truth_acquisition_assessment(
     }
     let map = truth_map(game);
     let context = ConstructionContext {
+        catalog: None,
         content: &content,
         city_id: city,
         city: c,
@@ -2933,7 +2948,7 @@ pub(crate) fn truth_can_construct_building(
         rules,
         game,
         city,
-        &Production::Building(key.into()),
+        &Production::Building(game.building_kind_for_key(key)),
         AcquisitionMethod::Production,
     )
     .map(|_| ())
@@ -2959,6 +2974,7 @@ pub fn canal_wonder_plans(
     let facts = placement_facts(game, c.owner);
     let map = truth_map(game);
     let context = ConstructionContext {
+        catalog: None,
         content: &ContentAccess::new(rules, player),
         city_id: city,
         city: c,
@@ -2989,6 +3005,7 @@ pub(crate) fn truth_wonder_placement(
     }
     let map = truth_map(game);
     let context = ConstructionContext {
+        catalog: None,
         content: &ContentAccess::new(rules, player),
         city_id: city,
         city: c,
@@ -3268,7 +3285,19 @@ mod tests {
                 ProjectNames::new(rules),
             );
             let mut foreign = named.clone();
-            foreign.bind_building_types(&foreign_rules);
+            let foreign_names = foreign.bind_building_types(&foreign_rules);
+            let catalog = ConstructionCatalog::new(&compiled);
+            let foreign_extension = foreign_names.kind(foreign_names.resolve(extension).unwrap());
+            assert_eq!(
+                catalog
+                    .building_definition(&foreign_extension)
+                    .unwrap()
+                    .cost,
+                6_000
+            );
+            let foreign_only =
+                foreign_names.kind(foreign_names.resolve("aaa_foreign_building").unwrap());
+            assert!(catalog.building_definition(&foreign_only).is_none());
             let expected = PlayerView::new(rules, &named)
                 .unwrap()
                 .construction_candidates(
@@ -3307,6 +3336,127 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn building_orders_bind_on_commit_and_replay_from_string_snapshots() {
+        let custom = "custom_workshop";
+        let mut rules = Ruleset::stock();
+        rules.buildings.insert(
+            custom.into(),
+            BuildingDef {
+                district: "city_center".into(),
+                cost: 180,
+                gold_cost: 710,
+                ..BuildingDef::default()
+            },
+        );
+        let (mut sim, actor, city) = founded_city(rules);
+        sim.game.players.get_mut(actor).unwrap().gold = 2_000;
+        let names = Arc::clone(sim.game.systems.building_names.as_ref().unwrap());
+        let assert_bound = |item: &Production, names: &Arc<BuildingNames>, key: &str| {
+            let Production::Building(kind) = item else {
+                panic!("expected building order");
+            };
+            assert_eq!(kind.as_str(), key);
+            assert_eq!(kind.bound_id(names), Some(names.resolve(key).unwrap()));
+        };
+        let monument = Production::Building("monument".into());
+        let workshop = Production::Building(custom.into());
+        let append_monument = Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append {
+                item: monument.clone(),
+            },
+        };
+        let purchase = Command::Purchase {
+            city,
+            item: workshop.clone(),
+            currency: Currency::Gold,
+        };
+
+        sim.execute(actor, select(city, monument.clone())).unwrap();
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .production_bank
+            .credit(Some(&monument), 300)
+            .unwrap();
+        {
+            let mut session = sim.decision_session();
+            let offers = session
+                .player_view()
+                .unwrap()
+                .construction_candidates(
+                    city,
+                    ConstructionCategory::Buildings,
+                    ConstructionMethod::Select,
+                )
+                .unwrap();
+            let offer = offers
+                .into_iter()
+                .find(|(item, _)| *item == workshop)
+                .unwrap()
+                .0;
+            assert_bound(&offer, &names, custom);
+            assert_eq!(
+                serde_json::to_string(&offer).unwrap(),
+                r#"{"Building":"custom_workshop"}"#
+            );
+            session.execute(actor, select(city, offer)).unwrap();
+            session.execute(actor, append_monument.clone()).unwrap();
+            let state = session.game().cities.get(city).unwrap();
+            assert_bound(state.production.as_ref().unwrap(), &names, custom);
+            assert_bound(&state.production_bank.queue[0], &names, "monument");
+            assert_bound(
+                &state.production_bank.investment(&monument).unwrap().item,
+                &names,
+                "monument",
+            );
+        }
+        let active_cost =
+            super::super::production_cost_in_city(&sim.rules, &sim.game, city, &workshop).unwrap();
+        let gold_cost =
+            super::super::purchase_cost(&sim.rules, &sim.game, actor, city, &workshop, false)
+                .unwrap();
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut restored =
+            Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+        assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+        let restored_names = restored.game.systems.building_names.as_ref().unwrap();
+        let state = restored.game.cities.get(city).unwrap();
+        assert_bound(state.production.as_ref().unwrap(), restored_names, custom);
+        assert_bound(&state.production_bank.queue[0], restored_names, "monument");
+        assert_bound(
+            &state.production_bank.investment(&monument).unwrap().item,
+            restored_names,
+            "monument",
+        );
+        assert_eq!(
+            super::super::production_cost_in_city(&restored.rules, &restored.game, city, &workshop),
+            Some(active_cost)
+        );
+        sim.decision_session()
+            .execute(actor, purchase.clone())
+            .unwrap();
+        restored.execute(actor, purchase).unwrap();
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            restored.snapshot_json().unwrap()
+        );
+        let state = sim.game.cities.get(city).unwrap();
+        assert_eq!(state.production.as_ref(), Some(&monument));
+        assert_eq!(state.production_bank.invested(&monument), 300);
+        assert_eq!(sim.game.players.get(actor).unwrap().gold, 2_000 - gold_cost);
+        assert!(
+            sim.game
+                .districts
+                .get(state.districts[0])
+                .unwrap()
+                .buildings
+                .is_unpillaged(custom)
+        );
     }
 
     #[test]

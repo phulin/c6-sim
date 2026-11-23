@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     ids::Id,
-    model::{Player, ProjectKind, UnitKind},
+    model::{BuildingKind, Player, ProjectKind, UnitKind},
     query,
     research::membership::{CivicId, Domain, Domains, MembershipLookup, TechnologyId},
     resources::{ResourceTypeId, ResourceTypeNames},
@@ -209,10 +209,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
             })
     }
 
-    pub(crate) fn eligible_buildings<'b>(
-        &'b self,
-        player: &'b Player,
-    ) -> impl Iterator<Item = &'b str> + 'b {
+    pub(crate) fn eligible_buildings(&self, player: &Player) -> impl Iterator<Item = BuildingKind> {
         let construction = &self.rules.construction;
         let research = construction.research_completions(player);
         construction
@@ -226,9 +223,17 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
             .map(|(i, _)| {
                 self.rules
                     .building_names
-                    .key(BuildingTypeId::from_index(i))
-                    .as_str()
+                    .kind(BuildingTypeId::from_index(i))
             })
+    }
+
+    pub(crate) fn building_definition(&self, kind: &BuildingKind) -> Option<&'r BuildingDef> {
+        let id = kind.id_for(&self.rules.building_names)?;
+        self.rules
+            .construction
+            .buildings
+            .get(id.index())
+            .map(|(definition, _)| *definition)
     }
 
     pub(crate) fn project_definition(&self, kind: &ProjectKind) -> Option<&'r ProjectDef> {

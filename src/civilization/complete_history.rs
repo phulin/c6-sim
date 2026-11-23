@@ -246,7 +246,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 Production::Building(kind) => {
                     if source == crate::engine::ProductionSource::Production
                         && owns(r, g, actor, Trait::AbuSimbel)
-                        && let Some(d) = r.buildings.get(kind)
+                        && let Some(d) = r.buildings.get(kind.as_str())
                     {
                         reward(
                             r,
@@ -260,13 +260,13 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     }
                     if owns(r, g, actor, Trait::Emancipation)
                         && r.buildings
-                            .get(kind)
+                            .get(kind.as_str())
                             .is_some_and(|d| d.district == "industrial_zone")
                     {
                         free_melee(r, g, actor, c.plot);
                     }
                     if r.buildings
-                        .get(kind)
+                        .get(kind.as_str())
                         .is_some_and(|d| d.district == "entertainment_complex")
                         && c.districts
                             .iter()

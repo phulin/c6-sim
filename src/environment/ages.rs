@@ -1010,10 +1010,12 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 ));
             }
             Production::Building(key) => {
-                if rules.unique_content.contains_key(key) {
+                if rules.unique_content.contains_key(key.as_str()) {
                     moments.push((
                         *actor,
-                        HistoricMoment::UniqueInfrastructure { key: key.clone() },
+                        HistoricMoment::UniqueInfrastructure {
+                            key: key.as_str().to_owned(),
+                        },
                     ));
                 }
                 if let Some(kind) = fully_developed_district(rules, game, *city, key) {
@@ -1241,12 +1243,12 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                     .find(|(_, d)| d.city == *city && d.buildings.is_installed(key))
                     .map(|(id, _)| id);
                 if let Some(id) = id {
-                    if key == super::reactors::NUCLEAR_PLANT {
+                    if key.as_str() == super::reactors::NUCLEAR_PLANT {
                         game.systems.environment.reactor_age.entry(id).or_default();
                     }
                     if rules
                         .buildings
-                        .get(key)
+                        .get(key.as_str())
                         .is_some_and(|b| b.yields.science > 0)
                     {
                         dedication_score(

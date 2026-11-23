@@ -1856,7 +1856,7 @@ pub fn on_citystate_event(
             ..
         } => {
             on_citystate_building_completed(game, *actor, key);
-            let cost = rules.buildings.get(key).map_or(0, |d| d.cost);
+            let cost = rules.buildings.get(key.as_str()).map_or(0, |d| d.cost);
             let bonus = citystate_building_completion_yields(game, *city, cost);
             let faith = building_completion_faith(game, *city, cost);
             if let Some(p) = game.players.get_mut(*actor) {

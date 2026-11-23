@@ -592,7 +592,7 @@ fn validate_production(
             "unknown or invalid production unit formation",
         ),
         Production::Building(k) => require(
-            rules.buildings.get(k).is_some_and(|b| {
+            rules.buildings.get(k.as_str()).is_some_and(|b| {
                 city.districts.iter().any(|id| {
                     game.districts.get(*id).is_some_and(|d| {
                         d.city == city_id

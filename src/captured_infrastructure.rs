@@ -252,7 +252,10 @@ fn prepare_validated(
                 *kind = recipient_kind(rules, player, ContentKind::District, kind)?
             }
             Production::Building(key) => {
-                *key = recipient_kind(rules, player, ContentKind::Building, key)?
+                let replacement = recipient_kind(rules, player, ContentKind::Building, key)?;
+                if key.as_str() != replacement {
+                    *key = game.building_kind_for_key(&replacement);
+                }
             }
             Production::Repair(crate::tactics::RepairTarget::Building { building, .. }) => {
                 *building = recipient_kind(rules, player, ContentKind::Building, building)?

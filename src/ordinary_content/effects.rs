@@ -895,7 +895,7 @@ pub fn faith_purchase_allowed(
                 || has_land_faith_purchase(rules, game, actor),
             )
         }),
-        Production::Building(key) => rules.buildings.get(key).is_some_and(|building| {
+        Production::Building(key) => rules.buildings.get(key.as_str()).is_some_and(|building| {
             faith_building_purchase_allowed(building, || {
                 active_policy_effects(rules, game, actor)
                     .any(|effect| *effect == PolicyEffect::FaithEntertainmentPurchase)

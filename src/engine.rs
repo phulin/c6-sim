@@ -1041,11 +1041,12 @@ pub fn grant_building(
         return Ok(false);
     }
     let mut trace = Vec::new();
+    let item = Production::Building(game.building_kind_for_key(key));
     actions::complete_production(
         rules,
         game,
         city,
-        Production::Building(key.into()),
+        item,
         ProductionSource::Grant,
         actions::CompletionPlacement::Default,
         &mut trace,

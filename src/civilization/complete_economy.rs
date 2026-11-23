@@ -595,7 +595,7 @@ pub fn final_city_yields(r: &Ruleset, g: &Game, id: CityId, base: Yields) -> Yie
 pub fn faith_purchase_allowed(r: &Ruleset, g: &Game, actor: PlayerId, item: &Production) -> bool {
     let abilities = PurchaseAbilities::new(r, g.players.get(actor));
     match item {
-        Production::Building(k) => abilities.allows_faith_building(k, r.buildings.get(k)),
+        Production::Building(k) => abilities.allows_faith_building(k, r.buildings.get(k.as_str())),
         Production::Unit(k) => abilities.allows_faith_unit(k.as_str(), r.units.get(k.as_str())),
         _ => false,
     }
@@ -952,7 +952,7 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
         n += 25;
     }
     if has(r, p, Trait::WorkshopWorld)
-        && matches!(item,Production::Building(k) if r.buildings.get(k).is_some_and(|b|b.district=="industrial_zone"))
+        && matches!(item,Production::Building(k) if r.buildings.get(k.as_str()).is_some_and(|b|b.district=="industrial_zone"))
     {
         n += 20;
     }
@@ -961,7 +961,7 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
             Production::District { plot, .. } => Some(*plot),
             Production::Building(k) => r
                 .buildings
-                .get(k)
+                .get(k.as_str())
                 .and_then(|b| {
                     c.districts
                         .iter()

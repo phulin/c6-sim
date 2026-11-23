@@ -1,6 +1,6 @@
-//! Dense building identities scoped to an installed building catalog.
-use super::Ruleset;
-use crate::{ids::Id, model::Key};
+//! Dense building identities shared by orders, inventories, and compiled construction.
+use super::{Ruleset, rule_keys::rule_kind};
+use crate::ids::Id;
 use std::sync::Arc;
 
 /// An ordinal in the installed building catalog's lexical key order.
@@ -17,30 +17,38 @@ impl Id for BuildingTypeId {
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct BuildingNames {
-    keys: Box<[Key]>,
-}
+rule_kind!(
+    @with_id
+    /// A building's ruleset key. Managed games share the installed building key table.
+    BuildingKind,
+    BuildingTypeId,
+    BuildingNames
+);
 
 impl BuildingNames {
     pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
-        Arc::new(Self {
-            keys: rules.buildings.keys().cloned().collect(),
-        })
+        Self::from_map(&rules.buildings)
     }
 
     pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
-        self.keys.len() == rules.buildings.len() && self.keys.iter().eq(rules.buildings.keys())
+        self.matches_map(&rules.buildings)
     }
 
-    pub(crate) fn resolve(&self, key: &str) -> Option<BuildingTypeId> {
-        self.keys
-            .binary_search_by(|candidate| candidate.as_str().cmp(key))
-            .ok()
-            .map(BuildingTypeId::from_index)
+    pub(crate) fn kind(self: &Arc<Self>, id: BuildingTypeId) -> BuildingKind {
+        BuildingKind(self.bound_key(id))
+    }
+}
+
+impl BuildingKind {
+    pub(crate) fn id_for(&self, names: &Arc<BuildingNames>) -> Option<BuildingTypeId> {
+        self.0.id_for(names)
     }
 
-    pub(crate) fn key(&self, id: BuildingTypeId) -> &Key {
-        &self.keys[id.index()]
+    pub(crate) fn bound_id(&self, names: &Arc<BuildingNames>) -> Option<BuildingTypeId> {
+        self.0.bound_id(names)
+    }
+
+    pub(crate) fn unbind(&mut self) {
+        self.0.unbind();
     }
 }

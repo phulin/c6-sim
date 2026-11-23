@@ -85,6 +85,7 @@ fn plan_selection(
     let c = game.cities.get(city).ok_or("unknown production city")?;
     item.bind_unit_kind(&game.units);
     item.bind_project_kind(game.systems.project_names.as_ref());
+    item.bind_building_kind(game.systems.building_names.as_ref());
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
     }
@@ -634,7 +635,7 @@ pub(crate) fn district_order_removed(
     match item {
         Production::District { kind, plot, .. } => district.kind == *kind && *plot == district.plot,
         Production::Repair(target) => target.district() == id,
-        Production::Building(key) => rules.buildings.get(key).is_some_and(|d| {
+        Production::Building(key) => rules.buildings.get(key.as_str()).is_some_and(|d| {
             crate::civilization::infrastructure::same_family(
                 rules,
                 crate::civilization::ContentKind::District,
@@ -858,7 +859,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     k.formation == crate::model::UnitFormation::Single
                         || crate::formation_production::eligible(d)
                 }),
-                Production::Building(k) => rules.buildings.contains_key(k),
+                Production::Building(k) => rules.buildings.contains_key(k.as_str()),
                 Production::Wonder { kind, plot, layout } => {
                     game.world.wonder_sites.get(plot).is_some_and(|site| {
                         site.city == city

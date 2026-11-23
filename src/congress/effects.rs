@@ -16,13 +16,14 @@ pub fn production_percent(rules: &Ruleset, game: &Game, p: &Production) -> i32 {
     let mut n = 0;
     if let Production::Building(k) = p {
         for e in active(game, Resolution::GlobalEnergyTreaty) {
-            if e.side == Side::A && e.target == Target::Building(k.clone()) {
+            if e.side == Side::A && matches!(&e.target, Target::Building(key) if key == k.as_str())
+            {
                 n += 100;
             }
         }
         for e in active(game, Resolution::UrbanDevelopment) {
             if e.side == Side::A
-                && matches!(&e.target,Target::District(d) if rules.buildings.get(k).is_some_and(|b|b.district==*d))
+                && matches!(&e.target,Target::District(d) if rules.buildings.get(k.as_str()).is_some_and(|b|b.district==*d))
             {
                 n += 100;
             }

@@ -51,7 +51,11 @@ impl<'r> DecisionRules<'r> {
                 &construction,
             ),
             construction,
-            building_names,
+            building_names: if building_names.matches(rules) {
+                building_names
+            } else {
+                compiled_buildings::BuildingNames::new(rules)
+            },
         }
     }
 }

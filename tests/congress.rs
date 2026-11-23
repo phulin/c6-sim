@@ -849,7 +849,7 @@ fn timed_effects_change_real_unit_stats_and_production_validation() {
     let after = c6_sim::query::unit_stats(&r, &g, unit).unwrap();
     assert_eq!(after.melee, before.melee + 5);
     let (k, b) = r.buildings.iter().next().unwrap();
-    let item = Production::Building(k.clone());
+    let item = Production::Building(k.into());
     g.systems.congress.active.push(Enactment {
         resolution: Resolution::UrbanDevelopment,
         side: Side::A,
@@ -951,7 +951,7 @@ fn active_building_bans_block_construction_choices_until_expiry() {
         let view = sim.player_view().unwrap();
         for (kind, def) in &sim.rules.buildings {
             let banned = (def.district == "campus" && turn < 3) || (kind == coal && turn < 5);
-            let item = Production::Building(kind.clone());
+            let item = Production::Building(kind.into());
             assert_eq!(production_allowed(&sim.rules, &sim.game, &item), !banned);
         }
         for (kind, banned) in [("library", turn < 3), (coal, turn < 5), ("shrine", false)] {

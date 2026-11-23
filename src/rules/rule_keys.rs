@@ -36,6 +36,10 @@ impl<I: Id> RuleNames<I> {
         resolve_key(&self.keys, key, Borrow::borrow)
     }
 
+    pub(crate) fn key(&self, id: I) -> &Key {
+        &self.keys[id.index()]
+    }
+
     pub(crate) fn keys(&self) -> &[Key] {
         &self.keys
     }
@@ -70,7 +74,7 @@ impl<I: Id> RuleKey<I> {
     pub(super) fn as_str(&self) -> &str {
         match self {
             Self::Named(key) => key,
-            Self::Bound { names, id } => &names.keys[id.index()],
+            Self::Bound { names, id } => names.key(*id),
         }
     }
 
@@ -92,7 +96,13 @@ impl<I: Id> RuleKey<I> {
         }
         if let Some(id) = names.resolve(self.as_str()) {
             *self = names.bound_key(id);
-        } else if matches!(self, Self::Bound { .. }) {
+        } else {
+            self.unbind();
+        }
+    }
+
+    pub(super) fn unbind(&mut self) {
+        if matches!(self, Self::Bound { .. }) {
             *self = Self::Named(self.as_str().into());
         }
     }
@@ -158,6 +168,9 @@ macro_rules! rule_kind {
             }
         }
 
+        $crate::rules::rule_keys::rule_kind!(@with_id $(#[$meta])* $kind, $id, $names);
+    };
+    (@with_id $(#[$meta:meta])* $kind:ident, $id:ident, $names:ident) => {
         pub(crate) type $names = $crate::rules::rule_keys::RuleNames<$id>;
 
         $(#[$meta])*

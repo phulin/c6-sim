@@ -1859,7 +1859,7 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
             .units
             .get(k.as_str())
             .map(|d| crate::formation_production::production_cost(d.cost, k)),
-        Production::Building(k) => rules.buildings.get(k).map(|d| d.cost),
+        Production::Building(k) => rules.buildings.get(k.as_str()).map(|d| d.cost),
         Production::District { kind, .. } => rules.districts.get(kind).map(|d| d.cost),
         Production::Wonder { kind, .. } => rules.wonders.get(kind).map(|d| d.cost),
         Production::Project(k) => rules
@@ -2411,7 +2411,7 @@ pub fn production_cost_in_city(
                     |district| !district.construction_cost_is_fixed,
                 )
         }
-        Production::Building(key) => key != "flood_barrier",
+        Production::Building(key) => key.as_str() != "flood_barrier",
         Production::Project(_) => !crate::fortifications::recovery(rules, item),
         Production::Repair(_) => false,
     };
@@ -2448,7 +2448,7 @@ pub(crate) fn production_cost_basis(
     }
     if let Production::Repair(target) = item {
         crate::tactics::repair_cost(rules, game, city, target)
-    } else if matches!(item, Production::Building(k) if k == "flood_barrier") {
+    } else if matches!(item, Production::Building(k) if k.as_str() == "flood_barrier") {
         game.cities.get(city)?;
         Some(crate::environment::flood_barrier_cost(game, city))
     } else if let Production::District { kind, plot, .. } = item {
@@ -2580,7 +2580,9 @@ pub fn faith_purchase_allowed(
         Production::Unit(key) => {
             quotes.allows_faith_unit(key.as_str(), rules.units.get(key.as_str()))
         }
-        Production::Building(key) => quotes.allows_faith_building(key, rules.buildings.get(key)),
+        Production::Building(key) => {
+            quotes.allows_faith_building(key, rules.buildings.get(key.as_str()))
+        }
         _ => false,
     }
 }
@@ -2876,9 +2878,34 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         })
     }
 
-    fn cost(&self, item: &Production, faith: bool) -> Option<i32> {
+    fn building_cost(&self, kind: &str, building: &BuildingDef, faith: bool) -> Option<i32> {
         let owner = self.owner;
         let (rules, game, actor) = (owner.rules, owner.game, owner.actor);
+        let cost = if faith {
+            let belief_allows_purchase = self.has_follower_entries
+                && crate::religion::allows_building_faith_purchase(rules, game, self.id, kind);
+            if !belief_allows_purchase && !owner.allows_faith_building(kind, Some(building)) {
+                return None;
+            }
+            let cost = building.cost.saturating_mul(2);
+            let discount = crate::diplomacy::citystate_building_faith_discount(game, actor, kind);
+            apply_percent(cost, -discount)
+        } else if building.gold_cost > 0 {
+            building.gold_cost
+        } else {
+            return None;
+        };
+        Some(ordinary_purchase_cost(
+            cost,
+            self.non_unit_percent(Some(kind), faith),
+            100,
+            owner.speed,
+        ))
+    }
+
+    fn cost(&self, item: &Production, faith: bool) -> Option<i32> {
+        let owner = self.owner;
+        let (rules, game) = (owner.rules, owner.game);
         match item {
             Production::Unit(order) => {
                 let kind = order.as_str();
@@ -2888,31 +2915,8 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
                 )
             }
             Production::Building(kind) => {
-                let building = rules.buildings.get(kind)?;
-                let cost = if faith {
-                    let belief_allows_purchase = self.has_follower_entries
-                        && crate::religion::allows_building_faith_purchase(
-                            rules, game, self.id, kind,
-                        );
-                    if !belief_allows_purchase && !owner.allows_faith_building(kind, Some(building))
-                    {
-                        return None;
-                    }
-                    let cost = building.cost.saturating_mul(2);
-                    let discount =
-                        crate::diplomacy::citystate_building_faith_discount(game, actor, kind);
-                    apply_percent(cost, -discount)
-                } else if building.gold_cost > 0 {
-                    building.gold_cost
-                } else {
-                    return None;
-                };
-                Some(ordinary_purchase_cost(
-                    cost,
-                    self.non_unit_percent(Some(kind), faith),
-                    100,
-                    owner.speed,
-                ))
+                let kind = kind.as_str();
+                self.building_cost(kind, rules.buildings.get(kind)?, faith)
             }
             Production::District { .. } => {
                 use crate::engine::Currency;

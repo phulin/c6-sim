@@ -52,11 +52,11 @@ pub use district_adjacency::{
     AdjacentPlotCondition, DistrictAdjacencyModifier, DistrictAdjacencyRecipient,
     DistrictAdjacencyYieldModifier,
 };
+pub use district_yield::DistrictAdjacencyYieldCopy;
 pub(crate) use district_yield::{
     COAL_PLANT_ADJACENCY, DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient,
     city_district_yields, operating_building_adjacency_yields,
 };
-pub use district_yield::DistrictAdjacencyYieldCopy;
 pub(crate) use espionage::spy_policy_adjustment;
 pub use espionage::{SpyOperationModifier, SpyOperationRecipient};
 pub use founder_yield::{FounderYieldModifier, FounderYieldScope};
@@ -165,7 +165,7 @@ impl ItemProductionSelector {
                 .any(|base| is_kind(rules, ContentKind::Building, kind, base)),
             (Self::DefensiveBuildings, Production::Building(kind)) => rules
                 .buildings
-                .get(kind)
+                .get(kind.as_str())
                 .is_some_and(|building| building.defense > 0),
             (Self::AllDistricts, Production::District { .. }) => true,
             (Self::Districts(keys), _) => Self::districts_match(rules, item, keys, false),
@@ -206,9 +206,10 @@ impl ItemProductionSelector {
         };
         let district = match item {
             Production::District { kind, .. } => Some(kind),
-            Production::Building(kind) if include_buildings => {
-                rules.buildings.get(kind).map(|building| &building.district)
-            }
+            Production::Building(kind) if include_buildings => rules
+                .buildings
+                .get(kind.as_str())
+                .map(|building| &building.district),
             _ => None,
         };
         district.is_some_and(|kind| {

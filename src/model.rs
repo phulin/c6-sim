@@ -1,7 +1,7 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::{
-    InstalledPolicies, compiled_districts::DistrictKind, compiled_projects::ProjectKind,
-    compiled_resources::ResourceKind, compiled_units::UnitKind,
+    InstalledPolicies, compiled_buildings::BuildingKind, compiled_districts::DistrictKind,
+    compiled_projects::ProjectKind, compiled_resources::ResourceKind, compiled_units::UnitKind,
 };
 use crate::{
     hex::Board,
@@ -362,6 +362,18 @@ fn is_zero(value: &u8) -> bool {
 }
 
 impl City {
+    fn production_orders_mut(&mut self) -> impl Iterator<Item = &mut Production> {
+        self.production
+            .iter_mut()
+            .chain(&mut self.production_bank.queue)
+            .chain(
+                self.production_bank
+                    .investments
+                    .iter_mut()
+                    .map(|entry| &mut entry.item),
+            )
+    }
+
     pub const LOYALTY_SCALE: i32 = 256;
     pub const MAX_LOYALTY_UNITS: i32 = 100 * Self::LOYALTY_SCALE;
 
@@ -486,7 +498,7 @@ pub enum WonderLayout {
 pub enum Production {
     Repair(crate::tactics::RepairTarget),
     Unit(UnitOrder),
-    Building(Key),
+    Building(BuildingKind),
     District {
         kind: Key,
         plot: PlotId,
@@ -503,6 +515,14 @@ pub enum Production {
 }
 
 impl Production {
+    pub(crate) fn bind_building_kind(&mut self, names: Option<&Arc<BuildingNames>>) {
+        if let Self::Building(kind) = self
+            && let Some(names) = names
+        {
+            kind.bind(names);
+        }
+    }
+
     pub(crate) fn bind_project_kind(&mut self, names: Option<&Arc<ProjectNames>>) {
         if let Self::Project(kind) = self
             && let Some(names) = names
@@ -657,23 +677,16 @@ impl BuildingInventory {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn indexed_status(
-        &self,
-        domain: &BuildingNames,
-        id: BuildingTypeId,
-    ) -> Option<BuildingStatus> {
-        match &self.0 {
-            InstalledBuildings::Bound { names, entries }
-                if std::ptr::eq(names.as_ref(), domain) =>
-            {
-                let i = entries
-                    .binary_search_by_key(&id, |(installed, _)| *installed)
-                    .ok()?;
-                Some(entries[i].1)
-            }
-            _ => self.status(domain.key(id)),
+    pub(crate) fn status_kind(&self, kind: &BuildingKind) -> Option<BuildingStatus> {
+        if let InstalledBuildings::Bound { names, entries } = &self.0
+            && let Some(id) = kind.bound_id(names)
+        {
+            let i = entries
+                .binary_search_by_key(&id, |(installed, _)| *installed)
+                .ok()?;
+            return Some(entries[i].1);
         }
+        self.status(kind.as_str())
     }
 
     pub fn is_installed(&self, key: &str) -> bool {
@@ -731,11 +744,29 @@ impl BuildingInventory {
         if let InstalledBuildings::Bound { names, entries } = &mut self.0
             && let Some(id) = names.resolve(&key)
         {
-            if let Err(index) = entries.binary_search_by_key(&id, |(id, _)| *id) {
-                entries.insert(index, (id, BuildingStatus::Intact));
-            }
+            Self::install_id(entries, id);
             return;
         }
+        self.install_named(key);
+    }
+
+    pub(crate) fn install_kind(&mut self, kind: &BuildingKind) {
+        if let InstalledBuildings::Bound { names, entries } = &mut self.0
+            && let Some(id) = kind.id_for(names)
+        {
+            Self::install_id(entries, id);
+            return;
+        }
+        self.install_named(kind.as_str().to_owned());
+    }
+
+    fn install_id(entries: &mut Vec<(BuildingTypeId, BuildingStatus)>, id: BuildingTypeId) {
+        if let Err(index) = entries.binary_search_by_key(&id, |(id, _)| *id) {
+            entries.insert(index, (id, BuildingStatus::Intact));
+        }
+    }
+
+    fn install_named(&mut self, key: Key) {
         self.unbind();
         if let InstalledBuildings::Named(entries) = &mut self.0 {
             entries.entry(key).or_insert(BuildingStatus::Intact);
@@ -1339,13 +1370,33 @@ impl Game {
         for (_, district) in self.districts.iter_mut() {
             district.buildings.bind(&names);
         }
+        for (_, city) in self.cities.iter_mut() {
+            for item in city.production_orders_mut() {
+                item.bind_building_kind(Some(&names));
+            }
+        }
         names
+    }
+
+    pub(crate) fn building_kind_for_key(&self, key: &str) -> BuildingKind {
+        self.systems
+            .building_names
+            .as_ref()
+            .and_then(|names| names.resolve(key).map(|id| names.kind(id)))
+            .unwrap_or_else(|| key.into())
     }
 
     pub(crate) fn unbind_building_types(&mut self) {
         self.systems.building_names = None;
         for (_, district) in self.districts.iter_mut() {
             district.buildings.unbind();
+        }
+        for (_, city) in self.cities.iter_mut() {
+            for item in city.production_orders_mut() {
+                if let Production::Building(kind) = item {
+                    kind.unbind();
+                }
+            }
         }
     }
 
@@ -1381,15 +1432,8 @@ impl Game {
     pub(crate) fn bind_unit_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {
         let names = self.units.bind_types(rules);
         for (_, city) in self.cities.iter_mut() {
-            for item in city
-                .production
-                .iter_mut()
-                .chain(&mut city.production_bank.queue)
-            {
+            for item in city.production_orders_mut() {
                 item.bind_unit_kind(&self.units);
-            }
-            for entry in &mut city.production_bank.investments {
-                entry.item.bind_unit_kind(&self.units);
             }
         }
         names
@@ -1405,15 +1449,8 @@ impl Game {
             }
         };
         for (_, city) in self.cities.iter_mut() {
-            for item in city
-                .production
-                .iter_mut()
-                .chain(&mut city.production_bank.queue)
-            {
+            for item in city.production_orders_mut() {
                 item.bind_project_kind(Some(&names));
-            }
-            for entry in &mut city.production_bank.investments {
-                entry.item.bind_project_kind(Some(&names));
             }
         }
         names
@@ -1496,15 +1533,15 @@ mod building_inventory_tests {
         buildings.install("armory".into());
 
         assert_eq!(
-            buildings.indexed_status(&names, names.resolve("armory").unwrap()),
+            buildings.status_kind(&names.kind(names.resolve("armory").unwrap())),
             Some(Pillaged)
         );
         assert_eq!(
-            buildings.indexed_status(&names, names.resolve("palace").unwrap()),
+            buildings.status_kind(&names.kind(names.resolve("palace").unwrap())),
             Some(Intact)
         );
         assert_eq!(
-            buildings.indexed_status(&names, names.resolve("factory").unwrap()),
+            buildings.status_kind(&names.kind(names.resolve("factory").unwrap())),
             None
         );
         assert_eq!(
@@ -1530,7 +1567,7 @@ mod building_inventory_tests {
         assert_eq!(serde_json::to_vec(&buildings).unwrap(), expected);
         let mut loaded: BuildingInventory = serde_json::from_slice(expected).unwrap();
         assert_eq!(
-            loaded.indexed_status(&names, names.resolve("armory").unwrap()),
+            loaded.status_kind(&names.kind(names.resolve("armory").unwrap())),
             Some(Pillaged)
         );
         loaded.bind(&names);
@@ -1540,7 +1577,7 @@ mod building_inventory_tests {
         assert!(!loaded.pillage_all());
         loaded.rekey(&BTreeMap::from([("armory".into(), "monument".into())]));
         assert_eq!(
-            loaded.indexed_status(&names, names.resolve("monument").unwrap()),
+            loaded.status_kind(&names.kind(names.resolve("monument").unwrap())),
             Some(Pillaged)
         );
         assert!(!loaded.is_installed("armory"));
@@ -1552,10 +1589,10 @@ mod building_inventory_tests {
             ["monument"]
         );
 
-        loaded.install("unknown".into());
+        loaded.install_kind(&"unknown".into());
         assert_eq!(loaded.status("unknown"), Some(Intact));
         assert_eq!(
-            loaded.indexed_status(&names, names.resolve("monument").unwrap()),
+            loaded.status_kind(&names.kind(names.resolve("monument").unwrap())),
             Some(Intact)
         );
         loaded.remove("unknown");
@@ -1578,27 +1615,36 @@ mod building_inventory_tests {
         buildings.set_pillaged("armory", true);
         buildings.bind(&original);
         assert_eq!(
-            buildings.indexed_status(&shifted, shifted_armory),
+            buildings.status_kind(&shifted.kind(shifted_armory)),
             Some(Pillaged)
         );
         assert_eq!(
-            buildings.indexed_status(&shifted, shifted.resolve("abbey").unwrap()),
+            buildings.status_kind(&shifted.kind(shifted.resolve("abbey").unwrap())),
             None
         );
 
         let snapshot = serde_json::to_vec(&buildings).unwrap();
         buildings.bind(&shifted);
         assert_eq!(
-            buildings.indexed_status(&shifted, shifted_armory),
+            buildings.status_kind(&shifted.kind(shifted_armory)),
             Some(Pillaged)
         );
-        assert_eq!(buildings.indexed_status(&original, armory), Some(Pillaged));
+        assert_eq!(
+            buildings.status_kind(&original.kind(armory)),
+            Some(Pillaged)
+        );
         assert_eq!(serde_json::to_vec(&buildings).unwrap(), snapshot);
+        buildings.install_kind(&original.kind(original.resolve("factory").unwrap()));
+        assert!(buildings.is_unpillaged("factory"));
+        buildings.remove("factory");
 
         let without_armory = catalog(&["factory", "palace"]);
         buildings.bind(&without_armory);
         assert!(matches!(buildings.0, InstalledBuildings::Named(_)));
-        assert_eq!(buildings.indexed_status(&original, armory), Some(Pillaged));
+        assert_eq!(
+            buildings.status_kind(&original.kind(armory)),
+            Some(Pillaged)
+        );
         assert_eq!(serde_json::to_vec(&buildings).unwrap(), snapshot);
     }
 }

@@ -332,9 +332,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                         civilization::replacement_for(rules, self.actor, ContentKind::Unit, base);
                 }
             }
-            Production::Building(key) => rules
-                .buildings
-                .get(key)
+            Production::Building(key) => building_definition(rules, self.catalog.as_ref(), key)
                 .is_some_and(|def| self.luxury_requirement(&def.requirements)),
             Production::Project(key) => rules
                 .projects
@@ -831,7 +829,7 @@ impl CityConstruction<'_, '_, '_> {
                 }
             }
         }
-        if matches!(item, Production::Building(kind) if kind == "flood_barrier")
+        if matches!(item, Production::Building(kind) if kind.as_str() == "flood_barrier")
             && self.flood_barrier_lowlands.get() == Some(&Check::Unknown)
         {
             disclosed_uncertainty =
@@ -847,6 +845,7 @@ impl CityConstruction<'_, '_, '_> {
         let spatial_map = spatial_site(item)
             .map(|plot| self.spatial_facts(item, plot, currency, &mut facts, &mut order_facts));
         let context = ConstructionContext {
+            catalog: self.view.catalog.as_ref(),
             content,
             city_id: self.id,
             city: self.city,
@@ -1283,6 +1282,7 @@ impl CityConstruction<'_, '_, '_> {
                             let map =
                                 self.spatial_facts(&item, plot, None, &mut facts, &mut order_facts);
                             let context = ConstructionContext {
+                                catalog: self.view.catalog.as_ref(),
                                 content,
                                 city_id: self.id,
                                 city: self.city,

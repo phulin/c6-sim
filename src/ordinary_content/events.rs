@@ -314,7 +314,7 @@ fn complete_wonder(
                                 rules,
                                 game,
                                 id,
-                                &Production::Building((*k).clone()),
+                                &Production::Building(game.building_kind_for_key(k)),
                             )
                             .is_ok()
                         })

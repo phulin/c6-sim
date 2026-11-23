@@ -113,7 +113,9 @@ fn select(rules: &Ruleset, game: &mut Game, city: CityId, item: &Production) {
         Production::District { kind, .. } => {
             unlock(game, city, &rules.districts[kind].requirements)
         }
-        Production::Building(key) => unlock(game, city, &rules.buildings[key].requirements),
+        Production::Building(key) => {
+            unlock(game, city, &rules.buildings[key.as_str()].requirements)
+        }
         _ => {}
     }
     production::select(rules, game, city, item.clone()).unwrap();
