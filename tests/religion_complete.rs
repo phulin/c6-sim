@@ -2749,7 +2749,7 @@ fn founder_follower_groups_include_non_majority_cities_and_support_authored_effe
     assert_eq!(
         religion::founder_recurring_yields(&rules, &game, actor),
         Yields {
-            culture: 100,
+            culture: 125,
             ..Yields::ZERO
         }
     );
@@ -2757,11 +2757,13 @@ fn founder_follower_groups_include_non_majority_cities_and_support_authored_effe
     assert_eq!(
         religion::founder_recurring_yields(&rules, &game, actor),
         Yields {
-            science: 100,
+            science: 125,
             ..Yields::ZERO
         }
     );
 
+    rules.id = "authored-founder-yields".into();
+    game.ruleset_id = rules.id.clone();
     let effect = &mut rules
         .beliefs
         .get_mut("cross_cultural_dialogue")

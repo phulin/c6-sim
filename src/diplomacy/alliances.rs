@@ -274,6 +274,8 @@ pub fn alliance_science_percent(game: &Game, actor: PlayerId) -> i32 {
     let Some(p) = game.players.get(actor) else {
         return 0;
     };
+    let selected = p.research.selected.as_deref();
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     if game.systems.diplomacy.alliances.values().any(|a| {
         a.active(game)
             && a.kind == AllianceKind::Research
@@ -281,13 +283,10 @@ pub fn alliance_science_percent(game: &Game, actor: PlayerId) -> i32 {
             && a.partner(actor)
                 .and_then(|id| game.players.get(id))
                 .is_some_and(|q| {
-                    p.research.selected.as_deref().is_some_and(|t| {
-                        q.technologies.contains(t) || q.research.selected.as_deref() == Some(t)
-                    }) || q
-                        .research
-                        .selected
-                        .as_deref()
-                        .is_some_and(|t| p.technologies.contains(t))
+                    let partner_selected = q.research.selected.as_deref();
+                    (selected == partner_selected && (stock || selected.is_some()))
+                        || selected.is_some_and(|t| q.technologies.contains(t))
+                        || partner_selected.is_some_and(|t| p.technologies.contains(t))
                 })
     }) {
         10

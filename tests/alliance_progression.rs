@@ -559,6 +559,11 @@ fn level_three_science_applies_when_partners_share_research_or_catch_up() {
         .technologies
         .insert("pottery".into());
     assert_eq!(d::alliance_science_percent(&sim.game, B), 10);
+    for actor in [A, B] {
+        sim.game.players.get_mut(actor).unwrap().research.selected = None;
+    }
+    assert_eq!(d::alliance_science_percent(&sim.game, A), 10);
+    assert_eq!(d::alliance_science_percent(&sim.game, B), 10);
 
     sim.game.diplomacy.relation_mut(A, B).at_war = true;
     assert_eq!(d::alliance_science_percent(&sim.game, A), 0);

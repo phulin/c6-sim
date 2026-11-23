@@ -2,10 +2,12 @@
 use super::{Adjustments, Operation, Value};
 use crate::{
     civilization::{ContentKind, is_kind},
+    content::STOCK_RULESET_ID,
     ids::PlayerId,
     model::{Game, Key},
     production::district_operational,
     religion::{effective_religion, majority},
+    research::ResearchWork,
     rules::Ruleset,
     yields::Yields,
 };
@@ -18,7 +20,7 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FounderYieldScope {
-    /// Sum followers worldwide before dividing into complete groups.
+    /// Count followers worldwide. Stock effects also pay fractional groups.
     Followers {
         group_size: NonZeroU32,
     },
@@ -54,20 +56,23 @@ impl FounderYieldModifier {
             })
     }
 
-    fn yields(&self, count: i64) -> Yields {
-        let rate = Adjustments::from_operations(&self.operations).add.yields;
-        let total = |amount| {
-            i64::from(amount)
-                .saturating_mul(count)
-                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-        };
-        Yields {
-            gold: total(rate.gold),
-            science: total(rate.science),
-            culture: total(rate.culture),
-            faith: total(rate.faith),
-            ..Yields::ZERO
-        }
+    fn rate(&self) -> Yields {
+        Adjustments::from_operations(&self.operations).add.yields
+    }
+}
+
+fn yields_per_group(rate: Yields, count: i64) -> Yields {
+    let total = |amount| {
+        i64::from(amount)
+            .saturating_mul(count)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
+    Yields {
+        gold: total(rate.gold),
+        science: total(rate.science),
+        culture: total(rate.culture),
+        faith: total(rate.faith),
+        ..Yields::ZERO
     }
 }
 
@@ -122,13 +127,24 @@ pub(crate) fn stock_modifiers(key: &str) -> &'static [FounderYieldModifier] {
     RULES.get(key).map_or(&[], Vec::as_slice)
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FounderIncome {
+    pub(crate) yields: Yields,
+    pub(crate) stock_science_q8: i32,
+    pub(crate) stock_culture_q8: i32,
+}
+
 pub(crate) fn recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -> Yields {
+    recurring_income(rules, game, actor).yields
+}
+
+pub(crate) fn recurring_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> FounderIncome {
     use FounderYieldScope::*;
     let Some(religion) = effective_religion(game, actor) else {
-        return Yields::ZERO;
+        return FounderIncome::default();
     };
     let Some(active) = game.world.religions.get(religion) else {
-        return Yields::ZERO;
+        return FounderIncome::default();
     };
     let effects: Vec<_> = active
         .beliefs
@@ -144,7 +160,7 @@ pub(crate) fn recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) ->
         })
         .collect();
     if effects.is_empty() {
-        return Yields::ZERO;
+        return FounderIncome::default();
     }
 
     let mut count_followers = false;
@@ -199,13 +215,29 @@ pub(crate) fn recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) ->
             }
         }
     }
-    effects.into_iter().fold(Yields::ZERO, |total, effect| {
-        let count = match &effect.scope {
-            Followers { group_size } => followers / i64::from(group_size.get()),
-            MajorityCities => cities,
-            MajorityCitiesWithWonder => wonder_cities,
-            MajorityCityDistricts(family) => districts[family.as_str()],
+    let stock = rules.id == STOCK_RULESET_ID;
+    let mut income = FounderIncome::default();
+    for effect in effects {
+        let (count, divisor) = match &effect.scope {
+            Followers { group_size } => (followers, i64::from(group_size.get())),
+            MajorityCities => (cities, 1),
+            MajorityCitiesWithWonder => (wonder_cities, 1),
+            MajorityCityDistricts(family) => (districts[family.as_str()], 1),
         };
-        total + effect.yields(count)
-    })
+        let rate = effect.rate();
+        income.yields += yields_per_group(rate, count / divisor);
+        if stock {
+            let exact = |amount| {
+                (i128::from(ResearchWork::from_hundredths(amount).raw_q8()) * i128::from(count)
+                    / i128::from(divisor)) as i32
+            };
+            income.stock_science_q8 = income.stock_science_q8.wrapping_add(exact(rate.science));
+            income.stock_culture_q8 = income.stock_culture_q8.wrapping_add(exact(rate.culture));
+        }
+    }
+    if stock {
+        income.yields.science = ResearchWork::from_raw_q8(income.stock_science_q8).hundredths();
+        income.yields.culture = ResearchWork::from_raw_q8(income.stock_culture_q8).hundredths();
+    }
+    income
 }
