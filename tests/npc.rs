@@ -379,10 +379,14 @@ fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
     let price = city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, village).unwrap();
     let original_gold = price + 1000;
     sim.game.players.get_mut(actor).unwrap().gold = original_gold;
-    sim.game.rng.gameplay = Rng::new(4);
-    let mut expected_rng = sim.game.rng.clone();
-    expected_rng.gameplay.next_u64();
-    expected_rng.gameplay.next_u64();
+    sim.game.rng.gameplay = Rng::stock_gameplay(40);
+    let mut territorial_rng = sim.game.rng.clone();
+    territorial_rng.gameplay.next_u64(); // Culture border selection.
+    let mut direct_rng = sim.game.rng.clone();
+    for rng in [&mut territorial_rng, &mut direct_rng] {
+        rng.gameplay.next_u64(); // Reward category.
+        rng.gameplay.next_u64(); // Reward within that category.
+    }
     let threshold = city_economy::border_culture_threshold_for_game(&sim.game, 0);
 
     let mut growth = sim.game.clone();
@@ -407,7 +411,12 @@ fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
     assert!(sim.execute(actor, purchase).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), snapshot);
 
-    for (game, spent) in [(&growth, 0), (&free, 0), (&bomb, 0), (&sim.game, price)] {
+    for (game, spent, expected_rng) in [
+        (&growth, 0, &territorial_rng),
+        (&free, 0, &territorial_rng),
+        (&bomb, 0, &direct_rng),
+        (&sim.game, price, &direct_rng),
+    ] {
         assert_eq!(game.board.get(village).unwrap().owner, Some(actor));
         assert!(game.cities.get(city).unwrap().territory.contains(&village));
         assert!(!game.systems.npc.villages.contains(&village));
@@ -416,7 +425,7 @@ fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
             original_gold + 4000 - spent
         );
         assert_eq!(village_moments(game), [(actor, village, 1)]);
-        assert_eq!(game.rng, expected_rng);
+        assert_eq!(&game.rng, expected_rng);
     }
 }
 
@@ -445,6 +454,7 @@ fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
 
     let original_units = sim.game.units.iter().count();
     let score = sim.game.players.get(actor).unwrap().era_score;
+    sim.game.rng.gameplay = Rng::stock_gameplay(10);
     city_economy::grant_border_tiles(&sim.rules, &mut sim.game, city, 1);
     assert!(!sim.game.systems.npc.villages.contains(&village));
     assert_eq!(sim.game.units.get(scout).unwrap().hp, 50);

@@ -42,9 +42,9 @@ fn seed_changes_shape_edges_and_costs_while_preserving_public_constraints() {
     let mut graphs = BTreeSet::new();
     let mut empty_cost_groups = BTreeSet::new();
     for seed in 0..512 {
-        let mut rng = Rng::new(seed);
+        let mut rng = Rng::stock_gameplay(seed);
         let generated = layout::generate(&rules, &mut rng).unwrap();
-        let mut replay = Rng::new(seed);
+        let mut replay = Rng::stock_gameplay(seed);
         assert_eq!(generated, layout::generate(&rules, &mut replay).unwrap());
         assert_eq!(rng, replay);
         for kind in ResearchKind::ALL {
@@ -420,6 +420,7 @@ fn setup_layout_does_not_change_geography_starts_or_map_policy_streams() {
     let mut static_rules = rules.clone();
     static_rules.future_layout = Default::default();
     let static_game = game(&static_rules, 403);
+    assert_eq!(static_game.rng.gameplay, Rng::stock_gameplay(403));
     assert_eq!(
         serde_json::to_string(&generated.board).unwrap(),
         serde_json::to_string(&static_game.board).unwrap()
