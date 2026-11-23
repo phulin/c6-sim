@@ -352,10 +352,9 @@ fn power_building_district_eligible(district: &District, stock: bool) -> bool {
 }
 
 pub(super) fn power_buildings(district: &District, stock: bool) -> impl Iterator<Item = &Key> {
-    power_building_district_eligible(district, stock)
-        .then(|| district.buildings.unpillaged())
-        .into_iter()
-        .flatten()
+    district
+        .intact_buildings()
+        .filter(move |_| stock || !district.pillaged)
 }
 
 fn local_building_loads<'a>(
