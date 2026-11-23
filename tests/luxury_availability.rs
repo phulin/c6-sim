@@ -121,6 +121,12 @@ fn propose(sim: &mut Simulator, target: u32, give: Terms, receive: Terms) -> u32
     .unwrap();
     id
 }
+fn authored_lease_rules(sim: &mut Simulator) {
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.id = "authored-luxury-cancellation".into();
+    sim.game.ruleset_id = rules.id.clone();
+}
+
 fn accept(sim: &mut Simulator, target: u32, id: u32) {
     d::apply_checked(
         &sim.rules,
@@ -230,8 +236,9 @@ fn honey_build_connects_amenities_trade_and_expiry_without_accumulation() {
         )
         .is_err()
     );
-    sim.game.turn += 10;
-    d::on_round(&sim.rules, &mut sim.game);
+    sim.game.turn += 29;
+    assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (0, 1));
+    super::owner_activation::next_activation(&mut sim, PlayerId(0));
     assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (1, 0));
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
     assert_eq!(
@@ -346,6 +353,7 @@ fn stale_acceptance_and_whole_agreement_cancellation_keep_completed_transfers_an
 {
     let (mut sim, _, builder, plot) = fixture();
     improve(&mut sim, builder);
+    authored_lease_rules(&mut sim);
     sim.game
         .players
         .get_mut(PlayerId(0))
@@ -666,6 +674,7 @@ fn own_projection_never_discloses_foreign_inventory_or_changes_from_hidden_stock
 fn engine_source_removal_cancels_bilateral_installments_before_next_decision() {
     let (mut sim, _, builder, _) = fixture();
     improve(&mut sim, builder);
+    authored_lease_rules(&mut sim);
     let agreement = propose(
         &mut sim,
         1,
@@ -740,6 +749,7 @@ fn aztec_combat_uses_domestic_physical_types_independently_of_exports_and_grants
 fn interrupted_leases_keep_actual_acceptance_order_when_proposals_are_reversed() {
     let (mut sim, city, builder, plot) = fixture();
     improve(&mut sim, builder);
+    authored_lease_rules(&mut sim);
     let center = sim.game.cities.get(city).unwrap().plot;
     let second = sim
         .game

@@ -270,7 +270,8 @@ fn expiring_installment_counts_at_first_tax_and_survives_snapshot() {
     set_cost(&mut sim, "warrior", 100);
     set_cost(&mut sim, "scout", 0);
     let payment = income(&sim) + 900;
-    let last_payment_turn = sim.game.turn + 1;
+    let enacted = sim.game.turn;
+    sim.game.turn = enacted + 29;
     let give = c6_sim::diplomacy::Terms {
         gold_per_turn: payment,
         ..Default::default()
@@ -284,7 +285,7 @@ fn expiring_installment_counts_at_first_tax_and_survives_snapshot() {
         give: give.clone(),
         receive: receive.clone(),
         duration: 10,
-        expires: last_payment_turn,
+        expires: enacted + 10,
         resolved: true,
         outcome: Some(c6_sim::diplomacy::OfferOutcome::Accepted),
     });
@@ -293,7 +294,7 @@ fn expiring_installment_counts_at_first_tax_and_survives_snapshot() {
             agreement: 0,
             from,
             to,
-            until: last_payment_turn,
+            until: enacted + 10,
             terms,
         });
     }
@@ -323,7 +324,12 @@ fn expiring_installment_counts_at_first_tax_and_survives_snapshot() {
 
 #[test]
 fn underfunded_installment_credits_the_recipient_on_its_own_tax() {
-    use c6_sim::{diplomacy, systems::SystemCommand};
+    use c6_sim::{
+        diplomacy,
+        modifier::{Condition, Effect, Modifier, Target},
+        systems::SystemCommand,
+        yields::Yields,
+    };
 
     let mut sim = fixture();
     let recipient = PlayerId(1);
@@ -341,7 +347,21 @@ fn underfunded_installment_credits_the_recipient_on_its_own_tax() {
         .insert(OWNER);
     sim.game.players.get_mut(OWNER).unwrap().gold = 100_000;
     let payer_income = income(&sim);
-    let payment = payer_income + 1_000;
+    let payment = (payer_income + 1_099) / 100 * 100;
+    let city = sim.game.players.get(OWNER).unwrap().cities[0];
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .modifiers
+        .push(Modifier {
+            target: Target::City,
+            condition: Condition::Always,
+            effect: Effect::FlatYields(Yields {
+                gold: 2_000,
+                ..Yields::ZERO
+            }),
+        });
     sim.execute(
         OWNER,
         Command::System(SystemCommand::Diplomacy(diplomacy::Command::Propose {
@@ -371,6 +391,7 @@ fn underfunded_installment_credits_the_recipient_on_its_own_tax() {
         recipient_opening
     );
 
+    sim.game.cities.get_mut(city).unwrap().modifiers.pop();
     sim.game.players.get_mut(OWNER).unwrap().gold = 0;
     sim.execute(recipient, Command::EndTurn).unwrap();
     assert_eq!(sim.game.players.get(OWNER).unwrap().gold, 0);

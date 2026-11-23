@@ -225,7 +225,7 @@ fn transferred_barrier_charges_the_current_owner() {
 }
 
 #[test]
-fn offer_budget_shares_immediate_gold_and_requotes_at_consent() {
+fn offer_budget_uses_net_income_and_requotes_at_consent() {
     check_offer_budget(OWNER, PARTNER);
     check_offer_budget(PARTNER, OWNER);
 }
@@ -238,7 +238,9 @@ fn check_offer_budget(owner: PlayerId, partner: PlayerId) {
         environment.hazards.entry(plot).or_default().lowland = Some(3);
     }
     let treasury = gold(&sim, owner);
-    let installment = i32::try_from(budget(&sim, owner).net_income).unwrap();
+    let quote = budget(&sim, owner);
+    let installment = quote.gold_per_turn_limit.unwrap();
+    let remainder = i32::try_from(quote.net_income).unwrap() - installment;
     assert!(installment > 0);
     let offer = |gold, gold_per_turn| {
         Command::System(SystemCommand::Diplomacy(diplomacy::Command::Propose {
@@ -252,11 +254,11 @@ fn check_offer_budget(owner: PlayerId, partner: PlayerId) {
             duration: 10,
         }))
     };
-    let above_limit = offer(treasury, installment + 1);
+    let above_limit = offer(treasury, installment + 100);
     let at_limit = offer(treasury, installment);
     let with_cash_left = offer(
         treasury - diplomacy::GOLD_PER_TURN_DURATION as i32,
-        installment + 1,
+        installment + 100,
     );
     let view = sim.player_view().unwrap();
     assert_eq!(view.player(), owner);
@@ -264,7 +266,7 @@ fn check_offer_budget(owner: PlayerId, partner: PlayerId) {
     for (command, offered) in [
         (&above_limit, false),
         (&at_limit, true),
-        (&with_cash_left, true),
+        (&with_cash_left, false),
     ] {
         assert_eq!(view.allows(command).unwrap(), offered);
         assert_eq!(actions.contains(command), offered);
@@ -272,7 +274,7 @@ fn check_offer_budget(owner: PlayerId, partner: PlayerId) {
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(owner, above_limit).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
-    assert!(sim.validate(owner, &with_cash_left).is_ok());
+    assert!(sim.validate(owner, &with_cash_left).is_err());
     sim.execute(owner, at_limit).unwrap();
     sim.execute(owner, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, partner);
@@ -309,11 +311,11 @@ fn check_offer_budget(owner: PlayerId, partner: PlayerId) {
     let partner_gold = gold(&sim, partner);
     sim.execute(partner, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, owner);
-    assert_eq!(gold(&sim, owner), 0);
+    assert_eq!(gold(&sim, owner), remainder);
     assert_eq!(gold(&sim, partner), partner_gold);
     sim.execute(owner, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, partner);
     assert_eq!(sim.game.turn, consent_round + 1);
-    assert_eq!(gold(&sim, owner), 0);
+    assert_eq!(gold(&sim, owner), remainder);
     assert_eq!(gold(&sim, partner), partner_gold + installment);
 }

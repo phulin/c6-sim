@@ -465,6 +465,15 @@ fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
     game.board.get_mut(plot).unwrap().district = Some(district);
     game.cities.get_mut(city).unwrap().districts.push(district);
 
+    game.cities.get_mut(city).unwrap().modifiers.push(Modifier {
+        target: Target::City,
+        condition: Condition::Always,
+        effect: Effect::FlatYields(Yields {
+            gold: 500,
+            ..Yields::ZERO
+        }),
+    });
+
     let projected = |rules: &Ruleset, game: &Game| {
         let mut game = game.clone();
         game.active_player = actor;
@@ -483,7 +492,7 @@ fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
     );
     let duration = diplomacy::GOLD_PER_TURN_DURATION;
     let give = diplomacy::Terms {
-        gold_per_turn: budget.treasury / duration as i32 + budget.net_income as i32,
+        gold_per_turn: budget.gold_per_turn_limit.unwrap(),
         ..Default::default()
     };
     assert!(budget.contains(&give, duration));
@@ -502,13 +511,13 @@ fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
     };
     assert!(validate(give.clone()).is_ok());
     let excess = diplomacy::Terms {
-        gold_per_turn: give.gold_per_turn + 1,
+        gold_per_turn: give.gold_per_turn + 100,
         ..give
     };
     assert!(!budget.contains(&excess, duration));
     assert_eq!(
         validate(excess).unwrap_err(),
-        "gold installments exceed projected treasury and income"
+        "Gold per Turn exceeds current net Gold income"
     );
 
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();

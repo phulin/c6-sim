@@ -380,7 +380,6 @@ fn scoped_peer_and_deal_options_match_decision_and_leave_foreign_assets_unknown(
         target: PARTNER,
         give: Terms {
             gold: 36,
-            gold_per_turn: 1,
             resources: [("iron".into(), 4)].into(),
             ..Default::default()
         },

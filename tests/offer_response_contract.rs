@@ -253,16 +253,9 @@ fn accepted_response_applies_both_baskets_and_charges_mission_fee_once() {
     assert_eq!(state.offers[1].outcome, Some(OfferOutcome::Accepted));
     let mission = &state.missions[&d::directed_key(proposer, recipient)];
     assert!(!mission.embassy);
-    assert_eq!(state.treaties.len(), 2);
-    for (treaty, (from, to, terms)) in state
-        .treaties
-        .iter()
-        .zip([(proposer, recipient, give), (recipient, proposer, receive)])
-    {
-        assert_eq!((treaty.agreement, treaty.from, treaty.to), (1, from, to));
-        assert_eq!(treaty.terms, terms);
-        assert_eq!(treaty.until, sim.game.turn + 10);
-    }
+    assert!(state.treaties.is_empty());
+    assert_eq!(state.offers[1].give, give);
+    assert_eq!(state.offers[1].receive, receive);
 }
 
 #[test]

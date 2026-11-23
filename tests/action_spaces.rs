@@ -116,6 +116,7 @@ fn negotiations_allow_large_amounts_and_both_sides() {
         give: terms(2_000_000),
         receive: terms(3_000_000),
         duration: Quantity { min: 10, max: 30 },
+        stock_ongoing_terms: false,
         peace_required: false,
     };
     let c = D::Propose {
@@ -426,12 +427,14 @@ fn negotiated_gold_and_installments_share_the_owned_budget() {
             gold_per_turn: 300,
             until: 25,
         }],
+        gold_per_turn_limit: None,
     });
     let options = DealOptions {
         target: PlayerId(2),
         give,
         receive: TermsOptions::default(),
         duration: Quantity { min: 10, max: 30 },
+        stock_ongoing_terms: false,
         peace_required: false,
     };
     let offer = |gold, gold_per_turn| D::Propose {
@@ -474,6 +477,7 @@ fn negotiated_mutual_terms_and_unknown_asset_domains_remain_explicit() {
         give,
         receive,
         duration: Quantity { min: 10, max: 30 },
+        stock_ongoing_terms: false,
         peace_required: false,
     };
     let asymmetric = D::Propose {

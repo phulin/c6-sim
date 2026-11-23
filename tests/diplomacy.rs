@@ -81,8 +81,10 @@ fn moments(game: &Game, actor: PlayerId) -> Vec<(HistoricMoment, i32)> {
         .collect()
 }
 #[test]
-fn offers_require_acceptance_and_gold_outlasts_shorter_directional_access() {
-    let (rules, mut game) = fixture();
+fn authored_offers_require_acceptance_and_gold_outlasts_shorter_directional_access() {
+    let (mut rules, mut game) = fixture();
+    rules.id = "authored-deal-duration".into();
+    game.ruleset_id = rules.id.clone();
     game.turn = 1;
     let a = PlayerId(0);
     let b = PlayerId(1);
@@ -1764,6 +1766,13 @@ fn border_expiry_fixture() -> (Ruleset, Game) {
     (rules, game)
 }
 
+fn authored_border_expiry_fixture() -> (Ruleset, Game) {
+    let (mut rules, mut game) = border_expiry_fixture();
+    rules.id = "authored-border-expiry".into();
+    game.ruleset_id = rules.id.clone();
+    (rules, game)
+}
+
 fn border_plot(game: &mut Game, at: u32, owner: Option<PlayerId>, terrain: Terrain) {
     let tile = game.board.get_mut(PlotId(at)).unwrap();
     tile.owner = owner;
@@ -2248,7 +2257,7 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
 
 #[test]
 fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
-    let (rules, mut game) = border_expiry_fixture();
+    let (rules, mut game) = authored_border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));
     for at in [8, 16] {
         border_plot(&mut game, at, Some(owner), Terrain::Grassland);
@@ -2309,7 +2318,7 @@ fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
 
 #[test]
 fn open_borders_expiry_respects_overlapping_directional_and_alliance_access() {
-    let (rules, mut game) = border_expiry_fixture();
+    let (rules, mut game) = authored_border_expiry_fixture();
     let (a, b) = (PlayerId(0), PlayerId(1));
     border_plot(&mut game, 8, Some(a), Terrain::Grassland);
     border_plot(&mut game, 9, Some(b), Terrain::Grassland);
@@ -2361,7 +2370,7 @@ fn open_borders_expiry_respects_overlapping_directional_and_alliance_access() {
 
 #[test]
 fn open_borders_expiry_uses_individual_slots_when_an_escort_cannot_land_together() {
-    let (rules, mut game) = border_expiry_fixture();
+    let (rules, mut game) = authored_border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));
     game.players
         .get_mut(visitor)
@@ -2423,7 +2432,7 @@ fn open_borders_expiry_uses_individual_slots_when_an_escort_cannot_land_together
 
 #[test]
 fn open_borders_expiry_keeps_a_unit_when_no_legal_tile_exists() {
-    let (rules, mut game) = border_expiry_fixture();
+    let (rules, mut game) = authored_border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));
     border_plot(&mut game, 8, Some(owner), Terrain::Coast);
     border_plot(&mut game, 9, None, Terrain::Ocean);
@@ -2449,7 +2458,7 @@ fn open_borders_expiry_keeps_a_unit_when_no_legal_tile_exists() {
 fn open_borders_expiry_reconciles_aircraft_on_an_expelled_carrier() {
     use c6_sim::air::{self, Aircraft, Base};
 
-    let (rules, mut game) = border_expiry_fixture();
+    let (rules, mut game) = authored_border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));
     border_plot(&mut game, 8, Some(owner), Terrain::Coast);
     border_plot(&mut game, 9, Some(visitor), Terrain::Coast);
@@ -2488,7 +2497,7 @@ fn open_borders_expiry_reconciles_aircraft_on_an_expelled_carrier() {
 fn border_expulsion_checks_the_support_slot_for_a_three_unit_escort() {
     use c6_sim::tactics;
 
-    let (rules, mut game) = border_expiry_fixture();
+    let (rules, mut game) = authored_border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));
     border_plot(&mut game, 8, Some(owner), Terrain::Grassland);
     border_plot(&mut game, 9, None, Terrain::Grassland);

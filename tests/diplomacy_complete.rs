@@ -1664,8 +1664,10 @@ fn pending_city_disposition_cannot_be_bypassed_with_a_gift() {
     );
 }
 #[test]
-fn installment_affordability_includes_existing_obligations_and_expiry() {
-    let (r, mut g) = fixture();
+fn authored_installment_affordability_includes_existing_obligations_and_expiry() {
+    let (mut r, mut g) = fixture();
+    r.id = "authored-deal-budget".into();
+    g.ruleset_id = r.id.clone();
     g.players.get_mut(PlayerId(0)).unwrap().gold = 3000;
     deal(
         &r,
@@ -1725,6 +1727,7 @@ fn accepted_war_obligations_use_complete_war_lifecycle_and_preserve_peace_locks(
         .unwrap()
         .resources
         .insert("silk".into(), 1);
+    stock_deal_income(&mut g, PlayerId(0), 300);
     deal(
         &r,
         &mut g,
@@ -1739,7 +1742,7 @@ fn accepted_war_obligations_use_complete_war_lifecycle_and_preserve_peace_locks(
     );
     assert!(g.systems.diplomacy.gold_installments[&0].registered);
     d::enact_war_obligation(&mut g, PlayerId(0), PlayerId(1)).unwrap();
-    assert!(g.systems.diplomacy.gold_installments.is_empty());
+    assert!(g.systems.diplomacy.gold_installments[&0].registered);
     assert!(!d::has_open_borders(&r, &g, PlayerId(0), PlayerId(1)));
     assert_eq!(g.players.get(PlayerId(0)).unwrap().resources["silk"], 1);
     assert!(
@@ -2199,7 +2202,8 @@ fn negotiated_ranges_and_proposals_use_saved_speed() {
         (GameSpeed::Epic, 15, 45),
         (GameSpeed::Marathon, 30, 90),
     ] {
-        let (r, g) = fixture_at_speed(speed);
+        let (r, mut g) = fixture_at_speed(speed);
+        stock_deal_income(&mut g, actor, 300);
         let g = serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
         let sim = decision_fixture(&r, &g, actor);
         let before = sim.snapshot_json().unwrap();
@@ -2278,6 +2282,7 @@ fn epic_deal_gold_expires_after_30_turns_and_preserves_longer_open_borders() {
     g.turn = 1;
     let sender = PlayerId(0);
     let receiver = PlayerId(1);
+    let income_city = stock_deal_income(&mut g, sender, 300);
     g.players.get_mut(sender).unwrap().gold = 3_000;
     let initial_receiver_gold = g.players.get(receiver).unwrap().gold;
     let proposal = |gold_per_turn| Command::Propose {
@@ -2354,6 +2359,12 @@ fn epic_deal_gold_expires_after_30_turns_and_preserves_longer_open_borders() {
         .enacted -= 1;
     assert!(Simulator::new(sim.rules.clone(), invalid).is_err());
 
+    sim.game
+        .cities
+        .get_mut(income_city)
+        .unwrap()
+        .modifiers
+        .clear();
     while sim.game.turn < 33 {
         super::owner_activation::next_activation(&mut sim, sender);
     }
@@ -2370,7 +2381,7 @@ fn epic_deal_gold_expires_after_30_turns_and_preserves_longer_open_borders() {
         sim.game.players.get(receiver).unwrap().gold,
         initial_receiver_gold + 3_000
     );
-    while sim.game.turn < 49 {
+    while sim.game.turn < 44 {
         super::owner_activation::next_activation(&mut sim, sender);
     }
     assert!(!d::has_open_borders(
@@ -2392,6 +2403,7 @@ fn check_unrelated_player_expiration(open_borders: bool) {
     let first = PlayerId(0);
     let payer = PlayerId(1);
     let recipient = PlayerId(2);
+    let income_city = stock_deal_income(&mut game, payer, 300);
     act(
         &rules,
         &mut game,
@@ -2416,6 +2428,7 @@ fn check_unrelated_player_expiration(open_borders: bool) {
             accept: true,
         },
     );
+    game.cities.get_mut(income_city).unwrap().modifiers.clear();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     while sim.game.turn < 31 {
         super::owner_activation::next_activation(&mut sim, first);
@@ -2651,15 +2664,16 @@ fn peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
         },
     );
     assert_eq!(g.diplomacy.relation(actor, target).unwrap().peace_until, 20);
-    assert_eq!(g.systems.diplomacy.treaties[0].until, 30);
+    assert!(g.systems.diplomacy.treaties.is_empty());
 }
 
 #[path = "support/government.rs"]
 mod government_fixture;
 #[test]
-fn installment_receipts_are_taxed_at_the_recipients_activation_during_anarchy() {
+fn stock_installment_receipts_are_suspended_during_the_recipients_anarchy() {
     let (r, mut g) = fixture();
     g.turn = 1;
+    let income_city = stock_deal_income(&mut g, PlayerId(0), 300);
     government_fixture::enter(&r, &mut g, PlayerId(1));
     let before_a = g.players.get(PlayerId(0)).unwrap().gold;
     let before_b = g.players.get(PlayerId(1)).unwrap().gold;
@@ -2676,6 +2690,7 @@ fn installment_receipts_are_taxed_at_the_recipients_activation_during_anarchy() 
     );
     assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, before_a - 1000);
     assert_eq!(g.players.get(PlayerId(1)).unwrap().gold, before_b + 1000);
+    g.cities.get_mut(income_city).unwrap().modifiers.clear();
     let mut sim = Simulator::new(Arc::new(r), g).unwrap();
     super::owner_activation::next_activation(&mut sim, PlayerId(0));
     assert_eq!(
@@ -2684,7 +2699,355 @@ fn installment_receipts_are_taxed_at_the_recipients_activation_during_anarchy() 
     );
     assert_eq!(
         sim.game.players.get(PlayerId(1)).unwrap().gold,
-        before_b + 1100
+        before_b + 1000
     );
     assert!(sim.game.players.get(PlayerId(1)).unwrap().in_anarchy());
+}
+
+fn stock_deal_income(game: &mut Game, owner: PlayerId, gold: i32) -> CityId {
+    use c6_sim::{
+        modifier::{Condition, Effect, Modifier, Target},
+        yields::Yields,
+    };
+    let settler = game.players.get(owner).unwrap().units[0];
+    let plot = game.units.get(settler).unwrap().plot;
+    let id = city(game, owner.0, owner.0, plot.0);
+    *game.board.get_mut(plot).unwrap() = Plot {
+        city: Some(id),
+        owner: Some(owner),
+        terrain: Terrain::Grassland,
+        ..Plot::default()
+    };
+    let city = game.cities.get_mut(id).unwrap();
+    city.population = 1;
+    city.modifiers.push(Modifier {
+        target: Target::City,
+        condition: Condition::Always,
+        effect: Effect::FlatYields(Yields {
+            gold,
+            ..Yields::ZERO
+        }),
+    });
+    id
+}
+
+#[test]
+fn stock_gold_per_turn_uses_current_income_and_pays_the_recipient_through_bankruptcy() {
+    let (rules, mut game) = fixture();
+    let payer = PlayerId(0);
+    let recipient = PlayerId(1);
+    game.world.difficulty = Some(c6_sim::setup::DifficultySettings {
+        level: c6_sim::setup::GameDifficulty::Deity,
+        human_player: payer,
+    });
+    let city = stock_deal_income(&mut game, payer, 500);
+    game.players.get_mut(payer).unwrap().gold = 0;
+    let rules = Arc::new(rules);
+    let view = decision_fixture(&rules, &game, payer);
+    let budget = view.player_view().unwrap().diplomatic_terms_budget();
+    let limit = budget.gold_per_turn_limit.unwrap();
+    assert!(limit >= 300);
+    let proposal = |gold_per_turn| Command::Propose {
+        target: recipient,
+        give: Terms {
+            gold_per_turn,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 30,
+    };
+    for (amount, valid) in [(limit, true), (limit - 1, false), (limit + 100, false)] {
+        assert_eq!(
+            d::validate(&rules, &game, payer, &proposal(amount)).is_ok(),
+            valid
+        );
+    }
+    act(&rules, &mut game, payer.0, proposal(limit));
+    act(
+        &rules,
+        &mut game,
+        recipient.0,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    assert_eq!(
+        game.systems.diplomacy.offers[0].outcome,
+        Some(OfferOutcome::Accepted)
+    );
+    assert_eq!(game.players.get(payer).unwrap().gold, 0);
+    assert_eq!(game.players.get(recipient).unwrap().gold, 100_000);
+    game.cities.get_mut(city).unwrap().modifiers.clear();
+
+    let mut sim = Simulator::new(rules, game).unwrap();
+    round_trip(&mut sim);
+    super::owner_activation::next_activation(&mut sim, payer);
+    assert_eq!(sim.game.players.get(payer).unwrap().gold, 0);
+    assert!(sim.game.systems.bankruptcy.last_shortfall[&payer] > 0);
+    assert_eq!(
+        sim.game.players.get(recipient).unwrap().gold,
+        100_000 + limit
+    );
+    assert!(sim.game.systems.diplomacy.gold_installments[&0].registered);
+}
+
+#[test]
+fn stock_gold_per_turn_checks_registered_installments_in_the_next_offer() {
+    let (rules, mut game) = fixture();
+    let payer = PlayerId(0);
+    let recipient = PlayerId(1);
+    stock_deal_income(&mut game, payer, 500);
+    let rules = Arc::new(rules);
+    let budget = |game| {
+        let view = decision_fixture(&rules, game, payer);
+        view.player_view().unwrap().diplomatic_terms_budget()
+    };
+    let limit = budget(&game).gold_per_turn_limit.unwrap();
+    deal(
+        &rules,
+        &mut game,
+        Terms {
+            gold_per_turn: limit,
+            ..Terms::default()
+        },
+        Terms::default(),
+        30,
+    );
+    assert_eq!(budget(&game).gold_per_turn_limit, Some(0));
+    let mut game = game;
+    game.turn = 30;
+    assert_eq!(budget(&game).gold_per_turn_limit, Some(0));
+    let mut sim = Simulator::new(rules, game).unwrap();
+    sim.game.active_player = recipient;
+    super::owner_activation::next_activation(&mut sim, recipient);
+    assert!(sim.game.systems.diplomacy.gold_installments.is_empty());
+    assert!(budget(&sim.game).gold_per_turn_limit.unwrap() > 0);
+}
+
+#[test]
+fn stock_luxury_export_persists_when_source_is_lost_and_war_waits_for_cleanup() {
+    use c6_sim::resources::{luxury_availability, luxury_export_capacity};
+
+    let (rules, mut game) = fixture();
+    let exporter = PlayerId(0);
+    let importer = PlayerId(1);
+    game.players
+        .get_mut(exporter)
+        .unwrap()
+        .resources
+        .insert("silk".into(), 1);
+    deal(
+        &rules,
+        &mut game,
+        Terms {
+            luxuries: [("silk".into(), 1)].into(),
+            ..Terms::default()
+        },
+        Terms::default(),
+        30,
+    );
+    game.players
+        .get_mut(exporter)
+        .unwrap()
+        .resources
+        .remove("silk");
+    assert!(d::reconcile_luxury_leases(&rules, &mut game).is_empty());
+    assert_eq!(luxury_availability(&rules, &game, importer)["silk"], 1);
+    assert_eq!(luxury_export_capacity(&rules, &game, exporter)["silk"], 0);
+    d::enact_war_obligation(&mut game, exporter, importer).unwrap();
+    assert_eq!(luxury_availability(&rules, &game, importer)["silk"], 1);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    round_trip(&mut sim);
+    super::owner_activation::next_activation(&mut sim, exporter);
+    assert!(sim.game.systems.diplomacy.treaties.is_empty());
+    assert!(!luxury_availability(&sim.rules, &sim.game, importer).contains_key("silk"));
+    assert!(!luxury_export_capacity(&sim.rules, &sim.game, exporter).contains_key("silk"));
+}
+
+#[test]
+fn stock_ongoing_deal_survives_elimination_and_expires_at_a_third_partys_checkpoint() {
+    use c6_sim::resources::luxury_availability;
+
+    let (rules, mut game) = fixture();
+    let outsider = PlayerId(0);
+    let payer = PlayerId(1);
+    let recipient = PlayerId(2);
+    let income_city = stock_deal_income(&mut game, payer, 300);
+    game.players
+        .get_mut(payer)
+        .unwrap()
+        .resources
+        .insert("silk".into(), 1);
+    act(
+        &rules,
+        &mut game,
+        payer.0,
+        Command::Propose {
+            target: recipient,
+            give: Terms {
+                gold_per_turn: 200,
+                luxuries: [("silk".into(), 1)].into(),
+                ..Terms::default()
+            },
+            receive: Terms::default(),
+            duration: 10,
+        },
+    );
+    act(
+        &rules,
+        &mut game,
+        recipient.0,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    // Remove the fixture income source so normal last-unit defeat can run.
+    let plot = game.cities.remove(income_city).unwrap().plot;
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.city = None;
+    tile.owner = None;
+    let player = game.players.get_mut(payer).unwrap();
+    player.cities.clear();
+    player.resources.remove("silk");
+    let units = player.units.clone();
+    game.active_player = payer;
+    d::enact_war_obligation(&mut game, payer, recipient).unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    for unit in units {
+        sim.execute(payer, c6_sim::Command::DisbandUnit { unit })
+            .unwrap();
+    }
+    assert!(!sim.game.players.get(payer).unwrap().alive);
+    assert!(!c6_sim::systems::is_at_war(&sim.game, payer, recipient));
+    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 100_200);
+    assert_eq!(
+        luxury_availability(&sim.rules, &sim.game, recipient)["silk"],
+        1
+    );
+    sim.game.active_player = outsider;
+    sim.game.turn = 28;
+    super::owner_activation::next_activation(&mut sim, outsider);
+    assert_eq!(sim.game.turn, 29);
+    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 100_400);
+    assert_eq!(sim.game.players.get(payer).unwrap().gold, 100_000);
+    assert_eq!(
+        luxury_availability(&sim.rules, &sim.game, recipient)["silk"],
+        1
+    );
+    super::owner_activation::next_activation(&mut sim, outsider);
+    assert_eq!(sim.game.turn, 30);
+    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 100_600);
+    assert!(sim.game.systems.diplomacy.treaties.is_empty());
+    assert!(!luxury_availability(&sim.rules, &sim.game, recipient).contains_key("silk"));
+    super::owner_activation::next_activation(&mut sim, outsider);
+    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 100_600);
+}
+
+#[test]
+fn quick_open_borders_expire_before_the_same_deals_luxury() {
+    use c6_sim::resources::luxury_availability;
+
+    let (rules, mut game) = fixture_at_speed(GameSpeed::Quick);
+    let giver = PlayerId(0);
+    let receiver = PlayerId(1);
+    for actor in [giver, receiver] {
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("early_empire".into());
+    }
+    game.players
+        .get_mut(giver)
+        .unwrap()
+        .resources
+        .insert("silk".into(), 1);
+    deal(
+        &rules,
+        &mut game,
+        Terms {
+            open_borders: true,
+            luxuries: [("silk".into(), 1)].into(),
+            ..Terms::default()
+        },
+        Terms::default(),
+        20,
+    );
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    sim.game.turn = 24;
+    assert!(d::has_open_borders(&sim.rules, &sim.game, giver, receiver));
+    super::owner_activation::next_activation(&mut sim, giver);
+    assert_eq!(sim.game.turn, 25);
+    assert!(!d::has_open_borders(&sim.rules, &sim.game, giver, receiver));
+    assert_eq!(
+        luxury_availability(&sim.rules, &sim.game, receiver)["silk"],
+        1
+    );
+    round_trip(&mut sim);
+    sim.game.turn = 29;
+    super::owner_activation::next_activation(&mut sim, giver);
+    assert!(!luxury_availability(&sim.rules, &sim.game, receiver).contains_key("silk"));
+    assert!(sim.game.systems.diplomacy.treaties.is_empty());
+}
+
+#[test]
+fn successful_stock_enactment_sweeps_an_expired_luxury_deal() {
+    use c6_sim::resources::luxury_availability;
+
+    let (rules, mut game) = fixture();
+    let giver = PlayerId(0);
+    let receiver = PlayerId(1);
+    let outsider = PlayerId(2);
+    game.players
+        .get_mut(giver)
+        .unwrap()
+        .resources
+        .insert("silk".into(), 1);
+    deal(
+        &rules,
+        &mut game,
+        Terms {
+            luxuries: [("silk".into(), 1)].into(),
+            ..Terms::default()
+        },
+        Terms::default(),
+        10,
+    );
+    game.turn = 30;
+    // Old saves have an accepted offer and both treaty baskets but no luxury registration.
+    game.systems.diplomacy.gold_installments.clear();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    round_trip(&mut sim);
+    assert_eq!(
+        luxury_availability(&sim.rules, &sim.game, receiver)["silk"],
+        1
+    );
+    act(
+        &sim.rules,
+        &mut sim.game,
+        outsider.0,
+        Command::Propose {
+            target: receiver,
+            give: Terms {
+                gold: 100,
+                ..Terms::default()
+            },
+            receive: Terms::default(),
+            duration: 30,
+        },
+    );
+    act(
+        &sim.rules,
+        &mut sim.game,
+        receiver.0,
+        Command::Respond {
+            offer: 1,
+            accept: true,
+        },
+    );
+    assert_eq!(sim.game.players.get(receiver).unwrap().gold, 100_100);
+    assert!(sim.game.systems.diplomacy.treaties.is_empty());
+    assert!(!luxury_availability(&sim.rules, &sim.game, receiver).contains_key("silk"));
 }
