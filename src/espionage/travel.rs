@@ -1,4 +1,4 @@
-//! Relocation estimates use the agent owner's transport knowledge, even at commitment.
+//! Relocation forecasts and committed Spy journeys.
 use super::*;
 use crate::hex::HexGeometry;
 use std::collections::VecDeque;
@@ -6,6 +6,8 @@ use std::collections::VecDeque;
 const ROAD_REACH: u32 = 14;
 const SEA_REACH: u32 = 24;
 const LAKE_LIMIT: usize = 9;
+const CITY_CENTER_TRANSPORT: (u32, TravelMode) = (4, TravelMode::CityCenter);
+const NO_DISTRICT_TRANSPORT: (u32, TravelMode) = (100, TravelMode::Unspecified);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum TravelMode {
@@ -13,19 +15,40 @@ pub enum TravelMode {
     Road,
     Sea,
     Foot,
+    CityCenter,
+    CommercialHub,
+    Harbor,
+    Aerodrome,
+    Unspecified,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TravelQuoteCertainty {
+    /// The forecast uses only disclosed facts. The committed timing can differ.
+    #[default]
+    Estimate,
+    /// The disclosed facts determine the timing if the city remains selectable.
+    Exact,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TravelQuote {
+    /// The destination district family supplying the stock transport time, or the
+    /// transport method for an authored ruleset.
     pub mode: TravelMode,
     pub transport_turns: u32,
     pub establishment_turns: u32,
+    #[serde(default)]
+    pub certainty: TravelQuoteCertainty,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Journey {
-    pub mode: TravelMode,
-    pub arrival_turn: u32,
+pub enum Journey {
+    /// A single off-map timer settled at the owner's next eligible opening.
+    StockDeployment,
+    /// The intermediate arrival checkpoint saved by authored and older journeys.
+    #[serde(untagged)]
+    WithArrival { mode: TravelMode, arrival_turn: u32 },
 }
 
 #[derive(Clone, Copy)]
@@ -160,46 +183,89 @@ impl<'a> Map<'a> {
             .and_then(|city| city.owner)
     }
 
-    fn destination_disclosed(&self, city: KnownCity) -> bool {
+    fn destination_disclosed(&self, rules: &Ruleset, city: KnownCity) -> bool {
         city.owner.is_none_or(|owner| {
             owner == self.actor
-                || (self.player.met.contains(&owner) && allowed_host(self.game, self.actor, owner))
+                || (self.player.met.contains(&owner)
+                    && allowed_destination_host(rules, self.game, self.actor, owner))
         })
     }
 
-    fn known_destination(&self, city: CityId) -> Option<KnownCity> {
+    fn known_destination(&self, rules: &Ruleset, city: CityId) -> Option<KnownCity> {
         self.known_city(city)
-            .filter(|&target| self.destination_disclosed(target))
+            .filter(|&target| self.destination_disclosed(rules, target))
     }
 
-    pub(super) fn destination_ids(&self) -> impl Iterator<Item = CityId> + '_ {
+    pub(super) fn destination_ids<'b>(
+        &'b self,
+        rules: &'b Ruleset,
+    ) -> impl Iterator<Item = CityId> + 'b {
         self.cities()
             .into_iter()
-            .filter_map(|(city, target)| self.destination_disclosed(target).then_some(city))
+            .filter_map(|(city, target)| self.destination_disclosed(rules, target).then_some(city))
     }
 
-    pub(super) fn can_target(&self, city: CityId) -> bool {
-        self.known_destination(city).is_some()
+    pub(super) fn can_target(&self, rules: &Ruleset, city: CityId) -> bool {
+        self.known_destination(rules, city).is_some()
     }
 
     pub(super) fn quote_for(
         &self,
+        rules: &Ruleset,
         unit: &Unit,
         spy: Option<&Spy>,
         city: CityId,
     ) -> Option<TravelQuote> {
-        let target = self.known_destination(city)?;
+        let target = self.known_destination(rules, city)?;
+        if stock(rules) {
+            return Some(self.stock_quote(spy, city, target));
+        }
         let (plot, origin) = self.origin(unit, spy);
         let foreign_establishment = if target.owner == Some(self.actor) {
             0
         } else {
-            establishment(self.game, self.actor, spy)
+            establishment(self.game, self.actor, spy, 2)
         };
         Some(self.quote(
             &self.routes(plot, origin),
             &self.endpoint(target.plot, Some(city)),
             foreign_establishment,
         ))
+    }
+
+    fn stock_quote(&self, spy: Option<&Spy>, city: CityId, target: KnownCity) -> TravelQuote {
+        let own_city = target.owner == Some(self.actor);
+        let transport = self
+            .game
+            .cities
+            .get(city)
+            .and_then(|city| {
+                stock_transport(self.game, city, |district| {
+                    own_city || self.player.visible.contains(&district.plot)
+                })
+            })
+            // The destination is a known city, so it has a City Center even
+            // when its other districts are outside the actor's sight.
+            .unwrap_or_else(|| {
+                if own_city {
+                    NO_DISTRICT_TRANSPORT
+                } else {
+                    CITY_CENTER_TRANSPORT
+                }
+            });
+        let certainty = if own_city || transport.1 == TravelMode::Aerodrome {
+            TravelQuoteCertainty::Exact
+        } else {
+            TravelQuoteCertainty::Estimate
+        };
+        let (transport_turns, establishment_turns) =
+            stock_turns(self.game, self.actor, spy, own_city, transport.0);
+        TravelQuote {
+            mode: transport.1,
+            transport_turns,
+            establishment_turns,
+            certainty,
+        }
     }
 
     fn origin(&self, unit: &Unit, spy: Option<&Spy>) -> (PlotId, Option<CityId>) {
@@ -352,6 +418,7 @@ impl<'a> Map<'a> {
             mode,
             transport_turns,
             establishment_turns: ready_turns - transport_turns,
+            certainty: TravelQuoteCertainty::Estimate,
         }
     }
 }
@@ -360,7 +427,32 @@ pub(super) fn idle(spy: Option<&Spy>) -> bool {
     spy.is_none_or(|s| matches!(s.status, MissionState::Home | MissionState::Ready { .. }))
 }
 
+pub(super) fn deployment_readiness(
+    rules: &Ruleset,
+    unit: &Unit,
+    spy: Option<&Spy>,
+) -> Result<(), &'static str> {
+    if !idle(spy) {
+        return Err("spy is busy");
+    }
+    if stock(rules) && unit.movement.is_empty() {
+        return Err("spy needs remaining movement to deploy");
+    }
+    Ok(())
+}
+
+fn allowed_destination_host(rules: &Ruleset, game: &Game, actor: PlayerId, host: PlayerId) -> bool {
+    if stock(rules) && actor != host {
+        let team = game.players.get(actor).and_then(|p| p.team);
+        if team.is_some() && team == game.players.get(host).and_then(|p| p.team) {
+            return false;
+        }
+    }
+    allowed_host(game, actor, host)
+}
+
 fn destination_allowed(
+    rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     id: CityId,
@@ -377,21 +469,64 @@ fn destination_allowed(
     if !known {
         return Err("known city required");
     }
-    if !allowed_host(game, actor, city.owner) {
+    if !allowed_destination_host(rules, game, actor, city.owner) {
         return Err("spy cannot deploy to this host");
     }
     Ok(())
 }
 
-fn establishment(game: &Game, actor: PlayerId, spy: Option<&Spy>) -> u32 {
+fn establishment(game: &Game, actor: PlayerId, spy: Option<&Spy>, base: u32) -> u32 {
     if spy.is_some_and(|s| s.promotions.contains(&Promotion::Disguise)) {
         0
     } else {
-        crate::environment::spy_establishment_turns(game, actor, 2)
+        crate::environment::spy_establishment_turns(game, actor, base)
     }
 }
 
+pub(super) fn stock(rules: &Ruleset) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID
+}
+
+fn stock_transport(
+    game: &Game,
+    city: &City,
+    disclosed: impl Fn(&District) -> bool,
+) -> Option<(u32, TravelMode)> {
+    city.districts
+        .iter()
+        .filter_map(|&id| game.districts.get(id))
+        .filter(|district| disclosed(district) && crate::production::district_completed(district))
+        .filter_map(|district| {
+            Some(match district.kind.as_str() {
+                "aerodrome" => (1, TravelMode::Aerodrome),
+                "harbor" | "royal_navy_dockyard" | "cothon" => (2, TravelMode::Harbor),
+                "commercial_hub" | "suguba" => (3, TravelMode::CommercialHub),
+                "city_center" => CITY_CENTER_TRANSPORT,
+                _ => return None,
+            })
+        })
+        .min()
+}
+
+fn stock_turns(
+    game: &Game,
+    actor: PlayerId,
+    spy: Option<&Spy>,
+    own_city: bool,
+    travel: u32,
+) -> (u32, u32) {
+    let establish = if own_city {
+        0
+    } else {
+        establishment(game, actor, spy, 3)
+    };
+    let speed = crate::environment::speed_percent(game);
+    let scale = |turns| (u64::from(turns) * u64::from(speed) / 100).min(u64::from(u32::MAX)) as u32;
+    (scale(travel), scale(establish))
+}
+
 pub(super) fn prepare(
+    rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     spy: UnitId,
@@ -399,17 +534,32 @@ pub(super) fn prepare(
     city: CityId,
 ) -> Result<Plan, String> {
     let target = game.cities.get(city).ok_or("known city required")?;
-    destination_allowed(game, actor, city, target)?;
-    if !idle(agent) {
-        return Err("spy is busy".into());
+    destination_allowed(rules, game, actor, city, target)?;
+    let unit = game.units.get(spy).unwrap();
+    deployment_readiness(rules, unit, agent)?;
+    if stock(rules) {
+        let (transport, _) =
+            stock_transport(game, target, |_| true).unwrap_or(NO_DISTRICT_TRANSPORT);
+        let (travel, establishment) =
+            stock_turns(game, actor, agent, target.owner == actor, transport);
+        return Ok(Plan::Travel {
+            spy,
+            city,
+            owner: target.owner,
+            journey: Journey::StockDeployment,
+            due: game
+                .turn
+                .saturating_add(travel)
+                .saturating_add(establishment),
+        });
     }
     let map = Map::new(game, actor).unwrap();
-    let (plot, origin) = map.origin(game.units.get(spy).unwrap(), agent);
+    let (plot, origin) = map.origin(unit, agent);
     let routes = map.routes(plot, origin);
     let foreign_establishment = if target.owner == actor {
         0
     } else {
-        establishment(game, actor, agent)
+        establishment(game, actor, agent, 2)
     };
     let quote = map.quote(
         &routes,
@@ -421,7 +571,7 @@ pub(super) fn prepare(
         spy,
         city,
         owner: target.owner,
-        journey: Journey {
+        journey: Journey::WithArrival {
             mode: quote.mode,
             arrival_turn,
         },

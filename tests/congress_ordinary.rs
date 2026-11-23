@@ -836,7 +836,11 @@ fn espionage_ban_cancels_running_operation_without_rng_and_keeps_observation_pri
     let command = espionage::Command::Travel { spy, city: away };
     espionage::validate(&rules, &game, ACTOR, &command).unwrap();
     espionage::apply(&rules, &mut game, ACTOR, command);
-    game.turn += 3;
+    let espionage::MissionState::Traveling { due, .. } = game.systems.espionage.spies[&spy].status
+    else {
+        panic!("spy should have a deployment due turn");
+    };
+    game.turn = due;
     espionage::on_player_turn(&rules, &mut game, ACTOR);
     let base =
         espionage::success_probability(&rules, &game, spy, Mission::SiphonFunds, Some(commercial));

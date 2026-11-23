@@ -304,6 +304,9 @@ fn begin_activation(
     emit_game_event(game, GameEvent::TurnStarted { actor });
     // Deferred grants that can deploy now join the same readiness reset.
     settle_semantic_effects(rules, game, events);
+    events.extend(crate::espionage::settle_opening_deployments(
+        rules, game, actor,
+    ));
     crate::setup::game_difficulty::deploy_pending_builder(rules, game, actor, events);
     let science_victory = settle_owner_economy(rules, game, actor, events, compiled);
     // Expire anarchy after its final economy settlement, before the next decision.

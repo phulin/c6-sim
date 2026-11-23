@@ -58,7 +58,8 @@ impl PlayerView<'_> {
             .map_or_else(Vec::new, |choices| choices.escape_options(spy))
     }
 
-    /// Estimate one selectable relocation using the actor's transport knowledge.
+    /// Forecast one selectable relocation using the actor's disclosed facts.
+    /// Foreign districts outside the actor's sight can change the committed timing.
     pub fn spy_travel_quote(&self, spy: UnitId, city: CityId) -> Option<TravelQuote> {
         self.espionage_choices()?.travel_quote(spy, city)
     }

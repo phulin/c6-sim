@@ -92,8 +92,13 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
             continue;
         }
         let invalid = location(&s.status).is_some_and(|(city, host)| {
-            game.cities.get(city).is_none_or(|c| c.owner != host)
-                || !allowed_host(game, s.owner, host)
+            let destination_lost = game.cities.get(city).is_none_or(|c| c.owner != host);
+            if destination_lost {
+                // The opening deployment checkpoint redirects this Spy.
+                stock_deployment(s).is_none()
+            } else {
+                !allowed_host(game, s.owner, host)
+            }
         });
         let invalid_escape = matches!(s.status, MissionState::EscapeChoice{city,captor}
             if game.cities.get(city).is_none_or(|c| c.owner != captor));
@@ -350,7 +355,76 @@ fn resolve_offense(
 }
 
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    advance_spies(rules, game, actor, |_| true)
+    let mut events = settle_opening_deployments(rules, game, actor);
+    events.extend(advance_spies(rules, game, actor, |_| true));
+    events
+}
+
+fn stock_deployment(spy: &Spy) -> Option<(CityId, PlayerId, u32)> {
+    match spy.status {
+        MissionState::Traveling {
+            city,
+            owner,
+            due,
+            journey: Some(Journey::StockDeployment),
+        } => Some((city, owner, due)),
+        _ => None,
+    }
+}
+
+pub(crate) fn settle_opening_deployments(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+) -> Vec<String> {
+    if !travel::stock(rules) || game.players.get(actor).is_none_or(|player| !player.alive) {
+        return vec![];
+    }
+    let deployments: Vec<_> = game
+        .systems
+        .espionage
+        .spies
+        .iter()
+        .filter(|(id, spy)| spy.owner == actor && own_spy(game, actor, **id))
+        .filter_map(|(&id, spy)| Some((id, stock_deployment(spy)?)))
+        .collect();
+    let mut events = vec![];
+    for (id, (city, host, due)) in deployments {
+        if game.cities.get(city).is_none_or(|city| city.owner != host) {
+            let capital = game
+                .players
+                .get(actor)
+                .and_then(|p| p.capital)
+                .filter(|&capital| {
+                    game.cities
+                        .get(capital)
+                        .is_some_and(|city| city.owner == actor)
+                });
+            if let Some(capital) = capital {
+                establish(rules, game, id, capital, actor, &mut events);
+            } else {
+                kill(rules, game, id);
+            }
+        } else if !allowed_host(game, actor, host) {
+            return_home(game, id);
+        } else if due <= game.turn {
+            establish(rules, game, id, city, host, &mut events);
+        }
+    }
+    events
+}
+
+fn establish(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    city: CityId,
+    owner: PlayerId,
+    events: &mut Vec<String>,
+) {
+    game.systems.espionage.spies.get_mut(&id).unwrap().status = MissionState::Ready { city, owner };
+    refresh(rules, game, id, city);
+    events.push(format!("spy {} established", id.0));
 }
 
 pub(crate) fn settle_opening_siphons(
@@ -401,22 +475,22 @@ fn advance_spies(
         }
         match spy.status.clone() {
             MissionState::Traveling {
-                city, owner, due, ..
+                city,
+                owner,
+                due,
+                journey: None | Some(Journey::WithArrival { .. }),
             }
             | MissionState::Establishing {
                 city, owner, due, ..
             } if due <= game.turn => {
-                game.systems.espionage.spies.get_mut(&id).unwrap().status =
-                    MissionState::Ready { city, owner };
-                refresh(rules, game, id, city);
-                events.push(format!("spy {} established", id.0));
+                establish(rules, game, id, city, owner, &mut events);
             }
             MissionState::Traveling {
                 city,
                 owner,
                 due,
-                journey: Some(journey),
-            } if journey.arrival_turn <= game.turn => {
+                journey: Some(journey @ Journey::WithArrival { arrival_turn, .. }),
+            } if arrival_turn <= game.turn => {
                 game.systems.espionage.spies.get_mut(&id).unwrap().status =
                     MissionState::Establishing {
                         city,
@@ -509,33 +583,43 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         {
             return Err("invalid spy roster or rank".into());
         }
-        if let Some((city, owner)) = location(&s.status)
-            && game.cities.get(city).is_none_or(|c| c.owner != owner)
-        {
-            return Err("invalid espionage city reference".into());
+        if let Some((city, owner)) = location(&s.status) {
+            let valid = if stock_deployment(s).is_some() {
+                // An in-progress destination may have been transferred or removed.
+                game.players.contains(owner)
+                    && (game.cities.contains(city) || game.cities.is_tombstone(city))
+            } else {
+                game.cities.get(city).is_some_and(|c| c.owner == owner)
+            };
+            if !valid {
+                return Err("invalid espionage city reference".into());
+            }
         }
         let invalid_journey = match s.status {
             MissionState::Traveling {
                 owner,
                 due,
-                journey: Some(journey),
+                journey: Some(Journey::WithArrival { arrival_turn, .. }),
                 ..
             } => {
-                journey.arrival_turn == 0
-                    || journey.arrival_turn > due
-                    || (owner == s.owner && journey.arrival_turn != due)
+                arrival_turn == 0 || arrival_turn > due || (owner == s.owner && arrival_turn != due)
             }
+            MissionState::Traveling {
+                journey: Some(Journey::StockDeployment),
+                ..
+            } => !travel::stock(rules),
             MissionState::Establishing {
                 owner,
                 due,
-                journey,
+                journey: Journey::WithArrival { arrival_turn, .. },
                 ..
             } => {
                 owner == s.owner
-                    || journey.arrival_turn == 0
-                    || journey.arrival_turn >= due
-                    || journey.arrival_turn > game.turn
+                    || arrival_turn == 0
+                    || arrival_turn >= due
+                    || arrival_turn > game.turn
             }
+            MissionState::Establishing { .. } => true,
             _ => false,
         };
         if invalid_journey {

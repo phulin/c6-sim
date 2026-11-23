@@ -169,6 +169,11 @@ impl<'a> Borrowed<'a> {
         self.spies().get(&id).filter(|spy| spy.owner == self.actor)
     }
 
+    fn can_deploy(&self, id: UnitId, spy: Option<&Spy>) -> bool {
+        self.unit(id)
+            .is_some_and(|unit| travel::deployment_readiness(self.rules, unit, spy).is_ok())
+    }
+
     fn holds(&self, id: UnitId) -> bool {
         self.spies()
             .get(&id)
@@ -217,10 +222,10 @@ impl<'a> Borrowed<'a> {
                 || self.assessment(id, spy),
                 || all_promotions(self.rules, self.game, self.actor),
                 || {
-                    if self.unit(id).is_none() {
+                    if !self.can_deploy(id, spy) {
                         return Vec::new();
                     }
-                    self.map().destination_ids().collect()
+                    self.map().destination_ids(self.rules).collect()
                 },
                 |city| {
                     let mut districts: Vec<_> = self
@@ -259,7 +264,7 @@ impl<'a> Borrowed<'a> {
         let spy = self.own_agent(id);
         match *command {
             Command::Travel { city, .. } => {
-                travel::idle(spy) && self.unit(id).is_some() && self.map().can_target(city)
+                self.can_deploy(id, spy) && self.map().can_target(self.rules, city)
             }
             Command::Start {
                 mission, district, ..
@@ -280,9 +285,9 @@ impl<'a> Borrowed<'a> {
     pub(crate) fn travel_quote(&self, id: UnitId, city: CityId) -> Option<TravelQuote> {
         let unit = self.unit(id)?;
         let spy = self.own_agent(id);
-        if !self.enabled() || !travel::idle(spy) {
+        if !self.enabled() || travel::deployment_readiness(self.rules, unit, spy).is_err() {
             return None;
         }
-        self.map().quote_for(unit, spy, city)
+        self.map().quote_for(self.rules, unit, spy, city)
     }
 }

@@ -607,10 +607,22 @@ fn cultural_alliance_blocks_citizens_but_work_term_is_separate_profile() {
     d::settle_city_loyalty(&rules, &mut game, target);
     assert!(!game.systems.diplomacy.defections.contains_key(&target));
 }
+fn add_deployment_city_center(game: &mut Game, city: CityId) {
+    let state = game.cities.get_mut(city).unwrap();
+    let center = game.districts.insert(District {
+        city,
+        kind: "city_center".into(),
+        plot: state.plot,
+        ..Default::default()
+    });
+    state.districts.push(center);
+}
+
 #[test]
 fn foment_unrest_uses_same_direct_acquisition_boundary() {
     use c6_sim::espionage::{self, Command as SpyCommand, Mission};
     let (rules, mut game, source, target) = accession_fixture();
+    add_deployment_city_center(&mut game, target);
     game.cities.get_mut(target).unwrap().loyalty = 15;
     let p = game.players.get_mut(E).unwrap();
     p.civics.insert("diplomatic_service".into());
@@ -622,6 +634,7 @@ fn foment_unrest_uses_same_direct_acquisition_boundary() {
         kind: "spy".into(),
         plot: game.cities.get(source).unwrap().plot,
         hp: 100,
+        movement: c6_sim::MovementPoints::ONE,
         ..Default::default()
     });
     game.players.get_mut(E).unwrap().units.push(spy);
@@ -635,7 +648,11 @@ fn foment_unrest_uses_same_direct_acquisition_boundary() {
     ] {
         espionage::validate(&rules, &game, E, &command).unwrap();
         espionage::apply(&rules, &mut game, E, command);
-        game.turn += 3;
+        if let espionage::MissionState::Traveling { due, .. } =
+            game.systems.espionage.spies[&spy].status
+        {
+            game.turn = due;
+        }
         espionage::on_player_turn(&rules, &mut game, E);
     }
     let seed = (0..1000)
@@ -715,10 +732,12 @@ fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
         kind: "spy".into(),
         plot: PlotId(0),
         hp: 100,
+        movement: c6_sim::MovementPoints::ONE,
         ..Default::default()
     });
     game.players.get_mut(E).unwrap().units.push(spy);
     let district = game.cities.get(target).unwrap().districts[0];
+    add_deployment_city_center(&mut game, target);
     for command in [
         SpyCommand::Travel { spy, city: target },
         SpyCommand::Start {
@@ -729,7 +748,11 @@ fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
     ] {
         espionage::validate(&rules, &game, E, &command).unwrap();
         espionage::apply(&rules, &mut game, E, command);
-        game.turn += 3;
+        if let espionage::MissionState::Traveling { due, .. } =
+            game.systems.espionage.spies[&spy].status
+        {
+            game.turn = due;
+        }
         espionage::on_player_turn(&rules, &mut game, E);
     }
     let seed = (0..1000)

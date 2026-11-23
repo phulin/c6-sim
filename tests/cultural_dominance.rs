@@ -75,6 +75,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         kind: "spy".into(),
         plot: PlotId(0),
         hp: 100,
+        movement: c6_sim::MovementPoints::ONE,
         ..Default::default()
     });
     g.players.get_mut(a).unwrap().units.push(spy);
@@ -157,7 +158,11 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
             for policy in [false, true] {
                 let (mut r, mut g, spy, _, city, _) = fixture();
                 espionage::apply(&r, &mut g, A, Command::Travel { spy, city });
-                g.turn += 10;
+                let MissionState::Traveling { due, .. } = g.systems.espionage.spies[&spy].status
+                else {
+                    panic!("spy should have a deployment due turn");
+                };
+                g.turn = due;
                 espionage::on_player_turn(&r, &mut g, A);
                 assert!(matches!(
                     g.systems.espionage.spies[&spy].status,

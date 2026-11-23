@@ -4,7 +4,7 @@ use c6_sim::{
     action_space::ActionFamily,
     content::stock_ruleset,
     engine::{Command as EngineCommand, Obligation, Report, Simulator},
-    espionage::{self, Command, EscapeRoute, Mission, MissionState, Promotion},
+    espionage::{self, Command, EscapeRoute, Journey, Mission, MissionState, Promotion},
     ids::*,
     model::*,
     query,
@@ -65,10 +65,19 @@ fn fixture_with_barbarians(
         ..Default::default()
     });
     for (owner, city, plot) in [(a, home, PlotId(0)), (b, away, PlotId(5))] {
+        let center = g.districts.insert(District {
+            city,
+            kind: "city_center".into(),
+            plot,
+            ..Default::default()
+        });
+        g.cities.get_mut(city).unwrap().districts.push(center);
         let p = g.players.get_mut(owner).unwrap();
         p.cities.push(city);
         p.capital = Some(city);
-        g.board.get_mut(plot).unwrap().city = Some(city);
+        let tile = g.board.get_mut(plot).unwrap();
+        tile.city = Some(city);
+        tile.district = Some(center);
     }
     let p = g.players.get_mut(a).unwrap();
     p.civics.insert("diplomatic_service".into());
@@ -80,6 +89,7 @@ fn fixture_with_barbarians(
         kind: "spy".into(),
         plot: PlotId(0),
         hp: 100,
+        movement: c6_sim::MovementPoints::ONE,
         ..Default::default()
     });
     g.players.get_mut(a).unwrap().units.push(spy);
@@ -99,8 +109,14 @@ fn act(r: &Ruleset, g: &mut Game, actor: PlayerId, c: Command) {
 }
 fn establish(r: &Ruleset, g: &mut Game, spy: UnitId, city: CityId) {
     act(r, g, PlayerId(0), Command::Travel { spy, city });
-    g.turn += 3;
-    espionage::on_player_turn(r, g, PlayerId(0));
+    finish_travel(r, g, PlayerId(0), spy);
+}
+fn finish_travel(r: &Ruleset, g: &mut Game, owner: PlayerId, spy: UnitId) {
+    let MissionState::Traveling { due, .. } = g.systems.espionage.spies[&spy].status else {
+        panic!("travel should lock a due turn");
+    };
+    g.turn = due;
+    espionage::on_player_turn(r, g, owner);
 }
 fn active_simulator(rules: &Ruleset, game: &Game, actor: PlayerId) -> Simulator {
     assert_eq!(game.active_player, actor);
@@ -370,6 +386,173 @@ fn start_siphon(sim: &mut Simulator, city: CityId, district: DistrictId) -> (Uni
 fn end_activation(sim: &mut Simulator) -> Report {
     sim.execute(sim.game.active_player, EngineCommand::EndTurn)
         .unwrap()
+}
+
+fn deploy_spy(sim: &mut Simulator, destination: CityId) -> UnitId {
+    let actor = sim.game.active_player;
+    let city = sim.game.cities.get(destination).unwrap();
+    let (host, target) = (city.owner, city.plot);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    let plot = sim.game.cities.get(player.capital.unwrap()).unwrap().plot;
+    if host != actor {
+        player.met.insert(host);
+        player
+            .known_plots
+            .insert(target, sim.game.board.get(target).unwrap().clone());
+    }
+    let spy = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "spy".into(),
+        plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::ONE,
+        ..Default::default()
+    });
+    player.units.push(spy);
+    let order = EngineCommand::System(SystemCommand::Espionage(Command::Travel {
+        spy,
+        city: destination,
+    }));
+    assert!(sim.player_view().unwrap().allows(&order).unwrap());
+    sim.execute(actor, order).unwrap();
+    spy
+}
+
+#[test]
+fn stock_deployment_keeps_one_off_map_timer_and_replays_at_owner_opening() {
+    let owner = PlayerId(0);
+    let host = PlayerId(1);
+    let (mut sim, city, commercial) = siphon_fixture(2, host);
+    let district = sim.game.districts.get(commercial).unwrap();
+    assert!(
+        !sim.game
+            .players
+            .get(owner)
+            .unwrap()
+            .visible
+            .contains(&district.plot)
+    );
+    let spy = deploy_spy(&mut sim, city);
+    let due = sim.game.turn + 2;
+    let traveling = MissionState::Traveling {
+        city,
+        owner: host,
+        due,
+        journey: Some(Journey::StockDeployment),
+    };
+    let start = EngineCommand::System(SystemCommand::Espionage(Command::Start {
+        spy,
+        mission: Mission::SiphonFunds,
+        district: Some(commercial),
+    }));
+    assert_eq!(sim.player_view().unwrap().spy_status(spy), Some(&traveling));
+    assert!(!sim.player_view().unwrap().allows(&start).unwrap());
+    let saved = sim.snapshot_json().unwrap();
+    let mut loaded = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    for _ in 0..8 {
+        assert_eq!(sim.game.systems.espionage.spies[&spy].status, traveling);
+        let actual = end_activation(&mut sim);
+        let replay = end_activation(&mut loaded);
+        assert_eq!(
+            serde_json::to_value(&actual).unwrap(),
+            serde_json::to_value(&replay).unwrap()
+        );
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            loaded.snapshot_json().unwrap()
+        );
+        if sim.game.active_player == owner && sim.game.turn == due {
+            assert_eq!(
+                sim.player_view().unwrap().spy_status(spy),
+                Some(&MissionState::Ready { city, owner: host })
+            );
+            assert!(sim.player_view().unwrap().allows(&start).unwrap());
+            assert!(sim.validate(owner, &start).is_ok());
+            assert!(
+                actual
+                    .events
+                    .iter()
+                    .any(|event| event == &format!("spy {} established", spy.0))
+            );
+            return;
+        }
+        assert!(sim.game.systems.espionage.spies[&spy].intel.is_empty());
+    }
+    panic!("owner never reached the recorded deployment turn");
+}
+
+#[test]
+fn zero_turn_stock_deployment_to_own_city_waits_for_next_opening() {
+    let actor = PlayerId(0);
+    let (mut sim, home, district) = siphon_fixture(2, actor);
+    sim.game.districts.get_mut(district).unwrap().kind = "aerodrome".into();
+    let turn = sim.game.turn;
+    let spy = deploy_spy(&mut sim, home);
+    let traveling = MissionState::Traveling {
+        city: home,
+        owner: actor,
+        due: turn,
+        journey: Some(Journey::StockDeployment),
+    };
+    assert_eq!(sim.game.systems.espionage.spies[&spy].status, traveling);
+    for _ in 0..4 {
+        end_activation(&mut sim);
+        if sim.game.active_player == actor {
+            assert_eq!(sim.game.turn, turn + 1);
+            assert_eq!(
+                sim.game.systems.espionage.spies[&spy].status,
+                MissionState::Ready {
+                    city: home,
+                    owner: actor
+                }
+            );
+            return;
+        }
+        assert_eq!(sim.game.systems.espionage.spies[&spy].status, traveling);
+    }
+    panic!("owner never opened the next turn");
+}
+
+#[test]
+fn stock_deployment_handles_lost_destination_before_due() {
+    let actor = PlayerId(0);
+    let (rules, mut game, spy, home, away, _) = fixture();
+    act(
+        &rules,
+        &mut game,
+        actor,
+        Command::Travel { spy, city: away },
+    );
+    game.cities.get_mut(away).unwrap().owner = PlayerId(2);
+    espionage::reconcile(&rules, &mut game);
+    assert!(matches!(
+        game.systems.espionage.spies[&spy].status,
+        MissionState::Traveling { city, due, journey: Some(Journey::StockDeployment), .. }
+        if city == away && due > game.turn + 1
+    ));
+    let saved = serde_json::to_string(&game).unwrap();
+    for capital in [Some(home), None] {
+        let mut loaded: Game = serde_json::from_str(&saved).unwrap();
+        let player = loaded.players.get_mut(actor).unwrap();
+        player.capital = capital;
+        if capital.is_none() {
+            loaded.cities.remove(away);
+        }
+        espionage::validate_state(&rules, &loaded).unwrap();
+        loaded.turn += 1;
+        espionage::on_player_turn(&rules, &mut loaded, actor);
+        if let Some(city) = capital {
+            assert!(loaded.units.contains(spy));
+            assert_eq!(
+                loaded.systems.espionage.spies[&spy].status,
+                MissionState::Ready { city, owner: actor }
+            );
+        } else {
+            assert!(!loaded.units.contains(spy));
+            assert!(!loaded.players.get(actor).unwrap().units.contains(&spy));
+            assert!(!loaded.systems.espionage.spies.contains_key(&spy));
+        }
+    }
 }
 
 fn gold(sim: &Simulator, player: PlayerId) -> i32 {
@@ -1117,6 +1300,7 @@ fn fog_reconnaissance_counterspy_and_control_cleanup() {
         kind: "spy".into(),
         plot: PlotId(5),
         hp: 100,
+        movement: c6_sim::MovementPoints::ONE,
         ..Default::default()
     });
     g.players.get_mut(PlayerId(1)).unwrap().units.push(defender);
@@ -1129,8 +1313,7 @@ fn fog_reconnaissance_counterspy_and_control_cleanup() {
             city: away,
         },
     );
-    g.turn += 3;
-    espionage::on_player_turn(&r, &mut g, PlayerId(1));
+    finish_travel(&r, &mut g, PlayerId(1), defender);
     act(
         &r,
         &mut g,
@@ -1345,14 +1528,12 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
         .unwrap()
         .buildings
         .install("amphitheater".into());
-    let own_d = g.districts.insert(District {
-        city: home,
-        kind: "city_center".into(),
-        plot: PlotId(0),
-        buildings: ["palace".into()].into(),
-        ..Default::default()
-    });
-    g.cities.get_mut(home).unwrap().districts.push(own_d);
+    let own_d = g.board.get(PlotId(0)).unwrap().district.unwrap();
+    g.districts
+        .get_mut(own_d)
+        .unwrap()
+        .buildings
+        .install("palace".into());
     g.systems.culture.works.push(c6_sim::culture::Work {
         name: "Stolen writing".into(),
         creator: "Writer".into(),
@@ -1428,6 +1609,7 @@ fn defenders_reduce_actual_success_and_detection_yields_pending_choice() {
         kind: "spy".into(),
         plot: PlotId(5),
         hp: 100,
+        movement: c6_sim::MovementPoints::ONE,
         ..Default::default()
     });
     g.players.get_mut(PlayerId(1)).unwrap().units.push(defender);
@@ -1440,8 +1622,7 @@ fn defenders_reduce_actual_success_and_detection_yields_pending_choice() {
             city: away,
         },
     );
-    g.turn += 3;
-    espionage::on_player_turn(&r, &mut g, PlayerId(1));
+    finish_travel(&r, &mut g, PlayerId(1), defender);
     act(
         &r,
         &mut g,
@@ -1613,11 +1794,10 @@ fn city_sources_and_mission_clocks_apply_to_the_correct_owner_and_scope() {
             },
         );
         assert!(
-            matches!(g.systems.espionage.spies[&agent].status, MissionState::Traveling { due, .. } if due == g.turn + 6)
+            matches!(g.systems.espionage.spies[&agent].status, MissionState::Traveling { due, .. } if due == g.turn + 12)
         );
     }
-    g.turn += 6;
-    espionage::on_player_turn(&r, &mut g, actor);
+    finish_travel(&r, &mut g, actor, spy);
     let start = Command::Start {
         spy,
         mission: Mission::GainSources,
@@ -1658,8 +1838,7 @@ fn city_sources_and_mission_clocks_apply_to_the_correct_owner_and_scope() {
         Some(g.turn + 48)
     );
     act(&r, &mut g, actor, Command::Travel { spy, city: home });
-    g.turn += 2;
-    espionage::on_player_turn(&r, &mut g, actor);
+    finish_travel(&r, &mut g, actor, spy);
     act(
         &r,
         &mut g,
@@ -1790,6 +1969,7 @@ fn interception_credit_and_chancery_science_settle_only_after_escape_choice() {
         kind: "spy".into(),
         plot: PlotId(5),
         hp: 100,
+        movement: c6_sim::MovementPoints::ONE,
         ..Default::default()
     });
     g.players.get_mut(defender).unwrap().units.push(guard);
@@ -1803,8 +1983,7 @@ fn interception_credit_and_chancery_science_settle_only_after_escape_choice() {
             city: away,
         },
     );
-    g.turn += 1;
-    espionage::on_player_turn(&r, &mut g, defender);
+    finish_travel(&r, &mut g, defender, guard);
     act(
         &r,
         &mut g,
