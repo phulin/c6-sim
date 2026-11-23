@@ -80,8 +80,9 @@ mod tests {
         game.players.get_mut(actor).unwrap().gold = 12345;
         game.players.get_mut(actor).unwrap().diplomatic_favor = 1000;
         game.players.get_mut(recipient).unwrap().gold = i32::MAX;
+        game.turn = 32;
+        game.world.era = crate::model::Era::Medieval;
         super::super::disaster(&mut game, actor);
-        game.systems.congress.last_session = 1;
         game.systems.congress.competitions.push(Competition {
             kind: EmergencyKind::Aid { victim: recipient },
             invited: vec![actor],
@@ -91,7 +92,7 @@ mod tests {
             started: true,
             resolved: false,
             ballots: Default::default(),
-            opens: 0,
+            opens: 15,
             announced: true,
             last_scored_turn: game.turn,
             away_turns: 0,
@@ -236,6 +237,9 @@ fn favor(game: &Game, actor: PlayerId) -> i32 {
 }
 
 fn aid_option(game: &Game, actor: PlayerId, competition: usize) -> Option<AidOptions> {
+    if game.phase != crate::model::Phase::Decisions {
+        return None;
+    }
     let max_gold = game.players.get(actor)?.gold;
     let contest = game.systems.congress.competitions.get(competition)?;
     // Recipient treasury capacity is private and is rechecked on execution.

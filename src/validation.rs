@@ -223,7 +223,9 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
         "active player must be alive outside winnerless major extinction",
     )?;
     let phase_valid = match game.phase {
-        Phase::Decisions => game.world.winner.is_none() && has_alive_major,
+        Phase::Decisions | Phase::WorldCongress(_) => {
+            game.world.winner.is_none() && has_alive_major
+        }
         Phase::Finished => {
             game.world.winner.is_some()
                 || !has_alive_major

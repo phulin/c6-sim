@@ -531,6 +531,8 @@ fn renaissance_start_waits_for_the_first_regular_congress_at_each_game_speed() {
         assert!(game.systems.congress.session.is_none(), "{speed:?}");
         game.turn = first_due;
         c6_sim::congress::on_round(&rules, &mut game);
+        assert!(game.systems.congress.session.is_none(), "{speed:?}");
+        assert!(c6_sim::congress::open_voting(&rules, &mut game, &mut Vec::new()));
         assert_eq!(
             game.systems.congress.session.as_ref().unwrap().opened,
             first_due

@@ -1283,6 +1283,7 @@ pub struct Victory {
 pub enum Phase {
     #[default]
     Decisions,
+    WorldCongress(crate::congress::VotingSession),
     Finished,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

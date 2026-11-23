@@ -233,6 +233,13 @@ fn validate_action_actor<'g>(
     cmd: &Command,
 ) -> Result<&'g Player, String> {
     let p = game.players.get(actor).ok_or("player does not exist")?;
+    if matches!(game.phase, Phase::WorldCongress(_)) {
+        require(
+            matches!(cmd, Command::System(SystemCommand::Congress(order)) if crate::congress::is_required(order)),
+            "only ballots may be cast during World Congress voting",
+        )?;
+        return Ok(p);
+    }
     let mut blocking = blocking_obligations(rules, game, actor);
     if let Some((priority, message)) =
         highest_blocking_priority(blocking.clone().map(|need| need.priority()))
@@ -1019,8 +1026,15 @@ pub(crate) fn blocking_obligations<'a>(
 }
 
 pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Obligation> {
-    if game.phase == Phase::Finished {
-        return vec![];
+    match game.phase {
+        Phase::Finished => return vec![],
+        Phase::WorldCongress(_) => {
+            return crate::congress::pending_decision(game, actor)
+                .map(|_| Obligation::Congress)
+                .into_iter()
+                .collect();
+        }
+        Phase::Decisions => {}
     }
     let Some(p) = game.players.get(actor) else {
         return vec![];
@@ -1048,9 +1062,6 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
         {
             out.push(Obligation::SpyEscape(id));
         }
-    }
-    if crate::congress::pending_decision(game, actor).is_some() {
-        out.push(Obligation::Congress);
     }
     if game
         .systems
@@ -1394,10 +1405,12 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game, quest));
         }
         PreparedAction::CongressBallot(plan) => {
-            events.extend(plan.apply(rules, game));
+            events.extend(plan.apply(game));
+            super::turn::advance_after_ballot(rules, game, &mut events, compiled);
         }
         PreparedAction::CongressEmergency(plan) => {
-            events.extend(plan.apply(rules, game));
+            events.extend(plan.apply(game));
+            super::turn::advance_after_ballot(rules, game, &mut events, compiled);
         }
         PreparedAction::Environment(plan) => {
             events.extend(plan.apply(rules, game));

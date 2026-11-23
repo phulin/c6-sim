@@ -335,7 +335,8 @@ fn congress_waits_for_explicit_votes_and_uses_favor_cost() {
     assert!(game.systems.congress.session.is_none());
     game.world.era = Era::Medieval;
     systems::on_round(&rules, &mut game);
-    assert!(game.systems.congress.session.is_some());
+    assert!(game.systems.congress.session.is_none());
+    assert!(congress::open_voting(&rules, &mut game, &mut Vec::new()));
     assert!(
         game.systems
             .congress
@@ -359,8 +360,8 @@ fn congress_waits_for_explicit_votes_and_uses_favor_cost() {
     assert_eq!(game.players.get(a).unwrap().diplomatic_favor, 0);
     assert_eq!(game.players.get(a).unwrap().diplomatic_victory_points, 0);
     // Upkeep cannot silently cast the other participant's ballot or close the session.
-    game.turn = 31;
-    systems::on_round(&rules, &mut game);
+    assert!(congress::on_round(&rules, &mut game).is_empty());
+    assert_eq!(game.turn, 30);
     assert!(game.systems.congress.session.is_some());
     for actor in [a, b] {
         for option in congress::ballot_options(&rules, &game, actor) {

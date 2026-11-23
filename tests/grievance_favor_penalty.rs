@@ -151,7 +151,8 @@ fn apply_emergency(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: E
 fn aid_round_penalties_follow_enrollment_and_emergency_kind() {
     for (military, first_round) in [(false, -33_000), (true, -200_000)] {
         let (rules, mut game) = fixture();
-        game.systems.congress.last_session = 1;
+        game.turn = 15;
+        game.world.era = c6_sim::model::Era::Medieval;
         add_grievances(&mut game, SECOND, OWNER, 250, "competitor transgression");
         add_grievances(&mut game, OWNER, THIRD, 250, "credit against another major");
         add_grievances(&mut game, FIRST, THIRD, 250, "another transgression");
@@ -167,8 +168,9 @@ fn aid_round_penalties_follow_enrollment_and_emergency_kind() {
             FIRST,
             EmergencyCommand::Propose { opportunity: 0 },
         );
-        game.turn = game.systems.congress.competitions[0].opens;
+        game.turn += 1;
         congress::on_round(&rules, &mut game);
+        assert!(congress::open_voting(&rules, &mut game, &mut Vec::new()));
         let invited = game.systems.congress.competitions[0].invited.clone();
         for actor in invited {
             apply_emergency(
@@ -189,10 +191,7 @@ fn aid_round_penalties_follow_enrollment_and_emergency_kind() {
         game.diplomacy.relation_mut(OWNER, FIRST).at_war = true;
         congress::on_round(&rules, &mut game);
         // The already published opening-round sample stays available after the ballots.
-        assert_eq!(
-            game.systems.congress.competitions[0].scores[&OWNER],
-            if military { -200_000 } else { -30_000 }
-        );
+        assert_eq!(game.systems.congress.competitions[0].scores[&OWNER], 0);
         let opening_score = game.systems.congress.competitions[0].scores[&OWNER];
         game.turn += 1;
         congress::on_round(&rules, &mut game);

@@ -53,7 +53,7 @@ fn fixture() -> (Ruleset, Game) {
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
     }
-    game.turn = 10;
+    game.turn = 15;
     game.world.era = Era::Modern;
     game.systems.congress.last_session = 1;
     game.systems.congress.last_any_session = 1;
@@ -114,9 +114,10 @@ fn decision(rules: &Ruleset, game: &mut Game, actor: u32, cmd: E) {
 }
 fn propose(rules: &Ruleset, game: &mut Game, actor: u32, opportunity: usize) -> usize {
     decision(rules, game, actor, E::Propose { opportunity });
-    let index = game.systems.congress.competitions.len() - 1;
-    game.turn = game.systems.congress.competitions[index].opens;
+    let index = game.systems.congress.competitions.len();
+    game.turn += 1;
     c::on_round(rules, game);
+    assert!(c::open_voting(rules, game, &mut Vec::new()));
     index
 }
 fn join_all(rules: &Ruleset, game: &mut Game, index: usize) {
@@ -220,12 +221,11 @@ fn normal_citystate_capture_enters_external_ballots_and_liberation_awards_once()
         sim.game.systems.congress.competitions[index].invited,
         vec![PlayerId(1), PlayerId(2)]
     );
-    let before = serde_json::to_string(&sim.game).unwrap();
-    sim.game.active_player = PlayerId(1);
+    assert_eq!(sim.game.active_player, PlayerId(1));
+    let before = serde_json::to_value(&sim.game).unwrap();
     assert!(sim.validate(PlayerId(1), &Command::EndTurn).is_err());
     // The failed admission neither answers a ballot nor consumes RNG.
-    sim.game.active_player = PlayerId(0);
-    assert_eq!(before, serde_json::to_string(&sim.game).unwrap());
+    assert_eq!(before, serde_json::to_value(&sim.game).unwrap());
     join_all(&rules, &mut sim.game, index);
     assert!(query::at_war(&sim.game, PlayerId(1), PlayerId(0)));
     let liberator = unit(&mut sim.game, 1, "tank", 3);

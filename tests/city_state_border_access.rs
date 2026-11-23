@@ -434,6 +434,8 @@ fn governance_doctrine_checks_access_after_all_amani_assignments_are_removed() {
         }
         let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
         assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(FORMER));
+        sim.game.phase =
+            c6_sim::model::Phase::WorldCongress(c6_sim::congress::VotingSession::Regular);
         sim.game.systems.congress.session = Some(Session {
             opened: sim.game.turn,
             participants: vec![FORMER, RIVAL],

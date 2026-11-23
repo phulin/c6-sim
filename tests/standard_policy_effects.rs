@@ -20,7 +20,8 @@ fn simulator() -> Simulator {
     let p = game.players.get_mut(PlayerId(0)).unwrap();
     p.government = "democracy".into();
     p.government_history = c6_sim::government::initial_history(&p.government);
-    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &p.government);
+    p.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&rules, &p.government);
     p.civics.extend(rules.civics.keys().cloned());
     Simulator { rules, game }
 }
@@ -185,6 +186,7 @@ fn rabblerousing_refunds_only_matching_successful_diplomatic_victory_reductions(
         .get_mut(target)
         .unwrap()
         .diplomatic_victory_points = 5;
+    sim.game.phase = c6_sim::model::Phase::WorldCongress(c6_sim::congress::VotingSession::Regular);
     sim.game.systems.congress.session = Some(congress::Session {
         opened: sim.game.turn,
         participants: vec![actor, target, other],

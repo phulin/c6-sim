@@ -31,6 +31,10 @@ impl PlayerView<'_> {
         if !self.is_alive() {
             return Ok(out);
         }
+        if matches!(self.game.phase, crate::model::Phase::WorldCongress(_)) {
+            out.families.extend(self.required_congress_options());
+            return Ok(out);
+        }
         let units = ordered_units(self);
         let cities = ordered_cities(self);
         add_primitives(self, &units, &cities, &mut out)?;

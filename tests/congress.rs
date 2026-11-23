@@ -50,6 +50,7 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     (r, g)
 }
 fn session(g: &mut Game, resolution: Resolution) {
+    g.phase = Phase::WorldCongress(VotingSession::Regular);
     g.systems.congress.session = Some(Session {
         opened: g.turn,
         participants: vec![PlayerId(0), PlayerId(1), PlayerId(2)],
@@ -64,8 +65,9 @@ fn act(r: &Ruleset, g: &mut Game, actor: u32, cmd: Command) {
     c::validate(r, g, PlayerId(actor), &cmd).unwrap();
     c::apply(r, g, PlayerId(actor), cmd);
     if proposing {
-        g.turn = g.systems.congress.competitions.last().unwrap().opens;
+        g.turn += 1;
         c::on_round(r, g);
+        assert!(c::open_voting(r, g, &mut Vec::new()));
     }
 }
 fn vote(r: &Ruleset, g: &mut Game, actor: u32, side: Side, target: Target, votes: u32) {
@@ -301,6 +303,7 @@ fn checked_ballots_use_current_favor_and_settle_in_agenda_order() {
     assert_eq!(
         congress_events(report.events),
         [
+            "Congress ballot recorded",
             "Congress enacted DiplomaticVictory A Player(PlayerId(0))",
             "Congress enacted MercenaryCompanies B Currency(\"gold\")",
         ]
@@ -382,7 +385,8 @@ fn deterministic_ties_expiry_and_pure_legal_space() {
     g.turn = 30;
     c::on_round(&r, &mut g);
     assert_eq!(combat_modifier(&g, "melee"), 0);
-    assert!(g.systems.congress.session.is_some());
+    assert!(g.systems.congress.session.is_none());
+    assert!(c::open_voting(&r, &mut g, &mut Vec::new()));
 }
 #[test]
 fn tied_ordinary_ballots_use_percentage_then_pre_refund_favor_then_player_id() {
@@ -499,6 +503,7 @@ fn aid_requires_proposal_and_invitation_and_conserves_gold() {
         );
     }
     assert!(g.systems.congress.competitions[0].resolved); // tie rejects; no silent enrollment
+    g.turn += 16;
     c::disaster(&mut g, PlayerId(0));
     act(
         &r,
@@ -624,8 +629,9 @@ fn military_emergency_preserves_capture_and_sponsorship_requirements() {
     assert_eq!(game.systems.congress.opportunities.len(), 1);
 
     let request = Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
+    game.world.era = Era::Classical;
     assert!(c::validate(&rules, &game, victim, &request).is_err());
-    game.systems.congress.last_session = 1;
+    game.world.era = Era::Medieval;
     assert!(c::validate(&rules, &game, third_party, &request).is_err());
     game.players.get_mut(victim).unwrap().diplomatic_favor = 0;
     assert!(c::validate(&rules, &game, victim, &request).is_err());
@@ -848,4 +854,237 @@ fn active_building_bans_block_construction_choices_until_expiry() {
             }
         }
     }
+}
+
+#[test]
+fn special_voting_uses_the_round_boundary_and_defers_a_due_regular_session() {
+    let (rules, mut game) = fixture();
+    let actors = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    game.turn = 29;
+    for (_, player) in game.players.iter_mut() {
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let propose = |opportunity| {
+        EngineCommand::System(SystemCommand::Congress(Command::Emergency(
+            EmergencyCommand::Propose { opportunity },
+        )))
+    };
+    c::disaster(&mut sim.game, actors[0]);
+    sim.execute(actors[0], propose(0)).unwrap();
+    for actor in actors {
+        sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    }
+    assert_eq!(sim.game.turn, 30);
+    assert_eq!(sim.game.phase, Phase::Decisions);
+    assert!(sim.game.systems.congress.competitions.is_empty());
+    let pending = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &pending).unwrap();
+
+    // A repeated request joins the pending agenda, as does a distinct request.
+    c::disaster(&mut sim.game, actors[0]);
+    sim.execute(actors[0], propose(1)).unwrap();
+    let unit = sim.game.players.get(actors[0]).unwrap().units[0];
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::ZERO;
+    sim.execute(actors[0], EngineCommand::EndTurn).unwrap();
+    c::disaster(&mut sim.game, actors[1]);
+    sim.execute(actors[1], propose(2)).unwrap();
+    sim.execute(actors[1], EngineCommand::EndTurn).unwrap();
+    c::disaster(&mut sim.game, actors[2]);
+    sim.execute(actors[2], EngineCommand::EndTurn).unwrap();
+    assert_eq!(sim.game.turn, 30);
+    assert_eq!(sim.game.active_player, actors[0]);
+    assert_eq!(
+        sim.game.phase,
+        Phase::WorldCongress(VotingSession::Special { agenda: vec![0, 1] })
+    );
+    assert!(sim.game.systems.congress.session.is_none());
+    assert_eq!(sim.game.systems.congress.competitions.len(), 2);
+    assert_eq!(
+        sim.game.units.get(unit).unwrap().movement,
+        c6_sim::MovementPoints::ZERO
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    for sim in [&mut sim, &mut replay] {
+        let before = sim.game.rng.clone();
+        let favor = sim.game.players.get(actors[0]).unwrap().diplomatic_favor;
+        let vote = |competition| {
+            EngineCommand::System(SystemCommand::Congress(Command::Emergency(
+                EmergencyCommand::Respond {
+                    competition,
+                    join: true,
+                },
+            )))
+        };
+        let view = sim.player_view().unwrap();
+        let space = view.action_space().unwrap();
+        assert!(!space.contains(&propose(3)));
+        assert!(!view.allows(&propose(3)).unwrap());
+        assert!(!view.allows(&EngineCommand::EndTurn).unwrap());
+        assert!(sim.validate(actors[0], &propose(3)).is_err());
+        assert!(sim.execute(actors[0], EngineCommand::EndTurn).is_err());
+        sim.execute(actors[0], vote(1)).unwrap();
+        sim.execute(actors[1], vote(0)).unwrap();
+        sim.execute(actors[2], vote(0)).unwrap();
+        assert_eq!(sim.game.active_player, actors[2]);
+        assert_eq!(sim.game.rng, before);
+        assert_eq!(
+            sim.game.players.get(actors[0]).unwrap().diplomatic_favor,
+            favor
+        );
+        assert!(
+            sim.game
+                .systems
+                .congress
+                .competitions
+                .iter()
+                .all(|c| !c.started)
+        );
+        sim.execute(actors[2], vote(1)).unwrap();
+        assert_eq!(sim.game.turn, 31);
+        assert_eq!(sim.game.phase, Phase::Decisions);
+        assert_eq!(sim.game.active_player, actors[0]);
+        assert!(
+            sim.game
+                .systems
+                .congress
+                .competitions
+                .iter()
+                .all(|c| c.started && c.deadline == 61)
+        );
+        for actor in actors {
+            sim.execute(actor, EngineCommand::EndTurn).unwrap();
+        }
+        assert_eq!(sim.game.turn, 31);
+        assert_eq!(sim.game.phase, Phase::WorldCongress(VotingSession::Regular));
+        let abstain =
+            |agenda| EngineCommand::System(SystemCommand::Congress(Command::Abstain { agenda }));
+        for actor in actors {
+            for ballot in c::ballot_options(&sim.rules, &sim.game, actor) {
+                sim.execute(actor, abstain(ballot.agenda)).unwrap();
+            }
+        }
+        assert_eq!(sim.game.turn, 32);
+        assert_eq!(sim.game.active_player, actors[0]);
+        assert_eq!(sim.game.phase, Phase::Decisions);
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn special_session_request_gate_is_unscaled_and_uses_the_actual_opening_turn() {
+    for speed in [
+        GameSpeed::Online,
+        GameSpeed::Quick,
+        GameSpeed::Standard,
+        GameSpeed::Epic,
+        GameSpeed::Marathon,
+    ] {
+        let (rules, mut game) = fixture_with_speed(speed);
+        let recipient = PlayerId(0);
+        game.turn = 14;
+        c::disaster(&mut game, recipient);
+        let proposal = |opportunity| Command::Emergency(EmergencyCommand::Propose { opportunity });
+        assert!(c::validate(&rules, &game, recipient, &proposal(0)).is_err());
+        game.turn = 15;
+        game.world.era = Era::Classical;
+        assert!(c::validate(&rules, &game, recipient, &proposal(0)).is_err());
+        game.world.era = Era::Medieval;
+        assert!(c::validate(&rules, &game, recipient, &proposal(0)).is_ok());
+        act(&rules, &mut game, 0, proposal(0));
+        let opening = game.turn;
+        assert_eq!(opening, 16);
+        for actor in [1, 2] {
+            act(
+                &rules,
+                &mut game,
+                actor,
+                Command::Emergency(EmergencyCommand::Respond {
+                    competition: 0,
+                    join: true,
+                }),
+            );
+        }
+        let duration = match speed {
+            GameSpeed::Online => 20,
+            GameSpeed::Quick => 25,
+            GameSpeed::Standard => 30,
+            GameSpeed::Epic => 40,
+            GameSpeed::Marathon => 60,
+        };
+        assert_eq!(
+            game.systems.congress.competitions[0].deadline,
+            opening + duration + 1
+        );
+        c::disaster(&mut game, recipient);
+        assert!(c::validate(&rules, &game, recipient, &proposal(1)).is_ok());
+        game.turn = opening + 15;
+        c::disaster(&mut game, PlayerId(1));
+        assert!(c::validate(&rules, &game, PlayerId(1), &proposal(2)).is_err());
+        game.turn += 1;
+        assert!(c::validate(&rules, &game, PlayerId(1), &proposal(2)).is_ok());
+    }
+}
+
+#[test]
+fn old_snapshot_preserves_normal_activations_and_previously_cast_ballots() {
+    let (rules, mut game) = fixture();
+    let actors = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    game.turn = 30;
+    for (_, player) in game.players.iter_mut() {
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    session(&mut game, Resolution::DiplomaticVictory);
+    game.systems.congress.last_session = game.turn;
+    vote(&rules, &mut game, 0, Side::A, Target::Player(actors[0]), 2);
+    game.phase = Phase::Decisions;
+    let sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let mut old: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let congress = old["game"]["systems"]["congress"].as_object_mut().unwrap();
+    for field in [
+        "regular_clock",
+        "last_special_session",
+        "pending_session",
+        "queued_emergencies",
+    ] {
+        congress.remove(field);
+    }
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &old.to_string()).unwrap();
+    assert_eq!(sim.game.active_player, actors[1]);
+    assert_eq!(sim.game.phase, Phase::Decisions);
+    assert_eq!(
+        sim.game.players.get(actors[0]).unwrap().diplomatic_favor,
+        990
+    );
+    let abstain = EngineCommand::System(SystemCommand::Congress(Command::Abstain { agenda: 0 }));
+    assert!(sim.validate(actors[1], &abstain).is_err());
+    sim.execute(actors[1], EngineCommand::EndTurn).unwrap();
+    sim.execute(actors[2], EngineCommand::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, actors[1]);
+    assert_eq!(sim.game.turn, 30);
+    assert_eq!(sim.game.phase, Phase::WorldCongress(VotingSession::Regular));
+    assert_eq!(
+        sim.game.systems.congress.session.as_ref().unwrap().agenda[0]
+            .ballots
+            .len(),
+        1
+    );
+    sim.execute(actors[1], abstain.clone()).unwrap();
+    sim.execute(actors[2], abstain).unwrap();
+    assert_eq!(sim.game.active_player, actors[0]);
+    assert_eq!(sim.game.turn, 31);
+    assert!(sim.game.systems.congress.session.is_none());
+    assert_eq!(sim.game.systems.congress.history.len(), 1);
+    assert_eq!(
+        sim.game.players.get(actors[0]).unwrap().diplomatic_favor,
+        990
+    );
 }

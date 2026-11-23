@@ -524,7 +524,7 @@ mod tests {
     }
 
     fn add_congress_decisions(sim: &mut Simulator) {
-        use crate::congress::{Agenda, Competition, EmergencyKind, Resolution, Session};
+        use crate::congress::{Agenda, Resolution, Session, VotingSession};
 
         let actor = sim.game.active_player;
         let rival = PlayerId(1);
@@ -532,6 +532,7 @@ mod tests {
         player.diplomatic_favor = 60;
         player.gold = 500;
         let turn = sim.game.turn;
+        sim.game.phase = crate::model::Phase::WorldCongress(VotingSession::Regular);
         let congress = &mut sim.game.systems.congress;
         congress.session = Some(Session {
             opened: turn,
@@ -549,23 +550,6 @@ mod tests {
                 },
             ],
         });
-        for started in [false, true] {
-            congress.competitions.push(Competition {
-                kind: EmergencyKind::Aid { victim: rival },
-                invited: vec![actor],
-                responses: started.then_some((actor, true)).into_iter().collect(),
-                scores: Default::default(),
-                deadline: turn + 10,
-                started,
-                resolved: false,
-                ballots: Default::default(),
-                opens: turn,
-                announced: started,
-                last_scored_turn: turn,
-                away_turns: 0,
-                previous_open_borders: Default::default(),
-            });
-        }
     }
 
     #[test]
@@ -616,12 +600,6 @@ mod tests {
         }
 
         let order = |command| Command::System(SystemCommand::Congress(command));
-        let aid = |gold| {
-            order(Vote::Emergency(EmergencyCommand::SendAid {
-                competition: 1,
-                gold,
-            }))
-        };
         for (command, allowed) in [
             (order(Vote::Abstain { agenda: 1 }), true),
             (order(Vote::Abstain { agenda: 2 }), false),
@@ -658,36 +636,24 @@ mod tests {
                     approve: true,
                     votes: 3,
                 })),
-                true,
+                false,
             ),
             (
-                order(Vote::Emergency(EmergencyCommand::Vote {
+                order(Vote::Emergency(EmergencyCommand::SendAid {
                     competition: 1,
-                    approve: true,
-                    votes: 3,
+                    gold: 237,
                 })),
                 false,
             ),
-            (aid(237), true),
-            (aid(0), false),
-            (aid(501), false),
+            (Command::EndTurn, false),
         ] {
             assert_eq!(view.allows(&command).unwrap(), allowed, "{command:?}");
             assert_eq!(actions.contains(&command), allowed, "{command:?}");
         }
-
-        sim.game.players.get_mut(PlayerId(1)).unwrap().gold = i32::MAX;
-        let view = sim.player_view().unwrap();
-        assert!(view.allows(&aid(237)).unwrap());
-        assert_eq!(
-            serde_json::to_value(view.congress_options()).unwrap(),
-            serde_json::to_value(families).unwrap()
-        );
-        assert!(sim.validate(actor, &aid(237)).is_err());
     }
 
     #[test]
-    fn required_spy_escape_matches_family_draws_alone_and_with_congress() {
+    fn congress_voting_defers_an_unanswered_spy_escape() {
         use crate::{
             espionage::{MissionState, Spy},
             model::Unit,
@@ -735,8 +701,12 @@ mod tests {
             }
             let view = sim.player_view().unwrap();
             let actions = view.action_space().unwrap();
-            assert!(view.obligations().contains(&escape));
-            assert_eq!(view.obligations().len(), 1 + usize::from(with_congress));
+            let expected = if with_congress {
+                Obligation::Congress
+            } else {
+                escape.clone()
+            };
+            assert_eq!(view.obligations(), &[expected]);
             let mut saw_escape = false;
             let mut saw_congress = false;
             for seed in 0..48 {
@@ -749,7 +719,7 @@ mod tests {
                 assert_eq!(actions.sample(&mut expected_rng), Some(order));
                 assert_eq!(borrowed.rng, expected_rng);
             }
-            assert!(saw_escape);
+            assert_eq!(saw_escape, !with_congress);
             assert_eq!(saw_congress, with_congress);
         }
     }
@@ -766,7 +736,6 @@ mod tests {
         let (mut sim, city) = first_city();
         let actor = sim.game.active_player;
         let rival = PlayerId(1);
-        add_congress_decisions(&mut sim);
         sim.game.world.era = Era::Classical;
         let era = sim.game.systems.environment.eras.entry(actor).or_default();
         era.pending_dedication = true;
@@ -783,7 +752,6 @@ mod tests {
 
         let needs = [
             Obligation::Defection(city),
-            Obligation::Congress,
             Obligation::Dedication,
             Obligation::Research,
             Obligation::Civic,
@@ -831,7 +799,7 @@ mod tests {
             assert_eq!(actions.contains(&order), allowed, "{order:?}");
         }
 
-        let mut selected = [false; 6];
+        let mut selected = [false; 5];
         for seed in 0..64 {
             let mut policy = RandomPolicy::with_budget(seed, 0);
             let order = policy.choose_stock_view(&view).unwrap().unwrap();

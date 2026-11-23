@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 const MAX_SEGMENTS_PER_ACTIVATION: usize = 64;
 
 fn blocked(rules: &Ruleset, game: &Game) -> bool {
-    game.phase == Phase::Finished
+    game.phase != Phase::Decisions
         || game.world.winner.is_some()
         || actions::blocking_obligations(rules, game, game.active_player)
             .next()

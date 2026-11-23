@@ -845,6 +845,7 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
 fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
     use c6_sim::congress::{EmergencyCommand, EmergencyKind};
     let (rules, mut g, p, c) = fixture();
+    g.turn = 15;
     let center = g.cities.get(c).unwrap().plot;
     g.board.get_mut(center).unwrap().river = true;
     g.board.get_mut(center).unwrap().feature = Some(Feature::Floodplains);
@@ -875,8 +876,7 @@ fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
         .unwrap();
     let proposal = c6_sim::congress::Command::Emergency(EmergencyCommand::Propose { opportunity });
     assert!(c6_sim::congress::validate(&rules, &g, p, &proposal).is_err());
-    g.systems.congress.last_session = 1;
-    g.systems.congress.last_any_session = 1;
+    g.world.era = Era::Medieval;
     assert!(c6_sim::congress::validate(&rules, &g, p, &proposal).is_ok());
 
     let (_, mut empty, _, _) = fixture();

@@ -709,7 +709,8 @@ mod tests {
         let player = sim.game.players.get_mut(actor).unwrap();
         player.free_configuration = true;
         player.diplomatic_favor = 1000;
-        sim.game.systems.congress.last_session = 1;
+        sim.game.turn = 15;
+        sim.game.world.era = crate::model::Era::Medieval;
         congress::disaster(&mut sim.game, actor);
 
         let before = sim.game.rng.clone();

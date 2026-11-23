@@ -39,6 +39,7 @@ fn fixture() -> (Ruleset, Game) {
     (rules, game)
 }
 fn session(game: &mut Game, resolution: Resolution) {
+    game.phase = Phase::WorldCongress(c6_sim::congress::VotingSession::Regular);
     game.systems.congress.session = Some(Session {
         opened: game.turn,
         participants: vec![ACTOR, PlayerId(1), PlayerId(2)],
@@ -59,10 +60,12 @@ fn vote(rules: &Ruleset, game: &mut Game, actor: PlayerId, side: Side, target: T
     congress::apply(rules, game, actor, command);
 }
 fn enact(rules: &Ruleset, game: &mut Game, resolution: Resolution, target: Target, side: Side) {
+    let normal_actor = game.active_player;
     session(game, resolution);
     for actor in [ACTOR, PlayerId(1), PlayerId(2)] {
         vote(rules, game, actor, side, target.clone());
     }
+    game.active_player = normal_actor;
 }
 fn city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     let id = game.cities.insert(City {

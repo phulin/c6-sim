@@ -107,11 +107,12 @@ fn vote(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: c::Command) 
 
 /// Find this category via ordinary scheduling.
 fn open_session_for(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
+    let initial = game.clone();
     for seed in 0..256 {
-        game.systems.congress.session = None;
-        game.systems.congress.last_session = 0;
+        *game = initial.clone();
         game.rng.gameplay = c6_sim::rng::Rng::new(seed);
         c::on_round(rules, game);
+        assert!(c::open_voting(rules, game, &mut Vec::new()));
         if game
             .systems
             .congress
@@ -171,8 +172,10 @@ fn approve_competition(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
 }
 
 fn start(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
+    let normal_actor = game.active_player;
     open_session_for(rules, game, kind);
     approve_competition(rules, game, kind);
+    game.active_player = normal_actor;
     assert_eq!(
         game.systems.congress.scored.last().unwrap().members,
         [PlayerId(0), PlayerId(1), PlayerId(2)]
@@ -235,6 +238,7 @@ fn every_ordinary_category_schedules_and_waits_for_external_ballots() {
     game.world.era = Era::Industrial;
     game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
     c::on_round(&rules, &mut game);
+    assert!(c::open_voting(&rules, &mut game, &mut Vec::new()));
     assert!(
         game.systems
             .congress
@@ -322,6 +326,8 @@ fn competition_awards_on_the_round_before_the_next_regular_session() {
 
         game.turn += 1;
         c::on_round(&rules, &mut game);
+        assert!(game.systems.congress.session.is_none());
+        assert!(c::open_voting(&rules, &mut game, &mut Vec::new()));
         assert_eq!(
             game.systems.congress.session.as_ref().unwrap().opened,
             opened + interval
@@ -338,6 +344,7 @@ fn authored_agenda_and_late_ballots_respect_the_competition_cutoff() {
     let (rules, mut game) = fixture();
     let opened = game.turn;
     let kind = ScoredKind::WorldGames;
+    game.phase = Phase::WorldCongress(c6_sim::congress::VotingSession::Regular);
     game.systems.congress.session = Some(Session {
         opened,
         participants: vec![PlayerId(0)],
@@ -358,6 +365,7 @@ fn authored_agenda_and_late_ballots_respect_the_competition_cutoff() {
     assert!(no_calendar.systems.congress.scored.is_empty());
     no_calendar.turn += 1;
     c::on_round(&rules, &mut no_calendar);
+    assert!(c::open_voting(&rules, &mut no_calendar, &mut Vec::new()));
     assert!(no_calendar.systems.congress.session.is_some());
 
     late.turn = opened + 29;
@@ -371,6 +379,7 @@ fn authored_agenda_and_late_ballots_respect_the_competition_cutoff() {
     ));
     late.turn += 1;
     c::on_round(&rules, &mut late);
+    assert!(c::open_voting(&rules, &mut late, &mut Vec::new()));
     assert_eq!(
         late.systems.congress.session.as_ref().unwrap().opened,
         late.turn
@@ -380,6 +389,7 @@ fn authored_agenda_and_late_ballots_respect_the_competition_cutoff() {
 #[test]
 fn rejection_and_unanswered_ballots_never_enroll_or_start() {
     let (rules, mut game) = fixture();
+    game.phase = Phase::WorldCongress(c6_sim::congress::VotingSession::Regular);
     game.systems.congress.session = Some(Session {
         opened: game.turn,
         participants: vec![PlayerId(0), PlayerId(1)],
@@ -704,6 +714,7 @@ fn nobel_physics_resources_and_literature_prices_apply_to_real_domains() {
         income + 2
     );
 
+    game.turn += 1;
     start(&rules, &mut game, ScoredKind::NobelLiterature);
     let price = c6_sim::rock_bands::purchase_cost(&rules, &game, actor);
     c::on_gp_points(&mut game, actor, Class::Writer, 100);

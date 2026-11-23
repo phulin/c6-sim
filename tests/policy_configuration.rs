@@ -986,6 +986,7 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
     for (_, p) in s.game.players.iter_mut() {
         p.diplomatic_favor = 1000;
     }
+    s.game.phase = c6_sim::model::Phase::WorldCongress(c6_sim::congress::VotingSession::Regular);
     s.game.systems.congress.session = Some(Session {
         opened: s.game.turn,
         participants: vec![A, PlayerId(1)],
@@ -1004,6 +1005,7 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
         c::validate(&s.rules, &s.game, actor, &vote).unwrap();
         c::apply(&s.rules, &mut s.game, actor, vote);
     }
+    s.game.active_player = A;
     assert_eq!(
         ordinary_content::policy_slots(&s.rules, &s.game, A).unwrap(),
         [1, 1, 0, 1]

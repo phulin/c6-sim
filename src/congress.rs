@@ -49,6 +49,30 @@ pub struct Session {
     pub agenda: Vec<Agenda>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VotingSession {
+    Regular,
+    Special { agenda: Vec<usize> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum SessionKind {
+    Regular,
+    Special,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct PendingSession {
+    turn: u32,
+    kind: SessionKind,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct RegularClock {
+    counted_through: u32,
+    rounds: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Enactment {
     pub resolution: Resolution,
     pub side: Side,
@@ -59,6 +83,10 @@ pub struct Enactment {
 #[serde(default)]
 pub struct State {
     pub last_any_session: u32,
+    last_special_session: Option<u32>,
+    regular_clock: Option<RegularClock>,
+    pending_session: Option<PendingSession>,
+    queued_emergencies: Vec<PendingEmergency>,
     pub scored: Vec<ScoredCompetition>,
     pub(crate) last_favor_round: Option<u32>,
     pub(crate) favor_snapshots: BTreeMap<PlayerId, FavorSnapshot>,
@@ -159,7 +187,9 @@ fn majors(game: &Game) -> Vec<PlayerId> {
         .collect()
 }
 pub fn ballot_options(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<BallotOptions> {
-    let Some(s) = &game.systems.congress.session else {
+    let (Phase::WorldCongress(VotingSession::Regular), Some(s)) =
+        (&game.phase, &game.systems.congress.session)
+    else {
         return vec![];
     };
     if !s.participants.contains(&actor) {
@@ -182,14 +212,24 @@ pub fn ballot_options(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Ball
         .collect()
 }
 pub fn pending_decision(game: &Game, actor: PlayerId) -> Option<String> {
-    if let Some(s) = game.systems.congress.session.as_ref()
-        && s.participants.contains(&actor)
-        && s.agenda.iter().any(|a| !a.ballots.contains_key(&actor))
-    {
-        return Some("World Congress ballot: vote with explicit option/target or abstain".into());
+    match &game.phase {
+        Phase::WorldCongress(VotingSession::Regular) => game
+            .systems
+            .congress
+            .session
+            .as_ref()
+            .is_some_and(|s| {
+                s.participants.contains(&actor)
+                    && s.agenda.iter().any(|a| !a.ballots.contains_key(&actor))
+            })
+            .then(|| "World Congress ballot: vote with explicit option/target or abstain".into()),
+        Phase::WorldCongress(VotingSession::Special { agenda }) => {
+            emergency_pending(game, actor, agenda)
+        }
+        _ => None,
     }
-    emergency_pending(game, actor)
 }
+
 pub fn is_required(cmd: &Command) -> bool {
     matches!(
         cmd,
@@ -231,6 +271,9 @@ pub(crate) fn prepare_ballot(
     cmd: &Command,
 ) -> Result<BallotPlan, String> {
     let player = living_major(game, actor)?;
+    if game.phase != Phase::WorldCongress(VotingSession::Regular) {
+        return Err("Regular Session voting is closed".into());
+    }
     let agenda = match cmd {
         Command::Vote { agenda, .. } | Command::Abstain { agenda } => *agenda,
         Command::Emergency(_) => unreachable!("only ordinary ballots are prepared"),
@@ -278,41 +321,53 @@ pub(crate) fn prepare_ballot(
 }
 
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
-    if let Command::Emergency(c) = cmd {
-        return match prepare_emergency(game, actor, &c) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![format!("rejected Congress emergency: {error}")],
-        };
-    }
-    match prepare_ballot(rules, game, actor, &cmd) {
-        Ok(plan) => plan.apply(rules, game),
-        Err(error) => vec![format!("rejected Congress ballot: {error}")],
-    }
+    let mut events = if let Command::Emergency(c) = cmd {
+        match prepare_emergency(game, actor, &c) {
+            Ok(plan) => plan.apply(game),
+            Err(error) => return vec![format!("rejected Congress emergency: {error}")],
+        }
+    } else {
+        match prepare_ballot(rules, game, actor, &cmd) {
+            Ok(plan) => plan.apply(game),
+            Err(error) => return vec![format!("rejected Congress ballot: {error}")],
+        }
+    };
+    advance_voting(rules, game, &mut events);
+    events
 }
 
 impl BallotPlan {
-    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    pub(crate) fn apply(self, game: &mut Game) -> Vec<String> {
         if let Some(ballot) = &self.ballot {
             game.players.get_mut(self.actor).unwrap().diplomatic_favor -= ballot.cost;
         }
         game.systems.congress.session.as_mut().unwrap().agenda[self.agenda]
             .ballots
             .insert(self.actor, self.ballot);
-        if session_complete(game) {
-            resolve(rules, game)
-        } else {
-            vec!["Congress ballot recorded".into()]
+        vec!["Congress ballot recorded".into()]
+    }
+}
+
+/// Publish the next unanswered voter, or resolve the complete session.
+pub(crate) fn advance_voting(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
+    let Phase::WorldCongress(_) = game.phase else {
+        return;
+    };
+    if let Some(next) = majors(game)
+        .into_iter()
+        .find(|&actor| pending_decision(game, actor).is_some())
+    {
+        game.active_player = next;
+        return;
+    }
+    if let Phase::WorldCongress(session) = std::mem::take(&mut game.phase) {
+        match session {
+            VotingSession::Regular => events.extend(resolve(rules, game)),
+            VotingSession::Special { agenda } => resolve_special(game, agenda, events),
         }
     }
 }
-fn session_complete(game: &Game) -> bool {
-    game.systems.congress.session.as_ref().is_some_and(|s| {
-        s.participants
-            .iter()
-            .filter(|p| game.players.get(**p).is_some_and(|p| p.alive))
-            .all(|p| s.agenda.iter().all(|a| a.ballots.contains_key(p)))
-    })
-}
+
 fn regular_session_interval(game: &Game) -> u32 {
     match crate::environment::speed_percent(game) {
         50 => 20,
@@ -324,13 +379,127 @@ fn regular_session_interval(game: &Game) -> u32 {
     }
 }
 
-fn first_regular_session_turn(game: &Game) -> u32 {
+fn count_regular_round(game: &mut Game) -> u32 {
     let opening = game
         .world
         .start_era
         .opening_turn_at_speed_percent(crate::environment::speed_percent(game));
-    // The opening round counts as the first pass of the Congress clock.
-    opening.saturating_add(regular_session_interval(game).saturating_sub(1))
+    let state = &mut game.systems.congress;
+    let clock = state.regular_clock.get_or_insert_with(|| {
+        let rounds = if state.last_session > 0 {
+            game.turn.saturating_sub(state.last_session)
+        } else {
+            game.turn.saturating_sub(opening).saturating_add(1)
+        };
+        RegularClock {
+            counted_through: game.turn,
+            rounds,
+        }
+    });
+    clock.rounds = clock
+        .rounds
+        .saturating_add(game.turn.saturating_sub(clock.counted_through));
+    clock.counted_through = game.turn;
+    clock.rounds
+}
+
+fn select_session(game: &mut Game) {
+    if game.world.era < Era::Medieval {
+        return;
+    }
+    let regular_due = count_regular_round(game) >= regular_session_interval(game);
+    let state = &mut game.systems.congress;
+    if state
+        .pending_session
+        .is_some_and(|session| session.turn == game.turn)
+    {
+        return;
+    }
+    state.pending_session = None;
+    let kind = if state.session.is_some() {
+        SessionKind::Regular
+    } else if !state.queued_emergencies.is_empty()
+        || state
+            .competitions
+            .iter()
+            .any(|c| legacy_special_due(c, game.turn))
+    {
+        SessionKind::Special
+    } else if regular_due {
+        SessionKind::Regular
+    } else {
+        return;
+    };
+    state.pending_session = Some(PendingSession {
+        turn: game.turn,
+        kind,
+    });
+}
+
+/// Open voting at the close of the normal round. Empty agendas resolve inline.
+pub fn open_voting(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) -> bool {
+    if game.phase != Phase::Decisions {
+        return false;
+    }
+    let state = &mut game.systems.congress;
+    let kind = state
+        .pending_session
+        .take()
+        .filter(|pending| pending.turn == game.turn)
+        .map(|pending| pending.kind)
+        .or_else(|| {
+            // Older snapshots could be taken mid-round with the ballots already open.
+            if state.session.is_some() {
+                Some(SessionKind::Regular)
+            } else if state
+                .competitions
+                .iter()
+                .any(|c| c.announced && legacy_special_due(c, game.turn))
+            {
+                Some(SessionKind::Special)
+            } else {
+                None
+            }
+        });
+    match kind {
+        Some(SessionKind::Regular) => {
+            if state.session.is_none() {
+                let agenda = regular_agenda(rules, game);
+                if agenda.is_empty() {
+                    return false;
+                }
+                let participants = majors(game);
+                let state = &mut game.systems.congress;
+                state.regular_clock = Some(RegularClock {
+                    counted_through: game.turn,
+                    rounds: 0,
+                });
+                state.last_session = game.turn;
+                state.last_any_session = game.turn;
+                state.session = Some(Session {
+                    opened: game.turn,
+                    participants,
+                    agenda,
+                });
+            }
+            game.phase = Phase::WorldCongress(VotingSession::Regular);
+            events.push("World Congress session opened".into());
+        }
+        Some(SessionKind::Special) => {
+            let agenda = open_special(game);
+            if agenda.is_empty() {
+                return false;
+            }
+            let state = &mut game.systems.congress;
+            state.last_special_session = Some(game.turn);
+            state.last_any_session = game.turn;
+            game.phase = Phase::WorldCongress(VotingSession::Special { agenda });
+            events.push("Special Congress session opened".into());
+        }
+        None => return false,
+    }
+    advance_voting(rules, game, events);
+    true
 }
 
 fn next_regular_session_turn(game: &Game) -> Option<u32> {
@@ -596,6 +765,9 @@ fn award_round_favor(rules: &Ruleset, game: &mut Game) -> bool {
 }
 
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    if game.phase != Phase::Decisions {
+        return Vec::new();
+    }
     crate::environment::sample_carbon_round(game);
     let mut events = emergency_round(rules, game);
     let new_favor_round = award_round_favor(rules, game);
@@ -622,24 +794,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         crate::government::slots_changed(rules, game, actor, slots);
     }
     events.extend(scored_round(rules, game));
-    if session_complete(game) {
-        events.extend(resolve(rules, game));
-    }
-    let due = game.turn
-        >= next_regular_session_turn(game).unwrap_or_else(|| first_regular_session_turn(game));
-    if game.systems.congress.session.is_none() && due && game.world.era >= Era::Medieval {
-        let agenda = regular_agenda(rules, game);
-        if !agenda.is_empty() {
-            game.systems.congress.last_session = game.turn;
-            game.systems.congress.last_any_session = game.turn;
-            game.systems.congress.session = Some(Session {
-                opened: game.turn,
-                participants: majors(game),
-                agenda,
-            });
-            events.push("World Congress session opened".into());
-        }
-    }
+    select_session(game);
     if new_favor_round {
         score_nobel_peace_round(game);
     }
@@ -699,6 +854,58 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     out
 }
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    let state = &game.systems.congress;
+    if state
+        .regular_clock
+        .is_some_and(|clock| clock.counted_through > game.turn)
+        || state.pending_session.is_some_and(|session| {
+            session.turn != game.turn
+                || matches!(game.phase, Phase::WorldCongress(_))
+                || (session.kind == SessionKind::Special
+                    && state.queued_emergencies.is_empty()
+                    && !state
+                        .competitions
+                        .iter()
+                        .any(|c| legacy_special_due(c, game.turn)))
+        })
+        || state
+            .last_special_session
+            .is_some_and(|turn| turn > game.turn)
+    {
+        return Err("invalid pending World Congress timing".into());
+    }
+    let voting = match &game.phase {
+        Phase::WorldCongress(VotingSession::Regular) => {
+            if state.session.is_none() {
+                return Err("Regular Session voting requires an active agenda".into());
+            }
+            true
+        }
+        Phase::WorldCongress(VotingSession::Special { agenda }) => {
+            if state.session.is_some()
+                || agenda.is_empty()
+                || !agenda.windows(2).all(|pair| pair[0] < pair[1])
+                || agenda.iter().any(|&index| {
+                    state.competitions.get(index).is_none_or(|c| {
+                        !c.announced || c.started || c.resolved || c.opens != game.turn
+                    })
+                })
+            {
+                return Err("invalid Special Session voting agenda".into());
+            }
+            true
+        }
+        _ => false,
+    };
+    if voting
+        && (!game
+            .players
+            .get(game.active_player)
+            .is_some_and(is_living_major)
+            || pending_decision(game, game.active_player).is_none())
+    {
+        return Err("active Congress voter has no unanswered ballot".into());
+    }
     let price = VotePrice::for_game(game);
     if let Some(s) = &game.systems.congress.session {
         if s.opened > game.turn

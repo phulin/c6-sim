@@ -343,6 +343,7 @@ fn ordinary_favor_and_rejected_ballot_refunds_never_double() {
     let e = &mut game.systems.congress.competitions[0];
     e.started = false;
     e.responses.clear();
+    game.phase = Phase::WorldCongress(c::VotingSession::Special { agenda: vec![0] });
     game.players.get_mut(PlayerId(0)).unwrap().diplomatic_favor = 100;
     for (id, approve, votes) in [(0, true, 2), (1, false, 1), (2, false, 2)] {
         game.players.get_mut(PlayerId(id)).unwrap().diplomatic_favor = 100;

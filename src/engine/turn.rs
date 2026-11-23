@@ -107,11 +107,47 @@ pub(super) fn advance_after_activation(
     events: &mut Vec<String>,
     compiled: Option<&Compiled>,
 ) {
+    advance_sequence(rules, game, actor, false, events, compiled);
+}
+
+pub(super) fn advance_after_ballot(
+    rules: &Ruleset,
+    game: &mut Game,
+    events: &mut Vec<String>,
+    compiled: Option<&Compiled>,
+) {
+    let Phase::WorldCongress(_) = game.phase else {
+        return;
+    };
+    crate::congress::advance_voting(rules, game, events);
+    if game.phase == Phase::Decisions {
+        settle_semantic_effects(rules, game, events);
+        advance_sequence(rules, game, game.active_player, true, events, compiled);
+    }
+}
+
+fn advance_sequence(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    voting_finished: bool,
+    events: &mut Vec<String>,
+    compiled: Option<&Compiled>,
+) {
     let mut previous = actor;
+    let mut voting_finished = voting_finished;
     while !finish_if_no_surviving_majors(game, events) {
         let (next, round) =
             next_activation(game, previous).expect("a surviving major has an activation");
+        let round = round || voting_finished;
         let next = if round {
+            if !voting_finished && crate::congress::open_voting(rules, game, events) {
+                if matches!(game.phase, Phase::WorldCongress(_)) {
+                    return;
+                }
+                settle_semantic_effects(rules, game, events);
+            }
+            voting_finished = false;
             advance_round(rules, game, events);
             if finish_if_no_surviving_majors(game, events) {
                 return;

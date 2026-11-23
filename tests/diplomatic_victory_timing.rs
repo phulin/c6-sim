@@ -77,6 +77,12 @@ fn end_first_turn(sim: &mut Simulator, actor: PlayerId) -> Report {
 
 fn start_session(sim: &mut Simulator, resolutions: &[Resolution]) {
     sim.game.world.era = Era::Modern;
+    for actor in [A, B, C] {
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.research.selected = Some("mining".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    sim.game.phase = Phase::WorldCongress(congress::VotingSession::Regular);
     let congress = &mut sim.game.systems.congress;
     congress.last_session = sim.game.turn;
     congress.last_any_session = sim.game.turn;
@@ -118,18 +124,24 @@ fn closing_ballot_qualifies_two_majors_and_the_next_eligible_activation_wins() {
     start_session(&mut sim, &[Resolution::UrbanDevelopment]);
     for (actor, next) in [(A, B), (B, C)] {
         set_points(&mut sim, actor, 19);
-        ballot(
+        let report = ballot(
             &mut sim,
             actor,
             0,
             Some((Side::A, Target::District("campus".into()))),
         );
-        assert_eq!(end_first_turn(&mut sim, actor).next_player, Some(next));
+        assert_eq!(report.next_player, Some(next));
     }
     assert_eq!((points(&sim, A), points(&sim, B)), (19, 19));
+    let unit = sim.game.players.get(A).unwrap().units[0];
+    let origin = sim.game.units.get(unit).unwrap().plot;
+    let destination = sim.game.board.neighbors(origin)[0];
+    let unit_state = sim.game.units.get_mut(unit).unwrap();
+    unit_state.movement = MovementPoints::ZERO;
+    unit_state.standing_order = StandingOrder::MoveTo { destination };
 
     let report = ballot(&mut sim, C, 0, None);
-    assert_eq!(report.next_player, Some(C));
+    assert_eq!((report.round, report.next_player), (2, None));
     assert_eq!((points(&sim, A), points(&sim, B)), (20, 20));
     assert!(sim.game.systems.congress.session.is_none());
     assert_eq!(sim.game.systems.congress.history.len(), 1);
@@ -138,15 +150,6 @@ fn closing_ballot_qualifies_two_majors_and_the_next_eligible_activation_wins() {
         .map(|v| v.player)
         .collect();
     assert_eq!(eligible, [A, B]);
-
-    let unit = sim.game.players.get(A).unwrap().units[0];
-    let origin = sim.game.units.get(unit).unwrap().plot;
-    let destination = sim.game.board.neighbors(origin)[0];
-    let unit_state = sim.game.units.get_mut(unit).unwrap();
-    unit_state.movement = MovementPoints::ZERO;
-    unit_state.standing_order = StandingOrder::MoveTo { destination };
-    let report = end_first_turn(&mut sim, C);
-    assert_eq!((report.round, report.next_player), (2, None));
     assert_eq!(sim.game.active_player, A);
     assert!(matches!(
         sim.game.world.winner,
@@ -187,12 +190,11 @@ fn a_point_loss_later_in_the_same_congress_session_prevents_victory() {
         0,
         Some((Side::A, Target::District("campus".into()))),
     );
-    ballot(&mut sim, A, 1, None);
-    end_first_turn(&mut sim, A);
+    assert_eq!(ballot(&mut sim, A, 1, None).next_player, Some(B));
 
     ballot(&mut sim, B, 0, None);
-    ballot(&mut sim, B, 1, Some((Side::B, Target::Player(A))));
-    assert_eq!(end_first_turn(&mut sim, B).next_player, Some(C));
+    let report = ballot(&mut sim, B, 1, Some((Side::B, Target::Player(A))));
+    assert_eq!(report.next_player, Some(C));
     ballot(&mut sim, C, 0, None);
     let report = ballot(&mut sim, C, 1, Some((Side::B, Target::Player(A))));
     assert_eq!(
@@ -206,7 +208,7 @@ fn a_point_loss_later_in_the_same_congress_session_prevents_victory() {
     assert_eq!(points(&sim, A), 18);
     assert_eq!(sim.game.systems.congress.history.len(), 2);
     assert!(sim.game.systems.congress.session.is_none());
-    assert_eq!(end_first_turn(&mut sim, C).next_player, Some(A));
+    assert_eq!(report.next_player, Some(A));
     assert!(sim.game.world.winner.is_none());
 }
 
@@ -317,14 +319,7 @@ fn a_due_competition_pays_its_prizes_before_the_incoming_majors_victory_check() 
             sim.game.players.get(B).unwrap().diplomatic_favor,
             rival_favor + 50
         );
-        let new_session = sim.game.systems.congress.session.as_ref().unwrap();
-        assert_eq!(new_session.opened, 30);
-        assert!(
-            new_session
-                .agenda
-                .iter()
-                .all(|agenda| agenda.ballots.is_empty())
-        );
+        assert!(sim.game.systems.congress.session.is_none());
         assert_eq!(report.next_player, (!win).then_some(A));
         assert_eq!(sim.game.world.winner.is_some(), win);
     }

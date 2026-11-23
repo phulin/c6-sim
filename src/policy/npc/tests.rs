@@ -898,6 +898,7 @@ fn npc_mandatory_congress_uses_compound_representatives() {
     player.diplomatic_favor = 70;
     let center = PlotId(4 * sim.game.board.width + 5);
     let _unit = place_npc_unit(&mut sim, actor, center, "warrior", 100);
+    sim.game.phase = crate::model::Phase::WorldCongress(crate::congress::VotingSession::Regular);
     sim.game.systems.congress.session = Some(Session {
         opened: sim.game.turn,
         participants: vec![actor, rival],

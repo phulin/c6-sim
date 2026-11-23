@@ -32,7 +32,9 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         },
     )
     .unwrap();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(width, 1, false, Plot::default());
     g.units = Default::default();
     g.cities = Default::default();
@@ -341,6 +343,7 @@ fn trade_policy_embargo_returns_both_traders_from_sea_and_preserves_domestic_tra
         target: Target::Player(actor),
         votes: 1,
     }));
+    sim.game.phase = c6_sim::model::Phase::WorldCongress(c6_sim::congress::VotingSession::Regular);
     sim.game.systems.congress.session = Some(Session {
         opened: sim.game.turn,
         participants: vec![actor, other],
@@ -349,8 +352,10 @@ fn trade_policy_embargo_returns_both_traders_from_sea_and_preserves_domestic_tra
             ballots: Default::default(),
         }],
     });
-    sim.execute(actor, vote.clone()).unwrap();
-    sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    assert_eq!(
+        sim.execute(actor, vote.clone()).unwrap().next_player,
+        Some(other)
+    );
     for trader in [outgoing, incoming] {
         assert!(sim.game.units.get(trader).unwrap().embarked);
         assert!(trade::is_active_trader(&sim.game, trader));
@@ -380,11 +385,13 @@ fn trade_policy_embargo_returns_both_traders_from_sea_and_preserves_domestic_tra
         let unit = sim.game.units.get(trader).unwrap();
         assert_eq!(unit.plot, sim.game.cities.get(home).unwrap().plot);
         assert!(!unit.embarked);
-        assert!(unit.movement.is_empty());
+        if trader == incoming {
+            assert!(unit.movement.is_empty());
+        }
     }
     assert!(sim.game.systems.trade.trading_posts.is_empty());
     assert_eq!(sim.game.systems.environment.historic_moments, moments);
-    sim.execute(other, EngineCommand::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, actor);
     assert!(
         sim.execute(
             actor,

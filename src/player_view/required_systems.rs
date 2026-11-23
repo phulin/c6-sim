@@ -72,15 +72,22 @@ impl PlayerView<'_> {
     }
 
     fn congress_families(&self, required_only: bool) -> Vec<Family> {
-        if !self.can_offer_major_decisions() {
+        if !self.can_offer_congress_decisions() {
             return Vec::new();
         }
         congress::borrowed_decision_families(self.rules, self.game, self.actor, required_only)
     }
 
     pub(super) fn allows_congress(&self, order: &congress::Command) -> bool {
-        self.can_offer_major_decisions()
+        self.can_offer_congress_decisions()
             && congress::allows_order(self.rules, self.game, self.actor, order)
+    }
+
+    fn can_offer_congress_decisions(&self) -> bool {
+        self.is_alive()
+            && self.kind() == PlayerKind::Major
+            && (matches!(self.game.phase, crate::model::Phase::WorldCongress(_))
+                || self.can_offer_unit_orders())
     }
 
     /// Selectable Dedications for the active player's pending era decision.

@@ -522,18 +522,18 @@ fn nobel_peace_scores_net_sampled_balance_with_a_round_lag_and_respects_the_dead
         }],
     });
     congress::add_favor(&mut sim.game, OWNER, 40);
-    sim.execute(
+    sim.game.phase = c6_sim::model::Phase::WorldCongress(congress::VotingSession::Regular);
+    congress::apply(
+        &sim.rules,
+        &mut sim.game,
         OWNER,
-        Command::System(c6_sim::systems::SystemCommand::Congress(
-            congress::Command::Vote {
-                agenda: 0,
-                side: Side::A,
-                target: Target::Currency("gold".into()),
-                votes: 3,
-            },
-        )),
-    )
-    .unwrap();
+        congress::Command::Vote {
+            agenda: 0,
+            side: Side::A,
+            target: Target::Currency("gold".into()),
+            votes: 3,
+        },
+    );
     congress::add_favor(&mut sim.game, RIVAL, 90);
     assert_eq!(scores(&sim), [0, 0]);
     next_activation(&mut sim, OWNER);

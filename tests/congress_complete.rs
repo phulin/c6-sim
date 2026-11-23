@@ -26,7 +26,7 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (c6_sim::rules::Ruleset, Game) {
         },
     )
     .unwrap();
-    game.turn = 10;
+    game.turn = 15;
     game.world.era = Era::Modern;
     game.systems.congress.last_session = 1;
     game.systems.congress.last_any_session = 1;
@@ -44,8 +44,9 @@ fn command(rules: &c6_sim::rules::Ruleset, game: &mut Game, actor: u32, command:
     c::validate(rules, game, PlayerId(actor), &command).unwrap();
     c::apply(rules, game, PlayerId(actor), command);
     if proposing {
-        game.turn = game.systems.congress.competitions.last().unwrap().opens;
+        game.turn += 1;
         c::on_round(rules, game);
+        assert!(c::open_voting(rules, game, &mut Vec::new()));
     }
 }
 #[test]
@@ -178,7 +179,7 @@ fn special_ballot_price_bounds_and_refunds_follow_saved_speed() {
         saved_ballot.cost -= 1;
         assert!(Simulator::new(sim.rules.clone(), invalid).is_err());
         for state in [&mut sim, &mut replay] {
-            state.game.active_player = other;
+            assert_eq!(state.game.active_player, other);
             state.execute(other, ballot(true, 3)).unwrap();
             assert!(state.game.systems.congress.competitions[0].started);
             assert_eq!(
@@ -238,7 +239,11 @@ fn rejected_special_session_and_aid_commands_preserve_state() {
         approve: true,
         votes,
     };
-    assert_rejected(&game, vote(1, 1), "unknown emergency");
+    assert_rejected(
+        &game,
+        vote(1, 1),
+        "Special Session voting is closed for this emergency",
+    );
     assert_rejected(&game, vote(0, 0), "invalid or unaffordable emergency votes");
     assert_rejected(
         &game,
@@ -257,6 +262,7 @@ fn rejected_special_session_and_aid_commands_preserve_state() {
         );
     }
 
+    game.active_player = donor;
     let aid = |gold| EmergencyCommand::SendAid {
         competition: 0,
         gold,
@@ -378,6 +384,7 @@ fn aid_and_favor_use_the_same_sample_before_the_next_owner_activation() {
         );
     }
     game.systems.congress.competitions[0].deadline = game.turn + 2;
+    game.active_player = recipient;
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let member_favor = sim.game.players.get(member).unwrap().diplomatic_favor;
     c6_sim::environment::record_resource_burn(&mut sim.game, member, "coal", 2);
@@ -497,6 +504,7 @@ fn enact(
     target: Target,
     side: Side,
 ) {
+    game.phase = Phase::WorldCongress(c6_sim::congress::VotingSession::Regular);
     game.systems.congress.session = Some(Session {
         opened: game.turn,
         participants: vec![PlayerId(0), PlayerId(1), PlayerId(2)],
@@ -665,18 +673,21 @@ fn scheduled_special_session_never_supplies_policy_votes() {
     let proposal = c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
     c::validate(&rules, &game, PlayerId(0), &proposal).unwrap();
     c::apply(&rules, &mut game, PlayerId(0), proposal);
-    let opens = game.systems.congress.competitions[0].opens;
-    assert!(opens > game.turn);
+    assert!(game.systems.congress.competitions.is_empty());
     assert!(
         c::observe(&rules, &game, PlayerId(1))
             .invitations
             .is_empty()
     );
-    game.turn = opens;
+    game.turn += 1;
     c::on_round(&rules, &mut game);
+    assert!(
+        c::observe(&rules, &game, PlayerId(1))
+            .invitations
+            .is_empty()
+    );
+    assert!(c::open_voting(&rules, &mut game, &mut Vec::new()));
     assert_eq!(c::observe(&rules, &game, PlayerId(1)).invitations.len(), 1);
-    game.turn += 50;
-    c::on_round(&rules, &mut game);
     let competition = &game.systems.congress.competitions[0];
     assert!(!competition.started);
     assert!(competition.responses.is_empty());

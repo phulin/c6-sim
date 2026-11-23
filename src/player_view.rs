@@ -252,6 +252,12 @@ impl<'g> PlayerView<'g> {
     /// Check whether the player can attempt the command. Execution can reject
     /// an admitted command when it depends on facts outside the player's view.
     pub fn allows(&self, command: &Command) -> Result<bool, Error> {
+        if matches!(self.game.phase, Phase::WorldCongress(_)) {
+            return Ok(matches!(
+                command,
+                Command::System(SystemCommand::Congress(order)) if self.allows_congress(order)
+            ));
+        }
         match command {
             Command::SkipUnit { unit }
             | Command::FortifyUnit { unit }
@@ -441,7 +447,8 @@ impl<'g> PlayerView<'g> {
     }
 
     fn can_configure_government(&self) -> bool {
-        self.is_alive()
+        self.game.phase == Phase::Decisions
+            && self.is_alive()
             && self.kind() == PlayerKind::Major
             && !self.player.in_anarchy()
             && !self
@@ -460,11 +467,7 @@ impl<'g> PlayerView<'g> {
 
     fn city_economy_choices(&self, city: CityId) -> Option<CityEconomyChoices<'g>> {
         let choices = CityEconomyChoices::new(self.rules, self.game, self.actor, city)?;
-        (self.is_alive()
-            && blocking_obligations(self.rules, self.game, self.actor)
-                .next()
-                .is_none())
-        .then_some(choices)
+        (self.is_alive() && self.can_offer_unit_orders()).then_some(choices)
     }
 
     /// Selectable trade orders for one owned Trader, in advertisement order.
@@ -483,7 +486,7 @@ impl<'g> PlayerView<'g> {
     /// Selectable research commands for one tree, in direct, destination and
     /// cancellation order. Future Era choices follow the actor's disclosures.
     pub fn research_options(&self, kind: ResearchKind) -> Vec<Command> {
-        if self.is_alive() {
+        if self.game.phase == Phase::Decisions && self.is_alive() {
             self.research_choices().track(kind).collect()
         } else {
             Vec::new()
@@ -549,7 +552,8 @@ impl<'g> PlayerView<'g> {
     }
 
     fn navigation(&self, unit: UnitId) -> Option<Navigation<'g>> {
-        if !self.is_alive()
+        if self.game.phase != Phase::Decisions
+            || !self.is_alive()
             || self
                 .obligations()
                 .iter()
@@ -612,9 +616,10 @@ impl<'g> PlayerView<'g> {
     }
 
     fn can_offer_unit_orders(&self) -> bool {
-        blocking_obligations(self.rules, self.game, self.actor)
-            .next()
-            .is_none()
+        self.game.phase == Phase::Decisions
+            && blocking_obligations(self.rules, self.game, self.actor)
+                .next()
+                .is_none()
     }
 
     /// Selectable named promotions for one owned unit, in promotion tree order.
@@ -722,10 +727,7 @@ impl<'g> PlayerView<'g> {
     }
 
     fn can_offer_attacks(&self) -> bool {
-        self.is_alive()
-            && blocking_obligations(self.rules, self.game, self.actor)
-                .next()
-                .is_none()
+        self.is_alive() && self.can_offer_unit_orders()
     }
 
     /// Defensive strike targets for one owned City Center or fortified district.
@@ -810,7 +812,8 @@ impl<'g> PlayerView<'g> {
 
     /// End Turn requires resolved obligations and a valid turn transition.
     pub fn can_end_turn(&self) -> bool {
-        self.is_alive()
+        self.game.phase == Phase::Decisions
+            && self.is_alive()
             && self.obligations().is_empty()
             && preflight_end_turn(self.rules, self.game, self.actor).is_ok()
     }
@@ -850,7 +853,8 @@ impl<'g> PlayerView<'g> {
     }
 
     fn can_offer_founding(&self) -> bool {
-        self.is_alive()
+        self.game.phase == Phase::Decisions
+            && self.is_alive()
             && self.kind() == PlayerKind::Major
             && !self
                 .obligations()
