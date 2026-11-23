@@ -30,7 +30,8 @@ fn simulator() -> Simulator {
     .unwrap();
     Simulator::new(rules, game).unwrap()
 }
-fn reject(mut change: impl FnMut(&mut Value)) {
+#[track_caller]
+fn reject(change: impl FnOnce(&mut Value)) {
     let sim = simulator();
     let mut value: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
     change(&mut value);
@@ -89,7 +90,7 @@ fn malformed_membership_and_dangling_references_rejected() {
     reject(|v| v["game"]["players"]["slots"][0]["research"]["overflow"] = (-1).into());
     reject(|v| v["game"]["players"]["slots"][0]["research"]["additional_completions"] = 1.into());
     reject(|v| {
-        v["game"]["players"]["slots"][0]["boosted_civics"] = serde_json::json!(["future_civic"])
+        v["game"]["players"]["slots"][0]["boosted_civics"] = serde_json::json!(["unknown_civic"])
     });
     reject(|v| {
         v["game"]["players"]["slots"][0]["research"]["investments"] =

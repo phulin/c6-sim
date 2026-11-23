@@ -11,6 +11,9 @@ use c6_sim::{
 };
 use std::sync::Arc;
 fn sim() -> Simulator {
+    sim_with_barbarians(false)
+}
+fn sim_with_barbarians(barbarians: bool) -> Simulator {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
         &rules,
@@ -19,7 +22,7 @@ fn sim() -> Simulator {
             height: 14,
             major_players: 2,
             city_states: 0,
-            barbarians: false,
+            barbarians,
             ..GameConfig::default()
         },
     )
@@ -380,20 +383,16 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
 }
 #[test]
 fn barbarian_attack_preserves_last_original_capital() {
-    let mut s = sim();
+    let mut s = sim_with_barbarians(true);
     let city = found(&mut s);
     let major = s.game.active_player;
-    let barbarian = PlayerId(1);
-    s.game.players.get_mut(barbarian).unwrap().kind = c6_sim::model::PlayerKind::Barbarian;
-    let attacker = s
+    let barbarian = s
         .game
         .players
-        .get(barbarian)
-        .unwrap()
-        .units
         .iter()
-        .copied()
-        .find(|id| s.game.units.get(*id).unwrap().kind == "warrior")
+        .find_map(|(id, player)| {
+            (player.kind == c6_sim::model::PlayerKind::Barbarian).then_some(id)
+        })
         .unwrap();
     let plot = s.game.cities.get(city).unwrap().plot;
     let adjacent = s
@@ -404,7 +403,21 @@ fn barbarian_attack_preserves_last_original_capital() {
         .find(|p| !s.game.units.iter().any(|(_, u)| u.plot == *p))
         .unwrap();
     s.game.board.get_mut(adjacent).unwrap().terrain = c6_sim::model::Terrain::Grassland;
-    s.game.units.get_mut(attacker).unwrap().plot = adjacent;
+    let attacker = s.game.units.insert(c6_sim::model::Unit {
+        owner: barbarian,
+        kind: "warrior".into(),
+        plot: adjacent,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    s.game
+        .players
+        .get_mut(barbarian)
+        .unwrap()
+        .units
+        .push(attacker);
     s.game.cities.get_mut(city).unwrap().hp = 1;
     s.game.active_player = barbarian;
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
@@ -432,7 +445,6 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
     let city = found(&mut s);
     let actor = s.game.active_player;
     let other = PlayerId(1);
-    s.game.players.get_mut(other).unwrap().kind = c6_sim::model::PlayerKind::CityState;
     let warrior = s
         .game
         .players
@@ -501,15 +513,14 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         c6_sim::MovementPoints::from_whole(0)
     );
     assert_eq!(s.game.units.get(purchased).unwrap().hp, 80);
-    s.execute(other, Command::EndTurn).unwrap();
+    finish_other_opening(&mut s);
     assert_eq!(
         s.game.units.get(warrior).unwrap().movement,
         c6_sim::MovementPoints::from_whole(base + 1)
     );
-    // The purchased unit is on ordinary friendly land, not an urban district.
-    assert_eq!(s.game.units.get(purchased).unwrap().hp, 95);
-    s.game.players.get_mut(actor)
-        .unwrap().free_configuration = true;
+    // The purchased unit missed readiness at the start of its creation turn.
+    assert_eq!(s.game.units.get(purchased).unwrap().hp, 80);
+    s.game.players.get_mut(actor).unwrap().free_configuration = true;
     configuration_fixture::select(&mut s, actor, &[]);
     assert_eq!(
         s.game.units.get(warrior).unwrap().movement,
@@ -529,4 +540,5 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         s.game.units.get(purchased).unwrap().movement,
         c6_sim::MovementPoints::from_whole(base)
     );
+    assert_eq!(s.game.units.get(purchased).unwrap().hp, 95);
 }

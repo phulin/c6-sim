@@ -1303,15 +1303,43 @@ fn sites_and_wonder_footprints_exclude_each_other() {
 #[test]
 fn sea_rise_removes_sites_and_releases_camp_units_without_a_reward() {
     let mut sim = blank();
-    barbarian(&mut sim.game);
+    let barbarians = barbarian(&mut sim.game);
     let camp = PlotId(100);
     let village = PlotId(101);
     npc::place_camp(&mut sim.game, camp).unwrap();
     npc::place_village(&mut sim.game, village).unwrap();
     npc::on_round(&sim.rules, &mut sim.game);
-    assert!(sim.game.systems.npc.units.values().any(|m| m.home == camp));
-    let actor = PlayerId(0);
-    let gold = sim.game.players.get(actor).unwrap().gold;
+    let camp_units: Vec<_> = sim
+        .game
+        .systems
+        .npc
+        .units
+        .iter()
+        .filter_map(|(&unit, memory)| (memory.home == camp).then_some(unit))
+        .collect();
+    assert!(!camp_units.is_empty());
+    let spawned = &sim.game.flow.pending_events;
+    assert_eq!(spawned.len(), camp_units.len());
+    assert!(spawned.iter().all(|event| matches!(
+        event,
+        c6_sim::engine::GameEvent::UnitCreated { actor, .. } if *actor == barbarians
+    )));
+    let major_rewards = |game: &Game| {
+        game.players
+            .iter()
+            .filter(|(_, player)| player.kind == PlayerKind::Major)
+            .map(|(id, player)| {
+                (
+                    id,
+                    player.gold,
+                    player.faith,
+                    player.era_score,
+                    player.units.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = major_rewards(&sim.game);
     sim.game.systems.environment.co2_per_point = 250_000;
     vegetation_fixture::neutral_climate(&mut sim.game);
     for plot in [camp, village] {
@@ -1325,11 +1353,15 @@ fn sea_rise_removes_sites_and_releases_camp_units_without_a_reward() {
     }
     sim.game.world.co2 = 1_250_000;
     c6_sim::environment::on_round(&sim.rules, &mut sim.game);
+    for plot in [camp, village] {
+        assert!(sim.game.systems.environment.hazards[&plot].submerged);
+    }
     assert!(!sim.game.world.camps.contains_key(&camp));
     assert!(!sim.game.systems.npc.villages.contains(&village));
     assert!(!sim.game.systems.npc.units.values().any(|m| m.home == camp));
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, gold);
-    assert!(sim.game.flow.pending_events.is_empty());
+    assert!(camp_units.iter().all(|&id| sim.game.units.contains(id)));
+    assert_eq!(major_rewards(&sim.game), before);
+    assert_eq!(sim.game.flow.pending_events.len(), camp_units.len());
     assert!(village_moments(&sim.game).is_empty());
 }
 

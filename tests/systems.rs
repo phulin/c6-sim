@@ -6,6 +6,9 @@ use c6_sim::{
     space_race::{EXPEDITION_DESTINATION, Expedition, SpaceRacePhase},
     systems::{self, SystemCommand},
 };
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
+
 fn fixture() -> (c6_sim::rules::Ruleset, Game) {
     let rules = stock_ruleset();
     let game = new_game(
@@ -197,9 +200,13 @@ fn legal_targets_do_not_reveal_hidden_foreign_cities() {
 }
 
 #[test]
-fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous() {
+fn passive_pressure_converts_a_one_population_city_and_spreads_in_source_order() {
+    use c6_sim::{religion, setup::GameSpeed};
+
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
+    let neighbor = PlayerId(1);
+    game.systems.environment.speed_percent = GameSpeed::Epic.percent();
     let holy = game.cities.insert(City {
         owner: actor,
         plot: PlotId(0),
@@ -207,7 +214,7 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
         ..City::default()
     });
     let target = game.cities.insert(City {
-        owner: PlayerId(1),
+        owner: neighbor,
         plot: PlotId(1),
         population: 1,
         ..City::default()
@@ -220,6 +227,7 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
     });
     game.cities.get_mut(holy).unwrap().districts.push(district);
     game.players.get_mut(actor).unwrap().cities.push(holy);
+    game.players.get_mut(neighbor).unwrap().cities.push(target);
     game.players.get_mut(actor).unwrap().faith = 20_000;
     let pantheon = SystemCommand::Religion(c6_sim::religion::Command::SelectPantheon {
         belief: "god_of_the_sea".into(),
@@ -249,9 +257,26 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
         1
     );
     systems::on_round(&rules, &mut game);
+    religion::on_player_turn(&rules, &mut game, neighbor);
+    assert!(
+        game.cities
+            .get(target)
+            .unwrap()
+            .religious_pressure
+            .is_empty()
+    );
+    religion::on_player_turn(&rules, &mut game, actor);
     assert_eq!(
         game.cities.get(target).unwrap().religious_pressure[&religion],
-        4
+        2
+    );
+    assert_eq!(
+        game.systems.religion.fractional_pressure[&target][&religion],
+        66
+    );
+    assert_eq!(
+        game.systems.religion.city_pressure_remainder[&target][&religion],
+        100
     );
     assert_eq!(
         game.cities.get(target).unwrap().religion_followers[&religion],
@@ -261,24 +286,21 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
     assert!(game.board.distance(PlotId(0), relay_plot).unwrap() > 10);
     assert_eq!(game.board.distance(PlotId(1), relay_plot), Some(10));
     let relay = game.cities.insert(City {
-        owner: PlayerId(1),
+        owner: neighbor,
         plot: relay_plot,
         population: 1,
         ..Default::default()
     });
-    game.cities
-        .get_mut(target)
-        .unwrap()
-        .religious_pressure
-        .insert(religion, 49);
-    c6_sim::religion::recompute_followers(game.cities.get_mut(target).unwrap());
+    game.players.get_mut(neighbor).unwrap().cities.push(relay);
+    religion::add_pressure(&mut game, target, religion, 47);
+    assert_eq!(religion::majority(game.cities.get(target).unwrap()), None);
+    religion::on_player_turn(&rules, &mut game, actor);
     assert_eq!(
-        c6_sim::religion::majority(game.cities.get(target).unwrap()),
-        None
+        game.cities.get(target).unwrap().religious_pressure[&religion],
+        52
     );
-    systems::on_round(&rules, &mut game);
     assert_eq!(
-        c6_sim::religion::majority(game.cities.get(target).unwrap()),
+        religion::majority(game.cities.get(target).unwrap()),
         Some(religion)
     );
     assert_eq!(
@@ -287,10 +309,14 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
             .unwrap()
             .religious_pressure
             .get(&religion),
-        None,
-        "new conversion cannot become a source in the same round"
+        None
     );
-    systems::on_round(&rules, &mut game);
+    // The newly converted city has already spread, even though its pressure rounds down.
+    assert_eq!(
+        game.systems.religion.fractional_pressure[&relay][&religion],
+        66
+    );
+    religion::on_player_turn(&rules, &mut game, actor);
     assert_eq!(
         game.cities.get(relay).unwrap().religious_pressure[&religion],
         1
@@ -640,7 +666,19 @@ fn returning_trade_fixture(
 }
 #[test]
 fn completed_route_retains_trader_identity_and_rules_movement() {
-    let (rules, mut game) = empty_world();
+    use c6_sim::{MovementPoints, Simulator, engine::Command};
+    use std::sync::Arc;
+
+    let (rules, mut game) = fixture();
+    game.board.cliff_edges.clear();
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
+    for plot in game.board.plots.iter_mut().take(5) {
+        plot.terrain = Terrain::Grassland;
+        plot.hills = false;
+        vegetation_fixture::clear_feature(plot);
+    }
     let actor = PlayerId(0);
     game.players
         .get_mut(actor)
@@ -654,18 +692,54 @@ fn completed_route_retains_trader_identity_and_rules_movement() {
     let origin = add_city(&mut game, actor, actor, PlotId(0), true);
     let destination = add_city(&mut game, actor, actor, PlotId(4), false);
     let (route, trader) = returning_trade_fixture(&mut game, actor, origin, destination);
-    systems::on_player_turn(&rules, &mut game, actor);
-    assert!(!game.trade_routes.contains(route));
-    let unit = game.units.get(trader).unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let rival = PlayerId(1);
+    for id in [actor, rival] {
+        let player = sim.game.players.get_mut(id).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    for city in [origin, destination] {
+        sim.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: Production::Unit("warrior".into()),
+            },
+        )
+        .unwrap();
+    }
+    let report = sim.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(report.next_player, Some(rival));
+    assert!(!sim.game.trade_routes.contains(route));
+    assert!(c6_sim::trade::has_post(&sim.game, destination, actor));
+    let unit = sim.game.units.get(trader).unwrap();
     assert_eq!(unit.plot, PlotId(0));
+    assert_eq!(unit.movement, MovementPoints::ZERO);
+    assert!(sim.game.players.get(actor).unwrap().units.contains(&trader));
+
+    let city_state = PlayerId(2);
     assert_eq!(
-        unit.movement,
-        c6_sim::MovementPoints::from_whole(rules.units["trader"].movement + 1)
+        sim.execute(rival, Command::EndTurn).unwrap().next_player,
+        Some(city_state)
     );
-    assert!(game.players.get(actor).unwrap().units.contains(&trader));
-    systems::on_player_turn(&rules, &mut game, actor);
     assert_eq!(
-        game.units
+        sim.game.units.get(trader).unwrap().movement,
+        MovementPoints::ZERO
+    );
+    assert_eq!(
+        sim.execute(city_state, Command::EndTurn)
+            .unwrap()
+            .next_player,
+        Some(actor)
+    );
+    assert_eq!(
+        sim.game.units.get(trader).unwrap().movement,
+        MovementPoints::from_whole(sim.rules.units["trader"].movement + 1)
+    );
+    assert_eq!(
+        sim.game
+            .units
             .iter()
             .filter(|(_, u)| u.kind == "trader")
             .count(),
