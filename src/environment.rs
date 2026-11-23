@@ -252,6 +252,11 @@ pub enum Event {
         points: i32,
         reason: String,
     },
+    /// A scheduled Major Drought or Withering Drought with no eligible origin.
+    DroughtWithoutOrigin {
+        turn: u32,
+        severity: u32,
+    },
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -1774,6 +1779,15 @@ pub(crate) fn settle_round_random_events(rules: &Ruleset, game: &mut Game, sea_l
                     severity,
                 });
         }
+        Some(SelectedEvent::DroughtWithoutOrigin { severity }) => {
+            game.systems
+                .environment
+                .events
+                .push(Event::DroughtWithoutOrigin {
+                    turn: game.turn,
+                    severity,
+                });
+        }
         None => {}
     }
     reactors::advance_reactors(game);
@@ -1854,6 +1868,12 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                 || kind.storm_profile(severity).is_none())
     }) {
         return Err("invalid storm history without origin".into());
+    }
+    if state.events.iter().any(|event| {
+        matches!(*event, Event::DroughtWithoutOrigin { turn, severity }
+            if turn > game.turn || !matches!(severity, 1 | 3))
+    }) {
+        return Err("invalid drought history without origin".into());
     }
     storm_tracks::validate(game)?;
     if state

@@ -154,6 +154,7 @@ enum WorldEvent {
 pub(super) enum SelectedEvent {
     Disaster(DisasterOccurrence),
     StormWithoutOrigin { kind: DisasterKind, severity: u32 },
+    DroughtWithoutOrigin { severity: u32 },
     SeaLevel(u8),
 }
 
@@ -235,12 +236,16 @@ pub(super) fn draw_world_event(game: &mut Game, sea_level: Option<u8>) -> Option
     let occurrence = match *draw_world_ticket(&mut game.rng.gameplay, &entries, total_floor)? {
         WorldEvent::Weather(event) => {
             let Some(plot) = event.find_location(game) else {
-                return (event.kind != DisasterKind::Drought).then_some(
+                return Some(if event.kind == DisasterKind::Drought {
+                    SelectedEvent::DroughtWithoutOrigin {
+                        severity: event.severity,
+                    }
+                } else {
                     SelectedEvent::StormWithoutOrigin {
                         kind: event.kind,
                         severity: event.severity,
-                    },
-                );
+                    }
+                });
             };
             DisasterOccurrence::new(event.kind, plot, event.severity)
         }
@@ -775,6 +780,74 @@ mod tests {
                 .filter(|event| event.severity == 3)
                 .all(|event| event.weight(&game, 10.0).is_none())
         );
+    }
+
+    #[test]
+    fn scheduled_drought_without_origin_records_only_attempt_history() {
+        let rules = Ruleset::stock();
+        let mut fixture = new_game(&rules, GameConfig::default()).unwrap();
+        fixture.board = Board::new(
+            84,
+            54,
+            false,
+            Plot {
+                terrain: Terrain::Desert,
+                ..Default::default()
+            },
+        );
+        fixture.systems.geography.wonders.clear();
+        fixture.systems.environment.hazards.clear();
+        fixture.systems.environment.events.clear();
+        fixture.systems.environment.volcano_sites = Some(Vec::new());
+        let opening = disaster_opening_turn(&fixture);
+        fixture.turn = opening + 1;
+        fixture.world.turn_limit = opening + 100;
+
+        for (seed, ticket, severity) in [(3, 770, 1), (7, 798, 3)] {
+            let mut game = fixture.clone();
+            game.rng.gameplay = Rng::stock_gameplay(seed);
+            let mut expected = game.rng.clone();
+            assert_eq!(expected.gameplay.native_below(1000), ticket);
+            let turn = game.turn;
+
+            settle_round_random_events(&rules, &mut game, None);
+
+            let history = [Event::DroughtWithoutOrigin { turn, severity }];
+            assert_eq!(game.systems.environment.events, history);
+            assert_eq!(game.rng, expected);
+            assert!(game.systems.environment.hazards.is_empty());
+            assert!(game.systems.environment.weather.is_empty());
+            assert!(game.systems.environment.storm_tracks.is_empty());
+            assert_eq!(game.systems.environment.climate_phase, 0);
+
+            let mut loaded: Game =
+                serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+            assert_eq!(loaded.systems.environment.events, history);
+            assert!(validate_state(&rules, &loaded).is_ok());
+            for (turn, severity) in [(turn + 1, severity), (turn, 2)] {
+                loaded.systems.environment.events[0] =
+                    Event::DroughtWithoutOrigin { turn, severity };
+                assert_eq!(
+                    validate_state(&rules, &loaded),
+                    Err("invalid drought history without origin".into())
+                );
+            }
+
+            let epicenter = PlotId(0);
+            resolve_disaster(&rules, &mut game, DisasterKind::Drought, epicenter, 2);
+            assert_eq!(
+                game.systems.environment.events.last(),
+                Some(&Event::Disaster {
+                    turn,
+                    kind: DisasterKind::Drought,
+                    epicenter,
+                    severity: 2,
+                    affected: Vec::new(),
+                    river: None,
+                })
+            );
+            assert_eq!(game.rng, expected);
+        }
     }
 
     #[test]
