@@ -695,8 +695,16 @@ impl CityConstruction<'_, '_, '_> {
             }),
             _ => None,
         });
+        let quote_buildings = category == ConstructionCategory::Buildings
+            && purchase_budgets.iter().any(Option::is_some);
         let mut last_unit_terms = [const { None::<(UnitKind, Option<UnitPurchaseTerms>)> }; N];
         self.visit_category_items(&content, category, |item| {
+            let building = if quote_buildings && let Production::Building(kind) = &item {
+                building_definition(rules, self.view.catalog.as_ref(), kind)
+                    .map(|definition| (kind.as_str(), definition))
+            } else {
+                None
+            };
             let choices = std::array::from_fn(|index| {
                 let method = methods[index]?;
                 // These items need a funded city quote even when their other
@@ -718,7 +726,9 @@ impl CityConstruction<'_, '_, '_> {
                                 .map(|terms| terms.cost(order, self.view.quotes.speed))
                         })
                     } else {
-                        self.quotes.cost(&item, faith)
+                        building.and_then(|(kind, definition)| {
+                            self.quotes.building_cost(kind, definition, faith)
+                        })
                     };
                     if cost.is_none_or(|cost| cost > budget) {
                         return None;

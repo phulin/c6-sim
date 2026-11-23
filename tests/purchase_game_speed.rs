@@ -516,3 +516,56 @@ fn scaled_quotes_clamp_safely_and_preserve_zero_discounts() {
         Some(0)
     );
 }
+
+#[test]
+fn building_candidates_match_stock_and_authored_prices_in_both_catalog_modes() {
+    use c6_sim::player_view::{ConstructionCategory, PlayerView};
+
+    for key in ["market", "custom_quote_market"] {
+        let (mut sim, actor, city) = fixture();
+        let rules = Arc::make_mut(&mut sim.rules);
+        if key == "market" {
+            rules
+                .buildings
+                .insert(key.into(), Ruleset::stock().buildings[key].clone());
+        } else {
+            rules
+                .buildings
+                .insert(key.into(), rules.buildings["market"].clone());
+        }
+        let item = Production::Building(key.into());
+        let gold = quoted(&sim, actor, city, &item, false).unwrap();
+        let faith = quoted(&sim, actor, city, &item, true).unwrap();
+        for balances in [(gold - 1, faith), (gold, faith - 1), (gold, faith)] {
+            let player = sim.game.players.get_mut(actor).unwrap();
+            (player.gold, player.faith) = balances;
+            let offers = |view: &PlayerView<'_>| {
+                [Currency::Gold, Currency::Faith].map(|currency| {
+                    let method = ConstructionMethod::Purchase(currency);
+                    let candidates = view
+                        .construction_candidates(city, ConstructionCategory::Buildings, method)
+                        .unwrap();
+                    assert!(candidates.windows(2).all(|pair| matches!(
+                        (&pair[0].0, &pair[1].0),
+                        (Production::Building(a), Production::Building(b)) if a < b
+                    )));
+                    let offer = candidates.iter().find(|(candidate, _)| candidate == &item);
+                    assert_eq!(
+                        offer.map(|(_, choice)| choice.clone()),
+                        view.assess_construction(city, &item, method).ok(),
+                    );
+                    offer.and_then(|(_, choice)| choice.purchase_cost)
+                })
+            };
+            let expected = [
+                (balances.0 == gold).then_some(gold),
+                (balances.1 == faith).then_some(faith),
+            ];
+            assert_eq!(offers(&sim.player_view().unwrap()), expected);
+            assert_eq!(
+                offers(&sim.decision_session().player_view().unwrap()),
+                expected
+            );
+        }
+    }
+}
