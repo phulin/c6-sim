@@ -1,5 +1,4 @@
-//! Public-reference ordinary Gathering Storm resolution profile.
-//! This independent simulator does not implement unused XML proposals or optional modes.
+//! Ordinary Gathering Storm resolutions and typed target identities.
 use crate::model::Era;
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +29,7 @@ pub enum Resolution {
     /// A yes/no proposal to start the specifically targeted competition.
     ScoredCompetition(ScoredKind),
 }
-/// Ordinary resolutions, excluding the separately scheduled victory and competition ballots.
+/// Stock ordinary resolutions, excluding the separately scheduled victory and competition ballots.
 pub const ROSTER: &[Resolution] = &[
     Resolution::MilitaryAdvisory,
     Resolution::UrbanDevelopment,
@@ -39,14 +38,11 @@ pub const ROSTER: &[Resolution] = &[
     Resolution::TradePolicy,
     Resolution::LuxuryPolicy,
     Resolution::PublicWorks,
-    Resolution::PolicyTreaty,
     Resolution::WorldReligion,
-    Resolution::GovernanceDoctrine,
     Resolution::ArmsControl,
     Resolution::HeritageOrganization,
     Resolution::WorldIdeology,
     Resolution::BorderControl,
-    Resolution::TreatyOrganization,
     Resolution::GlobalEnergyTreaty,
     Resolution::Sovereignty,
     Resolution::MigrationTreaty,
@@ -55,7 +51,7 @@ pub const ROSTER: &[Resolution] = &[
     Resolution::EspionagePact,
 ];
 impl Resolution {
-    /// Only effects with integrated production consumers enter ordinary play.
+    /// Implemented resolutions, including those retained for authored and saved agendas.
     pub fn supported(self) -> bool {
         if matches!(self, Self::ScoredCompetition(_)) {
             return true;
@@ -168,14 +164,22 @@ pub enum WorkType {
     Music,
     Artifact,
     Relic,
+    Sculpture,
+    Portrait,
+    Landscape,
+    ReligiousArt,
 }
 impl WorkType {
     pub fn matches(self, kind: crate::culture::WorkKind) -> bool {
-        use crate::culture::WorkKind as W;
+        use crate::culture::{ArtKind, WorkKind as W};
         matches!(
             (self, kind),
             (Self::Writing, W::Writing)
                 | (Self::Art, W::Art(_))
+                | (Self::Sculpture, W::Art(ArtKind::Sculpture))
+                | (Self::Portrait, W::Art(ArtKind::Portrait))
+                | (Self::Landscape, W::Art(ArtKind::Landscape))
+                | (Self::ReligiousArt, W::Art(ArtKind::Religious))
                 | (Self::Music, W::Music)
                 | (Self::Artifact, W::Artifact)
                 | (Self::Relic, W::Relic)

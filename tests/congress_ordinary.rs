@@ -401,13 +401,12 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
         player.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &player.government);
         player.civics.insert("code_of_laws".into());
     }
-    enact(
-        &rules,
-        &mut game,
-        Resolution::WorldIdeology,
-        Target::Government("chiefdom".into()),
-        Side::A,
-    );
+    game.systems.congress.active.push(Enactment {
+        resolution: Resolution::WorldIdeology,
+        target: Target::Government("chiefdom".into()),
+        side: Side::A,
+        expires: game.turn + 30,
+    });
     let slots = c6_sim::ordinary_content::policy_slots(&rules, &game, ACTOR).unwrap();
     assert_eq!(slots[3], 1);
     let mut simulator = sim(rules, game);
@@ -1016,13 +1015,12 @@ fn negative_ideology_adjusts_civilization_and_converted_wildcard_totals() {
         c6_sim::ordinary_content::policy_slots(&rules, &game, ACTOR).unwrap()[3],
         1
     );
-    enact(
-        &rules,
-        &mut game,
-        Resolution::WorldIdeology,
-        Target::Government("chiefdom".into()),
-        Side::B,
-    );
+    game.systems.congress.active.push(Enactment {
+        resolution: Resolution::WorldIdeology,
+        target: Target::Government("chiefdom".into()),
+        side: Side::B,
+        expires: game.turn + 30,
+    });
     assert_eq!(
         c6_sim::ordinary_content::policy_slots(&rules, &game, ACTOR).unwrap()[3],
         0

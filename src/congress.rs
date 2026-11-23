@@ -124,6 +124,9 @@ pub struct State {
     pub last_any_session: u32,
     last_special_session: Option<u32>,
     regular_clock: Option<RegularClock>,
+    /// The stock target validator keeps these choices until the match is reloaded.
+    #[serde(skip)]
+    luxury_targets: Option<Vec<Target>>,
     pending_session: Option<PendingSession>,
     queued_emergencies: Vec<PendingEmergency>,
     pub scored: Vec<ScoredCompetition>,
