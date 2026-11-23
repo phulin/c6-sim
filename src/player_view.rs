@@ -5,6 +5,7 @@ mod city;
 mod civilization;
 mod culture;
 mod diplomacy;
+mod environment;
 mod espionage;
 mod geography;
 mod npc;

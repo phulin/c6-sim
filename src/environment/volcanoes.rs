@@ -112,37 +112,6 @@ fn activity_with_eruptions(
     })
 }
 
-pub(super) fn visible_activity(
-    game: &Game,
-    visible: &BTreeSet<PlotId>,
-    known_hazards: &BTreeMap<PlotId, HazardMetadata>,
-) -> BTreeMap<PlotId, VolcanoActivity> {
-    let mut sites: BTreeSet<_> = known_hazards
-        .iter()
-        .filter_map(|(&plot, hazard)| hazard.volcano.then_some(plot))
-        .collect();
-    sites.extend(
-        game.systems
-            .geography
-            .wonders
-            .values()
-            .filter(|wonder| VolcanoProfile::for_wonder(wonder.kind).is_some())
-            .flat_map(|wonder| wonder.tiles.intersection(visible))
-            .copied(),
-    );
-    if sites.is_empty() {
-        return BTreeMap::new();
-    }
-    let erupting: BTreeSet<_> = current_eruptions(game).collect();
-    sites
-        .into_iter()
-        .filter_map(|plot| {
-            activity_with_eruptions(game, plot, |source| erupting.contains(&source))
-                .map(|activity| (plot, activity))
-        })
-        .collect()
-}
-
 pub(super) fn natural_eruption_eligible(game: &Game, plot: PlotId) -> bool {
     if let Some(wonder) = volcanic_wonder(game, plot) {
         return wonder.tiles.first() == Some(&plot)

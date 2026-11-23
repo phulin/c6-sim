@@ -101,6 +101,9 @@ fn city_count_and_exact_scores_take_effect_when_the_round_wraps() {
     for (actor, score) in [(first, 19), (second, 7)] {
         assert_eq!(sim.game.turn, 30);
         assert_eq!(sim.game.world.era, Era::Ancient);
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.player(), actor);
+        assert_eq!(view.world_era_rounds_remaining(), Some(1));
         let current = sim.game.players.get(actor).unwrap().era_score;
         environment::award_era_score(&mut sim.game, actor, score - current, "test score");
         assert_eq!(thresholds(&sim.game, actor), (8, 19));
@@ -123,17 +126,23 @@ fn city_count_and_exact_scores_take_effect_when_the_round_wraps() {
 
     assert_eq!(sim.game.turn, 31);
     assert_eq!(sim.game.world.era, Era::Classical);
-    let first_era = environment::observation(&sim.rules, &sim.game, first)
-        .era
-        .unwrap();
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), first);
+    assert_eq!(view.world_era_rounds_remaining(), None);
+    let first_era = view.era_progress().unwrap();
     assert_eq!((first_era.age, first_era.start_score), (Age::Golden, 19));
     assert_eq!(
         (first_era.dark_threshold, first_era.golden_threshold),
         (17, 28)
     );
-    let second_era = &sim.game.systems.environment.eras[&second];
+    sim.game.active_player = second;
+    let view = sim.player_view().unwrap();
+    let second_era = view.era_progress().unwrap();
     assert_eq!((second_era.age, second_era.start_score), (Age::Dark, 7));
-    assert_eq!(thresholds(&sim.game, second), (6, 17));
+    assert_eq!(
+        (second_era.dark_threshold, second_era.golden_threshold),
+        (6, 17)
+    );
 }
 
 #[test]

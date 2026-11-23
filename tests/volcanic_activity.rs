@@ -224,86 +224,93 @@ fn activity_round_trips_and_missing_metadata_keeps_old_sites_dormant() {
 
 #[test]
 fn both_eyjafjallajokull_tiles_share_one_natural_eruption() {
-    let rules = Ruleset::stock();
-    let mut game = fixture(&rules);
-    game.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
+    let rules = Arc::new(Ruleset::stock());
+    let mut sim = Simulator {
+        game: fixture(&rules),
+        rules,
+    };
+
+    sim.game.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
     for plot in [SITE, NEXT_SITE] {
-        game.board.get_mut(plot).unwrap().terrain = Terrain::Tundra;
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Tundra;
     }
     let footprint = BTreeSet::from([SITE, NEXT_SITE]);
     geography::place_wonder(
-        &mut game,
+        &mut sim.game,
         NaturalWonder::Eyjafjallajokull,
         footprint.clone(),
     )
     .unwrap();
-    let actor = game.active_player;
-    game.players.get_mut(actor).unwrap().visible = [NEXT_SITE].into();
+    let actor = sim.game.active_player;
+    let remembered = sim.game.board.get(SITE).unwrap().clone();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.known_plots.insert(SITE, remembered);
+    player.visible = [NEXT_SITE].into();
+    let view = sim.player_view().unwrap();
+    assert!(view.known_plot(SITE).is_some());
     assert_eq!(
-        environment::observation(&rules, &game, actor)
-            .known_volcano_activity
-            .into_iter()
-            .collect::<Vec<_>>(),
-        vec![(NEXT_SITE, VolcanoActivity::Active)]
+        view.visible_volcano_activity_at(NEXT_SITE),
+        Some(VolcanoActivity::Active)
     );
+    assert_eq!(view.visible_volcano_activity_at(SITE), None);
     assert_eq!(
-        environment::volcano_activity(&game, SITE),
+        environment::volcano_activity(&sim.game, SITE),
         Some(VolcanoActivity::Active)
     );
     assert!(environment::disaster_eligible(
-        &game,
+        &sim.game,
         DisasterKind::Volcano,
         SITE
     ));
     assert!(!environment::disaster_eligible(
-        &game,
+        &sim.game,
         DisasterKind::Volcano,
         NEXT_SITE
     ));
 
     let mut affected: Vec<_> = footprint
         .iter()
-        .flat_map(|&plot| game.board.neighbors(plot))
+        .flat_map(|&plot| sim.game.board.neighbors(plot))
         .filter(|plot| !footprint.contains(plot))
         .collect();
     affected.sort_unstable();
     affected.dedup();
     assert_eq!(affected.len(), 8);
     let fertile_plot = affected[0];
-    game.board.get_mut(fertile_plot).unwrap().terrain = Terrain::Grassland;
-    game.systems.environment.climate_phase = 4;
-    game.players.get_mut(actor).unwrap().visible = footprint.clone().into();
+    sim.game.board.get_mut(fertile_plot).unwrap().terrain = Terrain::Grassland;
+    sim.game.systems.environment.climate_phase = 4;
+    sim.game.players.get_mut(actor).unwrap().visible = footprint.clone().into();
     for _ in 0..2500 {
-        game.turn += 1;
-        environment::on_round(&rules, &mut game);
-        let eruptions = current_eruptions(&game);
+        sim.game.turn += 1;
+        environment::on_round(&sim.rules, &mut sim.game);
+        let eruptions = current_eruptions(&sim.game);
         if let [(source, severity, plots)] = eruptions.as_slice() {
             assert_eq!(*source, SITE);
             assert!((2..=3).contains(severity));
             assert_eq!(*plots, affected);
-            let observation = environment::observation(&rules, &game, actor);
+            let view = sim.player_view().unwrap();
             for plot in footprint {
                 assert_eq!(
-                    observation.known_volcano_activity[&plot],
-                    VolcanoActivity::Erupting
+                    view.visible_volcano_activity_at(plot),
+                    Some(VolcanoActivity::Erupting)
                 );
                 assert!(!environment::disaster_eligible(
-                    &game,
+                    &sim.game,
                     DisasterKind::Volcano,
                     plot
                 ));
             }
-            let hazard = &game.systems.environment.hazards[&fertile_plot];
+            let hazard = &sim.game.systems.environment.hazards[&fertile_plot];
             assert!(hazard.volcanic_soil);
             assert_eq!(hazard.fertility, hazard.desertifiable_fertility);
             assert_eq!(
                 (hazard.fertility.food, hazard.fertility.production),
                 (100, 100)
             );
-            assert!(game.systems.environment.volcano_active_until.is_empty());
-            game.turn += 1;
+            assert!(sim.game.systems.environment.volcano_active_until.is_empty());
+            sim.game.turn += 1;
             assert_eq!(
-                environment::volcano_activity(&game, SITE),
+                environment::volcano_activity(&sim.game, SITE),
                 Some(VolcanoActivity::Active)
             );
             return;

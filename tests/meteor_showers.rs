@@ -226,13 +226,18 @@ fn fog_and_snapshot_preserve_live_sites_until_submergence() {
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert!(environment::has_meteor_site(&restored.game, SITE));
-    let observe = |game: &Game, actor| environment::observation(&sim.rules, game, actor);
-    assert!(observe(&restored.game, ACTOR).known_hazards[&SITE].meteor_site);
+    let view = restored.player_view().unwrap();
+    assert_eq!(view.player(), ACTOR);
+    assert!(view.visible_hazard_at(SITE).unwrap().meteor_site);
+    restored.game.active_player = RIVAL;
     assert!(
-        !observe(&restored.game, RIVAL)
-            .known_hazards
-            .contains_key(&SITE)
+        restored
+            .player_view()
+            .unwrap()
+            .visible_hazard_at(SITE)
+            .is_none()
     );
+    restored.game.active_player = ACTOR;
     for (_, unit) in restored
         .game
         .units
@@ -245,9 +250,11 @@ fn fog_and_snapshot_preserve_live_sites_until_submergence() {
     let player = restored.game.players.get(ACTOR).unwrap();
     assert!(player.known_plots.contains_key(&SITE));
     assert!(
-        !observe(&restored.game, ACTOR)
-            .known_hazards
-            .contains_key(&SITE)
+        restored
+            .player_view()
+            .unwrap()
+            .visible_hazard_at(SITE)
+            .is_none()
     );
 
     let mut invalid = restored.game.clone();

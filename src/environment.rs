@@ -664,6 +664,23 @@ fn great_bath_faith(game: &Game, plot: PlotId) -> i32 {
     0
 }
 
+/// Player-facing hazard details for a plot whose visibility has been checked.
+pub(crate) fn observed_hazard(game: &Game, plot: PlotId) -> Option<HazardMetadata> {
+    let hazard = game.systems.environment.hazards.get(&plot);
+    let faith = great_bath_faith(game, plot);
+    if hazard.is_none() && faith == 0 {
+        return None;
+    }
+    let mut hazard = hazard.cloned().unwrap_or_default();
+    if hazard.coastal_flooded() {
+        hazard.flooded = flood_at(game, plot);
+    }
+    hazard.desertifiable_fertility = Yields::ZERO;
+    hazard.fertility.faith = hazard.fertility.faith.saturating_add(faith);
+    hazard.river_floods = 0;
+    Some(hazard)
+}
+
 pub fn plot_yield_adjustment(game: &Game, plot: PlotId) -> Yields {
     let faith = great_bath_faith(game, plot);
     let Some(h) = game.systems.environment.hazards.get(&plot) else {
@@ -1491,6 +1508,14 @@ fn living_majors(game: &Game) -> impl Iterator<Item = (PlayerId, &Player)> {
 }
 
 const WORLD_ERA_COUNTDOWN_ROUNDS: u32 = 10;
+
+pub(crate) fn world_era_rounds_remaining(game: &Game) -> Option<u32> {
+    game.systems
+        .environment
+        .world_era_transition_turn
+        .map(|turn| turn.saturating_sub(game.turn))
+        .filter(|remaining| (1..=WORLD_ERA_COUNTDOWN_ROUNDS).contains(remaining))
+}
 
 fn world_era_window(game: &Game) -> RangeInclusive<u32> {
     let started = game.systems.environment.world_era_started;

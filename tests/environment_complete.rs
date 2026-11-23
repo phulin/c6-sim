@@ -1,6 +1,7 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
+    Simulator,
     environment::*,
     ids::*,
     model::*,
@@ -8,6 +9,8 @@ use c6_sim::{
     setup::{GameConfig, new_game},
     yields::Yields,
 };
+use std::sync::Arc;
+
 fn fixture() -> (Ruleset, Game, PlayerId, CityId, DistrictId) {
     let rules = Ruleset::stock();
     let mut g = new_game(&rules, GameConfig::default()).unwrap();
@@ -459,8 +462,7 @@ fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
 
 #[test]
 fn stored_power_survives_snapshot_with_sparse_district_ids() {
-    use c6_sim::{Command, Simulator};
-    use std::sync::Arc;
+    use c6_sim::Command;
 
     let mut rules = Ruleset::stock();
     rules.buildings.get_mut("library").unwrap().power_load = Some(5);
@@ -514,8 +516,8 @@ fn stored_power_survives_snapshot_with_sparse_district_ids() {
         ["library".into(), "research_lab".into()].into()
     );
     assert_eq!(
-        observation(&rules, &restored.game, actor).power[&city],
-        load
+        restored.player_view().unwrap().city_power_breakdown(city),
+        Some(load)
     );
 }
 
@@ -913,17 +915,27 @@ fn credited_power_stays_with_the_recipient_when_demand_and_stock_change() {
         .insert("coal".into(), 3);
     let before = serde_json::to_string(&g).unwrap();
     assert_eq!(preview_power(&r, &g, p).0[&c].supplied, 9);
-    assert_eq!(observation(&r, &g, p).power[&c].fuel_power, 5);
+    let mut sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let owner = sim.player_view().unwrap();
+    assert_eq!(owner.player(), p);
+    assert_eq!(owner.city_power_breakdown(c).unwrap().fuel_power, 5);
     assert_eq!(
-        observation(&r, &g, p)
-            .own_power_dispatch
-            .unwrap()
-            .generation[0]
-            .generated,
+        owner.last_power_dispatch().unwrap().generation[0].generated,
         8
     );
-    assert!(!observation(&r, &g, other).power.contains_key(&c));
-    assert!(observation(&r, &g, other).own_power_dispatch.is_none());
+    sim.game.active_player = other;
+    let rival = sim.player_view().unwrap();
+    assert_eq!(rival.player(), other);
+    assert!(rival.city_power_breakdown(c).is_none());
+    assert!(rival.last_power_dispatch().is_none());
+    sim.game.active_player = p;
+    let Simulator {
+        rules: r,
+        game: mut g,
+    } = sim;
     on_player_turn(&r, &mut g, p);
     assert_eq!(before, serde_json::to_string(&g).unwrap());
 
@@ -1062,7 +1074,6 @@ fn a_new_free_source_leaves_previous_fuel_credits_with_their_recipients() {
     assert_eq!(g.cities.get(c).unwrap().power.temporary, 2);
     assert_eq!(power_breakdown(&r, &g, new_load).fuel_power, 0);
     assert_eq!(power_breakdown(&r, &g, old_load).fuel_power, 2);
-    assert_eq!(observation(&r, &g, p).power[&new_load].fuel_power, 0);
     assert_eq!(g.world.co2, 3280);
     assert_eq!(regional_yields(&r, &g, old_load).production, 0);
     g.districts
@@ -2176,7 +2187,7 @@ fn semantic_moments_award_once_and_normal_late_dedications_score() {
     assert_eq!(g.players.get(p).unwrap().era_score, old + 5);
 }
 #[test]
-fn late_golden_effects_and_observation_redact_hidden_map() {
+fn late_golden_effects_and_player_view_redact_hidden_map() {
     let (r, mut g, p, c, _) = fixture();
     g.world.era = Era::Information;
     let e = g.systems.environment.eras.get_mut(&p).unwrap();
@@ -2200,14 +2211,18 @@ fn late_golden_effects_and_observation_redact_hidden_map() {
             .contains("satellites")
     );
     let visible = g.players.get(p).unwrap().visible.clone();
-    let obs = observation(&r, &g, p);
-    assert!(obs.known_hazards.keys().all(|id| visible.contains(id)));
-    assert!(obs.power.contains_key(&c));
-    assert!(
-        obs.power
-            .keys()
-            .all(|cid| g.cities.get(*cid).unwrap().owner == p)
-    );
+    let sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let view = sim.player_view().unwrap();
+    assert!(view.city_power_breakdown(c).is_some());
+    for &plot in sim.game.systems.environment.hazards.keys() {
+        assert_eq!(
+            view.visible_hazard_at(plot).is_some(),
+            visible.contains(&plot)
+        );
+    }
 }
 
 #[test]
@@ -3221,17 +3236,25 @@ fn great_bath_faith_counts_all_floods_on_each_city_tiles_river() {
         outside_city,
         other_river_city_plot,
     ]);
-    let view = observation(&rules, &game, actor);
-    assert_eq!(view.known_hazards[&far_city_plot].fertility.faith, 400);
-    assert_eq!(
-        view.known_hazards[&other_river_city_plot].fertility.faith,
-        200
-    );
-    assert_eq!(view.known_hazards[&outside_city].fertility.faith, 0);
-    assert_eq!(view.known_hazards[&coarse].fertility.faith, 0);
-    let view = serde_json::to_string(&view).unwrap();
-    assert!(!view.contains("river_floods"));
-    assert!(!view.contains("river_flood_history"));
+    let sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    for (plot, faith) in [
+        (far_city_plot, 400),
+        (other_river_city_plot, 200),
+        (outside_city, 0),
+        (coarse, 0),
+    ] {
+        let hazard = view.visible_hazard_at(plot).unwrap();
+        assert_eq!(hazard.fertility.faith, faith);
+        assert_eq!(hazard.river_floods, 0);
+        let serialized = serde_json::to_string(&hazard).unwrap();
+        assert!(!serialized.contains("river_floods"));
+        assert!(!serialized.contains("river_flood_history"));
+    }
+    let mut game = sim.game;
     game.cities
         .get_mut(city)
         .unwrap()
@@ -3370,17 +3393,23 @@ fn desertification_removes_capped_credits_and_preserves_regrowth_and_great_bath_
         ..explicit
     };
     assert_eq!(plot_yield_adjustment(&game, target), before);
-    let view = observation(&rules, &game, actor);
-    assert_eq!(view.known_hazards[&target].fertility, before);
-    assert_eq!(
-        view.known_hazards[&target].desertifiable_fertility,
-        Yields::ZERO
-    );
+    let sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let hazard = sim
+        .player_view()
+        .unwrap()
+        .visible_hazard_at(target)
+        .unwrap();
+    assert_eq!(hazard.fertility, before);
+    assert_eq!(hazard.desertifiable_fertility, Yields::ZERO);
     assert!(
-        !serde_json::to_string(&view)
+        !serde_json::to_string(&hazard)
             .unwrap()
             .contains("weather_fertility")
     );
+    let Simulator { rules, game } = sim;
 
     let mut saved = serde_json::to_value(&game).unwrap();
     let hazards = &mut saved["systems"]["environment"]["hazards"];

@@ -530,18 +530,6 @@ pub(crate) fn actor_power_lookup<'a>(
     move |city| lookup.power(city)
 }
 
-pub(super) fn power_breakdowns(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-) -> BTreeMap<CityId, PowerBreakdown> {
-    game.cities
-        .iter()
-        .filter(|(_, c)| c.owner == actor)
-        .map(|(id, c)| (id, describe_power(rules, game, id, c)))
-        .collect()
-}
-
 pub fn power_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> PowerBreakdown {
     game.cities
         .get(city)

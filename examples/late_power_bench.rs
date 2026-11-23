@@ -1,16 +1,19 @@
-//! Synthetic regional power probe for the space race.
+//! Synthetic regional Power probe for the space race.
+//! Timings cover one expedition speed query and one pass of Power breakdown
+//! queries over the owned cities, using an existing `PlayerView`.
 //! Run with `cargo run --release --example late_power_bench -- 10000`.
 
 use c6_sim::{
-    environment::{self, PowerBreakdown},
+    Simulator,
+    environment::{self, PowerBreakdown, PowerPlant},
     hex::Board,
     ids::{CityId, PlayerId, PlotId},
     model::{City, District, Era, Game, Player, Plot, World},
     rng::RngStreams,
     rules::Ruleset,
-    space_race::{self, Expedition, SpaceProject, SpaceRacePhase},
+    space_race::{Expedition, SpaceProject, SpaceRacePhase},
 };
-use std::{hint::black_box, time::Instant};
+use std::{hint::black_box, sync::Arc, time::Instant};
 
 const ACTOR: PlayerId = PlayerId(0);
 const WIDTH: u32 = 16;
@@ -179,10 +182,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if iterations == 0 {
         return Err("iterations must be positive".into());
     }
-    let rules = Ruleset::stock();
+    let rules = Arc::new(Ruleset::stock());
     let base = fixture(&rules);
     println!(
-        "case,iterations,cities,districts,plants,coal_burn,oil_burn,uranium_burn,demand,supplied,powered,speed,speed_us,environment_observation_us,per_city_power_breakdowns_us"
+        "case,iterations,cities,districts,plants,coal_burn,oil_burn,uranium_burn,demand,supplied,powered,speed,player_view_expedition_speed_us,player_view_breakdowns_for_all_owned_cities_us"
     );
     for (case, fuel, expected, speed) in [
         ("full", [24, 12, 3], FULL, 30),
@@ -199,51 +202,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         environment::on_player_turn(&rules, &mut game, ACTOR);
         let stocks = &game.players.get(ACTOR).unwrap().resources;
         assert!(stocks.values().all(|&stock| stock == 0));
-        let cities = &game.players.get(ACTOR).unwrap().cities;
-        let view = environment::observation(&rules, &game, ACTOR);
-        let plants = view.own_power_dispatch.as_ref().unwrap().generation.len();
+        let sim = Simulator {
+            rules: Arc::clone(&rules),
+            game,
+        };
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.player(), ACTOR);
+        let dispatch = view.last_power_dispatch().unwrap();
+        let plants = dispatch.generation.len();
         assert_eq!(plants, 4);
-        assert_eq!(view.power.len(), cities.len());
+        let mut fuel_spent = [0; 3];
+        for generation in &dispatch.generation {
+            let index = match generation.source.plant {
+                PowerPlant::Coal => 0,
+                PowerPlant::Oil => 1,
+                PowerPlant::Nuclear => 2,
+            };
+            fuel_spent[index] += generation.fuel_spent;
+        }
         assert_eq!(
-            space_race::expedition_speed(&rules, &game, ACTOR),
-            Some(speed)
+            fuel_spent,
+            fuel.map(|amount| u32::try_from(amount).unwrap())
         );
+        assert_eq!(view.owned_cities().count(), expected.len());
+        assert_eq!(view.expedition_speed(), Some(speed));
         let mut powered = 0;
-        for (index, (&city, supplied)) in cities.iter().zip(expected).enumerate() {
+        let mut total_demand = 0;
+        for (index, ((city, _), supplied)) in view.owned_cities().zip(expected).enumerate() {
             let demand = DEMANDS[index % DEMANDS.len()];
-            let load = &view.power[&city];
-            verify_breakdown(load, demand, supplied);
-            assert_eq!(environment::power_breakdown(&rules, &game, city), *load);
+            let load = view.city_power_breakdown(city).unwrap();
+            verify_breakdown(&load, demand, supplied);
+            total_demand += load.demand;
             powered += u32::from(supplied == demand);
         }
 
-        let before = serde_json::to_vec(&game)?;
-        let rng = game.rng.clone();
+        let before = serde_json::to_vec(&sim.game)?;
+        let rng = sim.game.rng.clone();
         let speed_us = micros(iterations, || {
-            black_box(space_race::expedition_speed(
-                &rules,
-                black_box(&game),
-                ACTOR,
-            ));
-        });
-        let observation_us = micros(iterations, || {
-            black_box(environment::observation(&rules, black_box(&game), ACTOR));
+            black_box(black_box(&view).expedition_speed());
         });
         let city_power_us = micros(iterations, || {
-            for &city in cities {
-                black_box(environment::power_breakdown(&rules, black_box(&game), city));
+            let view = black_box(&view);
+            for (city, _) in view.owned_cities() {
+                black_box(view.city_power_breakdown(city).unwrap());
             }
         });
-        assert_eq!(rng, game.rng, "query changed RNG");
-        assert_eq!(before, serde_json::to_vec(&game)?, "query changed game");
+        assert_eq!(rng, sim.game.rng, "query changed RNG");
+        assert_eq!(before, serde_json::to_vec(&sim.game)?, "query changed game");
         println!(
-            "{case},{iterations},{},{},{plants},{},{},{},{},{},{powered},{speed},{speed_us:.3},{observation_us:.3},{city_power_us:.3}",
-            cities.len(),
-            game.districts.len(),
-            fuel[0],
-            fuel[1],
-            fuel[2],
-            view.power.values().map(|load| load.demand).sum::<u32>(),
+            "{case},{iterations},{},{},{plants},{},{},{},{},{},{powered},{speed},{speed_us:.3},{city_power_us:.3}",
+            expected.len(),
+            sim.game.districts.len(),
+            fuel_spent[0],
+            fuel_spent[1],
+            fuel_spent[2],
+            total_demand,
             expected.iter().sum::<u32>(),
         );
     }
