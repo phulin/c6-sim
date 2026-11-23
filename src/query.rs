@@ -52,13 +52,9 @@ pub(crate) fn is_workable_plot_with_rules(
     plot: PlotId,
 ) -> bool {
     city.territory.contains(&plot)
-        && workable_city_plot(
-            Some(rules),
-            game,
-            city,
-            plot,
-            city_can_work_mountains(rules, game, city),
-        )
+        && workable_city_plot(Some(rules), game, city, plot, || {
+            city_can_work_mountains(rules, game, city)
+        })
 }
 fn city_can_work_mountains(rules: &Ruleset, game: &Game, city: &City) -> bool {
     game.players
@@ -69,11 +65,12 @@ fn workable_plots_inner(rules: Option<&Ruleset>, game: &Game, city: CityId) -> V
     let Some(city) = game.cities.get(city) else {
         return Vec::new();
     };
-    let mountains = rules.is_some_and(|rules| city_can_work_mountains(rules, game, city));
+    let mountains =
+        LazyCell::new(|| rules.is_some_and(|rules| city_can_work_mountains(rules, game, city)));
     city.territory
         .iter()
         .copied()
-        .filter(|plot| workable_city_plot(rules, game, city, *plot, mountains))
+        .filter(|plot| workable_city_plot(rules, game, city, *plot, || *mountains))
         .collect()
 }
 fn workable_city_plot(
@@ -81,13 +78,13 @@ fn workable_city_plot(
     game: &Game,
     city: &City,
     plot: PlotId,
-    mountains: bool,
+    mountains: impl FnOnce() -> bool,
 ) -> bool {
     !crate::production::wonder_site_reserved(game, plot)
         && game.board.distance(city.plot, plot).is_some_and(|d| d <= 3)
         && game.board.get(plot).is_some_and(|plot| match rules {
-            Some(rules) => workable_plot_from_facts_with_rules(rules, city.owner, plot, mountains),
-            None => workable_plot_from_facts(city.owner, plot, mountains),
+            Some(rules) => workable_plot_with_mountain_check(rules, city.owner, plot, mountains),
+            None => workable_plot_from_facts(city.owner, plot, false),
         })
 }
 pub fn workable_plot_from_facts(owner: PlayerId, plot: &Plot, can_work_mountains: bool) -> bool {
@@ -109,11 +106,20 @@ pub fn workable_plot_from_facts_with_rules(
     plot: &Plot,
     can_work_mountains: bool,
 ) -> bool {
+    workable_plot_with_mountain_check(rules, owner, plot, || can_work_mountains)
+}
+
+pub(crate) fn workable_plot_with_mountain_check(
+    rules: &Ruleset,
+    owner: PlayerId,
+    plot: &Plot,
+    can_work_mountains: impl FnOnce() -> bool,
+) -> bool {
     plot.owner == Some(owner)
         && plot.feature != Some(Feature::Ice)
-        && (can_work_mountains || plot.terrain != Terrain::Mountain)
         && plot.district.is_none()
         && plot.wonder.is_none()
+        && (plot.terrain != Terrain::Mountain || can_work_mountains())
         && !plot.improvement.as_ref().is_some_and(|i| {
             i.kind == "nazca_line"
                 || rules
@@ -3392,6 +3398,36 @@ mod tests {
         hex::Board,
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn tile_workability_resolves_mountain_ability_only_when_needed() {
+        let rules = Ruleset::default();
+        let owner = PlayerId(0);
+        let mut tile = Plot {
+            owner: Some(owner),
+            terrain: Terrain::Grassland,
+            ..Plot::default()
+        };
+        assert!(workable_plot_with_mountain_check(
+            &rules,
+            owner,
+            &tile,
+            || { panic!("ordinary land needs no mountain ability") }
+        ));
+        tile.terrain = Terrain::Mountain;
+        assert!(!workable_plot_with_mountain_check(
+            &rules,
+            owner,
+            &tile,
+            || false
+        ));
+        assert!(workable_plot_with_mountain_check(
+            &rules,
+            owner,
+            &tile,
+            || true
+        ));
+    }
 
     #[test]
     fn tile_hazards_and_ice_preserve_worked_and_flight_yields() {

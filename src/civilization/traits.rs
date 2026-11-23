@@ -136,6 +136,17 @@ pub enum Trait {
 pub(crate) fn has(r: &Ruleset, p: &Player, t: Trait) -> bool {
     abilities(r, p).any(|a| matches!(a, Ability::Rule(rule) if *rule == t))
 }
+
+/// Resolve the player's ability sources at most once across related checks.
+pub(crate) fn trait_check<'a>(r: &'a Ruleset, p: &'a Player) -> impl Fn(Trait) -> bool + 'a {
+    let sources = std::cell::LazyCell::new(|| super::ability_sources(r, p));
+    move |t| {
+        sources
+            .iter()
+            .flat_map(|source| source.iter())
+            .any(|a| matches!(a, Ability::Rule(rule) if *rule == t))
+    }
+}
 /// The player's rule traits, for passes that check several without repeated lookups.
 pub(crate) fn rule_traits(r: &Ruleset, p: &Player) -> Vec<Trait> {
     rule_traits_from_abilities(abilities(r, p))
@@ -773,11 +784,12 @@ pub fn specialty_district_capacity_bonus(r: &Ruleset, p: &Player) -> u32 {
 }
 
 pub fn extra_policy_slots(r: &Ruleset, p: &Player) -> [u32; 4] {
+    let has = trait_check(r, p);
     [
-        u32::from(has(r, p, Trait::Barbarossa)),
-        u32::from(has(r, p, Trait::KublaiKhan)),
+        u32::from(has(Trait::Barbarossa)),
+        u32::from(has(Trait::KublaiKhan)),
         0,
-        u32::from(has(r, p, Trait::PlatosRepublic)) + u32::from(has(r, p, Trait::GoldenLiberty)),
+        u32::from(has(Trait::PlatosRepublic)) + u32::from(has(Trait::GoldenLiberty)),
     ]
 }
 pub fn convert_diplomatic_slots(r: &Ruleset, p: &Player) -> bool {

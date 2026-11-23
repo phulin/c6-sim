@@ -194,11 +194,9 @@ impl<'g> Choices<'g> {
                 .distance(self.owned.plot, plot)
                 .is_some_and(|d| d <= 3)
             && self.player.known_plots.get(&plot).is_some_and(|tile| {
-                let mountains =
-                    crate::civilization::traits::can_work_mountains(self.rules, self.player);
-                crate::query::workable_plot_from_facts_with_rules(
-                    self.rules, actor, tile, mountains,
-                )
+                crate::query::workable_plot_with_mountain_check(self.rules, actor, tile, || {
+                    crate::civilization::traits::can_work_mountains(self.rules, self.player)
+                })
             })
             && !self.game.world.wonder_sites.get(&plot).is_some_and(|site| {
                 self.player.visible.contains(&plot)

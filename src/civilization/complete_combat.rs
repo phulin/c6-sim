@@ -1,5 +1,6 @@
 //! Contextual civilization combat rules.
 use super::*;
+use crate::civilization::traits::trait_check;
 
 /// Flat strength contributed by civilization/leader conditions and unique unit abilities.
 pub fn strength(
@@ -469,7 +470,8 @@ pub fn can_enter_ocean(r: &Ruleset, g: &Game, id: UnitId) -> bool {
     let Some(p) = g.players.get(u.owner) else {
         return false;
     };
-    has(r, p, Trait::Mana) || has(r, p, Trait::Knarr) && p.technologies.contains("shipbuilding")
+    let has = trait_check(r, p);
+    has(Trait::Mana) || has(Trait::Knarr) && p.technologies.contains("shipbuilding")
 }
 
 pub fn can_embark(r: &Ruleset, g: &Game, id: UnitId) -> bool {
@@ -479,8 +481,9 @@ pub fn can_embark(r: &Ruleset, g: &Game, id: UnitId) -> bool {
     let Some(p) = g.players.get(u.owner) else {
         return false;
     };
-    has(r, p, Trait::Mana)
-        || has(r, p, Trait::CasaIndia) && r.units.get(u.kind.as_str()).is_some_and(|d| d.can_trade)
+    let has = trait_check(r, p);
+    has(Trait::Mana)
+        || has(Trait::CasaIndia) && r.units.get_kind(&u.kind).is_some_and(|d| d.can_trade)
 }
 
 pub fn embark_movement_cost(r: &Ruleset, g: &Game, id: UnitId) -> Option<i32> {

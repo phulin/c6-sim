@@ -546,11 +546,13 @@ pub(crate) fn policy_slots_at_turn(
         &p.government,
         turn,
     ));
-    if crate::civilization::traits::convert_military_slot(rules, p) && slots[0] > 0 {
+    use crate::civilization::traits::{Trait, trait_check};
+    let has = trait_check(rules, p);
+    if slots[0] > 0 && has(Trait::GoldenLiberty) {
         slots[0] -= 1;
         slots[3] = slots[3].saturating_add(1);
     }
-    if crate::civilization::traits::convert_diplomatic_slots(rules, p) {
+    if slots[2] > 0 && has(Trait::FoundingFathers) {
         slots[3] = slots[3].saturating_add(slots[2]);
         slots[2] = 0;
     }
