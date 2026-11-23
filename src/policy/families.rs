@@ -1872,7 +1872,9 @@ mod tests {
         let policies = loadout.sample(&mut Rng::new(0)).unwrap();
         sim.execute(actor, Command::SetPolicies { policies })
             .unwrap();
-        sim.game.players.get_mut(actor).unwrap().met.clear();
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.gold = 0;
+        player.met.clear();
 
         let naturalist = Command::System(SystemCommand::Culture(
             culture::Command::PurchaseNaturalist { city },
