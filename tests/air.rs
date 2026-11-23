@@ -1495,7 +1495,8 @@ fn nuclear_launch_settles_direct_wars_and_uses_the_original_blast_footprint() {
             .unwrap()
             .open_borders
     );
-    assert!(state.treaties.is_empty());
+    assert!(!diplomacy::has_open_borders(&sim.rules, game, defender, actor));
+    assert_eq!(state.treaties.len(), 2);
     assert!(!state.missions.contains_key(&mission));
     assert!(!game.trade_routes.contains(route));
     assert!(!game.units.contains(trader));

@@ -701,12 +701,15 @@ fn budget(s: &Simulator) -> i64 {
         .net_income
 }
 #[test]
-fn installment_budget_matches_checked_offers_and_rechecks_income_on_consent() {
+fn authored_installment_budget_rechecks_policy_income_on_consent() {
     let partner = PlayerId(1);
     let duration = 10;
     let mut s = fixture(true, false);
     cs(&mut s, 3);
     select(&mut s, &["raj", "merchant_confederation"]);
+    let rules = Arc::make_mut(&mut s.rules);
+    rules.id = "authored-policy-installment-budget".into();
+    s.game.ruleset_id = rules.id.clone();
     let payer = s.game.players.get_mut(A).unwrap();
     payer.gold = 3000;
     payer.met.insert(partner);
