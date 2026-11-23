@@ -60,6 +60,61 @@ pub(super) enum PlotSources<'a> {
     Tracked(&'a OnceLock<ImprovementIndex>),
 }
 
+/// Cheap necessary inputs shared by several installed triggers. Reaching the
+/// bound only makes a condition a candidate for authoritative evaluation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RequiredInput {
+    History(Historical),
+    Kills,
+    Victims,
+    Units(u32),
+    Cities,
+    DistrictSlots(u32),
+    Contacts(u32),
+    TradeRoutes(u32),
+    GreatPeople(u32),
+    Religion,
+    Pantheon,
+    Parks(u32),
+}
+
+impl RequiredInput {
+    pub(super) fn for_condition(condition: &Condition) -> Option<Self> {
+        use Metric as M;
+        match condition {
+            Condition::AtLeast(_, 0) => None,
+            Condition::AtLeast(metric, minimum) => Some(match metric {
+                M::Historical(event) => Self::History(*event),
+                M::Kills(_) => Self::Kills,
+                M::Victims(_) => Self::Victims,
+                M::Units(_) | M::ClassUnits(_) | M::LandCombatUnits | M::Corps | M::Armies => {
+                    Self::Units(*minimum)
+                }
+                M::Buildings(_)
+                | M::PowerPlants
+                | M::Districts(_)
+                | M::SpecialtyKinds
+                | M::DistrictsTotal => Self::DistrictSlots(*minimum),
+                M::CityPopulation | M::MaximumPopulation => Self::Cities,
+                M::MetMajors | M::MetCityStates => Self::Contacts(*minimum),
+                M::TradeRoutes | M::ForeignTradeRoutes => Self::TradeRoutes(*minimum),
+                M::GreatPeople | M::GreatPeopleClass(_) => Self::GreatPeople(*minimum),
+                M::ReligionCities => Self::Religion,
+                M::Parks => Self::Parks(*minimum),
+                _ => return None,
+            }),
+            Condition::CompletedSpecialtyDistrict
+            | Condition::UniversityByMountain
+            | Condition::BreathtakingNeighborhood => Some(Self::DistrictSlots(1)),
+            Condition::ThemedBuilding => Some(Self::Cities),
+            Condition::Religion => Some(Self::Religion),
+            Condition::Pantheon => Some(Self::Pantheon),
+            Condition::All(conditions) => conditions.iter().find_map(Self::for_condition),
+            _ => None,
+        }
+    }
+}
+
 impl ImprovementSources {
     fn owned_plots(&self, game: &Game, actor: PlayerId) -> &[PlotId] {
         self.owned
@@ -88,6 +143,7 @@ pub(super) struct Evaluation<'a> {
     player: &'a Player,
     history: Option<&'a History>,
     cities: OnceCell<Vec<(CityId, &'a City)>>,
+    district_slots: OnceCell<usize>,
     districts: OnceCell<Vec<&'a District>>,
     units: OnceCell<Vec<OwnedUnit<'a>>>,
     improvement_sources: PlotSources<'a>,
@@ -109,10 +165,47 @@ impl<'a> Evaluation<'a> {
             player,
             history: game.systems.research_boosts.players.get(&actor),
             cities: OnceCell::new(),
+            district_slots: OnceCell::new(),
             districts: OnceCell::new(),
             units: OnceCell::new(),
             improvement_sources,
             improvements: OnceCell::new(),
+        }
+    }
+
+    pub(super) fn recorded_events(&self) -> impl Iterator<Item = Historical> + '_ {
+        self.history
+            .into_iter()
+            .flat_map(|history| history.counters.iter())
+            .filter_map(|(&event, &count)| (count > 0).then_some(event))
+    }
+
+    pub(super) fn has_required_input(&self, input: RequiredInput) -> bool {
+        use RequiredInput::*;
+        match input {
+            History(_) => unreachable!("historical inputs are grouped by recorded event"),
+            Kills => self
+                .history
+                .is_some_and(|history| !history.kills_by_unit.is_empty()),
+            Victims => self
+                .history
+                .is_some_and(|history| !history.victims_by_unit.is_empty()),
+            Units(count) => self.player.units.len() >= count as usize,
+            Cities => !self.player.cities.is_empty(),
+            DistrictSlots(count) => {
+                *self.district_slots.get_or_init(|| {
+                    self.cities()
+                        .iter()
+                        .map(|(_, city)| city.districts.len())
+                        .sum()
+                }) >= count as usize
+            }
+            Contacts(count) => self.player.met.len() >= count as usize,
+            TradeRoutes(count) => self.game.trade_routes.len() >= count as usize,
+            GreatPeople(count) => self.game.systems.culture.people.len() >= count as usize,
+            Religion => self.player.religion.is_some(),
+            Pantheon => self.player.pantheon.is_some(),
+            Parks(count) => self.game.systems.culture.parks.len() >= count as usize,
         }
     }
 

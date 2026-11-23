@@ -307,6 +307,62 @@ fn current_assets_follow_ownership_and_district_back_references() {
 }
 
 #[test]
+fn indexed_trigger_bounds_preserve_district_and_history_thresholds() {
+    use c6_sim::{Command, Simulator};
+
+    let (rules, mut game, actor, city) = fixture();
+    let campuses =
+        [PlotId(0), PlotId(1)].map(|plot| district(&mut game, city, "campus", &[], plot));
+    game.systems
+        .research_boosts
+        .players
+        .entry(actor)
+        .or_default()
+        .counters
+        .insert(Historical::QuarryBuilt, 0);
+    boosts::record(&mut game, actor, Event::Occurred(Historical::FortBuilt));
+    boosts::record(&mut game, actor, Event::Occurred(Historical::CoalMineBuilt));
+
+    let rules = std::sync::Arc::new(rules);
+    let command = Command::SkipUnit {
+        unit: game.players.get(actor).unwrap().units[0],
+    };
+    for meets_thresholds in [false, true] {
+        let mut game = game.clone();
+        for district in campuses {
+            game.districts.get_mut(district).unwrap().pillaged = !meets_thresholds;
+        }
+        if meets_thresholds {
+            boosts::record(&mut game, actor, Event::Occurred(Historical::FortBuilt));
+        }
+        let mut named = Simulator {
+            rules: rules.clone(),
+            game: game.clone(),
+        };
+        let mut indexed = Simulator {
+            rules: rules.clone(),
+            game,
+        };
+        let expected = named.execute(actor, command.clone()).unwrap();
+        let actual = indexed
+            .decision_session()
+            .execute(actor, command.clone())
+            .unwrap();
+        assert_eq!(actual.events, expected.events);
+        let granted = |key: &str| actual.events.contains(&format!("Research boost: {key}"));
+        assert!(granted("state_workforce"));
+        assert_eq!(granted("recorded_history"), meets_thresholds);
+        assert_eq!(granted("ballistics"), meets_thresholds);
+        assert!(!granted("masonry"));
+        assert!(!granted("steel"));
+        assert_eq!(
+            serde_json::to_vec(&indexed.game).unwrap(),
+            serde_json::to_vec(&named.game).unwrap()
+        );
+    }
+}
+
+#[test]
 fn contacts_religion_government_and_terrain_are_cross_domain_inputs() {
     let (r, mut g, a, city) = fixture();
     g.players.get_mut(a).unwrap().met.insert(PlayerId(1));

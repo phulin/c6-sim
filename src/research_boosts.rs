@@ -202,7 +202,7 @@ pub mod catalog;
 mod evaluate;
 mod incremental;
 pub use catalog::{Condition, Definition, Metric};
-use evaluate::{ImprovementSources, PlotSources};
+use evaluate::{Evaluation, ImprovementSources, PlotSources, RequiredInput};
 pub(crate) use incremental::*;
 
 fn wonder_era(history: Historical) -> Option<crate::model::Era> {
@@ -290,51 +290,126 @@ enum TriggerId {
 /// Automatic triggers for the research catalogs installed in a decision session.
 pub(crate) struct IndexedTriggers {
     domains: Domains,
+    batches: Vec<TriggerBatch>,
+}
+
+/// Conditions in one batch keep their catalog order. Each bit identifies an
+/// entry, so a missing input can rule out all of its entries in one operation.
+#[derive(Default)]
+struct TriggerBatch {
     entries: Vec<(catalog::Automatic, TriggerId)>,
+    ungated: u128,
+    history_masks: Vec<u128>,
+    input_masks: Vec<(RequiredInput, u128)>,
+}
+
+impl TriggerBatch {
+    fn add(&mut self, entry: catalog::Automatic, id: TriggerId) {
+        let bit = 1 << self.entries.len();
+        self.entries.push((entry, id));
+        match RequiredInput::for_condition(entry.condition) {
+            Some(RequiredInput::History(event)) => {
+                let index = event as usize;
+                if self.history_masks.len() <= index {
+                    self.history_masks.resize(index + 1, 0);
+                }
+                self.history_masks[index] |= bit;
+            }
+            Some(input) => {
+                if let Some((_, mask)) = self.input_masks.iter_mut().find(|(key, _)| *key == input)
+                {
+                    *mask |= bit;
+                } else {
+                    self.input_masks.push((input, bit));
+                }
+            }
+            None => self.ungated |= bit,
+        }
+    }
+
+    fn candidates<'a>(
+        &'a self,
+        evaluation: &Evaluation<'_>,
+    ) -> impl Iterator<Item = &'a (catalog::Automatic, TriggerId)> + use<'a> {
+        let mut input_mask = self.ungated;
+        for event in evaluation.recorded_events() {
+            if let Some(mask) = self.history_masks.get(event as usize) {
+                input_mask |= mask;
+            }
+        }
+        for &(input, mask) in &self.input_masks {
+            if evaluation.has_required_input(input) {
+                input_mask |= mask;
+            }
+        }
+        std::iter::from_fn(move || {
+            if input_mask == 0 {
+                return None;
+            }
+            let index = input_mask.trailing_zeros() as usize;
+            input_mask &= input_mask - 1;
+            Some(&self.entries[index])
+        })
+    }
 }
 
 impl IndexedTriggers {
     pub(crate) fn new(rules: &Ruleset, domains: Domains) -> Self {
-        let entries = catalog::automatic(rules)
-            .filter(|entry| entry.key != entry.kind.repeatable_key())
-            .map(|entry| {
-                let id = match entry.kind {
-                    ResearchKind::Technology => TriggerId::Technology(
-                        domains
-                            .technologies
-                            .id(entry.key)
-                            .expect("installed technology trigger"),
-                    ),
-                    ResearchKind::Civic => TriggerId::Civic(
-                        domains
-                            .civics
-                            .id(entry.key)
-                            .expect("installed civic trigger"),
-                    ),
-                };
-                (entry, id)
-            })
-            .collect();
-        Self { domains, entries }
+        let mut batches = Vec::new();
+        let mut batch = TriggerBatch::default();
+        for entry in
+            catalog::automatic(rules).filter(|entry| entry.key != entry.kind.repeatable_key())
+        {
+            let id = match entry.kind {
+                ResearchKind::Technology => TriggerId::Technology(
+                    domains
+                        .technologies
+                        .id(entry.key)
+                        .expect("installed technology trigger"),
+                ),
+                ResearchKind::Civic => TriggerId::Civic(
+                    domains
+                        .civics
+                        .id(entry.key)
+                        .expect("installed civic trigger"),
+                ),
+            };
+            if batch.entries.len() == u128::BITS as usize {
+                batches.push(std::mem::take(&mut batch));
+            }
+            batch.add(entry, id);
+        }
+        if !batch.entries.is_empty() {
+            batches.push(batch);
+        }
+        Self { domains, batches }
     }
 
-    fn pending<'a>(&'a self, player: &'a Player) -> impl Iterator<Item = catalog::Automatic> + 'a {
+    fn pending<'a>(
+        &'a self,
+        player: &'a Player,
+        evaluation: &'a Evaluation<'_>,
+    ) -> impl Iterator<Item = catalog::Automatic> + 'a {
         let technologies = player.technologies.lookup(&self.domains.technologies);
         let technology_boosts = player.boosted_techs.lookup(&self.domains.technologies);
         let civics = player.civics.lookup(&self.domains.civics);
         let civic_boosts = player.boosted_civics.lookup(&self.domains.civics);
-        self.entries.iter().filter_map(move |&(entry, id)| {
-            let pending = match id {
-                TriggerId::Technology(id) => {
-                    !technologies.contains(id, || entry.key)
-                        && !technology_boosts.contains(id, || entry.key)
-                }
-                TriggerId::Civic(id) => {
-                    !civics.contains(id, || entry.key) && !civic_boosts.contains(id, || entry.key)
-                }
-            };
-            pending.then_some(entry)
-        })
+        self.batches
+            .iter()
+            .flat_map(move |batch| batch.candidates(evaluation))
+            .filter_map(move |&(entry, id)| {
+                let pending = match id {
+                    TriggerId::Technology(id) => {
+                        !technologies.contains(id, || entry.key)
+                            && !technology_boosts.contains(id, || entry.key)
+                    }
+                    TriggerId::Civic(id) => {
+                        !civics.contains(id, || entry.key)
+                            && !civic_boosts.contains(id, || entry.key)
+                    }
+                };
+                pending.then_some(entry)
+            })
     }
 }
 
@@ -381,7 +456,7 @@ impl<'a> TriggerPass<'a> {
                 };
                 let evaluation =
                     evaluate::Evaluation::new(self.rules, game, actor, player, sources);
-                matching_boosts(&evaluation, triggers.pending(player))
+                matching_boosts(&evaluation, triggers.pending(player, &evaluation))
             }
         };
         grant_eligible(self.rules, game, actor, boosts)
