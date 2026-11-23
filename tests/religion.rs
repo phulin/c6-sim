@@ -678,8 +678,7 @@ fn check_theological_engagement(
 #[test]
 fn theology_requires_the_direct_terrain_price_and_a_distinct_adjacent_tile() {
     use c6_sim::{
-        Command as EngineCommand, MovementPoints, RouteTier, engine::Error,
-        systems::SystemCommand,
+        Command as EngineCommand, MovementPoints, RouteTier, engine::Error, systems::SystemCommand,
     };
 
     let (rules, mut game, attacker, defender) = theological_combat_fixture();
@@ -734,11 +733,7 @@ fn theology_requires_the_direct_terrain_price_and_a_distinct_adjacent_tile() {
 
 #[test]
 fn theology_shore_attacks_require_embarkation_and_advance_on_defeat() {
-    use c6_sim::{
-        MovementPoints,
-        engine,
-        systems::SystemCommand,
-    };
+    use c6_sim::{MovementPoints, engine, systems::SystemCommand};
     let (rules, mut game, attacker, defender) = theological_combat_fixture();
     let rules = Arc::new(rules);
     let from = PlotId(10);
