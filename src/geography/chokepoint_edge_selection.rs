@@ -128,7 +128,7 @@ fn line_distance_squared(p: AxialQ8, (a, b): Edge) -> Option<Q8> {
     let Hex { q, r } = plot_delta(a, b);
     let dx = Q8::from_float(q as f32 + 0.5 * r as f32);
     let dy = Q8::from_float(r as f32);
-    let xp = Q8(p.q) + Q8(p.r) * Q8::HALF;
+    let xp = Q8(p.q) + Q8(p.r) / Q8::from_int(2);
     let ax = a.q as f32 + 0.5 * a.r as f32;
     let bx = b.q as f32 + 0.5 * b.r as f32;
     let k =
@@ -339,6 +339,13 @@ mod tests {
             select_edges(&[[a, b, c]], center, false, &[(center, center)]),
             [(c, a)]
         );
+    }
+
+    #[test]
+    fn fallback_truncates_a_negative_odd_center_row_toward_zero() {
+        let center = AxialQ8 { q: 256, r: -1 };
+        let distance = line_distance_squared(center, (hex(0, 0), hex(0, 2))).unwrap();
+        assert_eq!(distance.0, 192);
     }
 
     #[test]
