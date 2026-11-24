@@ -92,7 +92,7 @@ pub(super) fn route_plot_full(
                 {
                     return None;
                 }
-                let other = rules.units.get(occupant.kind)?;
+                let other = rules.units.get_kind(occupant.kind)?;
                 if other.can_trade {
                     return None;
                 }

@@ -3198,8 +3198,9 @@ mod tests {
                 facts.units_at_with_publication(&rules, frontier, false, |unit| unit.id == shown)
             );
             assert!(
-                !facts
-                    .units_at_with_publication(&rules, frontier, false, |unit| unit.kind == "spy")
+                !facts.units_at_with_publication(&rules, frontier, false, |unit| {
+                    unit.kind.as_str() == "spy"
+                })
             );
             assert!(view.is_visible(center));
             assert!(!view.is_visible(remembered));

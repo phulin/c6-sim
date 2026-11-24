@@ -1519,7 +1519,7 @@ pub fn unit_stats(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitStats>
 /// Effective sight without computing movement, combat strength, or escort effects.
 pub(crate) fn unit_sight_range(rules: &Ruleset, game: &Game, id: UnitId) -> Option<u32> {
     let unit = game.units.get(id)?;
-    let definition = rules.units.get(unit.kind.as_str());
+    let definition = rules.units.get_kind(&unit.kind);
     unit_sight_range_with_carriers(rules, game, id, unit, definition, None)
 }
 
@@ -1661,7 +1661,7 @@ fn onboard_sight<'a>(
             }
             let unit = game.units.get(id)?;
             let ship = game.units.get(carrier)?;
-            let definition = rules.units.get(unit.kind.as_str())?;
+            let definition = rules.units.get_kind(&unit.kind)?;
             (unit.hp > 0
                 && ship.hp > 0
                 && unit.owner == ship.owner
@@ -1842,7 +1842,7 @@ fn personal_movement_on_surface(
         embarked,
         ..unit.clone()
     };
-    let definition = rules.units.get(unit.kind.as_str())?;
+    let definition = rules.units.get_kind(&unit.kind)?;
     let owner = game.players.get(unit.owner)?;
     let mut movement = base_unit_movement(rules, game, owner, unit, definition);
     for effect in unit_modifier_effects(rules, game, unit, definition.class) {
@@ -2002,7 +2002,7 @@ fn unescorted_stats(
     defending: bool,
 ) -> Option<UnitStats> {
     let unit = game.units.get(id)?;
-    let d = rules.units.get(unit.kind.as_str())?;
+    let d = rules.units.get_kind(&unit.kind)?;
     let owner = game.players.get(unit.owner)?;
     let melee = if defending {
         unit_base_melee_defense(game, unit, d)
@@ -2262,6 +2262,11 @@ impl OccupancyLayer {
         Some(Self::for_definition(kind, definition, embarked))
     }
 
+    fn for_unit_kind(rules: &Ruleset, kind: &UnitKind, embarked: bool) -> Option<Self> {
+        let definition = rules.units.get_kind(kind)?;
+        Some(Self::for_definition(kind.as_str(), definition, embarked))
+    }
+
     fn for_definition(kind: &str, definition: &UnitDef, embarked: bool) -> Self {
         if crate::trade::is_trader(kind) {
             Self::Trader
@@ -2511,7 +2516,7 @@ fn assess_entry_for(
     if crate::trade::is_trader(&u.kind) {
         return Entry::Known(Landing::Blocked);
     }
-    let Some(d) = rules.units.get(u.kind.as_str()) else {
+    let Some(d) = rules.units.get_kind(&u.kind) else {
         return Entry::Known(Landing::Blocked);
     };
     let Some(p) = game.board.get(to) else {
@@ -2598,7 +2603,7 @@ fn assess_entry_for(
             let hostile = at_war(game, u.owner, v.owner);
             let entry = occupancy_landing(
                 mover,
-                OccupancyLayer::for_unit(rules, &v.kind, v.embarked),
+                OccupancyLayer::for_unit_kind(rules, &v.kind, v.embarked),
                 v.owner == u.owner,
                 hostile,
                 hostile
@@ -3048,7 +3053,7 @@ pub fn owned_trader_count(rules: &Ruleset, game: &Game, actor: PlayerId) -> usiz
             unit.owner == actor
                 && rules
                     .units
-                    .get(unit.kind.as_str())
+                    .get_kind(&unit.kind)
                     .is_some_and(|def| def.can_trade)
         })
         .count()

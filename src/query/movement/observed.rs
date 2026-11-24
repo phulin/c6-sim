@@ -16,7 +16,7 @@ pub(crate) struct Facts<'a> {
 pub(crate) struct Occupant<'a> {
     pub id: UnitId,
     pub owner: PlayerId,
-    pub kind: &'a str,
+    pub kind: &'a UnitKind,
     pub embarked: bool,
     pub hp: i32,
     pub grounded_at_airfield: bool,
@@ -258,7 +258,7 @@ impl<'a> Facts<'a> {
         };
         let exempt = rules
             .units
-            .get(unit.kind.as_str())
+            .get_kind(&unit.kind)
             .is_some_and(|d| ignores_closed_borders(&unit.kind, d.class))
             || unit.kind == "archaeologist" && caps.is_some_and(|c| c.archaeologist_borders);
         border_permission(false, war, open, exempt)
@@ -492,7 +492,7 @@ impl<'a> Facts<'a> {
             let hostile_faith = |religion| religious_hostility(unit.religion, religion);
             if stock {
                 target.stock_source_projects(
-                    occupant.kind,
+                    occupant.kind.as_str(),
                     definition,
                     suppression,
                     occupant.embarked,
