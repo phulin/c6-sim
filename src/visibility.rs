@@ -141,6 +141,7 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
         publish_observed_plots(
             &game.board,
             &observed,
+            None,
             &mut player.known_plots,
             |resource| requirements.is_hidden(resource, &hidden_resources),
         );
@@ -1006,12 +1007,19 @@ fn refresh(
             });
         let dirty_visible = dirty_observed.as_ref().filter(|_| scoped_sightings);
         let assessed = dirty_visible.unwrap_or(observed);
+        let mut memory_marks = None;
         let new_contacts =
             if sight.recalculate || dirty_visible.is_none_or(|dirty| !dirty.is_empty()) {
+                let assessment = observed_marks.observe(assessed);
+                // Full publication samples entity sightings and plot memory over the
+                // same sight, including any passage glimpses.
+                if changed_entities.is_none() {
+                    memory_marks = assessment.dense_membership();
+                }
                 intelligence::Observer {
                     actor: id,
                     visible,
-                    observed: observed_marks.observe(assessed),
+                    observed: assessment,
                     sight_changed: sight.recalculate,
                     reconcile_roster: changed_entities.is_none(),
                     passage: passage_for_player,
@@ -1092,6 +1100,7 @@ fn refresh(
                 publish_observed_plots(
                     &game.board,
                     memory_plots,
+                    memory_marks,
                     &mut player.known_plots,
                     |resource| requirements.is_hidden(resource, &hidden_resources),
                 );
@@ -1167,6 +1176,7 @@ fn refresh(
 fn publish_observed_plots(
     board: &crate::hex::Board,
     observed: &BTreeSet<PlotId>,
+    marks: Option<intelligence::PlotMembership<'_>>,
     known_plots: &mut Shared<BTreeMap<PlotId, Plot>>,
     is_hidden: impl Fn(&ResourceKind) -> bool,
 ) {
@@ -1188,9 +1198,32 @@ fn publish_observed_plots(
         }
         updates.push((plot, known));
     };
-    // When sight covers much of the remembered map, walk both sets in plot
+    // When sight covers much of the remembered map, scan its range in plot
     // order. A small visible area can use lookups to skip distant history.
-    if known_plots.len() <= observed.len().saturating_mul(2) {
+    if known_plots.len() > observed.len().saturating_mul(2) {
+        for &plot in observed {
+            check(plot, known_plots.get(&plot));
+        }
+    } else if let Some(marks) = marks {
+        let mut matched = 0;
+        for (&plot, tile) in known_plots.range(first..=last) {
+            if marks
+                .contains(plot)
+                .unwrap_or_else(|| observed.contains(&plot))
+            {
+                matched += 1;
+                check(plot, Some(tile));
+            }
+        }
+        // Newly visible plots and old saves can lack remembered entries.
+        if matched != observed.len() {
+            for &plot in observed {
+                if !known_plots.contains_key(&plot) {
+                    check(plot, None);
+                }
+            }
+        }
+    } else {
         let mut known = known_plots.range(first..=last);
         let mut next = known.next();
         for &plot in observed {
@@ -1201,10 +1234,6 @@ fn publish_observed_plots(
                 plot,
                 next.filter(|&(&id, _)| id == plot).map(|(_, tile)| tile),
             );
-        }
-    } else {
-        for &plot in observed {
-            check(plot, known_plots.get(&plot));
         }
     }
     if !updates.is_empty() {
@@ -2032,6 +2061,40 @@ mod tests {
                 .current(hidden_unit)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn dense_plot_publication_updates_current_sight_and_repairs_missing_memory() {
+        let mut board = crate::hex::Board::new(14, 1, false, Plot::default());
+        let (deposit, changed, fogged, missing) = (PlotId(2), PlotId(3), PlotId(5), PlotId(6));
+        let observed: BTreeSet<_> = (1..=11)
+            .map(PlotId)
+            .filter(|&plot| plot != fogged)
+            .collect();
+        let mut known: Shared<BTreeMap<_, _>> = (0..14)
+            .map(PlotId)
+            .filter(|&plot| plot != missing)
+            .map(|plot| (plot, board.get(plot).unwrap().clone()))
+            .collect();
+        board.get_mut(deposit).unwrap().resource = Some("iron".into());
+        board.get_mut(changed).unwrap().hills = true;
+        board.get_mut(fogged).unwrap().hills = true;
+        board.get_mut(missing).unwrap().hills = true;
+
+        let mut marks = intelligence::ObservedPlotMarks::new(board.plots.len());
+        let membership = marks.observe(&observed).dense_membership();
+        assert!(membership.is_some());
+        publish_observed_plots(&board, &observed, membership, &mut known, |_| true);
+        assert!(known[&deposit].resource.is_none());
+        assert!(known[&changed].hills);
+        assert!(known[&missing].hills);
+        assert!(!known[&fogged].hills);
+
+        publish_observed_plots(&board, &observed, membership, &mut known, |_| false);
+        assert_eq!(known[&deposit].resource.as_deref(), Some("iron"));
+        let retained = known.clone();
+        publish_observed_plots(&board, &observed, membership, &mut known, |_| false);
+        assert!(std::ptr::eq(&*known, &*retained));
     }
 
     #[test]

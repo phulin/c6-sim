@@ -589,7 +589,10 @@ impl ObservedPlotMarks {
         }
     }
 
-    pub(super) fn observe<'a>(&'a mut self, plots: &'a BTreeSet<PlotId>) -> ObservedPlots<'a> {
+    pub(super) fn observe<'plots, 'marks>(
+        &'marks mut self,
+        plots: &'plots BTreeSet<PlotId>,
+    ) -> ObservedPlots<'plots, 'marks> {
         // Scoped updates can assess only a handful of plots.
         let marks = if plots.len() <= 8 {
             &[]
@@ -608,23 +611,42 @@ impl ObservedPlotMarks {
         };
         ObservedPlots {
             plots,
-            marks,
-            generation: self.generation,
+            membership: PlotMembership {
+                marks,
+                generation: self.generation,
+            },
         }
     }
 }
 
-pub(super) struct ObservedPlots<'a> {
-    plots: &'a BTreeSet<PlotId>,
+#[derive(Clone, Copy)]
+pub(super) struct PlotMembership<'a> {
     marks: &'a [u8],
     generation: u8,
 }
 
-impl ObservedPlots<'_> {
+impl PlotMembership<'_> {
+    pub(super) fn contains(&self, plot: PlotId) -> Option<bool> {
+        self.marks
+            .get(plot.index())
+            .map(|&mark| mark == self.generation)
+    }
+}
+
+pub(super) struct ObservedPlots<'plots, 'marks> {
+    plots: &'plots BTreeSet<PlotId>,
+    membership: PlotMembership<'marks>,
+}
+
+impl<'marks> ObservedPlots<'_, 'marks> {
+    pub(super) fn dense_membership(&self) -> Option<PlotMembership<'marks>> {
+        (!self.membership.marks.is_empty()).then_some(self.membership)
+    }
+
     fn visit<T>(&self, sites: &BTreeMap<PlotId, T>, mut visit: impl FnMut(PlotId, &T)) {
         // Both paths visit the intersection in plot order. Dense membership makes
         // scanning sites cheaper unless the assessed plot set is much smaller.
-        let scan_limit = if self.marks.is_empty() {
+        let scan_limit = if self.membership.marks.is_empty() {
             self.plots.len()
         } else {
             self.plots.len().saturating_mul(8)
@@ -632,10 +654,10 @@ impl ObservedPlots<'_> {
         if sites.len() < scan_limit {
             for (&plot, facts) in sites {
                 // The ordered set also holds any plot IDs outside the board.
-                let observed = match self.marks.get(plot.index()) {
-                    Some(&mark) => mark == self.generation,
-                    None => self.plots.contains(&plot),
-                };
+                let observed = self
+                    .membership
+                    .contains(plot)
+                    .unwrap_or_else(|| self.plots.contains(&plot));
                 if observed {
                     visit(plot, facts);
                 }
@@ -654,7 +676,7 @@ pub(super) struct Observer<'a> {
     pub actor: PlayerId,
     pub visible: &'a BTreeSet<PlotId>,
     /// Known plots reviewed during this publication, including transient sight.
-    pub observed: ObservedPlots<'a>,
+    pub observed: ObservedPlots<'a, 'a>,
     pub sight_changed: bool,
     pub reconcile_roster: bool,
     pub passage: Option<&'a PassageSight>,
