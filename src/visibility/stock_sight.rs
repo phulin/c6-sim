@@ -139,10 +139,10 @@ pub(super) fn reveal(
                 !ignore_woods && matches!(tile.feature, Some(Feature::Woods | Feature::Rainforest)),
             )
     };
-    let source_obstruction = Some(Obstruction {
+    let source_obstruction = Obstruction {
         height: 0,
         flagged: false,
-    });
+    };
     visit(center);
     let mut propagate = |(plot, height), (inherited, flagged): (u8, bool)| {
         if height > inherited || inherited <= source_height {
@@ -163,21 +163,36 @@ pub(super) fn reveal(
             && row + range < board.height
             && column >= range
             && column + range < board.width;
-        let parity = (row & 1) as usize;
-        let mut obstructions = [None; SHORT_SIGHT_PLOTS];
-        obstructions[0] = source_obstruction;
-        for (index, ring_plot) in SHORT_RING_PLOTS[..sight_radius_size(range as usize)]
-            .iter()
-            .enumerate()
-            .skip(1)
-        {
-            let plot = if interior {
+        let rings = &SHORT_RING_PLOTS[..sight_radius_size(range as usize)];
+        if interior {
+            let parity = (row & 1) as usize;
+            let plot_at = |ring_plot: &RingPlot| {
                 let offset = i64::from(ring_plot.offset.r) * i64::from(board.width)
                     + i64::from(ring_plot.column_offsets[parity]);
                 PlotId((i64::from(center.0) + offset) as u32)
-            } else if let Some(plot) = plot_at(ring_plot.offset) {
-                plot
-            } else {
+            };
+            // Interior rings have no clipped predecessors. Adjacent cells
+            // inherit zero obstruction directly from the source.
+            let mut obstructions = [source_obstruction; SHORT_SIGHT_PLOTS];
+            let mut targets = rings.iter().enumerate().skip(1);
+            for (index, ring_plot) in targets.by_ref().take(6) {
+                let plot = plot_at(ring_plot);
+                obstructions[index] = propagate((plot, target_height(plot)), (0, false));
+            }
+            for (index, ring_plot) in targets {
+                let plot = plot_at(ring_plot);
+                let height = target_height(plot);
+                let [first, second] = ring_plot.inward.map(|parent| obstructions[parent]);
+                let inherited = inherit_pair(height, first, second, || ring_plot.nearer_ray);
+                obstructions[index] = propagate((plot, height), inherited);
+            }
+            return;
+        }
+
+        let mut obstructions = [None; SHORT_SIGHT_PLOTS];
+        obstructions[0] = Some(source_obstruction);
+        for (index, ring_plot) in rings.iter().enumerate().skip(1) {
+            let Some(plot) = plot_at(ring_plot.offset) else {
                 continue;
             };
             let height = target_height(plot);
@@ -193,7 +208,7 @@ pub(super) fn reveal(
     let side = (2 * radius + 1) as usize;
     let mut obstructions = vec![None; side * side];
     let index = |offset: Hex| (offset.r + radius) as usize * side + (offset.q + radius) as usize;
-    obstructions[index(Hex::default())] = source_obstruction;
+    obstructions[index(Hex::default())] = Some(source_obstruction);
     visit_sight_rings(range, |offset, distance, direction| {
         let Some(plot) = plot_at(offset) else {
             return;
@@ -228,16 +243,28 @@ fn inherit(
     nearer_ray: impl FnOnce() -> Ordering,
 ) -> Option<(u8, bool)> {
     match candidates {
-        [Some(a), Some(b)] if !a.flagged && !b.flagged && a.height != b.height => {
-            Some(match nearer_ray() {
-                Ordering::Less => (a.height, false),
-                Ordering::Greater => (b.height, false),
-                Ordering::Equal => (a.height.min(b.height), a.height.max(b.height) > height),
-            })
-        }
-        [Some(a), Some(b)] if a.flagged && !b.flagged => Some((b.height, false)),
-        [Some(a), _] | [None, Some(a)] => Some((a.height, false)),
+        [Some(a), Some(b)] => Some(inherit_pair(height, a, b, nearer_ray)),
+        [Some(a), None] | [None, Some(a)] => Some((a.height, false)),
         [None, None] => None,
+    }
+}
+
+fn inherit_pair(
+    height: u8,
+    a: Obstruction,
+    b: Obstruction,
+    nearer_ray: impl FnOnce() -> Ordering,
+) -> (u8, bool) {
+    if !a.flagged && !b.flagged && a.height != b.height {
+        match nearer_ray() {
+            Ordering::Less => (a.height, false),
+            Ordering::Greater => (b.height, false),
+            Ordering::Equal => (a.height.min(b.height), a.height.max(b.height) > height),
+        }
+    } else if a.flagged && !b.flagged {
+        (b.height, false)
+    } else {
+        (a.height, false)
     }
 }
 
@@ -295,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn short_footprints_match_the_dynamic_rings_at_wrapped_and_clipped_edges() {
+    fn short_footprints_match_dynamic_rings_in_the_interior_and_at_board_edges() {
         let rules = Ruleset::stock();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         game.systems.geography = Default::default();
@@ -303,7 +330,11 @@ mod tests {
             game.board = Board::new(11, 8, wrap, Plot::default());
             for (index, plot) in game.board.plots.iter_mut().enumerate() {
                 plot.hills = index % 3 == 0;
-                plot.feature = (index % 5 < 2).then_some(Feature::Woods);
+                plot.feature = match index % 5 {
+                    0 => Some(Feature::Woods),
+                    1 => Some(Feature::Rainforest),
+                    _ => None,
+                };
                 if index % 7 == 0 {
                     plot.terrain = Terrain::Mountain;
                 }
