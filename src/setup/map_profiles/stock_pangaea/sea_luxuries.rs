@@ -141,13 +141,13 @@ fn eligible(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{
-        geography::NaturalWonder,
+        geography::{ContinentStamp, NaturalWonder},
         ids::CityId,
-        model::Plot,
-        setup::{MapProfile, Resources, StartPosition},
+        model::{MapSize, Plot},
+        setup::{GameConfig, MapProfile, Rainfall, Resources, StartPosition},
     };
 
     fn board(terrain: Terrain) -> Board {
@@ -346,5 +346,99 @@ mod tests {
         }
         assert!(allows(&board, "whales", &wonders, &starts));
         assert!(!allows(&board, "amber", &wonders, &starts));
+    }
+
+    pub(in crate::setup::map_profiles::stock_pangaea) struct WetDuelSeaLuxuryEntry {
+        pub board: Board,
+        pub wonders: BTreeMap<WonderId, WonderInstance>,
+        pub stamps: Vec<ContinentStamp>,
+        pub budgets: StockResourceBudgets,
+        pub rng: Rng,
+    }
+
+    pub(in crate::setup::map_profiles::stock_pangaea) fn wet_duel_at_sea_luxury_entry()
+    -> WetDuelSeaLuxuryEntry {
+        let config = GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            width: 44,
+            height: 26,
+            seed: 591945,
+            map_seed: Some(917431),
+            rainfall: Rainfall::Wet,
+            major_players: 2,
+            city_states: 0,
+            ..GameConfig::default()
+        };
+        let mut board = Board::new(config.width, config.height, true, Plot::default());
+        let mut rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        let generated = super::super::generate(&mut board, &config, None, &mut rng);
+        let wonders = generated.geography.unwrap().natural_wonders.unwrap();
+        let budgets = StockResourceBudgets::new(
+            config.resources,
+            config.map_profile,
+            config.start_position,
+            &mut rng,
+        );
+        super::super::land_luxuries::place(
+            &mut board,
+            &generated.continent_stamps,
+            &wonders,
+            &BTreeSet::new(),
+            &budgets,
+            &mut rng,
+        );
+        assert_eq!(rng.state, 0xfb2c_6478);
+        WetDuelSeaLuxuryEntry {
+            board,
+            wonders,
+            stamps: generated.continent_stamps,
+            budgets,
+            rng,
+        }
+    }
+
+    #[test]
+    fn wet_duel_matches_stock_sea_luxury_pass() {
+        let WetDuelSeaLuxuryEntry {
+            mut board,
+            wonders,
+            stamps,
+            budgets,
+            mut rng,
+        } = wet_duel_at_sea_luxury_entry();
+        assert_eq!(stamps.len(), 1);
+        let slots = SeaResourceSlots::for_map(MapProfile::Pangaea, MapSize::Duel).unwrap();
+        let base = budgets.sea_luxury_base(count_coast(&board), slots).unwrap();
+        assert_eq!((15.0 * base + 300.0) as u16, 373);
+        let mut placed = place(
+            &mut board,
+            &wonders,
+            &BTreeSet::new(),
+            &budgets,
+            slots,
+            0.0,
+            &mut rng,
+        );
+        assert_eq!(rng.state, 0x87b4_597b);
+        assert_eq!(placed.len(), 6);
+        let [polarward, equatorial] = SeaResourceBand::ORDER;
+        for (index, (plot, kind)) in placed.iter().enumerate() {
+            assert_eq!(kind.as_str(), "amber");
+            assert_eq!(board.get(*plot).unwrap().resource.as_ref(), Some(kind));
+            let band = if index < 5 { polarward } else { equatorial };
+            assert!(band.contains_row(plot.0 / board.width, board.height));
+        }
+        let hash = |placements: &[(PlotId, ResourceKind)]| {
+            placements
+                .iter()
+                .flat_map(|(plot, _)| plot.0.to_le_bytes().into_iter().chain([0]))
+                .fold(0xcbf29ce484222325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+                })
+        };
+        assert_eq!(hash(&placed), 0x171c7500e12437a0);
+        placed.sort_unstable_by_key(|(plot, _)| *plot);
+        assert_eq!(hash(&placed), 0x1ff3190dd4859220);
     }
 }
