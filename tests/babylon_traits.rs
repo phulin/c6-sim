@@ -979,6 +979,10 @@ fn governor_district_purchase_grants_once_without_requiring_building_purchase_pr
             "contractor".into(),
         ]
         .into(),
+        stock_establishment: Some(StockGovernorEstablishment {
+            tenure: [(city, c6_sim::diplomacy::GovernorKind::Reyna.establishment())].into(),
+            ..Default::default()
+        }),
         ..Governor::default()
     });
     s.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
