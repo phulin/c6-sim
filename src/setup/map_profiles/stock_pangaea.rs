@@ -1,3 +1,4 @@
+mod cliffs;
 mod continents;
 mod features;
 mod floodplains;
@@ -89,10 +90,14 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPa
         continents::stamp(board, config.map_size, &mut rng)
     };
     let duel_geography = is_duel.then(|| {
+        let base_hills: Vec<_> = board.plots.iter().map(|tile| tile.hills).collect();
         let volcanoes = place_duel_volcanoes(board, &land, options.world_age, &mut rng);
         rivers::generate(board, &mut rng);
+        let previous_landmass = cliffs::landmass_sizes(board);
         lakes::place_duel_lakes(board, &volcanoes, &mut rng);
+        let eligible_areas = cliffs::cache_area_eligibility(board, &previous_landmass);
         let ice_melt_phases = features::generate(board, config.rainfall, &mut rng);
+        cliffs::generate(board, &base_hills, &eligible_areas);
         for (tile, is_land) in board.plots.iter().zip(&mut land) {
             *is_land = !crate::query::is_water(tile);
         }

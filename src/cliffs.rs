@@ -1,5 +1,4 @@
 //! Ordinary physical shoreline edges, distinct from the Cliffs of Dover wonder.
-//! Public-documentation profile; map generation is deliberately approximate.
 use crate::{
     hex::Board,
     ids::*,
@@ -11,7 +10,7 @@ pub fn edge(a: PlotId, b: PlotId) -> (PlotId, PlotId) {
     (a.min(b), a.max(b))
 }
 
-/// Cliff geometry is hills against Coast, irrespective of ownership or structures.
+/// Authored cliff placement requires hills against Coast.
 pub fn eligible(board: &Board, a: PlotId, b: PlotId) -> bool {
     board.neighbors(a).contains(&b)
         && [(a, b), (b, a)].into_iter().any(|(land, sea)| {
@@ -19,6 +18,16 @@ pub fn eligible(board: &Board, a: PlotId, b: PlotId) -> bool {
                 !crate::query::is_water(p) && p.terrain != Terrain::Mountain && p.hills
             }) && board.get(sea).is_some_and(|p| p.terrain == Terrain::Coast)
         })
+}
+
+/// Existing cliffs occupy a shared land/water boundary. Stock map generation
+/// can place them against any water terrain using the retained base plot type.
+pub(crate) fn physical_shoreline(board: &Board, a: PlotId, b: PlotId) -> bool {
+    board.neighbors(a).contains(&b)
+        && board
+            .get(a)
+            .zip(board.get(b))
+            .is_some_and(|(a, b)| crate::query::is_water(a) != crate::query::is_water(b))
 }
 
 /// Personal capability: escort formations do not transfer cliff scaling.
@@ -163,7 +172,7 @@ pub fn reconcile(board: &mut Board) {
         .cliff_edges
         .iter()
         .copied()
-        .filter(|&(a, b)| eligible(board, a, b))
+        .filter(|&(a, b)| physical_shoreline(board, a, b))
         .collect();
     board.cliff_edges = valid;
 }

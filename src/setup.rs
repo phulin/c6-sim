@@ -762,10 +762,10 @@ pub fn new_game_with_roster(
         config.map_seed.unwrap_or(config.seed),
     )?;
     start_positions::balance_land_starts(&mut board, rules, &starts);
-    crate::cliffs::generate(&mut board, &mut rng.map);
     let start_banks = if has_stock_duel_geography {
         BTreeSet::new()
     } else {
+        crate::cliffs::generate(&mut board, &mut rng.map);
         seed_start_rivers(
             &mut board,
             &mut river_edges,

@@ -109,6 +109,26 @@ fn edge_geometry_is_canonical_symmetric_and_rejects_invalid_additions() {
 }
 
 #[test]
+fn physical_shoreline_roundtrips_with_ocean_and_live_flat_land() {
+    let mut s = fixture();
+    s.game.board.get_mut(SEA).unwrap().terrain = Terrain::Ocean;
+    assert!(!s.game.board.set_cliff(LAND, SEA, true));
+    s.game.board.get_mut(SEA).unwrap().terrain = Terrain::Coast;
+    s.game.board.get_mut(LAND).unwrap().hills = false;
+    assert!(!s.game.board.set_cliff(LAND, SEA, true));
+
+    s.game.board.get_mut(SEA).unwrap().terrain = Terrain::Ocean;
+    s.game.board.cliff_edges.insert((LAND, SEA));
+    cliffs::reconcile(&mut s.game.board);
+    let json = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &json).unwrap();
+    assert!(restored.game.board.has_cliff(LAND, SEA));
+    restored.game.board.get_mut(LAND).unwrap().terrain = Terrain::Coast;
+    cliffs::reconcile(&mut restored.game.board);
+    assert!(!restored.game.board.has_cliff(LAND, SEA));
+}
+
+#[test]
 fn ordinary_units_cannot_embark_or_disembark_cliffs_even_with_free_landing() {
     for kind in ["warrior", "builder", "redcoat"] {
         for (from, to) in [(LAND, SEA), (SEA, LAND)] {
@@ -290,7 +310,7 @@ fn knowledge_tracks_unknown_positive_and_negative_edges_and_roundtrips() {
     assert!(Simulator::new(restored.rules.clone(), bad).is_err());
     let mut bad = restored.game.clone();
     bad.board.cliff_edges.insert((LAND, SEA));
-    bad.board.get_mut(LAND).unwrap().hills = false;
+    bad.board.get_mut(SEA).unwrap().terrain = Terrain::Grassland;
     assert!(Simulator::new(restored.rules.clone(), bad).is_err());
 }
 

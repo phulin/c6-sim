@@ -137,8 +137,8 @@ fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
     )?;
     for &(a, b) in &b.cliff_edges {
         require(
-            a < b && crate::cliffs::eligible(&game.board, a, b),
-            "cliff edge must be canonical adjacent hills/Coast",
+            a < b && crate::cliffs::physical_shoreline(&game.board, a, b),
+            "cliff edge must be a canonical shared land/water boundary",
         )?;
     }
     let mut river_plots = BTreeSet::new();
