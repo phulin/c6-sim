@@ -12,6 +12,11 @@ mod placement_rank;
 mod resource_options;
 pub(crate) mod start_era;
 mod start_positions;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "awaits exact stock starting plots and MapRand")
+)]
+mod stock_tribal_villages;
 pub use crate::environment::DisasterIntensity;
 pub use game_difficulty::{BuilderGrant, DifficultySettings, GameDifficulty};
 pub use game_speed::GameSpeed;
