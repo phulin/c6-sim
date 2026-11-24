@@ -469,7 +469,6 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
     ];
     let newly_claimed = PlotId(46);
     let target = sim.game.cities.get_mut(city).unwrap();
-    target.hp = 1;
     target.population = 1;
     target.plot = plot;
     target.territory = inherited.into();
@@ -507,7 +506,6 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
         .map(|plot| (plot, nena)),
     );
     sim.game.systems.tactics.strongest_melee.insert(japan, 20);
-    let attacker = unit(&mut sim, america.0, "warrior", origin);
     activate(&mut sim, america);
     sim.game.diplomacy.relation_mut(america, japan).at_war = false;
     sim.execute(
@@ -518,6 +516,12 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
         })),
     )
     .unwrap();
+
+    // The recording created the Warrior on the approach plot and reduced the
+    // city's health after declaring war.
+    let attacker = unit(&mut sim, america.0, "warrior", origin);
+    sim.game.cities.get_mut(city).unwrap().hp = 1;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
     let city_state = |sim: &Simulator| {
         let state = sim.game.cities.get(city).unwrap();
