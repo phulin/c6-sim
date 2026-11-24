@@ -317,7 +317,7 @@ pub(crate) fn retire_city_archaeologists(rules: &Ruleset, game: &mut Game, city:
         .filter_map(|(id, home)| (*home == city).then_some(*id))
         .collect();
     for id in ids {
-        crate::lifecycle::remove_unit(rules, game, id);
+        crate::lifecycle::destroy_unit(rules, game, id);
     }
 }
 
@@ -493,6 +493,7 @@ impl Excavation {
                 id: u64::from(plot.0),
             },
         );
+        let home = destination.city;
         let state = &mut game.systems.culture;
         let id = state.works.len() as u32;
         if let Some(provenance) = provenance {
@@ -509,7 +510,18 @@ impl Excavation {
             origin,
             location: destination.into(),
         });
-        consume_unit(rules, game, unit);
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            let museum_full = museum_slots(home).all(|slot| !free(game, &slot));
+            let archaeologist = game.units.get_mut(unit).unwrap();
+            archaeologist.charges -= 1;
+            archaeologist.mark_activity();
+            archaeologist.movement = crate::MovementPoints::ZERO;
+            if museum_full {
+                crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, unit);
+            }
+        } else {
+            consume_unit(rules, game, unit);
+        }
         if let Some(victim) = victim {
             crate::diplomacy::record_diplomatic_incident(
                 game,

@@ -260,9 +260,11 @@ fn final_dig_is_home_only_and_preserves_external_origin_and_snapshot() {
     };
     let command = Command::System(c6_sim::systems::SystemCommand::Culture(cmd));
     for run in [&mut sim, &mut replay] {
-        run.execute(actor, command.clone()).unwrap();
+        let report = run.execute(actor, command.clone()).unwrap();
+        assert_eq!(report.next_player, Some(actor));
     }
     assert!(!sim.game.units.contains(id));
+    assert!(sim.game.players.get(actor).unwrap().alive);
     assert!(sim.game.systems.culture.archaeologist_museum.is_empty());
     assert!(sim.game.systems.culture.exhausted_sites.contains(&plot));
     assert!(!sim.game.systems.culture.sites.contains_key(&plot));
@@ -275,7 +277,22 @@ fn final_dig_is_home_only_and_preserves_external_origin_and_snapshot() {
     );
     let after = sim.snapshot_json().unwrap();
     assert_eq!(after, replay.snapshot_json().unwrap());
-    Simulator::from_snapshot_json(sim.rules.clone(), &after).unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &after).unwrap();
+    let owner = actor.0.to_string();
+    let units = serde_json::to_value(&replay.game.units).unwrap();
+    let held_slot = units["owner_rosters"][&owner]["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|entry| entry["id"] == serde_json::json!(id))
+        .unwrap();
+    assert_eq!(
+        units["owner_rosters"][&owner]["slots"][held_slot]["unit"]["kind"],
+        "archaeologist"
+    );
+    next_activation(&mut replay, actor);
+    let units = serde_json::to_value(&replay.game.units).unwrap();
+    assert!(units["owner_rosters"][&owner]["slots"][held_slot].is_null());
 }
 #[test]
 fn external_collection_changes_sync_retire_and_allow_replacement() {
@@ -740,6 +757,14 @@ fn purchase_requires_a_civilian_slot_and_raze_retires_the_faraway_archaeologist(
             previous_owner: former_owner,
         },
     );
+    let owner = actor.0.to_string();
+    let units = serde_json::to_value(&sim.game.units).unwrap();
+    let live_slot = units["owner_rosters"][&owner]["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|entry| entry == &serde_json::json!(second_unit))
+        .unwrap();
     sim.execute(
         actor,
         Command::System(c6_sim::systems::SystemCommand::ResolveCapturedCity {
@@ -750,6 +775,9 @@ fn purchase_requires_a_civilian_slot_and_raze_retires_the_faraway_archaeologist(
     .unwrap();
     assert!(!sim.game.units.contains(second_unit));
     assert!(sim.game.units.contains(id));
+    assert!(sim.game.players.get(actor).unwrap().alive);
+    let units = serde_json::to_value(&sim.game.units).unwrap();
+    assert!(units["owner_rosters"][&owner]["slots"][live_slot].is_null());
 }
 #[test]
 fn optional_generic_grant_rejects_missing_or_ineligible_source_without_mutation() {

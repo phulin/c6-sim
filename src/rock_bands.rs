@@ -890,7 +890,7 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
                             .insert(actor, counts);
                     }
                 }
-                crate::lifecycle::remove_unit(rules, game, unit);
+                crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, unit);
             } else {
                 let b = state_mut(game).bands.get_mut(&unit).unwrap();
                 b.performed.insert(plot);

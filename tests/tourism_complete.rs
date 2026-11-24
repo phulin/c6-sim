@@ -2651,6 +2651,128 @@ fn rock_band_concert_history_awards_each_players_first_even_on_retirement() {
 }
 
 #[test]
+fn stock_fatal_rock_band_concert_holds_slot_and_checks_owner_defeat() {
+    for founded in [true, false] {
+        let (_, mut game, home, foreign) = fixture();
+        let rules = Ruleset::stock();
+        for city in [home, foreign] {
+            let state = game.cities.get(city).unwrap();
+            let (owner, center) = (state.owner, state.plot);
+            game.players.get_mut(owner).unwrap().capital_identity =
+                Some(c6_sim::capital::CapitalIdentity {
+                    first_founded_plot: center,
+                    domination_city: city,
+                });
+            district(&mut game, city, "city_center", center, &[]);
+        }
+        let plot = PlotId(111);
+        district(
+            &mut game,
+            foreign,
+            "theater_square",
+            plot,
+            &["amphitheater"],
+        );
+        let actor = if founded { PlayerId(0) } else { PlayerId(2) };
+        let player = game.players.get_mut(actor).unwrap();
+        for unit in std::mem::take(&mut player.units) {
+            game.units.remove(unit).unwrap();
+        }
+        let band = if founded {
+            purchase_test_band(&rules, &mut game, home)
+        } else {
+            // This scenario starts a major with a Rock Band in place of its opening units.
+            let band = game.units.insert(Unit {
+                owner: actor,
+                kind: "rock_band".into(),
+                plot,
+                hp: 100,
+                ..Unit::default()
+            });
+            game.players.get_mut(actor).unwrap().units.push(band);
+            game.systems.culture.rock_bands.bands.insert(
+                band,
+                rock_bands::Band {
+                    owner: actor,
+                    name: "Public Rules".into(),
+                    level: 1,
+                    album_sales: 0,
+                    promotions: Default::default(),
+                    offered: vec![],
+                    performed: Default::default(),
+                },
+            );
+            game.active_player = actor;
+            band
+        };
+        let unit = game.units.get_mut(band).unwrap();
+        unit.plot = plot;
+        unit.movement = c6_sim::MovementPoints::ONE;
+        game.systems
+            .culture
+            .rock_bands
+            .bands
+            .get_mut(&band)
+            .unwrap()
+            .promotions
+            .insert(Promotion::PopStar);
+        c6_sim::visibility::refresh_visibility(&rules, &mut game);
+        let mut sim = c6_sim::Simulator::new(rules.into(), game).unwrap();
+        assert!(grant_research(&sim.rules, &mut sim.game, actor, "code_of_laws", true).unwrap());
+        sim.execute(
+            actor,
+            c6_sim::Command::SetPolicies {
+                policies: vec!["discipline".into(), "urban_planning".into()],
+            },
+        )
+        .unwrap();
+        assert_eq!(sim.game.players.get(actor).unwrap().units, [band]);
+        sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(144);
+        let command =
+            c6_sim::Command::System(SystemCommand::RockBand(Command::Concert { unit: band }));
+        let report = sim.execute(actor, command).unwrap();
+        // Free Cities follow the third major in the turn order.
+        let next = if founded { actor } else { PlayerId(3) };
+        assert_eq!(
+            report.next_player,
+            Some(next),
+            "founded={founded}, winner={:?}, events={:?}",
+            sim.game.world.winner,
+            report.events
+        );
+        assert_eq!(report.round, 1);
+        assert_eq!(sim.game.players.get(actor).unwrap().alive, founded);
+        assert!(!sim.game.units.contains(band));
+        let bands = &sim.game.systems.culture.rock_bands;
+        assert!(!bands.bands.contains_key(&band));
+        assert_eq!(bands.concerts.len(), 1);
+        assert_eq!(bands.concerts[0].unit, band);
+        assert!(bands.concerts[0].retired);
+        assert_eq!(
+            bands.promotion_selection_counts[&actor][&Promotion::PopStar],
+            1
+        );
+        let owner = actor.0.to_string();
+        let units = serde_json::to_value(&sim.game.units).unwrap();
+        let held_slot = units["owner_rosters"][&owner]["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|entry| entry["id"] == serde_json::json!(band))
+            .unwrap();
+        assert_eq!(
+            units["owner_rosters"][&owner]["slots"][held_slot]["unit"]["kind"],
+            "rock_band"
+        );
+        if founded {
+            super::owner_activation::next_activation(&mut sim, actor);
+            let units = serde_json::to_value(&sim.game.units).unwrap();
+            assert!(units["owner_rosters"][&owner]["slots"][held_slot].is_null());
+        }
+    }
+}
+
+#[test]
 fn rock_band_spillover_and_gold_round_separately_before_retirement() {
     let (rules, mut game, home, foreign) = fixture();
     let [actor, host, nearby] = [PlayerId(0), PlayerId(1), PlayerId(2)];
