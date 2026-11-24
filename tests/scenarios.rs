@@ -331,3 +331,157 @@ fn melee_capture_updates_city_ownership_and_capital_references() {
         assert_eq!(sim.game.board.get(*p).unwrap().owner, Some(attacker_owner));
     }
 }
+
+#[test]
+fn stock_teams_meet_go_to_war_and_make_peace_before_score_victory() {
+    use c6_sim::{
+        diplomacy::{CasusBelli, Command as DiplomaticCommand, OfferOutcome, Terms},
+        ids::{PlayerId, PlotId},
+        model::{PlayerKind, VictoryKind},
+        policy::{NpcPolicy, Policy, RandomPolicy},
+        setup::MapProfile,
+        systems::{SystemCommand, is_at_war},
+    };
+
+    let rules = Arc::new(c6_sim::content::stock_ruleset());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            seed: 37,
+            width: 24,
+            height: 16,
+            map_profile: MapProfile::Pangaea,
+            major_teams: Some(vec![Some(0), Some(0), Some(1), Some(1)]),
+            city_states: 1,
+            turn_limit: 32,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let [america, arabia, australia, aztec] = [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)];
+    let teams = [
+        (america, australia),
+        (america, aztec),
+        (arabia, australia),
+        (arabia, aztec),
+    ];
+    let australians = game.players.get(australia).unwrap();
+    let aztec_start = game
+        .units
+        .get(game.players.get(aztec).unwrap().units[0])
+        .unwrap()
+        .plot;
+    assert!(australians.visible.contains(&aztec_start));
+    assert!(!australians.met.contains(&arabia));
+
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    let mut major = RandomPolicy::new(1123);
+    let mut npc = NpcPolicy::new(994);
+    // The Australian Warrior scouts from its start to Arabia's line of sight.
+    let mut scouting = [
+        273, 249, 224, 200, 175, 152, 128, 105, 106, 129, 130, 131, 132, 109, 84, 60, 35, 34, 33,
+    ]
+    .into_iter()
+    .map(PlotId)
+    .peekable();
+    let diplomacy = |order| Command::System(SystemCommand::Diplomacy(order));
+    let war = diplomacy(DiplomaticCommand::DeclareWar {
+        target: arabia,
+        casus_belli: CasusBelli::Surprise,
+    });
+    let offer = diplomacy(DiplomaticCommand::Propose {
+        target: arabia,
+        give: Terms {
+            gold: 500,
+            peace: true,
+            ..Terms::default()
+        },
+        receive: Terms {
+            peace: true,
+            ..Terms::default()
+        },
+        duration: 10,
+    });
+    let accept = diplomacy(DiplomaticCommand::Respond {
+        offer: 0,
+        accept: true,
+    });
+    let balances = |sim: &Simulator| {
+        [america, arabia, australia, aztec].map(|id| sim.game.players.get(id).unwrap().gold.cents())
+    };
+    for _ in 0..2000 {
+        if sim.game.phase == Phase::Finished {
+            break;
+        }
+        let view = sim.player_view().unwrap();
+        let actor = view.player();
+        let turn = view.turn();
+        let command = if view.kind() != PlayerKind::Major {
+            npc.choose_view(&view).unwrap().unwrap()
+        } else if let Some(found) = view.founding_options().next() {
+            Command::FoundCity {
+                settler: found.settler,
+                name: found.suggested_name,
+            }
+        } else if !view.obligations().is_empty() {
+            major.choose_view(&view).unwrap().unwrap()
+        } else if actor == australia && turn == 14 && view.allows(&war).unwrap() {
+            assert!(view.known_player(arabia).is_some());
+            war.clone()
+        } else if actor == australia
+            && turn > 1
+            && view.known_player(arabia).is_none()
+            && let Some(&to) = scouting.peek()
+            && let Some((unit, _)) = view.owned_units().find(|(_, unit)| unit.kind == "warrior")
+            && view.move_unit_destinations(unit).contains(&to)
+        {
+            scouting.next();
+            Command::MoveUnit { unit, to }
+        } else if actor == australia && turn == 24 && view.diplomatic_offer(0).is_none() {
+            offer.clone()
+        } else if actor == arabia
+            && view
+                .diplomatic_offer(0)
+                .is_some_and(|offer| !offer.resolved)
+        {
+            accept.clone()
+        } else {
+            view.end_turn_option().unwrap()
+        };
+        assert!(
+            view.allows(&command).unwrap(),
+            "turn {turn} {actor:?} {command:?}"
+        );
+        let before = balances(&sim);
+        submit(&mut sim, command.clone());
+        if command == war {
+            assert!(teams.iter().all(|&(a, b)| is_at_war(&sim.game, a, b)));
+            let during_war = sim.snapshot_json().unwrap();
+            sim = Simulator::from_snapshot_json(rules.clone(), &during_war).unwrap();
+            assert_eq!(sim.snapshot_json().unwrap(), during_war);
+        } else if command == accept {
+            assert_eq!(
+                balances(&sim),
+                [before[0], before[1] + 500, before[2] - 500, before[3]]
+            );
+            for (a, b) in teams {
+                assert!(!is_at_war(&sim.game, a, b));
+                assert_eq!(
+                    sim.game.diplomacy.relation(a, b).unwrap().peace_until,
+                    turn + 10
+                );
+            }
+        }
+    }
+    assert_eq!(
+        sim.game.systems.diplomacy.offers[0].outcome,
+        Some(OfferOutcome::Accepted)
+    );
+    for id in [america, arabia, australia, aztec] {
+        assert!(sim.game.players.get(id).unwrap().capital.is_some());
+    }
+    let winner = sim.game.world.winner.unwrap();
+    assert_eq!(winner.kind, VictoryKind::Score);
+    assert_eq!(winner.player, america);
+    assert_eq!(winner.turn, 33);
+}
