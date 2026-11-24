@@ -1180,6 +1180,7 @@ fn defeating_a_captor_clears_custody_and_keeps_the_off_map_capacity_charge() {
                 .get_mut(&spy)
                 .unwrap()
                 .status = MissionState::Ready { city, owner: third };
+            espionage::on_player_turn(&sim.rules, &mut sim.game, owner);
             act(
                 &sim.rules,
                 &mut sim.game,
