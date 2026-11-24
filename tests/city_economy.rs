@@ -1741,6 +1741,70 @@ fn stock_first_ring(game: &Game, center: PlotId) -> Vec<PlotId> {
 }
 
 #[test]
+fn authored_food_process_counts_building_production_in_citizen_assignment() {
+    let (mut rules, mut game, actor, city) = fixture();
+    rules.id = "authored-food-process-test".into();
+    game.ruleset_id = rules.id.clone();
+    let center = game.cities.get(city).unwrap().plot;
+    let [hammers, grain, locked] = stock_first_ring(&game, center)[..3].try_into().unwrap();
+    let district = game.board.get(center).unwrap().district.unwrap();
+    for (plot, terrain) in [
+        (center, Terrain::Grassland),
+        (hammers, Terrain::Desert),
+        (grain, Terrain::Grassland),
+        (locked, Terrain::Desert),
+    ] {
+        *game.board.get_mut(plot).unwrap() = Plot {
+            terrain,
+            owner: Some(actor),
+            ..Default::default()
+        };
+    }
+    let tile = game.board.get_mut(center).unwrap();
+    tile.city = Some(city);
+    tile.district = Some(district);
+    rules.resources.get_mut("wheat").unwrap().yields = Yields {
+        production: 250,
+        ..Yields::ZERO
+    };
+    game.board.get_mut(hammers).unwrap().resource = Some("wheat".into());
+    game.players.get_mut(actor).unwrap().palace_pillaged = true;
+    let state = game.cities.get_mut(city).unwrap();
+    state.population = 2;
+    state.territory = [center, hammers, grain, locked].into();
+    state.focus = CitizenFocus::Balanced;
+    state.production = Some(Production::Project("lijia_food".into()));
+    game.systems
+        .city_economy
+        .cities
+        .entry(city)
+        .or_default()
+        .locked_tiles = [locked].into();
+    let amenities = query::amenities(&rules, &game, city);
+    game.cities.get_mut(city).unwrap().amenities_bonus -= amenities;
+
+    assert_eq!(economy::citizen_tiles(&rules, &game, city), [locked, grain]);
+    rules
+        .buildings
+        .get_mut("monument")
+        .unwrap()
+        .yields
+        .production = 100;
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("monument".into());
+    assert_eq!(
+        economy::citizen_tiles(&rules, &game, city),
+        [locked, hammers]
+    );
+    let yields = query::city_yields(&rules, &game, city);
+    assert_eq!(yields.food, 425);
+    assert_eq!(yields.production, 0);
+}
+
+#[test]
 fn legacy_citizen_preview_and_assignment_keep_valid_locks_and_use_city_plot_order() {
     let (mut rules, mut game, actor, city) = fixture();
     let center = game.cities.get(city).unwrap().plot;

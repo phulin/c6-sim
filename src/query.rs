@@ -700,9 +700,10 @@ impl<'r> CitySettlementQueries<'r> {
     ) -> i32 {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
-        city_yields_inner(rules, game, id, city, context, false)
-            .yields
-            .food
+        let inputs = city_yield_inputs(rules, game, id, city, context, CityYieldScope::Food);
+        let mut yields = inputs.initial;
+        crate::city_economy::add_citizen_yields(rules, game, id, &inputs, &mut yields, false);
+        inputs.food_projection(rules, game, id)(yields.food, yields.production)
     }
 
     /// Read current Culture after growth changes the workforce.
@@ -729,7 +730,7 @@ impl<'r> CitySettlementQueries<'r> {
     ) -> i32 {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
-        let inputs = city_yield_inputs(rules, game, id, city, context, false);
+        let inputs = city_yield_inputs(rules, game, id, city, context, CityYieldScope::Food);
         let yields = jobs.revalue(rules, game, id, city.population, &inputs);
         inputs.food_projection(rules, game, id)(yields.food, yields.production)
     }
@@ -745,7 +746,7 @@ impl<'r> CitySettlementQueries<'r> {
     ) -> BorderCulture {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
-        let inputs = city_yield_inputs(rules, game, id, city, context, true);
+        let inputs = city_yield_inputs(rules, game, id, city, context, CityYieldScope::All);
         let yields = jobs.revalue(rules, game, id, city.population, &inputs);
         BorderCulture::from_hundredths(inputs.finish(rules, game, id, yields).0.culture)
     }
@@ -849,7 +850,7 @@ fn city_yields_inner<'a>(
     context: CityYieldContext<'_, 'a>,
     capture_jobs: bool,
 ) -> CityYieldFacts {
-    let inputs = city_yield_inputs(rules, game, id, c, context, true);
+    let inputs = city_yield_inputs(rules, game, id, c, context, CityYieldScope::All);
     let mut yields = inputs.initial;
     let opening_jobs = crate::city_economy::add_citizen_yields(
         rules,
@@ -911,6 +912,12 @@ struct StockCityYields {
     culture_q8: i32,
 }
 
+#[derive(Clone, Copy)]
+enum CityYieldScope {
+    All,
+    Food,
+}
+
 pub(crate) struct CityYieldInputs<'a> {
     pub(crate) improvements: Option<&'a CompiledImprovements<'a>>,
     pub(crate) initial: Yields,
@@ -935,7 +942,14 @@ pub(crate) struct CityYieldInputs<'a> {
 
 impl<'a> CityYieldInputs<'a> {
     pub(crate) fn for_food(rules: &'a Ruleset, game: &'a Game, id: CityId, city: &City) -> Self {
-        city_yield_inputs(rules, game, id, city, CityYieldContext::default(), false)
+        city_yield_inputs(
+            rules,
+            game,
+            id,
+            city,
+            CityYieldContext::default(),
+            CityYieldScope::Food,
+        )
     }
 
     pub(crate) fn converts_production_to_food(&self) -> bool {
@@ -965,6 +979,7 @@ impl<'a> CityYieldInputs<'a> {
                         production,
                         ..Yields::ZERO
                     },
+                    CityYieldScope::Food,
                 );
                 production_yield(rules, game, id, base.production) / 2
             });
@@ -1001,11 +1016,13 @@ impl<'a> CityYieldInputs<'a> {
         game: &Game,
         id: CityId,
         mut y: Yields,
+        scope: CityYieldScope,
     ) -> (Yields, BuildProduction, StockCityYields) {
         for &addition in &self.additions.0 {
             y += addition;
         }
         let stock = rules.id == crate::content::STOCK_RULESET_ID;
+        let include_stock_yields = stock && matches!(scope, CityYieldScope::All);
         let unscaled_production = y.production;
         let unscaled_gold = y.gold;
         let unscaled_faith = y.faith;
@@ -1025,7 +1042,7 @@ impl<'a> CityYieldInputs<'a> {
             crate::diplomacy::modify_city_yields_for_build(rules, game, id, y, stock);
         let envoy_production = diplomacy.envoy_production;
         let after_diplomacy = y.production;
-        let stock_yields = if stock {
+        let stock_yields = if include_stock_yields {
             let common_percent = i64::from(self.city_yield_percent) - 100
                 + i64::from(self.happiness_yields)
                 + i64::from(self.stock_loyalty_yield_percent);
@@ -1118,7 +1135,7 @@ impl<'a> CityYieldInputs<'a> {
         } else {
             BuildProduction::authored(y.production)
         };
-        if stock {
+        if include_stock_yields {
             y.gold = crate::model::stock_q8_to_cents(stock_yields.gold_q8);
             y.faith = crate::model::stock_q8_to_cents(stock_yields.faith_q8);
             y.science = crate::model::stock_q8_to_cents(stock_yields.science_q8);
@@ -1135,7 +1152,7 @@ impl<'a> CityYieldInputs<'a> {
         y: Yields,
     ) -> (Yields, BuildProduction, StockCityYields) {
         let (mut y, mut build_production, mut stock_yields) =
-            self.before_projects(rules, game, id, y);
+            self.before_projects(rules, game, id, y, CityYieldScope::All);
         if let Some(project) = self.project {
             if let Some(process) = project.process {
                 let production = production_yield(rules, game, id, y.production);
@@ -1253,7 +1270,7 @@ fn city_yield_inputs<'a>(
     id: CityId,
     c: &City,
     query_context: CityYieldContext<'_, 'a>,
-    all_yields: bool,
+    scope: CityYieldScope,
 ) -> CityYieldInputs<'a> {
     use crate::civilization::traits::{
         CityYieldTraits, city_yield_percent_by_type_with_traits, city_yield_percent_with_traits,
@@ -1265,12 +1282,15 @@ fn city_yield_inputs<'a>(
         Some(Production::Project(key)) => rules.projects.get(key.as_str()),
         _ => None,
     };
+    let all_yields = matches!(scope, CityYieldScope::All);
+    let needs_production =
+        all_yields || project.is_some_and(|p| p.process == Some(ProjectProcess::Food));
     let standalone_amenities = LazyCell::new(|| CityAmenities::new(rules, game, c.owner));
     let yield_amenities = query_context
         .amenities
         .unwrap_or_else(|| &*standalone_amenities);
     let mut initial = worked_plot_yields_with(rules, game, id, c.plot, query_context.improvements);
-    if crate::capital::has_operational_palace(game, id) {
+    if needs_production && crate::capital::has_operational_palace(game, id) {
         initial += Yields {
             production: 200,
             gold: 500,
@@ -1281,27 +1301,29 @@ fn city_yield_inputs<'a>(
     }
     let mut additions = CityYieldAdditions::default();
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let (project_gold_q8, project_faith_q8, mut science_base_q8, mut culture_base_q8) = if stock {
-        let stored = |yield_kind| {
-            crate::production::district_projects::stored_conversion_q8(
-                &c.production_bank,
-                yield_kind,
+    let stock_yields = stock && all_yields;
+    let (project_gold_q8, project_faith_q8, mut science_base_q8, mut culture_base_q8) =
+        if stock_yields {
+            let stored = |yield_kind| {
+                crate::production::district_projects::stored_conversion_q8(
+                    &c.production_bank,
+                    yield_kind,
+                )
+            };
+            (
+                stored(crate::rules::DistrictProjectYield::Gold),
+                stored(crate::rules::DistrictProjectYield::Faith),
+                stored(crate::rules::DistrictProjectYield::Science),
+                stored(crate::rules::DistrictProjectYield::Culture),
             )
+        } else {
+            (0, 0, 0, 0)
         };
-        (
-            stored(crate::rules::DistrictProjectYield::Gold),
-            stored(crate::rules::DistrictProjectYield::Faith),
-            stored(crate::rules::DistrictProjectYield::Science),
-            stored(crate::rules::DistrictProjectYield::Culture),
-        )
-    } else {
-        (0, 0, 0, 0)
-    };
-    if stock {
+    if stock_yields {
         let population = i64::from(c.population);
         science_base_q8 = science_base_q8.saturating_add(population * 50 * 256 / 100);
         culture_base_q8 = culture_base_q8.saturating_add(population * 30 * 256 / 100);
-    } else {
+    } else if !stock && all_yields {
         additions += crate::city_economy::population_yields(c.population);
     }
     for id in &c.districts {
@@ -1326,10 +1348,17 @@ fn city_yield_inputs<'a>(
                 if operational && let Some(district) = district {
                     additions += district.building_bonus_yields;
                 }
+                // Building percentages only scale the matching base yield.
+                if !all_yields
+                    && def.yields.food == 0
+                    && (!needs_production || def.yields.production == 0)
+                {
+                    continue;
+                }
                 let percent =
                     crate::ordinary_content::building_yield_percent(rules, game, d.city, family);
                 let mut yields = apply_yield_percent(def.yields, percent);
-                if stock {
+                if stock_yields {
                     let raw = |base, modifier| {
                         i64::from(stock_yield_with_percent(
                             crate::model::stock_q8_from_cents(i64::from(base)),
@@ -1347,7 +1376,12 @@ fn city_yield_inputs<'a>(
             }
         }
     }
-    let wonder_modifiers = city_modifiers(rules, game, id, WonderChannel::All);
+    let wonder_channel = if needs_production {
+        WonderChannel::All
+    } else {
+        WonderChannel::Yields
+    };
+    let wonder_modifiers = city_modifiers(rules, game, id, wonder_channel);
     additions += wonder_modifiers.add.yields;
     if !query_context
         .trade_routes
@@ -1360,13 +1394,18 @@ fn city_yield_inputs<'a>(
         }
         additions += crate::trade::incoming_yields(rules, game, id);
     }
-    additions += crate::diplomacy::citystate_extra_city_yields(rules, game, id);
+    if needs_production {
+        // Flat suzerain abilities here grant Production, Culture, Science or Faith.
+        additions += crate::diplomacy::citystate_extra_city_yields(rules, game, id);
+    }
     additions += crate::religion::city_yields(rules, game, id);
     additions += crate::ordinary_content::city_yields_without_modifiers(rules, game, id);
-    additions += Yields {
-        culture: crate::government::city_culture(rules, game, id),
-        ..Yields::ZERO
-    };
+    if all_yields {
+        additions += Yields {
+            culture: crate::government::city_culture(rules, game, id),
+            ..Yields::ZERO
+        };
+    }
     additions += crate::government::city_yields(rules, game, id);
     additions += owner_traits
         .as_ref()
@@ -1385,38 +1424,49 @@ fn city_yield_inputs<'a>(
         .map_or(Yields::ZERO, city_yield_percent_by_type_with_traits)
         + crate::ordinary_content::city_yield_percent_without_wonder_modifiers(rules, game, id)
         + wonder_modifiers.percent.yields;
-    percent.production += crate::government::city_production_percent(rules, game, id);
-    percent.gold += crate::government::abilities(rules, game, c.owner).map_or(0, |a| {
-        if a.established_governor_gold_percent != 0
-            && crate::diplomacy::established_governor(game, id).is_some()
-        {
-            a.established_governor_gold_percent
-        } else {
-            0
-        }
-    });
-    percent.science +=
-        crate::culture::corporation_city_bonus(game, id, crate::culture::IndustryBonus::Science);
-    percent.culture +=
-        crate::culture::corporation_city_bonus(game, id, crate::culture::IndustryBonus::Culture);
-    percent.gold +=
-        crate::culture::corporation_city_bonus(game, id, crate::culture::IndustryBonus::Gold);
-    percent.faith +=
-        crate::culture::corporation_city_bonus(game, id, crate::culture::IndustryBonus::Faith);
-    percent.science += crate::diplomacy::citystate_science_percent(rules, game, id);
+    if needs_production {
+        percent.production += crate::government::city_production_percent(rules, game, id);
+    }
+    if all_yields {
+        percent.gold += crate::government::abilities(rules, game, c.owner).map_or(0, |a| {
+            if a.established_governor_gold_percent != 0
+                && crate::diplomacy::established_governor(game, id).is_some()
+            {
+                a.established_governor_gold_percent
+            } else {
+                0
+            }
+        });
+        percent.science += crate::culture::corporation_city_bonus(
+            game,
+            id,
+            crate::culture::IndustryBonus::Science,
+        );
+        percent.culture += crate::culture::corporation_city_bonus(
+            game,
+            id,
+            crate::culture::IndustryBonus::Culture,
+        );
+        percent.gold +=
+            crate::culture::corporation_city_bonus(game, id, crate::culture::IndustryBonus::Gold);
+        percent.faith +=
+            crate::culture::corporation_city_bonus(game, id, crate::culture::IndustryBonus::Faith);
+        percent.science += crate::diplomacy::citystate_science_percent(rules, game, id);
+    }
     let mut modifier_amenities = 0;
     for m in modifiers(rules, game, c.owner, Some(c)) {
         if m.target == Target::City && m.condition.matches(&context) {
             match m.effect {
                 Effect::FlatYields(v) => additions += v,
                 Effect::YieldPercent(v) => percent += v,
-                Effect::Amenities(v) => modifier_amenities += v,
+                Effect::Amenities(v) if needs_production => modifier_amenities += v,
                 Effect::ProductionPercent(v)
-                    if !matches!(
-                        m.condition,
-                        crate::modifier::Condition::UnitClass(_)
-                            | crate::modifier::Condition::District(_)
-                    ) =>
+                    if needs_production
+                        && !matches!(
+                            m.condition,
+                            crate::modifier::Condition::UnitClass(_)
+                                | crate::modifier::Condition::District(_)
+                        ) =>
                 {
                     percent.production += v
                 }
@@ -1424,35 +1474,34 @@ fn city_yield_inputs<'a>(
             }
         }
     }
-    // Standalone assignment only needs Happiness if Production becomes Food.
-    let happiness =
-        if all_yields || project.is_some_and(|p| p.process == Some(ProjectProcess::Food)) {
-            let amenities = city_amenities_with_luxuries(
-                rules,
-                game,
-                id,
-                c,
-                yield_amenities,
-                query_context.luxuries,
-                |powered, inputs| {
-                    non_luxury_amenities_with_modifiers(
-                        rules,
-                        game,
-                        id,
-                        c,
-                        powered,
-                        CityAmenityModifiers {
-                            wonders: wonder_modifiers,
-                            modifier_amenities,
-                            inputs,
-                        },
-                    )
-                },
-            );
-            HappinessLevel::from_amenities(amenities)
-        } else {
-            HappinessLevel::Content
-        };
+    // Food uses Happiness only through Production converted by a process.
+    let happiness = if needs_production {
+        let amenities = city_amenities_with_luxuries(
+            rules,
+            game,
+            id,
+            c,
+            yield_amenities,
+            query_context.luxuries,
+            |powered, inputs| {
+                non_luxury_amenities_with_modifiers(
+                    rules,
+                    game,
+                    id,
+                    c,
+                    powered,
+                    CityAmenityModifiers {
+                        wonders: wonder_modifiers,
+                        modifier_amenities,
+                        inputs,
+                    },
+                )
+            },
+        );
+        HappinessLevel::from_amenities(amenities)
+    } else {
+        HappinessLevel::Content
+    };
     let happiness_yields = happiness.non_food_yield_percent();
     let happiness_yields = if happiness_yields > 0 {
         apply_percent(
@@ -1466,7 +1515,11 @@ fn city_yield_inputs<'a>(
     } else {
         happiness_yields
     };
-    let difficulty = crate::setup::game_difficulty::modifiers(game, c.owner);
+    let difficulty = if needs_production {
+        crate::setup::game_difficulty::modifiers(game, c.owner)
+    } else {
+        crate::setup::game_difficulty::Modifiers::default()
+    };
     CityYieldInputs {
         improvements: query_context.improvements,
         initial,
@@ -1477,9 +1530,17 @@ fn city_yield_inputs<'a>(
                 .as_ref()
                 .map_or(0, city_yield_percent_with_traits),
         loyalty_percent: 100 + crate::diplomacy::loyalty_yield_percent(game, id),
-        stock_loyalty_yield_percent: stock_loyalty_yield_percent(c),
+        stock_loyalty_yield_percent: if stock_yields {
+            stock_loyalty_yield_percent(c)
+        } else {
+            0
+        },
         difficulty_production_percent: difficulty.production_gold,
-        difficulty_research_faith_percent: difficulty.science_culture_faith,
+        difficulty_research_faith_percent: if stock_yields {
+            difficulty.science_culture_faith
+        } else {
+            0
+        },
         project_gold_q8,
         project_faith_q8,
         science_base_q8,
@@ -1488,7 +1549,7 @@ fn city_yield_inputs<'a>(
         happiness_yields,
         wonder_modifiers,
         project,
-        typed_production_percent: if rules.id == crate::content::STOCK_RULESET_ID {
+        typed_production_percent: if stock_yields {
             typed_city_production_percent(rules, game, id, c)
         } else {
             0
