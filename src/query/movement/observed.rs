@@ -265,10 +265,13 @@ impl<'a> Facts<'a> {
         border_permission(false, war, open, exempt)
     }
 
-    pub fn protected(self, tile: &Plot, plot: PlotId) -> bool {
+    pub fn protected(self, rules: &Ruleset, tile: &Plot, plot: PlotId) -> bool {
         let Some(owner) = tile.owner.filter(|owner| *owner != self.actor()) else {
             return false;
         };
+        if rules.id == STOCK_RULESET_ID && self.at_war(owner) {
+            return false;
+        }
         let Self { game, .. } = self;
 
         self.visible_or_owned_district(plot)

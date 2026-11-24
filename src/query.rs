@@ -2602,8 +2602,12 @@ fn assess_entry_for(
     if crate::cliffs::blocked_for(rules, game, u, to)
         || d.domain == Domain::Sea && !crate::canals::naval_edge(rules, game, u.plot, to)
         || !crate::geography::passable(game, to)
-        || rules.id != crate::content::STOCK_RULESET_ID
-            && crate::fortifications::blocks_entry(game, u.owner, to)
+        || crate::fortifications::blocks_entry(game, u.owner, to)
+            && (rules.id != crate::content::STOCK_RULESET_ID
+                || p.district
+                    .and_then(|id| game.districts.get(id))
+                    .and_then(|district| game.cities.get(district.city))
+                    .is_some_and(|city| !at_war(game, u.owner, city.owner)))
         || p.city
             .and_then(|id| game.cities.get(id))
             .is_some_and(|c| c.owner != u.owner)

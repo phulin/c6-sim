@@ -2045,7 +2045,7 @@ fn fact_member_landing<'a>(
         || unit.kind == "archaeologist")
         .then(capabilities)
         .flatten();
-    if !assault && rules.id != STOCK_RULESET_ID && facts.protected(tile, plot)
+    if !assault && facts.protected(rules, tile, plot)
         || def.domain == Domain::Land
             && !water
             && !bridge.dry_exit_allowed(caps.is_some_and(|caps| caps.can_embark), unit.embarked)
