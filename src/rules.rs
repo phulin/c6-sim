@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub(crate) mod compiled_buildings;
+pub(crate) mod compiled_civilizations;
 pub(crate) mod compiled_construction;
 pub(crate) mod compiled_districts;
 pub(crate) mod compiled_governments;
@@ -21,11 +22,14 @@ pub(crate) mod compiled_projects;
 pub(crate) mod compiled_resources;
 pub(crate) mod compiled_units;
 pub(crate) mod compiled_wonders;
+mod rule_catalog;
 mod rule_keys;
-mod unit_catalog;
+pub use compiled_civilizations::{
+    CivilizationCatalog, CivilizationKind, LeaderCatalog, LeaderKind,
+};
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 pub(crate) use compiled_policies::{PolicyId, PolicyPrerequisites};
-pub use unit_catalog::{UnitCatalog, UnitEntry};
+pub use compiled_units::{UnitCatalog, UnitEntry};
 
 /// Immutable installed definitions compiled for decision sessions.
 pub(crate) struct DecisionRules<'r> {
@@ -94,8 +98,8 @@ pub struct Ruleset {
     /// Ordered names eligible for discovery on registered Rivers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub river_names: Option<Vec<crate::geography::river_names::RiverNameDefinition>>,
-    pub civilizations: BTreeMap<Key, crate::civilization::CivilizationDef>,
-    pub leaders: BTreeMap<Key, crate::civilization::LeaderDef>,
+    pub civilizations: CivilizationCatalog,
+    pub leaders: LeaderCatalog,
     pub unique_content: BTreeMap<Key, crate::civilization::UniqueContent>,
     pub id: String,
     pub name: String,

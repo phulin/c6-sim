@@ -756,8 +756,8 @@ pub fn new_game_with_roster(
             };
             let player = Player {
                 kind: PlayerKind::Major,
-                civilization: selection.civilization.clone(),
-                leader: selection.leader.clone(),
+                civilization: selection.civilization.as_str().into(),
+                leader: selection.leader.as_str().into(),
                 ..Player::default()
             };
             let civilization = &rules.civilizations[&selection.civilization];
@@ -798,8 +798,8 @@ pub fn new_game_with_roster(
         && roster.iter().all(|selection| {
             use crate::civilization::traits::{Trait, has};
             let player = Player {
-                civilization: selection.civilization.clone(),
-                leader: selection.leader.clone(),
+                civilization: selection.civilization.as_str().into(),
+                leader: selection.leader.as_str().into(),
                 ..Player::default()
             };
             !has(rules, &player, Trait::Kupe)
@@ -987,8 +987,8 @@ pub fn new_game_with_roster(
         };
         let owner = game.players.insert(Player {
             name,
-            civilization,
-            leader,
+            civilization: civilization.into(),
+            leader: leader.into(),
             kind,
             team: config
                 .major_teams
@@ -1303,6 +1303,7 @@ pub fn new_game_with_roster(
         crate::environment::set_generated_ice_melt_phases(&mut game, phases);
     }
     crate::diplomacy::ensure_city_states(&mut game);
+    game.bind_civilization_and_leader_types(rules);
     if rules.id == crate::content::STOCK_RULESET_ID {
         // The first stock outposts are placed during the Barbarians' activation.
         game.systems.npc.spawn_new_camps = crate::npc::barbarian(&game).is_some();

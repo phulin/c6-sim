@@ -2529,7 +2529,7 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
     let recipient = PlayerId(1);
     let player = game.players.get_mut(recipient).unwrap();
     player.civilization = "greece".into();
-    player.leader = rules.civilizations["greece"].default_leader.clone();
+    player.leader = (&rules.civilizations["greece"].default_leader).into();
 
     let mut university = rules.buildings["university"].clone();
     university.great_people_points.clear();

@@ -4,6 +4,7 @@ use super::{
     compiled_construction::{
         CompiledConstruction, ResearchCompletions, ResearchPrerequisites, ResourceRequirement,
     },
+    rule_catalog::{RuleCatalog, RuleEntry},
     rule_keys::rule_kind,
 };
 use crate::{
@@ -15,9 +16,15 @@ use std::sync::Arc;
 rule_kind!(
     /// A unit's ruleset key. Managed games share the installed unit key table.
     UnitKind,
-    UnitTypeId,
+    pub UnitTypeId,
     UnitTypeNames
 );
+
+/// Unit definitions stored in lexical key order and serialized as a named map.
+pub type UnitCatalog = RuleCatalog<UnitDef, UnitTypeId>;
+
+/// A map entry with a single lookup for an authored unit key.
+pub type UnitEntry<'a> = RuleEntry<'a, UnitDef, UnitTypeId>;
 
 impl UnitTypeNames {
     pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
@@ -30,9 +37,9 @@ impl UnitTypeNames {
     }
 }
 
-impl UnitKind {
-    pub(super) fn id_for(&self, names: &Arc<UnitTypeNames>) -> Option<UnitTypeId> {
-        self.0.id_for(names)
+impl UnitCatalog {
+    pub(crate) fn get_kind(&self, kind: &UnitKind) -> Option<&UnitDef> {
+        self.get_by_key(&kind.0)
     }
 }
 
@@ -406,8 +413,8 @@ mod tests {
         };
         let replacement = UniqueContent {
             kind: ContentKind::Unit,
-            civilization: Some(player.civilization.clone()),
-            leader: Some(player.leader.clone()),
+            civilization: Some(player.civilization.to_string()),
+            leader: Some(player.leader.to_string()),
             replaces: Some("base".into()),
             constructible: true,
         };

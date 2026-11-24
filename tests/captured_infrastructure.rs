@@ -48,7 +48,7 @@ fn fixture(old: &str, new: &str, kind: &str) -> (Ruleset, Game, CityId, District
     for (id, p) in g.players.iter_mut() {
         if p.kind == PlayerKind::Major {
             p.civilization = if id == OLD { old } else { new }.into();
-            p.leader = r.civilizations[&p.civilization].default_leader.clone();
+            p.leader = (&r.civilizations[p.civilization.as_str()].default_leader).into();
             p.met.insert(if id == OLD { NEW } else { OLD });
         }
         p.units.clear();

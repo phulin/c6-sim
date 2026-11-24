@@ -410,7 +410,7 @@ fn capture_follows_current_owner_and_outside_city_activations_do_not_borrow_lavr
     let russian_leader = sim.rules.civilizations["russia"].default_leader.clone();
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civilization = "russia".into();
-    player.leader = russian_leader;
+    player.leader = russian_leader.into();
     let player = sim.game.players.get_mut(other).unwrap();
     player.civilization = "rome".into();
     player.leader = "trajan".into();

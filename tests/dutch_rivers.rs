@@ -639,7 +639,7 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
     );
     Arc::make_mut(&mut sim.rules)
         .civilizations
-        .get_mut(&sim.game.players.get(FOREIGN).unwrap().civilization)
+        .get_mut(sim.game.players.get(FOREIGN).unwrap().civilization.as_str())
         .unwrap()
         .abilities
         .push(Ability::Rule(Trait::GroteRivieren));

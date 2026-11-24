@@ -349,13 +349,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "invalid starting Trader awards",
         )?;
         if p.kind == PlayerKind::Major {
-            crate::civilization::validate_selection(
-                rules,
-                &crate::civilization::CivilizationSelection {
-                    civilization: p.civilization.clone(),
-                    leader: p.leader.clone(),
-                },
-            )?;
+            crate::civilization::validate_selection_keys(rules, &p.civilization, &p.leader)?;
         }
         for &city in &p.cities {
             require(
@@ -2011,13 +2005,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }
     }
     for (key, c) in &rules.civilizations {
-        crate::civilization::validate_selection(
-            rules,
-            &crate::civilization::CivilizationSelection {
-                civilization: key.clone(),
-                leader: c.default_leader.clone(),
-            },
-        )?;
+        crate::civilization::validate_selection_keys(rules, key, &c.default_leader)?;
         validate_modifiers(rules, &c.modifiers, format_args!("civilization {key:?}"))?;
     }
     for (key, l) in &rules.leaders {

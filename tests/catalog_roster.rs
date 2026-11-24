@@ -102,8 +102,9 @@ fn unique_replacements_and_generated_content_are_semantic() {
             civilization: civ.into(),
             leader: u
                 .leader
-                .clone()
-                .unwrap_or_else(|| r.civilizations[civ].default_leader.clone()),
+                .as_deref()
+                .unwrap_or_else(|| r.civilizations[civ].default_leader.as_str())
+                .into(),
             ..Player::default()
         };
         assert!(!civilization::content_available(&r, &player, u.kind, key));

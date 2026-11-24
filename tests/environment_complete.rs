@@ -134,9 +134,7 @@ fn coal_plant_copies_its_operating_hosts_live_adjacency() {
 
     let player = game.players.get_mut(owner).unwrap();
     player.civilization = "germany".into();
-    player
-        .leader
-        .clone_from(&rules.civilizations["germany"].default_leader);
+    player.leader = (&rules.civilizations["germany"].default_leader).into();
     player.civics.insert("guilds".into());
     player.policies.insert("craftsmen".into());
     game.districts.get_mut(industry).unwrap().kind = "hansa".into();
@@ -2853,9 +2851,7 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
         }
         let player = game.players.get_mut(owner).unwrap();
         player.civilization = civilization.into();
-        player
-            .leader
-            .clone_from(&rules.civilizations[civilization].default_leader);
+        player.leader = (&rules.civilizations[civilization].default_leader).into();
         player.civics.insert(civic.into());
         let city_state = game.cities.get_mut(city).unwrap();
         city_state.amenities_bonus = 3;

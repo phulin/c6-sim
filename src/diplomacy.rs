@@ -1302,7 +1302,7 @@ impl CityStateRegistration {
         } else if player.civilization.is_empty() {
             player.name.to_lowercase().replace(' ', "_")
         } else {
-            player.civilization.clone()
+            player.civilization.to_string()
         };
         let category = roster_entry
             .or_else(|| city_state_definition(&key))

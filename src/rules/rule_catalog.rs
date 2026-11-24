@@ -1,44 +1,45 @@
-//! Lexical unit definitions and their shared installed identities.
-use super::{
-    UnitDef,
-    compiled_units::{UnitKind, UnitTypeNames},
-};
+//! Lexical rule definitions and their shared installed identities.
+use super::rule_keys::{RuleKey, RuleNames};
 use crate::{ids::Id, model::Key};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{borrow::Borrow, collections::BTreeMap, fmt, iter::Zip, ops::Index, slice, sync::Arc};
 
-/// Unit definitions stored in lexical key order and serialized as a named map.
+/// Rule definitions stored in lexical key order and serialized as a named map.
 #[derive(Clone)]
-pub struct UnitCatalog {
-    names: Arc<UnitTypeNames>,
-    definitions: Vec<UnitDef>,
+pub struct RuleCatalog<V, I: Id> {
+    names: Arc<RuleNames<I>>,
+    definitions: Vec<V>,
 }
 
-impl UnitCatalog {
+impl<V, I: Id> RuleCatalog<V, I> {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub(crate) fn names(&self) -> Arc<UnitTypeNames> {
+    pub(crate) fn names(&self) -> Arc<RuleNames<I>> {
         Arc::clone(&self.names)
     }
 
-    pub(super) fn has_names(&self, names: &Arc<UnitTypeNames>) -> bool {
+    pub(super) fn has_names(&self, names: &Arc<RuleNames<I>>) -> bool {
         Arc::ptr_eq(&self.names, names)
     }
 
-    pub(crate) fn get_kind(&self, kind: &UnitKind) -> Option<&UnitDef> {
-        self.definitions.get(kind.id_for(&self.names)?.index())
+    pub(super) fn name_table(&self) -> &Arc<RuleNames<I>> {
+        &self.names
     }
 
-    pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&UnitDef>
+    pub(super) fn get_by_key(&self, key: &RuleKey<I>) -> Option<&V> {
+        self.definitions.get(key.id_for(&self.names)?.index())
+    }
+
+    pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         Key: Borrow<Q>,
     {
         self.names.search(key).ok().map(|i| &self.definitions[i])
     }
 
-    pub fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&Key, &UnitDef)>
+    pub fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&Key, &V)>
     where
         Key: Borrow<Q>,
     {
@@ -48,7 +49,7 @@ impl UnitCatalog {
             .map(|i| (&self.names.keys()[i], &self.definitions[i]))
     }
 
-    pub fn get_mut<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<&mut UnitDef>
+    pub fn get_mut<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
     where
         Key: Borrow<Q>,
     {
@@ -65,12 +66,12 @@ impl UnitCatalog {
         self.names.search(key).is_ok()
     }
 
-    fn insert_at(&mut self, index: usize, key: Key, definition: UnitDef) {
+    fn insert_at(&mut self, index: usize, key: Key, definition: V) {
         Arc::make_mut(&mut self.names).keys_mut().insert(index, key);
         self.definitions.insert(index, definition);
     }
 
-    pub fn insert(&mut self, key: Key, definition: UnitDef) -> Option<UnitDef> {
+    pub fn insert(&mut self, key: Key, definition: V) -> Option<V> {
         match self.names.search(&key) {
             Ok(i) => Some(std::mem::replace(&mut self.definitions[i], definition)),
             Err(i) => {
@@ -80,16 +81,16 @@ impl UnitCatalog {
         }
     }
 
-    pub fn entry(&mut self, key: Key) -> UnitEntry<'_> {
+    pub fn entry(&mut self, key: Key) -> RuleEntry<'_, V, I> {
         let position = self.names.search(&key);
-        UnitEntry {
+        RuleEntry {
             catalog: self,
             key,
             position,
         }
     }
 
-    pub fn remove<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<UnitDef>
+    pub fn remove<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<V>
     where
         Key: Borrow<Q>,
     {
@@ -98,7 +99,7 @@ impl UnitCatalog {
         Some(self.definitions.remove(i))
     }
 
-    pub fn retain(&mut self, mut keep: impl FnMut(&Key, &mut UnitDef) -> bool) {
+    pub fn retain(&mut self, mut keep: impl FnMut(&Key, &mut V) -> bool) {
         let kept: Vec<_> = self.iter_mut().map(|(key, def)| keep(key, def)).collect();
         if kept.contains(&false) {
             let mut keep_keys = kept.iter();
@@ -117,13 +118,13 @@ impl UnitCatalog {
         }
     }
 
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&Key, &UnitDef)> + ExactSizeIterator {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&Key, &V)> + ExactSizeIterator {
         self.into_iter()
     }
 
     pub fn iter_mut(
         &mut self,
-    ) -> impl DoubleEndedIterator<Item = (&Key, &mut UnitDef)> + ExactSizeIterator {
+    ) -> impl DoubleEndedIterator<Item = (&Key, &mut V)> + ExactSizeIterator {
         self.into_iter()
     }
 
@@ -131,11 +132,11 @@ impl UnitCatalog {
         self.names.keys().iter()
     }
 
-    pub fn values(&self) -> slice::Iter<'_, UnitDef> {
+    pub fn values(&self) -> slice::Iter<'_, V> {
         self.definitions.iter()
     }
 
-    pub fn values_mut(&mut self) -> slice::IterMut<'_, UnitDef> {
+    pub fn values_mut(&mut self) -> slice::IterMut<'_, V> {
         self.definitions.iter_mut()
     }
 
@@ -148,34 +149,34 @@ impl UnitCatalog {
     }
 }
 
-/// A map entry with a single lookup for an authored unit key.
-pub struct UnitEntry<'a> {
-    catalog: &'a mut UnitCatalog,
+/// A map entry with a single lookup for an authored ruleset key.
+pub struct RuleEntry<'a, V, I: Id> {
+    catalog: &'a mut RuleCatalog<V, I>,
     key: Key,
     position: Result<usize, usize>,
 }
 
-impl<'a> UnitEntry<'a> {
+impl<'a, V, I: Id> RuleEntry<'a, V, I> {
     pub fn key(&self) -> &Key {
         &self.key
     }
 
-    pub fn and_modify(self, edit: impl FnOnce(&mut UnitDef)) -> Self {
+    pub fn and_modify(self, edit: impl FnOnce(&mut V)) -> Self {
         if let Ok(index) = self.position {
             edit(&mut self.catalog.definitions[index]);
         }
         self
     }
 
-    pub fn or_insert(self, definition: UnitDef) -> &'a mut UnitDef {
+    pub fn or_insert(self, definition: V) -> &'a mut V {
         self.or_insert_with(|| definition)
     }
 
-    pub fn or_insert_with(self, definition: impl FnOnce() -> UnitDef) -> &'a mut UnitDef {
+    pub fn or_insert_with(self, definition: impl FnOnce() -> V) -> &'a mut V {
         self.or_insert_with_key(|_| definition())
     }
 
-    pub fn or_insert_with_key(self, definition: impl FnOnce(&Key) -> UnitDef) -> &'a mut UnitDef {
+    pub fn or_insert_with_key(self, definition: impl FnOnce(&Key) -> V) -> &'a mut V {
         let index = match self.position {
             Ok(index) => index,
             Err(index) => {
@@ -187,84 +188,87 @@ impl<'a> UnitEntry<'a> {
         &mut self.catalog.definitions[index]
     }
 
-    pub fn or_default(self) -> &'a mut UnitDef {
-        self.or_insert_with(UnitDef::default)
+    pub fn or_default(self) -> &'a mut V
+    where
+        V: Default,
+    {
+        self.or_insert_with(V::default)
     }
 }
 
-impl Default for UnitCatalog {
+impl<V, I: Id> Default for RuleCatalog<V, I> {
     fn default() -> Self {
         Self {
-            names: UnitTypeNames::from_keys(Vec::new()),
+            names: RuleNames::from_keys(Vec::new()),
             definitions: Vec::new(),
         }
     }
 }
 
-impl fmt::Debug for UnitCatalog {
+impl<V: fmt::Debug, I: Id> fmt::Debug for RuleCatalog<V, I> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map().entries(self).finish()
     }
 }
 
-impl<Q: Ord + ?Sized> Index<&Q> for UnitCatalog
+impl<V, I: Id, Q: Ord + ?Sized> Index<&Q> for RuleCatalog<V, I>
 where
     Key: Borrow<Q>,
 {
-    type Output = UnitDef;
+    type Output = V;
 
     fn index(&self, key: &Q) -> &Self::Output {
         self.get(key).expect("no entry found for key")
     }
 }
 
-impl<'a> IntoIterator for &'a UnitCatalog {
-    type Item = (&'a Key, &'a UnitDef);
-    type IntoIter = Zip<slice::Iter<'a, Key>, slice::Iter<'a, UnitDef>>;
+impl<'a, V, I: Id> IntoIterator for &'a RuleCatalog<V, I> {
+    type Item = (&'a Key, &'a V);
+    type IntoIter = Zip<slice::Iter<'a, Key>, slice::Iter<'a, V>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.names.keys().iter().zip(&self.definitions)
     }
 }
 
-impl<'a> IntoIterator for &'a mut UnitCatalog {
-    type Item = (&'a Key, &'a mut UnitDef);
-    type IntoIter = Zip<slice::Iter<'a, Key>, slice::IterMut<'a, UnitDef>>;
+impl<'a, V, I: Id> IntoIterator for &'a mut RuleCatalog<V, I> {
+    type Item = (&'a Key, &'a mut V);
+    type IntoIter = Zip<slice::Iter<'a, Key>, slice::IterMut<'a, V>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.names.keys().iter().zip(&mut self.definitions)
     }
 }
 
-impl From<BTreeMap<Key, UnitDef>> for UnitCatalog {
-    fn from(entries: BTreeMap<Key, UnitDef>) -> Self {
+impl<V, I: Id> From<BTreeMap<Key, V>> for RuleCatalog<V, I> {
+    fn from(entries: BTreeMap<Key, V>) -> Self {
         let (keys, definitions) = entries.into_iter().unzip();
         Self {
-            names: UnitTypeNames::from_keys(keys),
+            names: RuleNames::from_keys(keys),
             definitions,
         }
     }
 }
 
-impl<const N: usize> From<[(Key, UnitDef); N]> for UnitCatalog {
-    fn from(entries: [(Key, UnitDef); N]) -> Self {
+impl<V, I: Id, const N: usize> From<[(Key, V); N]> for RuleCatalog<V, I> {
+    fn from(entries: [(Key, V); N]) -> Self {
         entries.into_iter().collect()
     }
 }
 
-impl FromIterator<(Key, UnitDef)> for UnitCatalog {
-    fn from_iter<T: IntoIterator<Item = (Key, UnitDef)>>(entries: T) -> Self {
+impl<V, I: Id> FromIterator<(Key, V)> for RuleCatalog<V, I> {
+    fn from_iter<T: IntoIterator<Item = (Key, V)>>(entries: T) -> Self {
         BTreeMap::from_iter(entries).into()
     }
 }
 
-impl Serialize for UnitCatalog {
+impl<V: Serialize, I: Id> Serialize for RuleCatalog<V, I> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_map(self)
     }
 }
 
-impl<'de> Deserialize<'de> for UnitCatalog {
+impl<'de, V: Deserialize<'de>, I: Id> Deserialize<'de> for RuleCatalog<V, I> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         BTreeMap::deserialize(deserializer).map(Self::from)
     }
@@ -272,7 +276,8 @@ impl<'de> Deserialize<'de> for UnitCatalog {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::super::{UnitCatalog, UnitDef};
+    use std::collections::BTreeMap;
 
     fn definition(cost: i32) -> UnitDef {
         UnitDef {

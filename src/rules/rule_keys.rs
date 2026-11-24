@@ -158,9 +158,15 @@ impl<'de, I> Deserialize<'de> for RuleKey<I> {
 /// Keep the public, domain-specific key APIs aligned with their shared representation.
 macro_rules! rule_kind {
     ($(#[$meta:meta])* $kind:ident, $id:ident, $names:ident) => {
+        $crate::rules::rule_keys::rule_kind!(@id $(#[$meta])* $kind, pub(crate) $id, $names);
+    };
+    ($(#[$meta:meta])* $kind:ident, pub $id:ident, $names:ident) => {
+        $crate::rules::rule_keys::rule_kind!(@id $(#[$meta])* $kind, pub $id, $names);
+    };
+    (@id $(#[$meta:meta])* $kind:ident, $visibility:vis $id:ident, $names:ident) => {
         /// An ordinal in an installed catalog's lexical key order.
         #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-        pub(crate) struct $id(usize);
+        $visibility struct $id(usize);
 
         impl $crate::ids::Id for $id {
             fn from_index(index: usize) -> Self {

@@ -143,11 +143,11 @@ pub(crate) fn ability_sources<'a>(rules: &'a Ruleset, player: &Player) -> [&'a [
     [
         rules
             .civilizations
-            .get(&player.civilization)
+            .get_kind(&player.civilization)
             .map_or(&[], |civilization| civilization.abilities.as_slice()),
         rules
             .leaders
-            .get(&player.leader)
+            .get_kind(&player.leader)
             .map_or(&[], |leader| leader.abilities.as_slice()),
     ]
 }
@@ -157,13 +157,13 @@ pub fn abilities<'a>(rules: &'a Ruleset, player: &Player) -> impl Iterator<Item 
 pub fn modifiers<'a>(rules: &'a Ruleset, player: &Player) -> impl Iterator<Item = &'a Modifier> {
     rules
         .civilizations
-        .get(&player.civilization)
+        .get_kind(&player.civilization)
         .into_iter()
         .flat_map(|c| c.modifiers.iter())
         .chain(
             rules
                 .leaders
-                .get(&player.leader)
+                .get_kind(&player.leader)
                 .into_iter()
                 .flat_map(|l| l.modifiers.iter()),
         )
@@ -171,9 +171,9 @@ pub fn modifiers<'a>(rules: &'a Ruleset, player: &Player) -> impl Iterator<Item 
 pub(crate) fn owns(player: &Player, unique: &UniqueContent) -> bool {
     unique
         .civilization
-        .as_ref()
-        .is_none_or(|c| c == &player.civilization)
-        && unique.leader.as_ref().is_none_or(|l| l == &player.leader)
+        .as_deref()
+        .is_none_or(|c| player.civilization == c)
+        && unique.leader.as_deref().is_none_or(|l| player.leader == l)
 }
 /// Replacement bases are unavailable to their owner; other players retain them.
 pub fn content_available(rules: &Ruleset, player: &Player, kind: ContentKind, key: &str) -> bool {
@@ -406,18 +406,27 @@ pub fn validate_selection(
     rules: &Ruleset,
     selection: &CivilizationSelection,
 ) -> Result<(), String> {
-    if !rules.civilizations.contains_key(&selection.civilization) {
-        return Err(format!("unknown civilization: {}", selection.civilization));
+    validate_selection_keys(rules, &selection.civilization, &selection.leader)
+}
+
+pub(crate) fn validate_selection_keys(
+    rules: &Ruleset,
+    civilization: &str,
+    leader: &str,
+) -> Result<(), String> {
+    if !rules.civilizations.contains_key(civilization) {
+        return Err(format!("unknown civilization: {civilization}"));
     }
-    let leader = rules
+    let definition = rules
         .leaders
-        .get(&selection.leader)
-        .ok_or_else(|| format!("unknown leader: {}", selection.leader))?;
-    if !leader.civilizations.contains(&selection.civilization) {
-        return Err(format!(
-            "leader {} cannot lead {}",
-            selection.leader, selection.civilization
-        ));
+        .get(leader)
+        .ok_or_else(|| format!("unknown leader: {leader}"))?;
+    if !definition
+        .civilizations
+        .iter()
+        .any(|key| key == civilization)
+    {
+        return Err(format!("leader {leader} cannot lead {civilization}"));
     }
     Ok(())
 }
@@ -437,8 +446,8 @@ mod tests {
         let unit = UniqueContent {
             constructible: true,
             kind: ContentKind::Unit,
-            civilization: Some(player.civilization.clone()),
-            leader: Some(player.leader.clone()),
+            civilization: Some(player.civilization.to_string()),
+            leader: Some(player.leader.to_string()),
             replaces: Some("base".into()),
         };
         rules.unique_content.extend([

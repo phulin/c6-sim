@@ -627,6 +627,7 @@ impl Simulator {
                 player.faith.normalize_stock();
             }
         }
+        game.bind_civilization_and_leader_types(&rules);
         crate::district_pricing::initialize(&rules, &mut game);
         crate::bridges::normalize_legacy_embarkation(&rules, &mut game);
         crate::espionage::restore_legacy_detached_spies(&rules, &mut game);
@@ -726,6 +727,7 @@ impl Simulator {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
         research.bind_membership(&mut self.game);
+        self.game.bind_civilization_and_leader_types(&self.rules);
         self.game.bind_district_types(&self.rules);
         self.game.ensure_wonder_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);

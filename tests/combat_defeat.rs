@@ -580,9 +580,9 @@ fn air_strike_and_interception_rewards_belong_to_actual_killer() {
 #[test]
 fn city_actor_loyalty_callback_has_no_live_attacker_dependency() {
     let (mut r, mut g) = fixture();
-    let civ = g.players.get(PlayerId(0)).unwrap().civilization.clone();
+    let civ = g.players.get(PlayerId(0)).unwrap().civilization.as_str();
     r.civilizations
-        .get_mut(&civ)
+        .get_mut(civ)
         .unwrap()
         .abilities
         .push(Ability::Rule(
@@ -797,9 +797,9 @@ fn spec_ops_support_priority_is_fixed_damage_and_support_cannot_initiate() {
 fn surviving_killer_heals_once_and_defeated_escort_detaches() {
     let (mut r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
-    let civ = g.players.get(PlayerId(0)).unwrap().civilization.clone();
+    let civ = g.players.get(PlayerId(0)).unwrap().civilization.as_str();
     r.civilizations
-        .get_mut(&civ)
+        .get_mut(civ)
         .unwrap()
         .abilities
         .push(Ability::Rule(
@@ -856,9 +856,9 @@ fn successful_eagle_capture_keeps_builder_and_has_one_capture_roll() {
 fn successful_mongol_capture_uses_freed_slot_and_holds_attacker_origin() {
     let (mut r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
-    let civ = g.players.get(PlayerId(0)).unwrap().civilization.clone();
+    let civ = g.players.get(PlayerId(0)).unwrap().civilization.as_str();
     r.civilizations
-        .get_mut(&civ)
+        .get_mut(civ)
         .unwrap()
         .abilities
         .push(Ability::Rule(

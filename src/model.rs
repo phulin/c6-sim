@@ -1,9 +1,9 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::{
-    InstalledPolicies, compiled_buildings::BuildingKind, compiled_districts::DistrictKind,
-    compiled_governments::GovernmentKind, compiled_improvements::ImprovementKind,
-    compiled_projects::ProjectKind, compiled_resources::ResourceKind, compiled_units::UnitKind,
-    compiled_wonders::WonderKind,
+    CivilizationKind, InstalledPolicies, LeaderKind, compiled_buildings::BuildingKind,
+    compiled_districts::DistrictKind, compiled_governments::GovernmentKind,
+    compiled_improvements::ImprovementKind, compiled_projects::ProjectKind,
+    compiled_resources::ResourceKind, compiled_units::UnitKind, compiled_wonders::WonderKind,
 };
 use crate::{
     hex::Board,
@@ -221,8 +221,8 @@ pub type KnownCliffEdges = Shared<BTreeMap<(PlotId, PlotId), bool>>;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Player {
     pub name: String,
-    pub civilization: Key,
-    pub leader: Key,
+    pub civilization: CivilizationKind,
+    pub leader: LeaderKind,
     pub kind: PlayerKind,
     /// Explicit team identity for an authored match. Unassigned players are independent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2357,6 +2357,13 @@ pub struct Game {
 }
 
 impl Game {
+    pub(crate) fn bind_civilization_and_leader_types(&mut self, rules: &Ruleset) {
+        for (_, player) in self.players.iter_mut() {
+            rules.civilizations.bind_kind(&mut player.civilization);
+            rules.leaders.bind_kind(&mut player.leader);
+        }
+    }
+
     pub(crate) fn bind_policy_types(&mut self, rules: &Ruleset) {
         for (_, player) in self.players.iter_mut() {
             player.policies.bind(&rules.policies);

@@ -1901,8 +1901,8 @@ mod tests {
             civilization::UniqueContent {
                 constructible: true,
                 kind: ContentKind::Unit,
-                civilization: Some(player.civilization.clone()),
-                leader: Some(player.leader.clone()),
+                civilization: Some(player.civilization.to_string()),
+                leader: Some(player.leader.to_string()),
                 replaces: Some("scout".into()),
             },
         );

@@ -312,7 +312,7 @@ fn holy_site_pantheon_counts_and_unique_districts_receive_their_own_moment() {
 
     let player = game.players.get_mut(B).unwrap();
     player.civilization = "korea".into();
-    player.leader = rules.civilizations["korea"].default_leader.clone();
+    player.leader = (&rules.civilizations["korea"].default_leader).into();
     game.board.get_mut(korea_plot).unwrap().hills = true;
     build(
         &rules,
@@ -394,7 +394,7 @@ fn atomic_start_keeps_the_civilization_first_and_mbanza_stays_unique() {
 
     let player = game.players.get_mut(B).unwrap();
     player.civilization = "kongo".into();
-    player.leader = rules.civilizations["kongo"].default_leader.clone();
+    player.leader = (&rules.civilizations["kongo"].default_leader).into();
     player.technologies.insert("mining".into());
     game.board.get_mut(kongo_plot).unwrap().feature = Some(Feature::Woods);
     build(
@@ -480,7 +480,7 @@ fn alternative_and_replacement_tiers_count_even_when_pillaged() {
         let (rules, mut game) = fixture();
         let player = game.players.get_mut(A).unwrap();
         player.civilization = civilization.into();
-        player.leader = rules.civilizations[civilization].default_leader.clone();
+        player.leader = (&rules.civilizations[civilization].default_leader).into();
         let (city, plot) = add_city(&mut game, A, 1);
         let district = install_district(&mut game, city, plot, district_kind);
         build_tier(&rules, &mut game, city, first_tier);
