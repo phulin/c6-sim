@@ -198,12 +198,14 @@ fn stock_cost_fixture() -> (Ruleset, Game, PlayerId, [CityId; 2]) {
 #[test]
 fn stock_owner_cache_is_per_type_and_placement_locks_the_discounted_quote() {
     let (rules, mut game, actor, [host, other]) = stock_cost_fixture();
+    let rules = Arc::new(rules);
     let campus = item(&rules, &game, host, "campus");
     let other_campus = item(&rules, &game, other, "campus");
-    let price = |game, city, item| query::production_cost_in_city(&rules, game, city, item);
+    let price = |game: &Game, city, item: &Production| {
+        query::production_cost_in_city(&rules, game, city, item)
+    };
     // Reaching the average by completing Holy Sites has not repriced the Campus.
     assert_eq!(price(&game, host, &campus), Some(10_200));
-    let rules = Arc::new(rules.clone());
     let sim = Simulator::new(rules.clone(), game).unwrap();
     let snapshot = sim.snapshot_json().unwrap();
     game = Simulator::from_snapshot_json(rules.clone(), &snapshot)
