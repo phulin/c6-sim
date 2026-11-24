@@ -412,10 +412,6 @@ fn actual_embarkation_survives_snapshot_and_disembarkation_spends_movement() {
         .technologies
         .insert("shipbuilding".into());
     sim.game.board.get_mut(PlotId(1)).unwrap().terrain = c6_sim::model::Terrain::Coast;
-    // A custom movement grant leaves a point after the ordinary three-point embark.
-    let u = sim.game.units.get_mut(id).unwrap();
-    u.movement = Mp::from_whole(4);
-    u.movement_start = Some(Mp::from_whole(4));
     sim.execute(
         ACTOR,
         Command::MoveUnit {
@@ -425,19 +421,23 @@ fn actual_embarkation_survives_snapshot_and_disembarkation_spends_movement() {
     )
     .unwrap();
     assert!(sim.game.units.get(id).unwrap().embarked);
-    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ONE);
-    assert!(!offers_order(&sim, &attack));
-    assert!(sim.validate(ACTOR, &attack).is_err());
+    assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     let disembark = Command::MoveUnit {
         unit: id,
         to: PlotId(0),
     };
-    assert!(!offers_order(&restored, &disembark));
-    assert!(sim.validate(ACTOR, &disembark).is_err());
     for replay in [&mut sim, &mut restored] {
+        assert!(replay.game.units.get(id).unwrap().embarked);
+        assert!(!offers_order(replay, &disembark));
+        assert!(replay.validate(ACTOR, &disembark).is_err());
         owner_activation::next_activation(replay, ACTOR);
+        let unit = replay.game.units.get(id).unwrap();
+        assert!(unit.embarked);
+        assert_eq!(unit.movement, Mp::from_whole(2));
+        assert!(!offers_order(replay, &attack));
+        assert!(replay.validate(ACTOR, &attack).is_err());
         assert!(offers_order(replay, &disembark));
     }
     sim.execute(ACTOR, disembark.clone()).unwrap();
@@ -447,6 +447,7 @@ fn actual_embarkation_survives_snapshot_and_disembarkation_spends_movement() {
         restored.snapshot_json().unwrap()
     );
     let u = sim.game.units.get(id).unwrap();
+    assert_eq!(u.plot, PlotId(0));
     assert!(!u.embarked);
     assert_eq!(u.movement, Mp::ZERO);
 }
