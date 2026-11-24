@@ -468,6 +468,25 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     game.cities.get_mut(city).unwrap().districts.push(d);
     (rules, game, actor, city)
 }
+
+fn place_city_floodplain(game: &mut Game, plot: PlotId) {
+    game.board.clear_rivers();
+    game.systems.geography.river_names.clear();
+    let bank = game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|&neighbor| is_passable_land(game.board.get(neighbor).unwrap()))
+        .expect("passable river bank next to the city");
+    let river = RiverId(0);
+    assert!(game.board.set_river_id(plot, bank, river));
+    assert!(game.board.set_river_floodplains(river, [plot]));
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Plains;
+    tile.hills = false;
+    tile.feature = Some(Feature::Floodplains);
+}
+
 #[test]
 fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
     let (rules, mut g, p, c) = fixture();
@@ -518,14 +537,11 @@ fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
 #[test]
 fn disasters_damage_and_fertilize_and_rng_roundtrips() {
     let (rules, mut g, p, c) = fixture();
-    g.board.clear_rivers();
-    g.systems.geography.river_names.clear();
     let plot = g.cities.get(c).unwrap().plot;
+    place_city_floodplain(&mut g, plot);
     let tile = g.board.get_mut(plot).unwrap();
-    tile.river = true;
-    tile.feature = Some(Feature::Floodplains);
     tile.road = c6_sim::RouteTier::Ancient;
-    g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+    tile.improvement = Some(Improvement {
         kind: "farm".into(),
         pillaged: false,
     });
@@ -1541,14 +1557,12 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
 fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
     use c6_sim::congress::{EmergencyCommand, EmergencyKind};
     let (rules, mut g, p, c) = fixture();
-    g.board.clear_rivers();
-    g.systems.geography.river_names.clear();
     g.turn = 15;
     let center = g.cities.get(c).unwrap().plot;
-    g.board.get_mut(center).unwrap().river = true;
-    g.board.get_mut(center).unwrap().feature = Some(Feature::Floodplains);
-    g.board.get_mut(center).unwrap().owner = Some(p);
-    g.board.get_mut(center).unwrap().improvement = Some(Improvement {
+    place_city_floodplain(&mut g, center);
+    let tile = g.board.get_mut(center).unwrap();
+    tile.owner = Some(p);
+    tile.improvement = Some(Improvement {
         kind: "farm".into(),
         pillaged: false,
     });
