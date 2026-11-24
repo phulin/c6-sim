@@ -1766,18 +1766,25 @@ fn round_wrap_incoming_activation_completes_loyalty_transfer_and_normalization()
     game.cities.get_mut(city).unwrap().loyalty = 30;
     configuration_fixture::repair_state(&mut rules, &mut game, OLD);
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
-    ready_turn(&rules, &mut game, NEW);
-    game.active_player = NEW;
+    ready_turn(&rules, &mut game, OLD);
     due_foment_unrest(&mut game, NEW, city);
+    // The opening City border draws precede the Spy's mission roll.
+    game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(27_688);
     let turn = game.turn;
     let mut simulator = Simulator::new(Arc::new(rules), game).unwrap();
-    let report = simulator.execute(NEW, Command::EndTurn).unwrap();
+    let report = simulator.execute(OLD, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (turn, Some(NEW)));
     assert!(
         report
             .events
             .iter()
-            .any(|event| event.contains("success=true"))
+            .any(|event| event.contains("success=true")),
+        "{:?}",
+        report.events
     );
+    configuration_fixture::repair(&mut simulator, NEW);
+    ready_turn(&simulator.rules, &mut simulator.game, NEW);
+    let report = simulator.execute(NEW, Command::EndTurn).unwrap();
     let free = free_cities(&simulator.game);
     assert_eq!((report.round, report.next_player), (turn, Some(free)));
     assert_eq!(simulator.game.cities.get(city).unwrap().owner, OLD);
