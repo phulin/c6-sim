@@ -21,8 +21,8 @@ use crate::formation_production::pricing::{
     uses_stock_nihang_basis,
 };
 use crate::modifier::{
-    Adjustments, Condition, Context, Effect, Modifier, PoweredBuildingAmenities,
-    RegionalBuildingAmenities, Target, WonderChannel, city_modifiers,
+    Adjustments, Context, Effect, Modifier, PoweredBuildingAmenities, RegionalBuildingAmenities,
+    Target, WonderChannel, city_modifiers,
 };
 use crate::production::{BuildProduction, ProductionWork};
 use crate::rules::compiled_improvements::{self, CompiledImprovements};
@@ -5007,7 +5007,7 @@ mod tests {
         player.technologies.insert("steam_power".into());
         player.modifiers.push(Modifier {
             target: Target::Unit,
-            condition: Condition::Terrain(Terrain::Coast),
+            condition: crate::modifier::Condition::Terrain(Terrain::Coast),
             effect: Effect::Movement(1),
         });
         let unit = Unit {
