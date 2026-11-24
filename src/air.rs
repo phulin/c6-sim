@@ -120,6 +120,13 @@ enum StrikeTarget {
     District(DistrictId),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StrikePrimary {
+    Entity(StrikeTarget),
+    GreatPerson(u32),
+    Location,
+}
+
 impl StrikeTarget {
     fn from_alias(target: Target) -> Option<Self> {
         Some(match target {
@@ -846,7 +853,7 @@ pub(crate) fn relocate_annexed_aircraft(
 pub(crate) struct StrikePlan {
     actor: PlayerId,
     unit: UnitId,
-    target: Option<StrikeTarget>,
+    target: StrikePrimary,
     plot: PlotId,
 }
 
@@ -892,7 +899,7 @@ pub(crate) fn prepare_strike(
     Ok(StrikePlan {
         actor,
         unit,
-        target: Some(target),
+        target: StrikePrimary::Entity(target),
         plot,
     })
 }
@@ -925,10 +932,14 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         u.standing_order = standing_order;
     }
     let target_unit = match target {
-        Some(Target::Unit(id)) => Some(id),
+        StrikePrimary::Entity(Target::Unit(id)) => Some(id),
         _ => None,
     };
-    if !stock || target_unit.is_some() || crate::tactics::attack_finishes_movement(game, unit) {
+    if !stock
+        || target_unit.is_some()
+        || matches!(target, StrikePrimary::GreatPerson(_))
+        || crate::tactics::attack_finishes_movement(game, unit)
+    {
         let participants: Vec<_> = if stock {
             crate::tactics::movement_participants(game, unit).collect()
         } else {
@@ -939,17 +950,32 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         }
     }
     let reactions = stock.then(|| combat::Reactions::roll(rules, game, unit, plot, target_unit));
-    let Some(target) = target else {
-        pillage::apply_stock_location(
-            rules,
-            game,
-            actor,
-            unit,
-            plot,
-            reactions.expect("stock location strike"),
-            &mut combat_events,
-        );
-        return complete_operation(rules, game, combat_events);
+    let target = match target {
+        StrikePrimary::Entity(target) => target,
+        StrikePrimary::GreatPerson(person) => {
+            combat::strike_great_person(
+                rules,
+                game,
+                unit,
+                person,
+                plot,
+                reactions.expect("stock Great Person strike"),
+                &mut combat_events,
+            );
+            return complete_operation(rules, game, combat_events);
+        }
+        StrikePrimary::Location => {
+            pillage::apply_stock_location(
+                rules,
+                game,
+                actor,
+                unit,
+                plot,
+                reactions.expect("stock location strike"),
+                &mut combat_events,
+            );
+            return complete_operation(rules, game, combat_events);
+        }
     };
     let dogfight = matches!(target, Target::Unit(id) if required_unit_definition(rules, &game.units.get(id).unwrap().kind).domain == Domain::Air);
     let diverted = !stock

@@ -104,6 +104,21 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 }
 pub fn validate_state(game: &Game) -> Vec<String> {
     let mut errors = validate_archaeologists(game);
+    let culture = &game.systems.culture;
+    if culture
+        .people_effects
+        .person_damage
+        .iter()
+        .any(|(&index, &damage)| {
+            !(1..100).contains(&damage)
+                || culture
+                    .people
+                    .get(index as usize)
+                    .is_none_or(|person| person.charges == 0 || person.on_map().is_none())
+        })
+    {
+        errors.push("invalid standalone Great Person damage".into());
+    }
     let major = |id| {
         game.players
             .get(id)
@@ -150,7 +165,6 @@ pub fn validate_state(game: &Game) -> Vec<String> {
     {
         errors.push("invalid settled Visiting Tourist pair".into());
     }
-    let culture = &game.systems.culture;
     if culture
         .remaining_domestic_tourists
         .keys()

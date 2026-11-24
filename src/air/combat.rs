@@ -228,7 +228,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
     pub(super) fn stock_target(
         &self,
         target: Target,
-    ) -> Result<(PlotId, Option<StrikeTarget>), &'static str> {
+    ) -> Result<(PlotId, StrikePrimary), &'static str> {
         let plot = self
             .stock_alias_plot(target)
             .ok_or("missing Air Attack target")?;
@@ -244,12 +244,12 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
             .strike_tile(plot)
             .ok_or("Air Attack target plot is not visible")?;
         if let Some(site) = self.stock_site(plot, tile) {
-            return self.stock_alias_matches(target, plot, Some(site));
+            return self.stock_alias_matches(target, plot, StrikePrimary::Entity(site));
         }
         let stats = self.stock_stats.as_ref().ok_or("invalid aircraft")?;
         let Some((checked, owner)) = self.stock_defender(plot, StockSelection::Check) else {
             if pillage::stock_location_eligible(self.facts, self.attacker, stats, plot, tile, 0) {
-                return self.stock_alias_matches(target, plot, None);
+                return self.stock_alias_matches(target, plot, StrikePrimary::Location);
             }
             return Err("Air Attack found no eligible target on the plot");
         };
@@ -262,11 +262,9 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
                 exclude_air: stats.bombard > stats.ranged,
             },
         ) {
-            Some((MainPlotOccupant::Unit(id), _)) => Some(StrikeTarget::Unit(id)),
-            Some((MainPlotOccupant::GreatPerson(_), _)) => {
-                return Err("Air Attack resolution against this Great Person is unsupported");
-            }
-            None => None,
+            Some((MainPlotOccupant::Unit(id), _)) => StrikePrimary::Entity(StrikeTarget::Unit(id)),
+            Some((MainPlotOccupant::GreatPerson(index), _)) => StrikePrimary::GreatPerson(index),
+            None => StrikePrimary::Location,
         };
         self.stock_alias_matches(target, plot, defender)
     }
@@ -287,9 +285,10 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
         &self,
         requested: Target,
         plot: PlotId,
-        selected: Option<StrikeTarget>,
-    ) -> Result<(PlotId, Option<StrikeTarget>), &'static str> {
-        if !matches!(requested, Target::Plot(_)) && StrikeTarget::from_alias(requested) != selected
+        selected: StrikePrimary,
+    ) -> Result<(PlotId, StrikePrimary), &'static str> {
+        if !matches!(requested, Target::Plot(_))
+            && StrikeTarget::from_alias(requested).map(StrikePrimary::Entity) != Some(selected)
         {
             return Err("The specified target is not the selected Air Attack defender");
         }
@@ -948,6 +947,8 @@ impl Reactions {
     }
 }
 
+const ZERO_BASE_UNIT_DAMAGE: CombatDamageRoll = CombatDamageRoll::Rounded(65);
+
 pub(super) fn roll_unit_damage(
     rng: &mut crate::rng::Rng,
     attack: CombatStrength,
@@ -955,10 +956,51 @@ pub(super) fn roll_unit_damage(
     receiving_base: i32,
 ) -> CombatDamageRoll {
     if receiving_base <= 0 {
-        CombatDamageRoll::Rounded(65)
+        ZERO_BASE_UNIT_DAMAGE
     } else {
         CombatDamageRoll::from_fixed_strengths(attack, defense, roll_damage_base(rng))
     }
+}
+
+pub(super) fn strike_great_person(
+    rules: &Ruleset,
+    game: &mut Game,
+    striker: UnitId,
+    person: u32,
+    plot: PlotId,
+    reactions: Reactions,
+    events: &mut Vec<String>,
+) {
+    use crate::diplomacy::BattleParticipant;
+
+    let unit = game.units.get(striker).unwrap();
+    let actor = unit.owner;
+    let defender = game.systems.culture.people[person as usize].owner;
+    let attacker_damage = CombatResultDamage::unit(unit.hp, reactions.damage());
+    // Great People have no base defense, so their primary hit does not draw RNG.
+    let hit = ZERO_BASE_UNIT_DAMAGE.against_unit();
+    let (hp, killed) = crate::culture::damage_standalone_person(rules, game, person, hit);
+    reactions.apply(rules, game, striker, None, events);
+    record_stock_combat(
+        game,
+        plot,
+        [actor, defender],
+        [attacker_damage, CombatResultDamage::unit(hp, hit)],
+    );
+    crate::diplomacy::record_stock_battle(
+        rules,
+        game,
+        plot,
+        BattleParticipant::Unit {
+            owner: actor,
+            killed: !game.units.contains(striker),
+        },
+        BattleParticipant::Unit {
+            owner: defender,
+            killed,
+        },
+        false,
+    );
 }
 
 fn defeat_air_combatant(

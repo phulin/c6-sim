@@ -199,6 +199,9 @@ pub struct PeopleState {
     /// Grants that differ from the base allowance, keyed by stable Person index.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub person_movement_start: BTreeMap<u32, MovementPoints>,
+    /// Damage carried by live standalone Great People, keyed by stable Person index.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub person_damage: BTreeMap<u32, i32>,
     pub building_yields: BTreeMap<PlayerId, BTreeMap<String, Yields>>,
 }
 
@@ -3840,15 +3843,37 @@ pub(super) fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
     p.location = PersonLocation::Retired;
     p.charges = 0;
     game.units.remove_person_placement(index as u32);
-    game.systems
-        .culture
-        .people_effects
-        .person_movement_start
-        .remove(&(index as u32));
+    let effects = &mut game.systems.culture.people_effects;
+    effects.person_movement_start.remove(&(index as u32));
+    effects.person_damage.remove(&(index as u32));
     if let Some(id) = linked {
         crate::engine::remove_unit(rules, game, id);
     }
 }
+
+/// Apply combat damage, returning the prior HP and whether the victim was killed.
+pub(crate) fn damage_standalone_person(
+    rules: &Ruleset,
+    game: &mut Game,
+    index: u32,
+    hit: i32,
+) -> (i32, bool) {
+    let damage = game
+        .systems
+        .culture
+        .people_effects
+        .person_damage
+        .entry(index)
+        .or_default();
+    let hp = 100 - *damage;
+    *damage += hit;
+    let killed = *damage >= 100;
+    if killed {
+        retire_person(rules, game, index as usize);
+    }
+    (hp, killed)
+}
+
 /// Military entry displaces Great People, preserving ownership and recruited history.
 /// With no available owned retreat site, remove the mobile actor.
 pub fn on_hostile_person_entry(
@@ -4219,6 +4244,7 @@ pub fn refresh_people_charge_grants(rules: &Ruleset, game: &mut Game, actor: Pla
                     .people_effects
                     .person_movement_start
                     .remove(&(index as u32));
+                state.people_effects.person_damage.remove(&(index as u32));
             }
         }
     }
@@ -4431,6 +4457,13 @@ pub fn reconcile_people(rules: &Ruleset, game: &mut Game) {
     }
     let effects = &mut game.systems.culture.people_effects;
     effects.person_movement_start.retain(|index, _| {
+        game.systems
+            .culture
+            .people
+            .get(*index as usize)
+            .is_some_and(|person| person.on_map().is_some())
+    });
+    effects.person_damage.retain(|index, _| {
         game.systems
             .culture
             .people
