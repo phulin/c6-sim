@@ -512,6 +512,12 @@ fn full_purge_survives_validated_simulator_snapshot_and_following_upkeep() {
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
+            // Keep the solo match active after Spain founds its capital.
+            victory_conditions: VictoryConditions::from_enabled(
+                VictoryKind::ALL
+                    .into_iter()
+                    .filter(|&kind| kind != VictoryKind::Domination),
+            ),
             ..Default::default()
         },
         &[civilization::CivilizationSelection {
