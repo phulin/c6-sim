@@ -656,6 +656,25 @@ mod tests {
     }
 
     #[test]
+    fn full_sort_preserves_native_ties_after_depth_exhaustion() {
+        let priorities = [
+            200, 188, 199, 187, 198, 186, 197, 185, 196, 184, 195, 183, 194, 182, 193, 181, 192,
+            180, 191, 179, 190, 178, 189, 177, 199, 198, 197, 196, 195, 194, 193, 192, 191, 190,
+            189, 188, 187, 186, 185, 184, 183, 182, 181, 180, 179, 178, 177, 176,
+        ];
+        let mut values: Vec<_> = priorities.into_iter().enumerate().collect();
+        sort_descending(&mut values, |entry| entry.1);
+        assert!(values.windows(2).all(|pair| pair[0].1 >= pair[1].1));
+        assert_eq!(
+            values
+                .into_iter()
+                .filter_map(|(id, _)| [1, 35, 36].contains(&id).then_some(id))
+                .collect::<Vec<_>>(),
+            [35, 1, 36]
+        );
+    }
+
+    #[test]
     fn stable_insertion_starts_exchanging_ties_only_above_twenty_eight_entries() {
         let mut stable: Vec<_> = (0..28).map(|id| (10, id)).collect();
         sort_descending(&mut stable, |entry| entry.0);
