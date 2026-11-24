@@ -642,7 +642,7 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borr
                 game.systems.environment.speed_percent = speed;
                 let percent = if speed == 0 { 100 } else { speed as i32 };
                 let charge = if faith {
-                    let current_whole = if placed { 66 } else { 100 };
+                    let current_whole = if placed { 110 } else { 100 };
                     (current_whole * percent / 100 * 2) / 5 * 500
                 } else {
                     construction * 4 * percent / 100

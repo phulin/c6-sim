@@ -947,7 +947,7 @@ fn city_unit_prices_share_construction_and_research_progression() {
     era.age = Age::Golden;
     era.dedications.insert(Dedication::Monumentality);
     let builder = Production::Unit("builder".into());
-    let cost = |s: &Simulator, item, faith| {
+    let cost = |s: &Simulator, item: &Production, faith| {
         query::purchase_cost(&s.rules, &s.game, actor, city, item, faith)
     };
     assert_eq!(cost(&s, &builder, true), Some(3_500));
