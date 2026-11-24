@@ -1,7 +1,7 @@
 //! Continuous and activation Movement adjustments from policies and wonders.
 use super::{Operation, RecipientCondition, RecipientKind, Rule, Value};
 use crate::{
-    ids::UnitId,
+    ids::{PlayerId, PlotId, UnitId},
     model::Game,
     ordinary_content::{
         PolicyEffect, WonderEffect, active_policy_effects, owned_wonder_definitions,
@@ -68,8 +68,7 @@ impl Rule {
 
 struct UnitMovementRecipient<'a> {
     kind: &'a str,
-    definition: Option<&'a UnitDef>,
-    territory: Territory,
+    definition: &'a UnitDef,
 }
 
 impl UnitMovementRecipient<'_> {
@@ -77,56 +76,37 @@ impl UnitMovementRecipient<'_> {
         match condition {
             // Both source iterators are already scoped to the recipient's owner.
             RecipientCondition::SameOwner => true,
-            RecipientCondition::UnitDomain(domain) => {
-                self.definition.is_some_and(|unit| unit.domain == *domain)
-            }
-            RecipientCondition::UnitClass(class) => {
-                self.definition.is_some_and(|unit| unit.class == *class)
-            }
+            RecipientCondition::UnitDomain(domain) => self.definition.domain == *domain,
+            RecipientCondition::UnitClass(class) => self.definition.class == *class,
             RecipientCondition::UnitKind(kind) => self.kind == kind,
-            RecipientCondition::UnitInFriendlyTerritory => self.territory.is_friendly(),
-            RecipientCondition::UnitInEnemyTerritory => self.territory == Territory::Hostile,
             _ => false,
         }
     }
 
-    fn rule_operations<'a>(&self, rule: &'a Rule, channel: MovementChannel) -> &'a [Operation] {
-        let applies = match channel {
-            MovementChannel::Continuous => {
-                rule.recipient == RecipientKind::Unit
-                    && rule
-                        .conditions
-                        .iter()
-                        .all(|condition| self.matches(condition))
-            }
-            MovementChannel::Activation => rule
-                .activation_territory()
-                .is_some_and(|condition| self.matches(condition)),
-        };
-        if applies { &rule.operations } else { &[] }
+    fn rule_operations<'a>(&self, rule: &'a Rule) -> &'a [Operation] {
+        if rule.recipient == RecipientKind::Unit
+            && rule
+                .conditions
+                .iter()
+                .all(|condition| self.matches(condition))
+        {
+            &rule.operations
+        } else {
+            &[]
+        }
     }
 
     fn policy_operations<'a>(
         &self,
         effect: &'a PolicyEffect,
-        channel: MovementChannel,
     ) -> impl Iterator<Item = Operation> + 'a {
-        use RecipientCondition::{UnitClass, UnitInEnemyTerritory};
-
         let (legacy, operations) = match effect {
-            PolicyEffect::UnitMovementModifier(rule) => (None, self.rule_operations(rule, channel)),
-            PolicyEffect::MovementClass(class, amount) if self.matches(&UnitClass(*class)) => {
+            PolicyEffect::UnitMovementModifier(rule) => (None, self.rule_operations(rule)),
+            PolicyEffect::MovementClass(class, amount) if self.definition.class == *class => {
                 (Some(Value::Movement(*amount)), &[][..])
             }
             PolicyEffect::MovementUnit(kind, amount) if self.kind == kind => {
                 (Some(Value::Movement(*amount)), &[][..])
-            }
-            // The legacy policy effect tested plot ownership only.
-            PolicyEffect::MovementFriendly(amount) if self.territory == Territory::Home => {
-                (Some(Value::ActivationMovement(*amount)), &[][..])
-            }
-            PolicyEffect::MovementEnemy(amount) if self.matches(&UnitInEnemyTerritory) => {
-                (Some(Value::ActivationMovement(*amount)), &[][..])
             }
             _ => (None, &[][..]),
         };
@@ -138,46 +118,22 @@ impl UnitMovementRecipient<'_> {
 }
 
 pub(crate) fn unit_movement_modifier(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
-    unit_movement_in_channel(rules, game, unit, MovementChannel::Continuous)
-}
-
-pub(crate) fn unit_activation_movement_modifier(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
-    unit_movement_in_channel(rules, game, unit, MovementChannel::Activation)
-}
-
-fn unit_movement_in_channel(
-    rules: &Ruleset,
-    game: &Game,
-    unit: UnitId,
-    channel: MovementChannel,
-) -> i32 {
     let Some(unit) = game.units.get(unit) else {
         return 0;
     };
-    let definition = rules.units.get(unit.kind.as_str());
-    let territory = match channel {
-        MovementChannel::Continuous if definition.is_none() => return 0,
-        MovementChannel::Continuous => Territory::Neutral,
-        MovementChannel::Activation => {
-            let owner = game.board.get(unit.plot).and_then(|plot| plot.owner);
-            match territory::from_game(game, unit.owner, owner) {
-                Territory::Neutral | Territory::Rival => return 0,
-                territory => territory,
-            }
-        }
+    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
+        return 0;
     };
     let recipient = UnitMovementRecipient {
         kind: &unit.kind,
         definition,
-        territory,
     };
+    let channel = MovementChannel::Continuous;
     let policies = active_policy_effects(rules, game, unit.owner)
-        .flat_map(|effect| recipient.policy_operations(effect, channel))
+        .flat_map(|effect| recipient.policy_operations(effect))
         .filter_map(|operation| channel.amount(operation))
         .sum::<i32>();
-    if matches!(channel, MovementChannel::Activation)
-        || !recipient.matches(&RecipientCondition::UnitDomain(Domain::Sea))
-    {
+    if definition.domain != Domain::Sea {
         return policies;
     }
     let wonders = owned_wonder_definitions(rules, game, unit.owner)
@@ -192,11 +148,57 @@ fn unit_movement_in_channel(
                 wonder
                     .modifier_rules
                     .iter()
-                    .flat_map(|rule| recipient.rule_operations(rule, channel))
+                    .flat_map(|rule| recipient.rule_operations(rule))
                     .copied(),
             )
         })
         .filter_map(|operation| channel.amount(operation))
         .sum::<i32>();
     policies + wonders
+}
+
+pub(crate) fn unit_activation_movement_modifier(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
+    game.units.get(unit).map_or(0, |unit| {
+        territory_activation_movement_modifier(rules, game, unit.owner, unit.plot)
+    })
+}
+
+pub(crate) fn territory_activation_movement_modifier(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+) -> i32 {
+    let owner = game.board.get(plot).and_then(|plot| plot.owner);
+    let territory = territory::from_game(game, actor, owner);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    if territory == Territory::Neutral || !stock && territory == Territory::Rival {
+        return 0;
+    }
+    active_policy_effects(rules, game, actor)
+        .map(|effect| match effect {
+            PolicyEffect::UnitMovementModifier(rule) => {
+                let applies = match rule.activation_territory() {
+                    Some(RecipientCondition::UnitInFriendlyTerritory) => territory.is_friendly(),
+                    Some(RecipientCondition::UnitInEnemyTerritory) => {
+                        // Stock movement counts all foreign, non-friendly ownership here.
+                        territory == Territory::Hostile || stock && territory == Territory::Rival
+                    }
+                    _ => false,
+                };
+                if applies {
+                    rule.operations
+                        .iter()
+                        .filter_map(|&operation| MovementChannel::Activation.amount(operation))
+                        .sum()
+                } else {
+                    0
+                }
+            }
+            // The legacy policy effect tested plot ownership only.
+            PolicyEffect::MovementFriendly(amount) if territory == Territory::Home => *amount,
+            PolicyEffect::MovementEnemy(amount) if territory == Territory::Hostile => *amount,
+            _ => 0,
+        })
+        .sum()
 }

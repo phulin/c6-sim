@@ -772,29 +772,19 @@ impl PersonStepSurface {
         }
     }
 
-    pub(super) fn remaining_movement(
+    pub(super) fn can_step(
         self,
-        player: &Player,
         to: &Plot,
         movement: MovementPoints,
         allowance: Option<&MovementPoints>,
         cost: MovementPoints,
-    ) -> Option<MovementPoints> {
-        let arrives_embarked = self.arrival_embarked(to);
+    ) -> bool {
         let transition = !self.admiral
             && !self.bridge.stock()
             && !self.submerged_coast
-            && self.embarked != arrives_embarked;
-        let budget = if self.submerged_coast && arrives_embarked {
-            movement.min(MovementPoints::from_whole(query::stock_embarked_base(
-                player,
-            )))
-        } else {
-            movement
-        };
-        ((transition && !movement.is_empty())
-            || movement.can_step(cost, allowance.copied().unwrap_or(PERSON_BASE_MOVEMENT)))
-        .then_some(budget.spend(cost))
+            && self.embarked != self.arrival_embarked(to);
+        (transition && !movement.is_empty())
+            || movement.can_step(cost, allowance.copied().unwrap_or(PERSON_BASE_MOVEMENT))
     }
 }
 
@@ -946,18 +936,26 @@ impl PersonMove {
             return None;
         }
         let cost = step.truth_cost(rules, game, actor, from, to)?;
-        let remaining = step.remaining_movement(
-            player,
+        if !step.can_step(
             tile,
             movement,
             state.people_effects.person_movement_start.get(&person),
             cost,
-        )?;
+        ) {
+            return None;
+        }
+        let budget = if step.submerged_coast && embarked {
+            // Embarkation caps the existing budget using the destination's territory.
+            let allowances = PersonMovementAllowances::new(rules, game, actor);
+            movement.min(allowances.at_plot(rules, game, p, to, true))
+        } else {
+            movement
+        };
         Some(Self {
             actor,
             person,
             to,
-            remaining,
+            remaining: budget.spend(cost),
             embarked,
             bridge_surface,
         })
@@ -2106,20 +2104,75 @@ pub fn turn_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .add_generated_gold(gold);
 }
 
-pub(super) fn person_movement_allowances(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-) -> [MovementPoints; Class::ALL.len()] {
-    let mut bonuses = [0i64; Class::ALL.len()];
-    for effect in active_policy_effects(rules, game, actor) {
-        if let PolicyEffect::MovementGreatPerson(class, bonus) = *effect {
-            bonuses[class as usize] += i64::from(bonus);
+struct PersonMovementAllowances {
+    policy_bonuses: [i64; Class::ALL.len()],
+    embarked_base: MovementPoints,
+}
+
+impl PersonMovementAllowances {
+    fn new(rules: &Ruleset, game: &Game, actor: PlayerId) -> Self {
+        let mut policy_bonuses = [0; Class::ALL.len()];
+        for effect in active_policy_effects(rules, game, actor) {
+            if let PolicyEffect::MovementGreatPerson(class, bonus) = *effect {
+                policy_bonuses[class as usize] += i64::from(bonus);
+            }
+        }
+        let mut embarked_base = PERSON_BASE_MOVEMENT;
+        if rules.id == crate::content::STOCK_RULESET_ID
+            && let Some(owner) = game.players.get(actor)
+        {
+            let lighthouse = game
+                .world
+                .operational_wonder("great_lighthouse")
+                .and_then(|city| game.cities.get(city))
+                .is_some_and(|city| city.owner == actor);
+            let dedication = crate::environment::golden_dedication(
+                game,
+                actor,
+                crate::environment::Dedication::HicSuntDracones,
+            );
+            embarked_base = MovementPoints::from_whole(
+                query::stock_embarked_base(owner)
+                    + i32::from(lighthouse)
+                    + 2 * i32::from(dedication),
+            );
+        }
+        Self {
+            policy_bonuses,
+            embarked_base,
         }
     }
-    bonuses.map(|bonus| {
-        PERSON_BASE_MOVEMENT.with_whole_bonus(bonus.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
-    })
+
+    fn for_person(&self, class: Option<Class>, embarked: bool) -> MovementPoints {
+        let base = if embarked && class != Some(Class::Admiral) {
+            self.embarked_base
+        } else {
+            PERSON_BASE_MOVEMENT
+        };
+        let bonus = class.map_or(0, |class| self.policy_bonuses[class as usize]);
+        base.with_whole_bonus(bonus.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
+    }
+
+    fn at_plot(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        person: &Person,
+        plot: PlotId,
+        embarked: bool,
+    ) -> MovementPoints {
+        let allowance = self.for_person(person.definition().map(|d| d.class), embarked);
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            allowance.with_whole_bonus(crate::modifier::territory_activation_movement_modifier(
+                rules,
+                game,
+                person.owner,
+                plot,
+            ))
+        } else {
+            allowance
+        }
+    }
 }
 
 pub(super) fn reset_person_movement(state: &mut State, index: u32, allowance: MovementPoints) {
@@ -2139,19 +2192,17 @@ pub(super) fn reset_person_movement(state: &mut State, index: u32, allowance: Mo
 
 /// Refresh standalone Great People when their owner begins an activation.
 pub fn refresh_people_movement(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let refreshes = |p: &Person| p.owner == actor && p.charges > 0 && p.on_map().is_some();
-    if !game.systems.culture.people.iter().any(refreshes) {
-        return;
-    }
-    let allowances = person_movement_allowances(rules, game, actor);
-    let state = &mut game.systems.culture;
-    for index in 0..state.people.len() {
-        let person = &state.people[index];
-        if refreshes(person) {
-            let allowance = person
-                .definition()
-                .map_or(PERSON_BASE_MOVEMENT, |d| allowances[d.class as usize]);
-            reset_person_movement(state, index as u32, allowance);
+    let mut allowances = None;
+    for index in 0..game.systems.culture.people.len() {
+        let person = &game.systems.culture.people[index];
+        if person.owner == actor
+            && person.charges > 0
+            && let PersonLocation::OnMap { plot, embarked, .. } = person.location
+        {
+            let allowance = allowances
+                .get_or_insert_with(|| PersonMovementAllowances::new(rules, game, actor))
+                .at_plot(rules, game, person, plot, embarked);
+            reset_person_movement(&mut game.systems.culture, index as u32, allowance);
         }
     }
 }
@@ -3309,8 +3360,9 @@ fn record_person_grant(
     refresh_people_charge_grants(rules, game, actor);
     on_recruit(game, actor, definition, points_cost);
     if class != Class::Prophet {
-        let allowances = person_movement_allowances(rules, game, actor);
-        reset_person_movement(&mut game.systems.culture, index, allowances[class as usize]);
+        let allowance =
+            PersonMovementAllowances::new(rules, game, actor).for_person(Some(class), false);
+        reset_person_movement(&mut game.systems.culture, index, allowance);
     }
 }
 

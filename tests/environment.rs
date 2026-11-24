@@ -1,3 +1,5 @@
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -1464,21 +1466,149 @@ fn snapshot_preserves_a_great_person_left_on_a_submerged_coast() {
     );
 }
 
+fn equip_great_person_movement_policies(sim: &mut Simulator, owner: PlayerId) {
+    Arc::make_mut(&mut sim.rules)
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .wildcard_slots = 2;
+    let player = sim.game.players.get_mut(owner).unwrap();
+    player.civics.extend(
+        [
+            "code_of_laws",
+            "scorched_earth",
+            "mercantilism",
+            "information_warfare",
+        ]
+        .map(str::to_owned),
+    );
+    player.civic_research = Default::default();
+    player.free_configuration = true;
+    sim.execute(
+        owner,
+        EngineCommand::SetPolicies {
+            policies: [
+                "logistics",
+                "god_king",
+                "military_organization",
+                "future_victory_domination",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn great_people_refresh_from_their_embarkation_flag_and_owner_modifiers() {
+    use c6_sim::{MovementPoints, culture};
+
+    let (mut sim, owner, stranded) = great_person_after_submergence(MovementPoints::ZERO);
+    equip_great_person_movement_policies(&mut sim, owner);
+    let rival = sim
+        .game
+        .players
+        .iter()
+        .find_map(|(id, player)| (id != owner && player.kind == PlayerKind::Major).then_some(id))
+        .unwrap();
+    let [merchant, general, admiral]: [PlotId; 3] = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| {
+            let tile = sim.game.board.get(plot).unwrap();
+            plot != stranded
+                && tile.wonder.is_none()
+                && tile.feature.is_none()
+                && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
+        })
+        .take(3)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    for (definition, plot, embarked) in [
+        ("marcus_licinius_crassus", merchant, true),
+        ("boudica", general, true),
+        ("themistocles", admiral, false),
+    ] {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Coast;
+        tile.owner = if plot == general {
+            Some(owner)
+        } else if plot == merchant {
+            Some(rival)
+        } else {
+            None
+        };
+        sim.game.systems.culture.people.push(culture::Person {
+            definition: definition.into(),
+            owner,
+            charges: 1,
+            location: culture::PersonLocation::OnMap {
+                plot,
+                embarked,
+                movement: MovementPoints::ZERO,
+            },
+            activations: 0,
+            charge_grants: Default::default(),
+        });
+    }
+    let movement =
+        |sim: &Simulator| [0, 1, 2, 3].map(|id| culture::person_position(&sim.game, id).unwrap().1);
+    let points = MovementPoints::from_whole;
+    for (technology, base) in [
+        ("shipbuilding", 2),
+        ("square_rigging", 3),
+        ("steam_power", 5),
+        ("combustion", 6),
+    ] {
+        let player = sim.game.players.get_mut(owner).unwrap();
+        player.technologies.insert(technology.into());
+        player.research = Default::default();
+        owner_activation::next_activation(&mut sim, owner);
+        assert_eq!(movement(&sim), [4, base + 1, base + 3, 4].map(points));
+    }
+    assert!(!sim.game.systems.culture.people[0].embarked(&sim.game));
+
+    let port = sim.game.cities.insert(City {
+        owner,
+        ..City::default()
+    });
+    sim.game
+        .world
+        .wonders
+        .insert("great_lighthouse".into(), port);
+    culture::refresh_people_movement(&sim.rules, &mut sim.game, owner);
+    assert_eq!(movement(&sim), [4, 8, 10, 4].map(points));
+    let era = sim.game.systems.environment.eras.entry(owner).or_default();
+    era.age = Age::Golden;
+    era.dedications.insert(Dedication::HicSuntDracones);
+    culture::refresh_people_movement(&sim.rules, &mut sim.game, owner);
+    assert_eq!(movement(&sim), [4, 10, 12, 4].map(points));
+}
+
 #[test]
 fn a_stranded_great_person_uses_the_coast_for_movement_admission_and_price() {
     use c6_sim::{MovementPoints, culture};
 
-    for (embark_technology, cliff, to_water, start, expected) in [
-        (None, false, false, 4, None),
-        (Some("shipbuilding"), false, false, 4, Some((3, 1))),
-        (Some("shipbuilding"), false, false, 2, None),
-        (Some("shipbuilding"), true, false, 4, None),
-        (None, false, true, 4, None),
-        (Some("shipbuilding"), false, true, 4, Some((1, 1))),
-        (Some("square_rigging"), false, true, 4, Some((1, 2))),
+    for (embark_technology, cliff, to_water, start, general, expected) in [
+        (None, false, false, 4, false, None),
+        (Some("shipbuilding"), false, false, 4, false, Some((3, 1))),
+        (Some("shipbuilding"), false, false, 2, false, None),
+        (Some("shipbuilding"), true, false, 4, false, None),
+        (None, false, true, 4, false, None),
+        (Some("shipbuilding"), false, true, 4, false, Some((1, 1))),
+        (Some("square_rigging"), false, true, 4, false, Some((1, 2))),
+        (Some("shipbuilding"), false, true, 6, true, Some((1, 4))),
+        (Some("shipbuilding"), false, true, 3, true, Some((1, 2))),
     ] {
         let remaining = MovementPoints::from_whole(start);
         let (mut sim, owner, from) = great_person_after_submergence(remaining);
+        if general {
+            sim.game.systems.culture.people[0].definition = "boudica".into();
+            equip_great_person_movement_policies(&mut sim, owner);
+        }
         let to = sim
             .game
             .board
@@ -1500,6 +1630,9 @@ fn a_stranded_great_person_uses_the_coast_for_movement_admission_and_price() {
         };
         tile.hills = cliff;
         tile.feature = None;
+        if general {
+            tile.owner = Some(owner);
+        }
         if cliff {
             assert!(sim.game.board.set_cliff(from, to, true));
         }

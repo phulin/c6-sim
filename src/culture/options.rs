@@ -346,10 +346,7 @@ pub(super) fn person_step_allowed(
                 crate::civilization::traits::Trait::Knarr,
             ),
         );
-        if step
-            .remaining_movement(player, tile, movement, allowance, cost)
-            .is_none()
-        {
+        if !step.can_step(tile, movement, allowance, cost) {
             return false;
         }
     }

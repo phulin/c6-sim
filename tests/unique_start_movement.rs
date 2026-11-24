@@ -864,15 +864,31 @@ fn territory_policies_sample_readiness_and_read_legacy_effects() {
         let legacy: Ruleset = serde_json::from_value(legacy).unwrap();
         let unit = add(&mut s, "builder");
         let base = Mp::from_whole(s.rules.units["builder"].movement);
-        for (owner, at_war, bonus) in [
-            (None, false, 0),
-            (Some(A), false, i32::from(eligible_owner == A)),
-            (Some(B), false, 0),
-            (Some(B), true, i32::from(eligible_owner == B)),
+        for (owner, at_war, same_team, typed_bonus, legacy_bonus) in [
+            (None, false, false, 0, 0),
+            (
+                Some(A),
+                false,
+                false,
+                i32::from(eligible_owner == A),
+                i32::from(eligible_owner == A),
+            ),
+            (Some(B), false, false, i32::from(eligible_owner == B), 0),
+            (Some(B), false, true, i32::from(eligible_owner == B), 0),
+            (
+                Some(B),
+                true,
+                false,
+                i32::from(eligible_owner == B),
+                i32::from(eligible_owner == B),
+            ),
         ] {
             s.game.board.get_mut(PlotId(0)).unwrap().owner = owner;
             s.game.diplomacy.relation_mut(A, B).at_war = at_war;
-            for rules in [&*typed, &legacy] {
+            for player in [A, B] {
+                s.game.players.get_mut(player).unwrap().team = same_team.then_some(1);
+            }
+            for (rules, bonus) in [(&*typed, typed_bonus), (&legacy, legacy_bonus)] {
                 assert_eq!(turn_start_movement_bonus(rules, &s.game, unit), bonus);
                 assert_eq!(
                     readiness::movement_allowance(rules, &s.game, unit),

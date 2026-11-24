@@ -66,7 +66,10 @@ pub(crate) use founder_yield::{
 pub use founder_yield::{FounderYieldModifier, FounderYieldScope};
 pub(crate) use great_person_points::apply_great_person_point_policies;
 pub use great_person_points::{GreatPersonPointModifier, GreatPersonPointRecipient};
-pub(crate) use movement::{unit_activation_movement_modifier, unit_movement_modifier};
+pub(crate) use movement::{
+    territory_activation_movement_modifier, unit_activation_movement_modifier,
+    unit_movement_modifier,
+};
 pub use national_yield::{CityStateCount, NationalYieldModifier};
 pub(crate) use national_yield::{
     NationalYieldPercent, live_suzerain_count, national_policy_yield_percent,
