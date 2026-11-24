@@ -3110,7 +3110,8 @@ fn stock_city_state_offers_from_older_saves_remain_answerable_and_revalidate() {
             .diplomatic_availability(&proposal),
         None
     );
-    game.systems.diplomacy.offers.push(d::Offer {
+    let mut blocked = game.clone();
+    let legacy_offer = d::Offer {
         proposer: actor,
         target: city_state,
         give,
@@ -3119,7 +3120,8 @@ fn stock_city_state_offers_from_older_saves_remain_answerable_and_revalidate() {
         expires: 20,
         resolved: false,
         outcome: None,
-    });
+    };
+    game.systems.diplomacy.offers.push(legacy_offer.clone());
     let response = Command::Respond {
         offer: 0,
         accept: true,
@@ -3131,7 +3133,6 @@ fn stock_city_state_offers_from_older_saves_remain_answerable_and_revalidate() {
             .diplomatic_availability(&response)
             .is_some()
     );
-    let mut blocked = game.clone();
     blocked
         .players
         .get_mut(suzerain)
@@ -3147,6 +3148,8 @@ fn stock_city_state_offers_from_older_saves_remain_answerable_and_revalidate() {
             casus_belli: CasusBelli::Surprise,
         },
     );
+    // A live Suzerain War declaration would invalidate an existing offer.
+    blocked.systems.diplomacy.offers.push(legacy_offer);
     act(&rules, &mut blocked, city_state.0, response.clone());
     assert_eq!(
         blocked.systems.diplomacy.offers[0].outcome,
@@ -3178,6 +3181,18 @@ fn stock_city_state_offers_from_older_saves_remain_answerable_and_revalidate() {
 fn city_state_make_peace_clears_raw_occupation_and_checks_following_city_states() {
     let (rules, mut game) = fixture();
     let (actor, city_state) = (PlayerId(0), PlayerId(3));
+    act(
+        &rules,
+        &mut game,
+        actor.0,
+        Command::DeclareWar {
+            target: city_state,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    game.turn = 10;
+    // Adding the followers after the declaration lets us seed a recent
+    // independent war and a peaceful pair alongside the Suzerain War.
     let add_city_state = |game: &mut Game| {
         let follower = game.players.insert(Player {
             kind: PlayerKind::CityState,
@@ -3194,16 +3209,6 @@ fn city_state_make_peace_clears_raw_occupation_and_checks_following_city_states(
     let follower = add_city_state(&mut game);
     let recent = add_city_state(&mut game);
     let peaceful = add_city_state(&mut game);
-    act(
-        &rules,
-        &mut game,
-        actor.0,
-        Command::DeclareWar {
-            target: city_state,
-            casus_belli: CasusBelli::Surprise,
-        },
-    );
-    game.turn = 10;
     for (other, kind) in [
         (follower, d::WarKind::Suzerain),
         (recent, d::WarKind::CasusBelli),
