@@ -2,6 +2,7 @@
 use super::GameSpeed;
 use crate::{
     civilization::{self, ContentKind},
+    geography::{WonderId, WonderInstance, wonder_passable},
     hex::Board,
     ids::{PlayerId, PlotId},
     model::{Era, Game, Key, Player},
@@ -9,7 +10,10 @@ use crate::{
     rules::{Domain, Ruleset},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, str::FromStr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    str::FromStr,
+};
 
 pub(crate) fn no_opening_traders(count: &u32) -> bool {
     *count == 0
@@ -493,18 +497,19 @@ pub(super) fn opening_plot_count(
     Ok(layers.into_iter().max().unwrap().max(1))
 }
 
-pub(super) fn reachable_opening_land(board: &Board, anchor: PlotId) -> Vec<PlotId> {
+pub(super) fn reachable_opening_land(
+    board: &Board,
+    anchor: PlotId,
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+) -> Vec<PlotId> {
+    let passable = |plot| {
+        crate::query::is_passable_land(board.get(plot).unwrap()) && wonder_passable(wonders, plot)
+    };
     let mut plots = vec![(0, anchor)];
-    for first in board
-        .neighbors(anchor)
-        .into_iter()
-        .filter(|&p| crate::query::is_passable_land(board.get(p).unwrap()))
-    {
+    for first in board.neighbors(anchor).into_iter().filter(|&p| passable(p)) {
         plots.push((1, first));
         for second in board.neighbors(first) {
-            if board.distance(anchor, second) == Some(2)
-                && crate::query::is_passable_land(board.get(second).unwrap())
-            {
+            if board.distance(anchor, second) == Some(2) && passable(second) {
                 plots.push((2, second));
             }
         }
@@ -519,8 +524,9 @@ fn available_opening_land<'a>(
     anchor: PlotId,
     starts: &'a [PlotId],
     occupied: &'a BTreeSet<PlotId>,
+    wonders: &BTreeMap<WonderId, WonderInstance>,
 ) -> impl Iterator<Item = PlotId> + 'a {
-    reachable_opening_land(board, anchor)
+    reachable_opening_land(board, anchor, wonders)
         .into_iter()
         .filter(move |p| {
             !occupied.contains(p)
@@ -534,10 +540,11 @@ pub(super) fn openings_fit(
     board: &Board,
     starts: &[PlotId],
     plot_counts: impl Iterator<Item = usize>,
+    wonders: &BTreeMap<WonderId, WonderInstance>,
 ) -> bool {
     let mut occupied = BTreeSet::new();
     for (&anchor, count) in starts.iter().zip(plot_counts) {
-        let deployment: Vec<_> = available_opening_land(board, anchor, starts, &occupied)
+        let deployment: Vec<_> = available_opening_land(board, anchor, starts, &occupied, wonders)
             .take(count)
             .collect();
         if deployment.len() < count {
@@ -558,7 +565,14 @@ pub(super) fn place_roster(
     founding_grants: bool,
 ) -> Result<(), String> {
     let other_units: BTreeSet<_> = game.units.iter().map(|(_, unit)| unit.plot).collect();
-    let plots: Vec<_> = available_opening_land(&game.board, anchor, starts, &other_units).collect();
+    let plots: Vec<_> = available_opening_land(
+        &game.board,
+        anchor,
+        starts,
+        &other_units,
+        &game.systems.geography.wonders,
+    )
+    .collect();
     let mut occupied = BTreeSet::new();
     let player = game.players.get(actor).unwrap();
     let mut roster = Vec::new();

@@ -84,9 +84,14 @@ pub struct State {
     pub fjord_visits: BTreeMap<UnitId, BTreeSet<String>>,
 }
 pub fn natural_wonder_at(game: &Game, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
-    game.systems
-        .geography
-        .wonders
+    wonder_on_plot(&game.systems.geography.wonders, plot)
+}
+
+pub(crate) fn wonder_on_plot(
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+    plot: PlotId,
+) -> Option<(WonderId, NaturalWonder)> {
+    wonders
         .iter()
         .find(|(_, w)| w.tiles.contains(&plot))
         .map(|(id, w)| (*id, w.kind))
@@ -505,7 +510,26 @@ pub(crate) fn initialize_with_continent_stamps(
     }
 }
 pub fn passable(game: &Game, plot: PlotId) -> bool {
-    natural_wonder_at(game, plot).is_none_or(|(_, k)| definition(k).passable)
+    wonder_passable(&game.systems.geography.wonders, plot)
+}
+
+pub(crate) fn wonder_passable(wonders: &BTreeMap<WonderId, WonderInstance>, plot: PlotId) -> bool {
+    wonder_on_plot(wonders, plot).is_none_or(|(_, kind)| definition(kind).passable)
+}
+
+pub(crate) fn wonder_allows_generated_resource(
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+    board: &Board,
+    plot: PlotId,
+) -> bool {
+    wonders.values().all(|wonder| {
+        !wonder.tiles.contains(&plot)
+            && (wonder.kind != NaturalWonder::TorresDelPaine
+                || wonder
+                    .tiles
+                    .iter()
+                    .all(|&tile| board.distance(plot, tile) != Some(1)))
+    })
 }
 pub fn freshwater(game: &Game, plot: PlotId) -> bool {
     game.board

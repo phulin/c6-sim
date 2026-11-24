@@ -1,7 +1,17 @@
 use super::{GameConfig, Temperature};
-use crate::{geography::ContinentStamp, hex::Board, ids::PlotId, model::MapSize, rng::Rng};
+use crate::{
+    geography::{ContinentStamp, NaturalWonder, WonderId, WonderInstance},
+    hex::Board,
+    ids::PlotId,
+    model::MapSize,
+    rng::Rng,
+};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, ops::Range, str::FromStr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    str::FromStr,
+};
 
 mod stock_continents;
 mod stock_pangaea;
@@ -101,6 +111,7 @@ pub(super) struct StockPangaea {
 
 pub(super) struct DuelPangaeaGeography {
     pub ice_melt_phases: BTreeMap<PlotId, u8>,
+    pub natural_wonders: Option<BTreeMap<WonderId, WonderInstance>>,
 }
 
 fn has_stock_dimensions(board: &Board, size: MapSize) -> bool {
@@ -119,9 +130,10 @@ pub(super) fn generate_stock_pangaea(
     board: &mut Board,
     config: &GameConfig,
     stock_rules: bool,
+    wonder_pool: Option<&BTreeSet<NaturalWonder>>,
 ) -> Option<StockPangaea> {
     if stock_rules && config.map_profile == MapProfile::Pangaea {
-        stock_pangaea::generate(board, config)
+        stock_pangaea::generate(board, config, wonder_pool)
     } else {
         None
     }

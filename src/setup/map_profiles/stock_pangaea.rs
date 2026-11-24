@@ -4,17 +4,22 @@ mod continents;
 mod features;
 mod floodplains;
 mod lakes;
+mod natural_wonders;
 mod rivers;
 
 use super::{DuelPangaeaGeography, SeaLevel, StockPangaea, has_stock_dimensions, largest_landmass};
 use crate::{
-    geography::{ContinentId, ContinentStamp, lake_from_water_knowledge},
+    geography::{
+        ContinentId, ContinentStamp, NaturalWonder, WonderId, WonderInstance,
+        lake_from_water_knowledge,
+    },
     hex::{Board, Hex},
     ids::PlotId,
     model::{MapSize, Terrain},
     rng::Rng,
     setup::{GameConfig, Temperature, WorldAge},
 };
+use std::collections::BTreeSet;
 
 // The stock plate lookup uses an integer Map Size against named keys and falls back to four.
 const RIDGE_PLATES: usize = 4;
@@ -65,7 +70,11 @@ fn accepted_land(board: &Board, rng: &mut Rng, water_percent: u8) -> Vec<bool> {
     }
 }
 
-pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPangaea> {
+pub(super) fn generate(
+    board: &mut Board,
+    config: &GameConfig,
+    wonder_pool: Option<&BTreeSet<NaturalWonder>>,
+) -> Option<StockPangaea> {
     if !has_stock_dimensions(board, config.map_size) {
         return None;
     }
@@ -97,10 +106,30 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPa
         let eligible_areas = cliffs::cache_area_eligibility(board, &previous_landmass);
         let ice_melt_phases = features::generate(board, config.rainfall, &mut rng);
         cliffs::generate(board, &base_hills, &eligible_areas);
+        let natural_wonders = wonder_pool
+            .is_none_or(natural_wonders::supports_pool)
+            .then(|| {
+                natural_wonders::place(board, &biomes, &volcanoes, wonder_pool, 2, &mut rng)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, placement)| {
+                        (
+                            WonderId(index as u32),
+                            WonderInstance {
+                                kind: placement.kind,
+                                tiles: placement.tiles.into_iter().collect(),
+                            },
+                        )
+                    })
+                    .collect()
+            });
         for (tile, is_land) in board.plots.iter().zip(&mut land) {
             *is_land = !crate::query::is_water(tile);
         }
-        DuelPangaeaGeography { ice_melt_phases }
+        DuelPangaeaGeography {
+            ice_melt_phases,
+            natural_wonders,
+        }
     });
     Some(StockPangaea {
         land,
@@ -1302,8 +1331,10 @@ mod tests {
             ..GameConfig::default()
         };
         let mut board = Board::new(config.width, config.height, true, Plot::default());
+        let empty_wonders = BTreeSet::new();
         let StockPangaea { land, .. } =
-            super::super::generate_stock_pangaea(&mut board, &config, true).unwrap();
+            super::super::generate_stock_pangaea(&mut board, &config, true, Some(&empty_wonders))
+                .unwrap();
 
         let mut candidate_rng = Rng::stock_gameplay(917431);
         let candidate = land_candidate::<4>(&mut candidate_rng, DUEL_WIDTH, DUEL_HEIGHT, 58);
@@ -1347,10 +1378,12 @@ mod tests {
         );
 
         let custom_plots = board.plots.clone();
-        assert!(super::super::generate_stock_pangaea(&mut board, &config, false).is_none());
+        assert!(super::super::generate_stock_pangaea(&mut board, &config, false, None).is_none());
         assert_eq!(board.plots, custom_plots);
         let mut custom_size = Board::new(config.width - 1, config.height, true, Plot::default());
-        assert!(super::super::generate_stock_pangaea(&mut custom_size, &config, true).is_none());
+        assert!(
+            super::super::generate_stock_pangaea(&mut custom_size, &config, true, None).is_none()
+        );
         assert!(
             custom_size
                 .plots
@@ -1515,7 +1548,7 @@ mod tests {
         };
         let game = crate::setup::new_game(&rules, config.clone()).unwrap();
         let mut before_setup = Board::new(config.width, config.height, true, Plot::default());
-        let generated = generate(&mut before_setup, &config).unwrap();
+        let generated = generate(&mut before_setup, &config, Some(&BTreeSet::new())).unwrap();
         let phases = generated.duel_geography.unwrap().ice_melt_phases;
 
         assert_eq!(game.systems.environment.ice_melt_phases, phases);
@@ -1594,7 +1627,7 @@ mod tests {
             land,
             duel_geography,
             ..
-        } = super::super::generate_stock_pangaea(&mut board, &config, true).unwrap();
+        } = super::super::generate_stock_pangaea(&mut board, &config, true, None).unwrap();
 
         assert!(duel_geography.is_none());
         // Independently computed by projecting the verified lattice onto the Standard grid.

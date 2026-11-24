@@ -627,7 +627,12 @@ pub fn new_game_with_roster(
     let wrap_x = !inland_sea && config.map_profile != MapProfile::TiltedAxis;
     let mut board = Board::new(config.width, config.height, wrap_x, Plot::default());
     let stock_rules = rules.id == crate::content::STOCK_RULESET_ID;
-    let stock_pangaea = map_profiles::generate_stock_pangaea(&mut board, &config, stock_rules);
+    let stock_pangaea = map_profiles::generate_stock_pangaea(
+        &mut board,
+        &config,
+        stock_rules,
+        natural_wonders.as_ref(),
+    );
     let stock_continents =
         map_profiles::generate_stock_continents(&mut board, &config, stock_rules);
     let has_stock_coast = stock_pangaea.is_some() || stock_continents.is_some();
@@ -662,6 +667,12 @@ pub fn new_game_with_roster(
             (mask, Some(snow_line), None, None, None)
         };
     let has_stock_duel_geography = duel_geography.is_some();
+    let (ice_melt_phases, generated_wonders) = duel_geography
+        .map(|geography| (Some(geography.ice_melt_phases), geography.natural_wonders))
+        .unwrap_or_default();
+    let has_generated_wonders = generated_wonders.is_some();
+    let empty_wonders = BTreeMap::new();
+    let wonders_on_map = generated_wonders.as_ref().unwrap_or(&empty_wonders);
     let resource_names = crate::resources::ResourceTypeNames::new(rules);
     let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
     let projection =
@@ -702,12 +713,14 @@ pub fn new_game_with_roster(
             plot.hills = false;
             plot.feature = Some(Feature::Reef);
         }
-        resources.place(
-            board.get_mut(id).unwrap(),
-            rules,
-            &resource_names,
-            &mut rng.map,
-        );
+        if crate::geography::wonder_allows_generated_resource(wonders_on_map, &board, id) {
+            resources.place(
+                board.get_mut(id).unwrap(),
+                rules,
+                &resource_names,
+                &mut rng.map,
+            );
+        }
     }
     let offset = rng.map.below(area).unwrap();
     let mainland = (config.map_profile == MapProfile::Terra)
@@ -769,8 +782,11 @@ pub fn new_game_with_roster(
         mainland.as_deref(),
         offset,
         config.map_seed.unwrap_or(config.seed),
+        generated_wonders
+            .as_ref()
+            .map(|wonders| (wonders, config.start_position)),
     )?;
-    start_positions::balance_land_starts(&mut board, rules, &starts);
+    start_positions::balance_land_starts(&mut board, rules, &starts, wonders_on_map);
     let start_banks = if has_stock_duel_geography {
         BTreeSet::new()
     } else {
@@ -817,6 +833,9 @@ pub fn new_game_with_roster(
         rng,
         systems: Default::default(),
     };
+    if let Some(wonders) = generated_wonders {
+        game.systems.geography.wonders = wonders;
+    }
     crate::research::initialize_graphs(rules, &mut game);
     game.bind_district_types(rules);
     game.bind_wonder_types(rules);
@@ -1082,12 +1101,17 @@ pub fn new_game_with_roster(
     if let Some(volcanoes) = &volcanoes {
         wonder_reservations.extend(volcanoes.iter().copied());
     }
-    let ice_melt_phases = duel_geography.map(|geography| geography.ice_melt_phases);
+    let no_additional_wonders = BTreeSet::new();
+    let wonder_pool = if has_generated_wonders {
+        Some(&no_additional_wonders)
+    } else {
+        natural_wonders.as_ref()
+    };
     crate::geography::initialize_with_continent_stamps(
         rules,
         &mut game,
         &wonder_reservations,
-        natural_wonders.as_ref(),
+        wonder_pool,
         continent_stamps,
     );
     if volcanoes.is_none() {
@@ -1099,12 +1123,18 @@ pub fn new_game_with_roster(
     if !has_stock_duel_geography {
         seed_floodplains(&mut game, &starts, &start_banks, &river_edges);
     }
+    let wonders_on_map = if has_generated_wonders {
+        &game.systems.geography.wonders
+    } else {
+        &empty_wonders
+    };
     config.start_position.enrich(
         &mut game.board,
         rules,
         &resource_names,
         &starts[..roster.len()],
         resources.start_deposit_limit(),
+        wonders_on_map,
     );
     if let Some(snow_line) = snow_line {
         map_options::place_polar_sea_ice(&mut game, config.map_profile, snow_line);
