@@ -591,23 +591,55 @@ pub(crate) fn person_is_admiral(person: &Person) -> bool {
         .definition()
         .is_some_and(|definition| definition.class == Class::Admiral)
 }
+pub(super) fn stock_submerged_coast(game: &Game, plot: PlotId, tile: &Plot) -> bool {
+    tile.terrain == Terrain::Coast
+        && game.ruleset_id == crate::content::STOCK_RULESET_ID
+        && game
+            .systems
+            .environment
+            .hazards
+            .get(&plot)
+            .is_some_and(|hazard| hazard.submerged)
+}
+
 /// Edge facts shared by current movement and observation-based choices.
 #[derive(Clone, Copy)]
 pub(super) struct PersonStepSurface {
-    pub(super) admiral: bool,
-    pub(super) embarked: bool,
-    pub(super) bridge: crate::bridges::Step,
+    admiral: bool,
+    embarked: bool,
+    bridge: crate::bridges::Step,
+    submerged_coast: bool,
 }
 
 impl PersonStepSurface {
-    fn truth(rules: &Ruleset, game: &Game, person: &Person, from: PlotId, to: PlotId) -> Self {
-        let admiral = person_is_admiral(person);
-        let embarked = person.embarked(game);
+    pub(super) fn new(
+        game: &Game,
+        from: PlotId,
+        source: Option<&Plot>,
+        admiral: bool,
+        embarked: bool,
+        bridge: crate::bridges::Step,
+    ) -> Self {
         Self {
             admiral,
             embarked,
-            bridge: crate::bridges::step(rules, game, from, to),
+            bridge,
+            submerged_coast: !admiral
+                && !embarked
+                && !bridge.stock()
+                && source.is_some_and(|tile| stock_submerged_coast(game, from, tile)),
         }
+    }
+
+    fn truth(rules: &Ruleset, game: &Game, person: &Person, from: PlotId, to: PlotId) -> Self {
+        Self::new(
+            game,
+            from,
+            game.board.get(from),
+            person_is_admiral(person),
+            person.embarked(game),
+            crate::bridges::step(rules, game, from, to),
+        )
     }
 
     pub(super) fn cost(
@@ -624,6 +656,13 @@ impl PersonStepSurface {
         if self.bridge.stock() {
             return query::movement::golden_gate_route_cost(from, to, self.bridge)
                 .unwrap_or_else(|| person_step_cost(from, to, false));
+        }
+        if self.submerged_coast {
+            if query::is_water(to) {
+                return MovementPoints::ONE;
+            }
+            let shore_cost = if facility || shore_discount { 0 } else { 2 };
+            return person_step_cost(from, to, false).with_whole_bonus(shore_cost);
         }
         let from_water = query::is_water(from) && self.embarked;
         let deck_edge = self.bridge.directional_connection(self.embarked);
@@ -695,9 +734,9 @@ impl PersonStepSurface {
             return person_terrain_access(game, actor, player, true, tile);
         }
         if !query::is_water(tile) {
-            return self
-                .bridge
-                .dry_exit_allowed(player.technologies.contains("shipbuilding"), self.embarked);
+            let can_embark = player.technologies.contains("shipbuilding");
+            return (!self.submerged_coast || can_embark)
+                && self.bridge.dry_exit_allowed(can_embark, self.embarked);
         }
         self.bridge.directional_connection(self.embarked)
             || self.bridge.water_approach_to_stock()
@@ -705,7 +744,7 @@ impl PersonStepSurface {
     }
 
     pub(super) fn cliff_surfaces(self, from: Option<&Plot>, to: &Plot) -> (bool, bool) {
-        if self.bridge.stock() {
+        if self.bridge.stock() || self.submerged_coast {
             self.bridge.cliff_surfaces(
                 self.embarked,
                 from.is_some_and(query::is_water),
@@ -718,16 +757,27 @@ impl PersonStepSurface {
 
     pub(super) fn remaining_movement(
         self,
+        player: &Player,
         to: &Plot,
         movement: MovementPoints,
         allowance: Option<&MovementPoints>,
         cost: MovementPoints,
     ) -> Option<MovementPoints> {
-        let transition =
-            !self.admiral && !self.bridge.stock() && self.embarked != self.arrival_embarked(to);
+        let arrives_embarked = self.arrival_embarked(to);
+        let transition = !self.admiral
+            && !self.bridge.stock()
+            && !self.submerged_coast
+            && self.embarked != arrives_embarked;
+        let budget = if self.submerged_coast && arrives_embarked {
+            movement.min(MovementPoints::from_whole(query::stock_embarked_base(
+                player,
+            )))
+        } else {
+            movement
+        };
         ((transition && !movement.is_empty())
             || movement.can_step(cost, allowance.copied().unwrap_or(PERSON_BASE_MOVEMENT)))
-        .then_some(movement.spend(cost))
+        .then_some(budget.spend(cost))
     }
 }
 
@@ -880,6 +930,7 @@ impl PersonMove {
         }
         let cost = step.truth_cost(rules, game, actor, from, to)?;
         let remaining = step.remaining_movement(
+            player,
             tile,
             movement,
             state.people_effects.person_movement_start.get(&person),

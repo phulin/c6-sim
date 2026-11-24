@@ -1,4 +1,5 @@
 use super::dominance::settle_stock_dominance;
+use super::people::stock_submerged_coast;
 use super::tourism::{
     TOURISM_REMAINDER_SCALE, accrue_precise_tourism_batch, eligible_rival, living_major,
     tourism_pressure,
@@ -281,10 +282,7 @@ pub fn validate_state(game: &Game) -> Vec<String> {
                                             // Stock sea rise can leave a land unit in place when
                                             // the terrain changes to Coast.
                                             !crate::query::is_water(tile)
-                                                || (tile.terrain == Terrain::Coast
-                                                    && game.ruleset_id == STOCK_RULESET_ID
-                                                    && game.systems.environment.hazards.get(&plot)
-                                                        .is_some_and(|hazard| hazard.submerged))
+                                                || stock_submerged_coast(game, plot, tile)
                                                 || game.world.wonder_sites.get(&plot).is_some_and(|site| {
                                                     site.status == crate::production::ConstructionStatus::Complete
                                                         && matches!(site.layout, WonderLayout::Bridge { .. })

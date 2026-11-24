@@ -1880,7 +1880,7 @@ fn projected_movement(
     Some(bonuses.apply(rules, game, unit, movement, (Some(tile), emergency_bonus)))
 }
 
-fn stock_embarked_base(owner: &Player) -> i32 {
+pub(crate) fn stock_embarked_base(owner: &Player) -> i32 {
     2 + [("square_rigging", 1), ("steam_power", 2), ("combustion", 1)]
         .into_iter()
         .filter_map(|(technology, bonus)| owner.technologies.contains(technology).then_some(bonus))

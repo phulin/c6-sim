@@ -310,12 +310,8 @@ pub(super) fn person_step_allowed(
         PersonLocation::OnMap { embarked: true, .. }
     );
     let bridge = facts.bridge_step(rules, current, to);
-    let step = PersonStepSurface {
-        admiral,
-        embarked,
-        bridge,
-    };
     let from = facts.tile(current);
+    let step = PersonStepSurface::new(game, current, from, admiral, embarked, bridge);
     if !admiral {
         let (from_sea, to_sea) = step.cliff_surfaces(from, tile);
         let cliff = if bridge.stock() {
@@ -351,7 +347,7 @@ pub(super) fn person_step_allowed(
             ),
         );
         if step
-            .remaining_movement(tile, movement, allowance, cost)
+            .remaining_movement(player, tile, movement, allowance, cost)
             .is_none()
         {
             return false;

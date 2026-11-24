@@ -1389,9 +1389,10 @@ fn snapshot_preserves_a_land_unit_left_on_a_submerged_coast() {
     );
 }
 
-#[test]
-fn snapshot_preserves_a_great_person_left_on_a_submerged_coast() {
-    use c6_sim::culture::{self, Person, PersonLocation};
+fn great_person_after_submergence(
+    movement: c6_sim::MovementPoints,
+) -> (Simulator, PlayerId, PlotId) {
+    use c6_sim::culture::{Person, PersonLocation};
 
     let rules = Arc::new(Ruleset::stock());
     let mut game = new_game(&rules, GameConfig::default()).unwrap();
@@ -1410,7 +1411,6 @@ fn snapshot_preserves_a_great_person_left_on_a_submerged_coast() {
         .entry(plot)
         .or_default()
         .lowland = Some(1);
-    let movement = c6_sim::MovementPoints::from_whole(2);
     game.systems.culture.people.push(Person {
         definition: "zhang_qian".into(),
         owner,
@@ -1428,9 +1428,15 @@ fn snapshot_preserves_a_great_person_left_on_a_submerged_coast() {
     sim.game.world.co2 = 10;
     on_round(&rules, &mut sim.game);
     c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
+    (sim, owner, plot)
+}
 
+#[test]
+fn snapshot_preserves_a_great_person_left_on_a_submerged_coast() {
+    let movement = c6_sim::MovementPoints::from_whole(2);
+    let (sim, owner, plot) = great_person_after_submergence(movement);
     let saved = sim.snapshot_json().unwrap();
-    let mut restored = Simulator::from_snapshot_json(rules, &saved).unwrap();
+    let mut restored = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &saved).unwrap();
     assert_eq!(restored.snapshot_json().unwrap(), saved);
     let person = &restored.game.systems.culture.people[0];
     assert_eq!(
@@ -1453,9 +1459,87 @@ fn snapshot_preserves_a_great_person_left_on_a_submerged_coast() {
         .unwrap()
         .submerged = false;
     assert_eq!(
-        culture::validate_state(&restored.game),
+        c6_sim::culture::validate_state(&restored.game),
         ["invalid great person identity or charges"]
     );
+}
+
+#[test]
+fn a_stranded_great_person_uses_the_coast_for_movement_admission_and_price() {
+    use c6_sim::{MovementPoints, culture};
+
+    for (embark_technology, cliff, to_water, start, expected) in [
+        (None, false, false, 4, None),
+        (Some("shipbuilding"), false, false, 4, Some((3, 1))),
+        (Some("shipbuilding"), false, false, 2, None),
+        (Some("shipbuilding"), true, false, 4, None),
+        (None, false, true, 4, None),
+        (Some("shipbuilding"), false, true, 4, Some((1, 1))),
+        (Some("square_rigging"), false, true, 4, Some((1, 2))),
+    ] {
+        let remaining = MovementPoints::from_whole(start);
+        let (mut sim, owner, from) = great_person_after_submergence(remaining);
+        let to = sim
+            .game
+            .board
+            .neighbors(from)
+            .into_iter()
+            .find(|&plot| {
+                let tile = sim.game.board.get(plot).unwrap();
+                tile.owner.is_none()
+                    && tile.wonder.is_none()
+                    && is_passable_land(tile)
+                    && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
+            })
+            .unwrap();
+        let tile = sim.game.board.get_mut(to).unwrap();
+        tile.terrain = if to_water {
+            Terrain::Coast
+        } else {
+            Terrain::Grassland
+        };
+        tile.hills = cliff;
+        tile.feature = None;
+        if cliff {
+            assert!(sim.game.board.set_cliff(from, to, true));
+        }
+        if let Some(technology) = embark_technology {
+            let learned = &mut sim.game.players.get_mut(owner).unwrap().technologies;
+            learned.insert("shipbuilding".into());
+            if technology != "shipbuilding" {
+                learned.insert(technology.into());
+            }
+        }
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+        let command = EngineCommand::System(SystemCommand::Culture(culture::Command::MovePerson {
+            person: 0,
+            to,
+        }));
+        assert_eq!(
+            sim.player_view().unwrap().allows(&command).unwrap(),
+            expected.is_some(),
+            "embark technology {embark_technology:?}, cliff {cliff}, destination water {to_water}, start {start}"
+        );
+        if let Some((price, left)) = expected {
+            assert_eq!(
+                culture::person_move_cost(&sim.rules, &sim.game, 0, to),
+                MovementPoints::from_whole(price)
+            );
+            sim.execute(owner, command).unwrap();
+            let person = &sim.game.systems.culture.people[0];
+            assert_eq!(
+                person.on_map(),
+                Some((to, MovementPoints::from_whole(left)))
+            );
+            assert_eq!(person.embarked(&sim.game), to_water);
+        } else {
+            assert!(sim.execute(owner, command).is_err());
+            let person = &sim.game.systems.culture.people[0];
+            assert_eq!(person.on_map(), Some((from, remaining)));
+            assert!(!person.embarked(&sim.game));
+        }
+    }
 }
 
 #[test]
