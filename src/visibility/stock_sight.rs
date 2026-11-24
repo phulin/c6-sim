@@ -24,6 +24,7 @@ struct Obstruction {
 #[derive(Clone, Copy)]
 struct RingPlot {
     offset: Hex,
+    column_offsets: [i8; 2],
     inward: [usize; 2],
     nearer_ray: Ordering,
 }
@@ -34,6 +35,7 @@ const SHORT_RING_PLOTS: [RingPlot; SHORT_SIGHT_PLOTS] = {
     let origin = Hex { q: 0, r: 0 };
     let mut plots = [RingPlot {
         offset: origin,
+        column_offsets: [0; 2],
         inward: [0, 0],
         nearer_ray: Ordering::Equal,
     }; SHORT_SIGHT_PLOTS];
@@ -71,6 +73,10 @@ const SHORT_RING_PLOTS: [RingPlot; SHORT_SIGHT_PLOTS] = {
             };
             plots[i] = RingPlot {
                 offset,
+                column_offsets: [
+                    (offset.q + offset.r.div_euclid(2)) as i8,
+                    (offset.q + (offset.r + 1).div_euclid(2)) as i8,
+                ],
                 inward: [first, second],
                 nearer_ray: compare_rays(offset, plots[first].offset, plots[second].offset),
             };
@@ -120,17 +126,18 @@ pub(super) fn reveal(
         terrain_height(source_tile, mountain(center))
     };
 
-    let target = |offset: Hex| {
-        let plot = geometry.id_at(Hex {
+    let plot_at = |offset: Hex| {
+        geometry.id_at(Hex {
             q: origin.q + offset.q,
             r: origin.r + offset.r,
-        })?;
+        })
+    };
+    let target_height = |plot| {
         let tile = board.get(plot).unwrap();
-        let height = terrain_height(tile, mountain(plot))
+        terrain_height(tile, mountain(plot))
             + u8::from(
                 !ignore_woods && matches!(tile.feature, Some(Feature::Woods | Feature::Rainforest)),
-            );
-        Some((plot, height))
+            )
     };
     let source_obstruction = Some(Obstruction {
         height: 0,
@@ -148,6 +155,15 @@ pub(super) fn reveal(
     };
 
     if range <= SHORT_SIGHT_RADIUS as u32 {
+        let row = origin.r as u32;
+        let column = (origin.q + origin.r / 2) as u32;
+        // With every raw coordinate inside the board, translate the offsets
+        // directly into the plot store. Wrapped and clipped edges use geometry.
+        let interior = row >= range
+            && row + range < board.height
+            && column >= range
+            && column + range < board.width;
+        let parity = (row & 1) as usize;
         let mut obstructions = [None; SHORT_SIGHT_PLOTS];
         obstructions[0] = source_obstruction;
         for (index, ring_plot) in SHORT_RING_PLOTS[..sight_radius_size(range as usize)]
@@ -155,12 +171,19 @@ pub(super) fn reveal(
             .enumerate()
             .skip(1)
         {
-            let Some(tile) = target(ring_plot.offset) else {
+            let plot = if interior {
+                let offset = i64::from(ring_plot.offset.r) * i64::from(board.width)
+                    + i64::from(ring_plot.column_offsets[parity]);
+                PlotId((i64::from(center.0) + offset) as u32)
+            } else if let Some(plot) = plot_at(ring_plot.offset) {
+                plot
+            } else {
                 continue;
             };
+            let height = target_height(plot);
             let candidates = ring_plot.inward.map(|parent| obstructions[parent]);
-            if let Some(inherited) = inherit(tile.1, candidates, || ring_plot.nearer_ray) {
-                obstructions[index] = Some(propagate(tile, inherited));
+            if let Some(inherited) = inherit(height, candidates, || ring_plot.nearer_ray) {
+                obstructions[index] = Some(propagate((plot, height), inherited));
             }
         }
         return;
@@ -172,9 +195,10 @@ pub(super) fn reveal(
     let index = |offset: Hex| (offset.r + radius) as usize * side + (offset.q + radius) as usize;
     obstructions[index(Hex::default())] = source_obstruction;
     visit_sight_rings(range, |offset, distance, direction| {
-        let Some(tile) = target(offset) else {
+        let Some(plot) = plot_at(offset) else {
             return;
         };
+        let height = target_height(plot);
         let [first, second] = INWARD[direction].map(|direction| offset.neighbor(direction));
         let candidates = [first, second].map(|predecessor| {
             if predecessor.distance(Hex::default()) == distance - 1 {
@@ -183,9 +207,9 @@ pub(super) fn reveal(
                 None
             }
         });
-        if let Some(inherited) = inherit(tile.1, candidates, || compare_rays(offset, first, second))
+        if let Some(inherited) = inherit(height, candidates, || compare_rays(offset, first, second))
         {
-            obstructions[index(offset)] = Some(propagate(tile, inherited));
+            obstructions[index(offset)] = Some(propagate((plot, height), inherited));
         }
     });
 }
