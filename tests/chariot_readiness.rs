@@ -4,7 +4,7 @@ use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
     ids::{PlayerId, PlotId, UnitId},
-    model::{Feature, Terrain, Unit},
+    model::{Feature, PlayerKind, Terrain, Unit},
     query, readiness,
     rules::{StartMovementBonus, StartMovementCondition},
     setup::{GameConfig, new_game},
@@ -65,8 +65,16 @@ fn add(s: &mut Simulator, kind: &str) -> UnitId {
     id
 }
 fn activate(s: &mut Simulator) {
-    s.execute(A, Command::EndTurn).unwrap();
-    s.execute(B, Command::EndTurn).unwrap();
+    let free_cities = s
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
+    for actor in [A, B, free_cities] {
+        s.execute(actor, Command::EndTurn).unwrap();
+    }
     assert_eq!(s.game.active_player, A);
 }
 fn budget(s: &Simulator, id: UnitId) -> Mp {
@@ -286,10 +294,7 @@ fn land_only_profile_and_feature_approximations_remain_shared() {
 
 #[test]
 fn generated_horse_camp_chariots_receive_same_deployment_readiness() {
-    use c6_sim::{
-        model::{Player, PlayerKind},
-        npc,
-    };
+    use c6_sim::{model::Player, npc};
     let mut s = fixture();
     s.game
         .players

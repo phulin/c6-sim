@@ -454,6 +454,14 @@ fn direct_encampment_pillage_keeps_intact_barracks_economy() {
     assert_eq!(whole.3, 1);
 
     sim.execute(ENEMY, EngineCommand::EndTurn).unwrap();
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
+    sim.execute(free_cities, EngineCommand::EndTurn).unwrap();
     sim.game.diplomacy.relation_mut(ACTOR, ENEMY).at_war = true;
     let pillager = add_unit(&mut sim.game, ACTOR, "warrior", site);
     refresh_visibility(&sim.rules, &mut sim.game);

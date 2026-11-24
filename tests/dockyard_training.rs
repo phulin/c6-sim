@@ -488,6 +488,14 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
         .unwrap();
         sim.execute(actor, Command::EndTurn).unwrap();
     }
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(
         sim.game.units.get(survivor).unwrap().movement,
         movement(&sim, survivor)

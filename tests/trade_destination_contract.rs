@@ -50,7 +50,8 @@ fn route_fixture(
     g.systems.geography = Default::default();
     g.systems.environment = Default::default();
     g.systems.civilization = Default::default();
-    for (id, p) in g.players.iter_mut() {
+    for (id, peer) in [(PlayerId(0), PlayerId(1)), (PlayerId(1), PlayerId(0))] {
+        let p = g.players.get_mut(id).unwrap();
         p.units.clear();
         p.known_plots.clear();
         p.cities.clear();
@@ -60,7 +61,7 @@ fn route_fixture(
         p.visible = g.board.ids().collect();
         p.discovered = (*p.visible).clone();
         p.civics.insert("foreign_trade".into());
-        p.met.insert(PlayerId(1 - id.0));
+        p.met.insert(peer);
     }
     let a = city(&mut g, PlayerId(0), origin);
     let b = city(&mut g, PlayerId(0), destination);

@@ -8,7 +8,7 @@ use c6_sim::{
     civilization::CivilizationSelection,
     engine::{Currency, complete_city_production},
     ids::{CityId, PlayerId},
-    model::{Production, VictoryConditions, VictoryKind},
+    model::{PlayerKind, Production, VictoryConditions, VictoryKind},
     modifier::{Operation, UpgradeCostChannel, UpgradeCostModifier, UpgradeCostRecipient, Value},
     ordinary_content::PolicyEffect,
     production,
@@ -1296,6 +1296,14 @@ fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
             .contains_key("iron")
     );
     sim.execute(state_id, Command::EndTurn).unwrap();
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, actor);
     assert_eq!(stock(&sim, actor), 2);
 }

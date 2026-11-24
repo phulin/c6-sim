@@ -1076,12 +1076,16 @@ fn blocked_stock_capture_replacement_keeps_the_captors_move() {
 
 #[test]
 fn builder_capture_and_recapture_create_fresh_units_for_each_captor() {
-    for (initial_charges, recapturing_player) in [(0, PlayerId(1)), (1, PlayerId(2))] {
+    for (initial_charges, original_recaptures) in [(0, true), (1, false)] {
         let (rules, mut game) = fixture();
         let captor = PlayerId(0);
         let original = PlayerId(1);
-        let third = game.players.get(original).unwrap().clone();
-        assert_eq!(game.players.insert(third), PlayerId(2));
+        let recapturing_player = if original_recaptures {
+            original
+        } else {
+            let third = game.players.get(original).unwrap().clone();
+            game.players.insert(third)
+        };
         let player = game.players.get_mut(captor).unwrap();
         player.civilization = "china".into();
         player.leader = "qin_shi_huang".into();

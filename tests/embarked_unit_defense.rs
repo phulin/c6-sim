@@ -9,7 +9,7 @@ use c6_sim::{
     diplomacy::{Alliance, AllianceKind},
     engine::{AttackMode, AttackTarget, Command},
     ids::{PlayerId, PlotId, UnitId},
-    model::{Diplomacy, Era, Production, Terrain, UnitActivity},
+    model::{Diplomacy, Era, PlayerKind, Production, Terrain, UnitActivity},
     query,
     rules::{FormationClass, Ruleset},
     setup::{GameConfig, new_game},
@@ -648,6 +648,13 @@ fn resting_embarked_units_recover_only_in_friendly_waters() {
     let defender = embarked(&mut sim, DEFENDER, "warrior", water);
     sim.game.units.get_mut(defender).unwrap().hp = 60;
     activate(&mut sim, ACTOR);
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
     for (owner, war, allied, activity, expected) in [
         (None, false, false, UnitActivity::Idle, 60),
         (Some(ACTOR), true, false, UnitActivity::Idle, 60),
@@ -682,6 +689,7 @@ fn resting_embarked_units_recover_only_in_friendly_waters() {
         unit.activity = activity;
         unit.recovery_eligible = Some(activity == UnitActivity::Idle);
         trial.execute(DEFENDER, Command::EndTurn).unwrap();
+        trial.execute(free_cities, Command::EndTurn).unwrap();
         assert_eq!(
             trial.game.units.get(defender).unwrap().hp,
             expected,
