@@ -241,13 +241,7 @@ fn stock_continents_city_states_score_their_first_production_order() {
         let city = sim.game.players.get(actor).unwrap().capital.unwrap();
         let state = sim.game.cities.get(city).unwrap();
         assert_eq!((state.name.as_str(), state.plot), (name, plot));
-        assert!(
-            sim.game
-                .districts
-                .iter()
-                .any(|(_, district)| district.city == city
-                    && district.building_operational("palace"))
-        );
+        assert!(crate::capital::has_operational_palace(&sim.game, city));
         let expected = Some(CityStateBuildCombat {
             own_warriors: 2,
             warrior_q8: 256,

@@ -456,13 +456,7 @@ mod tests {
         sim.execute(actor, Command::FoundCity { settler, name })
             .unwrap();
         let city = sim.game.players.get(actor).unwrap().capital.unwrap();
-        assert!(
-            sim.game
-                .districts
-                .iter()
-                .any(|(_, district)| district.city == city
-                    && district.building_operational("palace"))
-        );
+        assert!(crate::capital::has_operational_palace(&sim.game, city));
         (sim, actor, city)
     }
 
