@@ -334,6 +334,7 @@ impl Search<'_, '_> {
                         self.search.rules,
                         self.search.facts,
                         &self.search.members,
+                        &self.search.member_facts,
                         allowance_at.plot,
                         allowance_at.embarked,
                     )

@@ -2112,6 +2112,7 @@ pub(crate) struct RouteMemberFacts<'r> {
     definition: &'r UnitDef,
     profile: OnceCell<Option<MovementCostProfile>>,
     capabilities: OnceCell<Option<super::MovementCapabilities>>,
+    movement_modifiers: OnceCell<super::RouteMovementModifiers>,
 }
 
 impl<'r> RouteMemberFacts<'r> {
@@ -2122,6 +2123,7 @@ impl<'r> RouteMemberFacts<'r> {
             definition,
             profile: OnceCell::new(),
             capabilities: OnceCell::new(),
+            movement_modifiers: OnceCell::new(),
         })
     }
 
@@ -2222,22 +2224,33 @@ pub(crate) fn stock_route_allowance(
     rules: &Ruleset,
     facts: Facts<'_>,
     members: &[(UnitId, Unit)],
+    member_facts: &[RouteMemberFacts<'_>],
     plot: PlotId,
     embarked: u8,
 ) -> Option<MovementPoints> {
     let tile = facts.tile(plot)?;
     let individual = |member| {
-        let (index, (_, unit)) = members
+        let (index, ((_, unit), member_facts)) = members
             .iter()
+            .zip(member_facts)
             .enumerate()
-            .find(|(_, (id, _))| *id == member)?;
-        super::personal_movement_on_surface(
+            .find(|(_, ((id, _), _))| *id == member)?;
+        let projected = Unit {
+            plot,
+            embarked: embarked & (1 << index) != 0,
+            ..unit.clone()
+        };
+        let modifiers = member_facts
+            .movement_modifiers
+            .get_or_init(|| super::RouteMovementModifiers::new(rules, facts.game, unit.owner));
+        super::projected_movement(
             rules,
             facts.game,
             member,
-            unit,
-            (plot, tile, facts.movement_bonus(unit.owner, tile)),
-            embarked & (1 << index) != 0,
+            member_facts.definition,
+            &projected,
+            (tile, facts.movement_bonus(unit.owner, tile)),
+            Some(modifiers),
         )
     };
     let id = members.first()?.0;

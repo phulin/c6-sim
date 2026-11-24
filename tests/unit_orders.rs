@@ -3431,6 +3431,30 @@ fn move_to_retains_an_equal_cost_route_until_the_destination_is_revealed() {
 }
 
 #[test]
+fn move_to_renews_movement_with_the_projected_units_terrain_modifier() {
+    use c6_sim::modifier::{Condition, Effect, Modifier, Target};
+
+    let (mut sim, unit, [stem, northwest, west, destination]) = equal_move_to_routes(false);
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ONE;
+    let plan = |sim: &Simulator| sim.player_view().unwrap().plan_move_to(unit, destination);
+    assert_eq!(plan(&sim), Some(vec![stem, west, destination]));
+
+    let player = sim.game.players.get_mut(OWNER).unwrap();
+    player.visible.remove(&west);
+    assert_eq!(player.known_plots[&west].terrain, Terrain::Grassland);
+    player.modifiers.push(Modifier {
+        target: Target::Unit,
+        condition: Condition::Terrain(Terrain::Plains),
+        effect: Effect::Movement(-1),
+    });
+    assert_eq!(plan(&sim), Some(vec![stem, west, destination]));
+
+    // Keep the remembered tile unchanged so only the modifier's context changes.
+    sim.game.board.get_mut(west).unwrap().terrain = Terrain::Plains;
+    assert_eq!(plan(&sim), Some(vec![stem, northwest, destination]));
+}
+
+#[test]
 fn move_to_can_queue_at_zero_movement_and_wake_or_move_can_override_it() {
     let (mut sim, line) = move_to_fixture();
     let unit = add(&mut sim, OWNER, "warrior", line[0]);
