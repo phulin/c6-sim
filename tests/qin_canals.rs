@@ -2,7 +2,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    MovementPoints, Simulator, canals,
+    MovementPoints, Simulator, canals, district_pricing,
     engine::{self, Command},
     ids::*,
     model::*,
@@ -164,6 +164,14 @@ fn command(city: CityId, item: &Production) -> Command {
         city,
         production: item.clone(),
     }
+}
+fn simulator_with_custom_catalog(rules: Ruleset, mut game: Game) -> Simulator {
+    // The arena starts with stock quotes. Refresh them for the installed district catalog.
+    let owners: Vec<_> = game.players.ids().collect();
+    for owner in owners {
+        district_pricing::refresh(&rules, &mut game, owner);
+    }
+    Simulator::new(Arc::new(rules), game).unwrap()
 }
 fn menu(sim: &Simulator, city: CityId, item: &Production) -> bool {
     sim.player_view()
@@ -363,7 +371,7 @@ fn installed_custom_prerequisites_and_ability_removal_remain_authoritative() {
         } else {
             item
         };
-        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        let mut sim = simulator_with_custom_catalog(rules, game);
         assert!(!menu(&sim, city, &item), "{control}");
         assert!(
             sim.execute(actor, command(city, &item)).is_err(),
@@ -434,7 +442,7 @@ fn original_unlock_custom_technology_and_district_replacement_follow_definitions
                     .remove("masonry");
             }
         }
-        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        let mut sim = simulator_with_custom_catalog(rules, game);
         assert!(menu(&sim, city, &item), "{control}");
         sim.execute(actor, command(city, &item)).unwrap();
     }

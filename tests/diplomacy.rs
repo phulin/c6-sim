@@ -866,12 +866,17 @@ fn envoy_tiers_are_local_and_geneva_modifies_recurring_empire_science() {
     game.players.get_mut(a).unwrap().envoys.insert(cs, 3);
     assert_eq!(d::city_yields(&rules, &game, capital).science, 400);
     assert_eq!(
+        c6_sim::query::city_yields(&rules, &game, capital).science,
+        1700
+    );
+    assert_eq!(
         c6_sim::query::recurring_science_percent(&rules, &game, a),
         15
     );
+    // Geneva adds 652 Q8 units to 4352. The resulting 5004 Q8 is 1954 hundredths.
     assert_eq!(
         c6_sim::query::player_recurring_science(&rules, &game, a),
-        c6_sim::query::city_yields(&rules, &game, capital).science * 115 / 100
+        1954
     );
     game.districts
         .get_mut(campus)
@@ -880,9 +885,14 @@ fn envoy_tiers_are_local_and_geneva_modifies_recurring_empire_science() {
         .install("research_lab".into());
     game.players.get_mut(a).unwrap().envoys.insert(cs, 6);
     assert_eq!(d::city_yields(&rules, &game, capital).science, 700);
+    // The Research Lab and its envoy tier bring the base to 7680 Q8.
+    assert_eq!(
+        c6_sim::query::city_yields(&rules, &game, capital).science,
+        3000
+    );
     assert_eq!(
         c6_sim::query::player_recurring_science(&rules, &game, a),
-        c6_sim::query::city_yields(&rules, &game, capital).science * 115 / 100
+        3450
     );
 
     game.diplomacy.relation_mut(a, PlayerId(1)).at_war = true;

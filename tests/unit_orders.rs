@@ -30,7 +30,10 @@ fn fixture() -> Simulator {
     fixture_with_majors(2)
 }
 fn fixture_with_majors(major_players: u32) -> Simulator {
-    let rules = Arc::new(Ruleset::stock());
+    fixture_with_rules(Ruleset::stock(), major_players)
+}
+fn fixture_with_rules(rules: Ruleset, major_players: u32) -> Simulator {
+    let rules = Arc::new(rules);
     let game = new_game(
         &rules,
         GameConfig {
@@ -205,9 +208,13 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
 
 #[test]
 fn authored_order_choices_track_budget_without_erasing_fortification() {
-    let mut sim = fixture();
-    Arc::make_mut(&mut sim.rules).id = "authored-waiting-orders".into();
-    sim.game.ruleset_id = sim.rules.id.clone();
+    let mut sim = fixture_with_rules(
+        Ruleset {
+            id: "authored-waiting-orders".into(),
+            ..Ruleset::stock()
+        },
+        2,
+    );
     let plot = center(&sim);
     let unit = add(&mut sim, OWNER, "warrior", plot);
     let skip = Command::SkipUnit { unit };
