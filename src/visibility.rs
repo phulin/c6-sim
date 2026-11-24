@@ -1340,6 +1340,19 @@ impl SightPlots {
         self.plots.push(plot);
     }
 
+    #[inline]
+    fn reveal_if(&mut self, plot: PlotId, clear: impl FnOnce() -> bool) {
+        if let Some(mark) = self.marks.get_mut(plot.index()) {
+            if *mark || !clear() {
+                return;
+            }
+            *mark = true;
+        } else if self.plots.contains(&plot) || !clear() {
+            return;
+        }
+        self.plots.push(plot);
+    }
+
     fn into_ordered(self) -> BTreeSet<PlotId> {
         self.plots.into_iter().collect()
     }
@@ -1393,6 +1406,44 @@ impl SightPlots {
     }
 }
 
+const SHORT_SIGHT_RADIUS: usize = 3;
+const SHORT_SIGHT_PLOTS: usize = sight_radius_size(SHORT_SIGHT_RADIUS);
+
+const fn sight_radius_size(radius: usize) -> usize {
+    1 + 3 * radius * (radius + 1)
+}
+
+// Stock discovery uses the sequence of raw coordinates, including those that
+// will be clipped or wrapped at the edge of the board.
+const SHORT_SIGHT_RINGS: [crate::hex::Hex; SHORT_SIGHT_PLOTS] = {
+    use crate::hex::Hex;
+
+    let mut target = Hex { q: 0, r: 0 };
+    let mut offsets = [target; SHORT_SIGHT_PLOTS];
+    let mut next = 1;
+    let mut ring = 1;
+    while ring <= SHORT_SIGHT_RADIUS {
+        target.r += 1;
+        offsets[next] = target;
+        next += 1;
+        let mut side = 0;
+        while side < Hex::DIRECTIONS.len() {
+            let direction = Hex::DIRECTIONS[side];
+            let mut step = if side == 0 { 1 } else { 0 };
+            while step < ring {
+                target.q += direction.q;
+                target.r += direction.r;
+                offsets[next] = target;
+                next += 1;
+                step += 1;
+            }
+            side += 1;
+        }
+        ring += 1;
+    }
+    offsets
+};
+
 fn reveal_radius(
     ground_sight: Option<&GroundSight>,
     board: &crate::hex::Board,
@@ -1413,21 +1464,37 @@ fn reveal_radius(
     // The nearest wrapped image is no farther than this raw coordinate, so
     // the center and adjacent plots can bypass the blocker test.
     let mut visit = |target, adjacent| {
-        if let Some(p) = geometry.id_at(target)
-            && !visible.contains(p)
-            && (adjacent
-                || matches!(line, SightLine::Flying)
-                || ground_sight.unobstructed_in_radius(
-                    board,
-                    (center, hex),
-                    (p, target),
-                    radius,
-                    matches!(line, SightLine::ThroughWoods),
-                ))
-        {
-            visible.record(p);
+        if let Some(p) = geometry.id_at(target) {
+            visible.reveal_if(p, || {
+                adjacent
+                    || matches!(line, SightLine::Flying)
+                    || ground_sight.unobstructed_in_radius(
+                        board,
+                        (center, hex),
+                        (p, target),
+                        radius,
+                        matches!(line, SightLine::ThroughWoods),
+                    )
+            });
         }
     };
+    if radius <= SHORT_SIGHT_RADIUS as u32 {
+        let count = sight_radius_size(radius as usize);
+        let offsets = &SHORT_SIGHT_RINGS[..count];
+        let (adjacent, distant) = offsets.split_at(count.min(sight_radius_size(1)));
+        for (offsets, adjacent) in [(adjacent, true), (distant, false)] {
+            for offset in offsets {
+                visit(
+                    crate::hex::Hex {
+                        q: hex.q + offset.q,
+                        r: hex.r + offset.r,
+                    },
+                    adjacent,
+                );
+            }
+        }
+        return;
+    }
     let radius = radius as i32;
     if ordered_rings {
         // Stock unit sight starts each ring one raw step from the preceding
@@ -2967,6 +3034,53 @@ mod tests {
                 sight.plots.iter().map(|plot| plot.0).collect::<Vec<_>>(),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn short_sight_keeps_range_and_blockers_on_wrapped_and_clipped_boards() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        for (width, wrap_x) in [(8, false), (8, true), (3, true)] {
+            game.board = crate::hex::Board::new(width, 7, wrap_x, Plot::default());
+            for (index, plot) in game.board.plots.iter_mut().enumerate() {
+                plot.feature = (index % 4 == 1).then_some(Feature::Woods);
+                plot.hills = index % 5 == 2;
+                if index % 9 == 3 {
+                    plot.terrain = Terrain::Mountain;
+                }
+            }
+            let ground = GroundSight::rebuild(&game, None, true);
+            for center in [PlotId(0), PlotId(width * 3), PlotId(width * 7 - 1)] {
+                for radius in 0..=3 {
+                    for line in [
+                        SightLine::Ground,
+                        SightLine::ThroughWoods,
+                        SightLine::Flying,
+                    ] {
+                        let mut sight = SightPlots::new(game.board.plots.len());
+                        reveal_radius(
+                            ground.as_ref(),
+                            &game.board,
+                            center,
+                            radius,
+                            line,
+                            &mut sight,
+                            false,
+                        );
+                        let expected = game
+                            .board
+                            .ids()
+                            .filter(|&plot| {
+                                let distance = game.board.distance(center, plot).unwrap();
+                                distance <= radius
+                                    && (distance <= 1 || line.unobstructed(&game, center, plot))
+                            })
+                            .collect();
+                        assert_eq!(sight.into_ordered(), expected);
+                    }
+                }
+            }
         }
     }
 
