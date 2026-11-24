@@ -15,6 +15,8 @@ mod land_strategics;
 mod natural_wonders;
 pub(super) mod rivers;
 #[cfg(test)]
+mod sea_bonuses;
+#[cfg(test)]
 mod sea_luxuries;
 
 use super::{SeaLevel, StockGeography, StockMap, largest_landmass};
