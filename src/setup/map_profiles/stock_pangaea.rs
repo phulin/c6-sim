@@ -1,5 +1,6 @@
-use super::{SeaLevel, largest_landmass};
+use super::{DuelPangaeaGeography, SeaLevel, StockPangaea, largest_landmass};
 use crate::{
+    geography::{ContinentId, ContinentStamp, lake_from_water_knowledge},
     hex::{Board, Hex},
     ids::PlotId,
     model::{MapSize, Terrain},
@@ -68,24 +69,41 @@ fn accepted_land(board: &Board, rng: &mut Rng, water_percent: u8) -> Vec<bool> {
     }
 }
 
-pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<(Vec<bool>, Temperature)> {
+pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPangaea> {
     if !has_stock_dimensions(board, config.map_size) {
         return None;
     }
     let mut rng = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
     let options = MapOptions::resolve(config, &mut rng);
-    let land = accepted_land(board, &mut rng, options.water_percent);
+    let land = generate_base_terrain(board, &mut rng, &options);
+    let duel_geography = (config.map_size == MapSize::Duel).then(|| {
+        let continent = stamp_duel_continent(board, &mut rng);
+        let volcanoes = place_duel_volcanoes(board, &land, options.world_age, &mut rng);
+        DuelPangaeaGeography {
+            continent,
+            volcanoes,
+        }
+    });
+    Some(StockPangaea {
+        land,
+        temperature: options.temperature,
+        duel_geography,
+    })
+}
 
-    let (hills, mountains) = relief_fields(&mut rng, options.world_age);
+fn generate_base_terrain(board: &mut Board, rng: &mut Rng, options: &MapOptions) -> Vec<bool> {
+    let land = accepted_land(board, rng, options.water_percent);
+
+    let (hills, mountains) = relief_fields(rng, options.world_age);
     let (width, height) = (board.width as usize, board.height as usize);
     let mut relief = classify_relief(&land, width, height, options.world_age, &hills, &mountains);
-    lower_coastal_peaks(board, &land, &mut relief, &mut rng);
+    lower_coastal_peaks(board, &land, &mut relief, rng);
     // The pole direction is rolled even though the continent never shifts.
     rng.native_below(2);
 
-    let desert = map_height_field(&mut rng);
-    let plains = map_height_field(&mut rng);
-    let variation = map_height_field(&mut rng);
+    let desert = map_height_field(rng);
+    let plains = map_height_field(rng);
+    let variation = map_height_field(rng);
     let terrain = classify_terrain(
         board,
         &land,
@@ -97,7 +115,7 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<(Vec<bo
     let mut coast = initial_coast(board, &land);
     lower_mountains_on_coast(board, &coast, &mut relief);
     for _ in 0..3 {
-        expand_coast(board, &land, &mut coast, &mut rng);
+        expand_coast(board, &land, &mut coast, rng);
     }
 
     for (index, plot) in board.plots.iter_mut().enumerate() {
@@ -110,7 +128,125 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<(Vec<bo
         };
         plot.hills = relief[index] == Relief::Hills;
     }
-    Some((land, options.temperature))
+    land
+}
+
+// The index in this collection is the native continent ID.
+const CONTINENT_NAMES: [&str; 43] = [
+    "Africa",
+    "Amasia",
+    "America",
+    "Antarctica",
+    "Arctica",
+    "Asia",
+    "Asiamerica",
+    "Atlantica",
+    "Atlantis",
+    "Australia",
+    "Avalonia",
+    "Azania",
+    "Baltica",
+    "Cimmeria",
+    "Columbia",
+    "Congo Craton",
+    "Euramerica",
+    "Europe",
+    "Gondwana",
+    "Kalaharia",
+    "Kazakhstania",
+    "Kernorland",
+    "Kumari Kandam",
+    "Laurasia",
+    "Laurentia",
+    "Lemuria",
+    "Mu",
+    "Nena",
+    "North America",
+    "Novopangaea",
+    "Nuna",
+    "Oceania",
+    "Pangaea",
+    "Pangaea Ultima",
+    "Pannotia",
+    "Rodinia",
+    "Siberia",
+    "South America",
+    "Terra Australis",
+    "Ur",
+    "Vaalbara",
+    "Vendian",
+    "Zealandia",
+];
+
+fn stamp_duel_continent(board: &Board, rng: &mut Rng) -> ContinentStamp {
+    let mut ids: [_; CONTINENT_NAMES.len()] = std::array::from_fn(|index| index);
+    for index in 0..ids.len() {
+        let offset = rng.native_below((ids.len() - index) as u16) as usize;
+        ids.swap(index, index + offset);
+    }
+    // Duel has a single continent and therefore no boundary terrain to change.
+    let is_water = |plot| Some(crate::query::is_water(board.get(plot).unwrap()));
+    let geometry = board.geometry();
+    let plots = board
+        .ids()
+        .filter(|&plot| {
+            is_water(plot) == Some(false)
+                || lake_from_water_knowledge(geometry, plot, is_water) == Some(true)
+        })
+        .collect();
+    ContinentStamp {
+        id: ContinentId(ids[0] as u32),
+        name: CONTINENT_NAMES[ids[0]],
+        plots,
+    }
+}
+
+fn volcano_candidates(board: &Board) -> Vec<PlotId> {
+    let mut neighbors = [PlotId(0); 6];
+    let is_mountain = |id| board.get(id).unwrap().terrain == Terrain::Mountain;
+    columns(board.width as usize, board.height as usize)
+        .map(|(_, _, index)| PlotId(index as u32))
+        .filter(|&plot| {
+            is_mountain(plot)
+                && matches!(
+                    board
+                        .neighbors_into(plot, &mut neighbors)
+                        .iter()
+                        .filter(|&&id| is_mountain(id))
+                        .count(),
+                    0 | 2 | 3
+                )
+        })
+        .collect()
+}
+
+fn shuffle_volcano_candidates(mut candidates: Vec<PlotId>, rng: &mut Rng) -> Vec<PlotId> {
+    (0..candidates.len())
+        .map(|_| {
+            let index = rng.native_below(candidates.len() as u16) as usize;
+            candidates.remove(index)
+        })
+        .collect()
+}
+
+fn place_duel_volcanoes(board: &Board, land: &[bool], age: u8, rng: &mut Rng) -> Vec<PlotId> {
+    // The fresh board has no volcanoes when scanning candidates.
+    let order = shuffle_volcano_candidates(volcano_candidates(board), rng);
+    let land_count = land.iter().filter(|&&is_land| is_land).count();
+    let target = land_count.div_ceil(50 * usize::from(8 - age));
+    let mut volcanoes = Vec::new();
+    for plot in order {
+        if volcanoes.len() >= target {
+            break;
+        }
+        if volcanoes
+            .iter()
+            .all(|&other| board.distance(plot, other).unwrap() > 4)
+        {
+            volcanoes.push(plot);
+        }
+    }
+    volcanoes
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1053,7 +1189,8 @@ mod tests {
             ..GameConfig::default()
         };
         let mut board = Board::new(config.width, config.height, true, Plot::default());
-        let (land, _) = super::super::generate_stock_pangaea(&mut board, &config, true).unwrap();
+        let StockPangaea { land, .. } =
+            super::super::generate_stock_pangaea(&mut board, &config, true).unwrap();
 
         // Closed native maps confirm this shoreline with six inland lakes carved afterward.
         assert_eq!(
@@ -1105,6 +1242,52 @@ mod tests {
     }
 
     #[test]
+    fn duel_pangaea_stamp_and_volcanoes_match_map_rand_at_add_rivers() {
+        let config = GameConfig {
+            map_seed: Some(917431),
+            ..GameConfig::default()
+        };
+        let mut board = Board::new(44, 26, true, Plot::default());
+        let mut rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        let options = MapOptions::resolve(&config, &mut rng);
+        let land = generate_base_terrain(&mut board, &mut rng, &options);
+        assert_eq!(rng.state, 0xd51c4464);
+
+        let stamp = stamp_duel_continent(&board, &mut rng);
+        assert_eq!(stamp.id, ContinentId(27));
+        assert_eq!(stamp.name, "Nena");
+        let expected_land: Vec<_> = board.ids().filter(|id| land[id.0 as usize]).collect();
+        assert_eq!(stamp.plots, expected_land);
+        assert_eq!(stamp.plots.len(), 460);
+        assert_eq!(rng.state, 0xe16a00eb);
+
+        let candidates = volcano_candidates(&board);
+        assert_eq!(candidates, [627, 584, 366, 410, 367, 771].map(PlotId));
+        assert_eq!(
+            shuffle_volcano_candidates(candidates, &mut rng.clone()),
+            [410, 367, 771, 366, 584, 627].map(PlotId)
+        );
+        assert_eq!(
+            place_duel_volcanoes(&board, &land, options.world_age, &mut rng),
+            [PlotId(410), PlotId(771)]
+        );
+        assert_eq!(rng.state, 0x837dde1d);
+    }
+
+    #[test]
+    fn duel_continent_stamp_includes_small_wrapped_water_bodies() {
+        let mut board = Board::new(20, 1, true, Plot::default());
+        for id in (4..14).chain(18..20).chain(0..2).map(PlotId) {
+            board.get_mut(id).unwrap().terrain = Terrain::Coast;
+        }
+        let stamp = stamp_duel_continent(&board, &mut Rng::stock_gameplay(10));
+        assert_eq!(
+            stamp.plots,
+            (0..4).chain(14..20).map(PlotId).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn opening_keeps_native_coast_and_places_vegetation_on_stock_pangaea() {
         use crate::{
             model::Feature,
@@ -1132,6 +1315,32 @@ mod tests {
             })
         };
         assert_eq!(coast(&game.board), (0x6c9d14ab, 246));
+        let geography = &game.systems.geography;
+        let nena = ContinentId(27);
+        assert_eq!(geography.continent_names, [(nena, "Nena".into())].into());
+        assert_eq!(geography.continents.len(), 460);
+        for id in game.board.ids() {
+            let tile = game.board.get(id).unwrap();
+            let expected = (!crate::query::is_water(tile)).then_some(nena);
+            assert_eq!(geography.continents.get(&id).copied(), expected);
+        }
+        let volcanoes: Vec<_> = game
+            .systems
+            .environment
+            .volcano_sites
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|site| site.plot)
+            .collect();
+        assert_eq!(volcanoes, [PlotId(410), PlotId(771)]);
+        let hazards = &game.systems.environment.hazards;
+        for id in game.board.ids() {
+            assert_eq!(hazards[&id].volcano, volcanoes.contains(&id));
+        }
+        for id in volcanoes {
+            assert_eq!(game.board.get(id).unwrap().terrain, Terrain::Mountain);
+        }
         for feature in [Feature::Woods, Feature::Rainforest, Feature::Marsh] {
             assert!(
                 game.board
@@ -1158,6 +1367,33 @@ mod tests {
     }
 
     #[test]
+    fn generated_lake_wonder_preserves_the_duel_continent_stamp() {
+        let rules = crate::content::stock_ruleset();
+        let config = GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            width: 44,
+            height: 26,
+            seed: 591945,
+            map_seed: Some(917431),
+            major_players: 2,
+            city_states: 0,
+            natural_wonder_pool: Some(vec!["crater_lake".into()]),
+            ..GameConfig::default()
+        };
+        let game = crate::setup::new_game(&rules, config).unwrap();
+        let wonder = game.systems.geography.wonders.values().next().unwrap();
+        assert_eq!(wonder.kind, crate::geography::NaturalWonder::CraterLake);
+        for &id in &wonder.tiles {
+            assert_eq!(game.board.get(id).unwrap().terrain, Terrain::Coast);
+            assert_eq!(
+                crate::geography::continent(&game, id),
+                Some(ContinentId(27))
+            );
+        }
+    }
+
+    #[test]
     fn standard_pangaea_projects_the_landmask_to_its_stock_dimensions() {
         let config = GameConfig {
             map_size: MapSize::Standard,
@@ -1168,8 +1404,13 @@ mod tests {
             ..GameConfig::default()
         };
         let mut board = Board::new(config.width, config.height, true, Plot::default());
-        let (land, _) = super::super::generate_stock_pangaea(&mut board, &config, true).unwrap();
+        let StockPangaea {
+            land,
+            duel_geography,
+            ..
+        } = super::super::generate_stock_pangaea(&mut board, &config, true).unwrap();
 
+        assert!(duel_geography.is_none());
         // Independently computed by projecting the verified lattice onto the Standard grid.
         assert_eq!(
             height_checksums(84, 54, |x, y| u8::from(land[y * 84 + x])),

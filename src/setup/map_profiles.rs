@@ -1,5 +1,5 @@
 use super::GameConfig;
-use crate::{hex::Board, ids::PlotId, rng::Rng};
+use crate::{geography::ContinentStamp, hex::Board, ids::PlotId, rng::Rng};
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, str::FromStr};
 
@@ -90,11 +90,22 @@ impl FromStr for SeaLevel {
     }
 }
 
+pub(super) struct StockPangaea {
+    pub land: Vec<bool>,
+    pub temperature: super::Temperature,
+    pub duel_geography: Option<DuelPangaeaGeography>,
+}
+
+pub(super) struct DuelPangaeaGeography {
+    pub continent: ContinentStamp,
+    pub volcanoes: Vec<PlotId>,
+}
+
 pub(super) fn generate_stock_pangaea(
     board: &mut Board,
     config: &GameConfig,
     stock_rules: bool,
-) -> Option<(Vec<bool>, super::Temperature)> {
+) -> Option<StockPangaea> {
     if stock_rules && config.map_profile == MapProfile::Pangaea {
         stock_pangaea::generate(board, config)
     } else {

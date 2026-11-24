@@ -610,14 +610,18 @@ pub fn new_game_with_roster(
         rules.id == crate::content::STOCK_RULESET_ID,
     );
     let has_stock_coast = stock_pangaea.is_some();
-    let (mask, snow_line) = if let Some((mask, temperature)) = stock_pangaea {
-        let snow_line =
-            map_options::place_pangaea_vegetation(&mut board, &config, temperature, &mut rng.map);
-        (mask, snow_line)
+    let (mask, snow_line, duel_geography) = if let Some(pangaea) = stock_pangaea {
+        let snow_line = map_options::place_pangaea_vegetation(
+            &mut board,
+            &config,
+            pangaea.temperature,
+            &mut rng.map,
+        );
+        (pangaea.land, snow_line, pangaea.duel_geography)
     } else {
         let mask = map_profiles::generate_land_mask(&board, &mut rng.map, &config);
         let snow_line = map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
-        (mask, snow_line)
+        (mask, snow_line, None)
     };
     let resource_names = crate::resources::ResourceTypeNames::new(rules);
     let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
@@ -1012,13 +1016,22 @@ pub fn new_game_with_roster(
             row == 0 || row == height - 1 || inland_sea && (col == 0 || col == width - 1)
         }));
     }
-    crate::geography::initialize_preserving(
+    let (continent_stamp, volcanoes) = if let Some(geography) = duel_geography {
+        wonder_reservations.extend(geography.volcanoes.iter().copied());
+        (Some(geography.continent), Some(geography.volcanoes))
+    } else {
+        (None, None)
+    };
+    crate::geography::initialize_with_continent_stamp(
         rules,
         &mut game,
         &wonder_reservations,
         natural_wonders.as_ref(),
+        continent_stamp,
     );
-    crate::environment::prepare_volcano_mountains(&mut game, &wonder_reservations);
+    if volcanoes.is_none() {
+        crate::environment::prepare_volcano_mountains(&mut game, &wonder_reservations);
+    }
     if config.tribal_villages {
         crate::npc::seed_villages(&mut game, &starts, config.major_players as usize);
     }
@@ -1045,7 +1058,9 @@ pub fn new_game_with_roster(
     game.systems.culture.initial_major_count = Some(config.major_players);
     game.systems.culture.visiting_tourists_by_origin = Some(BTreeMap::new());
     crate::vegetation::initialize(&mut game);
-    if config.map_profile == MapProfile::Primordial {
+    if let Some(volcanoes) = volcanoes {
+        crate::environment::init_game_with_volcano_sites(&mut game, volcanoes);
+    } else if config.map_profile == MapProfile::Primordial {
         crate::environment::init_game_with_hazard_density(
             &mut game,
             crate::environment::InitialHazardDensity::Elevated,

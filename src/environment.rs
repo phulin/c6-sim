@@ -412,6 +412,18 @@ pub(crate) enum InitialHazardDensity {
 }
 
 pub(crate) fn init_game_with_hazard_density(game: &mut Game, density: InitialHazardDensity) {
+    initialize_hazards(game, density, None);
+}
+
+pub(crate) fn init_game_with_volcano_sites(game: &mut Game, volcanoes: Vec<PlotId>) {
+    initialize_hazards(game, InitialHazardDensity::Standard, Some(volcanoes));
+}
+
+fn initialize_hazards(
+    game: &mut Game,
+    density: InitialHazardDensity,
+    volcanoes: Option<Vec<PlotId>>,
+) {
     game.systems
         .environment
         .deforestation
@@ -435,16 +447,23 @@ pub(crate) fn init_game_with_hazard_density(game: &mut Game, density: InitialHaz
     } else {
         BTreeSet::new()
     };
-    let protected = protected_volcano_plots(game);
+    let use_generated_volcanoes = volcanoes.is_some();
+    let protected = (!use_generated_volcanoes).then(|| protected_volcano_plots(game));
+    let mut volcano_sites: Vec<_> = volcanoes
+        .unwrap_or_default()
+        .into_iter()
+        .map(VolcanoSite::new)
+        .collect();
+    let registered_volcanoes: BTreeSet<_> = volcano_sites.iter().map(|site| site.plot).collect();
     let mut volcanic_continents = BTreeSet::new();
-    let mut volcano_sites = Vec::new();
     let mut mountain_candidates = BTreeMap::new();
     let mut coastal_candidates = Vec::new();
     for id in game.board.ids() {
         let p = game.board.get(id).unwrap();
         let hash = hazard_hash(seed, id);
-        let mountain =
-            p.terrain == Terrain::Mountain && !protected.contains(&id) && bare_volcano_plot(p);
+        let mountain = protected.as_ref().is_some_and(|protected| {
+            p.terrain == Terrain::Mountain && !protected.contains(&id) && bare_volcano_plot(p)
+        });
         let ordinary_volcano = mountain
             && (hash.is_multiple_of(11)
                 || matches!(density, InitialHazardDensity::Elevated)
@@ -452,8 +471,10 @@ pub(crate) fn init_game_with_hazard_density(game: &mut Game, density: InitialHaz
         if ordinary_volcano {
             volcano_sites.push(VolcanoSite::new(id));
         }
-        let volcano = ordinary_volcano || geography::volcano_profile(game, id).is_some();
-        if let Some(continent) = geography::continent(game, id) {
+        let volcano = ordinary_volcano
+            || registered_volcanoes.contains(&id)
+            || geography::volcano_profile(game, id).is_some();
+        if !use_generated_volcanoes && let Some(continent) = geography::continent(game, id) {
             if volcano {
                 volcanic_continents.insert(continent);
             } else if mountain {
