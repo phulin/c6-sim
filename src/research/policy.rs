@@ -1,7 +1,7 @@
 //! Actor-scoped eligibility and candidates for the Technology and Civics Trees.
 use super::{ResearchKind, SelectionPlan, planning, planning::Compiled};
 use crate::{
-    engine::{Command, Obligation},
+    engine::{Command, blocking_obligations},
     ids::PlayerId,
     model::{Game, Phase, Player},
     rules::Ruleset,
@@ -19,15 +19,12 @@ impl<'a> Choices<'a> {
         rules: &'a Ruleset,
         game: &'a Game,
         actor: PlayerId,
-        obligations: &[Obligation],
         compiled: Option<&'a Compiled>,
     ) -> Self {
         // Research selections never resolve a blocking obligation.
         let player = game.players.get(actor).filter(|_| {
-            game.phase != Phase::Finished
-                && !obligations
-                    .iter()
-                    .any(|need| need.priority().blocking_message().is_some())
+            game.phase == Phase::Decisions
+                && blocking_obligations(rules, game, actor).next().is_none()
         });
         Self {
             rules,
@@ -149,7 +146,7 @@ mod tests {
     use super::*;
     use crate::{
         action_space::ActionFamily,
-        engine::Simulator,
+        engine::{Obligation, Simulator},
         ids::{CityId, Id},
         player_view::PlayerView,
         rng::Rng,
@@ -161,6 +158,7 @@ mod tests {
 
     fn authored_simulator() -> Simulator {
         let mut rules = Ruleset::stock();
+        rules.id = "authored-research-selection".into();
         for (kind, key, prerequisites) in [
             (ResearchKind::Technology, "a_custom_ready", &[][..]),
             (
@@ -385,13 +383,7 @@ mod tests {
             view.obligations(),
             &[Obligation::Research, Obligation::Civic]
         );
-        let borrowed = Choices::new(
-            &sim.rules,
-            &sim.game,
-            view.player(),
-            view.obligations(),
-            None,
-        );
+        let borrowed = Choices::new(&sim.rules, &sim.game, view.player(), None);
         let groups: Vec<Vec<_>> = ResearchKind::ALL
             .into_iter()
             .zip(view.obligations())

@@ -2620,15 +2620,12 @@ fn borrowed_automaton_reward_uses_disclosed_placement_facts() {
             previous_owner: rival,
         },
     );
-    let blocked = sim.player_view().unwrap();
-    assert!(
-        blocked
-            .obligations()
-            .contains(&Obligation::CapturedCity(city))
-    );
-    assert!(blocked.unit_reward_options().is_none());
-    assert!(!blocked.allows(&hidden_blocker).unwrap());
-    assert!(!blocked.action_space().unwrap().contains(&hidden_blocker));
+    let view = sim.player_view().unwrap();
+    assert!(view.obligations().contains(&Obligation::CapturedCity(city)));
+    assert!(view.unit_reward_options().is_some());
+    assert!(view.allows(&hidden_blocker).unwrap());
+    assert!(view.action_space().unwrap().contains(&hidden_blocker));
+    assert!(sim.validate(actor, &hidden_blocker).is_err());
 }
 
 #[test]

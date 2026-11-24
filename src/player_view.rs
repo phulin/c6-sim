@@ -20,7 +20,7 @@ use crate::{
     city_economy::policy::Choices as CityEconomyChoices,
     engine::{
         AttackMode, AttackTarget, Command, Error, Obligation, blocking_obligations,
-        observed_obligations, preflight_end_turn, workers,
+        check_action_gate, observed_obligations, preflight_end_turn, workers,
     },
     fortifications::FortifiedSiteId,
     geography::Sight,
@@ -264,6 +264,9 @@ impl<'g> PlayerView<'g> {
                 Command::System(SystemCommand::Congress(order)) if self.allows_congress(order)
             ));
         }
+        if check_action_gate(self.rules, self.game, self.actor, command).is_err() {
+            return Ok(false);
+        }
         match command {
             Command::SkipUnit { unit }
             | Command::FortifyUnit { unit }
@@ -431,7 +434,7 @@ impl<'g> PlayerView<'g> {
 
     /// The Gold quote for a currently selectable Unlock Policies decision.
     pub fn policy_unlock_option(&self) -> Option<ConfigurationQuote> {
-        if !self.can_configure_government() {
+        if !self.can_configure_government() || !self.can_offer_unit_orders() {
             return None;
         }
         government::policy_unlock_quote(self.rules, self.game, self.actor)
@@ -476,12 +479,8 @@ impl<'g> PlayerView<'g> {
             && self.is_alive()
             && self.kind() == PlayerKind::Major
             && !self.player.in_anarchy()
-            && !self
-                .game
-                .systems
-                .pending_captures
-                .values()
-                .any(|capture| capture.captor == self.actor)
+            && !blocking_obligations(self.rules, self.game, self.actor)
+                .any(|need| matches!(need, Obligation::CapturedCity(_)))
     }
 
     /// Selectable citizen focus, tile and specialist orders for one owned city.
@@ -553,13 +552,7 @@ impl<'g> PlayerView<'g> {
     }
 
     fn research_choices(&self) -> ResearchChoices<'_> {
-        ResearchChoices::new(
-            self.rules,
-            self.game,
-            self.actor,
-            self.obligations(),
-            self.research,
-        )
+        ResearchChoices::new(self.rules, self.game, self.actor, self.research)
     }
 
     /// Selectable adjacent destinations and known tunnel exits for one owned unit.
@@ -624,13 +617,7 @@ impl<'g> PlayerView<'g> {
     }
 
     fn navigation(&self, unit: UnitId) -> Option<Navigation<'g>> {
-        if self.game.phase != Phase::Decisions
-            || !self.is_alive()
-            || self
-                .obligations()
-                .iter()
-                .any(|need| need.priority().blocking_message().is_some())
-        {
+        if !self.is_alive() || !self.can_offer_unit_orders() {
             return None;
         }
         Navigation::new(self.rules, self.game, self.actor, unit)
@@ -929,13 +916,7 @@ impl<'g> PlayerView<'g> {
     }
 
     fn can_offer_founding(&self) -> bool {
-        self.game.phase == Phase::Decisions
-            && self.is_alive()
-            && self.kind() == PlayerKind::Major
-            && !self
-                .obligations()
-                .iter()
-                .any(|need| need.priority().blocking_message().is_some())
+        self.is_alive() && self.kind() == PlayerKind::Major && self.can_offer_unit_orders()
     }
 
     fn founder_available(&self, settler: UnitId, unit: &Unit) -> bool {
@@ -1475,7 +1456,7 @@ mod tests {
                     previous_owner: f.rival,
                 },
             );
-            f.check(f.trader, f.change_origin(f.trader), false);
+            f.check(f.trader, f.change_origin(f.trader), true);
         }
 
         #[test]
@@ -1741,8 +1722,8 @@ mod tests {
                 previous_owner: rival,
             },
         );
-        assert!(assert_worker_options(&sim, worker).is_empty());
-        assert!(!sim.player_view().unwrap().allows(&command(worker)).unwrap());
+        assert!(assert_worker_options(&sim, worker).contains(&command(worker)));
+        assert!(sim.player_view().unwrap().allows(&command(worker)).unwrap());
         sim.game.systems.pending_captures.clear();
 
         sim.game
@@ -2431,8 +2412,8 @@ mod tests {
                 previous_owner: rival,
             },
         );
-        assert_upgrade_option(&sim, unit, false);
-        assert_promotion_options(&sim, unit, &[]);
+        assert_upgrade_option(&sim, unit, true);
+        assert_promotion_options(&sim, unit, &["battlecry", "tortoise"]);
         sim.game.systems.pending_captures.clear();
         sim.game
             .players
@@ -2636,18 +2617,15 @@ mod tests {
         );
 
         sim.game.systems.pending_captures.insert(
-            city,
+            CityId(100),
             crate::systems::PendingCapture {
                 captor: actor,
                 previous_owner: rival,
             },
         );
         let view = sim.player_view().unwrap();
-        assert!(view.defensive_strike_options(city_site).is_empty());
-        assert!(view.defensive_strike_options(district_site).is_empty());
-        assert!(!view.allows(&city_command(first)).unwrap());
-        assert!(!view.allows(&district_command(first)).unwrap());
-
+        assert!(view.allows(&city_command(first)).unwrap());
+        assert!(view.allows(&district_command(first)).unwrap());
         sim.game.systems.pending_captures.clear();
         sim.execute(actor, city_command(second)).unwrap();
         sim.execute(actor, district_command(first)).unwrap();
@@ -2843,9 +2821,9 @@ mod tests {
             },
         );
         let view = sim.player_view().unwrap();
-        assert_eq!(view.unit_order_options(warrior).count(), 0);
-        assert!(!view.allows(&skip).unwrap());
-        assert!(sim.validate(actor, &skip).is_err());
+        assert!(view.unit_order_options(warrior).any(|order| order == skip));
+        assert!(view.allows(&skip).unwrap());
+        assert!(sim.validate(actor, &skip).is_ok());
 
         sim.game.systems.pending_captures.clear();
         sim.game.trade_routes = Default::default();

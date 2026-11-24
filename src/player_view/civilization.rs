@@ -183,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn civilization_retirement_orders_owned_targets_and_respects_capture_obligations() {
+    fn civilization_retirement_orders_owned_targets_during_capture_obligations() {
         let mut sim = fixture("gran_colombia", "simon_bolivar");
         let actor = sim.game.active_player;
         let plot = sim
@@ -251,10 +251,8 @@ mod tests {
             },
         );
         let view = sim.player_view().unwrap();
-        assert!(view.civilization_unit_options(commander).is_empty());
         assert!(
-            !view
-                .allows(&system(retire(commander, Some(first))))
+            view.allows(&system(retire(commander, Some(first))))
                 .unwrap()
         );
     }

@@ -917,7 +917,7 @@ fn future_tree_destination_requires_all_unfinished_prerequisites_to_be_disclosed
     );
     sim.game.active_player = actor;
 
-    // A blocking capture prevents selection while both readouts remain available.
+    // A stock capture leaves research selection and both readouts available.
     let captured = CityId::from_index(0);
     sim.game.systems.pending_captures.insert(
         captured,
@@ -926,7 +926,8 @@ fn future_tree_destination_requires_all_unfinished_prerequisites_to_be_disclosed
             previous_owner: other,
         },
     );
-    assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
+    assert!(sim.validate(actor, &command).is_ok());
     {
         let managed = sim.decision_session();
         let view = managed.player_view().unwrap();

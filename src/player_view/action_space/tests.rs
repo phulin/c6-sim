@@ -130,7 +130,7 @@ fn core_families_preserve_opening_and_construction_order() {
 }
 
 #[test]
-fn core_families_preserve_blocking_priority() {
+fn capture_and_policy_families_coexist_while_sampling_prefers_capture() {
     let mut sim = simulator(Ruleset::stock());
     let actor = sim.game.active_player;
     let rival = sim.game.players.ids().find(|&id| id != actor).unwrap();
@@ -182,15 +182,23 @@ fn core_families_preserve_blocking_priority() {
         disposition: CaptureDisposition::Keep,
     });
     assert_eq!(blocked.obligations[1], Obligation::PolicyLoadout);
-    assert_eq!(blocked.availability(&policies), None);
+    assert_eq!(blocked.availability(&policies), Some(&Availability::Known));
     assert_eq!(blocked.availability(&research), None);
     assert_eq!(blocked.availability(&keep), Some(&Availability::Known));
-    let commands = blocked.representative_commands();
-    assert_eq!(commands.first(), Some(&keep));
-    assert!(commands.iter().all(|command| matches!(
-        command,
-        Command::System(SystemCommand::ResolveCapturedCity { city: id, .. }) if *id == city
-    )));
+    for command in [&keep, &policies] {
+        assert!(sim.player_view().unwrap().allows(command).unwrap());
+        assert!(sim.validate(actor, command).is_ok());
+    }
+    assert!(blocked.representative_commands().contains(&keep));
+    assert_eq!(
+        blocked.sample(&mut crate::rng::Rng::new(0)),
+        Some(keep.clone())
+    );
+
+    sim.execute(actor, keep).unwrap();
+    assert!(sim.validate(actor, &research).is_err());
+    sim.execute(actor, policies).unwrap();
+    assert!(sim.validate(actor, &research).is_ok());
 }
 
 #[test]

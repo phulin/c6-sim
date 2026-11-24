@@ -2,6 +2,7 @@ use super::*;
 use crate::research::{self, ResearchKind};
 use crate::{
     city_economy, civilization,
+    content::STOCK_RULESET_ID,
     hex::Hex,
     model::Player,
     modifier::UnitAcquisitionSource,
@@ -247,6 +248,24 @@ fn validate_action_actor<'g>(
         )?;
         return Ok(p);
     }
+    check_action_gate(rules, game, actor, cmd)?;
+    Ok(p)
+}
+
+pub(crate) fn check_action_gate(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<(), String> {
+    if rules.id == STOCK_RULESET_ID
+        && matches!(
+            cmd,
+            Command::System(SystemCommand::ResolveCapturedCity { .. })
+        )
+    {
+        return Ok(());
+    }
     let mut blocking = blocking_obligations(rules, game, actor);
     if let Some((priority, message)) =
         highest_blocking_priority(blocking.clone().map(|need| need.priority()))
@@ -256,7 +275,7 @@ fn validate_action_actor<'g>(
             message,
         )?;
     }
-    Ok(p)
+    Ok(())
 }
 
 pub(super) fn prepare<'r, C: Borrow<Command>>(
@@ -973,6 +992,10 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
         Command::EndTurn => {
+            require(
+                capture_obligations(game, actor).next().is_none(),
+                "resolve captured city disposition before End Turn",
+            )?;
             super::turn::preflight_end_turn(rules, game, actor)?;
             require(
                 observed_obligations.map_or_else(
@@ -991,22 +1014,33 @@ pub(crate) fn blocking_obligations<'a>(
     game: &'a Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = Obligation> + Clone + 'a {
-    let captures = game
-        .systems
+    (rules.id != STOCK_RULESET_ID)
+        .then(|| capture_obligations(game, actor))
+        .into_iter()
+        .flatten()
+        .chain(policy_loadout_obligation(rules, game, actor))
+}
+
+fn capture_obligations(
+    game: &Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = Obligation> + Clone + '_ {
+    game.systems
         .pending_captures
         .iter()
         .filter(move |(_, capture)| capture.captor == actor)
-        .map(|(&city, _)| Obligation::CapturedCity(city));
-    let policy = game
-        .players
+        .map(|(&city, _)| Obligation::CapturedCity(city))
+}
+
+fn policy_loadout_obligation(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Obligation> {
+    game.players
         .get(actor)
         .is_some_and(|p| {
             p.kind == PlayerKind::Major
                 && !crate::government::policy_confirmation_blocked(rules, p, game.turn)
                 && !crate::ordinary_content::policy_loadout_ready(rules, game, actor)
         })
-        .then_some(Obligation::PolicyLoadout);
-    captures.chain(policy)
+        .then_some(Obligation::PolicyLoadout)
 }
 
 pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Obligation> {
@@ -1023,7 +1057,9 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
     let Some(p) = game.players.get(actor) else {
         return vec![];
     };
-    let mut out: Vec<_> = blocking_obligations(rules, game, actor).collect();
+    let mut out: Vec<_> = capture_obligations(game, actor)
+        .chain(policy_loadout_obligation(rules, game, actor))
+        .collect();
     if p.kind != PlayerKind::Major {
         return out;
     }

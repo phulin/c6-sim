@@ -145,7 +145,7 @@ mod tests {
                 .obligations
                 .contains(&Obligation::CapturedCity(captured))
         );
-        assert!(!space.contains(&proposal));
-        assert!(!space.contains(&aid(237)));
+        assert!(space.contains(&proposal));
+        assert!(space.contains(&aid(237)));
     }
 }

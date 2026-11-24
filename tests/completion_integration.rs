@@ -91,7 +91,7 @@ fn external_decisions_remain_pure_and_execution_snapshots_stay_valid() {
 }
 
 #[test]
-fn city_capture_disposition_still_blocks_other_actions_after_resume() {
+fn city_capture_disposition_still_blocks_end_turn_after_resume() {
     use c6_sim::{
         Command,
         engine::Obligation,
@@ -158,9 +158,10 @@ fn city_capture_disposition_still_blocks_other_actions_after_resume() {
     assert!(view.obligations().iter().any(|need| resolves(need, &keep)));
     let actions = view.action_space().unwrap();
     assert!(actions.contains(&keep));
-    assert_eq!(actions.representative_commands(), vec![keep.clone()]);
+    assert!(actions.contains(&skip));
+    resumed.validate(actor, &skip).unwrap();
     assert_eq!(actions.sample(&mut Rng::new(1)), Some(keep.clone()));
-    for command in [&raze, &skip, &Command::EndTurn] {
+    for command in [&raze, &Command::EndTurn] {
         assert!(!actions.contains(command));
         reject(&mut resumed, command);
     }

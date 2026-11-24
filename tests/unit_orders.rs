@@ -4058,19 +4058,14 @@ fn automate_exploration_stops_with_no_reachable_frontier_and_rejects_unsupported
 }
 
 #[test]
-fn automate_exploration_resumes_after_a_blocking_city_disposition() {
+fn move_to_is_advertised_and_executes_with_a_stock_city_disposition_pending() {
     use c6_sim::{
-        engine::Obligation,
-        systems::{CaptureDisposition, PendingCapture, SystemCommand},
+        engine::{Error, Obligation},
+        systems::{CaptureDisposition, PendingCapture},
     };
 
-    let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
+    let (mut sim, line) = move_to_fixture();
     let unit = add(&mut sim, OWNER, "warrior", line[0]);
-    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
-    sim.execute(OWNER, Command::AutomateExploration { unit })
-        .unwrap();
-
     let city = sim.game.players.get(OWNER).unwrap().cities[0];
     sim.game.systems.pending_captures.insert(
         city,
@@ -4079,27 +4074,96 @@ fn automate_exploration_resumes_after_a_blocking_city_disposition() {
             previous_owner: PlayerId(1),
         },
     );
-    sim.game.active_player = PlayerId(1);
-    activate(&mut sim);
-    assert!(
-        sim.player_view()
-            .unwrap()
-            .obligations()
-            .contains(&Obligation::CapturedCity(city))
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let order = Command::MoveTo {
+        unit,
+        destination: line[2],
+    };
+    let keep = Command::System(SystemCommand::ResolveCapturedCity {
+        city,
+        disposition: CaptureDisposition::Keep,
+    });
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.obligations(), &[Obligation::CapturedCity(city)]);
+    assert!(view.allows(&order).unwrap());
+    assert!(!view.allows(&Command::EndTurn).unwrap());
+    let actions = view.action_space().unwrap();
+    assert!(actions.contains(&order));
+    assert!(actions.contains(&keep));
+    assert!(!actions.contains(&Command::EndTurn));
+    assert_eq!(
+        actions.sample(&mut c6_sim::rng::Rng::new(0)),
+        Some(keep.clone())
     );
-    let explorer = sim.game.units.get(unit).unwrap();
-    assert_eq!(explorer.plot, line[0]);
-    assert_eq!(explorer.standing_order, StandingOrder::AutomateExploration);
+    assert!(sim.validate(OWNER, &order).is_ok());
 
-    sim.execute(
-        OWNER,
-        Command::System(SystemCommand::ResolveCapturedCity {
-            city,
-            disposition: CaptureDisposition::Keep,
-        }),
-    )
-    .unwrap();
+    sim.execute(OWNER, order).unwrap();
     assert_eq!(sim.game.units.get(unit).unwrap().plot, line[2]);
+    let before = sim.snapshot_json().unwrap();
+    let blocked = Error::Invalid("resolve captured city disposition before End Turn".into());
+    assert_eq!(sim.validate(OWNER, &Command::EndTurn), Err(blocked.clone()));
+    assert_eq!(sim.execute(OWNER, Command::EndTurn).unwrap_err(), blocked);
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    sim.execute(OWNER, keep).unwrap();
+    assert!(sim.player_view().unwrap().obligations().is_empty());
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, PlayerId(1));
+}
+
+#[test]
+fn automate_exploration_waits_for_authored_but_not_stock_city_dispositions() {
+    use c6_sim::{
+        engine::Obligation,
+        systems::{CaptureDisposition, PendingCapture},
+    };
+
+    for stock in [false, true] {
+        let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
+        if !stock {
+            Arc::make_mut(&mut sim.rules).id = "authored_capture_gate".into();
+        }
+        let unit = add(&mut sim, OWNER, "warrior", line[0]);
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
+        sim.execute(OWNER, Command::AutomateExploration { unit })
+            .unwrap();
+
+        let city = sim.game.players.get(OWNER).unwrap().cities[0];
+        sim.game.systems.pending_captures.insert(
+            city,
+            PendingCapture {
+                captor: OWNER,
+                previous_owner: PlayerId(1),
+            },
+        );
+        sim.game.active_player = PlayerId(1);
+        activate(&mut sim);
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .obligations()
+                .contains(&Obligation::CapturedCity(city))
+        );
+        let explorer = sim.game.units.get(unit).unwrap();
+        assert_eq!(explorer.plot, if stock { line[2] } else { line[0] });
+        assert_eq!(explorer.standing_order, StandingOrder::AutomateExploration);
+        let wait = Command::SkipUnit { unit };
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.allows(&wait).unwrap(), stock);
+        assert_eq!(view.action_space().unwrap().contains(&wait), stock);
+        assert_eq!(sim.validate(OWNER, &wait).is_ok(), stock);
+
+        sim.execute(
+            OWNER,
+            Command::System(SystemCommand::ResolveCapturedCity {
+                city,
+                disposition: CaptureDisposition::Keep,
+            }),
+        )
+        .unwrap();
+        assert_eq!(sim.game.units.get(unit).unwrap().plot, line[2]);
+    }
 }
 
 #[test]

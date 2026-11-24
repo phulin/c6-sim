@@ -22,7 +22,8 @@ impl PlayerView<'_> {
     }
 
     pub(super) fn allows_capture(&self, city: CityId, disposition: CaptureDisposition) -> bool {
-        capture::prepare(self.rules, self.game, self.actor, city, disposition).is_ok()
+        self.game.phase == crate::model::Phase::Decisions
+            && capture::prepare(self.rules, self.game, self.actor, city, disposition).is_ok()
     }
 
     pub(crate) fn captured_city_options(&self) -> Option<Vec<Command>> {

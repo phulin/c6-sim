@@ -35,6 +35,18 @@ impl PlayerView<'_> {
             out.families.extend(self.required_congress_options());
             return Ok(out);
         }
+        if !self.can_offer_unit_orders() {
+            let obligations = self.obligations();
+            out.extend_finite(
+                self.government_orders()
+                    .chain(self.captured_city_options().into_iter().flatten()),
+                obligations,
+            );
+            if let Some(options) = self.policy_loadout_options()? {
+                out.families.push(options.family(obligations));
+            }
+            return Ok(out);
+        }
         let units = ordered_units(self);
         let cities = ordered_cities(self);
         add_primitives(self, &units, &cities, &mut out)?;

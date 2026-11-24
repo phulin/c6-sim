@@ -6,8 +6,8 @@ mod harvest;
 pub(crate) mod workers;
 pub(crate) use crate::lifecycle::remove_unit;
 pub(crate) use actions::{
-    MovementAttempt, apply_move, blocking_obligations, obligations as observed_obligations,
-    own_unit, replace_captured_civilian,
+    MovementAttempt, apply_move, blocking_obligations, check_action_gate,
+    obligations as observed_obligations, own_unit, replace_captured_civilian,
 };
 pub(crate) use combat_context::terrain_and_fortification_defense;
 mod events;

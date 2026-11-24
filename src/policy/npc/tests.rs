@@ -146,12 +146,14 @@ fn captured_city_ties_keep_order_even_after_budget_is_used() {
         );
     }
     let view = sim.player_view().unwrap();
-    let expected = view.action_space().unwrap().representative_commands();
+    let expected: Vec<_> = view
+        .action_space()
+        .unwrap()
+        .representative_commands()
+        .into_iter()
+        .filter(|command| view.obligations().iter().any(|need| need.resolves(command)))
+        .collect();
     assert!(expected.len() > 1);
-    assert!(expected.iter().all(|c| matches!(
-        c,
-        Command::System(SystemCommand::ResolveCapturedCity { .. })
-    )));
     assert_eq!(
         view.captured_city_options().as_deref(),
         Some(expected.as_slice())
@@ -160,7 +162,7 @@ fn captured_city_ties_keep_order_even_after_budget_is_used() {
         assert_choice(&mut budgeted(seed, &view), &view, &expected);
     }
 
-    // Authored captures with no surviving owned city still block every family.
+    // A stale marker still blocks End Turn when the required choice is unavailable.
     sim.game.cities = Default::default();
     sim.game.players.get_mut(actor).unwrap().cities.clear();
     let view = sim.player_view().unwrap();

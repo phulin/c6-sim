@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     content::STOCK_RULESET_ID,
-    engine::{AttackMode, Command},
+    engine::{AttackMode, Command, ObligationPriority},
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Phase, StandingOrder},
     player_view::PlayerView,
@@ -41,12 +41,14 @@ pub(super) fn resolves_gate(
     actor: PlayerId,
     action: &PreparedAction<'_, Command>,
 ) -> bool {
-    matches!(
-        action,
-        PreparedAction::Configuration { .. } | PreparedAction::ResolveCapturedCity(_)
-    ) && actions::blocking_obligations(rules, game, actor)
-        .next()
-        .is_some()
+    let priority = match action {
+        PreparedAction::Configuration { .. } => ObligationPriority::PolicyLoadout,
+        PreparedAction::ResolveCapturedCity(_) if rules.id != STOCK_RULESET_ID => {
+            ObligationPriority::CapturedCity
+        }
+        _ => return false,
+    };
+    actions::blocking_obligations(rules, game, actor).any(|need| need.priority() == priority)
 }
 
 pub(super) fn advance_activation(

@@ -3775,9 +3775,12 @@ fn religion_orders_match_full_choices_for_owned_scopes_and_visible_contacts() {
         },
     );
     let view = sim.player_view().unwrap();
-    assert!(view.religion_city_options(home).is_empty());
-    assert!(view.religion_unit_options(apostle).is_empty());
-    assert_admission(&sim, promote, false);
+    assert!(
+        view.religion_city_options(home)
+            .iter()
+            .any(|family| family.choices.contains(&own_purchase))
+    );
+    assert_admission(&sim, promote, true);
 }
 
 #[test]

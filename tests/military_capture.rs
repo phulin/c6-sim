@@ -161,7 +161,7 @@ fn nonfounder_recapturing_their_occupied_city_must_choose_and_cannot_raze() {
     );
     assert_eq!(
         sim.execute(actor, Command::EndTurn).unwrap_err(),
-        Error::Invalid("resolve captured city disposition before other actions".into()),
+        Error::Invalid("resolve captured city disposition before End Turn".into()),
     );
     assert_eq!(
         sim.execute(

@@ -973,7 +973,7 @@ fn a_nonzero_cached_penalty_can_post_zero_grievances() {
 }
 
 #[test]
-fn pending_capture_blocks_peace_until_the_disposition_is_resolved() {
+fn peace_with_the_former_owner_leaves_the_capture_disposition_pending() {
     let (mut sim, city, unit) = fixture(true);
     declare(&mut sim);
     sim.game.turn += 10;
@@ -998,21 +998,17 @@ fn pending_capture_blocks_peace_until_the_disposition_is_resolved() {
         offer: 0,
         accept: true,
     }));
-    let pending = sim.snapshot_json().unwrap();
-    assert_eq!(
-        sim.execute(PlayerId(0), accept.clone()).unwrap_err(),
-        c6_sim::engine::Error::Invalid(
-            "resolve captured city disposition before other actions".into()
-        ),
-    );
-    assert_eq!(sim.snapshot_json().unwrap(), pending);
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&accept).unwrap());
+    assert!(view.action_space().unwrap().contains(&accept));
+    sim.validate(PlayerId(0), &accept).unwrap();
+    sim.execute(PlayerId(0), accept).unwrap();
+    assert!(!d::is_at_war(&sim.game, PlayerId(0), PlayerId(1)));
+    assert!(sim.game.systems.pending_captures.contains_key(&city));
+    assert_eq!(event_cost(&sim, "city occupied"), 0);
 
     resolve(&mut sim, city, CaptureDisposition::Keep);
-    sim.execute(PlayerId(0), accept).unwrap();
-
-    assert_eq!(event_cost(&sim, "city occupied"), 75);
-    assert_eq!(event_cost(&sim, "city ceded"), 0);
-    assert_eq!(balance(&sim), 175);
+    assert!(!sim.game.systems.pending_captures.contains_key(&city));
     assert!(!sim.game.cities.get(city).unwrap().occupied);
     assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
 }

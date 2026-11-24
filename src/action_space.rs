@@ -142,14 +142,6 @@ fn pick<T: Clone>(rng: &mut Rng, xs: &[T]) -> Option<T> {
         .map(|i| xs[i as usize].clone())
 }
 impl ActionSpace {
-    fn blocking_priority(&self) -> Option<ObligationPriority> {
-        self.obligations
-            .iter()
-            .map(Obligation::priority)
-            .max()
-            .filter(|p| *p != ObligationPriority::BeforeEndTurn)
-    }
-
     /// Family-first sampling consumes only the policy's explicitly supplied stream.
     pub fn sample(&self, rng: &mut Rng) -> Option<Command> {
         Self::sample_families(
@@ -183,26 +175,15 @@ impl ActionSpace {
         }
         None
     }
-    /// Membership among selectable orders, subject to mandatory resolution barriers.
+    /// Membership among orders advertised as selectable by the producer.
     pub fn contains(&self, command: &Command) -> bool {
         self.availability(command)
             .is_some_and(Availability::selectable)
     }
     /// The strongest availability advertised for this order, including unconfirmed placement.
     pub fn availability(&self, command: &Command) -> Option<&Availability> {
-        let barrier = self.blocking_priority();
-        if let Some(priority) = barrier
-            && !self
-                .obligations
-                .iter()
-                .any(|need| priority.resolved_by(need, command))
-        {
-            return None;
-        }
         let mut fallback = None;
-        for f in self.families.iter().filter(|f| {
-            barrier.is_none_or(|p| f.resolves_priority(p)) && f.choices.contains(command)
-        }) {
+        for f in self.families.iter().filter(|f| f.choices.contains(command)) {
             match &f.availability {
                 Availability::Known => return Some(&f.availability),
                 Availability::Conditional { .. } => {
@@ -252,12 +233,9 @@ impl ActionSpace {
     /// Parameter ranges and products are never materialized by this compatibility API.
     pub fn representative_commands(&self) -> Vec<Command> {
         let mut rng = Rng::new(0);
-        let barrier = self.blocking_priority();
         self.families
             .iter()
-            .filter(|f| {
-                f.availability.selectable() && barrier.is_none_or(|p| f.resolves_priority(p))
-            })
+            .filter(|f| f.availability.selectable())
             .flat_map(|f| f.choices.representative_commands(&mut rng))
             .collect()
     }
@@ -790,12 +768,15 @@ mod tests {
         assert_eq!(
             space.representative_commands(),
             [
+                research.clone(),
                 capture(CaptureDisposition::Liberate),
+                research.clone(),
+                research.clone(),
                 capture(CaptureDisposition::Keep),
                 capture(CaptureDisposition::Raze),
             ]
         );
-        assert!(!space.contains(&research));
+        assert!(space.contains(&research));
     }
 
     #[test]
