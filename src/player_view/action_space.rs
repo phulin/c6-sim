@@ -6,6 +6,7 @@ use crate::{
     ids::{CityId, UnitId},
     model::Unit,
     research::ResearchKind,
+    tactics::combat_assessment::priority_target,
 };
 
 mod air;
@@ -57,6 +58,11 @@ impl PlayerView<'_> {
         for &(id, unit) in &units {
             if self.has_ordinary_attack_modes(unit) {
                 out.families.extend(self.attack_options(id));
+            }
+            if priority_target::enabled(self.rules, unit) {
+                out.families.extend(priority_target::options(
+                    self.rules, self.game, self.actor, id,
+                ));
             }
         }
         tactics::add(self, &mut out);

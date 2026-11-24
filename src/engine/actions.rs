@@ -58,6 +58,11 @@ pub(super) enum CityDefeat {
     Destroy(crate::lifecycle::CityRaze),
 }
 
+pub(super) enum AttackResolution {
+    Ordinary(crate::tactics::AttackMethod),
+    PriorityTarget,
+}
+
 /// A single-use operation prepared against the current game. Plans carry their
 /// own validated payloads, while legacy commands retain the original input.
 #[allow(clippy::large_enum_variant)]
@@ -65,7 +70,7 @@ pub(super) enum PreparedAction<'r, C> {
     Attack {
         attacker: UnitId,
         target: ResolvedAttackTarget,
-        method: crate::tactics::AttackMethod,
+        resolution: AttackResolution,
         city_defeat: Option<CityDefeat>,
     },
     FoundCity {
@@ -399,8 +404,20 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return Ok(PreparedAction::Attack {
                 attacker: *attacker,
                 target,
-                method: (*mode).into(),
+                resolution: AttackResolution::Ordinary((*mode).into()),
                 city_defeat,
+            });
+        }
+        Command::PriorityTarget { unit, plot } => {
+            own_unit(game, actor, *unit)?;
+            let defender = crate::tactics::combat_assessment::priority_target::prepare(
+                rules, game, actor, *unit, *plot,
+            )?;
+            return Ok(PreparedAction::Attack {
+                attacker: *unit,
+                target: ResolvedAttackTarget::Physical(AttackTarget::Unit(defender)),
+                resolution: AttackResolution::PriorityTarget,
+                city_defeat: None,
             });
         }
         Command::FoundCity { settler, name } => {
@@ -1262,14 +1279,14 @@ pub(super) fn apply(
         PreparedAction::Attack {
             attacker,
             target: ResolvedAttackTarget::Physical(target),
-            method,
+            resolution,
             city_defeat,
         } => combat(
             rules,
             game,
             attacker,
             target,
-            method,
+            resolution,
             city_defeat,
             &mut events,
         ),
@@ -1734,7 +1751,9 @@ fn apply_legacy(
     events: &mut Vec<String>,
 ) {
     match cmd {
-        Command::Attack { .. } => unreachable!("attacks carry a prepared method"),
+        Command::Attack { .. } | Command::PriorityTarget { .. } => {
+            unreachable!("attacks carry a prepared method")
+        }
         Command::SkipUnit { .. }
         | Command::SleepUnit { .. }
         | Command::AlertUnit { .. }
@@ -2295,10 +2314,14 @@ fn combat(
     game: &mut Game,
     id: UnitId,
     target: AttackTarget,
-    method: crate::tactics::AttackMethod,
+    resolution: AttackResolution,
     city_defeat: Option<CityDefeat>,
     events: &mut Vec<String>,
 ) {
+    let (method, priority_target) = match resolution {
+        AttackResolution::Ordinary(method) => (method, false),
+        AttackResolution::PriorityTarget => (crate::tactics::AttackMethod::Ranged, true),
+    };
     let attacker = game.units.get(id).unwrap();
     let attacker_def = &rules.units[attacker.kind.as_str()];
     let stock = rules.id == STOCK_RULESET_ID;
@@ -2543,6 +2566,7 @@ fn combat(
     });
     let (attacker_xp, defender_xp) = if let Some((other, defender)) =
         opponent.zip(defender.as_ref())
+        && !(priority_target && nonpositive_defender_base)
     {
         let attack_strength =
             crate::tactics::unit_experience_strength(game, id, &attacker, attacker_def, method);
@@ -2619,6 +2643,9 @@ fn combat(
             crate::air::mark_patrol_combat(game, t);
             let u = game.units.get_mut(t).unwrap();
             u.hp -= damage;
+            if priority_target {
+                crate::unit_orders::clear_defender_operations(rules, u);
+            }
             crate::unit_orders::wake_sentry_after_defense(rules, u);
             let lost = u.hp <= 0;
             crate::culture::record_stock_combat(
@@ -2833,6 +2860,8 @@ fn combat(
                 for member in members {
                     game.units.get_mut(member).unwrap().movement = crate::MovementPoints::ZERO;
                 }
+            } else if priority_target {
+                game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
             }
         }
         false

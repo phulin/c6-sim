@@ -45,7 +45,7 @@ pub(crate) fn overstacked(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     )
 }
 
-pub(super) fn overstacked_with<'g, I: Iterator<Item = &'g Unit>>(
+pub(crate) fn overstacked_with<'g, I: Iterator<Item = &'g Unit>>(
     rules: &Ruleset,
     game: &'g Game,
     id: UnitId,

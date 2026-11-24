@@ -8,6 +8,8 @@ use crate::{
 };
 use std::cmp::Reverse;
 
+pub(crate) mod priority_target;
+
 enum Knowledge<'a> {
     Actor { game: &'a Game, actor: PlayerId },
     Borrowed(Disclosed<'a>),

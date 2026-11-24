@@ -37,6 +37,11 @@ pub enum Command {
         attacker: UnitId,
         target: AttackTarget,
     },
+    /// Select the defender for a stock Spec Ops Priority Target strike.
+    PriorityTarget {
+        unit: UnitId,
+        plot: PlotId,
+    },
     FoundCity {
         settler: UnitId,
         name: String,

@@ -407,6 +407,14 @@ fn waiting_operation(
     unit.waiting()
 }
 
+pub(crate) fn clear_defender_operations(rules: &Ruleset, unit: &mut Unit) {
+    if unit.standing_order.automates_movement() {
+        unit.resume_attention();
+    } else if let Some((activity, Some(_))) = waiting_operation(rules, unit) {
+        cancel_waiting_operation(unit, activity);
+    }
+}
+
 pub(crate) fn wake_sentry_after_defense(rules: &Ruleset, unit: &mut Unit) {
     if rules.id == STOCK_RULESET_ID && unit.is_on_sentry() {
         unit.resume_attention();

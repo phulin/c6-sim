@@ -312,6 +312,10 @@ impl<'g> PlayerView<'g> {
                 mode,
                 target,
             } => Ok(self.attack_sight(*attacker, *mode, *target) == Some(Sight::Clear)),
+            Command::PriorityTarget { unit, plot } => Ok(self.can_offer_attacks()
+                && crate::tactics::combat_assessment::priority_target::sight(
+                    self.rules, self.game, self.actor, *unit, *plot,
+                ) == Some(Sight::Clear)),
             Command::System(crate::systems::SystemCommand::Tactics(
                 TacticalCommand::CityRangedAttack { city, target },
             )) => Ok(self.allows_defensive_strike(FortifiedSiteId::City(*city), *target)),

@@ -29,6 +29,8 @@ mod embarked_unit_defense;
 mod enkidu;
 #[path = "../field_upgrade_progression.rs"]
 mod field_upgrade_progression;
+#[path = "../priority_target.rs"]
+mod priority_target;
 #[path = "../ranged_admission.rs"]
 mod ranged_admission;
 #[path = "../stock_battle_weariness.rs"]
