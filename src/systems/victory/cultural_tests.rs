@@ -238,6 +238,7 @@ fn choose_opening_research(sim: &mut Simulator, actor: PlayerId) {
 #[test]
 fn same_turn_foreign_activation_keeps_settling_after_its_culture_victory_notification() {
     let (rules, game) = fixture(2, [VictoryKind::Culture]);
+    let (free_cities, _) = crate::lifecycle::free_cities_recipient(&game).unwrap();
     let mut sim = Simulator::new(rules, game).unwrap();
     choose_opening_research(&mut sim, A);
     assert_eq!(
@@ -247,6 +248,12 @@ fn same_turn_foreign_activation_keeps_settling_after_its_culture_victory_notific
     choose_opening_research(&mut sim, B);
     assert_eq!(
         sim.execute(B, Command::EndTurn).unwrap().next_player,
+        Some(free_cities)
+    );
+    assert_eq!(
+        sim.execute(free_cities, Command::EndTurn)
+            .unwrap()
+            .next_player,
         Some(A)
     );
 

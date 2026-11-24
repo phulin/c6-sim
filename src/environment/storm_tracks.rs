@@ -431,7 +431,11 @@ mod tests {
     fn name_source_prefers_major_owner_then_nearest_live_city_then_start() {
         let rules = Ruleset::stock();
         let mut game = fixture(&rules, 3);
-        let players: Vec<_> = game.players.iter().map(|(id, _)| id).collect();
+        let players: Vec<_> = game
+            .players
+            .iter()
+            .filter_map(|(id, player)| (player.kind == PlayerKind::Major).then_some(id))
+            .collect();
         let [a, b, c] = players[..] else {
             panic!("expected three majors")
         };

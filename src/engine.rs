@@ -269,8 +269,8 @@ mod publication_tests {
         assert!(scoped > 0 && full > 0);
     }
 
-    fn stock_research_replay_game(rules: &Ruleset) -> Game {
-        new_game(
+    fn stock_research_replay_game(rules: &Ruleset) -> (Game, PlayerId) {
+        let game = new_game(
             rules,
             GameConfig {
                 width: 24,
@@ -283,13 +283,24 @@ mod publication_tests {
                 ..Default::default()
             },
         )
-        .unwrap()
+        .unwrap();
+        let (free_cities, _) = crate::lifecycle::free_cities_recipient(&game).unwrap();
+        (game, free_cities)
+    }
+
+    fn complete_replay_round(
+        actor: PlayerId,
+        free_cities: PlayerId,
+        mut end_turn: impl FnMut() -> Report,
+    ) {
+        assert_eq!(end_turn().next_player, Some(free_cities));
+        assert_eq!(end_turn().next_player, Some(actor));
     }
 
     #[test]
     fn managed_research_commands_match_standalone_replay_across_snapshots_and_rule_edits() {
         let rules = Arc::new(stock_ruleset());
-        let mut game = stock_research_replay_game(&rules);
+        let (mut game, free_cities) = stock_research_replay_game(&rules);
         let actor = game.active_player;
         let technology = ResearchKind::Technology;
         let civic = ResearchKind::Civic;
@@ -307,6 +318,8 @@ mod publication_tests {
             let mut session = managed.decision_session();
             let view = session.player_view().unwrap();
             let standalone_view = standalone.player_view().unwrap();
+            let actor = view.player();
+            assert_eq!(actor, standalone_view.player());
             assert_eq!(view.obligations(), standalone_view.obligations());
             for kind in [technology, civic] {
                 assert_eq!(
@@ -329,11 +342,17 @@ mod publication_tests {
             let expected = standalone.execute(actor, command.clone()).unwrap();
             let actual = session.execute(actor, command).unwrap();
             assert_eq!(
-                serde_json::to_value(actual).unwrap(),
+                serde_json::to_value(&actual).unwrap(),
                 serde_json::to_value(expected).unwrap(),
             );
             assert_eq!(session.game().rng, standalone.game.rng);
             assert_publication_equivalent(session.game(), &standalone.game, &description);
+            actual
+        };
+        let next_round = |managed: &mut Simulator, standalone: &mut Simulator| {
+            complete_replay_round(actor, free_cities, || {
+                compare(managed, standalone, Command::EndTurn)
+            });
         };
         compare(
             &mut managed,
@@ -350,7 +369,7 @@ mod publication_tests {
             },
         );
         // Stock choices spend saved research work at the next activation.
-        compare(&mut managed, &mut standalone, Command::EndTurn);
+        next_round(&mut managed, &mut standalone);
         let policies = standalone
             .player_view()
             .unwrap()
@@ -396,7 +415,7 @@ mod publication_tests {
                 civic: "foreign_trade".into(),
             },
         );
-        compare(&mut managed, &mut restored, Command::EndTurn);
+        next_round(&mut managed, &mut restored);
         let player = managed.game.players.get(actor).unwrap();
         assert!(player.technologies.contains("writing"));
         assert!(player.boosted_techs.contains("writing"));
@@ -428,7 +447,7 @@ mod publication_tests {
             },
         );
         let rules = Arc::new(rules);
-        let mut game = stock_research_replay_game(&rules);
+        let (mut game, free_cities) = stock_research_replay_game(&rules);
         let actor = game.active_player;
         let technology_budget = ["mining", "pottery", "writing"]
             .iter()
@@ -460,6 +479,8 @@ mod publication_tests {
         };
         let execute =
             |session: &mut DecisionSession<'_>, standalone: &mut Simulator, command: Command| {
+                let actor = session.game().active_player;
+                assert_eq!(actor, standalone.game.active_player);
                 let description = format!("{command:?}");
                 let expected = standalone.execute(actor, command.clone());
                 let actual = session.execute(actor, command);
@@ -472,6 +493,11 @@ mod publication_tests {
                 assert_publication_equivalent(session.game(), &standalone.game, &description);
                 actual
             };
+        let next_round = |session: &mut DecisionSession<'_>, standalone: &mut Simulator| {
+            complete_replay_round(actor, free_cities, || {
+                execute(session, standalone, Command::EndTurn).unwrap()
+            });
+        };
         let founding = actions(&session, &standalone)
             .representative_commands()
             .into_iter()
@@ -513,7 +539,7 @@ mod publication_tests {
             },
         )
         .unwrap();
-        execute(&mut session, &mut standalone, Command::EndTurn).unwrap();
+        next_round(&mut session, &mut standalone);
         let policies = actions(&session, &standalone)
             .representative_commands()
             .into_iter()
@@ -537,7 +563,7 @@ mod publication_tests {
             },
         )
         .unwrap();
-        execute(&mut session, &mut standalone, Command::EndTurn).unwrap();
+        next_round(&mut session, &mut standalone);
         check(&actions(&session, &standalone), [true; 3]);
         execute(
             &mut session,
@@ -547,7 +573,7 @@ mod publication_tests {
             },
         )
         .unwrap();
-        execute(&mut session, &mut standalone, Command::EndTurn).unwrap();
+        next_round(&mut session, &mut standalone);
         check(&actions(&session, &standalone), [false, true, true]);
         assert!(matches!(
             execute(&mut session, &mut standalone, scout.clone()),
