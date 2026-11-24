@@ -331,7 +331,6 @@ fn stationary_pillage_and_promotion_preserve_recovery_eligibility() {
     sim.game.units.get_mut(veteran).unwrap().experience = 100;
     let home = sim.game.cities.get_mut(city).unwrap();
     home.territory.remove(&pillaged);
-    home.worked_plots.remove(&pillaged);
     let enemy_city = sim.game.players.get(OTHER).unwrap().cities[0];
     sim.game
         .cities
@@ -345,6 +344,9 @@ fn stationary_pillage_and_promotion_preserve_recovery_eligibility() {
         kind: "mine".into(),
         pillaged: false,
     });
+    for affected_city in [city, enemy_city] {
+        c6_sim::city_economy::assign_citizens(&sim.rules, &mut sim.game, affected_city);
+    }
     sim.game.diplomacy.relation_mut(OWNER, OTHER).at_war = true;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
 

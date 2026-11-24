@@ -475,19 +475,26 @@ fn two_side_panama_feature_resource_gates_and_explicit_choice() {
         .unwrap()
         .technologies
         .insert("mining".into());
+    // The western Canal's neighboring tiles extend beyond the city's sight.
+    let warrior = game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|&id| game.units.get(id).unwrap().kind == "warrior")
+        .unwrap();
+    game.units.get_mut(warrior).unwrap().plot = b;
     visibility::refresh_visibility(&rules, &mut game);
-    let sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
-    assert!(
-        sim.player_view()
-            .unwrap()
-            .allows(&Command::SetProduction {
-                city,
-                production: order.clone(),
-            })
-            .unwrap()
-    );
+    let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
+    let command = Command::SetProduction {
+        city,
+        production: order,
+    };
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
+    sim.execute(actor, command).unwrap();
     let mut game = sim.game;
-    production::select(&rules, &mut game, city, order).unwrap();
     assert_eq!(game.board.get(a).unwrap().feature, None);
     finish(&rules, &mut game, city);
     assert!(

@@ -1,3 +1,5 @@
+#[path = "support/city_state_opening.rs"]
+mod city_state_opening;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -44,6 +46,7 @@ fn fixture() -> (Simulator, PlayerId, PlayerId, PlayerId, UnitId) {
         .find(|(_, p)| p.kind == PlayerKind::CityState)
         .unwrap()
         .0;
+    city_state_opening::found_city_state_capital(&mut sim, cs);
     let unit = sim
         .game
         .players
