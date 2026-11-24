@@ -1907,6 +1907,218 @@ fn rock_band_purchase_uses_owned_city_deployment_and_name_constraint() {
 }
 
 #[test]
+fn rock_band_concert_advertising_uses_public_venue_facts() {
+    use c6_sim::{
+        action_space::{ActionFamily, Availability},
+        production::ConstructionStatus,
+    };
+
+    let (mut rules, mut game, _, foreign) = fixture_in(GameConfig {
+        natural_wonder_pool: Some(Vec::new()),
+        ..GameConfig::default()
+    });
+    let actor = game.active_player;
+    let host = game.cities.get(foreign).unwrap().owner;
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    configuration_fixture::neutral_government(&mut rules, &mut game, host, [0, 0, 1, 0]);
+    game.players
+        .get_mut(host)
+        .unwrap()
+        .civics
+        .insert("space_race".into());
+    let plot = PlotId(111);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.feature = None;
+    tile.improvement = None;
+    district(&mut game, foreign, "spaceport", plot, &[]);
+    let district = game.board.get(plot).unwrap().district.unwrap();
+    let unit = game.units.insert(Unit {
+        owner: actor,
+        kind: "rock_band".into(),
+        plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::ONE,
+        ..Unit::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(unit);
+    game.systems.culture.rock_bands.bands.insert(
+        unit,
+        rock_bands::Band {
+            owner: actor,
+            name: "The Comets".into(),
+            level: 3,
+            album_sales: 200,
+            promotions: [Promotion::SurfBand].into(),
+            offered: vec![],
+            performed: [PlotId(112)].into(),
+        },
+    );
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = c6_sim::Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let concert = Command::Concert { unit };
+    let command = c6_sim::Command::System(SystemCommand::RockBand(concert.clone()));
+    let check = |view: &c6_sim::player_view::PlayerView<'_>, available| {
+        let availability = view.rock_band_availability(&concert);
+        assert_eq!(
+            availability.as_ref(),
+            view.action_space().unwrap().availability(&command)
+        );
+        assert_eq!(
+            matches!(availability, Some(Availability::Conditional { .. })),
+            available
+        );
+        assert_eq!(view.allows(&command).unwrap(), available);
+        assert_eq!(
+            view.rock_band_options(unit).iter().any(|option| {
+                matches!(&option.choices, ActionFamily::RockBand(choices) if choices.contains(&concert))
+            }),
+            available
+        );
+    };
+
+    let view = sim.player_view().unwrap();
+    let public = view
+        .entity_knowledge()
+        .unwrap()
+        .districts
+        .current(district)
+        .unwrap();
+    assert_eq!(public.kind, "spaceport");
+    assert_eq!(public.construction, ConstructionStatus::Complete);
+    assert!(view.is_visible(plot));
+    let band = view.owned_rock_band(unit).unwrap();
+    assert_eq!(band.promotions, [Promotion::SurfBand].into());
+    assert_eq!(band.level, 3);
+    assert_eq!(band.album_sales, 200);
+    assert_eq!(band.performed, [PlotId(112)].into());
+    check(&view, false);
+    assert_eq!(
+        sim.validate(actor, &command).unwrap_err(),
+        c6_sim::engine::Error::Invalid("no eligible foreign concert venue".into())
+    );
+
+    {
+        let mut session = sim.decision_session();
+        session
+            .execute(
+                actor,
+                c6_sim::Command::System(SystemCommand::RockBand(Command::Name {
+                    unit,
+                    name: "The Asteroids".into(),
+                })),
+            )
+            .unwrap();
+        check(&session.player_view().unwrap(), false);
+    }
+
+    let published = sim.game.systems.entity_knowledge.clone();
+    sim.game.systems.entity_knowledge = Default::default();
+    check(&sim.player_view().unwrap(), true);
+    sim.game.systems.entity_knowledge = published;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&plot);
+    check(&sim.player_view().unwrap(), true);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(plot);
+
+    let mut edited = (*sim.rules).clone();
+    edited.buildings.get_mut("amphitheater").unwrap().district = "spaceport".into();
+    let stock = std::mem::replace(&mut sim.rules, edited.into());
+    check(&sim.player_view().unwrap(), true);
+    let mut authored = (*stock).clone();
+    authored.id = "authored-rock-band-test".into();
+    sim.rules = authored.into();
+    check(&sim.player_view().unwrap(), true);
+    sim.rules = stock;
+
+    sim.game
+        .systems
+        .culture
+        .rock_bands
+        .bands
+        .get_mut(&unit)
+        .unwrap()
+        .promotions = [Promotion::SpaceRock].into();
+    check(&sim.player_view().unwrap(), true);
+    assert!(sim.validate(actor, &command).is_ok());
+
+    sim.game
+        .players
+        .get_mut(host)
+        .unwrap()
+        .policies
+        .insert("music_censorship".into());
+    check(&sim.player_view().unwrap(), true);
+    assert!(sim.validate(actor, &command).is_err());
+    sim.game
+        .players
+        .get_mut(host)
+        .unwrap()
+        .policies
+        .remove("music_censorship");
+
+    sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Placed;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    check(&sim.player_view().unwrap(), false);
+    let venue = sim.game.districts.get_mut(district).unwrap();
+    venue.kind = "theater_square".into();
+    venue.construction = ConstructionStatus::Complete;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    check(&sim.player_view().unwrap(), true);
+    assert!(sim.validate(actor, &command).is_err());
+    sim.game
+        .districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("amphitheater".into());
+    check(&sim.player_view().unwrap(), true);
+    assert!(sim.validate(actor, &command).is_ok());
+
+    sim.game.districts.remove(district);
+    sim.game
+        .cities
+        .get_mut(foreign)
+        .unwrap()
+        .districts
+        .retain(|&id| id != district);
+    sim.game.board.get_mut(plot).unwrap().district = None;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    check(&sim.player_view().unwrap(), false);
+    sim.game
+        .systems
+        .culture
+        .rock_bands
+        .bands
+        .get_mut(&unit)
+        .unwrap()
+        .promotions = [Promotion::MusicFestival].into();
+    check(&sim.player_view().unwrap(), true);
+    assert!(sim.validate(actor, &command).is_err());
+    sim.game.systems.culture.parks.push(culture::Park {
+        city: foreign,
+        plots: [plot, PlotId(112), PlotId(113), PlotId(114)],
+    });
+    check(&sim.player_view().unwrap(), true);
+    assert!(sim.validate(actor, &command).is_ok());
+
+    sim.game.units.get_mut(unit).unwrap().kind = "builder".into();
+    assert!(sim.player_view().unwrap().owned_rock_band(unit).is_none());
+}
+
+#[test]
 fn rock_band_decisions_rng_venue_and_retirement() {
     use c6_sim::{action_space::ActionFamily, congress::VotingSession};
 
@@ -1961,6 +2173,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         rock_bands::PROMOTIONS
     );
     assert!(view.rock_band_options(unit).is_empty());
+    assert_eq!(view.owned_rock_band(unit).unwrap().offered, sampled);
     sim.game.phase = Phase::Decisions;
 
     let view = sim.player_view().unwrap();
@@ -1986,6 +2199,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     sim.game.active_player = host;
     let rival_view = sim.player_view().unwrap();
     assert!(rival_view.is_visible(plot));
+    assert!(rival_view.owned_rock_band(unit).is_none());
     assert!(
         rival_view
             .pending_rock_band_promotion_choices(unit)
@@ -2064,6 +2278,10 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         .insert("music_censorship".into());
     for sim in [&engine, &censored] {
         let view = sim.player_view().unwrap();
+        assert_eq!(
+            view.owned_rock_band(unit).unwrap().promotions,
+            [Promotion::GlamRock].into()
+        );
         let named = view.action_space().unwrap();
         assert_eq!(
             view.rock_band_availability(&concert).as_ref(),

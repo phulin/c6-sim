@@ -2,7 +2,7 @@
 mod decisions;
 use crate::{culture, ids::*, model::*, rules::*};
 pub use decisions::DecisionScope;
-pub(crate) use decisions::{Decisions, concert_availability};
+pub(crate) use decisions::{Decisions, concert_availability, owned_band};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -173,12 +173,7 @@ pub fn venue(rules: &Ruleset, game: &Game, unit: UnitId) -> Option<Venue> {
 fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> {
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let plot = game.board.get(u.plot)?;
-    if stock
-        && (plot.city.is_some()
-            || plot.terrain == Terrain::Mountain
-            || crate::query::is_water(plot) && !crate::query::is_navigable_water(plot)
-            || !crate::geography::passable(game, u.plot))
-    {
+    if stock && !stock_concert_terrain(plot, || crate::geography::passable(game, u.plot)) {
         return None;
     }
     let target = plot.owner?;
@@ -209,6 +204,50 @@ fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> 
     })
 }
 
+fn stock_concert_terrain(plot: &Plot, natural_wonder_passable: impl FnOnce() -> bool) -> bool {
+    plot.city.is_none()
+        && plot.terrain != Terrain::Mountain
+        && (!crate::query::is_water(plot) || crate::query::is_navigable_water(plot))
+        && natural_wonder_passable()
+}
+
+const STOCK_VENUE_BUILDINGS: [(&str, i32); 13] = [
+    ("amphitheater", 250),
+    ("marae", 250),
+    ("arena", 250),
+    ("tlachtli", 250),
+    ("ferris_wheel", 250),
+    ("shipyard", 500),
+    ("university", 500),
+    ("madrasa", 500),
+    ("navigation_school", 500),
+    ("stadium", 750),
+    ("broadcast_center", 750),
+    ("film_studio", 750),
+    ("aquatics_center", 750),
+];
+
+fn stock_district_venue_bonus(kind: &str, band: &Band) -> (i32, u8) {
+    let has = |promotion| band.promotions.contains(&promotion);
+    match kind {
+        "theater_square" | "acropolis" if has(Promotion::GlamRock) => (0, 2),
+        "entertainment_complex" | "street_carnival" | "hippodrome" if has(Promotion::ArenaRock) => {
+            (0, 2)
+        }
+        "water_park" | "copacabana" if has(Promotion::ReggaeRock) => (0, 2),
+        "campus" | "spaceport" | "seowon" | "observatory" if has(Promotion::SpaceRock) => (500, 1),
+        "harbor" | "royal_navy_dockyard" | "cothon" if has(Promotion::SurfBand) => (500, 1),
+        _ => (0, 0),
+    }
+}
+
+fn seaside_resort_venue(plot: &Plot, band: &Band) -> bool {
+    band.promotions.contains(&Promotion::SurfBand)
+        && plot.improvement.as_ref().is_some_and(|improvement| {
+            improvement.kind == "seaside_resort" && !improvement.pillaged
+        })
+}
+
 fn stock_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> Option<(i32, u8)> {
     let has = |promotion| band.promotions.contains(&promotion);
     let is_wonder = plot
@@ -224,40 +263,13 @@ fn stock_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> Opt
         }
         // Admission checks individual building damage. Installed buildings
         // contribute their own amount even when another venue admits the concert.
-        for (key, amount) in [
-            ("amphitheater", 250),
-            ("marae", 250),
-            ("arena", 250),
-            ("tlachtli", 250),
-            ("ferris_wheel", 250),
-            ("shipyard", 500),
-            ("university", 500),
-            ("madrasa", 500),
-            ("navigation_school", 500),
-            ("stadium", 750),
-            ("broadcast_center", 750),
-            ("film_studio", 750),
-            ("aquatics_center", 750),
-        ] {
+        for (key, amount) in STOCK_VENUE_BUILDINGS {
             if district.buildings.is_installed(key) {
                 tourism += amount;
                 eligible |= district.buildings.is_unpillaged(key);
             }
         }
-        let (district_tourism, district_level) = match district.kind.as_str() {
-            "theater_square" | "acropolis" if has(Promotion::GlamRock) => (0, 2),
-            "entertainment_complex" | "street_carnival" | "hippodrome"
-                if has(Promotion::ArenaRock) =>
-            {
-                (0, 2)
-            }
-            "water_park" | "copacabana" if has(Promotion::ReggaeRock) => (0, 2),
-            "campus" | "spaceport" | "seowon" | "observatory" if has(Promotion::SpaceRock) => {
-                (500, 1)
-            }
-            "harbor" | "royal_navy_dockyard" | "cothon" if has(Promotion::SurfBand) => (500, 1),
-            _ => (0, 0),
-        };
+        let (district_tourism, district_level) = stock_district_venue_bonus(&district.kind, band);
         eligible |= district_tourism > 0 && crate::production::district_operational(district);
         tourism += district_tourism;
         level += district_level;
@@ -275,11 +287,7 @@ fn stock_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> Opt
         tourism += 1000 * i32::from(festival_venues);
         level += festival_venues;
     }
-    if has(Promotion::SurfBand)
-        && plot.improvement.as_ref().is_some_and(|improvement| {
-            improvement.kind == "seaside_resort" && !improvement.pillaged
-        })
-    {
+    if seaside_resort_venue(plot, band) {
         eligible = true;
         tourism += 500;
         level += 1;
@@ -314,11 +322,7 @@ fn authored_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> 
             add(1000, 1);
         }
     }
-    if has(Promotion::SurfBand)
-        && plot
-            .improvement
-            .as_ref()
-            .is_some_and(|i| i.kind == "seaside_resort" && !i.pillaged)
+    if seaside_resort_venue(plot, band)
         && !crate::air::fallout_at(game, at)
         && !crate::environment::flood_at(game, at)
     {

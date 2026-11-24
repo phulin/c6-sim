@@ -4,6 +4,8 @@ use crate::{
         ActionFamily, Availability, BandNameConstraint, Family, RockBandNameOptions,
         RockBandPurchaseOptions,
     },
+    civilization::{ContentKind, is_kind},
+    production::ConstructionStatus,
     query::construction::player::ConstructionView,
 };
 
@@ -15,6 +17,18 @@ pub(crate) const VENUE_UNCONFIRMED: &str =
 pub enum DecisionScope {
     Purchase(CityId),
     Band(UnitId),
+}
+
+pub(crate) fn owned_band(game: &Game, actor: PlayerId, id: UnitId) -> Option<(&Band, &Unit)> {
+    let unit = game
+        .units
+        .get(id)
+        .filter(|unit| unit.owner == actor && unit.kind == "rock_band")?;
+    let band = state(game)
+        .bands
+        .get(&id)
+        .filter(|band| band.owner == actor)?;
+    Some((band, unit))
 }
 
 pub(crate) struct Decisions<'a> {
@@ -45,10 +59,11 @@ impl<'a> Decisions<'a> {
     pub(crate) fn ids(&self) -> impl Iterator<Item = UnitId> + use<'a> {
         let game = self.game;
         let actor = self.actor;
-        state(game).bands.iter().filter_map(move |(&id, band)| {
-            (band.owner == actor && game.units.get(id).is_some_and(|unit| unit.owner == actor))
-                .then_some(id)
-        })
+        state(game)
+            .bands
+            .keys()
+            .copied()
+            .filter(move |&id| owned_band(game, actor, id).is_some())
     }
 
     pub(crate) fn scopes(&self) -> Vec<DecisionScope> {
@@ -75,16 +90,7 @@ impl<'a> Decisions<'a> {
     }
 
     fn band(&self, id: UnitId) -> Option<(&Band, &Unit)> {
-        let band = state(self.game)
-            .bands
-            .get(&id)
-            .filter(|band| band.owner == self.actor)?;
-        let unit = self
-            .game
-            .units
-            .get(id)
-            .filter(|unit| unit.owner == self.actor)?;
-        Some((band, unit))
+        owned_band(self.game, self.actor, id)
     }
 
     fn purchase_enabled(&self) -> bool {
@@ -106,22 +112,76 @@ impl<'a> Decisions<'a> {
                 == Some(false)
     }
 
-    fn known_concert_site(&self, band: &Band, unit: &Unit) -> bool {
+    fn possible_concert_site(&self, band: &Band, unit: &Unit) -> bool {
+        let Some(tile) = self.player.known_plots.get(&unit.plot) else {
+            return false;
+        };
+        let Some(owner) = tile.owner else {
+            return false;
+        };
         concert_readiness(self.rules, unit, band).is_ok()
+            && owner != self.actor
+            && self.player.met.contains(&owner)
             && self
-                .player
-                .known_plots
-                .get(&unit.plot)
-                .and_then(|tile| tile.owner)
-                .is_some_and(|owner| {
-                    owner != self.actor
-                        && self.player.met.contains(&owner)
-                        && self
-                            .game
-                            .players
-                            .get(owner)
-                            .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
-                })
+                .game
+                .players
+                .get(owner)
+                .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+            && (self.rules.id != crate::content::STOCK_RULESET_ID
+                || !self.player.visible.contains(&unit.plot)
+                || self.possible_stock_venue(unit.plot, tile, owner, band))
+    }
+
+    fn possible_stock_venue(
+        &self,
+        plot: PlotId,
+        tile: &Plot,
+        owner: PlayerId,
+        band: &Band,
+    ) -> bool {
+        if !stock_concert_terrain(tile, || {
+            crate::geography::known_natural_wonder_at(self.game, self.actor, plot)
+                .is_none_or(|(_, kind)| crate::geography::definition(kind).passable)
+        }) {
+            return false;
+        }
+        let district = if let Some(id) = tile.district {
+            let Some(district) = self
+                .game
+                .systems
+                .entity_knowledge
+                .for_player(self.actor)
+                .and_then(|knowledge| knowledge.districts.current(id))
+                .filter(|district| district.owner == owner && district.plot == plot)
+            else {
+                return true;
+            };
+            if district.kind == "city_center" {
+                return false;
+            }
+            Some(district)
+        } else {
+            None
+        };
+        // A Music Festival can use a National Park whose designation is undisclosed.
+        tile.wonder.is_some()
+            || seaside_resort_venue(tile, band)
+            || band.promotions.contains(&Promotion::MusicFestival)
+            || district.is_some_and(|district| {
+                (district.construction == ConstructionStatus::Complete
+                    && !district.pillaged
+                    && stock_district_venue_bonus(&district.kind, band).0 > 0)
+                    || STOCK_VENUE_BUILDINGS.iter().any(|(key, _)| {
+                        self.rules.buildings.get(*key).is_some_and(|building| {
+                            is_kind(
+                                self.rules,
+                                ContentKind::District,
+                                &district.kind,
+                                &building.district,
+                            )
+                        })
+                    })
+            })
     }
 
     pub(crate) fn availability(&self, command: &Command) -> Option<Availability> {
@@ -141,7 +201,7 @@ impl<'a> Decisions<'a> {
             }
             Command::Concert { unit } => {
                 let (band, unit) = self.band(*unit)?;
-                self.known_concert_site(band, unit)
+                self.possible_concert_site(band, unit)
                     .then(concert_availability)
             }
         }
@@ -188,7 +248,7 @@ impl<'a> Decisions<'a> {
                 Availability::Known,
             ));
         }
-        if self.known_concert_site(band, unit_state) {
+        if self.possible_concert_site(band, unit_state) {
             choices.push(family(
                 ActionFamily::RockBand(vec![Command::Concert { unit }]),
                 concert_availability(),

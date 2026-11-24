@@ -111,6 +111,7 @@ mod tests {
         let plot = game.units.get(player.units[0]).unwrap().plot;
         let known = player.known_plots.get_mut(&plot).unwrap();
         known.owner = Some(foreign);
+        known.wonder = Some("pyramids".into());
         let mut make_band = |offered| {
             let unit = crate::lifecycle::insert_unit(
                 &mut game,
