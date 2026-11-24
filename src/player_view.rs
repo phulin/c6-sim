@@ -2142,7 +2142,6 @@ mod tests {
         let engineer = |work| TacticalCommand::Engineer { unit: worker, work };
         let orders = assert_residual_tactics(&sim, worker);
         for work in [
-            EngineerWork::Road,
             EngineerWork::Railroad,
             EngineerWork::Fort,
             EngineerWork::MissileSilo,
@@ -2151,6 +2150,7 @@ mod tests {
         ] {
             assert!(orders.contains(&engineer(work)));
         }
+        assert!(!orders.contains(&engineer(EngineerWork::Road)));
         let orders = assert_residual_tactics(&sim, pair);
         assert!(orders.contains(&TacticalCommand::LinkEscort {
             military: pair,

@@ -1,5 +1,10 @@
 use super::*;
-use crate::environment::FIRST_RAILROAD_KEY;
+use crate::{
+    RouteTier,
+    civilization::traits::{Trait, has},
+    content::STOCK_RULESET_ID,
+    environment::FIRST_RAILROAD_KEY,
+};
 use std::collections::VecDeque;
 
 pub(super) fn airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
@@ -39,6 +44,112 @@ enum Effect {
 struct RailroadCost {
     iron: i32,
     coal: i32,
+}
+
+impl RailroadCost {
+    const STANDARD: Self = Self { iron: 1, coal: 1 };
+
+    fn affordable(&self, player: &Player) -> bool {
+        player.available_resource("iron") >= self.iron
+            && player.available_resource("coal") >= self.coal
+    }
+}
+
+fn is_stock_route(rules: &Ruleset, work: &EngineerWork) -> bool {
+    rules.id == STOCK_RULESET_ID && matches!(work, EngineerWork::Road | EngineerWork::Railroad)
+}
+
+fn route_work(tier: RouteTier) -> EngineerWork {
+    match tier {
+        RouteTier::Railroad => EngineerWork::Railroad,
+        _ => EngineerWork::Road,
+    }
+}
+
+pub(super) fn stock_route_order(
+    rules: &Ruleset,
+    player: &Player,
+    unit: &Unit,
+    tile: &Plot,
+    plot_owner: Option<&Player>,
+) -> Option<EngineerWork> {
+    stock_route_tier(rules, player, unit, tile, plot_owner)
+        .ok()
+        .map(route_work)
+}
+
+fn stock_route_tier(
+    rules: &Ruleset,
+    player: &Player,
+    unit: &Unit,
+    tile: &Plot,
+    plot_owner: Option<&Player>,
+) -> Result<RouteTier, &'static str> {
+    if unit.kind != "military_engineer" || unit.hp <= 0 {
+        return Err("a live Military Engineer is required to build a route");
+    }
+    if matches!(tile.terrain, Terrain::Coast | Terrain::Ocean) {
+        return Err("routes require a land tile");
+    }
+    // Choose the placement tier before checking its costs.
+    let mut tier = RouteTier::for_era(player.era);
+    if player.technologies.contains("steam_power") {
+        tier = RouteTier::Railroad;
+    } else if plot_owner.is_some_and(|owner| has(rules, owner, Trait::Satrapies)) {
+        tier = match tier {
+            RouteTier::Ancient => RouteTier::Classical,
+            RouteTier::Classical => RouteTier::Industrial,
+            RouteTier::Industrial => RouteTier::Modern,
+            _ => tier,
+        };
+    }
+    if tile.road >= tier {
+        return Err("this tile already has a route of the available tier or better");
+    }
+    if tier == RouteTier::Railroad {
+        if !RailroadCost::STANDARD.affordable(player) {
+            return Err("building a Railroad requires 1 Iron and 1 Coal");
+        }
+    } else if unit.charges == 0 {
+        return Err("building a Road requires a build charge");
+    }
+    Ok(tier)
+}
+
+fn prepare_stock_route(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+    unit: UnitId,
+    work: &EngineerWork,
+) -> Result<Plan, &'static str> {
+    let u = game
+        .units
+        .get(unit)
+        .filter(|u| u.owner == actor)
+        .ok_or("building a route requires an owned Military Engineer")?;
+    // Movement gates the Unit Panel. The operation itself can start with zero.
+    let tile = game
+        .board
+        .get(u.plot)
+        .ok_or("the Military Engineer has no tile")?;
+    let owner = tile.owner.and_then(|id| game.players.get(id));
+    let tier = stock_route_tier(rules, player, u, tile, owner)?;
+    if *work != route_work(tier) {
+        return Err("use the currently available Road or Railroad order");
+    }
+    let railroad = tier == RouteTier::Railroad;
+    Ok(Plan {
+        actor,
+        unit,
+        plot: u.plot,
+        charge_cost: u32::from(!railroad),
+        effect: Effect::Route {
+            tier,
+            railroad_cost: railroad.then_some(RailroadCost::STANDARD),
+        },
+    })
 }
 
 pub(super) fn contribution_site(
@@ -92,11 +203,28 @@ pub(crate) fn prepare(
     work: &EngineerWork,
 ) -> Result<Plan, String> {
     let player = command_player(game, actor)?;
-    prepare_for_player(rules, game, actor, player, unit, work)
+    if is_stock_route(rules, work) {
+        return prepare_stock_route(rules, game, actor, player, unit, work).map_err(str::to_owned);
+    }
+    prepare_site_work(rules, game, actor, player, unit, work)
         .ok_or_else(|| "tactical prerequisites unmet".into())
 }
 
 pub(super) fn prepare_for_player(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+    unit: UnitId,
+    work: &EngineerWork,
+) -> Option<Plan> {
+    if is_stock_route(rules, work) {
+        return prepare_stock_route(rules, game, actor, player, unit, work).ok();
+    }
+    prepare_site_work(rules, game, actor, player, unit, work)
+}
+
+fn prepare_site_work(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
@@ -169,10 +297,8 @@ pub(super) fn prepare_for_player(
                 && t.road != crate::RouteTier::Railroad
                 && tech("steam_power") =>
         {
-            let cost = RailroadCost { iron: 1, coal: 1 };
-            if player.available_resource("iron") < cost.iron
-                || player.available_resource("coal") < cost.coal
-            {
+            let cost = RailroadCost::STANDARD;
+            if !cost.affordable(player) {
                 return None;
             }
             Effect::Route {
@@ -317,6 +443,25 @@ fn new_railroad_connection(game: &Game, actor: PlayerId, built: PlotId) -> Optio
     None
 }
 
+fn settle_stock_route(rules: &Ruleset, game: &mut Game, id: UnitId, charge_cost: u32) {
+    let engineer = game.units.get_mut(id).unwrap();
+    engineer.charges -= charge_cost;
+    engineer.standing_order = if engineer.movement.is_empty() {
+        StandingOrder::Hold
+    } else {
+        StandingOrder::None
+    };
+    if engineer.charges == 0 {
+        crate::lifecycle::retire_stock_worker(rules, game, id);
+        return;
+    }
+    if engineer.activity == UnitActivity::Idle {
+        engineer.activity = UnitActivity::Active;
+    }
+    // The linked formation derives its pace from the members' raw Movement.
+    engineer.movement = crate::MovementPoints::ZERO;
+}
+
 impl Plan {
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
         let Self {
@@ -326,6 +471,7 @@ impl Plan {
             charge_cost,
             effect,
         } = self;
+        let stock_route = rules.id == STOCK_RULESET_ID && matches!(effect, Effect::Route { .. });
         match &effect {
             Effect::Contribute { city, credit } => {
                 crate::production::add(rules, game, *city, *credit)
@@ -342,9 +488,16 @@ impl Plan {
                     crate::unit_economy::spend_available(p, "coal", cost.coal)
                         .expect("railroad coal was available");
                     crate::resources::note_resource_owner_change(game, actor);
+                    if stock_route {
+                        crate::environment::record_resource_burn(game, actor, "iron", cost.iron);
+                    }
                     crate::environment::record_resource_burn(game, actor, "coal", cost.coal);
                 }
-                game.board.get_mut(plot).unwrap().upgrade_route(*tier);
+                let tile = game.board.get_mut(plot).unwrap();
+                tile.upgrade_route(*tier);
+                if stock_route {
+                    tile.route_pillaged = false;
+                }
                 if railroad_cost.is_some()
                     && let Some(city) = new_railroad_connection(game, actor, plot)
                 {
@@ -379,12 +532,16 @@ impl Plan {
                 }
             }
         }
-        let engineer = game.units.get_mut(unit).unwrap();
-        engineer.charges -= charge_cost;
-        engineer.mark_activity();
-        engineer.movement = crate::MovementPoints::ZERO;
-        if engineer.charges == 0 {
-            remove_unit(rules, game, unit);
+        if stock_route {
+            settle_stock_route(rules, game, unit, charge_cost);
+        } else {
+            let engineer = game.units.get_mut(unit).unwrap();
+            engineer.charges -= charge_cost;
+            engineer.mark_activity();
+            engineer.movement = crate::MovementPoints::ZERO;
+            if engineer.charges == 0 {
+                remove_unit(rules, game, unit);
+            }
         }
         if let Effect::Improvement(_) = effect {
             super::grant_built_improvement_fortification(rules, game, plot);

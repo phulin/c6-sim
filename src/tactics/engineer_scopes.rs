@@ -2,6 +2,7 @@ use super::*;
 
 /// Per-plot work uses charted terrain and the local worker placement grant.
 pub(super) fn site_work<'a>(
+    stock: bool,
     player: &Player,
     unit: &Unit,
     tile: &Plot,
@@ -15,15 +16,17 @@ pub(super) fn site_work<'a>(
         Terrain::Coast | Terrain::Ocean | Terrain::Mountain
     );
     if land && tile.owner.is_none_or(|p| p == unit.owner) {
-        if unit.charges > 0 && !tile.road.exists() {
-            work.push(EngineerWork::Road);
-        }
-        if tile.road != crate::RouteTier::Railroad
-            && player.technologies.contains("steam_power")
-            && player.available_resource("iron") > 0
-            && player.available_resource("coal") > 0
-        {
-            work.push(EngineerWork::Railroad);
+        if !stock {
+            if unit.charges > 0 && !tile.road.exists() {
+                work.push(EngineerWork::Road);
+            }
+            if tile.road != crate::RouteTier::Railroad
+                && player.technologies.contains("steam_power")
+                && player.available_resource("iron") > 0
+                && player.available_resource("coal") > 0
+            {
+                work.push(EngineerWork::Railroad);
+            }
         }
         if unit.charges > 0
             && tile.city.is_none()

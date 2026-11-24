@@ -5,16 +5,21 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use c6_sim::{
     Command, MovementPoints, RouteTier, Simulator,
+    action_space::ActionFamily,
     civilization::actions,
     engine,
     environment::{Event, HistoricMoment},
     hex::{Board, Hex},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{City, District, Era, Game, Plot, Terrain, Unit, VictoryConditions, VictoryKind},
+    model::{
+        City, District, Era, Game, Improvement, Plot, StandingOrder, Terrain, Unit,
+        VictoryConditions, VictoryKind,
+    },
     rules::Ruleset,
     setup::{GameConfig, StartEra, new_game},
     systems::SystemCommand,
-    tactics::{self, EngineerWork, PillageTarget},
+    tactics::{self, EngineerWork},
+    visibility::refresh_visibility,
 };
 
 const A: PlayerId = PlayerId(0);
@@ -246,7 +251,6 @@ fn railroad_wrap_uses_contiguous_operational_track_and_preserves_construction_co
     let first = city(&mut sim.game, A, 1, 4);
     city(&mut sim.game, A, -4, 4);
     place_track(&mut sim.game, 0, 4);
-    place_track(&mut sim.game, -3, 4);
     let near_seam = place_track(&mut sim.game, -2, 4);
     near_seam.road = RouteTier::Modern;
     near_seam.route_pillaged = true;
@@ -266,23 +270,16 @@ fn railroad_wrap_uses_contiguous_operational_track_and_preserves_construction_co
     assert!(moments(&sim.game, A).is_empty());
 
     let tile = plot(&sim.game, -2, 4);
-    assert!(sim.game.board.get(tile).unwrap().route_pillaged);
-    sim.game.board.get_mut(tile).unwrap().owner = Some(A);
-    let repairer = unit(&mut sim.game, A, "builder", tile);
-    sim.execute(
-        A,
-        tactics_command(tactics::Command::Repair {
-            unit: repairer,
-            target: PillageTarget::Route,
-        }),
-    )
-    .unwrap();
-    assert!(!sim.game.board.get(tile).unwrap().route_pillaged);
+    assert_eq!(
+        sim.game.board.get(tile).unwrap().operational_route(),
+        RouteTier::Railroad
+    );
     build_rail(&mut sim, A, -1, 5);
     assert!(moments(&sim.game, A).is_empty());
 
     // The only new pair on this construction reaches across the seam.
     sim.game.board.get_mut(tile).unwrap().route_pillaged = true;
+    place_track(&mut sim.game, -3, 4);
     place_track(&mut sim.game, -2, 3);
     let score = sim.game.players.get(A).unwrap().era_score;
     let engineer = build_rail(&mut sim, A, -1, 3);
@@ -376,4 +373,222 @@ fn a_parallel_line_does_not_recreate_a_pair_that_was_already_connected() {
     );
     assert_eq!(sim.snapshot_json().unwrap(), before);
     assert_eq!(sim.game.board.get(tile).unwrap().road, RouteTier::Railroad);
+}
+
+fn route_orders(sim: &Simulator, engineer: UnitId) -> Vec<EngineerWork> {
+    sim.player_view()
+        .unwrap()
+        .tactical_options(engineer)
+        .into_iter()
+        .filter_map(|family| match family.choices {
+            ActionFamily::Tactics(orders) => Some(orders),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|order| match order {
+            tactics::Command::Engineer {
+                work: work @ (EngineerWork::Road | EngineerWork::Railroad),
+                ..
+            } => Some(work),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn stock_build_route_selects_railroad_before_testing_affordability() {
+    let mut sim = fixture(false);
+    let tile = plot(&sim.game, 5, 4);
+    let engineer = unit(&mut sim.game, A, "military_engineer", tile);
+    sim.game.board.get_mut(tile).unwrap().owner = Some(B);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .reserved_resources
+        .insert("iron".into(), 10);
+    let road = work(engineer, EngineerWork::Road);
+    let railroad = work(engineer, EngineerWork::Railroad);
+    let before = sim.snapshot_json().unwrap();
+    assert!(route_orders(&sim, engineer).is_empty());
+    for command in [&road, &railroad] {
+        assert!(!sim.player_view().unwrap().allows(command).unwrap());
+        assert!(sim.execute(A, command.clone()).is_err());
+    }
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    sim.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .reserved_resources
+        .insert("iron".into(), 9);
+    assert_eq!(route_orders(&sim, engineer), [EngineerWork::Railroad]);
+    assert!(!sim.player_view().unwrap().allows(&road).unwrap());
+    assert!(sim.player_view().unwrap().allows(&railroad).unwrap());
+    assert!(sim.validate(A, &road).is_err());
+    sim.game.units.get_mut(engineer).unwrap().movement = MovementPoints::ZERO;
+    assert!(route_orders(&sim, engineer).is_empty());
+    sim.execute(A, railroad.clone()).unwrap();
+    let player = sim.game.players.get(A).unwrap();
+    assert_eq!(player.available_resource("iron"), 0);
+    assert_eq!(player.available_resource("coal"), 9);
+    assert_eq!(sim.game.world.co2, 3280);
+    let unit = sim.game.units.get_mut(engineer).unwrap();
+    assert_eq!(unit.charges, 1);
+    assert_eq!(unit.movement, MovementPoints::ZERO);
+    assert_eq!(unit.standing_order, StandingOrder::Hold);
+
+    unit.movement = MovementPoints::ONE;
+    sim.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .reserved_resources
+        .remove("iron");
+    sim.game.board.get_mut(tile).unwrap().route_pillaged = true;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(route_orders(&sim, engineer).is_empty());
+    assert!(sim.execute(A, railroad).is_err());
+    assert!(sim.game.board.get(tile).unwrap().route_pillaged);
+}
+
+#[test]
+fn stock_road_uses_the_engineers_era_and_the_visible_tile_owners_satrapies() {
+    let mut sim = fixture(false);
+    let tile = plot(&sim.game, 5, 4);
+    let engineer = unit(&mut sim.game, A, "military_engineer", tile);
+    let escort = unit(&mut sim.game, A, "warrior", tile);
+    sim.execute(
+        A,
+        tactics_command(tactics::Command::LinkEscort {
+            military: escort,
+            civilian: engineer,
+        }),
+    )
+    .unwrap();
+    sim.game.board.get_mut(tile).unwrap().owner = Some(B);
+    let player = sim.game.players.get_mut(A).unwrap();
+    player.era = Era::Renaissance;
+    player.technologies.remove("steam_power");
+    let player = sim.game.players.get_mut(B).unwrap();
+    player.era = Era::Modern;
+    player.civilization = "persia".into();
+    player.leader = "cyrus".into();
+    let site = sim.game.board.get_mut(tile).unwrap();
+    site.road = RouteTier::Classical;
+    site.route_pillaged = true;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let player = sim.game.players.get_mut(A).unwrap();
+    player.met.remove(&B);
+    player.visible.remove(&tile);
+    let road = work(engineer, EngineerWork::Road);
+    assert!(route_orders(&sim, engineer).is_empty());
+    assert!(sim.validate(A, &road).is_ok());
+
+    sim.game.players.get_mut(A).unwrap().visible.insert(tile);
+    assert_eq!(route_orders(&sim, engineer), [EngineerWork::Road]);
+    let view = sim.player_view().unwrap();
+    assert!(view.known_player(B).is_none());
+    assert!(view.allows(&road).unwrap());
+    let state = sim.game.units.get_mut(engineer).unwrap();
+    state.movement = MovementPoints::ZERO;
+    let queued_move = StandingOrder::MoveTo {
+        destination: plot(&sim.game, 6, 4),
+        allow_attack: false,
+    };
+    let escort_state = sim.game.units.get_mut(escort).unwrap();
+    escort_state.standing_order = queued_move;
+    let escort_movement = escort_state.movement;
+    assert!(route_orders(&sim, engineer).is_empty());
+    assert!(!sim.player_view().unwrap().allows(&road).unwrap());
+    sim.execute(A, road).unwrap();
+    assert_eq!(
+        sim.game.board.get(tile).unwrap().operational_route(),
+        RouteTier::Industrial
+    );
+    assert!(!sim.game.units.contains(engineer));
+    assert!(!sim.game.players.get(A).unwrap().units.contains(&engineer));
+    let escort_state = sim.game.units.get(escort).unwrap();
+    assert_eq!(escort_state.movement, escort_movement);
+    assert_eq!(escort_state.standing_order, queued_move);
+    assert!(tactics::escort(&sim.game, escort).is_none());
+    let units = serde_json::to_value(&sim.game.units).unwrap();
+    let held = &units["owner_rosters"]["0"]["slots"][0];
+    assert_eq!(held["id"], serde_json::json!(engineer));
+    assert_eq!(held["unit"]["kind"], "military_engineer");
+    assert_eq!(held["unit"]["charges"], 0);
+}
+
+#[test]
+fn stock_railroad_on_a_mountain_tunnel_preserves_its_escorts_raw_movement() {
+    let mut sim = fixture(false);
+    let tile = plot(&sim.game, 5, 4);
+    let engineer = unit(&mut sim.game, A, "military_engineer", tile);
+    let escort = unit(&mut sim.game, A, "warrior", tile);
+    let site = sim.game.board.get_mut(tile).unwrap();
+    site.terrain = Terrain::Mountain;
+    site.improvement = Some(Improvement {
+        kind: "mountain_tunnel".into(),
+        pillaged: false,
+    });
+    sim.execute(
+        A,
+        tactics_command(tactics::Command::LinkEscort {
+            military: escort,
+            civilian: engineer,
+        }),
+    )
+    .unwrap();
+    sim.game.units.get_mut(engineer).unwrap().fortified_turns = 1;
+    let escort_movement = sim.game.units.get(escort).unwrap().movement;
+    assert!(!escort_movement.is_empty());
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    let railroad = work(engineer, EngineerWork::Railroad);
+    assert_eq!(route_orders(&sim, engineer), [EngineerWork::Railroad]);
+    sim.execute(A, railroad).unwrap();
+    assert_eq!(
+        sim.game.board.get(tile).unwrap().operational_route(),
+        RouteTier::Railroad
+    );
+    assert_eq!(
+        sim.game.units.get(escort).unwrap().movement,
+        escort_movement
+    );
+    assert_eq!(
+        tactics::reciprocal_escort(&sim.rules, &sim.game, engineer),
+        Some(escort)
+    );
+    let engineer = sim.game.units.get(engineer).unwrap();
+    assert_eq!(engineer.movement, MovementPoints::ZERO);
+    assert_eq!(engineer.standing_order, StandingOrder::None);
+    assert_eq!(engineer.fortified_turns, 1);
+}
+
+#[test]
+fn authored_engineers_can_choose_road_or_railroad_after_steam_power() {
+    let mut sim = fixture(false);
+    Arc::make_mut(&mut sim.rules).id = "authored-engineer-routes".into();
+    let tile = plot(&sim.game, 5, 4);
+    let engineer = unit(&mut sim.game, A, "military_engineer", tile);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(
+        route_orders(&sim, engineer),
+        [EngineerWork::Road, EngineerWork::Railroad]
+    );
+    let era = sim.game.players.get(A).unwrap().era;
+    sim.execute(A, work(engineer, EngineerWork::Road)).unwrap();
+    assert_eq!(
+        sim.game.board.get(tile).unwrap().road,
+        RouteTier::for_era(era)
+    );
+    assert_eq!(
+        sim.game.players.get(A).unwrap().available_resource("iron"),
+        10
+    );
+    assert!(!sim.game.units.contains(engineer));
+    let units = serde_json::to_value(&sim.game.units).unwrap();
+    assert!(units["owner_rosters"]["0"]["slots"][0].is_null());
 }

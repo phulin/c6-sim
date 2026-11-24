@@ -128,7 +128,7 @@ pub(crate) fn apply(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<String>
         ChargeUse::SpendMovement => unit.movement = MovementPoints::ZERO,
         ChargeUse::KeepMovement => {}
         ChargeUse::Retire => {
-            crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, plan.unit);
+            crate::lifecycle::retire_stock_worker(rules, game, plan.unit);
         }
         ChargeUse::Authored => unreachable!("authored charge use settled separately"),
     }

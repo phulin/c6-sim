@@ -162,6 +162,7 @@ fn civilian(rules: &Ruleset, u: &Unit) -> bool {
 }
 mod escorts;
 pub(crate) use escorts::Plan as EscortPlan;
+pub(crate) use escorts::unlink as unlink_escort;
 pub(crate) use escorts::{
     EscortGroup, active_group as active_escort, compatible_members as compatible_escort_members,
     group_from as escort_group_from, lends_movement as grants_escort_movement,

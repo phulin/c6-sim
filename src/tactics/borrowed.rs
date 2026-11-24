@@ -110,7 +110,8 @@ impl<'a> Orders<'a> {
             return false;
         }
         if crate::civilization::complete::can_coastal_raid(self.rules, self.game, id)
-            || unit.kind == "military_engineer" && !unit.embarked
+            || unit.kind == "military_engineer"
+                && (self.rules.id == crate::content::STOCK_RULESET_ID || !unit.embarked)
             || def.class == UnitClass::GiantDeathRobot
                 && self.player.technologies.contains("cybernetics")
             || def.can_paradrop
@@ -344,11 +345,32 @@ impl<'a> Orders<'a> {
         let Some(tile) = self.player.known_plots.get(&unit.plot) else {
             return Vec::new();
         };
-        if unit.kind != "military_engineer" || unit.embarked {
+        if unit.kind != "military_engineer" {
             return Vec::new();
         }
+        let stock = self.rules.id == crate::content::STOCK_RULESET_ID;
+        let mut work = Vec::new();
+        if stock {
+            let owner = tile
+                .owner
+                .filter(|&id| {
+                    self.visible(unit.plot) || id == self.actor || self.player.met.contains(&id)
+                })
+                .and_then(|id| self.game.players.get(id));
+            work.extend(engineers::stock_route_order(
+                self.rules,
+                self.player,
+                unit,
+                tile,
+                owner,
+            ));
+        }
+        if unit.embarked {
+            return work;
+        }
         let worker = |plot| self.player.known_plots.get(&plot);
-        let mut work = engineer_scopes::site_work(
+        work.extend(engineer_scopes::site_work(
+            stock,
             self.player,
             unit,
             tile,
@@ -359,7 +381,7 @@ impl<'a> Orders<'a> {
                     && !trade::is_active_trader(self.game, id)
                     && crate::engine::workers::unrestricted(self.game, unit.plot)
             },
-        );
+        ));
         if unit.charges == 0 {
             return work;
         }

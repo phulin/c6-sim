@@ -76,6 +76,12 @@ pub(crate) fn remove_unit_with_delayed_owner_slot(rules: &Ruleset, game: &mut Ga
     remove_unit_core(rules, game, unit, held);
 }
 
+/// Retire a stock worker while preserving the remaining escort's queued orders.
+pub(crate) fn retire_stock_worker(rules: &Ruleset, game: &mut Game, unit: UnitId) {
+    crate::tactics::unlink_escort(rules, game, unit);
+    remove_unit_with_delayed_owner_slot(rules, game, unit);
+}
+
 /// Destroy a unit immediately and report any stock defeat triggered by the loss.
 pub(crate) fn destroy_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) -> bool {
     destroy_unit_core(rules, game, unit, None)

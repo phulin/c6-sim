@@ -652,7 +652,7 @@ fn clear_member(game: &mut Game, id: UnitId) {
     state.moved_into_zone_of_control = false;
 }
 
-pub(super) fn unlink(rules: &Ruleset, game: &mut Game, id: UnitId) {
+pub(crate) fn unlink(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(group) = group(game, id) else { return };
     let mut anchor = group.anchor;
     let stock = rules.id == STOCK_RULESET_ID;
