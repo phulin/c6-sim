@@ -1390,6 +1390,75 @@ fn snapshot_preserves_a_land_unit_left_on_a_submerged_coast() {
 }
 
 #[test]
+fn snapshot_preserves_a_great_person_left_on_a_submerged_coast() {
+    use c6_sim::culture::{self, Person, PersonLocation};
+
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    let owner = game.active_player;
+    let plot = game
+        .units
+        .iter()
+        .find_map(|(_, unit)| (unit.owner == owner && unit.kind == "warrior").then_some(unit.plot))
+        .unwrap();
+    for hazard in game.systems.environment.hazards.values_mut() {
+        hazard.lowland = None;
+    }
+    game.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .lowland = Some(1);
+    let movement = c6_sim::MovementPoints::from_whole(2);
+    game.systems.culture.people.push(Person {
+        definition: "zhang_qian".into(),
+        owner,
+        charges: 1,
+        location: PersonLocation::OnMap {
+            plot,
+            movement,
+            embarked: false,
+        },
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+    sim.game.systems.environment.co2_per_point = 1;
+    sim.game.world.co2 = 10;
+    on_round(&rules, &mut sim.game);
+    c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
+
+    let saved = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(rules, &saved).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), saved);
+    let person = &restored.game.systems.culture.people[0];
+    assert_eq!(
+        (person.definition.as_str(), person.owner, person.charges),
+        ("zhang_qian", owner, 1)
+    );
+    assert_eq!(person.on_map(), Some((plot, movement)));
+    assert!(!person.embarked(&restored.game));
+    assert_eq!(
+        restored.game.board.get(plot).unwrap().terrain,
+        Terrain::Coast
+    );
+
+    restored
+        .game
+        .systems
+        .environment
+        .hazards
+        .get_mut(&plot)
+        .unwrap()
+        .submerged = false;
+    assert_eq!(
+        culture::validate_state(&restored.game),
+        ["invalid great person identity or charges"]
+    );
+}
+
+#[test]
 fn stock_coastal_submergence_uses_revealed_alternate_plots_in_hex_order() {
     let rules = Ruleset::stock();
     let mut game = new_game(&rules, GameConfig::default()).unwrap();

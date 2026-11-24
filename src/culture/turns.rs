@@ -278,8 +278,17 @@ pub fn validate_state(game: &Game) -> Vec<String> {
                                         } else if embarked {
                                             crate::query::is_water(tile)
                                         } else {
+                                            // Stock sea rise can leave a land unit in place when
+                                            // the terrain changes to Coast.
                                             !crate::query::is_water(tile)
-                                                || game.world.wonder_sites.get(&plot).is_some_and(|s| s.status == crate::production::ConstructionStatus::Complete && matches!(s.layout, WonderLayout::Bridge {..}))
+                                                || (tile.terrain == Terrain::Coast
+                                                    && game.ruleset_id == STOCK_RULESET_ID
+                                                    && game.systems.environment.hazards.get(&plot)
+                                                        .is_some_and(|hazard| hazard.submerged))
+                                                || game.world.wonder_sites.get(&plot).is_some_and(|site| {
+                                                    site.status == crate::production::ConstructionStatus::Complete
+                                                        && matches!(site.layout, WonderLayout::Bridge { .. })
+                                                })
                                         }
                                     })
                             }
