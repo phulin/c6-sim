@@ -834,7 +834,7 @@ fn stock_foreign_culture_bomb_checks_resident_aircraft_before_rebuilding_airstri
 
     let actor = PlayerId(0);
     let plot = PlotId(1);
-    let (rules, mut base, city, former_city, _) = base_fixture(7);
+    let (rules, mut base, _, former_city, _) = base_fixture(7);
     foreign(&mut base, former_city);
     let tile = base.board.get_mut(plot).unwrap();
     tile.terrain = Terrain::Grassland;
@@ -873,7 +873,10 @@ fn stock_foreign_culture_bomb_checks_resident_aircraft_before_rebuilding_airstri
         .territory
         .insert(plot);
     culture_bomb(&rules, &mut base, actor, PlotId(0), true);
-    assert_eq!(base.systems.air.aircraft[&fighter].base, Base::City(city));
+    assert_eq!(
+        base.systems.air.aircraft[&fighter].base,
+        Base::Airstrip(plot)
+    );
     assert_eq!(base.improvement_owner(plot), Some(actor));
     assert_eq!(
         base.board

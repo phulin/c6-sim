@@ -408,6 +408,100 @@ fn bombing_pillaged_airstrip_defers_evacuation_and_uses_city_order() {
 }
 
 #[test]
+fn culture_bomb_retains_aircraft_paired_to_the_former_airstrip_owner() {
+    use c6_sim::civilization::complete::culture_bomb;
+
+    let (rules, mut game, _) = fixture();
+    let actor = PlayerId(0);
+    let former_owner = PlayerId(1);
+    let [trigger, strip, patrol] = [PlotId(2), PlotId(3), PlotId(5)];
+    let recipient = game.players.get(actor).unwrap().cities[0];
+    let donor = game.players.get(former_owner).unwrap().cities[0];
+    game.board.get_mut(trigger).unwrap().owner = Some(actor);
+    game.cities
+        .get_mut(recipient)
+        .unwrap()
+        .territory
+        .insert(trigger);
+    improvement(&mut game, strip.0, "airstrip");
+    game.cities.get_mut(donor).unwrap().territory.insert(strip);
+
+    let resident = unit(&mut game, former_owner.0, "fighter", strip.0);
+    let deployed = unit(&mut game, former_owner.0, "fighter", strip.0);
+    air::reconcile(&rules, &mut game);
+    game.units.get_mut(deployed).unwrap().plot = patrol;
+    game.systems.air.aircraft.get_mut(&deployed).unwrap().patrol = Some(patrol);
+    game.units.get_mut(resident).unwrap().standing_order = StandingOrder::Hold;
+    game.units.get_mut(deployed).unwrap().activity = UnitActivity::Attacked;
+
+    culture_bomb(&rules, &mut game, actor, trigger, true);
+    assert_eq!(game.improvement_owner(strip), Some(actor));
+    assert!(air::reconcile(&rules, &mut game).is_empty());
+    air::validate_state(&rules, &game).unwrap();
+    let mut game: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+    air::on_player_turn(&rules, &mut game, former_owner);
+    for (id, station, operation) in [(resident, strip, None), (deployed, patrol, Some(patrol))] {
+        assert_eq!(game.units.get(id).unwrap().plot, station);
+        assert_eq!(
+            game.systems.air.aircraft[&id],
+            air::Aircraft {
+                base: Base::Airstrip(strip),
+                patrol: operation,
+            }
+        );
+    }
+    assert_eq!(
+        game.units.get(resident).unwrap().standing_order,
+        StandingOrder::Hold
+    );
+    assert_eq!(
+        game.units.get(deployed).unwrap().activity,
+        UnitActivity::Attacked
+    );
+    assert!(
+        air::validate(
+            &rules,
+            &game,
+            former_owner,
+            &Command::ReturnToBase { unit: deployed }
+        )
+        .is_err()
+    );
+
+    let replacements: [_; 3] =
+        std::array::from_fn(|_| unit(&mut game, actor.0, "fighter", strip.0));
+    assert!(air::reconcile(&rules, &mut game).is_empty());
+    for replacement in replacements {
+        assert_eq!(
+            game.systems.air.aircraft[&replacement].base,
+            Base::Airstrip(strip)
+        );
+    }
+    air::validate_state(&rules, &game).unwrap();
+
+    let worker = unit(&mut game, actor.0, "military_engineer", strip.0);
+    game.units.get_mut(worker).unwrap().charges = 1;
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.execute(
+        actor,
+        engine::Command::RemoveImprovement { builder: worker },
+    )
+    .unwrap();
+    assert!(sim.game.board.get(strip).unwrap().improvement.is_none());
+    assert!(
+        replacements
+            .into_iter()
+            .all(|id| !sim.game.units.contains(id))
+    );
+    assert!(sim.game.units.contains(resident));
+    assert!(sim.game.units.contains(deployed));
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+#[test]
 fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrastructure() {
     use c6_sim::diplomacy::{self, Command as Deal, Terms};
 

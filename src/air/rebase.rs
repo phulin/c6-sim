@@ -1,4 +1,5 @@
 use super::*;
+use crate::hex::Hex;
 
 pub(super) fn stock(rules: &Ruleset) -> bool {
     rules.id == crate::content::STOCK_RULESET_ID
@@ -47,8 +48,110 @@ impl<'a> StockRebase<'a> {
         let mut query = Self::for_aircraft(rules, game, actor, id)?;
         query.origin = origin;
         query.excluded = Some(excluded);
-        let base = query.options(|base| occupancy(game, base)).next()?;
-        Some((base, base_info(rules, game, base)?.1))
+        query.first_forced_destination()
+    }
+
+    pub(super) fn forced_from_position(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        id: UnitId,
+    ) -> Option<(Base, PlotId)> {
+        Self::for_aircraft(rules, game, game.units.get(id)?.owner, id)?.first_forced_destination()
+    }
+
+    fn first_forced_destination(&self) -> Option<(Base, PlotId)> {
+        let occupied = |base| occupancy(self.game, base);
+        let district_blocked = stock_occupied(self.rules, self.game, self.actor, self.origin);
+        let districts = (!district_blocked)
+            .then(|| self.district_candidates())
+            .into_iter()
+            .flatten();
+        let carriers = self
+            .game
+            .units
+            .ids_for_owner_in_slot_order(self.actor)
+            .filter(|&id| self.game.units.get(id).is_some_and(|unit| unit.hp > 0))
+            .map(Base::Carrier);
+        let strips = self
+            .improvement_search_plots()
+            .filter(|plot| self.player.visible.contains(plot))
+            .map(Base::Airstrip);
+        let plot = districts.chain(carriers).chain(strips).find_map(|base| {
+            let info = base_info(self.rules, self.game, base)?;
+            (self.in_range(info.1) && self.can_pair(base, info, info.1, &occupied))
+                .then_some(info.1)
+        })?;
+        // The candidate list ranks plots. Binding starts afresh at the first
+        // plot and can fail, including if a district there is occupied.
+        Some((self.resolve(plot, &occupied)?, plot))
+    }
+
+    fn district_candidates(&self) -> impl Iterator<Item = Base> + '_ {
+        let legacy_city_centers = self.player.cities.iter().copied().filter_map(|id| {
+            let city = self.game.cities.get(id)?;
+            (!city.districts.iter().any(|&district| {
+                self.game
+                    .districts
+                    .get(district)
+                    .is_some_and(|d| d.kind == "city_center")
+            }))
+            .then_some(Base::City(id))
+        });
+        legacy_city_centers.chain(
+            self.game
+                .stock_districts_in_order(self.actor)
+                .into_iter()
+                .filter_map(|site| {
+                    let DistrictSlotSite::District(id) = site else {
+                        return None;
+                    };
+                    let district = self.game.districts.get(id)?;
+                    if !crate::production::district_operational(district) {
+                        return None;
+                    }
+                    match district.kind.as_str() {
+                        "city_center" => Some(Base::City(district.city)),
+                        "aerodrome" => Some(Base::Aerodrome(id)),
+                        _ => None,
+                    }
+                }),
+        )
+    }
+
+    fn improvement_search_plots(&self) -> impl Iterator<Item = PlotId> + '_ {
+        // Visit each corner, then the plots along its side, before opening the next ring.
+        const SIDES: [((i32, i32), (i32, i32)); 6] = [
+            ((0, 1), (-1, 0)),
+            ((-1, 0), (1, -1)),
+            ((1, -1), (0, 1)),
+            ((0, -1), (1, 0)),
+            ((1, 0), (-1, 1)),
+            ((-1, 1), (0, -1)),
+        ];
+        let geometry = self.game.board.geometry();
+        let radius = self.range.min(
+            self.game
+                .board
+                .height
+                .saturating_add(self.game.board.width)
+                .min(i32::MAX as u32),
+        ) as i32;
+        std::iter::once(self.origin).chain(geometry.hex(self.origin).into_iter().flat_map(
+            move |center| {
+                (1..=radius).flat_map(move |radius| {
+                    SIDES
+                        .into_iter()
+                        .flat_map(move |((corner_q, corner_r), (step_q, step_r))| {
+                            (0..radius).filter_map(move |offset| {
+                                geometry.id_at(Hex {
+                                    q: center.q + corner_q * radius + step_q * offset,
+                                    r: center.r + corner_r * radius + step_r * offset,
+                                })
+                            })
+                        })
+                })
+            },
+        ))
     }
 
     fn for_aircraft(
@@ -159,6 +262,12 @@ impl<'a> StockRebase<'a> {
         };
         let district = tile
             .city
+            .filter(|_| {
+                tile.district
+                    .and_then(|id| self.game.districts.get(id))
+                    .filter(|district| district.kind == "city_center")
+                    .is_none_or(crate::production::district_operational)
+            })
             .map(Base::City)
             .or_else(|| tile.district.map(Base::Aerodrome));
         if let Some(base) = district

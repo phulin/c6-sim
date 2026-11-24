@@ -250,24 +250,41 @@ pub(crate) fn relocate(
         }
         _ => None,
     };
-    let mut displaced: BTreeSet<_> = game
-        .units
-        .iter()
-        .filter_map(|(id, unit)| {
-            let owner = game.board.get(unit.plot)?.owner?;
-            (loss.affects(game, unit.plot, owner, unit.owner)
-                && unit.hp > 0
-                && (founding.is_some()
-                    || matches!(loss, AccessLoss::PlotAnnexation(_)) && is_aircraft(rules, unit)
-                    || crate::unit_orders::has_route_domain(rules, unit))
-                && loss.requires_displacement(rules, game, id, unit, owner))
-            .then_some(id)
-        })
-        .collect();
+    let annexed = if let AccessLoss::PlotAnnexation(plot) = loss {
+        crate::air::detach_annexed_airstrip_pairings(game, plot);
+        let layers = founding_layers(rules, game, plot);
+        Some((plot, layers.into_iter().next().unwrap().1))
+    } else {
+        None
+    };
+    let displace = |id, unit: &Unit| {
+        let owner = game.board.get(unit.plot)?.owner?;
+        (loss.affects(game, unit.plot, owner, unit.owner)
+            && unit.hp > 0
+            && (founding.is_some()
+                || annexed.is_some() && is_aircraft(rules, unit)
+                || crate::unit_orders::has_route_domain(rules, unit))
+            && loss.requires_displacement(rules, game, id, unit, owner))
+        .then_some(id)
+    };
+    let mut displaced: BTreeSet<_> = if let Some((_, residents)) = &annexed {
+        residents
+            .iter()
+            .filter_map(|&id| displace(id, game.units.get(id)?))
+            .collect()
+    } else {
+        game.units
+            .iter()
+            .filter_map(|(id, unit)| displace(id, unit))
+            .collect()
+    };
 
     let mut moved_carrier = false;
     let mut individual = BTreeSet::new();
-    while let Some(id) = if let Some(residents) = &founding {
+    while let Some(id) = if let Some(residents) = founding
+        .as_ref()
+        .or_else(|| annexed.as_ref().map(|(_, residents)| residents))
+    {
         residents.iter().copied().find(|id| displaced.remove(id))
     } else {
         displaced.pop_first()
@@ -277,24 +294,28 @@ pub(crate) fn relocate(
         };
         let origin = unit.plot;
         let owner = unit.owner;
-        if matches!(
-            loss,
-            AccessLoss::CityFounding { .. } | AccessLoss::PlotAnnexation(_)
-        ) && is_aircraft(rules, unit)
-        {
-            let messages = if founding.is_some() {
-                (
-                    "An aircraft was displaced by city founding",
-                    "An aircraft was lost during city founding",
-                )
-            } else {
-                (
-                    "An aircraft was displaced after a tile was annexed",
-                    "An aircraft was lost after a tile was annexed",
-                )
-            };
-            relocate_aircraft(rules, game, id, messages, events);
-            continue;
+        if is_aircraft(rules, unit) {
+            if let Some((plot, _)) = annexed {
+                if occupied_plot(game, id, unit) == plot
+                    && !stock_aircraft_placement_valid(rules, game, id, plot)
+                {
+                    crate::air::relocate_annexed_aircraft(rules, game, id, events);
+                }
+                continue;
+            }
+            if founding.is_some() {
+                relocate_aircraft(
+                    rules,
+                    game,
+                    id,
+                    (
+                        "An aircraft was displaced by city founding",
+                        "An aircraft was lost during city founding",
+                    ),
+                    events,
+                );
+                continue;
+            }
         }
         if founding.is_some() && legal_landing(rules, game, &loss, id, origin).is_some() {
             continue;
@@ -728,6 +749,59 @@ fn is_aircraft(rules: &Ruleset, unit: &Unit) -> bool {
         .is_some_and(|def| def.domain == Domain::Air)
 }
 
+pub(crate) fn stock_aircraft_placement_valid(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    plot: PlotId,
+) -> bool {
+    let (Some(unit), Some(tile), Some(capabilities)) = (
+        game.units.get(id),
+        game.board.get(plot),
+        query::movement_capabilities(rules, game, id),
+    ) else {
+        return false;
+    };
+    if !query::terrain_entry_allowed(&capabilities, tile) || !crate::geography::passable(game, plot)
+    {
+        return false;
+    }
+    let foreign =
+        |owner| owner != unit.owner && game.players.get(owner).is_some_and(|player| player.alive);
+    if game.units.iter().any(|(other, occupant)| {
+        occupied_plot(game, other, occupant) == plot
+            && occupant.hp > 0
+            && foreign(occupant.owner)
+            && founding_layer(&occupant.kind) == FoundingLayer::Main
+    }) || game.systems.culture.people.iter().any(|person| {
+        foreign(person.owner)
+            && person.charges > 0
+            && person
+                .on_map()
+                .is_some_and(|(resident, _)| resident == plot)
+    }) {
+        return false;
+    }
+    let Some(owner) = tile.owner.filter(|&owner| owner != unit.owner) else {
+        return true;
+    };
+    let district = query::movement::defensible_district_on_tile(rules, game, tile);
+    if crate::systems::is_at_war(game, unit.owner, owner) {
+        return tile.city.is_none()
+            && !district.is_some_and(crate::production::district_operational);
+    }
+    if tile
+        .city
+        .or_else(|| district.map(|district| district.city))
+        .and_then(|city| game.cities.get(city))
+        .is_some_and(|city| tactics::historical_district_base_strength(game, city) > 0)
+    {
+        return false;
+    }
+    territorial_entry_allowed(rules, game, id, tile.owner)
+        || crate::diplomacy::alliance(game, owner, unit.owner).is_some()
+}
+
 fn relocate_aircraft(
     rules: &Ruleset,
     game: &mut Game,
@@ -1014,7 +1088,7 @@ mod tests {
         content::stock_ruleset,
         diplomacy::{Terms, Treaty, has_open_borders},
         hex::Board,
-        model::{City, Improvement, Plot, StandingOrder, Terrain, World},
+        model::{City, District, Improvement, Plot, StandingOrder, Terrain, World},
         setup::{GameConfig, new_game},
     };
 
@@ -1082,6 +1156,208 @@ mod tests {
             visitor: VISITOR,
             cause: StockBorderCause::PeaceTreaty,
         }
+    }
+
+    #[test]
+    fn stock_annex_checks_deployed_aircraft_at_their_physical_plot() {
+        let (rules, mut game) = fixture();
+        let origin = PlotId(2);
+        let elsewhere = PlotId(3);
+        let carrier_plot = PlotId(15);
+        let carrier = unit(&mut game, "aircraft_carrier", carrier_plot);
+        let returning = unit(&mut game, "fighter", origin);
+        let away = unit(&mut game, "fighter", elsewhere);
+        for (id, base, plot) in [
+            (returning, Base::Carrier(carrier), origin),
+            (away, Base::Airstrip(origin), elsewhere),
+        ] {
+            game.systems.air.aircraft.insert(
+                id,
+                Aircraft {
+                    base,
+                    patrol: Some(plot),
+                },
+            );
+        }
+
+        relocate(
+            &rules,
+            &mut game,
+            AccessLoss::PlotAnnexation(origin),
+            &mut Vec::new(),
+        );
+
+        let landed = game.units.get(returning).unwrap();
+        assert_eq!(landed.plot, carrier_plot);
+        assert_eq!(landed.movement, MovementPoints::ONE);
+        assert_eq!(landed.standing_order, StandingOrder::None);
+        assert_eq!(game.systems.air.aircraft[&returning].patrol, None);
+        assert_eq!(game.units.get(away).unwrap().plot, elsewhere);
+        assert_eq!(game.systems.air.aircraft[&away].patrol, Some(elsewhere));
+    }
+
+    #[test]
+    fn stock_annex_loses_aircraft_when_first_rebase_candidate_cannot_bind() {
+        let (rules, mut game) = fixture();
+        let origin = PlotId(2);
+        game.board.get_mut(origin).unwrap().terrain = Terrain::Mountain;
+        game.diplomacy.relation_mut(VISITOR, FORMER_OPPONENT).at_war = true;
+        let blocked = PlotId(6);
+        let refuge = PlotId(4);
+        let add_city_center = |game: &mut Game, plot| {
+            let city = game.cities.insert(City {
+                owner: VISITOR,
+                plot,
+                ..Default::default()
+            });
+            game.players.get_mut(VISITOR).unwrap().cities.push(city);
+            let district = game.insert_district(District {
+                city,
+                plot,
+                kind: "city_center".into(),
+                ..Default::default()
+            });
+            game.cities.get_mut(city).unwrap().districts.push(district);
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.owner = Some(VISITOR);
+            tile.city = Some(city);
+            tile.district = Some(district);
+            (city, district)
+        };
+        let (blocked_city, released) = add_city_center(&mut game, blocked);
+        let (_, usable) = add_city_center(&mut game, refuge);
+        let old = game.districts.get(released).unwrap().clone();
+        game.remove_district(released);
+        let recycled = game.insert_district(old);
+        assert!(usable < recycled);
+        game.cities.get_mut(blocked_city).unwrap().districts = vec![recycled];
+        game.board.get_mut(blocked).unwrap().district = Some(recycled);
+        game.units.insert(Unit {
+            owner: FORMER_OPPONENT,
+            kind: "warrior".into(),
+            plot: blocked,
+            hp: 100,
+            ..Default::default()
+        });
+        let fighter = unit(&mut game, "fighter", origin);
+        let mut events = Vec::new();
+        relocate(
+            &rules,
+            &mut game,
+            AccessLoss::PlotAnnexation(origin),
+            &mut events,
+        );
+
+        assert_eq!(events, ["Air base overrun"]);
+        assert!(!game.units.contains(fighter));
+        assert!(
+            game.units
+                .owner_roster(VISITOR)
+                .any(|(id, slot)| id == fighter && slot.held().is_some())
+        );
+    }
+
+    #[test]
+    fn stock_annex_checks_aircraft_after_the_foreign_ground_unit_leaves() {
+        let (rules, mut game) = fixture();
+        let origin = PlotId(2);
+        game.board.get_mut(origin).unwrap().owner = Some(VISITOR);
+        game.players
+            .get_mut(VISITOR)
+            .unwrap()
+            .civics
+            .insert("early_empire".into());
+        let fighter = unit(&mut game, "fighter", origin);
+        let foreign = game.units.insert(Unit {
+            owner: FORMER_OPPONENT,
+            kind: "warrior".into(),
+            plot: origin,
+            hp: 100,
+            ..Default::default()
+        });
+        game.players
+            .get_mut(FORMER_OPPONENT)
+            .unwrap()
+            .units
+            .push(foreign);
+        assert!(!stock_aircraft_placement_valid(
+            &rules, &game, fighter, origin
+        ));
+        relocate(
+            &rules,
+            &mut game,
+            AccessLoss::PlotAnnexation(origin),
+            &mut Vec::new(),
+        );
+
+        assert_eq!(game.units.get(fighter).unwrap().plot, origin);
+        assert_eq!(
+            game.units.get(fighter).unwrap().standing_order,
+            StandingOrder::Sleep
+        );
+        assert_eq!(game.units.get(foreign).unwrap().plot, PlotId(1));
+    }
+
+    #[test]
+    fn stock_annex_rebases_to_visible_airstrip_in_native_ring_order() {
+        let (rules, mut game) = fixture();
+        game.board = Board::new(
+            12,
+            5,
+            true,
+            Plot {
+                terrain: Terrain::Grassland,
+                ..Default::default()
+            },
+        );
+        let origin = PlotId(27);
+        let geometry = game.board.geometry();
+        let center = geometry.hex(origin).unwrap();
+        let north = geometry
+            .id_at(Hex {
+                q: center.q + 1,
+                r: center.r - 1,
+            })
+            .unwrap();
+        let south = geometry
+            .id_at(Hex {
+                q: center.q,
+                r: center.r + 1,
+            })
+            .unwrap();
+        assert!(north < south);
+        game.board.get_mut(origin).unwrap().owner = Some(FORMER_OPPONENT);
+        for plot in [north, south] {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.owner = Some(VISITOR);
+            tile.improvement = Some(Improvement {
+                kind: "airstrip".into(),
+                pillaged: false,
+            });
+            game.players.get_mut(VISITOR).unwrap().visible.insert(plot);
+        }
+        let fighter = unit(&mut game, "fighter", origin);
+        relocate(
+            &rules,
+            &mut game,
+            AccessLoss::PlotAnnexation(origin),
+            &mut Vec::new(),
+        );
+
+        let landed = game.units.get(fighter).unwrap();
+        assert_eq!(landed.plot, south);
+        assert_eq!(landed.movement, MovementPoints::ZERO);
+        assert_eq!(
+            landed.standing_order,
+            StandingOrder::Waiting {
+                activity: crate::model::WaitingActivity::Heal,
+                operation: None,
+            }
+        );
+        assert_eq!(
+            game.systems.air.aircraft[&fighter].base,
+            Base::Airstrip(south)
+        );
     }
 
     #[test]

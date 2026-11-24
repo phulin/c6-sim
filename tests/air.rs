@@ -713,6 +713,7 @@ fn patrol_reconciles_when_ownership_of_its_tile_changes() {
     air::reconcile(&rules, &mut game);
     assert_eq!(game.systems.air.aircraft[&fighter].patrol, Some(plot));
     game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
+    unit(&mut game, 1, "warrior", plot.0);
     air::validate_state(&rules, &game).unwrap();
     air::reconcile(&rules, &mut game);
     assert_eq!(game.units.get(fighter).unwrap().plot, PlotId(0));

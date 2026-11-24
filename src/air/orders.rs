@@ -347,8 +347,10 @@ impl<'a> Orders<'a> {
         self.occupied_bases
             .get_or_init(|| {
                 let mut occupied = BTreeMap::new();
-                for aircraft in self.game.systems.air.aircraft.values() {
-                    *occupied.entry(aircraft.base).or_default() += 1;
+                for (&id, aircraft) in &self.game.systems.air.aircraft {
+                    if matches_installed_base(self.game, id, aircraft.base) {
+                        *occupied.entry(aircraft.base).or_default() += 1;
+                    }
                 }
                 occupied
             })
@@ -359,10 +361,9 @@ impl<'a> Orders<'a> {
 
     fn can_recall(&self, id: UnitId) -> bool {
         self.facts.owned_unit(id).is_some_and(|unit| unit.hp > 0)
-            && self
-                .facts
-                .aircraft(id)
-                .is_some_and(|plane| plane.patrol.is_some())
+            && self.facts.aircraft(id).is_some_and(|plane| {
+                plane.patrol.is_some() && matches_installed_base(self.game, id, plane.base)
+            })
     }
 
     fn ready_patrol(&self, id: UnitId) -> Option<(PlotId, u32)> {
@@ -372,6 +373,9 @@ impl<'a> Orders<'a> {
             return None;
         }
         let base = self.facts.aircraft(id)?.base;
+        if !matches_installed_base(self.game, id, base) {
+            return None;
+        }
         let home = self.known_base_plot(base)?;
         let neutral =
             matches!(base, Base::Airstrip(plot) if self.player.known_plots[&plot].owner.is_none());
