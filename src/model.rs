@@ -318,9 +318,9 @@ pub struct Player {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Governor {
-    pub kind: Key,
+    pub kind: crate::diplomacy::GovernorIdentity,
     pub city: Option<CityId>,
-    pub promotions: BTreeSet<Key>,
+    pub promotions: crate::diplomacy::GovernorPromotionSet,
     /// Establishment round, or the recovery deadline when unassigned. Stock gameplay uses tenure.
     pub established_turn: u32,
     /// Establishment retained at departure, keyed by city.

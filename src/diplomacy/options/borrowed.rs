@@ -349,7 +349,7 @@ impl<'a> BorrowedDiplomacy<'a> {
             (major
                 && check_governor_leader(&self.player.leader, kind).is_ok()
                 && (self.player.governor_titles > 0
-                    || self.player.governors.iter().any(|g| g.kind == kind.key())))
+                    || self.player.governors.iter().any(|g| g.kind == kind)))
             .then_some(DecisionScope::Governor(kind))
         });
         let peers = self.player.met.iter().copied().flat_map(move |target| {

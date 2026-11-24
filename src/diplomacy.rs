@@ -1021,7 +1021,7 @@ fn amani_host(game: &Game, actor: PlayerId) -> Option<PlayerId> {
         .get(actor)?
         .governors
         .iter()
-        .find(|g| g.kind == "amani")?;
+        .find(|g| g.kind == GovernorKind::Amani)?;
     Some(game.cities.get(governor.city?)?.owner)
 }
 
@@ -1114,7 +1114,7 @@ pub(crate) fn establish_city_state_governors(
         let governor = p.governors.iter().find(|g| {
             p.alive
                 && p.kind == PlayerKind::Major
-                && g.kind == "amani"
+                && g.kind == GovernorKind::Amani
                 && g.established_turn == game.turn
         })?;
         Some(game.cities.get(governor.city?)?.owner)
@@ -1138,7 +1138,7 @@ pub(crate) fn advance_stock_governor_activation(
         let amani = player
             .governors
             .iter()
-            .find(|g| g.kind == GovernorKind::Amani.key() && g.stock_establishment.is_some())?;
+            .find(|g| g.kind == GovernorKind::Amani && g.stock_establishment.is_some())?;
         let city = amani.city?;
         if amani.return_establishment_delay(city, game.turn) != Some(1) {
             return None;
@@ -1182,7 +1182,7 @@ pub(crate) fn neutralize_governors_of_kind(
     };
     let previous = peaceful_suzerains(game, hosts.iter().copied(), game.turn);
     for actor in actors {
-        neutralize_assigned_governor(rules, game, actor, kind.key(), turns);
+        neutralize_assigned_governor(rules, game, actor, kind.into(), turns);
     }
     settle_suzerainty_change(rules, game, previous, events);
     if rules.id == crate::content::STOCK_RULESET_ID {
@@ -1355,7 +1355,7 @@ fn effective_envoys_at(
     turn: u32,
 ) -> u32 {
     let bonus = p.governors.iter().any(|g| {
-        g.kind == "amani"
+        g.kind == GovernorKind::Amani
             && g.is_established(turn)
             && g.city
                 .and_then(|id| game.cities.get(id))
@@ -1371,8 +1371,8 @@ fn effective_envoys_at(
         .saturating_add(bonus);
     if bonus > 0
         && p.governors.iter().any(|g| {
-            g.kind == "amani"
-                && g.promotions.contains("puppeteer")
+            g.kind == GovernorKind::Amani
+                && g.promotions.contains_id(Promotion::Puppeteer)
                 && g.city
                     .and_then(|id| game.cities.get(id))
                     .is_some_and(|c| c.owner == city_state)
@@ -1493,10 +1493,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         let mut seen = std::collections::BTreeSet::new();
         for g in &p.governors {
             validate_governor_promotions(g)?;
-            let kind = GovernorKind::ALL
-                .into_iter()
-                .find(|k| k.key() == g.kind)
-                .ok_or("unknown governor kind")?;
+            let kind = g.kind.known().ok_or("unknown governor kind")?;
             if !seen.insert(kind) {
                 return Err("duplicate governor".into());
             }
@@ -1534,14 +1531,6 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                         return Err("invalid stock governor tenure".into());
                     }
                     validate_governor_memory_city(game, actor, p, kind, city)?;
-                }
-            }
-            for promotion in &g.promotions {
-                if !Promotion::ALL
-                    .iter()
-                    .any(|q| q.key() == promotion && q.kind() == kind)
-                {
-                    return Err("invalid governor promotion".into());
                 }
             }
         }

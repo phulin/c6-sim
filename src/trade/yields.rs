@@ -1,5 +1,6 @@
 use super::*;
 use crate::civilization::{ContentKind, is_kind};
+use crate::diplomacy::{GovernorKind, Promotion};
 use crate::modifier::{TradeRouteContext, TradeRouteEndpoint};
 use crate::ordinary_content::{BuildingEffect, PolicyEffect, TradeScope};
 use crate::yields::Yields;
@@ -303,9 +304,9 @@ fn calculate_origin_yields(
         && game.players.get(b.owner).is_some_and(|p| {
             p.governors.iter().any(|g| {
                 g.city == Some(route.destination)
-                    && g.kind == "magnus"
+                    && g.kind == GovernorKind::Magnus
                     && g.is_established(game.turn)
-                    && g.promotions.contains("surplus_logistics")
+                    && g.promotions.contains_id(Promotion::SurplusLogistics)
             })
         })
     {

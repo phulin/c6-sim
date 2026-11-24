@@ -1147,12 +1147,12 @@ pub fn amani_resource_access(
 ) -> bool {
     game.players.get(actor).is_some_and(|p| {
         p.governors.iter().any(|g| {
-            g.kind == "amani"
+            g.kind == GovernorKind::Amani
                 && g.is_established(game.turn)
-                && g.promotions.contains(if luxury {
-                    "affluence"
+                && g.promotions.contains_id(if luxury {
+                    Promotion::Affluence
                 } else {
-                    "foreign_investor"
+                    Promotion::ForeignInvestor
                 })
                 && g.city
                     .and_then(|id| game.cities.get(id))

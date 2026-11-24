@@ -31,7 +31,7 @@ pub(super) fn governor_admission(
     let governor = player
         .governors
         .iter()
-        .find(|governor| governor.kind == kind.key());
+        .find(|governor| governor.kind == kind);
     let titles = player.governor_titles;
     match *command {
         Command::AppointGovernor { city, .. } => {
@@ -61,7 +61,7 @@ pub(super) fn governor_families<T>(
     if check_governor_leader(&player.leader, kind).is_err() {
         return;
     }
-    let appointed = player.governors.iter().any(|g| g.kind == kind.key());
+    let appointed = player.governors.iter().any(|g| g.kind == kind);
     if appointed {
         let unassign = Command::AssignGovernor { kind, city: None };
         if let Some(admission) = governor_admission(player, turn, &unassign, |_, _| None) {

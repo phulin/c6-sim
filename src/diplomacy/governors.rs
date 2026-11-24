@@ -4,6 +4,9 @@ use crate::modifier::{
 };
 use std::sync::LazyLock;
 
+mod identity;
+pub use identity::{GovernorIdentity, GovernorPromotionSet};
+
 // The loaded stock promotion catalog includes a starting promotion for
 // every Governor, including Ibrahim.
 const STOCK_GOVERNOR_TITLE_CAP: u32 = (GovernorKind::ALL.len() + Promotion::ALL.len()) as u32;
@@ -38,7 +41,7 @@ impl Governor {
     /// recovery must be checked separately. This query requires authoritative history:
     /// owner observations omit fogged foreign history, whose absence is not a full-delay quote.
     pub fn return_establishment_delay(&self, city: CityId, turn: u32) -> Option<u32> {
-        let kind = GovernorKind::from_key(&self.kind)?;
+        let kind = self.kind.known()?;
         Some(self.return_delay_for_kind(city, turn, kind))
     }
 
@@ -142,7 +145,7 @@ pub(crate) fn observed_governor(player: &Player, kind: GovernorKind) -> Option<G
     let mut governor = player
         .governors
         .iter()
-        .find(|governor| governor.kind == kind.key())?
+        .find(|governor| governor.kind == kind)?
         .clone();
     let has_stock_departures = governor.stock_establishment.as_ref().is_some_and(|record| {
         record
@@ -178,7 +181,7 @@ pub(crate) fn observed_governor(player: &Player, kind: GovernorKind) -> Option<G
 /// Save progress earned in the current city, including credit carried into this stay.
 fn depart_governor(governor: &mut Governor, turn: u32, stock: bool) -> Option<CityId> {
     let city = governor.city?;
-    if stock && let Some(kind) = GovernorKind::from_key(&governor.kind) {
+    if stock && let Some(kind) = governor.kind.known() {
         governor.begin_tracking_stock_establishment(kind, turn);
         governor.city = None;
         governor.established_turn = 0;
@@ -186,7 +189,7 @@ fn depart_governor(governor: &mut Governor, turn: u32, stock: bool) -> Option<Ci
     }
     governor.city = None;
     let remaining = governor.established_turn.saturating_sub(turn);
-    let threshold = GovernorKind::from_key(&governor.kind).map_or(0, GovernorKind::establishment);
+    let threshold = governor.kind.known().map_or(0, GovernorKind::establishment);
     let progress = threshold.saturating_sub(remaining);
     if remaining == 0 && threshold != 0 {
         governor
@@ -515,9 +518,9 @@ fn loyalty_governors(
                 .filter_map(move |(promotion, rule)| {
                     let kind = promotion.kind();
                     let governor = player.governors.iter().find(|governor| {
-                        governor.kind == kind.key()
+                        governor.kind == kind
                             && governor.is_established(game.turn)
-                            && governor.promotions.contains(promotion.key())
+                            && governor.promotions.contains_id(*promotion)
                     })?;
                     let host = governor.city?;
                     valid_governor_city(game, owner, kind, host).ok()?;
@@ -616,7 +619,7 @@ fn unassign_city_governor(game: &mut Game, actor: PlayerId, city: CityId, except
     let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
     if let Some(p) = game.players.get_mut(actor) {
         for g in &mut p.governors {
-            if g.city == Some(city) && g.kind != except.key() {
+            if g.city == Some(city) && g.kind != except {
                 depart_governor(g, game.turn, stock);
             }
         }
@@ -652,10 +655,7 @@ pub(super) fn check_assignment(
 
 fn has_promotion_prerequisite(governor: &Governor, promotion: Promotion) -> bool {
     let parents = promotion.prerequisites();
-    parents.is_empty()
-        || parents
-            .iter()
-            .any(|p| governor.promotions.contains(p.key()))
+    parents.is_empty() || parents.iter().any(|p| governor.promotions.contains_id(*p))
 }
 
 pub(super) fn check_promotion(
@@ -664,8 +664,8 @@ pub(super) fn check_promotion(
     promotion: Promotion,
 ) -> Result<(), &'static str> {
     if titles == 0
-        || promotion.kind().key() != governor.kind
-        || governor.promotions.contains(promotion.key())
+        || governor.kind != promotion.kind()
+        || governor.promotions.contains_id(promotion)
     {
         return Err("invalid promotion or no title");
     }
@@ -699,7 +699,7 @@ struct GovernorPlacement {
 }
 
 fn governor_index(player: &Player, kind: GovernorKind) -> Option<usize> {
-    player.governors.iter().position(|g| g.kind == kind.key())
+    player.governors.iter().position(|g| g.kind == kind)
 }
 
 impl GovernorPlan {
@@ -823,7 +823,7 @@ impl GovernorPlan {
                 let player = game.players.get_mut(actor).unwrap();
                 player.spend_governor_title();
                 player.governors.push(Governor {
-                    kind: kind.key().into(),
+                    kind: kind.into(),
                     city: Some(city),
                     established_turn,
                     stock_establishment: stock.then(StockGovernorEstablishment::default),
@@ -844,9 +844,7 @@ impl GovernorPlan {
             } => {
                 let player = game.players.get_mut(actor).unwrap();
                 player.spend_governor_title();
-                player.governors[governor]
-                    .promotions
-                    .insert(promotion.key().into());
+                player.governors[governor].promotions.insert_id(promotion);
                 crate::congress::on_governor_changed(game, actor, kind.key());
             }
         }
@@ -927,14 +925,14 @@ pub(crate) fn neutralize_governor(
     let Some(kind) = neutralizable_governor(game, city).map(|g| g.kind.clone()) else {
         return false;
     };
-    neutralize_assigned_governor(rules, game, owner, &kind, turns)
+    neutralize_assigned_governor(rules, game, owner, kind, turns)
 }
 
 pub(crate) fn neutralize_assigned_governor(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    kind: &str,
+    kind: GovernorIdentity,
     turns: u32,
 ) -> bool {
     let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
@@ -946,11 +944,11 @@ pub(crate) fn neutralize_assigned_governor(
         return false;
     };
     let lost_renewable_bonus = stock
-        && kind == GovernorKind::Reyna.key()
+        && kind == GovernorKind::Reyna
         && governor.is_established(game.turn)
         && governor
             .promotions
-            .contains(Promotion::RenewableSubsidizer.key());
+            .contains_id(Promotion::RenewableSubsidizer);
     let Some(city) = depart_governor(governor, game.turn, stock) else {
         return false;
     };
@@ -997,7 +995,7 @@ pub(crate) fn restore_legacy_stock_governor_establishment(game: &mut Game) {
     }
     for (_, player) in game.players.iter_mut() {
         for governor in &mut player.governors {
-            if let Some(kind) = GovernorKind::from_key(&governor.kind) {
+            if let Some(kind) = governor.kind.known() {
                 governor.begin_tracking_stock_establishment(kind, game.turn);
             }
         }
@@ -1015,7 +1013,7 @@ pub(super) fn advance_stock_governors(
         .governors
         .iter_mut()
         .filter_map(|governor| {
-            let kind = GovernorKind::from_key(&governor.kind)?;
+            let kind = governor.kind.known()?;
             let city = governor.advance_stock_establishment(kind, game.turn)?;
             Some((kind, city))
         })
@@ -1036,9 +1034,8 @@ pub fn governor_has(
     kind: GovernorKind,
     promotion: Option<Promotion>,
 ) -> bool {
-    established_governor(game, city).is_some_and(|g| {
-        g.kind == kind.key() && promotion.is_none_or(|p| g.promotions.contains(p.key()))
-    })
+    established_governor(game, city)
+        .is_some_and(|g| g.kind == kind && promotion.is_none_or(|p| g.promotions.contains_id(p)))
 }
 pub fn builder_charges(game: &Game, city: CityId) -> u32 {
     u32::from(governor_has(game, city, GovernorKind::Liang, None))
@@ -1233,12 +1230,12 @@ pub(crate) fn modify_city_yields_for_build(
     }
     if let Some(g) = established_governor(game, city) {
         let pop = (c.population.min(i32::MAX as u32 / 100) as i32) * 100;
-        match g.kind.as_str() {
-            "pingala" => {
-                if g.promotions.contains("connoisseur") {
+        match g.kind.known() {
+            Some(GovernorKind::Pingala) => {
+                if g.promotions.contains_id(Promotion::Connoisseur) {
                     base.culture = base.culture.saturating_add(pop);
                 }
-                if g.promotions.contains("researcher") {
+                if g.promotions.contains_id(Promotion::Researcher) {
                     base.science = base.science.saturating_add(pop);
                 }
                 if stock {
@@ -1249,7 +1246,7 @@ pub(crate) fn modify_city_yields_for_build(
                     base.science = base.science.saturating_add(percent(base.science, 15));
                 }
             }
-            "moksha" => {
+            Some(GovernorKind::Moksha) => {
                 base.faith = base.faith.saturating_add(
                     c.districts
                         .iter()
@@ -1270,7 +1267,7 @@ pub(crate) fn modify_city_yields_for_build(
                         * 200,
                 )
             }
-            "reyna" => {
+            Some(GovernorKind::Reyna) => {
                 base.gold = base.gold.saturating_add(
                     game.trade_routes
                         .iter()
@@ -1278,10 +1275,10 @@ pub(crate) fn modify_city_yields_for_build(
                         .count() as i32
                         * 300,
                 );
-                if g.promotions.contains("tax_collector") {
+                if g.promotions.contains_id(Promotion::TaxCollector) {
                     base.gold = base.gold.saturating_add(pop.saturating_mul(2));
                 }
-                if g.promotions.contains("forestry_management") {
+                if g.promotions.contains_id(Promotion::ForestryManagement) {
                     base.gold = base.gold.saturating_add(
                         c.territory
                             .iter()
@@ -1585,11 +1582,11 @@ pub(crate) fn forestry_management_source_city(
     }
     let owner = source.owner?;
     let reyna = game.players.get(owner)?.governors.iter().find(|governor| {
-        governor.kind == GovernorKind::Reyna.key()
+        governor.kind == GovernorKind::Reyna
             && governor.is_established(game.turn)
             && governor
                 .promotions
-                .contains(Promotion::ForestryManagement.key())
+                .contains_id(Promotion::ForestryManagement)
     })?;
     let city = reyna.city?;
     game.cities
@@ -1679,23 +1676,28 @@ pub fn regional_industrial_stacks(game: &Game, city: CityId) -> bool {
     )
 }
 pub fn validate_governor_promotions(governor: &Governor) -> Result<(), String> {
-    for key in &governor.promotions {
-        let p = Promotion::ALL
-            .iter()
-            .find(|p| p.key() == key && p.kind().key() == governor.kind)
-            .ok_or("invalid governor promotion")?;
-        if !has_promotion_prerequisite(governor, *p) {
+    let first_unknown = governor.promotions.first_unknown();
+    for promotion in governor.promotions.known_in_key_order() {
+        if governor.kind != promotion.kind()
+            || first_unknown.is_some_and(|key| key < promotion.key())
+        {
+            return Err("invalid governor promotion".into());
+        }
+        if !has_promotion_prerequisite(governor, promotion) {
             return Err("persisted governor promotion prerequisite missing".into());
         }
+    }
+    if first_unknown.is_some() {
+        return Err("invalid governor promotion".into());
     }
     Ok(())
 }
 fn foreign_ibrahim(game: &Game, actor: PlayerId, target: PlayerId, promotion: Promotion) -> bool {
     game.players.get(actor).is_some_and(|p| {
         p.governors.iter().any(|g| {
-            g.kind == "ibrahim"
+            g.kind == GovernorKind::Ibrahim
                 && g.is_established(game.turn)
-                && g.promotions.contains(promotion.key())
+                && g.promotions.contains_id(promotion)
                 && g.city.and_then(|id| game.cities.get(id)).is_some_and(|c| {
                     c.owner == target
                         && game
@@ -1730,16 +1732,18 @@ pub fn ibrahim_combat_bonus(
     };
     p.governors
         .iter()
-        .filter(|g| g.kind == "ibrahim" && g.is_established(game.turn))
+        .filter(|g| g.kind == GovernorKind::Ibrahim && g.is_established(game.turn))
         .filter_map(|g| g.city.and_then(|id| game.cities.get(id)).map(|c| (g, c)))
         .map(|(g, c)| {
-            let head = if c.territory.contains(&plot) && g.promotions.contains("head_falconer") {
+            let head = if c.territory.contains(&plot)
+                && g.promotions.contains_id(Promotion::HeadFalconer)
+            {
                 5
             } else {
                 0
             };
             let serasker = if attacking_district
-                && g.promotions.contains("serasker")
+                && g.promotions.contains_id(Promotion::Serasker)
                 && game.board.distance(c.plot, plot).is_some_and(|d| d <= 10)
             {
                 10

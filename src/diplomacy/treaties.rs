@@ -1798,20 +1798,11 @@ fn clear_war_assignments(game: &mut Game, actor: PlayerId, target: PlayerId) {
                     .and_then(|id| game.cities.get(id))
                     .is_some_and(|c| c.owner == other)
             })
-            .map(|g| g.kind.clone())
+            .filter_map(|g| g.kind.known())
+            .filter(|kind| matches!(kind, GovernorKind::Amani | GovernorKind::Ibrahim))
             .collect();
         for kind in assigned {
-            if matches!(kind.as_str(), "amani" | "ibrahim") {
-                recall_governor(
-                    game,
-                    from,
-                    if kind == "amani" {
-                        GovernorKind::Amani
-                    } else {
-                        GovernorKind::Ibrahim
-                    },
-                );
-            }
+            recall_governor(game, from, kind);
         }
     }
 }

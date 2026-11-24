@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::{
     city_economy::{BorderCulture, CityJobs},
+    diplomacy::{GovernorKind, Promotion},
     model::{Era, GOLD_Q8_SCALE, Victory},
     query,
     research::ResearchKind,
@@ -328,9 +329,9 @@ fn settle_authored_governor_round(rules: &Ruleset, game: &mut Game, events: &mut
         .iter()
         .filter_map(|(_, player)| {
             let governor = player.governors.iter().find(|g| {
-                g.kind == "reyna"
+                g.kind == GovernorKind::Reyna
                     && g.established_turn == game.turn
-                    && g.promotions.contains("renewable_subsidizer")
+                    && g.promotions.contains_id(Promotion::RenewableSubsidizer)
             })?;
             governor.city
         })

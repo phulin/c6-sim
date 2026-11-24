@@ -90,7 +90,7 @@ fn governor(s: &Simulator, kind: GovernorKind) -> &Governor {
         .unwrap()
         .governors
         .iter()
-        .find(|g| g.kind == kind.key())
+        .find(|g| g.kind == kind)
         .unwrap()
 }
 fn tenure(s: &Simulator, kind: GovernorKind, city: CityId) -> Option<u32> {
