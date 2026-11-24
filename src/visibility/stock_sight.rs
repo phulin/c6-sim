@@ -1,5 +1,7 @@
 //! Stock ground visibility propagates obstruction through successive hex rings.
-use super::{SHORT_SIGHT_RADIUS, visit_sight_rings};
+use super::{
+    SHORT_SIGHT_PLOTS, SHORT_SIGHT_RADIUS, SHORT_SIGHT_RINGS, sight_radius_size, visit_sight_rings,
+};
 use crate::{
     content::STOCK_RULESET_ID,
     geography::{self, GroundSight},
@@ -8,6 +10,7 @@ use crate::{
     model::{Feature, Game, Plot, Terrain},
     rules::Ruleset,
 };
+use std::cmp::Ordering;
 
 // Inward candidates for each walk direction, in Hex::DIRECTIONS order.
 const INWARD: [[usize; 2]; 6] = [[2, 1], [2, 3], [3, 4], [4, 5], [0, 5], [0, 1]];
@@ -17,6 +20,66 @@ struct Obstruction {
     height: u8,
     flagged: bool,
 }
+
+#[derive(Clone, Copy)]
+struct RingPlot {
+    offset: Hex,
+    inward: [usize; 2],
+    nearer_ray: Ordering,
+}
+
+// The short footprint has the same predecessor topology at every origin.
+// Compute it in raw ring order, before individual maps clip or wrap any plots.
+const SHORT_RING_PLOTS: [RingPlot; SHORT_SIGHT_PLOTS] = {
+    let origin = Hex { q: 0, r: 0 };
+    let mut plots = [RingPlot {
+        offset: origin,
+        inward: [0, 0],
+        nearer_ray: Ordering::Equal,
+    }; SHORT_SIGHT_PLOTS];
+    let mut ring = 1;
+    while ring <= SHORT_SIGHT_RADIUS {
+        let previous_start = if ring == 1 {
+            0
+        } else {
+            sight_radius_size(ring - 2)
+        };
+        let start = sight_radius_size(ring - 1);
+        let mut i = start;
+        while i < sight_radius_size(ring) {
+            let (offset, direction) = SHORT_SIGHT_RINGS[i];
+            let mut inward = [None; 2];
+            let mut parent = 0;
+            while parent < 2 {
+                let delta = Hex::DIRECTIONS[INWARD[direction][parent]];
+                let mut j = previous_start;
+                while j < start {
+                    let previous = plots[j].offset;
+                    if previous.q == offset.q + delta.q && previous.r == offset.r + delta.r {
+                        inward[parent] = Some(j);
+                        break;
+                    }
+                    j += 1;
+                }
+                parent += 1;
+            }
+            let [first, second] = match inward {
+                [Some(a), Some(b)] => [a, b],
+                // A corner has one predecessor. Duplicating it preserves the same fallback.
+                [Some(a), None] | [None, Some(a)] => [a, a],
+                [None, None] => panic!("ring plot has no predecessor"),
+            };
+            plots[i] = RingPlot {
+                offset,
+                inward: [first, second],
+                nearer_ray: compare_rays(offset, plots[first].offset, plots[second].offset),
+            };
+            i += 1;
+        }
+        ring += 1;
+    }
+    plots
+};
 
 pub(super) fn applies(game: &Game, range: u32) -> bool {
     // On a narrow custom wrapping board a plot can occur in multiple images
@@ -57,50 +120,72 @@ pub(super) fn reveal(
         terrain_height(source_tile, mountain(center))
     };
 
-    let radius = range as i32;
-    let side = (2 * radius + 1) as usize;
-    let mut short = [None; (2 * SHORT_SIGHT_RADIUS + 1).pow(2)];
-    let mut long;
-    let cache = if range <= SHORT_SIGHT_RADIUS as u32 {
-        &mut short[..side * side]
-    } else {
-        long = vec![None; side * side];
-        &mut long
-    };
-    let index = |offset: Hex| (offset.r + radius) as usize * side + (offset.q + radius) as usize;
-    cache[index(Hex::default())] = Some(Obstruction {
-        height: 0,
-        flagged: false,
-    });
-    visit(center);
-    visit_sight_rings(range, |offset, distance, direction| {
-        let Some(plot) = geometry.id_at(Hex {
+    let target = |offset: Hex| {
+        let plot = geometry.id_at(Hex {
             q: origin.q + offset.q,
             r: origin.r + offset.r,
-        }) else {
-            return;
-        };
-        let candidates = INWARD[direction].map(|direction| {
-            let predecessor = offset.neighbor(direction);
-            if predecessor.distance(Hex::default()) != distance - 1 {
-                return None;
-            }
-            cache[index(predecessor)].map(|obstruction| (predecessor, obstruction))
-        });
+        })?;
         let tile = board.get(plot).unwrap();
         let height = terrain_height(tile, mountain(plot))
             + u8::from(
                 !ignore_woods && matches!(tile.feature, Some(Feature::Woods | Feature::Rainforest)),
             );
-        let Some((inherited, flagged)) = inherit(offset, height, candidates) else {
-            return;
-        };
-        cache[index(offset)] = Some(Obstruction {
-            height: inherited.max(height),
-            flagged,
-        });
+        Some((plot, height))
+    };
+    let source_obstruction = Some(Obstruction {
+        height: 0,
+        flagged: false,
+    });
+    visit(center);
+    let mut propagate = |(plot, height), (inherited, flagged): (u8, bool)| {
         if height > inherited || inherited <= source_height {
             visit(plot);
+        }
+        Obstruction {
+            height: inherited.max(height),
+            flagged,
+        }
+    };
+
+    if range <= SHORT_SIGHT_RADIUS as u32 {
+        let mut obstructions = [None; SHORT_SIGHT_PLOTS];
+        obstructions[0] = source_obstruction;
+        for (index, ring_plot) in SHORT_RING_PLOTS[..sight_radius_size(range as usize)]
+            .iter()
+            .enumerate()
+            .skip(1)
+        {
+            let Some(tile) = target(ring_plot.offset) else {
+                continue;
+            };
+            let candidates = ring_plot.inward.map(|parent| obstructions[parent]);
+            if let Some(inherited) = inherit(tile.1, candidates, || ring_plot.nearer_ray) {
+                obstructions[index] = Some(propagate(tile, inherited));
+            }
+        }
+        return;
+    }
+
+    let radius = range as i32;
+    let side = (2 * radius + 1) as usize;
+    let mut obstructions = vec![None; side * side];
+    let index = |offset: Hex| (offset.r + radius) as usize * side + (offset.q + radius) as usize;
+    obstructions[index(Hex::default())] = source_obstruction;
+    visit_sight_rings(range, |offset, distance, direction| {
+        let Some(tile) = target(offset) else {
+            return;
+        };
+        let [first, second] = INWARD[direction].map(|direction| offset.neighbor(direction));
+        let candidates = [first, second].map(|predecessor| {
+            if predecessor.distance(Hex::default()) == distance - 1 {
+                obstructions[index(predecessor)]
+            } else {
+                None
+            }
+        });
+        if let Some(inherited) = inherit(tile.1, candidates, || compare_rays(offset, first, second))
+        {
+            obstructions[index(offset)] = Some(propagate(tile, inherited));
         }
     });
 }
@@ -114,34 +199,39 @@ fn terrain_height(tile: &Plot, mountain_wonder: bool) -> u8 {
 }
 
 fn inherit(
-    offset: Hex,
     height: u8,
-    candidates: [Option<(Hex, Obstruction)>; 2],
+    candidates: [Option<Obstruction>; 2],
+    nearer_ray: impl FnOnce() -> Ordering,
 ) -> Option<(u8, bool)> {
-    if let [Some((first, a)), Some((second, b))] = candidates
-        && !a.flagged
-        && !b.flagged
-        && a.height != b.height
-    {
-        // In axial coordinates the residual to the source/target line is
-        // an integer determinant. Equal residuals have equal line distance.
-        let residual = |plot: Hex| {
-            (i64::from(offset.r) * i64::from(plot.q) - i64::from(offset.q) * i64::from(plot.r))
-                .abs()
-        };
-        return Some(match residual(first).cmp(&residual(second)) {
-            std::cmp::Ordering::Less => (a.height, false),
-            std::cmp::Ordering::Greater => (b.height, false),
-            std::cmp::Ordering::Equal => (a.height.min(b.height), a.height.max(b.height) > height),
-        });
+    match candidates {
+        [Some(a), Some(b)] if !a.flagged && !b.flagged && a.height != b.height => {
+            Some(match nearer_ray() {
+                Ordering::Less => (a.height, false),
+                Ordering::Greater => (b.height, false),
+                Ordering::Equal => (a.height.min(b.height), a.height.max(b.height) > height),
+            })
+        }
+        [Some(a), Some(b)] if a.flagged && !b.flagged => Some((b.height, false)),
+        [Some(a), _] | [None, Some(a)] => Some((a.height, false)),
+        [None, None] => None,
     }
-    let first_valid = || candidates.iter().flatten().next();
-    candidates
-        .iter()
-        .flatten()
-        .find(|(_, obstruction)| !obstruction.flagged)
-        .or_else(first_valid)
-        .map(|(_, obstruction)| (obstruction.height, false))
+}
+
+const fn ray_residual(offset: Hex, predecessor: Hex) -> i64 {
+    // The axial determinant is proportional to the line distance.
+    (offset.r as i64 * predecessor.q as i64 - offset.q as i64 * predecessor.r as i64).abs()
+}
+
+const fn compare_rays(offset: Hex, first: Hex, second: Hex) -> Ordering {
+    let a = ray_residual(offset, first);
+    let b = ray_residual(offset, second);
+    if a < b {
+        Ordering::Less
+    } else if b < a {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
 }
 
 #[cfg(test)]
@@ -181,17 +271,82 @@ mod tests {
     }
 
     #[test]
-    fn paired_inward_obstructions_follow_the_nearer_ray_and_flag_ties() {
-        let parent = |q, r, height, flagged| Some((Hex { q, r }, Obstruction { height, flagged }));
-        let equal = [parent(1, 0, 1, false), parent(0, 1, 0, false)];
-        assert_eq!(inherit(Hex { q: 1, r: 1 }, 0, equal), Some((0, true)));
-        assert_eq!(inherit(Hex { q: 1, r: 1 }, 1, equal), Some((0, false)));
+    fn short_footprints_match_the_dynamic_rings_at_wrapped_and_clipped_edges() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.systems.geography = Default::default();
+        for wrap in [false, true] {
+            game.board = Board::new(11, 8, wrap, Plot::default());
+            for (index, plot) in game.board.plots.iter_mut().enumerate() {
+                plot.hills = index % 3 == 0;
+                plot.feature = (index % 5 < 2).then_some(Feature::Woods);
+                if index % 7 == 0 {
+                    plot.terrain = Terrain::Mountain;
+                }
+            }
+            let geometry = game.board.geometry();
+            for index in 0..game.board.plots.len() {
+                let source = PlotId(index as u32);
+                let origin = geometry.hex(source).unwrap();
+                for ignore_woods in [false, true] {
+                    let mut long = Vec::new();
+                    let long_range = SHORT_SIGHT_RADIUS as u32 + 1;
+                    reveal(
+                        &rules,
+                        &game,
+                        source,
+                        long_range,
+                        None,
+                        ignore_woods,
+                        |plot| {
+                            long.push(plot);
+                        },
+                    );
+                    for short_range in 0..long_range {
+                        let mut short = Vec::new();
+                        reveal(
+                            &rules,
+                            &game,
+                            source,
+                            short_range,
+                            None,
+                            ignore_woods,
+                            |plot| {
+                                short.push(plot);
+                            },
+                        );
+                        let expected = long
+                            .iter()
+                            .copied()
+                            .filter(|&plot| {
+                                game.board
+                                    .distance(source, plot)
+                                    .is_some_and(|distance| distance <= short_range)
+                            })
+                            .collect::<Vec<_>>();
+                        assert_eq!(
+                            short, expected,
+                            "origin {origin:?}, wrap {wrap}, range {short_range}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
-        let nearer = [parent(1, 1, 1, false), parent(2, 0, 0, false)];
-        assert_eq!(inherit(Hex { q: 2, r: 1 }, 0, nearer), Some((1, false)));
-        let flagged = [parent(1, 1, 1, true), parent(2, 0, 0, false)];
-        assert_eq!(inherit(Hex { q: 2, r: 1 }, 0, flagged), Some((0, false)));
-        let flagged = [parent(1, 1, 1, true), parent(2, 0, 0, true)];
-        assert_eq!(inherit(Hex { q: 2, r: 1 }, 0, flagged), Some((1, false)));
+    #[test]
+    fn paired_inward_obstructions_follow_the_nearer_ray_and_flag_ties() {
+        let parent = |height, flagged| Some(Obstruction { height, flagged });
+        let pair = [parent(1, false), parent(0, false)];
+        let equal = || compare_rays(Hex { q: 1, r: 1 }, Hex { q: 1, r: 0 }, Hex { q: 0, r: 1 });
+        assert_eq!(inherit(0, pair, equal), Some((0, true)));
+        assert_eq!(inherit(1, pair, equal), Some((0, false)));
+
+        let nearer = || compare_rays(Hex { q: 2, r: 1 }, Hex { q: 1, r: 1 }, Hex { q: 2, r: 0 });
+        assert_eq!(inherit(0, pair, nearer), Some((1, false)));
+        let flagged = [parent(1, true), parent(0, false)];
+        assert_eq!(inherit(0, flagged, nearer), Some((0, false)));
+        let flagged = [parent(1, true), parent(0, true)];
+        assert_eq!(inherit(0, flagged, nearer), Some((1, false)));
     }
 }
