@@ -438,7 +438,7 @@ impl<'a> RiverStage<'a> {
     }
 }
 
-pub(super) fn generate(board: &mut Board, rng: &mut Rng) {
+pub(in crate::setup::map_profiles) fn generate(board: &mut Board, rng: &mut Rng) {
     let mut stage = RiverStage::new(board);
     stage.generate(rng);
     for river in stage.rivers {

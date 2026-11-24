@@ -1,11 +1,11 @@
-mod boundary_relief;
+pub(super) mod boundary_relief;
 mod cliffs;
-mod continents;
+pub(super) mod continents;
 mod features;
 mod floodplains;
 mod lakes;
 mod natural_wonders;
-mod rivers;
+pub(super) mod rivers;
 
 use super::{DuelPangaeaGeography, SeaLevel, StockPangaea, has_stock_dimensions, largest_landmass};
 use crate::{

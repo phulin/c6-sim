@@ -1,10 +1,12 @@
 use super::{
     SeaLevel, largest_landmass,
     stock_pangaea::{
-        Relief, ReliefSettings, apply_base_terrain, base_relief, columns, continent_height_field,
+        Relief, ReliefSettings, apply_base_terrain, base_relief, boundary_relief, columns,
+        continent_height_field, continents, rivers,
     },
 };
 use crate::{
+    geography::ContinentStamp,
     hex::Board,
     ids::PlotId,
     model::Terrain,
@@ -19,6 +21,28 @@ pub(super) struct LandStage {
     pub(super) land: Vec<bool>,
     pub(super) temperature: Temperature,
     world_age: u8,
+}
+
+pub(super) struct RiverStage {
+    pub(super) land: LandStage,
+    pub(super) continent_stamps: Vec<ContinentStamp>,
+    pub(super) volcanoes: Vec<PlotId>,
+}
+
+pub(super) fn generate_through_rivers(
+    board: &mut Board,
+    rng: &mut Rng,
+    config: &GameConfig,
+) -> RiverStage {
+    let (land, biomes) = generate_base_terrain(board, rng, config);
+    let continent_stamps = continents::stamp(board, config.map_size, rng);
+    let volcanoes = boundary_relief::place(board, &biomes, &continent_stamps, land.world_age, rng);
+    rivers::generate(board, rng);
+    RiverStage {
+        land,
+        continent_stamps,
+        volcanoes,
+    }
 }
 
 pub(super) fn generate_base_terrain(
@@ -334,7 +358,12 @@ fn drift_land(land: &mut [bool], width: usize, height: usize, banks: &[RiftBanks
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{MapSize, Plot};
+    use crate::{
+        hex::{RiverFlow, RiverRegistration},
+        model::{MapSize, Plot},
+        query::is_water,
+    };
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn hash(codes: impl Iterator<Item = u8>) -> u32 {
         codes.fold(0x811c9dc5_u32, |hash, code| {
@@ -475,6 +504,157 @@ mod tests {
                 [19, 6, 1]
             ]
         );
+    }
+
+    fn standard_fixture() -> (GameConfig, Board, Rng) {
+        let config = GameConfig {
+            map_size: MapSize::Standard,
+            seed: 591941,
+            map_seed: Some(917431),
+            width: 84,
+            height: 54,
+            ..GameConfig::default()
+        };
+        let board = Board::new(config.width, config.height, true, Plot::default());
+        let rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        (config, board, rng)
+    }
+
+    fn hash_bytes(bytes: impl IntoIterator<Item = u8>) -> u64 {
+        bytes.into_iter().fold(0xcbf29ce484222325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        })
+    }
+
+    fn native_terrain(plot: &Plot, biome: Terrain) -> i16 {
+        let mountain = plot.terrain == Terrain::Mountain;
+        let base = match if mountain { biome } else { plot.terrain } {
+            Terrain::Grassland => 0,
+            Terrain::Plains => 3,
+            Terrain::Desert => 6,
+            Terrain::Tundra => 9,
+            Terrain::Snow => 12,
+            Terrain::Coast => return 15,
+            Terrain::Ocean => return 16,
+            Terrain::Mountain => unreachable!(),
+        };
+        base + if mountain { 2 } else { i16::from(plot.hills) }
+    }
+
+    #[test]
+    fn standard_continent_stamps_and_boundary_relief_match_stock() {
+        let (config, mut board, mut rng) = standard_fixture();
+        let (land, biomes) = generate_base_terrain(&mut board, &mut rng, &config);
+
+        let stamps = continents::stamp(&board, config.map_size, &mut rng);
+
+        assert_eq!(rng.state, 0xa3a825e5);
+        let mut labels = vec![u32::MAX; board.plots.len()];
+        let stamp_counts: Vec<_> = stamps
+            .iter()
+            .map(|stamp| {
+                let mut water = 0;
+                for &plot in &stamp.plots {
+                    labels[plot.0 as usize] = stamp.id.0;
+                    water += usize::from(is_water(board.get(plot).unwrap()));
+                }
+                (stamp.id.0, stamp.name, stamp.plots.len() - water, water)
+            })
+            .collect();
+        assert_eq!(
+            stamp_counts,
+            [
+                (33, "Pangaea Ultima", 380, 1),
+                (27, "Nena", 436, 0),
+                (37, "South America", 396, 0),
+                (39, "Ur", 341, 0),
+            ],
+        );
+        assert_eq!(labels.iter().filter(|&&id| id == u32::MAX).count(), 2982);
+        assert_eq!(
+            hash_bytes(labels.into_iter().flat_map(u32::to_le_bytes)),
+            0x82a9de76af6e1293,
+        );
+
+        let before = board.plots.clone();
+        let mut volcanoes =
+            boundary_relief::place(&mut board, &biomes, &stamps, land.world_age, &mut rng);
+
+        assert_eq!(rng.state, 0x7c3bd67e);
+        assert_eq!(volcanoes.len(), 7);
+        assert_eq!(
+            board
+                .plots
+                .iter()
+                .filter(|plot| plot.terrain == Terrain::Mountain)
+                .count(),
+            134,
+        );
+        assert_eq!(board.plots.iter().filter(|plot| plot.hills).count(), 367);
+        assert_eq!(
+            board
+                .plots
+                .iter()
+                .zip(before)
+                .filter(|(plot, previous)| (plot.terrain, plot.hills)
+                    != (previous.terrain, previous.hills))
+                .count(),
+            82,
+        );
+        assert_eq!(
+            hash_bytes(
+                board
+                    .plots
+                    .iter()
+                    .zip(biomes)
+                    .flat_map(|(plot, biome)| { native_terrain(plot, biome).to_le_bytes() })
+            ),
+            0xc103933f16ae1943,
+        );
+        volcanoes.sort_unstable();
+        assert_eq!(
+            hash_bytes(volcanoes.into_iter().flat_map(|id| id.0.to_le_bytes())),
+            0x0d57160f56e37eba,
+        );
+    }
+
+    #[test]
+    fn standard_rivers_match_stock() {
+        let (config, mut board, mut rng) = standard_fixture();
+
+        let stage = generate_through_rivers(&mut board, &mut rng, &config);
+
+        assert_eq!(stage.continent_stamps.len(), 4);
+        assert_eq!(stage.volcanoes.len(), 7);
+        assert_eq!(fingerprint(&stage.land.land), (1553, 0xcb891372));
+        assert_eq!(rng.state, 0x779d393b);
+        let mut river_ids = BTreeSet::new();
+        let mut flows = BTreeMap::new();
+        for &entry in board.river_registrations() {
+            let RiverRegistration::Directed { edge, flow, river } = entry else {
+                panic!("unexpected authored river registration");
+            };
+            river_ids.insert(river);
+            flows.entry(edge).or_insert(flow);
+        }
+        assert_eq!(river_ids.len(), 37);
+        assert_eq!(board.native_river_flags().len(), 523);
+        assert_eq!(flows.len(), 523);
+        let mut flow_counts = [0; 6];
+        for flow in flows.into_values() {
+            flow_counts[flow as usize] += 1;
+        }
+        use RiverFlow::*;
+        for (flow, count) in [
+            (North, 113),
+            (South, 82),
+            (Northeast, 86),
+            (Southwest, 75),
+            (Southeast, 73),
+            (Northwest, 94),
+        ] {
+            assert_eq!(flow_counts[flow as usize], count, "{flow:?}");
+        }
     }
 
     #[test]

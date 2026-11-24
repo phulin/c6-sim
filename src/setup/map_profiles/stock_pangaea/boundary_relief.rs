@@ -13,7 +13,7 @@ const VOLCANO_WEIGHTS: [f64; 3] = [0.7, 1.0, 1.5];
 const MOUNTAIN_CHANCES: [u32; 3] = [42, 24, 6];
 const HILL_CHANCES: [u32; 3] = [50, 40, 30];
 
-pub(super) fn place(
+pub(in crate::setup::map_profiles) fn place(
     board: &mut Board,
     biomes: &[Terrain],
     stamps: &[ContinentStamp],
