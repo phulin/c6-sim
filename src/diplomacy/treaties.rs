@@ -859,11 +859,23 @@ pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: 
     has_actual_open_borders(game, owner, visitor)
 }
 
-/// A directional Open Borders grant or the corresponding access from an alliance.
+pub(super) fn has_permanent_alliance(game: &Game, a: PlayerId, b: PlayerId) -> bool {
+    stock_deals(game)
+        && a != b
+        && game
+            .players
+            .get(a)
+            .zip(game.players.get(b))
+            .is_some_and(|(a, b)| a.team.is_some() && a.team == b.team)
+}
+
+/// A directional Open Borders grant or the corresponding access from an Alliance.
 pub(crate) fn has_actual_open_borders(game: &Game, owner: PlayerId, visitor: PlayerId) -> bool {
-    game.diplomacy
-        .relation(owner, visitor)
-        .is_some_and(|r| r.alliance)
+    has_permanent_alliance(game, owner, visitor)
+        || game
+            .diplomacy
+            .relation(owner, visitor)
+            .is_some_and(|r| r.alliance)
         || has_explicit_open_borders(game, owner, visitor)
 }
 

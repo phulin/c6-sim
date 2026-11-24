@@ -1,5 +1,6 @@
 use c6_sim::{
     Command, MovementPoints, Simulator,
+    action_space::ActionFamily,
     content::stock_ruleset,
     culture, diplomacy,
     engine::{Currency, MovementResult},
@@ -257,6 +258,71 @@ fn visible_unmet_owner_closed_border_is_absent_from_movement_choices() {
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(ACTOR, command(unit)).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
+}
+
+#[test]
+fn stock_permanent_alliance_grants_movement_access_after_early_empire() {
+    for (actor_team, owner_team, open) in [
+        (Some(0), Some(0), true),
+        (Some(0), Some(1), false),
+        (None, None, false),
+    ] {
+        let (mut sim, unit) = fixture();
+        for (player, other, team) in [(ACTOR, OWNER, actor_team), (OWNER, ACTOR, owner_team)] {
+            let player = sim.game.players.get_mut(player).unwrap();
+            player.team = team;
+            player.civics.insert("early_empire".into());
+            player.met.insert(other);
+        }
+        configuration_fixture::repair(&mut sim, ACTOR);
+        for (owner, visitor) in [(OWNER, ACTOR), (ACTOR, OWNER)] {
+            assert_eq!(
+                diplomacy::has_open_borders(&sim.rules, &sim.game, owner, visitor),
+                open
+            );
+        }
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.known_player(OWNER).unwrap().open_borders, open);
+        let deal = view
+            .diplomatic_peer_options(OWNER)
+            .into_iter()
+            .find_map(|family| match family.choices {
+                ActionFamily::NegotiatedDeal(deal) => Some(deal),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(deal.give.open_borders, !open);
+        assert_eq!(deal.receive.open_borders, !open);
+        let offer = diplomacy::Command::Propose {
+            target: OWNER,
+            give: diplomacy::Terms {
+                open_borders: true,
+                ..Default::default()
+            },
+            receive: diplomacy::Terms::default(),
+            duration: 30,
+        };
+        assert_eq!(
+            diplomacy::validate(&sim.rules, &sim.game, ACTOR, &offer),
+            if open {
+                Err("open borders already granted".into())
+            } else {
+                Ok(())
+            }
+        );
+        let step = command(unit);
+        assert_eq!(view.allows(&step).unwrap(), open);
+        if open {
+            assert_eq!(
+                sim.execute(ACTOR, step).unwrap().movement.unwrap().result,
+                MovementResult::Moved { to: TO }
+            );
+        } else {
+            let before = sim.snapshot_json().unwrap();
+            assert!(sim.execute(ACTOR, step).is_err());
+            assert_eq!(sim.snapshot_json().unwrap(), before);
+        }
+    }
 }
 
 #[test]

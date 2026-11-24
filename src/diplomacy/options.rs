@@ -560,6 +560,9 @@ fn set_relationship_terms<'a>(
 }
 
 fn open_border_terms(game: &Game, actor: PlayerId, target: PlayerId) -> [bool; 2] {
+    if treaties::has_permanent_alliance(game, actor, target) {
+        return [true; 2];
+    }
     [
         has_explicit_open_borders(game, actor, target),
         has_explicit_open_borders(game, target, actor),
