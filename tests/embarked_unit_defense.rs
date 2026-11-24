@@ -164,15 +164,26 @@ fn compatible_snapshots_repair_legacy_robot_embarkation_and_current_sightings() 
     assert_eq!(restored.game.rng, sim.game.rng);
 }
 
+fn ready_jump(sim: &mut Simulator, robot: UnitId) {
+    grant_technology(sim, ACTOR, "cybernetics");
+    sim.game.units.get_mut(robot).unwrap().movement =
+        c6_sim::readiness::movement_allowance(&sim.rules, &sim.game, robot);
+}
+
 #[test]
 fn giant_death_robot_jump_updates_embarkation_on_landing() {
     let (mut sim, _, _, _, _) = fixture();
     let [land, water] = [43, 45].map(PlotId);
     coast(&mut sim, water);
     let builder = unit(&mut sim, ACTOR.0, "builder", land);
-    let unit = unit(&mut sim, ACTOR.0, "giant_death_robot", land);
-    let jump = |to| Command::System(SystemCommand::Tactics(tactics::Command::Jump { unit, to }));
-    grant_technology(&mut sim, ACTOR, "cybernetics");
+    let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", land);
+    let jump = |to| {
+        Command::System(SystemCommand::Tactics(tactics::Command::Jump {
+            unit: robot,
+            to,
+        }))
+    };
+    ready_jump(&mut sim, robot);
     activate(&mut sim, ACTOR);
     assert!(!advertised(&sim, &jump(water)));
     assert!(sim.execute(ACTOR, jump(water)).is_err());
@@ -180,12 +191,12 @@ fn giant_death_robot_jump_updates_embarkation_on_landing() {
     sim.execute(
         ACTOR,
         Command::System(SystemCommand::Tactics(tactics::Command::LinkEscort {
-            military: unit,
+            military: robot,
             civilian: builder,
         })),
     )
     .unwrap();
-    assert_eq!(tactics::escort(&sim.game, unit), Some(builder));
+    assert_eq!(tactics::escort(&sim.game, robot), Some(builder));
 
     grant_technology(&mut sim, ACTOR, "shipbuilding");
     assert!(advertised(&sim, &jump(water)));
@@ -195,23 +206,21 @@ fn giant_death_robot_jump_updates_embarkation_on_landing() {
         report.events.first().map(String::as_str),
         Some("tactical action completed")
     );
-    let robot = sim.game.units.get(unit).unwrap();
-    assert_eq!(robot.plot, water);
-    assert!(robot.embarked);
-    assert_eq!(robot.movement, MovementPoints::ZERO);
-    assert_eq!(robot.activity, UnitActivity::Active);
-    assert_eq!(robot.attacks_remaining, 1);
-    assert!(tactics::escort_members(&sim.game, unit).is_empty());
+    let state = sim.game.units.get(robot).unwrap();
+    assert_eq!(state.plot, water);
+    assert!(state.embarked);
+    assert_eq!(state.movement, MovementPoints::ZERO);
+    assert_eq!(state.activity, UnitActivity::Active);
+    assert_eq!(state.attacks_remaining, 1);
+    assert!(tactics::escort_members(&sim.game, robot).is_empty());
     assert_eq!(sim.game.units.get(builder).unwrap().plot, land);
 
-    sim.game.units.get_mut(unit).unwrap().movement = query::unit_stats(&sim.rules, &sim.game, unit)
-        .unwrap()
-        .movement;
+    ready_jump(&mut sim, robot);
     assert!(advertised(&sim, &jump(land)));
     sim.execute(ACTOR, jump(land)).unwrap();
-    let unit = sim.game.units.get(unit).unwrap();
-    assert_eq!(unit.plot, land);
-    assert!(!unit.embarked);
+    let state = sim.game.units.get(robot).unwrap();
+    assert_eq!(state.plot, land);
+    assert!(!state.embarked);
 }
 
 #[test]
@@ -220,7 +229,7 @@ fn giant_death_robot_jump_offers_use_disclosed_landing_occupancy() {
     let [origin, landing] = [43, 45].map(PlotId);
     let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
     let blocker = unit(&mut sim, DEFENDER.0, "spec_ops", landing);
-    grant_technology(&mut sim, ACTOR, "cybernetics");
+    ready_jump(&mut sim, robot);
     activate(&mut sim, ACTOR);
     let command = Command::System(SystemCommand::Tactics(tactics::Command::Jump {
         unit: robot,
@@ -269,7 +278,7 @@ fn giant_death_robot_jump_requires_sight_range_and_full_live_movement() {
     let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
     // A hostile unit controls the destination but is too far away to control the launch.
     unit(&mut sim, DEFENDER.0, "warrior", PlotId(68));
-    grant_technology(&mut sim, ACTOR, "cybernetics");
+    ready_jump(&mut sim, robot);
     activate(&mut sim, ACTOR);
     let order = |to| {
         Command::System(SystemCommand::Tactics(tactics::Command::Jump {
@@ -314,7 +323,7 @@ fn giant_death_robot_jump_accepts_a_friendly_first_resident_but_checks_origin_co
     let builder = unit(&mut sim, ACTOR.0, "builder", origin);
     let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
     unit(&mut sim, DEFENDER.0, "warrior", enemy_plot);
-    grant_technology(&mut sim, ACTOR, "cybernetics");
+    ready_jump(&mut sim, robot);
     activate(&mut sim, ACTOR);
     let order = Command::System(SystemCommand::Tactics(tactics::Command::Jump {
         unit: robot,
@@ -341,7 +350,7 @@ fn giant_death_robot_jump_checks_foreign_defensive_districts() {
     let city = sim.game.cities.get(enemy_city).unwrap().plot;
     let district = sim.game.districts.get(encampment).unwrap().plot;
     let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
-    grant_technology(&mut sim, ACTOR, "cybernetics");
+    ready_jump(&mut sim, robot);
     activate(&mut sim, ACTOR);
     sim.game
         .players
@@ -398,7 +407,7 @@ fn giant_death_robot_jump_can_land_on_the_golden_gate_bridge_without_shipbuildin
         },
     );
     let robot = unit(&mut sim, ACTOR.0, "giant_death_robot", origin);
-    grant_technology(&mut sim, ACTOR, "cybernetics");
+    ready_jump(&mut sim, robot);
     activate(&mut sim, ACTOR);
     let order = Command::System(SystemCommand::Tactics(tactics::Command::Jump {
         unit: robot,
