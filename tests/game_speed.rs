@@ -147,23 +147,16 @@ fn technology_and_civic_queries_boosts_and_completion_share_the_scaled_price() {
     let mut sim = Simulator::new(rules, game).unwrap();
     sim.game.world.era = Era::Classical;
     let actor = sim.game.active_player;
-    for (kind, key, price, command) in [
-        (
-            ResearchKind::Technology,
-            "pottery",
-            1300,
-            Command::ChooseResearch {
-                technology: "pottery".into(),
-            },
-        ),
-        (
-            ResearchKind::Civic,
-            "code_of_laws",
-            1000,
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
-        ),
+    sim.execute(
+        actor,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    for (kind, key, price) in [
+        (ResearchKind::Technology, "pottery", 1300),
+        (ResearchKind::Civic, "code_of_laws", 1000),
     ] {
         assert_eq!(
             query::research_cost(&sim.rules, &sim.game, actor, key, kind.is_civic()),
@@ -176,7 +169,6 @@ fn technology_and_civic_queries_boosts_and_completion_share_the_scaled_price() {
             query::research_cost(&sim.rules, &sim.game, actor, key, kind.is_civic()),
             Some(remaining),
         );
-        sim.execute(actor, command).unwrap();
         research::credit_income(&sim.rules, &mut sim.game, actor, kind, remaining - 1).unwrap();
         assert!(!kind.completed(sim.game.players.get(actor).unwrap(), key));
         research::credit_income(&sim.rules, &mut sim.game, actor, kind, 4).unwrap();

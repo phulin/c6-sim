@@ -263,9 +263,6 @@ fn finish_major_opening(sim: &mut Simulator, actor: PlayerId) {
         Command::ChooseResearch {
             technology: "pottery".into(),
         },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
         Command::EndTurn,
     ] {
         sim.execute(actor, order).unwrap();
@@ -642,13 +639,6 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
         },
     )
     .unwrap();
-    sim.execute(
-        FIRST,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     let mut symmetric = sim.game.clone();
     symmetric.world.difficulty = None;
     let baseline = query::city_yields(&rules, &symmetric, city);
@@ -687,9 +677,6 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     for command in [
         Command::ChooseResearch {
             technology: "pottery".into(),
-        },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
         },
         Command::EndTurn,
     ] {

@@ -68,6 +68,8 @@ fn fixture_with_players(
         .unwrap();
     sim.execute(actor, found).unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
+    // The fixture starts with a vacant civic track so Moon Landing Culture can bank.
+    player.civic_research.selected = None;
     player.technologies.extend(
         [
             "rocketry",

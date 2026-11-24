@@ -1036,8 +1036,9 @@ fn a_city_growing_does_not_reallocate_a_stock_luxury_during_the_city_pass() {
     sim.execute(owner, Command::EndTurn).unwrap();
     let neighbor = sim.game.active_player;
     for command in [
-        Command::ChooseResearch { technology: "pottery".into() },
-        Command::ChooseCivic { civic: "code_of_laws".into() },
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
         Command::EndTurn,
     ] {
         sim.execute(neighbor, command).unwrap();

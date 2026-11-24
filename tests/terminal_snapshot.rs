@@ -56,13 +56,6 @@ fn select_research(sim: &mut Simulator, actor: PlayerId) {
         },
     )
     .unwrap();
-    sim.execute(
-        actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
 }
 
 fn end_turn_with_unfunded_upkeep(sim: &mut Simulator) -> Report {

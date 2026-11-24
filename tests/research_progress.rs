@@ -95,6 +95,9 @@ fn engine_and_standalone_choices_defer_banked_research_until_allocation() {
     ] {
         let mut sim = simulator();
         let actor = sim.game.active_player;
+        if kind == Civic {
+            sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
+        }
         let price = research::full_cost(&sim.rules, &sim.game, kind, key).unwrap();
         research::credit_income(&sim.rules, &mut sim.game, actor, kind, price + 17).unwrap();
         let mut standalone = sim.game.clone();
@@ -336,12 +339,8 @@ fn managed_destination_continues_through_banked_income_and_owner_activation() {
                 .find_map(|(id, p)| (id != actor && p.kind == kind).then_some(id))
                 .unwrap()
         });
-        let civic = Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        };
         for (player, command) in [
             (actor, destination(Technology, "iron_working")),
-            (actor, civic.clone()),
             (actor, Command::EndTurn),
             (
                 other,
@@ -349,7 +348,6 @@ fn managed_destination_continues_through_banked_income_and_owner_activation() {
                     technology: "pottery".into(),
                 },
             ),
-            (other, civic),
             (other, Command::EndTurn),
             (free_cities, Command::EndTurn),
         ] {
@@ -735,6 +733,7 @@ fn snapshots_restore_legacy_schedule_and_reject_invalid_persisted_tasks() {
 fn civic_destination_uses_the_existing_free_civic_credit() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
+    sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
     let civic = destination(Civic, "early_empire");
     assert!(sim.player_view().unwrap().allows(&civic).unwrap());
     assert!(c6_sim::action_space::resolves(&Obligation::Civic, &civic));
@@ -1082,6 +1081,7 @@ fn babylon_discovers_unselected_technology_without_moving_other_work() {
 fn civic_overflow_remains_a_decision_and_counts_only_when_spent() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
+    sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
     let civics = ["code_of_laws", "foreign_trade"];
     let remaining: i32 = civics
         .iter()
@@ -1161,7 +1161,6 @@ fn fractional_civic_work_survives_snapshot_and_accumulates_toward_domestic_touri
     let actor = sim.game.active_player;
     let key = "code_of_laws";
     record_culture(&mut sim.game, actor, 9_999);
-    research::select(&sim.rules, &mut sim.game, actor, Civic, key.into()).unwrap();
     sim.game
         .players
         .get_mut(actor)
@@ -1250,6 +1249,7 @@ fn explicit_grant_for_custom_item_without_a_row_keeps_fractional_credit() {
 fn a_deferred_free_civic_preserves_banked_culture() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
+    sim.game.players.get_mut(actor).unwrap().civic_research.selected = None;
     let amount = sim.rules.civics["code_of_laws"].cost + 19;
     research::credit_income(&sim.rules, &mut sim.game, actor, Civic, amount).unwrap();
     sim.game
@@ -1467,10 +1467,9 @@ fn future_civic_spends_one_cycle_per_allocation() {
     let key = "future_civic";
     let definition = &sim.rules.civics[key];
     let price = definition.cost;
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civic_research.selected = None;
+    player
         .civics
         .extend(sim.game.research_layout.civics[key].prerequisites.clone());
     research::credit_income(&sim.rules, &mut sim.game, actor, Civic, 2 * price + 13).unwrap();

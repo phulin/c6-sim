@@ -593,6 +593,19 @@ pub fn new_game_with_roster(
     }
     let difficulty = game_difficulty::resolve(&config)?;
     game_difficulty::validate_catalog(rules, &config, difficulty)?;
+    let starting_civic =
+        if rules.id == crate::content::STOCK_RULESET_ID && config.start_era.is_ancient() {
+            Some(
+                rules
+                    .civics
+                    .get_key_value("code_of_laws")
+                    .ok_or("Ancient Era setup requires Code of Laws")?
+                    .0
+                    .as_str(),
+            )
+        } else {
+            None
+        };
     let opening_turn = config.start_era.opening_turn(config.game_speed);
     let turn_limit = match config.turn_limit_mode()? {
         TurnLimitMode::ByGameSpeed => config.game_speed.default_turn_limit() + 1,
@@ -996,6 +1009,8 @@ pub fn new_game_with_roster(
                 start_era::initialize_major(rules, &mut game, owner, *start, &starts)?;
                 continue;
             }
+            game.players.get_mut(owner).unwrap().civic_research.selected =
+                starting_civic.map(Into::into);
             let boosts = crate::civilization::complete::starting_technology_boosts(
                 rules,
                 game.players.get(owner).unwrap(),

@@ -52,13 +52,23 @@ fn select_research(sim: &mut Simulator, actor: PlayerId) {
         },
     )
     .unwrap();
-    sim.execute(
-        actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
+    if sim
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .civic_research
+        .selected
+        .is_none()
+    {
+        sim.execute(
+            actor,
+            Command::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+        )
+        .unwrap();
+    }
 }
 
 fn player_of_kind(game: &Game, kind: PlayerKind) -> PlayerId {
@@ -96,6 +106,51 @@ fn add_ship(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> U
 }
 
 #[test]
+fn ancient_stock_majors_start_with_code_of_laws_in_their_civic_queue() {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    assert_eq!(game.active_player, PlayerId(0));
+    for (_, player) in game.players.iter() {
+        let expected = (player.kind == PlayerKind::Major).then_some("code_of_laws");
+        assert!(
+            player
+                .civic_research
+                .scheduled()
+                .map(|key| &**key)
+                .eq(expected)
+        );
+        assert!(player.civic_research.destination.is_none());
+        assert!(
+            player
+                .civic_research
+                .investments
+                .get("code_of_laws")
+                .is_none()
+        );
+        assert!(!player.civics.contains("code_of_laws"));
+        assert!(player.research.selected.is_none());
+    }
+    let sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let resumed = Simulator::from_snapshot_json(rules, &snapshot).unwrap();
+    assert_eq!(resumed.snapshot_json().unwrap(), snapshot);
+    for sim in [&sim, &resumed] {
+        let view = sim.player_view().unwrap();
+        assert_eq!((view.turn(), view.player()), (1, PlayerId(0)));
+        assert_eq!(view.research_queue(ResearchKind::Civic), ["code_of_laws"]);
+        assert!(view.research_queue(ResearchKind::Technology).is_empty());
+        assert!(view.obligations().contains(&Obligation::Research));
+        assert!(!view.obligations().contains(&Obligation::Civic));
+        let choose_again = Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        };
+        assert!(!view.allows(&choose_again).unwrap());
+        assert!(sim.validate(view.player(), &choose_again).is_err());
+        assert!(sim.game.flow.pending_events.is_empty());
+    }
+}
+
+#[test]
 fn opening_discovery_credits_foreign_trade_before_any_command() {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
@@ -118,7 +173,7 @@ fn opening_discovery_credits_foreign_trade_before_any_command() {
     assert!(player.boosted_civics.contains("foreign_trade"));
     let credit = player.civic_research.investments["foreign_trade"];
     assert_eq!(credit, 1_500);
-    assert!(view.obligations().contains(&Obligation::Civic));
+    assert_eq!(view.research_queue(ResearchKind::Civic), ["code_of_laws"]);
     assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
     assert!(sim.game.flow.pending_events.is_empty());
 
@@ -144,12 +199,12 @@ fn opening_discovery_credits_foreign_trade_before_any_command() {
     let held = resumed.game.units.get(unit).unwrap();
     assert_eq!(held.standing_order, c6_sim::model::StandingOrder::Hold);
     assert_eq!(held.movement, movement);
-    assert!(
+    assert_eq!(
         resumed
             .player_view()
             .unwrap()
-            .obligations()
-            .contains(&Obligation::Civic)
+            .research_queue(ResearchKind::Civic),
+        ["code_of_laws"]
     );
 }
 
@@ -666,14 +721,6 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
             actor,
             ResearchKind::Technology,
             "pottery".into(),
-        )
-        .unwrap();
-        research::select(
-            &rules,
-            &mut game,
-            actor,
-            ResearchKind::Civic,
-            "code_of_laws".into(),
         )
         .unwrap();
     }

@@ -140,7 +140,7 @@ fn every_start_era_initializes_a_valid_deterministic_opening_with_prior_civic_re
             (titles, Some(0))
         );
         assert_eq!(player.diplomatic_victory_points, points);
-        assert!(player.free_configuration);
+        assert_eq!(player.free_configuration, start != StartEra::Ancient);
         assert_eq!(player.government, "chiefdom");
         assert!(player.cities.is_empty());
         for kind in ResearchKind::ALL {
@@ -152,7 +152,9 @@ fn every_start_era_initializes_a_valid_deterministic_opening_with_prior_civic_re
                 );
             }
             assert_eq!(kind.track(player).overflow, 0);
-            assert_eq!(kind.track(player).selected, None);
+            let starting_civic = (start == StartEra::Ancient && kind == ResearchKind::Civic)
+                .then_some("code_of_laws");
+            assert_eq!(kind.track(player).selected.as_deref(), starting_civic);
         }
         assert_eq!(game.units.len(), units);
         assert_eq!(
@@ -253,6 +255,20 @@ fn stock_starting_faith_floors_speed_scaled_grants_for_majors_and_city_states() 
     for (id, player) in game.players.iter() {
         assert_eq!(player.faith.raw_q8(), if id.0 <= 1 { 6 * 256 } else { 0 });
     }
+}
+
+#[test]
+fn authored_ancient_opening_leaves_civic_selection_to_the_major() {
+    let mut rules = Ruleset::stock();
+    rules.id = "authored-major-opening".into();
+    let game = fixture(&rules, GameConfig::default(), ("rome", "trajan")).unwrap();
+    let sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(view.research_queue(ResearchKind::Civic).is_empty());
+    assert!(
+        view.obligations()
+            .contains(&c6_sim::engine::Obligation::Civic)
+    );
 }
 
 #[test]

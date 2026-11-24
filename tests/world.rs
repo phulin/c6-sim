@@ -172,9 +172,6 @@ fn ancient_starts_have_opening_units_and_city_states_found_on_their_turn() {
                 Command::ChooseResearch {
                     technology: "pottery".into(),
                 },
-                Command::ChooseCivic {
-                    civic: "code_of_laws".into(),
-                },
                 Command::EndTurn,
             ] {
                 sim.execute(actor, command).unwrap();

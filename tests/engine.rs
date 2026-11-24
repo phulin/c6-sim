@@ -157,16 +157,13 @@ fn production_research_growth_and_snapshot_resume() {
         "code_of_laws".into(),
         s.rules.civics["code_of_laws"].cost - 1,
     );
-    for choice in [
+    s.execute(
+        actor,
         Command::ChooseResearch {
             technology: "pottery".into(),
         },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    ] {
-        s.execute(actor, choice).unwrap();
-    }
+    )
+    .unwrap();
     let count = s.game.units.len();
     let mut resumed =
         Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
@@ -199,13 +196,6 @@ fn finish_other_opening(s: &mut Simulator) -> Report {
         actor,
         Command::ChooseResearch {
             technology: "pottery".into(),
-        },
-    )
-    .unwrap();
-    s.execute(
-        actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
         },
     )
     .unwrap();
@@ -337,13 +327,6 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         actor,
         Command::ChooseResearch {
             technology: "pottery".into(),
-        },
-    )
-    .unwrap();
-    s.execute(
-        actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
         },
     )
     .unwrap();
@@ -533,13 +516,6 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         actor,
         Command::ChooseResearch {
             technology: "pottery".into(),
-        },
-    )
-    .unwrap();
-    s.execute(
-        actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
         },
     )
     .unwrap();
