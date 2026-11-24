@@ -262,14 +262,17 @@ fn stock_barbarian_shared_research_clears_direct_selection_and_advances_queue() 
     )
     .unwrap();
     game.systems.npc.spawn_new_camps = false;
-    let (first, second, barbarian) = {
-        let mut roster = game.players.ids();
-        let first = roster.next().unwrap();
-        let second = roster.next().unwrap();
-        let barbarian = roster.next().unwrap();
-        assert!(roster.next().is_none());
-        (first, second, barbarian)
-    };
+    let (first, second) = (PlayerId(0), PlayerId(1));
+    let free_cities = game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap();
+    let barbarian = game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::Barbarian).then_some(id))
+        .unwrap();
     let major = game.players.get_mut(first).unwrap();
     major.technologies.insert("animal_husbandry".into());
     major.civics.insert("code_of_laws".into());
@@ -299,14 +302,22 @@ fn stock_barbarian_shared_research_clears_direct_selection_and_advances_queue() 
     let mut managed = Simulator::new(rules.clone(), game).unwrap();
 
     let mut session = managed.decision_session();
-    for actor in [first, second, barbarian, first, second] {
+    for actor in [
+        first,
+        second,
+        free_cities,
+        barbarian,
+        first,
+        second,
+        free_cities,
+    ] {
         let expected = full.execute(actor, Command::EndTurn).unwrap();
         let actual = session.execute(actor, Command::EndTurn).unwrap();
         assert_eq!(
             serde_json::to_value(actual).unwrap(),
             serde_json::to_value(expected).unwrap()
         );
-        if actor == second {
+        if actor == free_cities {
             assert_eq!(session.game().active_player, barbarian);
             let player = session.game().players.get(barbarian).unwrap();
             assert!(player.technologies.contains("animal_husbandry"));
@@ -1115,6 +1126,13 @@ fn stock_land_scout_placement_sight_can_report_before_the_barbarian_decision() {
         player.civic_research.selected = Some("code_of_laws".into());
         sim.game.active_player = before_barbarians;
         sim.execute(before_barbarians, Command::EndTurn).unwrap();
+        let free_cities = sim.game.active_player;
+        assert_eq!(
+            sim.game.players.get(free_cities).unwrap().kind,
+            PlayerKind::FreeCities
+        );
+        assert!(sim.game.world.camps.is_empty());
+        sim.execute(free_cities, Command::EndTurn).unwrap();
 
         assert_eq!(sim.game.active_player, owner);
         assert_eq!(npc::camp_tribe_name(&sim.game, home).unwrap().kind, kind);
@@ -2474,11 +2492,8 @@ fn next_barbarian_activation(sim: &mut Simulator, barbarian: PlayerId) {
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
     }
-    sim.execute(barbarian, Command::EndTurn).unwrap();
-    for _ in 0..2 {
-        let actor = sim.game.active_player;
-        sim.execute(actor, Command::EndTurn).unwrap();
-    }
+    assert_eq!(sim.game.active_player, barbarian);
+    next_round_barbarian_activation(sim);
     assert_eq!(sim.game.active_player, barbarian);
 }
 

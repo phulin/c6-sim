@@ -5,7 +5,7 @@ mod vegetation_fixture;
 use c6_sim::{
     engine::*,
     ids::*,
-    model::Production,
+    model::{PlayerKind, Production},
     rules::Ruleset,
     setup::{GameConfig, new_game},
 };
@@ -209,7 +209,20 @@ fn finish_other_opening(s: &mut Simulator) -> Report {
         },
     )
     .unwrap();
-    s.execute(actor, Command::EndTurn).unwrap()
+    end_turn_through_free_cities(s, actor)
+}
+
+fn end_turn_through_free_cities(s: &mut Simulator, outgoing: PlayerId) -> Report {
+    let free_cities = s
+        .execute(outgoing, Command::EndTurn)
+        .unwrap()
+        .next_player
+        .unwrap();
+    assert_eq!(
+        s.game.players.get(free_cities).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    s.execute(free_cities, Command::EndTurn).unwrap()
 }
 #[test]
 fn combat_draws_only_gameplay_rng_and_replays() {
@@ -554,7 +567,7 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
         s.game.units.get(warrior).unwrap().movement,
         c6_sim::MovementPoints::from_whole(base + 1)
     );
-    s.execute(other, Command::EndTurn).unwrap();
+    end_turn_through_free_cities(&mut s, other);
     assert_eq!(
         s.game.units.get(warrior).unwrap().movement,
         c6_sim::MovementPoints::from_whole(base)

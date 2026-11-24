@@ -603,6 +603,21 @@ fn domination_shortcut_requires_all_living_players_to_share_the_team() {
         .0;
     assert!(!won(&rules, &game, a, VictoryKind::Domination));
     game.players.get_mut(city_state).unwrap().alive = false;
+    let free_cities = game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap();
+    let seat = game.players.get(free_cities).unwrap();
+    assert!(seat.alive && seat.cities.is_empty());
+    assert!(!won(&rules, &game, a, VictoryKind::Domination));
+    assert!(!won(&rules, &game, free_cities, VictoryKind::Domination));
+
+    // The shortcut can still fire in an authored game with no Free Cities seat.
+    game.players.remove(free_cities).unwrap();
+    game.players.get_mut(city_state).unwrap().alive = true;
+    assert!(!won(&rules, &game, a, VictoryKind::Domination));
+    game.players.get_mut(city_state).unwrap().alive = false;
     assert!(won(&rules, &game, a, VictoryKind::Domination));
     assert!(!won(&rules, &game, b, VictoryKind::Domination));
     game.world.victory_conditions = VictoryConditions::from_enabled([]);
@@ -845,7 +860,12 @@ fn completed_route_retains_trader_identity_and_rules_movement() {
     assert_eq!(unit.movement, MovementPoints::ZERO);
     assert!(sim.game.players.get(actor).unwrap().units.contains(&trader));
 
-    let city_state = PlayerId(2);
+    let city_state = sim
+        .game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == PlayerKind::CityState).then_some(id))
+        .unwrap();
     assert_eq!(
         sim.execute(rival, Command::EndTurn).unwrap().next_player,
         Some(city_state)
@@ -854,8 +874,21 @@ fn completed_route_retains_trader_identity_and_rules_movement() {
         sim.game.units.get(trader).unwrap().movement,
         MovementPoints::ZERO
     );
+    let free_cities = sim
+        .execute(city_state, Command::EndTurn)
+        .unwrap()
+        .next_player
+        .unwrap();
     assert_eq!(
-        sim.execute(city_state, Command::EndTurn)
+        sim.game.players.get(free_cities).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(
+        sim.game.units.get(trader).unwrap().movement,
+        MovementPoints::ZERO
+    );
+    assert_eq!(
+        sim.execute(free_cities, Command::EndTurn)
             .unwrap()
             .next_player,
         Some(actor)

@@ -8,7 +8,9 @@ use c6_sim::{
     },
     geography::Discovery,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Feature, MapSize, PlayerKind, Production, Terrain, Treasury, Unit},
+    model::{
+        Feature, Game, MapSize, PlayerKind, Production, Terrain, Treasury, Unit, VictoryConditions,
+    },
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     ordinary_content::{PendingUnitGrant, UnitGrantSource, WonderPlacement, pending_unit_grants},
     production, query,
@@ -56,6 +58,26 @@ fn select_research(sim: &mut Simulator, actor: PlayerId) {
         },
     )
     .unwrap();
+}
+
+fn player_of_kind(game: &Game, kind: PlayerKind) -> PlayerId {
+    game.players
+        .iter()
+        .find_map(|(id, player)| (player.kind == kind).then_some(id))
+        .unwrap()
+}
+
+fn end_turn_through_free_cities(sim: &mut Simulator, outgoing: PlayerId) -> Report {
+    let free_cities = player_of_kind(&sim.game, PlayerKind::FreeCities);
+    let turn = sim.game.turn;
+    let report = sim.execute(outgoing, Command::EndTurn).unwrap();
+    assert_eq!(
+        (report.round, report.next_player),
+        (turn, Some(free_cities))
+    );
+    let player = sim.game.players.get(free_cities).unwrap();
+    assert!(player.cities.is_empty() && player.units.is_empty());
+    sim.execute(free_cities, Command::EndTurn).unwrap()
 }
 
 fn add_ship(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
@@ -218,7 +240,7 @@ fn naval_raider_stays_visible_to_opponent_until_its_next_activation() {
     assert!(sim.validate(other, &counterattack).is_ok());
 
     select_research(&mut sim, other);
-    let report = sim.execute(other, Command::EndTurn).unwrap();
+    let report = end_turn_through_free_cities(&mut sim, other);
     assert_eq!((report.round, report.next_player), (2, Some(actor)));
     let ready = sim.game.units.get(raider).unwrap();
     assert_eq!(ready.attacks_remaining, 1);
@@ -242,7 +264,8 @@ fn naval_raider_stays_visible_to_opponent_until_its_next_activation() {
 #[test]
 fn first_city_state_activation_credits_yields_and_production_once() {
     let mut sim = fixture(1, 1);
-    let (major, owner) = (PlayerId(0), PlayerId(1));
+    let major = PlayerId(0);
+    let owner = player_of_kind(&sim.game, PlayerKind::CityState);
     let city = sim.game.players.get(owner).unwrap().cities[0];
     let item = Production::Unit("warrior".into());
     production::select(&sim.rules, &mut sim.game, city, item).unwrap();
@@ -262,8 +285,10 @@ fn first_city_state_activation_credits_yields_and_production_once() {
     let saved = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
     assert_eq!(restored.snapshot_json().unwrap(), saved);
-    sim.execute(owner, Command::EndTurn).unwrap();
-    restored.execute(owner, Command::EndTurn).unwrap();
+    let report = end_turn_through_free_cities(&mut sim, owner);
+    let restored_report = end_turn_through_free_cities(&mut restored, owner);
+    assert_eq!((report.round, report.next_player), (2, Some(major)));
+    assert_eq!(report.events, restored_report.events);
     assert_eq!(
         sim.snapshot_json().unwrap(),
         restored.snapshot_json().unwrap()
@@ -275,6 +300,7 @@ fn first_city_state_activation_credits_yields_and_production_once() {
 #[test]
 fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
     let mut sim = fixture(1, 0);
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled([]);
     let owner = PlayerId(0);
     let founder = settler(&sim, owner);
     let city = found_city(&mut sim, owner, founder);
@@ -324,7 +350,7 @@ fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
         .or_default()
         .border_culture = city_economy::BorderCulture::from_hundredths(border_threshold - 1);
 
-    let report = sim.execute(owner, Command::EndTurn).unwrap();
+    let report = end_turn_through_free_cities(&mut sim, owner);
     assert_eq!((report.round, report.next_player), (2, Some(owner)));
     let completion = report
         .events
@@ -491,7 +517,7 @@ fn granary_completion_and_growth_match_recorded_gathering_storm_activation() {
         Some(16_640)
     );
 
-    let report = sim.execute(other, Command::EndTurn).unwrap();
+    let report = end_turn_through_free_cities(&mut sim, other);
     assert_eq!((report.round, report.next_player), (2, Some(owner)));
     let view = sim.player_view().unwrap();
     assert_eq!((view.turn(), view.player()), (2, owner));
@@ -657,6 +683,7 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
 
     let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
     let mut replay = sim.decision_session();
+    let free_cities = player_of_kind(replay.game(), PlayerKind::FreeCities);
     let player = replay.game().players.get(owner).unwrap();
     assert_eq!(player.research.invested_work("pottery"), ResearchWork::ZERO);
     assert_eq!(
@@ -710,10 +737,16 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
     ];
     for (turn, food, work, science, culture, gold, border_culture) in checkpoints {
         for (actor, units, next, expected_turn) in [
-            (owner, [scout, warrior], other, turn - 1),
-            (other, [other_settler, other_warrior], owner, turn),
+            (owner, [scout, warrior].as_slice(), other, turn - 1),
+            (
+                other,
+                [other_settler, other_warrior].as_slice(),
+                free_cities,
+                turn - 1,
+            ),
+            (free_cities, &[], owner, turn),
         ] {
-            for unit in units {
+            for &unit in units {
                 opening_command(&mut replay, actor, Command::SkipUnit { unit });
             }
             let report = opening_command(&mut replay, actor, Command::EndTurn);
@@ -889,7 +922,8 @@ fn opening_command(replay: &mut DecisionSession<'_>, actor: PlayerId, command: C
 #[test]
 fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     let mut sim = fixture(1, 1);
-    let (actor, city_state) = (PlayerId(0), PlayerId(1));
+    let actor = PlayerId(0);
+    let city_state = player_of_kind(&sim.game, PlayerKind::CityState);
     let major_units = sim.game.players.get(actor).unwrap().units.clone();
     let rested = major_units[0];
     let moved = major_units[1];
@@ -978,7 +1012,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     let npc_remaining = sim.game.units.get(npc_unit).unwrap().movement;
     sim.execute(city_state, Command::SkipUnit { unit: npc_unit })
         .unwrap();
-    let report = sim.execute(city_state, Command::EndTurn).unwrap();
+    let report = end_turn_through_free_cities(&mut sim, city_state);
     assert_eq!((report.round, report.next_player), (2, Some(actor)));
     assert!(sim.game.systems.tactics.city_attacks.contains(&npc_city));
     assert_eq!(
@@ -1077,8 +1111,8 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
     sim.execute(other, train_warrior(other_city)).unwrap();
     let mut resumed =
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
-    let report = sim.execute(other, Command::EndTurn).unwrap();
-    let resumed_report = resumed.execute(other, Command::EndTurn).unwrap();
+    let report = end_turn_through_free_cities(&mut sim, other);
+    let resumed_report = end_turn_through_free_cities(&mut resumed, other);
     assert_eq!(report.next_player, Some(actor));
     let district = sim.game.board.get(plot).unwrap().district.unwrap();
     assert!(culture::building_active(&sim.game, district, "library"));
@@ -1124,7 +1158,7 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
         bank
     );
     assert_eq!(
-        sim.execute(other, Command::EndTurn).unwrap().next_player,
+        end_turn_through_free_cities(&mut sim, other).next_player,
         Some(actor)
     );
     assert_eq!(
@@ -1160,6 +1194,7 @@ fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income(
         },
     );
     let mut sim = fixture_with_rules(rules, 1, 0);
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled([]);
     let actor = PlayerId(0);
     let founder = settler(&sim, actor);
     let host = found_city(&mut sim, actor, founder);
@@ -1251,7 +1286,7 @@ fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income(
     let next_production_q8 = (1 + 3) * 256 * 90 / 100;
     let (production, culture) = rates(&sim);
     let (initial_work, initial_culture) = investments_q8(&sim);
-    let report = sim.execute(actor, Command::EndTurn).unwrap();
+    let report = end_turn_through_free_cities(&mut sim, actor);
     assert_eq!(sim.game.world.wonders.get(WONDER), Some(&host));
     assert!(
         report
@@ -1279,7 +1314,7 @@ fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income(
         },
     )
     .unwrap();
-    sim.execute(actor, Command::EndTurn).unwrap();
+    end_turn_through_free_cities(&mut sim, actor);
     assert_eq!(
         investments_q8(&sim),
         (
@@ -1340,7 +1375,7 @@ fn revolt_on_activation_selects_the_next_living_player() {
     )
     .unwrap();
 
-    let report = sim.execute(second, Command::EndTurn).unwrap();
+    let report = end_turn_through_free_cities(&mut sim, second);
     assert_eq!((report.round, report.next_player), (2, Some(second)));
     assert!(!sim.game.players.get(first).unwrap().alive);
     assert_eq!(sim.player_view().unwrap().player(), second);

@@ -1042,6 +1042,17 @@ fn a_city_growing_does_not_reallocate_a_stock_luxury_during_the_city_pass() {
     ] {
         sim.execute(neighbor, command).unwrap();
     }
+    let free_cities = sim.game.active_player;
+    assert_eq!(
+        sim.game.players.get(free_cities).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(
+        sim.execute(free_cities, Command::EndTurn)
+            .unwrap()
+            .next_player,
+        Some(owner)
+    );
 
     assert_eq!(sim.game.cities.get(first).unwrap().population, 3);
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, first), 0);

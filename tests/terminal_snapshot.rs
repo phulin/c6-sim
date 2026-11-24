@@ -48,16 +48,16 @@ fn cityless_major(majors: u32, city_states: u32, kind: &str, upkeep: i32) -> (Si
     (sim, retained)
 }
 
-fn select_research(sim: &mut Simulator) {
+fn select_research(sim: &mut Simulator, actor: PlayerId) {
     sim.execute(
-        ACTOR,
+        actor,
         Command::ChooseResearch {
             technology: "pottery".into(),
         },
     )
     .unwrap();
     sim.execute(
-        ACTOR,
+        actor,
         Command::ChooseCivic {
             civic: "code_of_laws".into(),
         },
@@ -67,26 +67,22 @@ fn select_research(sim: &mut Simulator) {
 
 fn end_turn_with_unfunded_upkeep(sim: &mut Simulator) -> Report {
     sim.game.world.turn_limit = 3;
-    select_research(sim);
+    select_research(sim, ACTOR);
     sim.game.players.get_mut(ACTOR).unwrap().gold.set_cents(0);
-    let report = sim.execute(ACTOR, Command::EndTurn).unwrap();
-    if report.round > 1 {
-        return report;
-    }
-    let incoming = sim.game.active_player;
-    if sim.game.players.get(incoming).unwrap().kind == PlayerKind::Major {
-        for command in [
-            Command::ChooseResearch {
-                technology: "pottery".into(),
-            },
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
-        ] {
-            sim.execute(incoming, command).unwrap();
+    finish_opening(sim)
+}
+
+fn finish_opening(sim: &mut Simulator) -> Report {
+    assert_eq!(sim.game.active_player, ACTOR);
+    assert_eq!(sim.game.turn, 1);
+    let mut report = sim.execute(ACTOR, Command::EndTurn).unwrap();
+    while let Some(incoming) = report.next_player.filter(|_| report.round == 1) {
+        if sim.game.players.get(incoming).unwrap().kind == PlayerKind::Major {
+            select_research(sim, incoming);
         }
+        report = sim.execute(incoming, Command::EndTurn).unwrap();
     }
-    sim.execute(incoming, Command::EndTurn).unwrap()
+    report
 }
 
 fn assert_extinction(sim: &Simulator, report: &Report, round: u32, loss_event: &str) {
@@ -205,13 +201,13 @@ fn incoming_loyalty_extinction_finishes_the_game_before_policy() {
         })
         .unwrap();
     sim.execute(ACTOR, command).unwrap();
-    select_research(&mut sim);
+    select_research(&mut sim, ACTOR);
 
     let mut at_limit = Simulator {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
     };
-    let report = at_limit.execute(ACTOR, Command::EndTurn).unwrap();
+    let report = finish_opening(&mut at_limit);
     assert_eq!(report.next_player, None);
     assert_eq!(report.round, 2);
     assert_eq!(at_limit.game.phase, Phase::Finished);
@@ -226,7 +222,7 @@ fn incoming_loyalty_extinction_finishes_the_game_before_policy() {
     assert!(!at_limit.game.players.get(ACTOR).unwrap().alive);
 
     sim.game.world.turn_limit = 3;
-    let report = sim.execute(ACTOR, Command::EndTurn).unwrap();
+    let report = finish_opening(&mut sim);
     assert_extinction(
         &sim,
         &report,
