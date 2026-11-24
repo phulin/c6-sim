@@ -978,8 +978,12 @@ fn laser_projects_continue_after_arrival_when_science_victory_is_disabled() {
 }
 
 #[test]
-fn lagrange_completions_speed_up_subsequent_owner_activations_after_snapshot() {
-    let (mut sim, actor, city, _) = fixture(None);
+fn lagrange_completion_precedes_science_victory_after_snapshot() {
+    let (mut sim, actor, city, _) = fixture_with_config(GameConfig {
+        game_speed: GameSpeed::Standard,
+        victory_conditions: VictoryConditions::from_enabled([VictoryKind::Science]),
+        ..Default::default()
+    });
     launch_to_mars(&mut sim, actor, city);
     sim.execute(
         actor,
@@ -987,28 +991,97 @@ fn lagrange_completions_speed_up_subsequent_owner_activations_after_snapshot() {
     )
     .unwrap();
     complete(&mut sim, city);
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .resources
-        .insert("aluminum".into(), 30);
+    let pre_completion = Expedition {
+        light_years: 47,
+        lagrange_stations: 0,
+    };
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.space_race = SpaceRacePhase::Expedition(pre_completion);
+    player.resources.insert("aluminum".into(), 31);
+    let aluminum = |sim: &Simulator| {
+        let player = sim.game.players.get(actor).unwrap();
+        (
+            player.resources["aluminum"],
+            player
+                .reserved_resources
+                .get("aluminum")
+                .copied()
+                .unwrap_or(0),
+        )
+    };
+    let laser = Production::Project(SpaceProject::LagrangeLaser.key().into());
+    assert_eq!(
+        query::production_cost_in_city(&sim.rules, &sim.game, city, &laser),
+        Some(60_000)
+    );
+    assert_eq!(sim.player_view().unwrap().expedition_speed(), Some(1));
     sim.execute(actor, project_order(city, SpaceProject::LagrangeLaser))
         .unwrap();
-    fund_active_order(&mut sim, city);
+    assert_eq!(aluminum(&sim), (31, 30));
+    production::add(&sim.rules, &mut sim.game, city, 59_900).unwrap();
+    assert_eq!(production::progress(&sim.game, city), 59_900);
+    assert_eq!(aluminum(&sim), (1, 0));
+
     let prior = sim.snapshot_json().unwrap();
     let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &prior).unwrap();
+    let post_completion = Expedition {
+        light_years: 48,
+        lagrange_stations: 1,
+    };
     for run in [&mut sim, &mut resumed] {
         end_turn(run, actor);
         let rival = run.game.active_player;
-        assert_eq!(expedition(run, actor).light_years, 0);
+        assert_ne!(rival, actor);
+        assert_eq!(expedition(run, actor), pre_completion);
+        assert_eq!(
+            run.game.cities.get(city).unwrap().production.as_ref(),
+            Some(&laser)
+        );
+        assert!(run.game.world.winner.is_none());
+
         end_turn(run, rival);
-        assert_eq!(expedition(run, actor).light_years, 1);
+        assert_eq!(run.game.active_player, actor);
+        assert_eq!(run.game.phase, Phase::Decisions);
+        assert_eq!(expedition(run, actor), post_completion);
         assert_eq!(run.player_view().unwrap().expedition_speed(), Some(2));
+        assert!(run.game.world.winner.is_none());
+        assert!(c6_sim::systems::victories(&run.rules, &run.game).is_empty());
+        let completed_city = run.game.cities.get(city).unwrap();
+        for project in [
+            SpaceProject::EarthSatellite,
+            SpaceProject::MoonLanding,
+            SpaceProject::MarsColony,
+            SpaceProject::ExoplanetExpedition,
+            SpaceProject::LagrangeLaser,
+        ] {
+            assert_eq!(completed_city.completed_projects[project.key()], 1);
+        }
+        assert!(completed_city.production_bank.investment(&laser).is_none());
+        assert_eq!(completed_city.power.required, 0);
+        assert_eq!(aluminum(run), (1, 0));
+
+        // The helper selects a Scout to satisfy the production obligation.
         end_turn(run, actor);
-        assert_eq!(expedition(run, actor).light_years, 1);
+        assert_eq!(expedition(run, actor), post_completion);
+        assert_eq!(run.game.phase, Phase::Decisions);
+        assert!(run.game.world.winner.is_none());
+        let progress = production::progress(&run.game, city);
         end_turn(run, rival);
-        assert_eq!(expedition(run, actor).light_years, 3);
+        assert_eq!(run.game.active_player, actor);
+        assert_eq!(run.game.phase, Phase::Finished);
+        assert_eq!(
+            expedition(run, actor),
+            Expedition {
+                light_years: 50,
+                ..post_completion
+            }
+        );
+        assert_eq!(
+            run.game.world.winner.as_ref().map(victory_details),
+            Some((actor, VictoryKind::Science, run.game.turn))
+        );
+        assert!(production::progress(&run.game, city) > progress);
+        assert_eq!(aluminum(run), (1, 0));
     }
     assert_eq!(
         sim.snapshot_json().unwrap(),
