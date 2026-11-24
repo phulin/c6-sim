@@ -1,6 +1,7 @@
 //! Explicit approximate tactical choices; no native game dependency.
 use crate::lifecycle::remove_unit;
 use crate::{
+    culture::{CombatResultDamage, record_stock_combat},
     environment::{FormationKind, HistoricMoment, historic_moment},
     fortifications::{self, FortifiedSiteId},
     ids::*,
@@ -408,7 +409,6 @@ impl DefensiveStrikePlan {
         let roll = roll_damage_base(&mut game.rng.gameplay);
         let damage = CombatDamageRoll::from_strengths(strength, defense, roll).against_unit();
         let lost = hp <= damage;
-        crate::culture::record_stock_combat(game, plot, [actor, owner], lost);
         let location = match site {
             FortifiedSiteId::City(_) => crate::diplomacy::BattleLocation::CityCenter {
                 target_plot: plot,
@@ -459,6 +459,15 @@ impl DefensiveStrikePlan {
                     .shots_used += 1;
             }
         }
+        record_stock_combat(
+            game,
+            plot,
+            [actor, owner],
+            [
+                CombatResultDamage::ZERO,
+                CombatResultDamage::unit(hp, damage),
+            ],
+        );
         use crate::diplomacy::BattleParticipant;
         crate::diplomacy::record_stock_battle(
             rules,

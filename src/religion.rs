@@ -11,7 +11,13 @@ mod purchase;
 mod symbols;
 use crate::lifecycle::remove_unit;
 use crate::tactics::PromotionId;
-use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
+use crate::{
+    culture::{CombatResultDamage, record_stock_combat},
+    ids::*,
+    model::*,
+    rules::Ruleset,
+    yields::Yields,
+};
 use apostle_decisions::ApostleDecisionPlan;
 pub(crate) use beliefs::pantheon_adjacency_modifiers;
 pub(crate) use beliefs::{
@@ -1503,6 +1509,10 @@ impl TheologicalCombatPlan {
         let mut events = Vec::new();
         let stock_may_advance = stock && Self::fewer_than_two_combatants(rules, game, b.plot);
         let damage = TheologicalDamage::roll(rules, game, &a, &b, stock);
+        let result = [
+            CombatResultDamage::unit(game.units.get(attacker).unwrap().hp, damage.attacker),
+            CombatResultDamage::unit(game.units.get(defender).unwrap().hp, damage.defender),
+        ];
         let moves_after_attack = stock && crate::tactics::moves_after_attacking(game, attacker);
         game.units.get_mut(defender).unwrap().hp -= damage.defender;
         let unit = game.units.get_mut(attacker).unwrap();
@@ -1530,12 +1540,6 @@ impl TheologicalCombatPlan {
         game.units.get_mut(attacker).unwrap().movement = remaining;
         let defender_defeated = game.units.get(defender).unwrap().hp <= 0;
         if stock {
-            crate::culture::record_stock_combat(
-                game,
-                b.plot,
-                [a.owner, b.owner],
-                attacker_defeated || defender_defeated,
-            );
             let defeat = if attacker_defeated {
                 Some((&a, &b))
             } else if defender_defeated {
@@ -1587,6 +1591,7 @@ impl TheologicalCombatPlan {
                 }
             }
         }
+        record_stock_combat(game, b.plot, [a.owner, b.owner], result);
         crate::engine::emit_game_event(
             game,
             crate::engine::GameEvent::TheologicalCombat {

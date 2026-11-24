@@ -3,6 +3,7 @@ use crate::research::{self, ResearchKind};
 use crate::{
     city_economy, civilization,
     content::STOCK_RULESET_ID,
+    culture::{CombatResultDamage, record_stock_combat},
     hex::Hex,
     model::{MainPlotOccupant, Player},
     modifier::UnitAcquisitionSource,
@@ -2638,8 +2639,9 @@ fn combat(
     crate::tactics::award_experience(game, id, attacker_xp);
     let mut advance = false;
     let mut defender_killed = false;
-    match target {
+    let defender_damage = match target {
         AttackTarget::Unit(t) => {
+            let damage_result = CombatResultDamage::unit(defender.as_ref().unwrap().hp, damage);
             crate::air::mark_patrol_combat(game, t);
             let u = game.units.get_mut(t).unwrap();
             u.hp -= damage;
@@ -2648,12 +2650,6 @@ fn combat(
             }
             crate::unit_orders::wake_sentry_after_defense(rules, u);
             let lost = u.hp <= 0;
-            crate::culture::record_stock_combat(
-                game,
-                plot,
-                [attacker.owner, owner],
-                lost || attacker.hp <= retaliation,
-            );
             crate::npc::on_unit_combat(rules, game, id, t);
             crate::tactics::award_experience(game, t, defender_xp);
             if lost {
@@ -2664,6 +2660,7 @@ fn combat(
                 advance = true;
                 events.push(format!("Unit {} retreated to {}", t.0, to.0));
             }
+            damage_result
         }
         AttackTarget::Plot(_) => unreachable!("plot targets are resolved before combat"),
         AttackTarget::City(_) | AttackTarget::District(_) => {
@@ -2697,7 +2694,7 @@ fn combat(
             };
             // District defeat requires a surviving melee attacker.
             let can_defeat_district = !ranged && game.units.get(id).is_some_and(|u| u.hp > 0);
-            let reduced_to_zero = crate::fortifications::damage_rolled(
+            let result = crate::fortifications::damage_rolled(
                 rules,
                 game,
                 site_id,
@@ -2711,12 +2708,7 @@ fn combat(
                     melee: can_defeat_district,
                 },
             );
-            crate::culture::record_stock_combat(
-                game,
-                plot,
-                [attacker.owner, owner],
-                reduced_to_zero || attacker.hp <= retaliation,
-            );
+            let reduced_to_zero = result.reduced_to_zero;
             let context = crate::tactics::Experience::CityAttack {
                 reduced_to_zero: !ranged && reduced_to_zero,
                 already_zero: ranged && already_zero,
@@ -2828,8 +2820,9 @@ fn combat(
                     events.push(format!("Captured city {}", c.0));
                 }
             }
+            CombatResultDamage::inner(facts.inner_max, facts.inner_hp, result.inner_damage)
         }
-    }
+    };
     let attacker_killed = if game.units.get(id).unwrap().hp <= 0 {
         super::defeat::resolve(rules, game, id, &defending_killer, events)
     } else {
@@ -2895,6 +2888,17 @@ fn combat(
     {
         crate::lifecycle::eliminate_player(rules, game, owner);
     }
+    let attacker_damage = if ranged {
+        CombatResultDamage::ZERO
+    } else {
+        CombatResultDamage::unit(attacker.hp, retaliation)
+    };
+    record_stock_combat(
+        game,
+        plot,
+        [attacker.owner, owner],
+        [attacker_damage, defender_damage],
+    );
     use crate::diplomacy::BattleParticipant;
     let defender = match target {
         AttackTarget::Unit(_) => BattleParticipant::Unit {

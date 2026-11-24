@@ -22,6 +22,7 @@ mod wmd;
 use crate::lifecycle::remove_unit;
 use crate::research_boosts::{self, Event as ResearchEvent, Historical};
 use crate::{
+    culture::{CombatResultDamage, record_stock_combat},
     fortifications::{self, FortifiedSiteId},
     ids::*,
     model::*,
@@ -1056,6 +1057,10 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                 combat::roll_unit_damage(&mut game.rng.gameplay, defense, attack, attack_base)
                     .against_unit()
             });
+        let attacker_damage = CombatResultDamage::unit(
+            u.hp,
+            counterattack + reactions.as_ref().map_or(0, combat::Reactions::damage),
+        );
         let wall_amount = target_site
             .as_ref()
             .filter(|site| stock || site.remaining > 0)
@@ -1081,9 +1086,11 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             false,
             defender_lost,
         );
-        match target {
+        let defender_damage = match target {
             Target::Unit(id) => {
-                game.units.get_mut(id).unwrap().hp -= damage;
+                let defender = game.units.get_mut(id).unwrap();
+                let result = CombatResultDamage::unit(defender.hp, damage);
+                defender.hp -= damage;
                 if dogfight {
                     mark_patrol_combat(game, id);
                     mark_patrol_combat(game, unit);
@@ -1114,13 +1121,14 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                         );
                     }
                 }
+                result
             }
             Target::City(_) | Target::District(_) => {
                 let site = target_site.as_ref().unwrap();
                 if let Some(reactions) = reactions {
                     reactions.apply(rules, game, unit, None, &mut combat_events);
                 }
-                fortifications::damage_rolled(
+                let result = fortifications::damage_rolled(
                     rules,
                     game,
                     site.id,
@@ -1134,8 +1142,9 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                         melee: false,
                     },
                 );
+                CombatResultDamage::inner(site.inner_max, site.inner_hp, result.inner_damage)
             }
-        }
+        };
         if let Some((id, attack_strength, defense_strength, ranged)) = unit_experience {
             combat::xp(
                 rules,
@@ -1178,11 +1187,11 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                 },
             );
         }
-        crate::culture::record_stock_combat(
+        record_stock_combat(
             game,
             plot,
             [actor, defender_owner],
-            defender_lost || !game.units.contains(unit),
+            [attacker_damage, defender_damage],
         );
         use crate::diplomacy::BattleParticipant;
         let defender = match target {

@@ -170,13 +170,28 @@ pub(crate) fn record_outpost(game: &mut Game, plot: PlotId, clearer: PlayerId, e
     );
 }
 
-/// Stock history uses primary combat roles and the target plot, even when the
-/// attacker loses or both principals survive.
+/// Cumulative inner damage in the original result, before applying combat aftermath.
+#[derive(Clone, Copy)]
+pub(crate) struct CombatResultDamage(i64);
+
+impl CombatResultDamage {
+    pub(crate) const ZERO: Self = Self(0);
+
+    pub(crate) fn unit(hp: i32, hit: i32) -> Self {
+        Self::inner(100, hp, hit)
+    }
+
+    pub(crate) fn inner(max_hp: i32, hp: i32, hit: i32) -> Self {
+        Self(i64::from(max_hp) - i64::from(hp) + i64::from(hit))
+    }
+}
+
+/// Publish the original primary roles and target plot after combat aftermath.
 pub(crate) fn record_stock_combat(
     game: &mut Game,
     plot: PlotId,
     participants: [PlayerId; 2],
-    lethal_damage: bool,
+    damage: [CombatResultDamage; 2],
 ) {
     if game.ruleset_id != STOCK_RULESET_ID || participants[0] == participants[1] {
         return;
@@ -188,7 +203,7 @@ pub(crate) fn record_stock_combat(
     if actor.kind != PlayerKind::Major {
         return;
     }
-    let kind = if crate::query::is_water(tile) && lethal_damage {
+    let kind = if crate::query::is_water(tile) && damage.iter().any(|damage| damage.0 >= 100) {
         SiteKind::Shipwreck
     } else {
         SiteKind::Antiquity

@@ -1,5 +1,5 @@
 use c6_sim::{
-    MovementPoints,
+    MovementPoints, air,
     culture::{self, ArtifactType, Site, SiteHistory, SiteHistorySource, SiteKind},
     engine::{self, AttackMode, AttackTarget, Command, Simulator},
     ids::{PlayerId, PlotId, UnitId},
@@ -319,7 +319,7 @@ fn stock_history_keeps_the_first_battle_over_later_combat_and_outpost_clearing()
 }
 
 #[test]
-fn stock_water_combat_requires_a_casualty_for_shipwreck_history() {
+fn stock_water_combat_reaches_the_shipwreck_damage_threshold() {
     let mut sim = flat_match();
     let from = PlotId(126);
     let to = PlotId(127);
@@ -363,6 +363,120 @@ fn stock_water_combat_requires_a_casualty_for_shipwreck_history() {
     assert_eq!(
         sim.game.systems.culture.sites[&to].kind,
         SiteKind::Shipwreck
+    );
+}
+
+#[test]
+fn stock_water_combat_ignores_lethal_damage_from_a_blocked_retreat() {
+    let mut rules = Ruleset::stock();
+    let galley = rules.units.get_mut("galley").unwrap();
+    galley.knockback = true;
+    galley.melee = 55;
+    rules.units.get_mut("quadrireme").unwrap().melee = 40;
+    for civ in rules.civilizations.values_mut() {
+        civ.abilities.clear();
+    }
+    for leader in rules.leaders.values_mut() {
+        leader.abilities.clear();
+    }
+    let mut sim = flat_match_with_rules(rules);
+    let from = PlotId(126);
+    let to = PlotId(127);
+    for plot in [from, to] {
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    let attacker = unit(&mut sim.game, ACTOR, from, "galley", 100);
+    let defender = unit(&mut sim.game, RIVAL, to, "quadrireme", 65);
+    sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
+    let mut base_exchange = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    Arc::make_mut(&mut base_exchange.rules)
+        .units
+        .get_mut("galley")
+        .unwrap()
+        .knockback = false;
+    attack(
+        &mut base_exchange,
+        ACTOR,
+        attacker,
+        defender,
+        AttackMode::Melee,
+    );
+    assert!(base_exchange.game.units.contains(defender));
+
+    attack(&mut sim, ACTOR, attacker, defender, AttackMode::Melee);
+    assert!(!sim.game.units.contains(defender));
+    let stream = &sim.game.systems.culture.stock_site_history;
+    assert_eq!(stream.len(), 1);
+    assert_eq!(
+        stream,
+        &base_exchange.game.systems.culture.stock_site_history
+    );
+    assert_eq!(stream[0].0, to);
+    assert_eq!(
+        stream[0].1.source,
+        SiteHistorySource::Battle {
+            kind: SiteKind::Antiquity,
+            participants: [ACTOR, RIVAL],
+        }
+    );
+}
+
+#[test]
+fn direct_civilian_capture_does_not_create_a_stock_battle() {
+    let mut sim = flat_match();
+    let attacker = unit(&mut sim.game, ACTOR, PlotId(100), "warrior", 100);
+    let builder = unit(&mut sim.game, RIVAL, PlotId(101), "builder", 100);
+    sim.game.units.get_mut(builder).unwrap().charges = 3;
+    attack(&mut sim, ACTOR, attacker, builder, AttackMode::Melee);
+    assert!(!sim.game.units.contains(builder));
+    assert!(sim.game.units.iter().any(|(_, unit)| {
+        unit.owner == ACTOR && unit.kind == "builder" && unit.plot == PlotId(101)
+    }));
+    assert!(sim.game.systems.culture.stock_site_history.is_empty());
+}
+
+#[test]
+fn lethal_anti_air_support_records_the_original_primary_target() {
+    let mut sim = flat_match();
+    let from = PlotId(126);
+    let to = PlotId(127);
+    sim.game.board.get_mut(to).unwrap().terrain = Terrain::Coast;
+    sim.game.players.get_mut(ACTOR).unwrap().era = Era::Modern;
+    sim.game.players.get_mut(RIVAL).unwrap().era = Era::Industrial;
+    sim.game.diplomacy.relation_mut(ACTOR, BYSTANDER).at_war = true;
+    unit(&mut sim.game, ACTOR, from, "scout", 100);
+    let striker = unit(&mut sim.game, ACTOR, from, "biplane", 1);
+    let defender = unit(&mut sim.game, RIVAL, to, "ironclad", 100);
+    unit(&mut sim.game, BYSTANDER, PlotId(128), "mobile_sam", 100);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(visibility::unit_visible(
+        &sim.rules, &sim.game, ACTOR, defender
+    ));
+    sim.execute(
+        ACTOR,
+        Command::System(SystemCommand::Air(air::Command::Strike {
+            unit: striker,
+            target: air::Target::Unit(defender),
+        })),
+    )
+    .unwrap();
+    assert!(!sim.game.units.contains(striker));
+    assert!(sim.game.units.get(defender).unwrap().hp < 100);
+    let [(plot, history)] = sim.game.systems.culture.stock_site_history.as_slice() else {
+        panic!("expected one historical combat record");
+    };
+    assert_eq!(*plot, to);
+    assert_eq!(history.actor_era, Some(Era::Modern));
+    assert_eq!(history.target_era, Some(Era::Industrial));
+    assert_eq!(
+        history.source,
+        SiteHistorySource::Battle {
+            kind: SiteKind::Shipwreck,
+            participants: [ACTOR, RIVAL],
+        },
     );
 }
 

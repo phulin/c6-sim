@@ -223,6 +223,12 @@ pub fn damage(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId, hit: Damage
             melee: hit.melee,
         },
     )
+    .reduced_to_zero
+}
+
+pub(crate) struct RolledDamageResult {
+    pub(crate) inner_damage: i32,
+    pub(crate) reduced_to_zero: bool,
 }
 
 pub(crate) fn damage_rolled(
@@ -231,7 +237,7 @@ pub(crate) fn damage_rolled(
     id: FortifiedSiteId,
     attacker: Option<(PlayerId, AttackMethod)>,
     hit: Damage<Option<CombatDamageRoll>>,
-) -> bool {
+) -> RolledDamageResult {
     let Damage {
         inner_amount,
         wall_amount,
@@ -271,7 +277,10 @@ pub(crate) fn damage_rolled(
         ) if rules.id == STOCK_RULESET_ID => 0,
         _ => i32::from(!melee),
     };
-    apply_site_damage(game, &s, outer, inner, minimum_inner_hp)
+    RolledDamageResult {
+        inner_damage: inner,
+        reduced_to_zero: apply_site_damage(game, &s, outer, inner, minimum_inner_hp),
+    }
 }
 pub fn apply_layers(
     rules: &Ruleset,
