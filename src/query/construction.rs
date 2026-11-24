@@ -4448,11 +4448,12 @@ mod tests {
             selected.game.cities.get(city).unwrap().production,
             Some(item.clone())
         );
+        assert!(selected.game.board.get(site).unwrap().district.is_some());
         sim.decision_session().execute(actor, append).unwrap();
         let state = sim.game.cities.get(city).unwrap();
         assert_eq!(state.production, Some(active));
         assert_eq!(state.production_bank.queue, [item]);
-        assert!(sim.game.board.get(site).unwrap().district.is_some());
+        assert!(sim.game.board.get(site).unwrap().district.is_none());
     }
 
     #[test]
