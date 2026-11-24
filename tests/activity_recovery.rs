@@ -726,7 +726,7 @@ fn move_then_fortify_cannot_restore_rest_and_snapshot_continues_identically() {
 }
 
 #[test]
-fn definition_permission_controls_commands_and_defense_even_on_custom_units() {
+fn stock_fortify_command_uses_definition_permission_and_defense_uses_stored_turns() {
     for kind in ["galley", "horseman", "builder", "missionary", "tank"] {
         let (mut sim, _, _, plot) = fixture();
         let id = unit(&mut sim, OWNER, kind, plot, 40);
@@ -743,7 +743,6 @@ fn definition_permission_controls_commands_and_defense_even_on_custom_units() {
         );
         assert!(sim.execute(OWNER, cmd.clone()).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
-        // Installed definition permission, not combat strength or class heuristics.
         Arc::make_mut(&mut sim.rules)
             .units
             .get_mut(kind)
@@ -763,7 +762,7 @@ fn definition_permission_controls_commands_and_defense_even_on_custom_units() {
             .can_fortify = false;
         assert_eq!(
             c6_sim::tactics::fortification_bonus(&sim.rules, &sim.game, id),
-            0
+            6
         );
     }
 }
@@ -892,7 +891,7 @@ fn stock_fortification_permissions_are_explicit_and_include_infantry_and_siege()
 }
 
 #[test]
-fn nonfortifiable_units_can_skip_to_rest_and_fort_improvement_remains_independent() {
+fn units_without_fortify_can_skip_to_rest_and_gain_defense_from_entering_a_fort() {
     for kind in ["horseman", "builder"] {
         let (mut sim, _, _, plot) = fixture();
         let id = unit(&mut sim, OWNER, kind, plot, 40);
@@ -901,13 +900,30 @@ fn nonfortifiable_units_can_skip_to_rest_and_fort_improvement_remains_independen
         assert_eq!(sim.game.units.get(id).unwrap().hp, 55);
         assert_eq!(sim.game.units.get(id).unwrap().fortified_turns, 0);
     }
-    let (mut sim, _, _, plot) = fixture();
+    let (mut sim, city, _, plot) = fixture();
     let id = unit(&mut sim, OWNER, "missionary", plot, 40);
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
         kind: "fort".into(),
         pillaged: false,
     });
-    assert!(!sim.rules.units["missionary"].can_fortify);
+    assert_eq!(sim.game.units.get(id).unwrap().fortified_turns, 0);
+    assert_eq!(
+        c6_sim::tactics::fortification_bonus(&sim.rules, &sim.game, id),
+        0
+    );
+
+    let center = sim.game.cities.get(city).unwrap().plot;
+    sim.game.units.get_mut(id).unwrap().plot = center;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(
+        sim.validate(OWNER, &Command::FortifyUnit { unit: id })
+            .is_err()
+    );
+    sim.execute(OWNER, Command::MoveUnit { unit: id, to: plot })
+        .unwrap();
+    let missionary = sim.game.units.get(id).unwrap();
+    assert_eq!(missionary.plot, plot);
+    assert_eq!(missionary.fortified_turns, 2);
     assert_eq!(
         c6_sim::tactics::fortification_bonus(&sim.rules, &sim.game, id),
         6
