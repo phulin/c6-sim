@@ -1014,7 +1014,20 @@ fn refresh(
             } else {
                 Vec::new()
             };
-        let newly_discovered: Vec<_> = observed.difference(&observer.discovered).copied().collect();
+        // A managed refresh reuses cliff knowledge only after publishing
+        // sight in this session. Every previously visible plot was already
+        // discovered. A fresh refresh can repair missing discovery history.
+        let newly_discovered: Vec<_> = if refresh_all_cliffs {
+            observed.difference(&observer.discovered).copied().collect()
+        } else if sight_reused && glimpsed.is_none() {
+            Vec::new()
+        } else {
+            observed
+                .difference(&observer.visible)
+                .copied()
+                .filter(|plot| !observer.discovered.contains(plot))
+                .collect()
+        };
         let circumnavigated = major_observer
             && !newly_discovered.is_empty()
             && observed != &*observer.visible
@@ -3423,6 +3436,27 @@ mod tests {
             serde_json::to_vec(&loaded).unwrap(),
             serde_json::to_vec(&game).unwrap()
         );
+    }
+
+    #[test]
+    fn first_managed_refresh_discovers_a_previously_visible_plot_missing_from_history() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let actor = PlayerId(0);
+        let plot = PlotId(1);
+        add_sight_unit(&mut game, actor, plot, "warrior");
+        refresh_visibility(&rules, &mut game);
+
+        // Older snapshots may have visible plots absent from the discovery set.
+        let player = game.players.get_mut(actor).unwrap();
+        let visible = player.visible.clone();
+        assert!(player.discovered.remove(&plot));
+        let mut sites = intelligence::Sites::default();
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
+
+        let player = game.players.get(actor).unwrap();
+        assert!(std::ptr::eq(&*visible, &*player.visible));
+        assert!(player.discovered.contains(&plot));
     }
 
     #[test]
