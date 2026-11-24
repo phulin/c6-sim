@@ -194,12 +194,23 @@ pub(super) fn reveal(
                 }
                 return;
             }
-            for (index, ring_plot) in targets {
+            let second_ring_size = sight_radius_size(2) - sight_radius_size(1);
+            for (index, ring_plot) in targets.by_ref().take(second_ring_size) {
                 let plot = plot_at(ring_plot);
                 let height = target_height(plot);
                 let [first, second] = ring_plot.inward.map(|parent| obstructions[parent]);
                 let inherited = inherit_pair(height, first, second, || ring_plot.nearer_ray);
                 obstructions[index] = propagate((plot, height), inherited);
+            }
+            for (_, ring_plot) in targets {
+                let [first, second] = ring_plot.inward.map(|parent| obstructions[parent]);
+                // The last ring has no successors. Its target height cannot
+                // change the inherited height, and no ray flag is needed.
+                let (inherited, _) = inherit_pair(u8::MAX, first, second, || ring_plot.nearer_ray);
+                let plot = plot_at(ring_plot);
+                if inherited <= source_height || target_height(plot) > inherited {
+                    visit(plot);
+                }
             }
             return;
         }
@@ -356,6 +367,37 @@ mod tests {
             seen
         };
 
+        assert!(!sees_target(&game));
+        game.board.get_mut(target).unwrap().terrain = Terrain::Mountain;
+        assert!(sees_target(&game));
+        game.board.get_mut(target).unwrap().terrain = Terrain::Grassland;
+        game.board.get_mut(center).unwrap().hills = true;
+        assert!(sees_target(&game));
+    }
+
+    #[test]
+    fn interior_range_three_compares_terminal_height_with_inherited_obstruction() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.systems.geography = Default::default();
+        game.board = Board::new(9, 9, true, Plot::default());
+        let geometry = game.board.geometry();
+        let origin = Hex { q: 2, r: 4 };
+        let center = geometry.id_at(origin).unwrap();
+        let woods_hex = origin.neighbor(0);
+        let woods = geometry.id_at(woods_hex).unwrap();
+        let target = geometry.id_at(woods_hex.neighbor(0).neighbor(0)).unwrap();
+        game.board.get_mut(woods).unwrap().feature = Some(Feature::Woods);
+        let sees_target = |game: &Game| {
+            let mut seen = false;
+            reveal(&rules, game, center, 3, None, false, |plot| {
+                seen |= plot == target;
+            });
+            seen
+        };
+
+        assert!(!sees_target(&game));
+        game.board.get_mut(target).unwrap().feature = Some(Feature::Woods);
         assert!(!sees_target(&game));
         game.board.get_mut(target).unwrap().terrain = Terrain::Mountain;
         assert!(sees_target(&game));
