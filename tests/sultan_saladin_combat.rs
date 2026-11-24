@@ -615,6 +615,8 @@ fn units_on_third_party_districts_allow_support_and_flanking() {
         for support in [false, true] {
             let (r, mut g, a, b, _) = arena(false, "horseman", "archer", support);
             let plot = g.units.get(b).unwrap().plot;
+            // Keep the neutral district undefended so the attack reaches the adjacency modifiers.
+            g.systems.tactics.strongest_melee.remove(&PlayerId(2));
             let city = fortified_sites::city(&mut g, 2, PlotId(0));
             let district = fortified_sites::district(&r, &mut g, city, kind, plot, complete);
             g.districts.get_mut(district).unwrap().pillaged = pillaged;

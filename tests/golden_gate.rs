@@ -814,7 +814,8 @@ fn land_melee_advances_onto_the_bridge_with_escort() {
     let attacker = add_unit(&mut game, actor, "warrior", ends[0], false);
     let civilian = add_unit(&mut game, actor, "builder", ends[0], false);
     game.units.get_mut(attacker).unwrap().attacks_remaining = 1;
-    let enemy = add_unit(&mut game, other, "warrior", plot, false);
+    // The land defender must win plot arbitration before the bridge-surface check.
+    let enemy = add_unit(&mut game, other, "swordsman", plot, false);
     game.units.get_mut(enemy).unwrap().hp = 1;
     let ship = add_unit(&mut game, other, "galley", plot, false);
     visibility::refresh_visibility(&rules, &mut game);

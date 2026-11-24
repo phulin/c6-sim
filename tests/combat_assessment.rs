@@ -1230,7 +1230,12 @@ fn robot_bridge_assault_uses_any_passable_land_bank() {
     assert!(c6_sim::bridges::deck(&s.rules, &s.game, center));
     assert!(c6_sim::bridges::land_edge(&s.rules, &s.game, from, center));
     let c = command(a, b, AttackMode::Melee);
-    assert!(!attacks(&s).iter().any(|(_, offered)| offered == &c));
+    let plot_attack = melee_plot(a, center);
+    assert!(
+        !attacks(&s)
+            .iter()
+            .any(|(_, offered)| offered == &plot_attack)
+    );
     assert!(s.validate(PlayerId(0), &c).is_err());
     s.game
         .players
@@ -1240,7 +1245,7 @@ fn robot_bridge_assault_uses_any_passable_land_bank() {
         .insert("shipbuilding".into());
 
     assert!(attacks(&s).iter().any(|(availability, offered)| {
-        offered == &c && !matches!(availability, Availability::Unconfirmed { .. })
+        offered == &plot_attack && !matches!(availability, Availability::Unconfirmed { .. })
     }));
     s.validate(PlayerId(0), &c).unwrap();
     s.execute(PlayerId(0), c).unwrap();

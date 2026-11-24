@@ -1278,17 +1278,11 @@ fn stock_melee_defender_rank(
             definition.formation_class(),
             FormationClass::Civilian | FormationClass::Support
         );
-    let base = if embarked {
+    let strength = if embarked || unit.kind == "nihang" {
         crate::query::unit_base_melee_defense(game, unit, definition)
     } else {
         definition.melee
     };
-    let bonus = if unit.kind == "nihang" {
-        (crate::diplomacy::nihang_strength(game, unit.owner) - 25).max(0)
-    } else {
-        0
-    };
-    let strength = base + bonus;
     strength
         + if strength <= 0 {
             0
