@@ -199,6 +199,7 @@ fn decay_uses_owner_activations_and_latches_zero_across_save_restore() {
             .selected = Some("code_of_laws".into());
     }
     let rolls = game.systems.diplomacy.first_impressions.seats.clone();
+    let free_cities = rolls[&FREE_CITIES_SEAT].player.unwrap();
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
     assert_eq!(
         sim.player_view()
@@ -224,6 +225,7 @@ fn decay_uses_owner_activations_and_latches_zero_across_save_restore() {
     for _ in 0..9 {
         sim.execute(FIRST, Command::EndTurn).unwrap();
         sim.execute(SECOND, Command::EndTurn).unwrap();
+        sim.execute(free_cities, Command::EndTurn).unwrap();
     }
     assert_eq!(first_impression(&sim.game, FIRST, SECOND), Some(1));
     sim = Simulator::from_snapshot_json(rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
@@ -232,6 +234,8 @@ fn decay_uses_owner_activations_and_latches_zero_across_save_restore() {
     assert_eq!(first_impression(&sim.game, FIRST, SECOND), Some(1));
     assert_eq!(first_impression(&sim.game, SECOND, FIRST), Some(-2));
     sim.execute(SECOND, Command::EndTurn).unwrap();
+    assert_eq!(first_impression(&sim.game, FIRST, SECOND), Some(1));
+    sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(first_impression(&sim.game, FIRST, SECOND), Some(0));
     let before = sim.game.rng.clone();
     contact(&rules, &mut sim.game, FIRST, SECOND);
