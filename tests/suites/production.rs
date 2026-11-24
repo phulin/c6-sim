@@ -3,6 +3,8 @@
     reason = "Case modules load fixtures through their existing paths"
 )]
 
+#[path = "../support/city_state_opening.rs"]
+mod city_state_opening;
 #[path = "../dockyard_training.rs"]
 mod dockyard_training;
 #[path = "../domrey.rs"]

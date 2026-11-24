@@ -3,6 +3,7 @@
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
+use super::city_state_opening::found_city_state_capital;
 use super::owner_activation::next_activation;
 use c6_sim::{
     Command, Simulator,
@@ -25,7 +26,7 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
-fn fixture() -> (Simulator, PlayerId, CityId, PlayerId) {
+fn opening_fixture() -> (Simulator, PlayerId, CityId, PlayerId) {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game_with_roster(
         &rules,
@@ -71,11 +72,33 @@ fn fixture() -> (Simulator, PlayerId, CityId, PlayerId) {
     .unwrap();
     let city = s.game.players.get(actor).unwrap().cities[0];
     let cs = PlayerId(1);
+    s.game.systems.environment.hazards.clear();
+    configuration_fixture::repair(&mut s, actor);
+    (s, actor, city, cs)
+}
+fn fixture() -> (Simulator, PlayerId, CityId, PlayerId) {
+    let (mut s, actor, city, cs) = opening_fixture();
     s.game.players.get_mut(actor).unwrap().met.insert(cs);
     s.game.players.get_mut(cs).unwrap().met.insert(actor);
     s.game.players.get_mut(actor).unwrap().envoys.clear();
-    s.game.systems.environment.hazards.clear();
-    configuration_fixture::repair(&mut s, actor);
+    (s, actor, city, cs)
+}
+fn quest_fixture() -> (Simulator, PlayerId, CityId, PlayerId) {
+    let (mut s, actor, city, cs) = opening_fixture();
+    found_city_state_capital(&mut s, cs);
+    assert!(s.game.players.get_mut(actor).unwrap().met.insert(cs));
+    d::on_players_met(&s.rules, &mut s.game, actor, cs);
+    assert!(s.game.players.get(cs).unwrap().met.contains(&actor));
+    assert_eq!(s.game.players.get(actor).unwrap().envoys.get(&cs), Some(&1));
+    // Clear the automatic first-contact quest so these cases can test manual offers.
+    s.game
+        .systems
+        .diplomacy
+        .city_states
+        .get_mut(&cs)
+        .unwrap()
+        .quests
+        .remove(&actor);
     (s, actor, city, cs)
 }
 fn available(s: &Simulator, actor: PlayerId, kind: &str) -> unit_economy::UnitAvailability {
@@ -329,7 +352,7 @@ fn formation_recruitment_respects_replacement_unlock_and_obsolescence() {
 
 #[test]
 fn quest_offers_use_exact_identity_trainability_and_the_prerequisite_era() {
-    let (mut s, actor, city, cs) = fixture();
+    let (mut s, actor, city, cs) = quest_fixture();
     let rules = Arc::make_mut(&mut s.rules);
     let mut replacement = rules.units["swordsman"].clone();
     replacement.requirements.technology = None;
@@ -413,7 +436,7 @@ fn quest_offers_use_exact_identity_trainability_and_the_prerequisite_era() {
 #[test]
 fn hard_training_cutoff_alone_leaves_an_existing_quest_pending() {
     for kind in ["heavy_chariot", "archer"] {
-        let (mut s, actor, _, cs) = fixture();
+        let (mut s, actor, _, cs) = quest_fixture();
         unlock(&mut s, actor, kind);
         issue(&mut s, actor, cs, kind);
         let rng = serde_json::to_string(&s.game.rng).unwrap();
@@ -435,24 +458,14 @@ fn hard_training_cutoff_alone_leaves_an_existing_quest_pending() {
             actor,
             s.game.world.era
         )));
-        assert_eq!(
-            s.game
-                .players
-                .get(actor)
-                .unwrap()
-                .envoys
-                .get(&cs)
-                .copied()
-                .unwrap_or(0),
-            0
-        );
+        assert_eq!(s.game.players.get(actor).unwrap().envoys.get(&cs), Some(&1));
         assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
     }
 }
 
 #[test]
 fn missing_unlock_stock_funds_and_spawn_never_prove_permanent_quest_failure() {
-    let (mut s, actor, city, cs) = fixture();
+    let (mut s, actor, city, cs) = quest_fixture();
     s.game.players.get_mut(actor).unwrap().era = Era::Classical;
     issue(&mut s, actor, cs, "swordsman");
     let player = s.game.players.get_mut(actor).unwrap();
@@ -1457,7 +1470,7 @@ fn later_production_credits_do_not_repeat_the_rollover_payment() {
 
 #[test]
 fn specialized_acquisition_modes_do_not_leak_into_train_unit_offers() {
-    let (mut s, actor, _, cs) = fixture();
+    let (mut s, actor, _, cs) = quest_fixture();
     s.game
         .players
         .get_mut(actor)
@@ -1551,7 +1564,7 @@ fn specialized_purchase_uses_domain_action_and_existing_exact_kind_quest_complet
 #[test]
 fn actual_production_purchase_and_upgrade_fulfill_exact_kind_once() {
     for method in ["production", "purchase", "upgrade"] {
-        let (mut s, actor, city, cs) = fixture();
+        let (mut s, actor, city, cs) = quest_fixture();
         let kind = if method == "upgrade" {
             "swordsman"
         } else {
@@ -1607,14 +1620,14 @@ fn actual_production_purchase_and_upgrade_fulfill_exact_kind_once() {
         }
         assert_eq!(
             s.game.players.get(actor).unwrap().envoys.get(&cs),
-            Some(&1),
+            Some(&2),
             "{method}"
         );
         d::on_unit_acquired(&s.rules, &mut s.game, actor, kind);
         d::on_unit_acquired(&s.rules, &mut s.game, actor, kind);
         assert_eq!(
             s.game.players.get(actor).unwrap().envoys.get(&cs),
-            Some(&1),
+            Some(&2),
             "{method}"
         );
     }
