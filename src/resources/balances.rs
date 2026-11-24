@@ -22,9 +22,17 @@ struct BoundBalances {
 
 /// An installed key is scoped to the catalog of the balance that resolved it.
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum BalanceKey<'a> {
+pub(crate) enum BalanceKey<'a> {
     Installed(ResourceTypeId),
     Named(&'a str),
+}
+
+impl<'a> BalanceKey<'a> {
+    pub(crate) fn from_name(names: Option<&Arc<ResourceTypeNames>>, key: &'a str) -> Self {
+        names
+            .and_then(|names| names.resolve(key))
+            .map_or(Self::Named(key), Self::Installed)
+    }
 }
 
 impl ResourceBalances {
@@ -85,9 +93,7 @@ impl ResourceBalances {
     }
 
     pub(super) fn resolve<'a>(&self, key: &'a str) -> BalanceKey<'a> {
-        self.names()
-            .and_then(|names| names.resolve(key))
-            .map_or(BalanceKey::Named(key), BalanceKey::Installed)
+        BalanceKey::from_name(self.names(), key)
     }
 
     pub(super) fn get_resolved(&self, key: BalanceKey<'_>) -> Option<&i32> {
@@ -97,7 +103,7 @@ impl ResourceBalances {
         }
     }
 
-    pub(super) fn entry_resolved(&mut self, key: BalanceKey<'_>) -> &mut i32 {
+    pub(crate) fn entry_resolved(&mut self, key: BalanceKey<'_>) -> &mut i32 {
         match key {
             BalanceKey::Installed(id) => {
                 self.bound.as_mut().unwrap().slots[id.index()].get_or_insert(0)
@@ -110,7 +116,7 @@ impl ResourceBalances {
         self.entry_resolved(self.resolve(key))
     }
 
-    pub(super) fn into_named(mut self) -> BTreeMap<Key, i32> {
+    pub(crate) fn into_named(mut self) -> BTreeMap<Key, i32> {
         if let Some(bound) = self.bound {
             self.named.extend(
                 bound
@@ -122,6 +128,27 @@ impl ResourceBalances {
             );
         }
         self.named
+    }
+
+    pub(crate) fn credit_income(&mut self, income: &Self) {
+        if let (Some(stock), Some(earned)) = (&mut self.bound, &income.bound)
+            && Arc::ptr_eq(&stock.names, &earned.names)
+        {
+            for (balance, amount) in stock.slots.iter_mut().zip(earned.slots.iter()) {
+                if let Some(amount) = amount {
+                    *balance = Some(balance.unwrap_or(0).saturating_add(*amount));
+                }
+            }
+            for (key, amount) in &income.named {
+                let balance = self.named.entry(key.clone()).or_default();
+                *balance = balance.saturating_add(*amount);
+            }
+        } else {
+            for (key, amount) in income.iter() {
+                let balance = self.entry_by_name(key);
+                *balance = balance.saturating_add(*amount);
+            }
+        }
     }
 
     pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&i32>
@@ -276,6 +303,12 @@ impl FromIterator<(Key, i32)> for ResourceBalances {
     }
 }
 
+impl<const N: usize> From<[(Key, i32); N]> for ResourceBalances {
+    fn from(entries: [(Key, i32); N]) -> Self {
+        entries.into_iter().collect()
+    }
+}
+
 impl<Q: Ord + ?Sized> Index<&Q> for ResourceBalances
 where
     Key: Borrow<Q>,
@@ -399,5 +432,28 @@ mod tests {
         assert_eq!(balances.get_installed(&foreign, wool), Some(&0));
         assert_eq!(balances.get("iron"), Some(&-4));
         assert_eq!(balances.get("amber"), None);
+    }
+
+    #[test]
+    fn income_credit_preserves_keys_and_saturates_across_catalogs() {
+        let stock_names = catalog(&["amber", "coal", "iron"]);
+        let income_names = catalog(&["coal", "iron"]);
+        let mut stock = ResourceBalances::from([("iron".into(), i32::MAX - 1)]);
+        stock.bind(&stock_names);
+        let mut income =
+            ResourceBalances::from([("coal".into(), 3), ("iron".into(), 2), ("ore".into(), 5)]);
+        income.bind(&income_names);
+        stock.credit_income(&income);
+        assert_eq!(stock.get("amber"), None);
+        assert_eq!(stock.get("coal"), Some(&3));
+        assert_eq!(stock.get("iron"), Some(&i32::MAX));
+        assert_eq!(stock.get("ore"), Some(&5));
+
+        income.bind(&stock_names);
+        stock.credit_income(&income);
+        assert_eq!(stock.get("amber"), None);
+        assert_eq!(stock.get("coal"), Some(&6));
+        assert_eq!(stock.get("iron"), Some(&i32::MAX));
+        assert_eq!(stock.get("ore"), Some(&10));
     }
 }

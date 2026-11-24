@@ -4,6 +4,7 @@ use crate::MovementPoints;
 use crate::civilization::{self, ContentKind};
 use crate::ordinary_content::{PolicyEffect, active_policy_effects};
 use crate::query::{self, OccupancyLayer, construction::GreatPersonPlacement};
+use crate::resources::ResourceBalances;
 
 mod last_prophet;
 pub(crate) use last_prophet::check_last_prophet;
@@ -139,7 +140,7 @@ pub enum ScienceFeature {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PeopleState {
     #[serde(default)]
-    pub resource_income: BTreeMap<PlayerId, BTreeMap<String, i32>>,
+    pub resource_income: BTreeMap<PlayerId, ResourceBalances>,
     #[serde(default)]
     pub revealed_resources: BTreeMap<PlayerId, BTreeSet<String>>,
     #[serde(default)]
@@ -1976,15 +1977,18 @@ impl EffectActivation {
                 }
                 PersonEffect::EmpireBonus { key, value } => add_empire(game, actor, key, value),
                 PersonEffect::ResourcePerTurn { key, copies } => {
-                    *game
+                    let names = game.players.get(actor).and_then(|p| p.resources.names());
+                    let grants = game
                         .systems
                         .culture
                         .people_effects
                         .resource_income
                         .entry(actor)
-                        .or_default()
-                        .entry(key)
-                        .or_default() += copies;
+                        .or_default();
+                    if let Some(names) = names {
+                        grants.bind(names);
+                    }
+                    *grants.entry_by_name(&key) += copies;
                 }
                 PersonEffect::TradeCapacity(n) => {
                     *game

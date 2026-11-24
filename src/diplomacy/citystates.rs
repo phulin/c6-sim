@@ -1165,7 +1165,7 @@ pub(crate) fn citystate_resource_income(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    domestic_deposits: &BTreeMap<Key, i32>,
+    has_domestic_deposit: impl Fn(&str) -> bool,
 ) -> BTreeMap<Key, i32> {
     let mut additions = BTreeMap::new();
     if !game
@@ -1219,7 +1219,7 @@ pub(crate) fn citystate_resource_income(
                 .is_some_and(|definition| definition.ability == SuzerainAbility::Hattusa)
         {
             for key in rules.resources.keys() {
-                if !domestic_deposits.contains_key(key)
+                if !has_domestic_deposit(key)
                     && crate::resources::resource_revealed(rules, game, actor, key)
                 {
                     *additions.entry(key.clone()).or_default() += 2;

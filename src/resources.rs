@@ -13,7 +13,7 @@ use std::{
 mod balances;
 mod luxury_amenities;
 pub(crate) use crate::rules::compiled_resources::{ResourceTypeId, ResourceTypeNames};
-use balances::BalanceKey;
+pub(crate) use balances::BalanceKey;
 pub use balances::ResourceBalances;
 pub use luxury_amenities::LuxuryAmenitiesState;
 pub(crate) use luxury_amenities::{

@@ -2746,6 +2746,15 @@ impl Game {
             player.resources.bind(names);
             player.reserved_resources.bind(names);
         }
+        for grants in self
+            .systems
+            .culture
+            .people_effects
+            .resource_income
+            .values_mut()
+        {
+            grants.bind(names);
+        }
     }
 }
 

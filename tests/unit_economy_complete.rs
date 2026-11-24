@@ -1282,8 +1282,38 @@ fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
     let tile = sim.game.board.get_mut(site).unwrap();
     tile.resource = Some("iron".into());
     tile.improvement = None;
+    sim.game
+        .systems
+        .culture
+        .people_effects
+        .resource_income
+        .insert(
+            actor,
+            [
+                ("iron".into(), 5),
+                ("unknown_ore".into(), 7),
+                ("uranium".into(), -1),
+            ]
+            .into(),
+        );
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
-    assert_eq!(income["iron"], 2);
+    assert_eq!(income["iron"], 7);
+    assert!(!income.contains_key("unknown_ore"));
+    assert!(!income.contains_key("uranium"));
+
+    let saved_grants = r#"{"iron":5,"unknown_ore":7,"uranium":-1}"#;
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+    assert_eq!(
+        serde_json::to_string(&sim.game.systems.culture.people_effects.resource_income[&actor])
+            .unwrap(),
+        saved_grants,
+    );
+    assert_eq!(
+        unit_economy::resource_income(&sim.rules, &sim.game, actor),
+        income
+    );
     ready_to_settle(&mut sim, actor, city);
     sim.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, state_id);
@@ -1305,7 +1335,7 @@ fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
         .0;
     sim.execute(free_cities, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, actor);
-    assert_eq!(stock(&sim, actor), 2);
+    assert_eq!(stock(&sim, actor), 7);
 }
 
 #[test]

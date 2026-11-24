@@ -542,7 +542,7 @@ fn operating_status_repair_capture_and_snapshot_rederive_both_bonuses() {
 
 #[test]
 fn installed_effect_amounts_are_rules_driven_and_never_multiply_flat_income() {
-    let (mut sim, actor, city, _) = fixture();
+    let (mut sim, actor, city, district) = fixture();
     site(
         &mut sim,
         city,
@@ -578,11 +578,32 @@ fn installed_effect_amounts_are_rules_driven_and_never_multiply_flat_income() {
             actor,
             [("iron".into(), 7), ("coal".into(), 6), ("horses".into(), 9)].into(),
         );
+    let plot = sim.game.districts.get(district).unwrap().plot;
+    let person = sim.game.systems.culture.people.len() as u32;
+    sim.game.systems.culture.people.push(culture::Person {
+        definition: "john_rockefeller".into(),
+        owner: actor,
+        charges: 1,
+        location: culture::PersonLocation::OnMap {
+            plot,
+            movement: c6_sim::MovementPoints::from_whole(1),
+            embarked: false,
+        },
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    let activate = culture::Command::Activate {
+        person,
+        target: culture::Target::City(city),
+    };
+    culture::validate(&sim.rules, &sim.game, actor, &activate).unwrap();
+    culture::apply(&sim.rules, &mut sim.game, actor, activate);
     buy(&mut sim, actor, city);
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
     assert_eq!(income["iron"], 10); // 2 deposit + 1 Bazaar + 7 grant
     assert_eq!(income["coal"], 9); // other city's 3 deposit + 6 grant
     assert_eq!(income["horses"], 9); // no physical source
+    assert_eq!(income["oil"], 3); // Rockefeller grants income before Oil is revealed
     let mut rules = (*sim.rules).clone();
     let effects = &mut rules.buildings.get_mut("grand_bazaar").unwrap().effects;
     effects.retain(|e| {
