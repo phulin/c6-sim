@@ -319,17 +319,46 @@ pub(super) fn award_completion_favor(
     add_favor(game, actor, reward);
 }
 pub fn on_gp_points(game: &mut Game, actor: PlayerId, class: crate::culture::Class, amount: i32) {
-    if amount <= 0 || game.players.get(actor).is_none_or(|player| !player.alive) {
+    on_gp_points_delta(game, actor, class, amount, i64::from(amount) / 100);
+}
+
+/// Record one bank change with the precision required by each competition.
+pub(crate) fn on_gp_points_delta(
+    game: &mut Game,
+    actor: PlayerId,
+    class: crate::culture::Class,
+    hundredths: i32,
+    whole_points: i64,
+) {
+    if (hundredths <= 0 && whole_points <= 0)
+        || game.players.get(actor).is_none_or(|player| !player.alive)
+    {
         return;
     }
-    for c in &mut game.systems.congress.scored {
-        if !c.resolved && c.deadline > game.turn && c.members.contains(&actor) {
-            let whole = c
+    let state = &mut game.systems.congress;
+    let stock_ruleset = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+    for index in 0..state.scored.len() {
+        let c = &state.scored[index];
+        if c.resolved || c.deadline <= game.turn || !c.members.contains(&actor) {
+            continue;
+        }
+        let increment = if stock_ruleset
+            && c.kind == ScoredKind::WorldsFair
+            && state.is_stock_scored(index, c.kind)
+        {
+            scoring::stock_worlds_fair_score(class, whole_points)
+        } else {
+            // ScoreEvent uses whole game units. Convert credited hundredths to thousandths here.
+            let weight = c
                 .kind
                 .event_score(ScoreEvent::GreatPersonPoints { class, points: 1 });
-            let score = c.scores.entry(actor).or_default();
-            *score =
-                score.saturating_add(i64::from(amount).saturating_mul(10).saturating_mul(whole));
+            i64::from(hundredths.max(0))
+                .saturating_mul(10)
+                .saturating_mul(weight)
+        };
+        if increment > 0 {
+            let score = state.scored[index].scores.entry(actor).or_default();
+            *score = score.saturating_add(increment);
         }
     }
 }

@@ -682,10 +682,14 @@ fn credit_person_points(
     };
     let points = &mut player.great_people_points;
     let before = points.balance(class);
+    let exact_before = points.exact_balance(class);
     let units = i64::from(amount) * GreatPersonPoints::UNITS_PER_HUNDREDTH;
-    points.set_exact_balance(class, points.exact_balance(class) + units);
+    points.set_exact_balance(class, exact_before + units);
     let credited = points.balance(class).saturating_sub(before);
-    crate::congress::on_gp_points(game, actor, class, credited);
+    // Truncate the actual increase after applying the bank's bounds, once per credit.
+    let whole_points =
+        (points.exact_balance(class) - exact_before) / GreatPersonPoints::UNITS_PER_POINT;
+    crate::congress::on_gp_points_delta(game, actor, class, credited, whole_points);
     if credited != 0 {
         on_person_points_changed(rules, game, actor, class);
     }

@@ -4,8 +4,7 @@ use crate::{culture::Class, ids::PlayerId, model::Era, research::ResearchKind};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, collections::BTreeMap};
 
-/// Values are whole game units: fixed-point engine yields must be divided at
-/// their award boundary, with remainders retained by the competition owner.
+/// Values are whole game units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScoreEvent {
     GreatPersonPoints {
@@ -65,6 +64,21 @@ impl ScoredKind {
         }
     }
 }
+
+pub(super) fn stock_worlds_fair_score(class: Class, whole_points: i64) -> i64 {
+    match class {
+        Class::General
+        | Class::Admiral
+        | Class::Engineer
+        | Class::Merchant
+        | Class::Scientist
+        | Class::Writer
+        | Class::Artist
+        | Class::Musician => whole_points.max(0).saturating_mul(1000),
+        Class::Prophet => 0,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Medals {
     pub gold: bool,

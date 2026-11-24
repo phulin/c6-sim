@@ -927,6 +927,261 @@ fn worlds_fair_grants_era_ordered_inspirations_without_replacement() {
 }
 
 #[test]
+fn stock_worlds_fair_truncates_each_project_credit_after_the_balance_clamp() {
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let city = game.players.get(actor).unwrap().cities[0];
+    district(&mut game, city, "campus", &[]);
+    let key = "campus_research_grants";
+    let complete_grant = |rules: &Ruleset, game: &mut Game| {
+        production::select(rules, game, city, Production::Project(key.into())).unwrap();
+        production::add(rules, game, city, rules.projects[key].cost).unwrap();
+        assert!(engine::complete_city_production(
+            rules,
+            game,
+            city,
+            &mut Vec::new()
+        ));
+    };
+    let project = rules.projects.get_mut(key).unwrap();
+    project.district_economy = None;
+    project.great_person_class = Some("scientist".into());
+    project.great_person_points = 75;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("writing".into());
+    start(&rules, &mut game, ScoredKind::WorldsFair);
+    assert_eq!(game.systems.congress.scored[0].deadline, game.turn + 30);
+
+    for balance in [75, 150] {
+        complete_grant(&rules, &mut game);
+        assert_eq!(
+            game.players.get(actor).unwrap().great_people_points["scientist"],
+            balance
+        );
+        assert_eq!(game.systems.congress.scored[0].scores[&actor], 0);
+    }
+
+    let mut replay: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+    rules.projects.get_mut(key).unwrap().great_person_points = 150;
+    for state in [&mut game, &mut replay] {
+        complete_grant(&rules, state);
+        assert_eq!(
+            state.players.get(actor).unwrap().great_people_points["scientist"],
+            300
+        );
+        assert_eq!(state.systems.congress.scored[0].scores[&actor], 1_000);
+
+        // Displayed hundredths move by 100, but the precise bank gains less than a point.
+        state.players.get_mut(actor).unwrap().great_people_points =
+            serde_json::from_value(serde_json::json!({
+                "scientist": {"hundredths": i32::MAX - 100, "remainder": 25},
+            }))
+            .unwrap();
+        complete_grant(&rules, state);
+        assert_eq!(
+            state.players.get(actor).unwrap().great_people_points["scientist"],
+            i32::MAX
+        );
+        assert_eq!(state.systems.congress.scored[0].scores[&actor], 1_000);
+    }
+    assert_eq!(
+        serde_json::to_vec(&game).unwrap(),
+        serde_json::to_vec(&replay).unwrap()
+    );
+}
+
+#[test]
+fn stock_worlds_fair_counts_aggregated_recurring_income_until_completion() {
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let city = game.players.get(actor).unwrap().cities[0];
+    district(&mut game, city, "campus", &["library"]);
+    district(&mut game, city, "holy_site", &[]);
+    rules
+        .districts
+        .get_mut("campus")
+        .unwrap()
+        .great_people_points = vec![(Class::Scientist, 75)];
+    rules
+        .buildings
+        .get_mut("library")
+        .unwrap()
+        .great_people_points = vec![(Class::Scientist, 75)];
+    culture::on_player_turn(&rules, &mut game, actor);
+    start(&rules, &mut game, ScoredKind::WorldsFair);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 0);
+
+    let deadline = game.systems.congress.scored[0].deadline;
+    game.turn = deadline - 1;
+    culture::on_player_turn(&rules, &mut game, actor);
+    let bank = &game.players.get(actor).unwrap().great_people_points;
+    assert_eq!(bank["scientist"], 300);
+    assert_eq!(bank["prophet"], 200);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
+
+    finish(&rules, &mut game);
+    assert!(game.systems.congress.scored[0].resolved);
+    assert_eq!(game.systems.congress.scored[0].deadline, deadline - 1);
+    assert_eq!(
+        game.systems.congress.bonuses[&actor].free_great_person_points,
+        100
+    );
+    assert_eq!(
+        game.players.get(actor).unwrap().great_people_points["scientist"],
+        300
+    );
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
+    culture::on_player_turn(&rules, &mut game, actor);
+    assert_eq!(
+        game.players.get(actor).unwrap().great_people_points["scientist"],
+        450
+    );
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
+}
+
+#[test]
+fn stock_worlds_fair_credits_only_eligible_classes_and_living_members() {
+    let (rules, mut game) = fixture();
+    start(&rules, &mut game, ScoredKind::WorldsFair);
+    let actor = PlayerId(0);
+    let eliminated = PlayerId(1);
+    let nonmember = PlayerId(3);
+    let mut score = 0;
+    for class in Class::ALL {
+        c::on_gp_points(&mut game, actor, class, 199);
+        if class != Class::Prophet {
+            score += 1_000;
+        }
+        assert_eq!(game.systems.congress.scored[0].scores[&actor], score);
+    }
+    c::on_gp_points(&mut game, actor, Class::General, -500);
+    c::on_gp_points(&mut game, nonmember, Class::General, 500);
+    game.players.get_mut(eliminated).unwrap().alive = false;
+    c::on_gp_points(&mut game, eliminated, Class::General, 500);
+    let scores = &game.systems.congress.scored[0].scores;
+    assert_eq!(scores[&actor], 8_000);
+    assert_eq!(scores[&eliminated], 0);
+    assert!(!scores.contains_key(&nonmember));
+}
+
+#[test]
+fn stock_worlds_fair_counts_wolin_combat_credits_immediately() {
+    use c6_sim::diplomacy::{self, CityState, CityStateCategory, CityStateIdentity};
+    use c6_sim::engine::{CombatKiller, GameEvent};
+
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    start(&rules, &mut game, ScoredKind::WorldsFair);
+    let wolin = game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    game.systems.diplomacy.city_states.insert(
+        wolin,
+        CityState {
+            identity: CityStateIdentity::Other("wolin".into()),
+            category: CityStateCategory::Militaristic,
+            quests: BTreeMap::new(),
+        },
+    );
+    let player = game.players.get_mut(actor).unwrap();
+    player.envoys.insert(wolin, 3);
+    let plot = game.cities.get(player.cities[0]).unwrap().plot;
+    let kill = GameEvent::UnitKilled {
+        actor,
+        attacker: None,
+        killer: Some(CombatKiller {
+            kind: "warrior".into(),
+            levied: false,
+        }),
+        victim_owner: PlayerId(1),
+        participant_eras: None,
+        victim_kind: "warrior".into(),
+        victim_strength: 21,
+        plot,
+    };
+    diplomacy::on_citystate_event(&rules, &mut game, &kill);
+    assert_eq!(
+        game.players.get(actor).unwrap().great_people_points["general"],
+        525
+    );
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 5_000);
+}
+
+#[test]
+fn stock_worlds_fair_ignores_alfred_nobel_and_spent_points() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let city = game.players.get(actor).unwrap().cities[0];
+    let campus = district(&mut game, city, "campus", &["library"]);
+    start(&rules, &mut game, ScoredKind::WorldsFair);
+    culture::on_player_turn(&rules, &mut game, actor);
+    let score = game.systems.congress.scored[0].scores[&actor];
+    assert_eq!(score, 2_000);
+
+    let before_nobel = game.clone();
+    game.systems.culture.people.push(culture::Person {
+        definition: "alfred_nobel".into(),
+        owner: actor,
+        charges: 1,
+        location: culture::PersonLocation::OnMap {
+            plot: game.districts.get(campus).unwrap().plot,
+            movement: c6_sim::MovementPoints::from_whole(4),
+            embarked: false,
+        },
+        activations: 0,
+        charge_grants: BTreeMap::new(),
+    });
+    let bank_before = game.players.get(actor).unwrap().great_people_points.clone();
+    let activate = culture::Command::Activate {
+        person: 0,
+        target: culture::Target::District(campus),
+    };
+    culture::validate(&rules, &game, actor, &activate).unwrap();
+    culture::apply(&rules, &mut game, actor, activate);
+    assert_eq!(
+        culture::empire_bonus(&game, actor, culture::EmpireBonusKind::FreePeoplePoints),
+        10_000
+    );
+    assert_eq!(
+        game.players.get(actor).unwrap().great_people_points,
+        bank_before
+    );
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], score);
+
+    let class = Class::Scientist;
+    for command in [
+        culture::Command::Pass { class },
+        culture::Command::Recruit {
+            class,
+            payment: culture::Payment::Points,
+        },
+    ] {
+        let mut spend = before_nobel.clone();
+        let candidate = culture::candidate(&spend, class).unwrap();
+        let cost = culture::recruitment_cost(&spend, actor, candidate);
+        let income = culture::great_people_points_per_turn(&rules, &spend, actor)[&class];
+        let bank = &mut spend.players.get_mut(actor).unwrap().great_people_points;
+        bank.insert_class(class, cost - income);
+        spend.turn += 1;
+        culture::on_player_turn(&rules, &mut spend, actor);
+        let score_before = spend.systems.congress.scored[0].scores[&actor];
+        culture::validate(&rules, &spend, actor, &command)
+            .unwrap_or_else(|error| panic!("{command:?}: {error}"));
+        culture::apply(&rules, &mut spend, actor, command);
+        assert!(spend.players.get(actor).unwrap().great_people_points["scientist"] < cost);
+        assert_eq!(
+            spend.systems.congress.scored[0].scores[&actor],
+            score_before
+        );
+    }
+}
+
+#[test]
 fn gp_income_filters_nobel_classes_and_fair_adds_free_points_to_each_class() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
