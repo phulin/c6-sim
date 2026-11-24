@@ -79,6 +79,7 @@ fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, embarked: bool) -> Uni
         embarked,
         standing_order: StandingOrder::MoveTo {
             destination: CENTER,
+            allow_attack: false,
         },
         ..Unit::default()
     });

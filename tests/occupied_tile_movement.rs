@@ -181,7 +181,8 @@ fn queued_passage_waits_at_a_legal_stop_until_its_budget_refreshes() {
     assert_eq!(
         mover.standing_order,
         StandingOrder::MoveTo {
-            destination: line[2]
+            destination: line[2],
+            allow_attack: true
         }
     );
     while {

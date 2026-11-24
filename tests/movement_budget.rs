@@ -788,7 +788,10 @@ fn stock_zone_of_control_starts_on_entry_and_preserves_a_queued_move_until_activ
     assert_eq!(sim.game.units.get(soldier).unwrap().plot, TO);
     assert_eq!(
         sim.game.units.get(soldier).unwrap().standing_order,
-        StandingOrder::MoveTo { destination: FROM }
+        StandingOrder::MoveTo {
+            destination: FROM,
+            allow_attack: true
+        }
     );
 
     let saved = sim.snapshot_json().unwrap();

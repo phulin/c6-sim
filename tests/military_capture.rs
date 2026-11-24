@@ -497,7 +497,10 @@ fn keeping_a_captured_city_resumes_the_activations_standing_orders() {
     let start = sim.game.cities.get(home).unwrap().plot;
     let destination = sim.game.board.neighbors(start)[0];
     let marcher = unit(&mut sim, actor.0, "warrior", start);
-    sim.game.units.get_mut(marcher).unwrap().standing_order = StandingOrder::MoveTo { destination };
+    sim.game.units.get_mut(marcher).unwrap().standing_order = StandingOrder::MoveTo {
+        destination,
+        allow_attack: false,
+    };
 
     keep(&mut sim, actor, city);
 

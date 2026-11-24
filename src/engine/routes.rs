@@ -5,11 +5,11 @@ use super::{
 };
 use crate::{
     content::STOCK_RULESET_ID,
-    engine::Command,
+    engine::{AttackMode, Command},
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Phase, StandingOrder},
     player_view::PlayerView,
-    query::movement::{self, Affordability, StepPlan},
+    query::movement::{self, Affordability, StepPlan, observed::Facts},
     rules::{Domain, Ruleset},
     unit_orders::{
         PlannedRoute, exploration_stop_reason, has_route_domain, plan_exploration_route,
@@ -103,12 +103,20 @@ pub(super) fn advance(
         if blocked(rules, game) {
             return;
         }
-        if movement::ordinary_move_stopped(rules, game, id) {
+        let attack_destination = match order {
+            StandingOrder::MoveTo {
+                destination,
+                allow_attack: true,
+            } if rules.id == STOCK_RULESET_ID => Some(destination),
+            _ => None,
+        };
+        let movement_stopped = movement::ordinary_move_stopped(rules, game, id);
+        if movement_stopped
+            && !attack_destination
+                .is_some_and(|plot| game.board.distance(unit.plot, plot) == Some(1))
+        {
             if matches!(order, StandingOrder::MoveTo { .. }) {
-                events.push(format!(
-                    "Unit {}'s Move To is stopped by Zone of Control until its next turn",
-                    id.0
-                ));
+                report_control_stop(id, events);
             }
             return;
         }
@@ -134,7 +142,7 @@ pub(super) fn advance(
         let cached = retained.take();
         let mut was_cached = false;
         let next = match order {
-            StandingOrder::MoveTo { destination } => {
+            StandingOrder::MoveTo { destination, .. } => {
                 let mut intermediary = None;
                 let mut next = None;
                 if let Some(cached) = cached
@@ -159,8 +167,19 @@ pub(super) fn advance(
                 next.or_else(|| {
                     let route = intermediary
                         .filter(|&plot| plot != destination)
-                        .and_then(|plot| plan_move_to_route(rules, facts, published, id, plot))
-                        .or_else(|| plan_move_to_route(rules, facts, published, id, destination))?;
+                        .and_then(|plot| {
+                            plan_move_to_route(rules, facts, published, id, plot, false)
+                        })
+                        .or_else(|| {
+                            plan_move_to_route(
+                                rules,
+                                facts,
+                                published,
+                                id,
+                                destination,
+                                attack_destination.is_some(),
+                            )
+                        })?;
                     let first_hidden = stock_move
                         .then(|| route.first_hidden(|plot| facts.visible(plot)))
                         .flatten();
@@ -183,7 +202,11 @@ pub(super) fn advance(
             _ => unreachable!(),
         };
         let Some(mut next) = next else {
-            stop(game, id, "no reachable frontier was found", events);
+            if movement_stopped {
+                report_control_stop(id, events);
+            } else {
+                stop(game, id, "no reachable frontier was found", events);
+            }
             return;
         };
         if next.offset == 0 && !next.route.first_ready() {
@@ -199,9 +222,30 @@ pub(super) fn advance(
         let end = next.offset + segment.len();
         let to = *segment.last().expect("route has a step");
         let destination = match order {
-            StandingOrder::MoveTo { destination } => destination,
+            StandingOrder::MoveTo { destination, .. } => destination,
             _ => to,
         };
+        if segment.len() == 1
+            && attack_destination == Some(to)
+            && facts.visible(to)
+            && game.board.distance(from, to) == Some(1)
+            && let Some((command, action)) = prepare_melee(rules, facts, published, id, to)
+        {
+            let changes = publication.command(rules, game, actor, &command);
+            publication.start(game, &changes);
+            events.extend(actions::apply(rules, game, actor, action, None).events);
+            if let Some(unit) = game.units.get_mut(id)
+                && unit.standing_order == order
+            {
+                unit.resume_attention();
+            }
+            publication.publish(rules, game, events, None, changes);
+            return;
+        }
+        if movement_stopped && segment.len() > 1 {
+            report_control_stop(id, events);
+            return;
+        }
         if land_explorer && facts.visible_village(to) {
             stop(
                 game,
@@ -215,8 +259,9 @@ pub(super) fn advance(
         let changes = publication.movement(game, actor, id, segment);
         let mut passage = None;
         let (moved, hidden_village) = if segment.len() == 1 {
-            if movement::fact_affordability(rules, facts, published, id, to)
-                == Affordability::Unaffordable
+            if !movement_stopped
+                && movement::fact_affordability(rules, facts, published, id, to)
+                    == Affordability::Unaffordable
             {
                 // The route is still usable when the formation's budget refreshes.
                 return;
@@ -230,6 +275,10 @@ pub(super) fn advance(
                 stop(game, id, "the plotted step is obstructed", events);
                 return;
             };
+            if movement_stopped {
+                report_control_stop(id, events);
+                return;
+            }
             let planned_entry = matches!(plan, StepPlan::Move { .. });
             let hidden_village =
                 planned_entry && land_explorer && game.systems.npc.villages.contains(&to);
@@ -275,7 +324,7 @@ pub(super) fn advance(
                 .get(id)
                 .is_some_and(|unit| unit.owner == actor && unit.plot == to);
         let reached_destination =
-            matches!(order, StandingOrder::MoveTo { destination } if to == destination);
+            matches!(order, StandingOrder::MoveTo { destination, .. } if to == destination);
         if arrived {
             if reached_destination {
                 events.push(format!("Unit {} reached its Move To destination", id.0));
@@ -348,6 +397,44 @@ pub(super) fn advance(
             }
         }
     }
+}
+
+fn prepare_melee<'r>(
+    rules: &'r Ruleset,
+    facts: Facts<'_>,
+    published: bool,
+    attacker: UnitId,
+    plot: PlotId,
+) -> Option<(Command, PreparedAction<'r, Command>)> {
+    let game = facts.game;
+    let mover = facts.owned_unit(attacker)?;
+    if mover.hp <= 0 || !crate::tactics::military_kind(rules, &mover.kind) {
+        return None;
+    }
+    if facts.escort(attacker).ok()?.is_some()
+        && crate::tactics::active_escort(rules, game, attacker).is_none()
+    {
+        return None;
+    }
+    let mut occupants = Vec::new();
+    facts.units_at_with_publication(rules, plot, published, |other| {
+        occupants.push(other);
+        false
+    });
+    let command = Command::Attack {
+        attacker,
+        target: facts.move_to_target(rules, mover, plot, &occupants)?,
+        mode: AttackMode::Melee,
+    };
+    let plan = actions::prepare(rules, game, facts.actor(), command.clone(), None).ok()?;
+    Some((command, plan))
+}
+
+fn report_control_stop(id: UnitId, events: &mut Vec<String>) {
+    events.push(format!(
+        "Unit {}'s Move To is stopped by Zone of Control until its next turn",
+        id.0
+    ));
 }
 
 fn villages_in_sight(

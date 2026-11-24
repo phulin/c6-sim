@@ -3,6 +3,7 @@ use super::{Entry, EntryOptions, Landing};
 use crate::{
     MovementPoints, RouteTier,
     content::STOCK_RULESET_ID,
+    engine::AttackTarget,
     geography::NaturalWonder,
     hex::HexGeometry,
     ids::{PlayerId, PlotId, ReligionId, UnitId},
@@ -314,6 +315,36 @@ fn member_can_attack(rules: &Ruleset, unit: &Unit) -> bool {
                 || definition.ranged > 0
                 || definition.bombard > 0
                 || unit.religious_strength > 0
+        })
+}
+
+fn move_to_defender(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    mover: &Unit,
+    plot: PlotId,
+    (kind, owner, embarked, hp): (&str, PlayerId, bool, i32),
+) -> bool {
+    hp > 0
+        && facts.at_war(owner)
+        && rules.units.get_kind(&mover.kind).is_some_and(|attacker| {
+            rules.units.get(kind).is_some_and(|defender| {
+                defender.domain != Domain::Air
+                    && (attacker.domain == Domain::Sea
+                        || !embarked && defender.domain != Domain::Sea)
+                    && (!facts.deck(rules, plot)
+                        || (attacker.domain == Domain::Land)
+                            == crate::bridges::deck_unit(rules, kind, embarked))
+                    && match defender.class {
+                        UnitClass::Religious => false,
+                        UnitClass::Civilian => {
+                            attacker.domain == Domain::Sea
+                                && embarked
+                                && tactics::capturable_civilian_kind(rules, kind)
+                        }
+                        _ => true,
+                    }
+            })
         })
 }
 
@@ -1881,7 +1912,7 @@ pub(crate) fn fact_member_landing<'a>(
     id: UnitId,
     unit: &Unit,
     plot: PlotId,
-    published: bool,
+    (published, assault): (bool, bool),
     occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
 ) -> Landing {
     let Some(def) = crate::unit_orders::route_definition(rules, unit) else {
@@ -1904,7 +1935,7 @@ pub(crate) fn fact_member_landing<'a>(
         || unit.kind == "archaeologist")
         .then(|| facts.capabilities(rules, id))
         .flatten();
-    if facts.protected(tile, plot)
+    if !assault && facts.protected(tile, plot)
         || def.domain == Domain::Land
             && !water
             && !bridge.dry_exit_allowed(caps.is_some_and(|caps| caps.can_embark), unit.embarked)
@@ -1926,10 +1957,13 @@ pub(crate) fn fact_member_landing<'a>(
     if facts
         .wonder(plot)
         .is_some_and(|wonder| !crate::geography::definition(wonder).passable)
-        || facts.foreign_city(plot, published)
+        || !assault && facts.foreign_city(plot, published)
         || !facts.territorial_entry(rules, unit, caps.as_ref(), tile.owner)
     {
         return Landing::Blocked;
+    }
+    if assault {
+        return Landing::StopOnly;
     }
     let embarked = def.domain == Domain::Land && bridge.land_arrives_embarked(unit.embarked, water);
     let mover = super::OccupancyLayer::new(def.domain, def.class, embarked);
@@ -2329,7 +2363,7 @@ impl<'a> StepQuery<'a, '_> {
                         member,
                         unit,
                         to,
-                        self.published,
+                        (self.published, false),
                         &occupants,
                     )
                     .can_stop()

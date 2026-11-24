@@ -316,7 +316,10 @@ fn joining_wakes_only_the_ordered_pair_and_preserves_the_other_members_route() {
     }
     assert_eq!(
         s.game.units.get(civilian).unwrap().standing_order,
-        StandingOrder::MoveTo { destination }
+        StandingOrder::MoveTo {
+            destination,
+            allow_attack: true
+        }
     );
     let explore = Command::AutomateExploration { unit: civilian };
     assert!(s.validate(actor, &explore).is_err());
@@ -349,7 +352,10 @@ fn leaving_an_escort_preserves_the_route_and_other_members_waiting_order() {
 
         assert_eq!(
             s.game.units.get(civilian).unwrap().standing_order,
-            StandingOrder::MoveTo { destination }
+            StandingOrder::MoveTo {
+                destination,
+                allow_attack: true
+            }
         );
         assert_eq!(
             s.game.units.get(military).unwrap().standing_order,

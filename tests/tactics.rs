@@ -609,6 +609,7 @@ fn formation_unlock_preserves_actor_escort_and_unlinks_consumed_escort() {
         .expect("fixture has an open adjacent plot for the Builder");
     let route = StandingOrder::MoveTo {
         destination: PlotId(0),
+        allow_attack: false,
     };
     let d_state = g.units.get_mut(d).unwrap();
     d_state.standing_order = route;

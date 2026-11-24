@@ -535,7 +535,8 @@ fn has_return_route(
         player,
     };
     let has_route = |destination| {
-        crate::unit_orders::plan_move_to_route(rules, facts, true, scout, destination).is_some()
+        crate::unit_orders::plan_move_to_route(rules, facts, true, scout, destination, false)
+            .is_some()
     };
     if has_route(home) {
         return true;

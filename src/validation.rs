@@ -643,7 +643,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 "unit cannot have a movement automation order",
             )?;
         }
-        if let crate::model::StandingOrder::MoveTo { destination } = u.standing_order {
+        if let crate::model::StandingOrder::MoveTo { destination, .. } = u.standing_order {
             require(
                 game.board.get(destination).is_some() && destination != u.plot,
                 "invalid Move To standing order",

@@ -5,7 +5,7 @@ mod fortified_sites;
 use c6_sim::{
     MovementPoints,
     air::{self, Base},
-    engine::{Command, Simulator},
+    engine::{AttackMode, AttackTarget, Command, Simulator},
     ids::{PlayerId, PlotId, UnitId},
     model::{
         CitizenFocus, Improvement, Player, PlayerKind, Production, StandingOrder, Terrain, Unit,
@@ -2905,6 +2905,322 @@ fn assert_foreign_unit_disclosure(sim: &Simulator, id: UnitId) {
 }
 
 #[test]
+fn move_to_uses_checked_melee_on_its_first_reachable_final_step() {
+    for (distance, fractional_start, zone_of_control) in [
+        (1, false, false),
+        (1, true, false),
+        (1, false, true),
+        (2, false, false),
+    ] {
+        let (mut sim, line) = move_to_fixture();
+        let unit = add(&mut sim, OWNER, "warrior", line[0]);
+        if fractional_start {
+            let mover = sim.game.units.get_mut(unit).unwrap();
+            mover.movement = MovementPoints::from_quarters(1);
+            mover.movement_start = Some(mover.movement);
+        }
+        if zone_of_control {
+            sim.game
+                .systems
+                .tactics
+                .units
+                .entry(unit)
+                .or_default()
+                .moved_into_zone_of_control = true;
+        }
+        let rival = PlayerId(1);
+        let destination = line[distance];
+        let defender_kind = if distance == 1 { "warrior" } else { "archer" };
+        let target = add(&mut sim, rival, defender_kind, destination);
+        sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert_eq!(
+            sim.player_view().unwrap().plan_move_to(unit, destination),
+            Some(line[1..=distance].to_vec())
+        );
+        let mut manual = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        if distance == 2 {
+            manual
+                .execute(OWNER, Command::MoveUnit { unit, to: line[1] })
+                .unwrap();
+        }
+        manual
+            .execute(
+                OWNER,
+                Command::Attack {
+                    attacker: unit,
+                    target: AttackTarget::Unit(target),
+                    mode: AttackMode::Melee,
+                },
+            )
+            .unwrap();
+        sim.decision_session()
+            .execute(OWNER, Command::MoveTo { unit, destination })
+            .unwrap();
+        assert!(sim.game.units.get(target).unwrap().hp < 100);
+        assert_eq!(
+            sim.game.units.get(unit).unwrap().standing_order,
+            StandingOrder::None
+        );
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            manual.snapshot_json().unwrap()
+        );
+    }
+}
+
+#[test]
+fn move_to_keeps_its_start_visibility_permission_through_save_and_activation() {
+    for visible_at_start in [true, false] {
+        let (mut sim, line) = move_to_fixture();
+        let unit = add(&mut sim, OWNER, "warrior", line[0]);
+        let rival = PlayerId(1);
+        let destination = line[1];
+        let target = add(&mut sim, rival, "warrior", destination);
+        sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
+        sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        if !visible_at_start {
+            sim.game
+                .players
+                .get_mut(OWNER)
+                .unwrap()
+                .visible
+                .remove(&destination);
+        }
+        sim.execute(OWNER, Command::MoveTo { unit, destination })
+            .unwrap();
+        assert_eq!(
+            sim.game.units.get(unit).unwrap().standing_order,
+            StandingOrder::MoveTo {
+                destination,
+                allow_attack: visible_at_start
+            },
+        );
+        let mut replay =
+            Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+                .unwrap();
+        activate(&mut sim);
+        activate(&mut replay);
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            replay.snapshot_json().unwrap()
+        );
+        assert!(sim.player_view().unwrap().is_visible(destination));
+        assert_eq!(
+            sim.game.units.get(target).unwrap().hp < 100,
+            visible_at_start
+        );
+        let mover = sim.game.units.get(unit).unwrap();
+        assert_eq!(mover.standing_order, StandingOrder::None);
+        if !visible_at_start {
+            assert_eq!(mover.plot, line[0]);
+            assert_eq!(mover.movement, MovementPoints::from_whole(2));
+        }
+    }
+}
+
+#[test]
+fn move_to_stops_when_travel_reveals_a_hostile_destination() {
+    let (mut sim, line) = move_to_fixture();
+    let unit = add(&mut sim, OWNER, "horseman", line[0]);
+    let rival = PlayerId(1);
+    let destination = line[3];
+    let target = add(&mut sim, rival, "archer", destination);
+    sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(!sim.player_view().unwrap().is_visible(destination));
+    let before = sim.game.rng.gameplay.clone();
+    sim.execute(OWNER, Command::MoveTo { unit, destination })
+        .unwrap();
+    assert!(sim.player_view().unwrap().is_visible(destination));
+    assert_eq!(sim.game.units.get(target).unwrap().hp, 100);
+    let mover = sim.game.units.get(unit).unwrap();
+    assert_eq!(mover.plot, line[1]);
+    assert_eq!(mover.standing_order, StandingOrder::None);
+    assert_eq!(sim.game.rng.gameplay, before);
+}
+
+#[test]
+fn move_to_does_not_fight_a_blocker_or_start_war() {
+    for (at_war, attack_available, final_plot) in [
+        (false, true, true),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let (mut sim, line) = move_to_fixture();
+        let unit = add(&mut sim, OWNER, "warrior", line[0]);
+        let rival = PlayerId(1);
+        let target = add(&mut sim, rival, "warrior", line[1]);
+        let destination = line[if final_plot { 1 } else { 2 }];
+        sim.game.diplomacy.relation_mut(OWNER, rival).at_war = at_war;
+        if !attack_available {
+            let mover = sim.game.units.get_mut(unit).unwrap();
+            mover.promotions.insert("elite_guard".into());
+            mover.attacks_remaining = 0;
+            sim.game
+                .systems
+                .tactics
+                .units
+                .entry(unit)
+                .or_default()
+                .moved_into_zone_of_control = true;
+        }
+        if !final_plot {
+            // Make the blocking unit's plot the only possible route to the endpoint.
+            for plot in sim.game.board.neighbors(line[0]) {
+                if plot != line[1] {
+                    sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+                }
+            }
+        }
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let before = sim.game.rng.gameplay.clone();
+        sim.execute(OWNER, Command::MoveTo { unit, destination })
+            .unwrap();
+        let mover = sim.game.units.get(unit).unwrap();
+        assert_eq!(mover.standing_order, StandingOrder::None);
+        assert_eq!(mover.plot, line[0]);
+        assert_eq!(mover.movement, MovementPoints::from_whole(2));
+        assert_eq!(sim.game.units.get(target).unwrap().hp, 100);
+        assert_eq!(sim.game.rng.gameplay, before);
+        assert_eq!(query::at_war(&sim.game, OWNER, rival), at_war);
+    }
+}
+
+#[test]
+fn move_to_escort_plans_with_its_members_and_attacks_with_its_issuer() {
+    for military_issued in [false, true] {
+        let (mut sim, line) = move_to_fixture();
+        let military = add(&mut sim, OWNER, "warrior", line[0]);
+        let civilian = add(&mut sim, OWNER, "builder", line[0]);
+        let rival = PlayerId(1);
+        let destination = line[2];
+        let target = add(&mut sim, rival, "archer", destination);
+        sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        sim.execute(
+            OWNER,
+            Command::System(SystemCommand::Tactics(
+                c6_sim::tactics::Command::LinkEscort { military, civilian },
+            )),
+        )
+        .unwrap();
+        let unit = if military_issued { military } else { civilian };
+        assert_eq!(
+            sim.player_view().unwrap().plan_move_to(unit, destination),
+            military_issued.then(|| line[1..=2].to_vec())
+        );
+        sim.execute(OWNER, Command::MoveTo { unit, destination })
+            .unwrap();
+        assert_eq!(
+            sim.game.units.get(target).unwrap().hp < 100,
+            military_issued
+        );
+        for member in [military, civilian] {
+            let member = sim.game.units.get(member).unwrap();
+            assert_eq!(member.plot, line[1]);
+            assert_eq!(member.standing_order, StandingOrder::None);
+            if !military_issued {
+                assert_eq!(member.movement, MovementPoints::ONE);
+            }
+        }
+    }
+}
+
+#[test]
+fn move_to_prioritizes_the_defensive_site_over_its_unit() {
+    for center in [true, false] {
+        let (mut sim, _, city, district, _) = fortified_sites::fixture();
+        let (plot, target) = if center {
+            (
+                sim.game.cities.get(city).unwrap().plot,
+                AttackTarget::City(city),
+            )
+        } else {
+            (
+                sim.game.districts.get(district).unwrap().plot,
+                AttackTarget::District(district),
+            )
+        };
+        let origin = sim
+            .game
+            .board
+            .neighbors(plot)
+            .into_iter()
+            .find(|&plot| sim.game.board.get(plot).unwrap().owner.is_none())
+            .unwrap();
+        let unit = add(&mut sim, OWNER, "warrior", origin);
+        let guard = add(&mut sim, PlayerId(1), "warrior", plot);
+        fortified_sites::activate(&mut sim, OWNER);
+        let mut manual = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        manual
+            .execute(
+                OWNER,
+                fortified_sites::attack(unit, target, AttackMode::Melee),
+            )
+            .unwrap();
+        sim.execute(
+            OWNER,
+            Command::MoveTo {
+                unit,
+                destination: plot,
+            },
+        )
+        .unwrap();
+        assert_eq!(sim.game.units.get(guard).unwrap().hp, 100);
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            manual.snapshot_json().unwrap()
+        );
+    }
+}
+
+#[test]
+fn move_to_uses_raw_defender_strength_and_breaks_ties_by_plot_entry() {
+    let (mut sim, line) = move_to_fixture();
+    let attacker = add(&mut sim, OWNER, "warrior", line[0]);
+    let rival = PlayerId(1);
+    let destination = line[1];
+    let weaker = add(&mut sim, rival, "warrior", destination);
+    let second_strong = add(&mut sim, rival, "swordsman", line[2]);
+    let first_strong = add(&mut sim, rival, "swordsman", destination);
+    c6_sim::tactics::move_escort(
+        &sim.rules,
+        &mut sim.game,
+        second_strong,
+        destination,
+        MovementPoints::ONE,
+    );
+    // Wounds change combat resolution but not defender selection.
+    sim.game.units.get_mut(first_strong).unwrap().hp = 40;
+    sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        OWNER,
+        Command::MoveTo {
+            unit: attacker,
+            destination,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(weaker).unwrap().hp, 100);
+    assert_eq!(sim.game.units.get(second_strong).unwrap().hp, 100);
+    assert!(
+        sim.game
+            .units
+            .get(first_strong)
+            .is_none_or(|unit| unit.hp < 40)
+    );
+}
+
+#[test]
 fn move_to_follows_the_policy_destination_across_activations_and_snapshot_replay() {
     let (mut sim, line) = move_to_fixture();
     let unit = add(&mut sim, OWNER, "warrior", line[0]);
@@ -2935,7 +3251,10 @@ fn move_to_follows_the_policy_destination_across_activations_and_snapshot_replay
             .count(),
         2
     );
-    let route = StandingOrder::MoveTo { destination };
+    let route = StandingOrder::MoveTo {
+        destination,
+        allow_attack: false,
+    };
     let warrior = sim.game.units.get(unit).unwrap();
     assert_eq!(warrior.plot, line[2]);
     assert_eq!(warrior.standing_order, route);
@@ -3085,7 +3404,10 @@ fn move_to_retains_an_equal_cost_route_until_the_destination_is_revealed() {
         );
         assert_eq!(
             sim.game.units.get(unit).unwrap().standing_order,
-            StandingOrder::MoveTo { destination }
+            StandingOrder::MoveTo {
+                destination,
+                allow_attack: watch_destination
+            }
         );
 
         let mut replay =
@@ -3295,7 +3617,10 @@ fn move_to_continues_after_capturing_a_civilian() {
         assert!(warrior.movement.is_empty());
         assert_eq!(
             warrior.standing_order,
-            StandingOrder::MoveTo { destination }
+            StandingOrder::MoveTo {
+                destination,
+                allow_attack: false
+            }
         );
         assert!(!sim.game.units.contains(civilian));
         let (replacement, builder) = sim
@@ -3391,7 +3716,8 @@ fn move_to_follows_naval_routes_and_preserves_embarkation_transitions() {
     assert_eq!(
         unit.standing_order,
         StandingOrder::MoveTo {
-            destination: line[3]
+            destination: line[3],
+            allow_attack: true
         }
     );
     activate(&mut land);
@@ -3912,7 +4238,10 @@ fn move_to_stops_on_zone_of_control_before_the_next_queued_edge() {
     assert_eq!(soldier.movement, MovementPoints::from_quarters(7));
     assert_eq!(
         soldier.standing_order,
-        StandingOrder::MoveTo { destination }
+        StandingOrder::MoveTo {
+            destination,
+            allow_attack: true
+        }
     );
     activate(&mut full);
     assert_eq!(full.game.units.get(unit).unwrap().plot, destination);

@@ -116,6 +116,7 @@ pub(crate) fn plan_move_to_route(
     published: bool,
     id: UnitId,
     destination: PlotId,
+    allow_attack: bool,
 ) -> Option<PlannedRoute> {
     let geometry = facts.geometry()?;
     geometry.hex(destination)?;
@@ -123,7 +124,7 @@ pub(crate) fn plan_move_to_route(
     let goal = Goal::Destination(destination);
     if rules.id == STOCK_RULESET_ID {
         return stock::plan(
-            RouteSearch::new(rules, facts, published, id, goal)?,
+            RouteSearch::new(rules, facts, published, id, goal, allow_attack)?,
             geometry,
             id,
             destination,
@@ -154,6 +155,7 @@ struct RouteSearch<'a, 'r> {
     facts: Facts<'a>,
     published: bool,
     goal: Goal,
+    attacker: Option<UnitId>,
     members: Vec<(UnitId, Unit)>,
     origin: Position,
     occupants: BTreeMap<PlotId, Vec<Occupant<'a>>>,
@@ -168,6 +170,7 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         published: bool,
         id: UnitId,
         goal: Goal,
+        allow_attack: bool,
     ) -> Option<Self> {
         let unit = facts.owned_unit(id)?;
         if unit.hp <= 0
@@ -192,6 +195,16 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         if members.iter().any(|(_, member)| member.plot != unit.plot) {
             return None;
         }
+        let attacker = if allow_attack && crate::tactics::military_kind(rules, &unit.kind) {
+            Some(id)
+        } else if allow_attack {
+            members
+                .iter()
+                .find(|(_, member)| crate::tactics::military_kind(rules, &member.kind))
+                .map(|&(member, _)| member)
+        } else {
+            None
+        };
         let can_use_tunnels = members
             .iter()
             .all(|(_, member)| rules.units[member.kind.as_str()].domain == Domain::Land);
@@ -209,6 +222,7 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
             facts,
             published,
             goal,
+            attacker,
             members,
             origin,
             occupants: BTreeMap::new(),
@@ -302,6 +316,7 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
     fn quote(
         &mut self,
         edge: movement::RouteEdge,
+        can_attack_from: bool,
     ) -> Option<(Position, Landing, movement::StepCost)> {
         let Self {
             rules,
@@ -330,14 +345,29 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         {
             return None;
         }
+        let assault = can_attack_from
+            && edge.adjacent
+            && matches!(goal, Goal::Destination(destination) if *destination == to)
+            && facts.visible(to)
+            && self.attacker.is_some_and(|id| {
+                let (_, attacker) = members.iter().find(|(member, _)| *member == id).unwrap();
+                facts
+                    .move_to_target(rules, attacker, to, occupants)
+                    .is_some()
+            });
         let mut landing = Landing::Open;
         let mut cost: Option<movement::StepCost> = None;
         let mut embarked = 0;
         for (index, (id, member)) in members.iter().enumerate() {
-            let member_landing =
-                movement::fact_member_landing(rules, facts, *id, member, to, published, |test| {
-                    occupants.iter().copied().any(test)
-                });
+            let member_landing = movement::fact_member_landing(
+                rules,
+                facts,
+                *id,
+                member,
+                to,
+                (published, assault),
+                |test| occupants.iter().copied().any(test),
+            );
             landing = landing.combine(member_landing);
             if landing == Landing::Blocked {
                 return None;
@@ -392,7 +422,7 @@ fn plan_route(
     id: UnitId,
     goal: Goal,
 ) -> Option<PlannedRoute> {
-    let mut search = RouteSearch::new(rules, facts, published, id, goal)?;
+    let mut search = RouteSearch::new(rules, facts, published, id, goal, false)?;
     let origin = Node {
         position: search.origin,
         transit: None,
@@ -469,7 +499,7 @@ fn plan_route(
         expanded += 1;
         let tunnel_exits = search.tunnel_exits(position.plot);
         for edge in route_edges(adjacent, &tunnel_exits) {
-            let Some((position, landing, cost)) = search.quote(edge) else {
+            let Some((position, landing, cost)) = search.quote(edge, false) else {
                 continue;
             };
             let members = &search.members;
@@ -587,6 +617,7 @@ mod tests {
                     published,
                     mover,
                     destination,
+                    false,
                 )
                 .unwrap();
                 assert_eq!(route.first_segment(), [PlotId(1), destination]);

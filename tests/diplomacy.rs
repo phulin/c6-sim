@@ -1930,6 +1930,7 @@ fn checked_war_declaration_expels_only_the_aggressors_nonexempt_surface_units() 
     prepared.fortified_turns = 2;
     prepared.standing_order = StandingOrder::MoveTo {
         destination: PlotId(9),
+        allow_attack: false,
     };
     let movement = prepared.movement;
     accept_border_agreement(
@@ -2335,6 +2336,7 @@ fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
     prepared.fortified_turns = 2;
     prepared.standing_order = StandingOrder::MoveTo {
         destination: PlotId(17),
+        allow_attack: false,
     };
     let movement = prepared.movement;
     accept_border_agreement(

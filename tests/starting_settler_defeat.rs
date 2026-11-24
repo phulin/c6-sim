@@ -166,6 +166,7 @@ fn hostile_entry_resolves_capture_and_occupied_slot_defeat() {
         let enemy_warrior = starting_unit(&sim, RIVAL, "warrior");
         sim.game.units.get_mut(target).unwrap().standing_order = StandingOrder::MoveTo {
             destination: PlotId(132),
+            allow_attack: false,
         };
         sim.game
             .units
@@ -352,8 +353,10 @@ fn npc_route_stops_when_capture_eliminates_the_only_major() {
         refresh_visibility(&sim.rules, &mut sim.game);
 
         let report = if resumed {
-            sim.game.units.get_mut(attacker).unwrap().standing_order =
-                StandingOrder::MoveTo { destination };
+            sim.game.units.get_mut(attacker).unwrap().standing_order = StandingOrder::MoveTo {
+                destination,
+                allow_attack: false,
+            };
             end_turn(&mut sim, ACTOR)
         } else {
             sim.game.active_player = barbarian;

@@ -584,12 +584,19 @@ impl<'g> PlayerView<'g> {
     /// The route excludes the unit's origin and uses stable tie breaking.
     /// Returns no route when known facts preclude passage or the search reaches its work limit.
     pub fn plan_move_to(&self, unit: UnitId, destination: PlotId) -> Option<Vec<PlotId>> {
+        let facts = self.movement_facts();
+        // The preview uses the selected unit's current attack allowance.
+        let allow_attack = facts.visible(destination)
+            && facts.owned_unit(unit).is_some_and(|unit| {
+                unit.attacks_remaining > 0 && crate::tactics::military_kind(self.rules, &unit.kind)
+            });
         crate::unit_orders::plan_move_to_route(
             self.rules,
-            self.movement_facts(),
+            facts,
             self.has_published_sightings(),
             unit,
             destination,
+            allow_attack,
         )
         .map(|route| route.into_plots())
     }

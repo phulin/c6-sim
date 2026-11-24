@@ -1116,6 +1116,9 @@ pub enum StandingOrder {
     HealUntilFull,
     MoveTo {
         destination: PlotId,
+        /// Attack permission is fixed by sight when the order begins.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        allow_attack: bool,
     },
     AutomateExploration,
     /// Temporary attention order issued by Skip Turn.

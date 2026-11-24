@@ -150,7 +150,10 @@ fn closing_ballot_qualifies_two_majors_and_the_next_eligible_activation_wins() {
     let destination = sim.game.board.neighbors(origin)[0];
     let unit_state = sim.game.units.get_mut(unit).unwrap();
     unit_state.movement = MovementPoints::ZERO;
-    unit_state.standing_order = StandingOrder::MoveTo { destination };
+    unit_state.standing_order = StandingOrder::MoveTo {
+        destination,
+        allow_attack: false,
+    };
 
     let report = ballot(&mut sim, C, 0, Side::B, Target::District("campus".into()));
     assert_eq!((report.round, report.next_player), (2, None));

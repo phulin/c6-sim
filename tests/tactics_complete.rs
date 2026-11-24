@@ -1111,7 +1111,10 @@ fn builder_capture_and_recapture_create_fresh_units_for_each_captor() {
         builder.promotion_ready = true;
         builder.promotions.insert("battlecry".into());
         builder.training_movement_bonus = 3;
-        builder.standing_order = StandingOrder::MoveTo { destination: from };
+        builder.standing_order = StandingOrder::MoveTo {
+            destination: from,
+            allow_attack: false,
+        };
         game.systems.tactics.promotion_levels.insert(victim, 2);
         game.systems.tactics.free_promotions.insert(victim, 1);
         refresh_visibility(&rules, &mut game);

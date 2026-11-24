@@ -174,6 +174,7 @@ fn checked_peace_displaces_both_sides_and_preserves_escorts_and_rng() {
     prepared.fortified_turns = 2;
     prepared.standing_order = StandingOrder::MoveTo {
         destination: PlotId(15),
+        allow_attack: false,
     };
     game.players
         .get_mut(B)

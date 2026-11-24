@@ -251,8 +251,10 @@ impl Search<'_, '_> {
         true
     }
 
-    fn quote(&mut self, movement: movement::RouteEdge) -> Option<Edge> {
-        let (position, landing, cost) = self.search.quote(movement)?;
+    fn quote(&mut self, parent: Key, movement: movement::RouteEdge) -> Option<Edge> {
+        let (position, landing, cost) = self
+            .search
+            .quote(movement, !matches!(parent.layer, Layer::Transit(_)))?;
         let facts = self.search.facts;
         let rules = self.search.rules;
         let members = &self.search.members;
@@ -381,7 +383,7 @@ impl Search<'_, '_> {
         for movement in route_edges(adjacent, &tunnels) {
             self.search
                 .set_position(self.records[&parent].label.position);
-            let Some(edge) = self.quote(movement) else {
+            let Some(edge) = self.quote(parent, movement) else {
                 continue;
             };
             let Some((key, label)) = self.project(parent, edge) else {

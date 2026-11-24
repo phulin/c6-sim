@@ -61,6 +61,11 @@ impl Plan {
                 unit,
                 StandingOrder::MoveTo {
                     destination: *destination,
+                    allow_attack: rules.id == STOCK_RULESET_ID
+                        && game
+                            .players
+                            .get(unit.owner)
+                            .is_some_and(|player| player.visible.contains(destination)),
                 },
             )?,
             Command::AutomateExploration { .. } => {
@@ -182,7 +187,7 @@ fn prepare_route(
     }) {
         return Err("movement requires all escort members on the same tile".into());
     }
-    if let StandingOrder::MoveTo { destination } = order {
+    if let StandingOrder::MoveTo { destination, .. } = order {
         validate_move_to_endpoint(unit.plot, game.board.geometry(), destination, |plot| {
             game.players
                 .get(unit.owner)

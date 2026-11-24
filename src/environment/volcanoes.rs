@@ -610,6 +610,7 @@ mod tests {
             hp: 100,
             standing_order: StandingOrder::MoveTo {
                 destination: ERUPTION_SOURCE,
+                allow_attack: false,
             },
             ..Unit::default()
         });

@@ -259,6 +259,77 @@ impl<'a> Facts<'a> {
             .is_some_and(|city| city.plot == plot && city.owner != actor)
     }
 
+    pub(crate) fn move_to_target(
+        self,
+        rules: &Ruleset,
+        mover: &Unit,
+        plot: PlotId,
+        occupants: &[Occupant<'_>],
+    ) -> Option<AttackTarget> {
+        if !self.visible(plot) {
+            return None;
+        }
+        if let Some(target) = self.move_to_site(rules, plot) {
+            return Some(target);
+        }
+        let candidates: Vec<_> = occupants
+            .iter()
+            .filter(|other| {
+                move_to_defender(
+                    rules,
+                    self,
+                    mover,
+                    plot,
+                    (other.kind, other.owner, other.embarked, other.hp),
+                )
+            })
+            .map(|other| other.id)
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        let mut best = None;
+        for id in self.game.units.ids_at_plot_in_entry_order(plot) {
+            if candidates.contains(&id) {
+                let unit = self.game.units.get(id)?;
+                let definition = rules.units.get_kind(&unit.kind)?;
+                let base = query::unit_base_melee_defense(self.game, unit, definition);
+                let formation = if base <= 0 {
+                    0
+                } else if definition.domain == Domain::Land {
+                    tactics::formation_strength(rules, self.game, id)
+                } else {
+                    tactics::formation_base_strength(self.game, id)
+                };
+                let strength = base + formation;
+                if best.is_none_or(|(_, current)| strength > current) {
+                    best = Some((id, strength));
+                }
+            }
+        }
+        best.map(|(id, _)| AttackTarget::Unit(id))
+    }
+
+    fn move_to_site(self, rules: &Ruleset, plot: PlotId) -> Option<AttackTarget> {
+        let tile = self.tile(plot)?;
+        if let Some(id) = tile.city {
+            let city = self.game.cities.get(id)?;
+            return (city.plot == plot && self.at_war(city.owner))
+                .then_some(AttackTarget::City(id));
+        }
+        let id = tile.district?;
+        let district = self.visible_or_owned_district(plot)?;
+        let owner = self.game.cities.get(district.city)?.owner;
+        (self.at_war(owner)
+            && crate::production::district_operational(district)
+            && rules
+                .districts
+                .get(district.kind.as_str())
+                .is_some_and(|definition| definition.defensible)
+            && district.fortification.is_some())
+        .then_some(AttackTarget::District(id))
+    }
+
     pub fn visible_village(self, plot: PlotId) -> bool {
         let Self { game, .. } = self;
 
