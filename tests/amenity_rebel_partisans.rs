@@ -82,6 +82,8 @@ fn sustained_unrest_and_revolt_leave_barbarian_units_and_gameplay_rng_unchanged(
             (-7, HappinessLevel::Revolt),
         ] {
             let (mut sim, city) = fixture(true, speed);
+            // Let Barbarian research synchronize before applying the amenity penalty.
+            assert!(npc::on_round(&sim.rules, &mut sim.game).is_empty());
             set_balance(&mut sim, city, balance);
             assert_eq!(query::happiness(&sim.rules, &sim.game, city), happiness);
             let state = sim.game.cities.get(city).unwrap();
