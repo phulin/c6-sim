@@ -1098,6 +1098,11 @@ fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
         };
         let aircraft = add_aircraft(plot, Base::Airstrip(plot));
         let capital_aircraft = capital_occupied.then(|| add_aircraft(center, Base::City(capital)));
+        let patrol = stock.then(|| add_aircraft(center, Base::Airstrip(plot)));
+        if let Some(id) = patrol {
+            sim.game.systems.air.aircraft.get_mut(&id).unwrap().patrol = Some(center);
+            sim.game.units.get_mut(id).unwrap().activity = UnitActivity::Attacked;
+        }
         sim.game.systems.tactics.units.entry(aircraft).or_default();
         let before_rng = sim.game.rng.clone();
         let before_roster = sim.game.players.get(actor).unwrap().units.clone();
@@ -1120,16 +1125,28 @@ fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
             air::can_deploy(&sim.rules, &sim.game, actor, center),
             stock && !capital_occupied
         );
-        assert!(
-            !sim.game
+        assert_eq!(
+            sim.game
                 .systems
                 .air
                 .aircraft
                 .values()
-                .any(|a| a.base == Base::Airstrip(plot))
+                .filter(|a| a.base == Base::Airstrip(plot))
+                .count(),
+            if stock { 2 } else { 0 }
         );
 
-        if !evacuates {
+        if stock {
+            for (id, expected_plot, activity) in [
+                (aircraft, plot, UnitActivity::Idle),
+                (patrol.unwrap(), center, UnitActivity::Attacked),
+            ] {
+                let unit = sim.game.units.get(id).unwrap();
+                assert_eq!((unit.plot, unit.activity), (expected_plot, activity));
+                assert_eq!(unit.movement, MovementPoints::from_whole(4));
+            }
+            assert_eq!(sim.game.players.get(actor).unwrap().units, before_roster);
+        } else if !evacuates {
             assert!(!sim.game.units.contains(aircraft));
             assert!(!sim.game.systems.air.aircraft.contains_key(&aircraft));
             assert!(!sim.game.systems.tactics.units.contains_key(&aircraft));
@@ -1178,10 +1195,26 @@ fn removing_an_airstrip_settles_based_aircraft_for_each_rules_profile() {
         );
         air::validate_state(&sim.rules, &sim.game).unwrap();
         let snapshot = sim.snapshot_json().unwrap();
-        let loaded = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        let mut loaded = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
         assert_eq!(loaded.snapshot_json().unwrap(), snapshot);
         assert_eq!(loaded.game.rng, before_rng);
-        assert_eq!(loaded.game.units.contains(aircraft), evacuates);
+        assert_eq!(loaded.game.units.contains(aircraft), stock || evacuates);
+        if stock && !capital_occupied {
+            loaded
+                .execute(
+                    actor,
+                    Command::System(c6_sim::systems::SystemCommand::Air(air::Command::Rebase {
+                        unit: aircraft,
+                        base: Base::City(capital),
+                    })),
+                )
+                .unwrap();
+            assert_eq!(loaded.game.units.get(aircraft).unwrap().plot, center);
+            assert_eq!(
+                loaded.game.systems.air.aircraft[&aircraft].base,
+                Base::City(capital)
+            );
+        }
     }
 }
 

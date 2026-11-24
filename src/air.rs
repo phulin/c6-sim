@@ -63,27 +63,11 @@ pub struct State {
     /// Ownership of stock Airstrips built separately from the plot's territory.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub airstrip_owners: BTreeMap<PlotId, PlayerId>,
-    /// Airstrip owners whose installation was detached by Annex Plot while aircraft remained paired.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    detached_airstrip_owners: BTreeMap<PlotId, BTreeSet<PlayerId>>,
     pub arsenals: BTreeMap<PlayerId, Arsenal>,
     pub fallout: BTreeMap<PlotId, u32>,
     pub detonations: u32,
 }
 
-impl State {
-    pub(crate) fn install_airstrip_owner(&mut self, plot: PlotId, owner: PlayerId) {
-        self.airstrip_owners.insert(plot, owner);
-        if let std::collections::btree_map::Entry::Occupied(mut entry) =
-            self.detached_airstrip_owners.entry(plot)
-        {
-            entry.get_mut().remove(&owner);
-            if entry.get().is_empty() {
-                entry.remove();
-            }
-        }
-    }
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Unit(UnitId),
@@ -275,37 +259,6 @@ fn matches_installed_base(game: &Game, id: UnitId, base: Base) -> bool {
             });
     }
     true
-}
-
-pub(crate) fn detach_annexed_airstrip_pairings(game: &mut Game, plot: PlotId) {
-    let base = Base::Airstrip(plot);
-    let detached: BTreeSet<_> = game
-        .systems
-        .air
-        .aircraft
-        .iter()
-        .filter_map(|(&id, plane)| {
-            (plane.base == base && !matches_installed_base(game, id, base))
-                .then(|| game.units.get(id).map(|unit| unit.owner))
-                .flatten()
-        })
-        .collect();
-    if !detached.is_empty() {
-        game.systems
-            .air
-            .detached_airstrip_owners
-            .entry(plot)
-            .or_default()
-            .extend(detached);
-    }
-}
-
-fn detached_airstrip(game: &Game, owner: PlayerId, plot: PlotId) -> bool {
-    game.systems
-        .air
-        .detached_airstrip_owners
-        .get(&plot)
-        .is_some_and(|owners| owners.contains(&owner))
 }
 
 /// Record combat activity while preserving the patrol's readiness and recovery eligibility.
@@ -1315,7 +1268,6 @@ pub(crate) fn reconcile_with_changes(
     changed |= evacuated;
     let ids: Vec<_> = game.systems.air.aircraft.keys().copied().collect();
     let mut occupied: BTreeMap<Base, usize> = BTreeMap::new();
-    let mut detached: BTreeMap<PlotId, BTreeSet<PlayerId>> = BTreeMap::new();
     for id in ids {
         let a = game.systems.air.aircraft[&id].clone();
         let Some(u) = game.units.get(id) else {
@@ -1324,19 +1276,10 @@ pub(crate) fn reconcile_with_changes(
             continue;
         };
         let owner = u.owner;
-        if stock
-            && let Base::Airstrip(plot) = a.base
-            && !matches_installed_base(game, id, a.base)
-        {
-            // An independently owned Airstrip can be replaced by another
-            // player's installation while this aircraft remains on the map.
-            if detached_airstrip(game, owner, plot) {
-                detached.entry(plot).or_default().insert(owner);
-                continue;
-            }
-            if game.board.get(plot).is_some_and(is_airstrip) {
-                continue;
-            }
+        if stock && !matches_installed_base(game, id, a.base) {
+            // Removing or replacing an Airstrip leaves its aircraft paired to
+            // the original owner and plot, outside the live installation sweep.
+            continue;
         }
         let accessible_base =
             base_details(rules, game, a.base, stock).filter(|&(base_owner, plot, _)| {
@@ -1395,10 +1338,6 @@ pub(crate) fn reconcile_with_changes(
                 changed = true;
             }
         }
-    }
-    if game.systems.air.detached_airstrip_owners != detached {
-        game.systems.air.detached_airstrip_owners = detached;
-        changed = true;
     }
     let unbased: Vec<_> = game
         .units
@@ -1539,20 +1478,6 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 }
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     let stock = rebase::stock(rules);
-    if game
-        .systems
-        .air
-        .detached_airstrip_owners
-        .iter()
-        .any(|(&plot, owners)| {
-            !stock
-                || game.board.get(plot).is_none()
-                || owners.is_empty()
-                || owners.iter().any(|&owner| !game.players.contains(owner))
-        })
-    {
-        return Err("detached Airstrip pairing references an invalid plot or owner".into());
-    }
     for (&plot, &owner) in &game.systems.air.airstrip_owners {
         if !game.players.contains(owner) || !game.board.get(plot).is_some_and(is_airstrip) {
             return Err("airstrip ownership references a missing improvement or player".into());
@@ -1577,11 +1502,6 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             game.board
                 .get(plot)
                 .ok_or("aircraft references invalid base")?;
-            if !game.board.get(plot).is_some_and(is_airstrip)
-                && !detached_airstrip(game, u.owner, plot)
-            {
-                return Err("aircraft references invalid base".into());
-            }
             (Some(u.owner), plot, 3)
         } else {
             base_details(rules, game, a.base, stock).ok_or("aircraft references invalid base")?
@@ -1784,7 +1704,7 @@ pub(crate) fn settle_stock_airfields(
         })
         .collect();
     for (plot, occupier) in captured {
-        game.systems.air.install_airstrip_owner(plot, occupier);
+        game.systems.air.airstrip_owners.insert(plot, occupier);
         if let Some(ownership) = game.systems.improvement_ownership.get_mut(&plot) {
             ownership.owner = Some(occupier);
         }

@@ -494,7 +494,7 @@ fn culture_bomb_retains_aircraft_paired_to_the_former_airstrip_owner() {
     assert!(
         replacements
             .into_iter()
-            .all(|id| !sim.game.units.contains(id))
+            .all(|id| sim.game.units.contains(id))
     );
     assert!(sim.game.units.contains(resident));
     assert!(sim.game.units.contains(deployed));

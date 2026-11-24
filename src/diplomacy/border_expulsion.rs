@@ -251,7 +251,6 @@ pub(crate) fn relocate(
         _ => None,
     };
     let annexed = if let AccessLoss::PlotAnnexation(plot) = loss {
-        crate::air::detach_annexed_airstrip_pairings(game, plot);
         let layers = founding_layers(rules, game, plot);
         Some((plot, layers.into_iter().next().unwrap().1))
     } else {

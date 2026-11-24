@@ -861,7 +861,12 @@ fn engine_commands_neutral_strip_observation_and_snapshot_roundtrip() {
     sim.execute(actor, Core::RemoveImprovement { builder: worker })
         .unwrap();
     assert!(sim.game.board.get(plot).unwrap().improvement.is_none());
-    assert!(!sim.game.units.contains(plane));
+    assert_eq!(sim.game.units.get(plane).unwrap().plot, plot);
+    assert_eq!(
+        sim.game.systems.air.aircraft[&plane].base,
+        Base::Airstrip(plot)
+    );
+    air::validate_state(&sim.rules, &sim.game).unwrap();
 }
 
 #[test]

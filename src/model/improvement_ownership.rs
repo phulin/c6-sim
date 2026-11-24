@@ -53,7 +53,7 @@ impl Game {
         });
         if self.ruleset_id == STOCK_RULESET_ID {
             if kind == "airstrip" {
-                self.systems.air.install_airstrip_owner(plot, builder);
+                self.systems.air.airstrip_owners.insert(plot, builder);
             }
             self.systems.improvement_ownership.insert(
                 plot,
