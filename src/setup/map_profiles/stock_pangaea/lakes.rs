@@ -61,8 +61,17 @@ fn eligible(board: &Board, volcanoes: &[PlotId], plot: PlotId) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        MapOptions, generate_base_terrain, place_duel_volcanoes, rivers, stamp_duel_continent,
+    };
     use super::*;
-    use crate::model::{Feature, Plot};
+    use crate::{
+        geography::lake_from_water_knowledge,
+        ids::Id,
+        model::{Feature, Plot},
+        setup::GameConfig,
+    };
+    use std::collections::BTreeSet;
 
     fn coast(board: &Board) -> Vec<PlotId> {
         board
@@ -136,5 +145,63 @@ mod tests {
         assert!(!eligible(&board, &[], PlotId(1)));
         assert!(board.set_river(PlotId(1), PlotId(2), false));
         assert!(eligible(&board, &[], origin));
+    }
+
+    #[test]
+    fn duel_lake_draw_checkpoint_matches_stock() {
+        let config = GameConfig {
+            map_seed: Some(917431),
+            ..GameConfig::default()
+        };
+        let mut board = Board::new(44, 26, true, Plot::default());
+        let mut rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        let options = MapOptions::resolve(&config, &mut rng);
+        let land = generate_base_terrain(&mut board, &mut rng, &options);
+        let continent = stamp_duel_continent(&board, &mut rng);
+        let volcanoes = place_duel_volcanoes(&board, &land, options.world_age, &mut rng);
+        rivers::generate(&mut board, &mut rng);
+        assert_eq!(rng.state, 0x0f3f8eab);
+        let river_edges = board.river_edges.clone();
+        let registrations = board.river_registrations().to_vec();
+
+        place_duel_lakes(&mut board, &volcanoes, &mut rng);
+
+        assert_eq!(rng.state, 0xab7b6aff);
+        assert_eq!(board.river_edges, river_edges);
+        assert_eq!(board.river_registrations(), registrations);
+        let mut carved: BTreeSet<_> = board
+            .ids()
+            .filter(|id| land[id.index()] && is_water(board.get(*id).unwrap()))
+            .collect();
+        assert_eq!(carved.len(), 18);
+        for &plot in &carved {
+            assert!(continent.plots.contains(&plot));
+            assert_eq!(board.get(plot).unwrap().terrain, Terrain::Coast);
+            assert!(!board.get(plot).unwrap().hills);
+            assert_eq!(
+                lake_from_water_knowledge(board.geometry(), plot, |id| {
+                    board.get(id).map(is_water)
+                }),
+                Some(true)
+            );
+        }
+
+        let mut sizes = Vec::new();
+        while let Some(start) = carved.pop_first() {
+            let mut frontier = vec![start];
+            let mut size = 0;
+            while let Some(plot) = frontier.pop() {
+                size += 1;
+                frontier.extend(
+                    board
+                        .neighbors(plot)
+                        .into_iter()
+                        .filter(|neighbor| carved.remove(neighbor)),
+                );
+            }
+            sizes.push(size);
+        }
+        sizes.sort_unstable();
+        assert_eq!(sizes, [2, 3, 3, 3, 3, 4]);
     }
 }

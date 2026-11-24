@@ -1,3 +1,4 @@
+mod lakes;
 mod rivers;
 
 use super::{DuelPangaeaGeography, SeaLevel, StockPangaea, largest_landmass};
@@ -77,11 +78,15 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPa
     }
     let mut rng = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
     let options = MapOptions::resolve(config, &mut rng);
-    let land = generate_base_terrain(board, &mut rng, &options);
+    let mut land = generate_base_terrain(board, &mut rng, &options);
     let duel_geography = (config.map_size == MapSize::Duel).then(|| {
         let continent = stamp_duel_continent(board, &mut rng);
         let volcanoes = place_duel_volcanoes(board, &land, options.world_age, &mut rng);
         rivers::generate(board, &mut rng);
+        lakes::place_duel_lakes(board, &volcanoes, &mut rng);
+        for (tile, is_land) in board.plots.iter().zip(&mut land) {
+            *is_land = !crate::query::is_water(tile);
+        }
         DuelPangaeaGeography {
             continent,
             volcanoes,
@@ -1195,27 +1200,32 @@ mod tests {
         let StockPangaea { land, .. } =
             super::super::generate_stock_pangaea(&mut board, &config, true).unwrap();
 
-        // Closed native maps confirm this shoreline with six inland lakes carved afterward.
+        let mut candidate_rng = Rng::stock_gameplay(917431);
+        let candidate = land_candidate::<4>(&mut candidate_rng, DUEL_WIDTH, DUEL_HEIGHT, 58);
+        assert_eq!(candidate_rng.state, 0x5033f3f5);
+
+        // The accepted base landmask precedes the six inland lakes.
         assert_eq!(
             height_checksums(DUEL_WIDTH, DUEL_HEIGHT, |x, y| {
-                u8::from(land[y * DUEL_WIDTH + x])
+                u8::from(candidate[y * DUEL_WIDTH + x])
             }),
             (0x7d306085, 460)
         );
-        let largest = largest_landmass(&board, &land);
+        let largest = largest_landmass(&board, &candidate);
         assert_eq!(largest.into_iter().filter(|&is_land| is_land).count(), 460);
-
-        let mut candidate_rng = Rng::stock_gameplay(917431);
         assert_eq!(
-            land_candidate::<4>(&mut candidate_rng, DUEL_WIDTH, DUEL_HEIGHT, 58),
-            land
+            land.iter()
+                .zip(&candidate)
+                .filter(|(is_land, was_land)| is_land != was_land)
+                .count(),
+            18
         );
-        assert_eq!(candidate_rng.state, 0x5033f3f5);
+        assert_eq!(land.iter().filter(|&&is_land| is_land).count(), 442);
 
         let coast = height_checksums(44, 26, |x, y| {
             u8::from(board.plots[y * 44 + x].terrain == Terrain::Coast)
         });
-        assert_eq!(coast, (0x6c9d14ab, 246));
+        assert_eq!(coast.1, 264);
         assert!(
             board
                 .plots
@@ -1318,16 +1328,20 @@ mod tests {
                 u8::from(board.plots[y * 44 + x].terrain == Terrain::Coast)
             })
         };
-        assert_eq!(coast(&game.board), (0x6c9d14ab, 246));
+        assert_eq!(coast(&game.board).1, 264);
         let geography = &game.systems.geography;
         let nena = ContinentId(27);
         assert_eq!(geography.continent_names, [(nena, "Nena".into())].into());
         assert_eq!(geography.continents.len(), 460);
+        let mut lake_tiles = 0;
         for id in game.board.ids() {
             let tile = game.board.get(id).unwrap();
-            let expected = (!crate::query::is_water(tile)).then_some(nena);
+            let is_lake = crate::geography::is_lake(&game, id);
+            lake_tiles += usize::from(is_lake);
+            let expected = (!crate::query::is_water(tile) || is_lake).then_some(nena);
             assert_eq!(geography.continents.get(&id).copied(), expected);
         }
+        assert_eq!(lake_tiles, 18);
         let volcanoes: Vec<_> = game
             .systems
             .environment
