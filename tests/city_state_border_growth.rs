@@ -1,6 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
+use super::city_state_opening::found_city_state_capital;
 use c6_sim::{
     Command, Simulator,
     city_economy::{self as economy, BorderCulture, Command as EconomyCommand},
@@ -32,11 +33,11 @@ fn fixture() -> (Simulator, CityId) {
         },
     )
     .unwrap();
-    let city = game.players.get(CS).unwrap().capital.unwrap();
     let mut sim = Simulator {
         rules: rules.into(),
         game,
     };
+    let city = found_city_state_capital(&mut sim, CS);
     for actor in [A, B] {
         sim.game.active_player = actor;
         configuration_fixture::repair(&mut sim, actor);

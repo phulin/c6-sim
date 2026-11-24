@@ -1,6 +1,7 @@
 //! Independent approximate public-rule profile; no original-engine parity claim.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+use super::city_state_opening::found_city_state_capital;
 use crate::owner_activation::next_activation;
 use c6_sim::{
     Command, Simulator,
@@ -46,6 +47,7 @@ fn fixture() -> Simulator {
     for (_, p) in s.game.players.iter_mut() {
         p.envoys.clear();
     }
+    found_city_state_capital(&mut s, CS);
     s.game.systems.environment.hazards.clear();
     s.game.active_player = A;
     configuration_fixture::repair(&mut s, A);

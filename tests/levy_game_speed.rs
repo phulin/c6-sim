@@ -1,3 +1,4 @@
+use super::city_state_opening::found_city_state_capital;
 use crate::owner_activation;
 use c6_sim::{
     Command, Simulator,
@@ -42,9 +43,17 @@ fn fixture(speed: GameSpeed) -> (Simulator, [UnitId; 3]) {
     let actor = game.players.get_mut(ACTOR).unwrap();
     actor.civilization = "rome".into();
     actor.leader = "trajan".into();
-    diplomacy::grant_envoys(&rules, &mut game, ACTOR, CITY_STATE, 3);
+    let mut sim = Simulator::new(rules.into(), game).unwrap();
+    found_city_state_capital(&mut sim, CITY_STATE);
+    diplomacy::grant_envoys(&sim.rules, &mut sim.game, ACTOR, CITY_STATE, 3);
 
-    let [warrior, second_warrior] = game.players.get(CITY_STATE).unwrap().units[..] else {
+    let game = &mut sim.game;
+    let warriors: Vec<_> = game
+        .units
+        .iter()
+        .filter_map(|(id, unit)| (unit.owner == CITY_STATE && unit.kind == "warrior").then_some(id))
+        .collect();
+    let [warrior, second_warrior] = warriors[..] else {
         panic!("expected two starting Warriors");
     };
     let [first_plot, second_plot, third_plot] = game
@@ -76,10 +85,7 @@ fn fixture(speed: GameSpeed) -> (Simulator, [UnitId; 3]) {
         .unwrap()
         .units
         .push(slinger);
-    (
-        Simulator::new(rules.into(), game).unwrap(),
-        [warrior, second_warrior, slinger],
-    )
+    (sim, [warrior, second_warrior, slinger])
 }
 
 fn levy_command() -> Command {

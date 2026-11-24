@@ -11,6 +11,8 @@ fn disable_domination(game: &mut c6_sim::model::Game) {
         }));
 }
 
+#[path = "../support/city_state_opening.rs"]
+mod city_state_opening;
 #[path = "../support/owner_activation.rs"]
 mod owner_activation;
 

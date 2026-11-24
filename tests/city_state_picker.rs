@@ -1,3 +1,4 @@
+use super::city_state_opening::found_city_state_capital;
 use c6_sim::{
     Simulator,
     diplomacy::{city_state_definition, has_suzerain_ability},
@@ -51,7 +52,7 @@ fn advance_opening_draws(
 fn picker_creates_named_cities_with_their_catalog_abilities_and_saves_the_roster() {
     let rules = Arc::new(Ruleset::stock());
     let selected = ["geneva", "valletta", "vatican_city"];
-    let mut game = new_game(
+    let game = new_game(
         &rules,
         GameConfig {
             city_state_pool: keys(&selected),
@@ -63,35 +64,64 @@ fn picker_creates_named_cities_with_their_catalog_abilities_and_saves_the_roster
         identities(&game).into_iter().collect::<BTreeSet<_>>(),
         BTreeSet::from(selected)
     );
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
     let mut starts = Vec::new();
-    for (&id, state) in &game.systems.diplomacy.city_states {
+    let roster: Vec<_> = sim
+        .game
+        .systems
+        .diplomacy
+        .city_states
+        .keys()
+        .copied()
+        .collect();
+    for &id in &roster {
+        let state = &sim.game.systems.diplomacy.city_states[&id];
         let def = city_state_definition(state.identity.key()).unwrap();
-        let player = game.players.get(id).unwrap();
+        let player = sim.game.players.get(id).unwrap();
         assert_eq!(player.kind, PlayerKind::CityState);
         assert_eq!(player.civilization, def.key);
         assert_eq!(player.name, def.name);
         assert_eq!(state.category, def.category);
-        let city_id = player.capital.unwrap();
-        assert_eq!(player.cities, [city_id]);
-        let city = game.cities.get(city_id).unwrap();
-        assert_eq!(city.owner, id);
-        assert_eq!(city.name, def.name);
-        assert_eq!(game.board.get(city.plot).unwrap().city, Some(city_id));
-        assert_eq!(game.units.get(player.units[0]).unwrap().plot, city.plot);
+        assert_eq!(player.capital, None);
+        assert!(player.cities.is_empty());
+        let start = player
+            .units
+            .iter()
+            .filter_map(|&id| sim.game.units.get(id))
+            .find(|unit| unit.kind == "settler")
+            .unwrap()
+            .plot;
         assert!(
             starts
                 .iter()
-                .all(|&other| game.board.distance(city.plot, other).unwrap() >= 4)
+                .all(|&other| sim.game.board.distance(start, other).unwrap() >= 4)
         );
-        starts.push(city.plot);
-        game.players
+        starts.push(start);
+
+        let city_id = found_city_state_capital(&mut sim, id);
+        assert_eq!(sim.game.players.get(id).unwrap().cities, [city_id]);
+        let city = sim.game.cities.get(city_id).unwrap();
+        assert_eq!(city.owner, id);
+        assert_eq!(city.name, def.name);
+        assert_eq!(city.plot, start);
+        assert_eq!(sim.game.board.get(start).unwrap().city, Some(city_id));
+        assert!(
+            sim.game.units.iter().any(|(_, unit)| {
+                unit.owner == id && unit.kind == "warrior" && unit.plot == start
+            })
+        );
+    }
+    for id in roster {
+        let state = &sim.game.systems.diplomacy.city_states[&id];
+        let def = city_state_definition(state.identity.key()).unwrap();
+        sim.game
+            .players
             .get_mut(PlayerId(0))
             .unwrap()
             .envoys
             .insert(id, 3);
-        assert!(has_suzerain_ability(&game, PlayerId(0), def.ability));
+        assert!(has_suzerain_ability(&sim.game, PlayerId(0), def.ability));
     }
-    let sim = Simulator::new(rules.clone(), game).unwrap();
     let snapshot = sim.snapshot_json().unwrap();
     assert!(!snapshot.contains("\"city_state_pool\""));
     let loaded = Simulator::from_snapshot_json(rules, &snapshot).unwrap();
@@ -118,10 +148,7 @@ fn stock_picker_uses_the_dependent_count_permutation() {
         let def = city_state_definition(state.identity.key()).unwrap();
         let player = game.players.get(id).unwrap();
         assert_eq!((&*player.name, &*player.civilization), (def.name, def.key));
-        assert_eq!(
-            game.cities.get(player.capital.unwrap()).unwrap().name,
-            def.name
-        );
+        assert_eq!(player.capital, None);
     }
     let mut expected = Rng::stock_gameplay(1_201_474_121);
     assert_eq!(
@@ -220,7 +247,7 @@ fn picker_caps_the_physical_roster_and_validates_keys_even_at_zero_count() {
         let mut expected_rng = Rng::stock_gameplay(state);
         advance_opening_draws(&mut expected_rng, &game, expected.len(), agenda_tickets);
         assert_eq!(game.rng.gameplay, expected_rng);
-        assert_eq!(game.cities.len(), expected.len());
+        assert!(game.cities.is_empty());
         assert_eq!(
             game.players
                 .iter()
@@ -279,7 +306,7 @@ fn cli_accepts_key_lists_and_rejects_invalid_keys_and_load_overrides() {
             .output()
             .unwrap()
     };
-    for (args, expected_cities) in [
+    for (args, expected_city_states) in [
         (&["--city-state-picker", "geneva, valletta"][..], 2),
         (&["--city-state-picker", "none"][..], 0),
         (
@@ -294,7 +321,9 @@ fn cli_accepts_key_lists_and_rejects_invalid_keys_and_load_overrides() {
             String::from_utf8_lossy(&output.stderr)
         );
         let summary: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(summary["games"][0]["cities"], expected_cities);
+        let opening = &summary["games"][0];
+        assert_eq!(opening["players"], 6 + expected_city_states);
+        assert_eq!(opening["cities"], 0);
     }
     for (args, error) in [
         (

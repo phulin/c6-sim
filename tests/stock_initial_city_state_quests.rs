@@ -1,3 +1,4 @@
+use super::city_state_opening::found_city_state_capital;
 use c6_sim::{
     Command, Simulator,
     diplomacy::{self, Quest},
@@ -35,6 +36,15 @@ fn fixture(seed: u64) -> Simulator {
     assert!(!game.players.get(ISSUER).unwrap().met.contains(&MAJOR));
     game.rng.gameplay = Rng::stock_gameplay(seed);
     Simulator::new(rules, game).unwrap()
+}
+
+fn founded_fixture(seed: u64) -> Simulator {
+    let mut sim = fixture(seed);
+    found_city_state_capital(&mut sim, ISSUER);
+    assert!(!sim.game.players.get(MAJOR).unwrap().met.contains(&ISSUER));
+    assert!(!sim.game.players.get(RIVAL).unwrap().met.contains(&ISSUER));
+    sim.game.rng.gameplay = Rng::stock_gameplay(seed);
+    sim
 }
 
 fn encounter(sim: &mut Simulator, observer: PlayerId, target: PlayerId) {
@@ -102,6 +112,7 @@ fn contact_in_either_direction_draws_once_and_survives_reload() {
 #[test]
 fn a_checked_move_publishes_the_quest_during_first_contact() {
     let mut sim = fixture(0);
+    assert_eq!(sim.game.players.get(ISSUER).unwrap().capital, None);
     let major_unit = sim.game.players.get(MAJOR).unwrap().units[0];
     let start = sim.game.units.get(major_unit).unwrap().plot;
     let unit = sim.game.players.get(ISSUER).unwrap().units[0];
@@ -132,6 +143,7 @@ fn a_checked_move_publishes_the_quest_during_first_contact() {
         .execute(ISSUER, Command::MoveUnit { unit, to })
         .unwrap();
     assert!(sim.game.players.get(ISSUER).unwrap().met.contains(&MAJOR));
+    assert_eq!(sim.game.players.get(ISSUER).unwrap().capital, None);
     sim.game.active_player = MAJOR;
     assert!(quest(&sim).is_some());
     assert_eq!(envoys(&sim), 1);
@@ -189,7 +201,7 @@ fn wartime_contact_and_an_existing_offer_skip_the_lottery() {
 
 #[test]
 fn world_era_retries_peaceful_pairs_and_excludes_the_last_completed_kind() {
-    let mut sim = fixture(0);
+    let mut sim = founded_fixture(0);
     encounter(&mut sim, MAJOR, ISSUER);
     assert_eq!(quest(&sim), Some(&Quest::TradeRoute));
     let (destination, _) = capital(&sim);
@@ -237,7 +249,7 @@ fn world_era_retries_peaceful_pairs_and_excludes_the_last_completed_kind() {
 
 #[test]
 fn world_era_can_reissue_the_same_kind_after_war_cancels_it() {
-    let mut sim = fixture(0);
+    let mut sim = founded_fixture(0);
     encounter(&mut sim, MAJOR, ISSUER);
     assert_eq!(quest(&sim), Some(&Quest::TradeRoute));
     diplomacy::enact_war_obligation(&mut sim.game, ISSUER, MAJOR).unwrap();
@@ -263,7 +275,7 @@ fn world_era_can_reissue_the_same_kind_after_war_cancels_it() {
 
 #[test]
 fn only_unit_clearing_checks_whether_an_outpost_quest_has_become_impossible() {
-    let mut sim = fixture(1);
+    let mut sim = founded_fixture(1);
     let (_, center) = capital(&sim);
     let sites: Vec<_> = sim
         .game
@@ -323,7 +335,7 @@ fn only_unit_clearing_checks_whether_an_outpost_quest_has_become_impossible() {
 #[test]
 fn clearing_range_uses_the_unit_position_at_clearing() {
     for (unit_distance, rewarded) in [(5, true), (6, false)] {
-        let mut sim = fixture(1);
+        let mut sim = founded_fixture(1);
         let (_, center) = capital(&sim);
         let nearest_sites: Vec<_> = sim
             .game
@@ -376,7 +388,7 @@ fn clearing_range_uses_the_unit_position_at_clearing() {
 
 #[test]
 fn the_founded_religion_must_convert_the_city_state_capital() {
-    let mut sim = fixture(0);
+    let mut sim = founded_fixture(0);
     let faith = sim.game.world.religions.insert(Religion {
         founder: MAJOR,
         name: "Test Religion".into(),

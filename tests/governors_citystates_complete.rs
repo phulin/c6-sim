@@ -1,3 +1,4 @@
+use super::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     content::stock_ruleset,
@@ -27,8 +28,13 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId) {
             }
         }
     }
-    let c = add_city(&mut g, PlayerId(0), PlotId(0), 5);
-    (r, g, c)
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    found_city_state_capital(&mut sim, PlayerId(2));
+    let c = add_city(&mut sim.game, PlayerId(0), PlotId(0), 5);
+    (std::sync::Arc::unwrap_or_clone(sim.rules), sim.game, c)
 }
 
 fn free_cities(game: &Game) -> PlayerId {

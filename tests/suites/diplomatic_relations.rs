@@ -1,5 +1,7 @@
 #[path = "../alliance_progression.rs"]
 mod alliance_progression;
+#[path = "../support/city_state_opening.rs"]
+mod city_state_opening;
 #[path = "../support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "../cultural_alliance_sharing.rs"]

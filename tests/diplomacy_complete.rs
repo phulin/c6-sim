@@ -1,3 +1,4 @@
+use super::city_state_opening::found_city_state_capital;
 use super::configuration_fixture;
 use c6_sim::{
     content::stock_ruleset,
@@ -53,7 +54,12 @@ fn fixture_at_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
             .retain(|key, _| !p.civics.contains(key));
         p.met.extend((0..4).filter(|b| *b != a).map(PlayerId));
     }
-    (r, g)
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    found_city_state_capital(&mut sim, PlayerId(3));
+    (Arc::unwrap_or_clone(sim.rules), sim.game)
 }
 fn round_trip(sim: &mut Simulator) {
     let snapshot = sim.snapshot_json().unwrap();
