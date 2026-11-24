@@ -6,7 +6,8 @@ use c6_sim::{
     engine::{self, AttackMode, AttackTarget, Command, Error, Obligation, Simulator},
     ids::*,
     model::{
-        City, Diplomacy, Player, PlayerKind, StandingOrder, Terrain, WonderLayout, WonderSite,
+        City, Diplomacy, Improvement, ImprovementOwnership, Player, PlayerKind, StandingOrder,
+        Terrain, WonderLayout, WonderSite,
     },
     production::ConstructionStatus,
     systems::{CaptureDisposition, SystemCommand},
@@ -97,10 +98,30 @@ fn nonmajor_city_combat_agrees_between_attack_and_move_to() {
                 })
             };
             direct.game.diplomacy.relation_mut(actor, defender).at_war = true;
+            let [mine, fort] = [40, 54].map(PlotId);
             let state = direct.game.cities.get_mut(city).unwrap();
             state.hp = 1;
+            state.territory.extend([mine, fort]);
             let plot = state.plot;
             let territory = state.territory.clone();
+            for (site, kind, pillaged) in [(mine, "mine", true), (fort, "fort", false)] {
+                let tile = direct.game.board.get_mut(site).unwrap();
+                tile.owner = Some(defender);
+                tile.improvement = Some(Improvement {
+                    kind: kind.into(),
+                    pillaged,
+                });
+            }
+            let foreign = PlayerId(0);
+            direct.game.systems.improvement_ownership.insert(
+                fort,
+                ImprovementOwnership {
+                    kind: "fort".into(),
+                    owner: Some(foreign),
+                    original_builder: Some(foreign),
+                },
+            );
+            assert_eq!(direct.game.improvement_owner(fort), Some(foreign));
             let center = center(&direct.game, city);
             if original_capital {
                 let player = direct.game.players.get_mut(defender).unwrap();
@@ -150,6 +171,8 @@ fn nonmajor_city_combat_agrees_between_attack_and_move_to() {
                     let state = sim.game.cities.get(city).unwrap();
                     assert_eq!((state.owner, state.hp), (defender, 1));
                     assert_eq!(sim.game.units.get(attacker).unwrap().plot, from);
+                    assert!(sim.game.board.get(mine).unwrap().improvement.is_some());
+                    assert_eq!(sim.game.improvement_owner(fort), Some(foreign));
                 } else {
                     assert!(!sim.game.cities.contains(city));
                     assert!(
@@ -166,7 +189,9 @@ fn nonmajor_city_combat_agrees_between_attack_and_move_to() {
                     for &plot in &territory {
                         let tile = sim.game.board.get(plot).unwrap();
                         assert_eq!((tile.owner, tile.city, tile.district), (None, None, None));
+                        assert!(tile.improvement.is_none());
                     }
+                    assert!(!sim.game.systems.improvement_ownership.contains_key(&fort));
                     assert_eq!(sim.game.units.get(attacker).unwrap().plot, plot);
                 }
                 assert_eq!(sim.game.units.get(attacker).unwrap().attacks_remaining, 0);

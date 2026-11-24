@@ -144,7 +144,7 @@ pub(crate) fn allowed_after_transfer(
     }
 }
 
-pub(crate) fn remove_for_transfer(
+pub(crate) fn remove_with_callbacks(
     rules: &Ruleset,
     game: &mut Game,
     plot: PlotId,

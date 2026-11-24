@@ -1822,6 +1822,132 @@ fn inherited_improvement(game: &mut Game, city: CityId, plot: PlotId, kind: &str
 }
 
 #[test]
+fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city() {
+    for stock in [true, false] {
+        let (mut rules, mut game, city, _) = if stock {
+            fixture("rome", "rome", "encampment")
+        } else {
+            authored_fixture("rome", "rome", "encampment")
+        };
+        let [mine, mill, nearby_center, nearby_farm] = [53, 67, 62, 64].map(PlotId);
+        let nearby = add_city(&mut game, NEW, nearby_center);
+        let center = game.cities.get(city).unwrap().plot;
+        assert_eq!(game.board.distance(center, nearby_farm), Some(1));
+
+        let from = game
+            .board
+            .neighbors(center)
+            .into_iter()
+            .find(|&plot| plot != nearby_farm && game.board.get(plot).unwrap().district.is_none())
+            .unwrap();
+        game.cities.get_mut(city).unwrap().hp = 1;
+        let attacker = game.units.insert(Unit {
+            owner: NEW,
+            kind: "warrior".into(),
+            plot: from,
+            hp: 100,
+            movement: c6_sim::MovementPoints::from_whole(4),
+            attacks_remaining: 1,
+            ..Default::default()
+        });
+        game.players.get_mut(NEW).unwrap().units.push(attacker);
+        game.diplomacy.relation_mut(OLD, NEW).at_war = true;
+        crate::disable_domination(&mut game);
+        game.active_player = NEW;
+        game.systems.district_pricing = Default::default();
+        configuration_fixture::repair_state(&mut rules, &mut game, OLD);
+        configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        sim.execute(
+            NEW,
+            Command::Attack {
+                attacker,
+                target: AttackTarget::City(city),
+                mode: AttackMode::Melee,
+            },
+        )
+        .unwrap();
+
+        // Set up the plot assignments after combat, which can claim adjacent land.
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .territory
+            .remove(&nearby_farm);
+        inherited_improvement(&mut sim.game, nearby, nearby_farm, "farm", false);
+        inherited_improvement(&mut sim.game, city, mine, "mine", true);
+        let tile = sim.game.board.get_mut(mine).unwrap();
+        tile.hills = true;
+        tile.resource = Some("iron".into());
+        tile.road = c6_sim::RouteTier::Railroad;
+        tile.route_pillaged = true;
+        inherited_improvement(&mut sim.game, city, mill, "lumber_mill", false);
+        sim.game.board.get_mut(mill).unwrap().feature = Some(Feature::Woods);
+        let third_party = free_cities(&sim.game);
+        sim.game.systems.improvement_ownership.insert(
+            mill,
+            ImprovementOwnership {
+                kind: "lumber_mill".into(),
+                owner: Some(third_party),
+                original_builder: Some(third_party),
+            },
+        );
+        assert_eq!(sim.game.improvement_owner(mine), Some(NEW));
+        assert_eq!(sim.game.improvement_owner(mill), Some(third_party));
+
+        sim.execute(
+            NEW,
+            Command::System(SystemCommand::ResolveCapturedCity {
+                city,
+                disposition: CaptureDisposition::Raze,
+            }),
+        )
+        .unwrap();
+
+        let snapshot = sim.snapshot_json().unwrap();
+        let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        for game in [&sim.game, &restored.game] {
+            assert!(!game.cities.contains(city));
+            for (plot, kind, pillaged) in [(mine, "mine", true), (mill, "lumber_mill", false)] {
+                let tile = game.board.get(plot).unwrap();
+                assert_eq!(tile.owner, None);
+                assert_eq!(
+                    tile.improvement,
+                    (!stock).then(|| Improvement {
+                        kind: kind.into(),
+                        pillaged,
+                    })
+                );
+                assert_eq!(
+                    game.improvement_owner(plot),
+                    (!stock && plot == mill).then_some(third_party)
+                );
+            }
+            assert_eq!(
+                game.systems.improvement_ownership.contains_key(&mill),
+                !stock
+            );
+            let tile = game.board.get(mine).unwrap();
+            assert_eq!(tile.resource.as_deref(), Some("iron"));
+            assert_eq!(tile.road, c6_sim::RouteTier::Railroad);
+            assert!(tile.route_is_pillaged());
+            assert_eq!(game.board.get(mill).unwrap().feature, Some(Feature::Woods));
+            let tile = game.board.get(nearby_farm).unwrap();
+            assert_eq!(tile.owner, Some(NEW));
+            assert_eq!(tile.improvement.as_ref().unwrap().kind, "farm");
+            assert!(
+                game.cities
+                    .get(nearby)
+                    .unwrap()
+                    .territory
+                    .contains(&nearby_farm)
+            );
+        }
+    }
+}
+
+#[test]
 fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
     let (mut rules, mut game, city, _) = fixture("inca", "rome", "encampment");
     let [

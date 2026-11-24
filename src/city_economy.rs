@@ -798,7 +798,7 @@ fn annex_claim(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> 
     if rules.id == crate::content::STOCK_RULESET_ID
         && game.board.get(plot).unwrap().improvement.is_some()
         && game.improvement_owner(plot) != Some(owner)
-        && let Some(improvement) = improvement_ownership::remove_for_transfer(rules, game, plot)
+        && let Some(improvement) = improvement_ownership::remove_with_callbacks(rules, game, plot)
         && rules.improvements.contains_key(improvement.kind.as_str())
     {
         improvement_ownership::recreate_transferred(

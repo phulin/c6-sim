@@ -805,7 +805,7 @@ pub(crate) fn culture_bomb_plots(
             let improvement = if unowned {
                 None
             } else {
-                improvement_ownership::remove_for_transfer(r, g, id)
+                improvement_ownership::remove_with_callbacks(r, g, id)
             };
             crate::city_economy::annex_plot(r, g, city, id, &mut events);
             if let Some(improvement) = improvement

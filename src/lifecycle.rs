@@ -876,15 +876,20 @@ fn remove_stock_city_improvements(
     let mut saved = Vec::new();
     for &plot in &plots {
         if game.improvement_owner(plot) == Some(owner)
-            && let Some(improvement) = improvement_ownership::remove_for_transfer(rules, game, plot)
+            && let Some(improvement) =
+                improvement_ownership::remove_with_callbacks(rules, game, plot)
         {
             saved.push((plot, improvement));
         }
     }
-    for plot in plots {
-        improvement_ownership::remove_for_transfer(rules, game, plot);
-    }
+    remove_city_plot_improvements(rules, game, &plots);
     saved
+}
+
+fn remove_city_plot_improvements(rules: &Ruleset, game: &mut Game, plots: &[PlotId]) {
+    for &plot in plots {
+        improvement_ownership::remove_with_callbacks(rules, game, plot);
+    }
 }
 
 fn remove_ineligible_authored_improvements(
@@ -1043,14 +1048,15 @@ pub(crate) fn destroy_city_in_combat(rules: &Ruleset, game: &mut Game, plan: Cit
 /// historical until the observing player sees those plots.
 pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) {
     let CityRaze { city, owner } = plan;
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let luxury_loss = crate::resources::prepare_city_luxury_loss(rules, game, city);
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    if stock {
         let bases = crate::air::city_transfer_bases(rules, game, city);
         crate::air::evacuate_destroyed_stock_bases(rules, game, &bases);
     }
     let previous_slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
     crate::production::retire_active(rules, game, city);
-    if rules.id == crate::content::STOCK_RULESET_ID {
+    if stock {
         game.release_city_district_slots(city);
     }
     lose_city(game, owner, city);
@@ -1077,7 +1083,13 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     }
     let state = game.cities.remove(city).unwrap();
     crate::systems::retest_domination_after_city_change(game);
-    for plot in state.territory {
+    let mut territory: Vec<_> = state.territory.into_iter().collect();
+    if stock {
+        // Stock removes improvements before releasing land, both in descending plot order.
+        territory.reverse();
+        remove_city_plot_improvements(rules, game, &territory);
+    }
+    for plot in territory {
         if game
             .board
             .get(plot)
@@ -1140,7 +1152,7 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     crate::espionage::reconcile(rules, game);
     let _ = crate::air::reconcile(rules, game);
     crate::government::slots_changed(rules, game, owner, previous_slots, false);
-    if rules.id != crate::content::STOCK_RULESET_ID {
+    if !stock {
         crate::district_pricing::refresh(rules, game, owner);
     }
     crate::resources::reconcile_luxuries_after_city_loss(rules, game, luxury_loss);
