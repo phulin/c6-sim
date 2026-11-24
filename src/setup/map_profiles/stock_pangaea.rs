@@ -8,6 +8,8 @@ mod floodplains;
 mod lakes;
 mod natural_wonders;
 pub(super) mod rivers;
+#[cfg(test)]
+mod sea_luxuries;
 
 use super::{SeaLevel, StockGeography, StockMap, largest_landmass};
 use crate::{

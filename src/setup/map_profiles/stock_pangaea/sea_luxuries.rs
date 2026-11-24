@@ -1,0 +1,350 @@
+use super::columns;
+use crate::{
+    geography::{
+        WonderId, WonderInstance, lake_from_water_knowledge, wonder_allows_generated_resource,
+    },
+    hex::Board,
+    ids::PlotId,
+    model::{Feature, ResourceKind, Terrain},
+    query::is_water,
+    rng::Rng,
+    setup::resource_options::stock_budgets::{
+        ResourcePass, SeaResourceBand, SeaResourceSlots, StockResourceBudgets,
+    },
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Run immediately after Land Luxuries, while every existing deposit has quantity one.
+/// `adjacency_adjustment` is the resolved stock adjustment for the resource setting.
+pub(super) fn place(
+    board: &mut Board,
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+    starts: &BTreeSet<PlotId>,
+    budgets: &StockResourceBudgets,
+    slots: SeaResourceSlots,
+    adjacency_adjustment: f64,
+    rng: &mut Rng,
+) -> Vec<(PlotId, ResourceKind)> {
+    let mut remaining = ResourcePass::SeaLuxury.catalog().to_vec();
+    let mut catalog = Vec::with_capacity(remaining.len());
+    while !remaining.is_empty() {
+        let index = rng.native_below(remaining.len() as u16) as usize;
+        catalog.push(remaining.remove(index));
+    }
+
+    let mut placements = Vec::new();
+    let coast_plots = count_coast(board);
+    let Some(base) = budgets.sea_luxury_base(coast_plots, slots) else {
+        return placements;
+    };
+    let bound = (15.0 * base + 300.0) as u16;
+    let threshold = 85.0 + 5.0 * base;
+    let mut preserve_head = slots.luxury % 2 != 0;
+    let (width, height) = (board.width as usize, board.height as usize);
+    let mut buffer = [PlotId(0); 6];
+    for band in SeaResourceBand::ORDER {
+        for index in 0..SeaResourceSlots::per_band(slots.luxury) {
+            let Some(resource) = catalog.get(index).copied() else {
+                return placements;
+            };
+            let quota = budgets
+                .sea_luxury(coast_plots, slots, resource)
+                .expect("Sea Luxury slots already checked");
+            let kind = quota.resource;
+            let frequency = resource.frequency();
+            let mut placed = 0;
+            for (_, row, plot) in columns(width, height) {
+                if placed == quota.plots {
+                    break;
+                }
+                if !band.contains_row(row as u32, board.height) {
+                    continue;
+                }
+                let plot = PlotId(plot as u32);
+                let neighbors = board.neighbors_into(plot, &mut buffer);
+                if !eligible(board, plot, neighbors, &kind, wonders, starts) {
+                    continue;
+                }
+                let adjacent_quantity = neighbors
+                    .iter()
+                    .filter(|&&neighbor| board.get(neighbor).unwrap().resource.is_some())
+                    .count();
+                let divisor = (1 + adjacent_quantity) as f64 * (3.0 + adjacency_adjustment);
+                let score = f64::from(rng.native_below(bound)) / divisor;
+                if score * frequency >= threshold {
+                    board.get_mut(plot).unwrap().resource = Some(kind.clone());
+                    placements.push((plot, kind.clone()));
+                    if placed == 0 && !std::mem::take(&mut preserve_head) {
+                        catalog.remove(0);
+                    }
+                    placed += 1;
+                }
+            }
+        }
+    }
+    placements
+}
+
+fn count_coast(board: &Board) -> usize {
+    let mut buffer = [PlotId(0); 6];
+    board
+        .ids()
+        .filter(|&plot| {
+            board.get(plot).unwrap().terrain == Terrain::Coast
+                && !adjacent_ice(board, board.neighbors_into(plot, &mut buffer))
+        })
+        .count()
+}
+
+fn adjacent_ice(board: &Board, neighbors: &[PlotId]) -> bool {
+    neighbors
+        .iter()
+        .any(|&neighbor| board.get(neighbor).unwrap().feature == Some(Feature::Ice))
+}
+
+fn eligible(
+    board: &Board,
+    plot: PlotId,
+    neighbors: &[PlotId],
+    resource: &ResourceKind,
+    wonders: &BTreeMap<WonderId, WonderInstance>,
+    starts: &BTreeSet<PlotId>,
+) -> bool {
+    let tile = board.get(plot).unwrap();
+    if !is_water(tile)
+        || tile.resource.is_some()
+        || tile.city.is_some()
+        || starts.contains(&plot)
+        || adjacent_ice(board, neighbors)
+        || !wonder_allows_generated_resource(wonders, board, plot)
+    {
+        return false;
+    }
+    let bare_coast = tile.terrain == Terrain::Coast && tile.feature.is_none();
+    match resource.as_str() {
+        "pearls" => bare_coast,
+        "whales" => {
+            bare_coast
+                && lake_from_water_knowledge(board.geometry(), plot, |id| {
+                    Some(is_water(board.get(id).unwrap()))
+                }) == Some(false)
+        }
+        "amber" => {
+            (bare_coast || matches!(tile.feature, Some(Feature::Woods | Feature::Rainforest)))
+                && neighbors
+                    .iter()
+                    .any(|&neighbor| !is_water(board.get(neighbor).unwrap()))
+        }
+        "turtles" => tile.feature == Some(Feature::Reef),
+        _ => unreachable!("unknown stock sea luxury"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        geography::NaturalWonder,
+        ids::CityId,
+        model::Plot,
+        setup::{MapProfile, Resources, StartPosition},
+    };
+
+    fn board(terrain: Terrain) -> Board {
+        Board::new(
+            6,
+            10,
+            true,
+            Plot {
+                terrain,
+                ..Plot::default()
+            },
+        )
+    }
+
+    fn slots(luxury: usize) -> SeaResourceSlots {
+        SeaResourceSlots {
+            luxury,
+            strategic: 0,
+        }
+    }
+
+    fn budgets() -> StockResourceBudgets {
+        StockResourceBudgets::new(
+            Resources::Standard,
+            MapProfile::Pangaea,
+            StartPosition::Standard,
+            &mut Rng::stock_gameplay(0),
+        )
+    }
+
+    fn placements(
+        board: &mut Board,
+        luxury_slots: usize,
+        adjustment: f64,
+        rng: &mut Rng,
+    ) -> Vec<(PlotId, ResourceKind)> {
+        place(
+            board,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            &budgets(),
+            slots(luxury_slots),
+            adjustment,
+            rng,
+        )
+    }
+
+    fn reef(board: &mut Board, plot: u32) {
+        board.get_mut(PlotId(plot)).unwrap().feature = Some(Feature::Reef);
+    }
+
+    fn assert_draw_count(rng: Rng, seed: u64, draws: usize) {
+        let mut expected = Rng::stock_gameplay(seed);
+        for _ in 0..draws {
+            expected.next_u64();
+        }
+        assert_eq!(rng, expected);
+    }
+
+    #[test]
+    fn shuffles_the_whole_catalog_even_with_no_slots() {
+        let mut rng = Rng::stock_gameplay(7);
+        let mut board = board(Terrain::Coast);
+        assert!(placements(&mut board, 0, 0.0, &mut rng).is_empty());
+        assert_draw_count(rng, 7, 4);
+    }
+
+    #[test]
+    fn odd_slots_keep_the_first_successful_type_for_both_bands() {
+        let mut rng = Rng::stock_gameplay(7);
+        let mut board = board(Terrain::Ocean);
+        // This seed shuffles Turtles first. With zero Coast the inclusive
+        // limit is one placement per pass, even with multiple eligible Reefs.
+        reef(&mut board, 19);
+        reef(&mut board, 8);
+        reef(&mut board, 25);
+        reef(&mut board, 38);
+        assert_eq!(
+            placements(&mut board, 1, 0.0, &mut rng),
+            [
+                (PlotId(19), "turtles".into()),
+                (PlotId(25), "turtles".into())
+            ]
+        );
+        assert_draw_count(rng, 7, 6);
+    }
+
+    #[test]
+    fn even_slots_remove_the_head_only_after_a_success() {
+        let mut failure = board(Terrain::Ocean);
+        reef(&mut failure, 25);
+        // A failed polarward pass leaves Turtles at the head for the equatorial pass.
+        let mut rng = Rng::stock_gameplay(7);
+        assert_eq!(
+            placements(&mut failure, 2, 0.0, &mut rng),
+            [(PlotId(25), "turtles".into())]
+        );
+        assert_draw_count(rng, 7, 5);
+
+        reef(&mut failure, 7);
+        failure.get_mut(PlotId(28)).unwrap().terrain = Terrain::Coast;
+        failure.get_mut(PlotId(25)).unwrap().resource = None;
+        let mut rng = Rng::stock_gameplay(7);
+        assert_eq!(
+            placements(&mut failure, 2, -1.5, &mut rng),
+            [(PlotId(7), "turtles".into()), (PlotId(28), "pearls".into())]
+        );
+        assert_draw_count(rng, 7, 6);
+    }
+
+    #[test]
+    fn neighboring_deposits_raise_the_live_score_divisor() {
+        let mut board = board(Terrain::Ocean);
+        reef(&mut board, 7);
+        reef(&mut board, 46);
+        board.get_mut(PlotId(6)).unwrap().resource = Some("pearls".into());
+        board.get_mut(PlotId(8)).unwrap().resource = Some("amber".into());
+        let mut rng = Rng::stock_gameplay(7);
+        assert_eq!(
+            placements(&mut board, 1, 0.0, &mut rng),
+            [(PlotId(46), "turtles".into())]
+        );
+        assert_draw_count(rng, 7, 6);
+    }
+
+    #[test]
+    fn coast_budget_counts_occupied_featured_and_offshore_coast() {
+        let mut board = board(Terrain::Coast);
+        board.get_mut(PlotId(19)).unwrap().feature = Some(Feature::Ice);
+        board.get_mut(PlotId(50)).unwrap().resource = Some("pearls".into());
+        board.get_mut(PlotId(51)).unwrap().city = Some(CityId(0));
+        reef(&mut board, 52);
+        board.get_mut(PlotId(53)).unwrap().terrain = Terrain::Ocean;
+        // Six Coast neighbors of Ice are excluded. The Ice plot itself counts.
+        assert_eq!(count_coast(&board), 53);
+    }
+
+    #[test]
+    fn native_admission_uses_live_feature_or_bare_terrain_and_local_exclusions() {
+        let mut board = board(Terrain::Grassland);
+        let plot = PlotId(19);
+        let neighbor = PlotId(20);
+        board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        let mut wonders = BTreeMap::new();
+        let mut starts = BTreeSet::new();
+        let allows = |board: &Board, kind: &str, wonders: &_, starts: &_| {
+            eligible(
+                board,
+                plot,
+                &board.neighbors(plot),
+                &kind.into(),
+                wonders,
+                starts,
+            )
+        };
+        assert!(allows(&board, "pearls", &wonders, &starts));
+        assert!(!allows(&board, "whales", &wonders, &starts));
+        assert!(allows(&board, "amber", &wonders, &starts));
+        reef(&mut board, plot.0);
+        assert!(allows(&board, "turtles", &wonders, &starts));
+        assert!(!allows(&board, "pearls", &wonders, &starts));
+        assert!(!allows(&board, "amber", &wonders, &starts));
+        board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
+        assert!(allows(&board, "amber", &wonders, &starts));
+        board.get_mut(plot).unwrap().feature = None;
+        starts.insert(plot);
+        assert!(!allows(&board, "pearls", &wonders, &starts));
+        starts.clear();
+        board.get_mut(plot).unwrap().city = Some(CityId(0));
+        assert!(!allows(&board, "pearls", &wonders, &starts));
+        board.get_mut(plot).unwrap().city = None;
+        board.get_mut(plot).unwrap().resource = Some("amber".into());
+        assert!(!allows(&board, "pearls", &wonders, &starts));
+        board.get_mut(plot).unwrap().resource = None;
+        board.get_mut(neighbor).unwrap().feature = Some(Feature::Ice);
+        assert!(!allows(&board, "pearls", &wonders, &starts));
+        board.get_mut(neighbor).unwrap().feature = None;
+
+        wonders.insert(
+            WonderId(0),
+            WonderInstance {
+                kind: NaturalWonder::TorresDelPaine,
+                tiles: BTreeSet::from([neighbor]),
+            },
+        );
+        assert!(!allows(&board, "pearls", &wonders, &starts));
+        let wonder = wonders.get_mut(&WonderId(0)).unwrap();
+        wonder.kind = NaturalWonder::CraterLake;
+        assert!(allows(&board, "pearls", &wonders, &starts));
+        wonders.get_mut(&WonderId(0)).unwrap().tiles.insert(plot);
+        assert!(!allows(&board, "pearls", &wonders, &starts));
+        wonders.clear();
+
+        for tile in &mut board.plots {
+            tile.terrain = Terrain::Coast;
+        }
+        assert!(allows(&board, "whales", &wonders, &starts));
+        assert!(!allows(&board, "amber", &wonders, &starts));
+    }
+}
