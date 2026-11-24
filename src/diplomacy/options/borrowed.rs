@@ -454,16 +454,18 @@ impl<'a> BorrowedDiplomacy<'a> {
             self.rules,
             cause,
             || {
-                self.game.systems.congress.competitions.iter().any(|e| {
-                    e.announced
-                        && e.started
-                        && !e.resolved
-                        && e.deadline > self.game.turn
-                        && !e.kind.aid()
-                        && e.responses.get(&self.actor) == Some(&true)
-                        && e.responses.get(&target) == Some(&true)
-                }) || (facts.kind == PlayerKind::CityState
-                    && suzerain(self.game, target) == Some(self.actor))
+                treaties::stock_team_war_has_relationship(self.game, self.actor, target)
+                    || self.game.systems.congress.competitions.iter().any(|e| {
+                        e.announced
+                            && e.started
+                            && !e.resolved
+                            && e.deadline > self.game.turn
+                            && !e.kind.aid()
+                            && e.responses.get(&self.actor) == Some(&true)
+                            && e.responses.get(&target) == Some(&true)
+                    })
+                    || facts.kind == PlayerKind::CityState
+                        && suzerain(self.game, target) == Some(self.actor)
             },
             civilization::complete::early_casus(self.game, self.actor, cause),
             || {

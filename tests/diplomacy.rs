@@ -2636,6 +2636,293 @@ fn stock_war_expulsion_searches_through_distance_ten_and_retains_a_unit_without_
     assert_eq!(game.units.get(warrior).unwrap().plot, PlotId(23));
 }
 
+fn team_war_fixture() -> (Ruleset, Game, [PlayerId; 2], [PlayerId; 2]) {
+    let (rules, mut game) = stock_war_displacement_board(9, 5);
+    let mut template = game.players.get(PlayerId(0)).unwrap().clone();
+    template.met.clear();
+    let source = [PlayerId(1), game.players.insert(template.clone())];
+    let target = [PlayerId(0), game.players.insert(template)];
+    for (team, members) in [(8, source), (4, target)] {
+        for member in members {
+            let player = game.players.get_mut(member).unwrap();
+            player.team = Some(team);
+            player.met.clear();
+        }
+    }
+    game.players
+        .get_mut(source[1])
+        .unwrap()
+        .met
+        .insert(target[1]);
+    game.players
+        .get_mut(target[1])
+        .unwrap()
+        .met
+        .insert(source[1]);
+    (rules, game, source, target)
+}
+
+#[test]
+fn stock_team_war_replays_each_living_cross_team_pair_in_order() {
+    use c6_sim::engine::GameEvent;
+
+    let (rules, mut game, [source_mate, actor], [target_mate, target]) = team_war_fixture();
+    let mut dead_source = game.players.get(actor).unwrap().clone();
+    dead_source.alive = false;
+    let dead_source = game.players.insert(dead_source);
+    let mut dead_target = game.players.get(target).unwrap().clone();
+    dead_target.alive = false;
+    let dead_target = game.players.insert(dead_target);
+    let mut unaffiliated = game.players.get(target).unwrap().clone();
+    unaffiliated.team = None;
+    let unaffiliated = game.players.insert(unaffiliated);
+
+    let repeat = Diplomacy::key(actor, target_mate);
+    game.diplomacy.relation_mut(actor, target_mate).at_war = true;
+    game.systems.diplomacy.wars.insert(
+        repeat,
+        d::War {
+            aggressor: target_mate,
+            started: 0,
+            casus_belli: CasusBelli::Surprise,
+            kind: d::WarKind::DefensivePact,
+        },
+    );
+    game.diplomacy.relation_mut(source_mate, target).peace_until = 40;
+
+    act(&rules, &mut game, actor, Command::Denounce { target });
+    game.turn = 6;
+    d::apply_checked(
+        &rules,
+        &mut game,
+        actor,
+        Command::DeclareWar {
+            target,
+            casus_belli: CasusBelli::Formal,
+        },
+    )
+    .unwrap();
+
+    let expected = [
+        (source_mate, target_mate),
+        (source_mate, target),
+        (actor, target_mate),
+        (actor, target),
+    ];
+    let declarations: Vec<_> = game
+        .flow
+        .pending_events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::WarDeclared { actor, target } => Some((*actor, *target)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(declarations, expected);
+    assert_eq!(game.systems.diplomacy.wars.len(), expected.len());
+    let war_grievances: Vec<_> = game
+        .systems
+        .diplomacy
+        .grievances
+        .iter()
+        .filter(|grievance| grievance.reason == "war declaration")
+        .map(|grievance| (grievance.offender, grievance.victim, grievance.remaining))
+        .collect();
+    assert_eq!(
+        war_grievances,
+        expected.map(|(source, target)| (source, target, 100))
+    );
+    for (source, target) in expected {
+        assert!(c6_sim::systems::is_at_war(&game, source, target));
+        assert!(game.players.get(source).unwrap().met.contains(&target));
+        assert!(game.players.get(target).unwrap().met.contains(&source));
+        let war = &game.systems.diplomacy.wars[&Diplomacy::key(source, target)];
+        assert_eq!(war.aggressor, source);
+        assert_eq!(war.started, game.turn);
+        assert_eq!(war.casus_belli, CasusBelli::Formal);
+        assert_eq!(war.kind, d::WarKind::CasusBelli);
+    }
+    for (a, b) in [
+        (actor, source_mate),
+        (target, target_mate),
+        (dead_source, target),
+        (actor, dead_target),
+        (actor, unaffiliated),
+        (actor, PlayerId(2)),
+    ] {
+        assert!(!c6_sim::systems::is_at_war(&game, a, b));
+    }
+}
+
+#[test]
+fn stock_team_war_relocates_between_pair_updates() {
+    let (rules, mut game, [source_mate, actor], [target_mate, target]) = team_war_fixture();
+    game.diplomacy.relation_mut(actor, target_mate).at_war = true;
+    for (plot, owner) in [
+        (10, Some(target_mate)),
+        (11, Some(target)),
+        (12, None),
+        (19, Some(source_mate)),
+        (34, Some(actor)),
+        (35, None),
+    ] {
+        border_plot(&mut game, plot, owner, Terrain::Grassland);
+    }
+    let outgoing = border_unit(&mut game, source_mate, 10, "warrior");
+    // This unit takes the first unit's vacated plot before the next war pair.
+    let returning = border_unit(&mut game, target_mate, 19, "warrior");
+    let incoming = border_unit(&mut game, target_mate, 34, "warrior");
+    for (player, plots) in [
+        (source_mate, [10, 11, 12].as_slice()),
+        (target_mate, &[10, 19, 34, 35]),
+    ] {
+        game.players
+            .get_mut(player)
+            .unwrap()
+            .discovered
+            .extend(plots.iter().copied().map(PlotId));
+    }
+
+    let events = d::apply_checked(
+        &rules,
+        &mut game,
+        actor,
+        Command::DeclareWar {
+            target,
+            casus_belli: CasusBelli::Surprise,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(game.units.get(outgoing).unwrap().plot, PlotId(12));
+    assert_eq!(game.units.get(returning).unwrap().plot, PlotId(10));
+    assert_eq!(game.units.get(incoming).unwrap().plot, PlotId(35));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.as_str() == "A unit was expelled after a war declaration")
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn stock_team_war_is_unavailable_while_another_cross_team_pair_is_friendly() {
+    use c6_sim::systems::SystemCommand;
+
+    let (rules, mut game, [source_mate, actor], [target_mate, target]) = team_war_fixture();
+    game.active_player = actor;
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    configuration_fixture::repair(&mut sim, actor);
+    let declaration = Command::DeclareWar {
+        target,
+        casus_belli: CasusBelli::Surprise,
+    };
+    let order = c6_sim::Command::System(SystemCommand::Diplomacy(declaration.clone()));
+    let check = |sim: &Simulator, available: bool| {
+        let view = sim.player_view().unwrap();
+        assert_eq!(
+            view.diplomatic_availability(&declaration),
+            available.then_some(Availability::Known)
+        );
+        assert_eq!(view.allows(&order).unwrap(), available);
+        assert_eq!(
+            view.diplomatic_scope_options(d::DecisionScope::Relationship(target))
+                .iter()
+                .any(|family| family.choices.contains(&order)),
+            available
+        );
+        assert_eq!(
+            d::validate(&sim.rules, &sim.game, actor, &declaration).is_ok(),
+            available
+        );
+    };
+    check(&sim, true);
+    sim.game
+        .diplomacy
+        .relation_mut(source_mate, target_mate)
+        .friendship = true;
+    check(&sim, false);
+    assert!(
+        d::apply_checked(&sim.rules, &mut sim.game, actor, declaration.clone())
+            .unwrap_err()
+            .contains("Declared Friendship or Alliance")
+    );
+    assert!(sim.game.systems.diplomacy.wars.is_empty());
+    sim.game
+        .diplomacy
+        .relation_mut(source_mate, target_mate)
+        .friendship = false;
+    sim.game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(source_mate, target_mate),
+        d::Alliance {
+            a: source_mate,
+            b: target_mate,
+            kind: d::AllianceKind::Economic,
+            experience: 0,
+            until: sim.game.turn + 5,
+            boost_elapsed: 0,
+        },
+    );
+    check(&sim, false);
+    sim.game.players.get_mut(target_mate).unwrap().alive = false;
+    check(&sim, true);
+}
+
+#[test]
+fn stock_team_war_with_either_selected_seat_unassigned_stays_bilateral() {
+    let (rules, mut game, [source_mate, actor], [target_mate, target]) = team_war_fixture();
+    game.diplomacy
+        .relation_mut(source_mate, target_mate)
+        .friendship = true;
+    for unassigned in [actor, target] {
+        let mut game = game.clone();
+        game.players.get_mut(unassigned).unwrap().team = None;
+
+        d::apply_checked(
+            &rules,
+            &mut game,
+            actor,
+            Command::DeclareWar {
+                target,
+                casus_belli: CasusBelli::Surprise,
+            },
+        )
+        .unwrap();
+
+        assert!(c6_sim::systems::is_at_war(&game, actor, target));
+        assert!(!c6_sim::systems::is_at_war(&game, source_mate, target));
+        assert!(!c6_sim::systems::is_at_war(&game, actor, target_mate));
+        assert_eq!(game.systems.diplomacy.wars.len(), 1);
+    }
+}
+
+#[test]
+fn authored_team_war_only_starts_the_selected_pair() {
+    let (mut rules, mut game, [source_mate, actor], [target_mate, target]) = team_war_fixture();
+    rules.id = "authored-team-war".into();
+    game.ruleset_id = rules.id.clone();
+
+    d::apply_checked(
+        &rules,
+        &mut game,
+        actor,
+        Command::DeclareWar {
+            target,
+            casus_belli: CasusBelli::Surprise,
+        },
+    )
+    .unwrap();
+
+    assert!(c6_sim::systems::is_at_war(&game, actor, target));
+    assert!(!c6_sim::systems::is_at_war(&game, source_mate, target));
+    assert!(!c6_sim::systems::is_at_war(&game, actor, target_mate));
+    assert_eq!(game.systems.diplomacy.wars.len(), 1);
+}
+
 #[test]
 fn accepted_joint_war_expels_only_newly_declaring_partners() {
     let (rules, mut game) = border_expiry_fixture();

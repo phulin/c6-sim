@@ -1135,6 +1135,44 @@ pub(super) fn accept_offer(
     }
     events
 }
+
+fn stock_war_teams(game: &Game, actor: PlayerId, target: PlayerId) -> Option<(u32, u32)> {
+    Some((
+        game.players.get(actor)?.team?,
+        game.players.get(target)?.team?,
+    ))
+}
+
+fn stock_team_war_members(game: &Game, team: u32) -> impl Iterator<Item = PlayerId> {
+    // The player store retains allocation order across saves.
+    game.players
+        .iter()
+        .filter_map(move |(id, player)| (player.alive && player.team == Some(team)).then_some(id))
+}
+
+pub(crate) fn stock_team_war_has_relationship(
+    game: &Game,
+    actor: PlayerId,
+    target: PlayerId,
+) -> bool {
+    if !stock_deals(game) {
+        return false;
+    }
+    let Some((source_team, target_team)) = stock_war_teams(game, actor, target) else {
+        return false;
+    };
+    source_team != target_team
+        && stock_team_war_members(game, source_team).any(|actor| {
+            stock_team_war_members(game, target_team).any(|target| {
+                alliance(game, actor, target).is_some()
+                    || game
+                        .diplomacy
+                        .relation(actor, target)
+                        .is_some_and(|relation| relation.friendship || relation.alliance)
+            })
+        })
+}
+
 pub(crate) struct WarDeclarationPlan {
     actor: PlayerId,
     target: PlayerId,
@@ -1167,6 +1205,9 @@ impl WarDeclarationPlan {
         if has_permanent_alliance(game, actor, target) {
             return Err("cannot declare war on a teammate".into());
         }
+        if stock_team_war_has_relationship(game, actor, target) {
+            return Err("a Declared Friendship or Alliance blocks this war".into());
+        }
         crate::civilization::complete::war_allowed(game, actor, target, casus_belli)?;
         validate_casus_belli(game, actor, target, casus_belli)?;
         Ok(Self {
@@ -1180,8 +1221,35 @@ impl WarDeclarationPlan {
     }
 
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
-        use super::border_expulsion::{AccessLoss, StockBorderCause, relocate};
+        use super::border_expulsion::{AccessLoss, relocate};
 
+        let mut events = Vec::new();
+        if rules.id == crate::content::STOCK_RULESET_ID
+            && let Some((source_team, target_team)) = stock_war_teams(game, self.actor, self.target)
+            && source_team != target_team
+        {
+            let sources: Vec<_> = stock_team_war_members(game, source_team).collect();
+            let targets: Vec<_> = stock_team_war_members(game, target_team).collect();
+            for actor in sources {
+                for &target in &targets {
+                    let enkidu_exempt =
+                        crate::civilization::enkidu::declaration_exempt(rules, game, actor, target);
+                    start_war(
+                        game,
+                        actor,
+                        target,
+                        WarDeclaration::Offensive {
+                            casus_belli: self.casus_belli,
+                            kind: WarKind::CasusBelli,
+                            enkidu_exempt,
+                        },
+                        Some((rules, &mut events)),
+                    );
+                }
+            }
+            super::finish_action(rules, game, &mut events);
+            return events;
+        }
         let declared_wars = start_offensive_war(
             game,
             self.actor,
@@ -1192,22 +1260,9 @@ impl WarDeclarationPlan {
         )
         .into_iter()
         .collect();
-        let mut events = Vec::new();
         super::finish_action(rules, game, &mut events);
         if rules.id == crate::content::STOCK_RULESET_ID {
-            for (territory_owner, visitor) in [(self.target, self.actor), (self.actor, self.target)]
-            {
-                relocate(
-                    rules,
-                    game,
-                    AccessLoss::StockDirectionalBorder {
-                        territory_owner,
-                        visitor,
-                        cause: StockBorderCause::WarDeclaration,
-                    },
-                    &mut events,
-                );
-            }
+            relocate_stock_war_pair(rules, game, self.actor, self.target, &mut events);
         } else {
             relocate(
                 rules,
@@ -1217,6 +1272,29 @@ impl WarDeclarationPlan {
             );
         }
         events
+    }
+}
+
+fn relocate_stock_war_pair(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    target: PlayerId,
+    events: &mut Vec<String>,
+) {
+    use super::border_expulsion::{AccessLoss, StockBorderCause, relocate};
+
+    for (territory_owner, visitor) in [(target, actor), (actor, target)] {
+        relocate(
+            rules,
+            game,
+            AccessLoss::StockDirectionalBorder {
+                territory_owner,
+                visitor,
+                cause: StockBorderCause::WarDeclaration,
+            },
+            events,
+        );
     }
 }
 
@@ -1245,6 +1323,7 @@ fn start_offensive_war(
             kind,
             enkidu_exempt,
         },
+        None,
     );
     expels_units.then_some((target, actor))
 }
@@ -1264,11 +1343,17 @@ enum WarDeclaration<'a> {
 
 fn begin_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: WarDeclaration<'_>) {
     if !crate::systems::is_at_war(game, actor, target) {
-        start_war(game, actor, target, declaration);
+        start_war(game, actor, target, declaration, None);
     }
 }
 
-fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: WarDeclaration<'_>) {
+fn start_war(
+    game: &mut Game,
+    actor: PlayerId,
+    target: PlayerId,
+    declaration: WarDeclaration<'_>,
+    stock_team_placement: Option<(&Ruleset, &mut Vec<String>)>,
+) {
     let offensive = !matches!(declaration, WarDeclaration::Obligation(_));
     let (casus_belli, kind) = match declaration {
         WarDeclaration::Offensive {
@@ -1311,7 +1396,10 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
         .alliances
         .get(&Diplomacy::key(actor, target))
         .map_or(0, |a| u32::from(a.level_at(game)));
-    suspend_war_quests(game, actor, target);
+    let stock_team_war = stock_team_placement.is_some();
+    if !stock_team_war {
+        suspend_war_quests(game, actor, target);
+    }
     let actor_met_target = game.players.get_mut(actor).unwrap().met.insert(target);
     let target_met_actor = game.players.get_mut(target).unwrap().met.insert(actor);
     for (observer, subject, contact_added) in [
@@ -1319,7 +1407,11 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
         (target, actor, target_met_actor),
     ] {
         if contact_added {
-            super::record_contact(game, observer, subject);
+            if let Some((rules, _)) = &stock_team_placement {
+                super::on_players_met(rules, game, observer, subject);
+            } else {
+                super::record_contact(game, observer, subject);
+            }
             crate::research_boosts::mark(game, observer, crate::research_boosts::Source::Contacts);
         }
     }
@@ -1332,10 +1424,26 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
     {
         crate::culture::settle_authored_dominance(game);
     }
-    sever_treaties(game, actor, target);
+    if !stock_team_war {
+        sever_treaties(game, actor, target);
+    }
     let turn = game.turn;
     let r = game.diplomacy.relation_mut(actor, target);
     r.at_war = true;
+    game.systems.diplomacy.wars.insert(
+        Diplomacy::key(actor, target),
+        War {
+            aggressor: actor,
+            started: turn,
+            casus_belli,
+            kind,
+        },
+    );
+    if let Some((rules, events)) = stock_team_placement {
+        relocate_stock_war_pair(rules, game, actor, target, events);
+        suspend_war_quests(game, actor, target);
+        sever_treaties(game, actor, target);
+    }
     if let WarDeclaration::Offensive { enkidu_exempt, .. } = declaration {
         let penalties =
             crate::civilization::complete::effective_war_penalties(game, actor, casus_belli);
@@ -1391,15 +1499,9 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
             clear_city_state_envoys(&mut game.systems.diplomacy, actor, attacker, target);
         }
     }
-    game.systems.diplomacy.wars.insert(
-        Diplomacy::key(actor, target),
-        War {
-            aggressor: actor,
-            started: turn,
-            casus_belli,
-            kind,
-        },
-    );
+    if stock_team_war {
+        clear_war_assignments(game, actor, target);
+    }
     if matches!(declaration, WarDeclaration::Offensive { .. }) {
         crate::congress::war_declared(game, target, actor, previous_alliance_level);
     }
@@ -1430,6 +1532,20 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
             ),
         );
     }
+    if !stock_team_war {
+        clear_war_assignments(game, actor, target);
+    }
+    for ally in defenders {
+        begin_war(
+            game,
+            ally,
+            actor,
+            WarDeclaration::Obligation(WarKind::DefensivePact),
+        );
+    }
+}
+
+fn clear_war_assignments(game: &mut Game, actor: PlayerId, target: PlayerId) {
     let routes: Vec<_> = game
         .trade_routes
         .iter()
@@ -1479,14 +1595,6 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
                 );
             }
         }
-    }
-    for ally in defenders {
-        begin_war(
-            game,
-            ally,
-            actor,
-            WarDeclaration::Obligation(WarKind::DefensivePact),
-        );
     }
 }
 
