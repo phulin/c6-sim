@@ -83,16 +83,7 @@ pub(super) enum PreparedAction<'r, C> {
         attempt: MovementAttempt,
         plan: crate::tactics::ParadropPlan,
     },
-    SelectPantheon(religion::PantheonPlan),
-    FoundReligion(religion::FoundReligionPlan),
-    ApostleDecision(religion::ApostleDecisionPlan),
-    ApostlePromotion(religion::ApostlePromotionPlan),
-    HeathenConversion(religion::HeathenConversionPlan),
-    ReligiousPurchase(crate::religion::PurchasePlan),
-    ReligiousSpread(religion::SpreadPlan),
-    GuruHeal(religion::HealPlan),
-    TheologicalCombat(religion::TheologicalCombatPlan),
-    Condemn(religion::CondemnPlan),
+    Religion(religion::Plan),
     RecruitGreatPerson(crate::culture::RecruitmentPlan),
     PassGreatPerson(crate::culture::PersonPass),
     MoveGreatPerson(crate::culture::PersonMove),
@@ -894,84 +885,17 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return civilization::actions::prepare(rules, game, actor, cmd)
                 .map(PreparedAction::Civilization);
         }
-        Command::System(SystemCommand::Religion(religion::Command::SelectPantheon { belief })) => {
+        Command::System(SystemCommand::Religion(cmd)) => {
             require(p.alive, "player eliminated")?;
-            return religion::PantheonPlan::prepare(rules, game, actor, belief)
-                .map(PreparedAction::SelectPantheon);
+            return religion::prepare(rules, game, actor, cmd).map(PreparedAction::Religion);
         }
-        Command::System(SystemCommand::Religion(cmd @ religion::Command::Found { .. })) => {
+        Command::System(SystemCommand::SpreadReligion { unit, city }) => {
             require(p.alive, "player eliminated")?;
-            return religion::FoundReligionPlan::prepare(rules, game, actor, cmd)
-                .map(PreparedAction::FoundReligion);
-        }
-        Command::System(SystemCommand::Religion(
-            cmd @ (religion::Command::Evangelize { .. }
-            | religion::Command::LaunchInquisition { .. }),
-        )) => {
-            require(p.alive, "player eliminated")?;
-            return religion::ApostleDecisionPlan::prepare(rules, game, actor, cmd)
-                .map(PreparedAction::ApostleDecision);
-        }
-        Command::System(SystemCommand::Religion(religion::Command::Promote {
-            apostle,
-            promotion,
-        })) => {
-            require(p.alive, "player eliminated")?;
-            return religion::ApostlePromotionPlan::prepare(game, actor, *apostle, promotion)
-                .map(PreparedAction::ApostlePromotion);
-        }
-        Command::System(SystemCommand::Religion(religion::Command::ConvertBarbarians {
-            apostle,
-        })) => {
-            require(p.alive, "player eliminated")?;
-            return religion::HeathenConversionPlan::prepare(rules, game, actor, *apostle)
-                .map(PreparedAction::HeathenConversion);
-        }
-        Command::System(crate::systems::SystemCommand::Religion(
-            crate::religion::Command::Purchase { city, kind },
-        )) => {
-            require(p.alive, "player eliminated")?;
-            return crate::religion::prepare_purchase(rules, game, actor, *city, kind)
-                .map(PreparedAction::ReligiousPurchase);
-        }
-        Command::System(
-            system @ (SystemCommand::Religion(
-                religion::Command::Spread { unit, city }
-                | religion::Command::RemoveHeresy { unit, city },
-            )
-            | SystemCommand::SpreadReligion { unit, city }),
-        ) => {
-            require(p.alive, "player eliminated")?;
-            let kind = if matches!(
-                system,
-                SystemCommand::Religion(religion::Command::RemoveHeresy { .. })
-            ) {
-                religion::SpreadKind::RemoveHeresy
-            } else {
-                religion::SpreadKind::Spread
+            let cmd = religion::Command::Spread {
+                unit: *unit,
+                city: *city,
             };
-            return religion::prepare_spread(rules, game, actor, *unit, *city, kind)
-                .map(PreparedAction::ReligiousSpread);
-        }
-        Command::System(SystemCommand::Religion(religion::Command::Heal { guru })) => {
-            require(p.alive, "player eliminated")?;
-            return religion::prepare_heal(game, actor, *guru).map(PreparedAction::GuruHeal);
-        }
-        Command::System(SystemCommand::Religion(religion::Command::TheologicalCombat {
-            attacker,
-            defender,
-        })) => {
-            require(p.alive, "player eliminated")?;
-            return religion::prepare_theological_combat(rules, game, actor, *attacker, *defender)
-                .map(PreparedAction::TheologicalCombat);
-        }
-        Command::System(SystemCommand::Religion(religion::Command::Condemn {
-            military,
-            religious,
-        })) => {
-            require(p.alive, "player eliminated")?;
-            return religion::prepare_condemn(rules, game, actor, *military, *religious)
-                .map(PreparedAction::Condemn);
+            return religion::prepare(rules, game, actor, &cmd).map(PreparedAction::Religion);
         }
         Command::System(crate::systems::SystemCommand::Culture(
             crate::culture::Command::Recruit { class, payment },
@@ -1280,26 +1204,7 @@ pub(super) fn apply(
             events.extend(crate::tactics::apply_paradrop(rules, game, plan));
             movement = Some(attempt);
         }
-        PreparedAction::SelectPantheon(plan) => events.extend(plan.apply(rules, game)),
-        PreparedAction::FoundReligion(plan) => events.extend(plan.apply(rules, game)),
-        PreparedAction::ApostleDecision(plan) => events.extend(plan.apply(rules, game)),
-        PreparedAction::ApostlePromotion(plan) => events.extend(plan.apply(rules, game)),
-        PreparedAction::HeathenConversion(plan) => events.extend(plan.apply(rules, game)),
-        PreparedAction::ReligiousPurchase(plan) => {
-            events.extend(crate::religion::apply_purchase(rules, game, actor, plan));
-        }
-        PreparedAction::ReligiousSpread(plan) => {
-            events.extend(plan.apply(rules, game, actor));
-        }
-        PreparedAction::GuruHeal(plan) => {
-            events.extend(plan.apply(rules, game));
-        }
-        PreparedAction::TheologicalCombat(plan) => {
-            events.extend(plan.apply(rules, game));
-        }
-        PreparedAction::Condemn(plan) => {
-            events.extend(plan.apply(rules, game));
-        }
+        PreparedAction::Religion(plan) => events.extend(plan.apply(rules, game, actor)),
         PreparedAction::RecruitGreatPerson(plan) => {
             events.extend(plan.apply(rules, game));
         }

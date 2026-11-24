@@ -9,7 +9,7 @@ mod promotions;
 mod purchase;
 use crate::lifecycle::remove_unit;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
-pub(crate) use apostle_decisions::ApostleDecisionPlan;
+use apostle_decisions::ApostleDecisionPlan;
 use beliefs::definition;
 pub(crate) use beliefs::pantheon_adjacency_modifiers;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
@@ -20,14 +20,11 @@ pub(crate) use choices::Choices;
 pub use choices::Scope as DecisionScope;
 pub use effects::*;
 pub use faith::FaithBalance;
-pub(crate) use founding::{FoundReligionPlan, PantheonPlan};
+use founding::{FoundReligionPlan, PantheonPlan};
 pub(crate) use promotions::unacquired_promotion_choices;
-pub(crate) use promotions::{
-    ApostlePromotionPlan, CondemnPlan, HeathenConversionPlan, prepare_condemn,
-};
+use promotions::{ApostlePromotionPlan, CondemnPlan, HeathenConversionPlan, prepare_condemn};
 pub use promotions::{apostle_promotions, promotion_choices};
-use purchase::PurchaseKind;
-pub(crate) use purchase::{PurchasePlan, apply_purchase, prepare_purchase};
+use purchase::{PurchaseKind, PurchasePlan, apply_purchase, prepare_purchase};
 pub use purchase::{purchase_allowed, purchase_cost};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -382,7 +379,7 @@ fn living_major(game: &Game, actor: PlayerId) -> Result<&Player, &'static str> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum SpreadKind {
+enum SpreadKind {
     Spread,
     RemoveHeresy,
 }
@@ -447,7 +444,7 @@ pub(crate) struct SpreadPlan {
     kind: SpreadKind,
 }
 
-pub(crate) fn prepare_spread(
+fn prepare_spread(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
@@ -484,7 +481,7 @@ pub(crate) struct HealPlan {
     targets: Vec<UnitId>,
 }
 
-pub(crate) fn prepare_heal(game: &Game, actor: PlayerId, guru: UnitId) -> Result<HealPlan, String> {
+fn prepare_heal(game: &Game, actor: PlayerId, guru: UnitId) -> Result<HealPlan, String> {
     living_major(game, actor)?;
     let unit = unit(game, actor, guru, Some("guru"))?;
     let requirements = "guru requires charge and nearby damaged unit of same religion";
@@ -590,7 +587,7 @@ pub(crate) struct TheologicalCombatPlan {
     attack_price: crate::MovementPoints,
 }
 
-pub(crate) fn prepare_theological_combat(
+fn prepare_theological_combat(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
@@ -631,45 +628,90 @@ pub(crate) fn prepare_theological_combat(
     })
 }
 
+pub(crate) enum Plan {
+    Promote(ApostlePromotionPlan),
+    ConvertBarbarians(HeathenConversionPlan),
+    Condemn(CondemnPlan),
+    SelectPantheon(PantheonPlan),
+    Found(FoundReligionPlan),
+    ApostleDecision(ApostleDecisionPlan),
+    Spread(SpreadPlan),
+    Heal(HealPlan),
+    TheologicalCombat(TheologicalCombatPlan),
+    Purchase(PurchasePlan),
+}
+
+pub(crate) fn prepare(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<Plan, String> {
+    match cmd {
+        Command::Promote { apostle, promotion } => {
+            ApostlePromotionPlan::prepare(game, actor, *apostle, promotion).map(Plan::Promote)
+        }
+        Command::ConvertBarbarians { apostle } => {
+            HeathenConversionPlan::prepare(rules, game, actor, *apostle)
+                .map(Plan::ConvertBarbarians)
+        }
+        Command::Condemn {
+            military,
+            religious,
+        } => prepare_condemn(rules, game, actor, *military, *religious).map(Plan::Condemn),
+        Command::SelectPantheon { belief } => {
+            PantheonPlan::prepare(rules, game, actor, belief).map(Plan::SelectPantheon)
+        }
+        Command::Found { .. } => {
+            FoundReligionPlan::prepare(rules, game, actor, cmd).map(Plan::Found)
+        }
+        Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
+            ApostleDecisionPlan::prepare(rules, game, actor, cmd).map(Plan::ApostleDecision)
+        }
+        Command::Spread { unit, city } => {
+            prepare_spread(rules, game, actor, *unit, *city, SpreadKind::Spread).map(Plan::Spread)
+        }
+        Command::RemoveHeresy { unit, city } => {
+            prepare_spread(rules, game, actor, *unit, *city, SpreadKind::RemoveHeresy)
+                .map(Plan::Spread)
+        }
+        Command::Heal { guru } => prepare_heal(game, actor, *guru).map(Plan::Heal),
+        Command::TheologicalCombat { attacker, defender } => {
+            prepare_theological_combat(rules, game, actor, *attacker, *defender)
+                .map(Plan::TheologicalCombat)
+        }
+        Command::Purchase { city, kind } => {
+            prepare_purchase(rules, game, actor, *city, kind).map(Plan::Purchase)
+        }
+    }
+}
+
+impl Plan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+        match self {
+            Self::Promote(plan) => plan.apply(rules, game),
+            Self::ConvertBarbarians(plan) => plan.apply(rules, game),
+            Self::Condemn(plan) => plan.apply(rules, game),
+            Self::SelectPantheon(plan) => plan.apply(rules, game),
+            Self::Found(plan) => plan.apply(rules, game),
+            Self::ApostleDecision(plan) => plan.apply(rules, game),
+            Self::Spread(plan) => plan.apply(rules, game, actor),
+            Self::Heal(plan) => plan.apply(rules, game),
+            Self::TheologicalCombat(plan) => plan.apply(rules, game),
+            Self::Purchase(plan) => apply_purchase(rules, game, actor, plan),
+        }
+    }
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
-    match cmd {
-        Command::Promote { apostle, promotion } => {
-            ApostlePromotionPlan::prepare(game, actor, *apostle, promotion).map(|_| ())
-        }
-        Command::ConvertBarbarians { apostle } => {
-            HeathenConversionPlan::prepare(rules, game, actor, *apostle).map(|_| ())
-        }
-        Command::Condemn {
-            military,
-            religious,
-        } => prepare_condemn(rules, game, actor, *military, *religious).map(|_| ()),
-        Command::SelectPantheon { belief } => {
-            PantheonPlan::prepare(rules, game, actor, belief).map(|_| ())
-        }
-        Command::Found { .. } => founding::validate_founding(rules, game, actor, cmd),
-        Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
-            ApostleDecisionPlan::prepare(rules, game, actor, cmd).map(|_| ())
-        }
-        Command::Spread { unit, city } => {
-            prepare_spread(rules, game, actor, *unit, *city, SpreadKind::Spread).map(|_| ())
-        }
-        Command::RemoveHeresy { unit, city } => {
-            prepare_spread(rules, game, actor, *unit, *city, SpreadKind::RemoveHeresy).map(|_| ())
-        }
-        Command::Heal { guru } => prepare_heal(game, actor, *guru).map(|_| ()),
-        Command::TheologicalCombat { attacker, defender } => {
-            prepare_theological_combat(rules, game, actor, *attacker, *defender).map(|_| ())
-        }
-        Command::Purchase { city, kind } => {
-            prepare_purchase(rules, game, actor, *city, kind).map(|_| ())
-        }
-    }
+    prepare(rules, game, actor, cmd).map(|_| ())
 }
+
 fn charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
     u.charges -= 1;
@@ -1633,49 +1675,10 @@ impl TheologicalCombatPlan {
 }
 
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
-    // Defense in depth for direct library callers: failed commands are atomic.
-    let result =
-        match &cmd {
-            Command::Promote { apostle, promotion } => {
-                ApostlePromotionPlan::prepare(game, actor, *apostle, promotion)
-                    .map(|plan| plan.apply(rules, game))
-            }
-            Command::ConvertBarbarians { apostle } => {
-                HeathenConversionPlan::prepare(rules, game, actor, *apostle)
-                    .map(|plan| plan.apply(rules, game))
-            }
-            Command::Condemn {
-                military,
-                religious,
-            } => prepare_condemn(rules, game, actor, *military, *religious)
-                .map(|plan| plan.apply(rules, game)),
-            Command::SelectPantheon { belief } => PantheonPlan::prepare(rules, game, actor, belief)
-                .map(|plan| plan.apply(rules, game)),
-            Command::Found { .. } => FoundReligionPlan::prepare(rules, game, actor, &cmd)
-                .map(|plan| plan.apply(rules, game)),
-            Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
-                ApostleDecisionPlan::prepare(rules, game, actor, &cmd)
-                    .map(|plan| plan.apply(rules, game))
-            }
-            Command::Spread { unit, city } => {
-                prepare_spread(rules, game, actor, *unit, *city, SpreadKind::Spread)
-                    .map(|plan| plan.apply(rules, game, actor))
-            }
-            Command::RemoveHeresy { unit, city } => {
-                prepare_spread(rules, game, actor, *unit, *city, SpreadKind::RemoveHeresy)
-                    .map(|plan| plan.apply(rules, game, actor))
-            }
-            Command::Heal { guru } => {
-                prepare_heal(game, actor, *guru).map(|plan| plan.apply(rules, game))
-            }
-            Command::TheologicalCombat { attacker, defender } => {
-                prepare_theological_combat(rules, game, actor, *attacker, *defender)
-                    .map(|plan| plan.apply(rules, game))
-            }
-            Command::Purchase { city, kind } => prepare_purchase(rules, game, actor, *city, kind)
-                .map(|plan| apply_purchase(rules, game, actor, plan)),
-        };
-    result.unwrap_or_else(|error| vec![format!("rejected religion command: {error}")])
+    match prepare(rules, game, actor, &cmd) {
+        Ok(plan) => plan.apply(rules, game, actor),
+        Err(error) => vec![format!("rejected religion command: {error}")],
+    }
 }
 
 struct PassivePressure {

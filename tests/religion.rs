@@ -203,7 +203,53 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
         .unwrap()
         .visible
         .remove(&PlotId(11));
-    assert!(religion::validate(&r, &g, actor, &cmd).is_err());
+    let reason = "visible city in reach and religious charge required";
+    let legacy_system = SystemCommand::SpreadReligion { unit, city: b };
+    let mut direct = g.clone();
+    let mut system = g.clone();
+    let initial = serde_json::to_value(&g).unwrap();
+    assert_eq!(
+        religion::validate(&r, &direct, actor, &cmd),
+        Err(reason.into())
+    );
+    assert_eq!(
+        systems::validate(&r, &system, actor, &legacy_system),
+        Err(reason.into())
+    );
+    let rejected = vec![format!("rejected religion command: {reason}")];
+    assert_eq!(
+        religion::apply(&r, &mut direct, actor, cmd.clone()),
+        rejected
+    );
+    assert_eq!(
+        systems::apply(&r, &mut system, actor, legacy_system.clone()),
+        rejected
+    );
+    for game in [&mut direct, &mut system] {
+        assert_eq!(serde_json::to_value(&game).unwrap(), initial);
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .insert(PlotId(11));
+    }
+    assert_eq!(religion::validate(&r, &direct, actor, &cmd), Ok(()));
+    assert_eq!(
+        systems::validate(&r, &system, actor, &legacy_system),
+        Ok(())
+    );
+    let direct_events = religion::apply(&r, &mut direct, actor, cmd.clone());
+    assert_eq!(direct_events, ["religion command completed"]);
+    assert_eq!(
+        systems::apply(&r, &mut system, actor, legacy_system.clone()),
+        direct_events
+    );
+    assert_eq!(
+        serde_json::to_value(&direct).unwrap(),
+        serde_json::to_value(&system).unwrap()
+    );
+    assert!(!direct.units.contains(unit));
+    assert!(direct.cities.get(b).unwrap().religion_followers[&faith] >= 2);
 
     let mut typed = Simulator {
         rules: Arc::new(r),
@@ -222,10 +268,8 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
             .any(|family| family.choices.contains(&typed_cmd))
     };
     assert!(!offers_spread(&typed));
-    let legacy_cmd = EngineCommand::System(SystemCommand::SpreadReligion { unit, city: b });
-    let initial = serde_json::to_value(&typed.game).unwrap();
-    let expected_error =
-        Error::Invalid("visible city in reach and religious charge required".into());
+    let legacy_cmd = EngineCommand::System(legacy_system);
+    let expected_error = Error::Invalid(reason.into());
     let [typed_report, legacy_report] =
         [(&mut typed, typed_cmd.clone()), (&mut legacy, legacy_cmd)].map(|(sim, command)| {
             assert_eq!(sim.validate(actor, &command), Err(expected_error.clone()));
@@ -241,6 +285,7 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
                 .visible
                 .insert(PlotId(11));
             assert!(offers_spread(sim));
+            assert_eq!(sim.validate(actor, &command), Ok(()));
             let report = sim.execute(actor, command).unwrap();
             assert!(report.movement.is_none());
             assert_eq!(report.next_player, None);
@@ -250,12 +295,8 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
                 (victory.player, victory.kind, victory.turn),
                 (actor, VictoryKind::Religion, report.round),
             );
-            assert!(
-                report
-                    .events
-                    .iter()
-                    .any(|event| event == "religion command completed")
-            );
+            assert!(report.events.starts_with(&direct_events));
+            assert_eq!(sim.game.rng, direct.rng);
             serde_json::to_value(report).unwrap()
         });
     assert_eq!(typed_report, legacy_report);
@@ -1220,6 +1261,97 @@ fn purchased_units_use_local_faith_and_beliefs_not_owner_faith() {
         && u.religion == Some(faith)));
     assert_eq!(religion::city_yields(&r, &g, b).culture, 600);
 }
+#[test]
+fn named_faith_purchases_agree_across_domain_and_engine() {
+    use c6_sim::{Command as EngineCommand, engine::Error, systems::SystemCommand};
+
+    let (rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    let faith = found(&rules, &mut game, city);
+    game.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("warrior_monks".into());
+    let rules = Arc::new(rules);
+    for kind in ["missionary", "apostle", "warrior_monk"] {
+        let mut sim = Simulator {
+            rules: Arc::clone(&rules),
+            game: game.clone(),
+        };
+        let cost = religion::purchase_cost(&rules, &game, city, kind).unwrap();
+        sim.game.players.get_mut(actor).unwrap().faith = (cost - 1).into();
+        let mut direct = sim.game.clone();
+        let cmd = Command::Purchase {
+            city,
+            kind: kind.into(),
+        };
+        let engine_cmd = EngineCommand::System(SystemCommand::Religion(cmd.clone()));
+        let initial = serde_json::to_value(&sim.game).unwrap();
+        let reason = "insufficient faith";
+        assert_eq!(
+            religion::validate(&rules, &direct, actor, &cmd),
+            Err(reason.into())
+        );
+        assert_eq!(
+            religion::apply(&rules, &mut direct, actor, cmd.clone()),
+            [format!("rejected religion command: {reason}")]
+        );
+        let error = Error::Invalid(reason.into());
+        assert_eq!(sim.validate(actor, &engine_cmd), Err(error.clone()));
+        assert_eq!(sim.execute(actor, engine_cmd.clone()).unwrap_err(), error);
+        assert_eq!(serde_json::to_value(&direct).unwrap(), initial);
+        assert_eq!(serde_json::to_value(&sim.game).unwrap(), initial);
+
+        sim.game.players.get_mut(actor).unwrap().faith = cost.into();
+        direct = sim.game.clone();
+        assert_eq!(religion::validate(&rules, &direct, actor, &cmd), Ok(()));
+        assert_eq!(sim.validate(actor, &engine_cmd), Ok(()));
+        let events = religion::apply(&rules, &mut direct, actor, cmd);
+        assert_eq!(events, ["religion command completed"]);
+        let report = sim.execute(actor, engine_cmd).unwrap();
+        assert!(report.events.starts_with(&events));
+        assert_eq!(sim.game.rng, direct.rng);
+        for game in [&direct, &sim.game] {
+            assert_eq!(game.players.get(actor).unwrap().faith.hundredths(), 0);
+            let (_, unit) = game
+                .units
+                .iter()
+                .find(|(_, unit)| unit.kind == kind)
+                .unwrap();
+            assert_eq!((unit.owner, unit.religion), (actor, Some(faith)));
+        }
+    }
+}
+
+#[test]
+fn legacy_founding_requires_an_explicit_prophet_and_beliefs() {
+    use c6_sim::{Command as EngineCommand, engine::Error, systems::SystemCommand};
+
+    let (rules, game, city, _) = fixture();
+    let actor = PlayerId(0);
+    let legacy = SystemCommand::FoundReligion {
+        city,
+        name: "Chosen Faith".into(),
+    };
+    let reason = "use Religion::Found with explicit prophet and beliefs";
+    assert_eq!(
+        systems::validate(&rules, &game, actor, &legacy),
+        Err(reason.into())
+    );
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let command = EngineCommand::System(legacy);
+    let initial = serde_json::to_value(&sim.game).unwrap();
+    let error = Error::Invalid(reason.into());
+    assert_eq!(sim.validate(actor, &command), Err(error.clone()));
+    assert_eq!(sim.execute(actor, command).unwrap_err(), error);
+    assert_eq!(serde_json::to_value(&sim.game).unwrap(), initial);
+}
+
 #[test]
 fn invalid_command_is_atomic_and_enumeration_is_pure() {
     use c6_sim::{Command as EngineCommand, systems::SystemCommand};
