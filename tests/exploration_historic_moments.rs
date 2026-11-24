@@ -222,17 +222,17 @@ fn passage_sight_can_make_contact_and_reveal_the_last_column() {
         .get_mut("warrior")
         .unwrap()
         .sight = 1;
-    let origin = plot(5, 4);
     let waypoint = plot(6, 4);
     let exit = plot(5, 5);
     let encounter = plot(7, 4);
-    sim.game.board.set_river(origin, exit, true);
-    sim.game.board.get_mut(plot(4, 5)).unwrap().terrain = Terrain::Mountain;
+    // Block the other two-step route so the unit passes through the occupied waypoint.
+    sim.game.board.get_mut(plot(5, 4)).unwrap().terrain = Terrain::Mountain;
 
-    let mover = unit(&mut sim.game, ACTOR, 5, 4);
+    let mover = unit(&mut sim.game, ACTOR, 5, 3);
     unit(&mut sim.game, RIVAL, 6, 4);
     unit(&mut sim.game, THIRD, 7, 4);
-    let surveyors = [1, 4, 5, 9, 12].map(|x| unit(&mut sim.game, ACTOR, x, 10));
+    let surveyors = [(1, 10), (4, 10), (5, 10), (9, 10), (12, 10), (5, 5)]
+        .map(|(x, y)| unit(&mut sim.game, ACTOR, x, y));
     refresh_visibility(&sim.rules, &mut sim.game);
     for surveyor in surveyors {
         sim.game.units.remove(surveyor).unwrap();

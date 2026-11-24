@@ -10,7 +10,7 @@ use c6_sim::{
     environment::{Event, HistoricMoment},
     hex::{Board, Hex},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{City, District, Era, Game, Plot, Terrain, Unit},
+    model::{City, District, Era, Game, Plot, Terrain, Unit, VictoryConditions, VictoryKind},
     rules::Ruleset,
     setup::{GameConfig, StartEra, new_game},
     systems::SystemCommand,
@@ -325,6 +325,11 @@ fn railroad_wrap_uses_contiguous_operational_track_and_preserves_construction_co
 #[test]
 fn a_city_center_is_a_station_but_requires_track_to_bridge_two_lines() {
     let mut sim = fixture(false);
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != VictoryKind::Domination),
+    );
     let west = city(&mut sim.game, A, 1, 4);
     city(&mut sim.game, B, 12, 8);
     let center = city(&mut sim.game, B, 5, 4);

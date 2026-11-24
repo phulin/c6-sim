@@ -17,13 +17,19 @@ use support::{activate, attack, city, unit};
 const ACTOR: PlayerId = PlayerId(0);
 const RIVAL: PlayerId = PlayerId(1);
 
-fn capital_fixture() -> (Simulator, CityId, CityId) {
+fn conquest_fixture() -> (Simulator, CityId, CityId) {
     let (mut sim, own, rival, _, _) = support::fixture();
     sim.game.world.victory_conditions = VictoryConditions::from_enabled(
         VictoryKind::ALL
             .into_iter()
             .filter(|&kind| kind != VictoryKind::Domination),
     );
+    sim.game.systems.npc.villages.clear();
+    (sim, own, rival)
+}
+
+fn capital_fixture() -> (Simulator, CityId, CityId) {
+    let (mut sim, own, rival) = conquest_fixture();
     for (owner, capital) in [(ACTOR, own), (RIVAL, rival)] {
         let plot = sim.game.cities.get(capital).unwrap().plot;
         let player = sim.game.players.get_mut(owner).unwrap();
@@ -212,7 +218,7 @@ fn once_per_plot_founder_recapture_survives_serialization_and_resettlement() {
 #[test]
 fn only_an_accepted_free_city_return_to_founder_spends_the_recapture_claim() {
     for (founder, accept) in [(RIVAL, true), (ACTOR, false), (ACTOR, true)] {
-        let (mut sim, _, target, _, _) = support::fixture();
+        let (mut sim, _, target) = conquest_fixture();
         for (actor, other) in [(ACTOR, RIVAL), (RIVAL, ACTOR)] {
             sim.game.players.get_mut(actor).unwrap().met.insert(other);
         }
