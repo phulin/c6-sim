@@ -12,6 +12,7 @@ fn config() -> GameConfig {
     GameConfig {
         major_players: 1,
         city_states: 0,
+        natural_wonder_pool: Some(Vec::new()),
         barbarians: false,
         tribal_villages: false,
         ..GameConfig::default()
