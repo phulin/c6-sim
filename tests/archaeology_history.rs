@@ -164,6 +164,8 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
     sim.game.world.era = Era::Classical;
     sim.game.players.get_mut(ACTOR).unwrap().era = Era::Medieval;
     sim.game.players.get_mut(RIVAL).unwrap().era = Era::Modern;
+    // A distant reserve keeps the first loss from ending the actor's turn.
+    unit(&mut sim.game, ACTOR, PlotId(350), "warrior", 100);
     fight(&mut sim, PlotId(99), land, "warrior", true);
     sim.game.world.era = Era::Medieval;
     fight(&mut sim, PlotId(126), water, "galley", false);
