@@ -1945,9 +1945,9 @@ fn contact_exposes_only_issuer_owned_choices_without_selecting_a_request() {
     assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
 }
 #[test]
-fn dead_or_wrong_kind_participants_cannot_receive_queued_quest_success() {
+fn dead_or_wrong_kind_participants_cannot_resolve_authored_quests() {
     for (participant, dead) in [(CS, true), (CS, false), (A, true), (A, false)] {
-        let mut s = fixture();
+        let mut s = authored_fixture();
         issue(&mut s, A, Quest::TrainUnit("archer".into()));
         let p = s.game.players.get_mut(participant).unwrap();
         if dead {
@@ -2011,8 +2011,8 @@ fn structural_final_city_loss_discards_before_earlier_queued_research_callbacks(
     }
 }
 #[test]
-fn cityless_issuer_cannot_advertise_issue_or_resolve_pending_objectives() {
-    let mut s = fixture();
+fn cityless_authored_issuer_cannot_advertise_issue_or_resolve_pending_objectives() {
+    let mut s = authored_fixture();
     issue(&mut s, A, Quest::TrainUnit("archer".into()));
     s.game.players.get_mut(CS).unwrap().cities.clear();
     assert!(!offers(&s, B));
@@ -2022,14 +2022,15 @@ fn cityless_issuer_cannot_advertise_issue_or_resolve_pending_objectives() {
     };
     assert!(d::validate(&s.rules, &s.game, CS, &stale).is_err());
     d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
+    assert_eq!(pending(&s, A), Some(&Quest::TrainUnit("archer".into())));
     assert_eq!(envoys(&s, A), 0);
     assert!(!resolution(&s, A, true));
     assert!(!resolution(&s, A, false));
 }
 #[test]
-fn failure_requires_living_major_recipient_and_does_not_invent_history() {
+fn authored_quest_failure_requires_a_living_major_recipient() {
     for dead in [false, true] {
-        let mut s = fixture();
+        let mut s = authored_fixture();
         issue(&mut s, A, Quest::BoostTechnology("pottery".into()));
         engine::grant_research(&s.rules, &mut s.game, A, "pottery", false).unwrap();
         let p = s.game.players.get_mut(A).unwrap();

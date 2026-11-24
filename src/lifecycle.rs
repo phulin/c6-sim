@@ -311,6 +311,9 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
         crate::congress::remove_scored_discussion_member(game, owner);
         crate::culture::settle_authored_dominance(game);
     } else if player.kind == crate::model::PlayerKind::CityState {
+        if was_alive && stock {
+            crate::diplomacy::discard_citystate_quests(game, owner);
+        }
         crate::resources::note_city_state_luxury_change(game, owner);
     }
     if was_alive {

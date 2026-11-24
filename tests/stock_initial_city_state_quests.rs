@@ -7,9 +7,11 @@ use c6_sim::{
     ids::{CityId, PlayerId, PlotId},
     model::{Era, Religion},
     npc, query, religion,
+    research::{self, ResearchKind},
     rng::Rng,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
 };
 use std::sync::Arc;
 
@@ -173,6 +175,107 @@ fn parameter_draws_use_stock_definition_order() {
         assert_eq!(quest(&sim), Some(&requested), "seed {seed}");
         assert_eq!(sim.game.rng.gameplay.state, rng_state, "seed {seed}");
     }
+}
+
+#[test]
+fn eureka_completes_before_founding_and_envoy_credit_requires_contact() {
+    for has_contact in [true, false] {
+        let mut sim = fixture(2);
+        encounter(&mut sim, MAJOR, ISSUER);
+        let objective = Quest::BoostTechnology("irrigation".into());
+        assert_eq!(quest(&sim), Some(&objective));
+        if !has_contact {
+            sim.game.players.get_mut(MAJOR).unwrap().met.remove(&ISSUER);
+            sim.game.players.get_mut(ISSUER).unwrap().met.remove(&MAJOR);
+        }
+
+        assert!(
+            research::grant_boost(
+                &sim.rules,
+                &mut sim.game,
+                MAJOR,
+                "irrigation",
+                ResearchKind::Technology,
+            )
+            .unwrap()
+        );
+
+        assert_eq!(sim.game.players.get(ISSUER).unwrap().capital, None);
+        assert_eq!(envoys(&sim), 1 + u32::from(has_contact));
+        let diplomacy = &sim.game.systems.diplomacy;
+        assert!(diplomacy.city_states[&ISSUER].quests.is_empty());
+        assert!(
+            diplomacy
+                .quest_completed_era
+                .contains(&(ISSUER, MAJOR, Era::Ancient))
+        );
+        assert!(
+            !diplomacy
+                .quest_failed_era
+                .contains(&(ISSUER, MAJOR, Era::Ancient))
+        );
+    }
+}
+
+#[test]
+fn declaring_war_cancels_a_quest_from_an_unfounded_city_state() {
+    let mut sim = fixture(0);
+    encounter(&mut sim, MAJOR, ISSUER);
+    assert_eq!(quest(&sim), Some(&Quest::TradeRoute));
+
+    sim.execute(
+        MAJOR,
+        Command::System(SystemCommand::Diplomacy(diplomacy::Command::DeclareWar {
+            target: ISSUER,
+            casus_belli: diplomacy::CasusBelli::Surprise,
+        })),
+    )
+    .unwrap();
+
+    assert_eq!(quest(&sim), None);
+    let diplomacy = &sim.game.systems.diplomacy;
+    assert!(
+        diplomacy
+            .quest_failed_era
+            .contains(&(ISSUER, MAJOR, Era::Ancient))
+    );
+    assert!(diplomacy.quest_war_suspended.contains(&(ISSUER, MAJOR)));
+}
+
+#[test]
+fn losing_the_last_settler_discards_an_unfounded_city_states_quests() {
+    let mut sim = fixture(0);
+    encounter(&mut sim, ISSUER, MAJOR);
+    assert_eq!(quest(&sim), Some(&Quest::TradeRoute));
+    encounter(&mut sim, ISSUER, RIVAL);
+    assert_eq!(
+        sim.game.systems.diplomacy.city_states[&ISSUER].quests.len(),
+        2
+    );
+    let player = sim.game.players.get(ISSUER).unwrap();
+    assert_eq!(player.capital, None);
+    let units = player.units.clone();
+    let settler = units
+        .iter()
+        .copied()
+        .find(|&unit| sim.game.units.get(unit).unwrap().kind == "settler")
+        .unwrap();
+
+    for unit in units.into_iter().filter(|&unit| unit != settler) {
+        sim.game.units.remove(unit);
+    }
+    sim.game.players.get_mut(ISSUER).unwrap().units = vec![settler];
+
+    sim.game.active_player = ISSUER;
+    sim.execute(ISSUER, Command::DisbandUnit { unit: settler })
+        .unwrap();
+
+    assert!(!sim.game.players.get(ISSUER).unwrap().alive);
+    let diplomacy = &sim.game.systems.diplomacy;
+    assert!(diplomacy.city_states[&ISSUER].quests.is_empty());
+    assert!(diplomacy.quest_completed_era.is_empty());
+    assert!(diplomacy.quest_failed_era.is_empty());
+    assert_eq!(envoys(&sim), 1);
 }
 
 #[test]

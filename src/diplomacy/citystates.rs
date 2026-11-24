@@ -2382,8 +2382,13 @@ pub(crate) fn on_citystate_city_lost(game: &mut Game, owner: PlayerId) {
         .players
         .get(owner)
         .is_some_and(|p| p.kind == PlayerKind::CityState && p.cities.is_empty())
-        && let Some(state) = game.systems.diplomacy.city_states.get_mut(&owner)
     {
+        discard_citystate_quests(game, owner);
+    }
+}
+
+pub(crate) fn discard_citystate_quests(game: &mut Game, owner: PlayerId) {
+    if let Some(state) = game.systems.diplomacy.city_states.get_mut(&owner) {
         state.quests.clear();
     }
 }
@@ -2394,6 +2399,14 @@ pub(crate) fn discard_quests_for_defeated_major(game: &mut Game, major: PlayerId
     }
 }
 
+fn stock_quest_kind(game: &Game, quest: &Quest) -> Option<StockQuestKind> {
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        quest.stock_kind()
+    } else {
+        None
+    }
+}
+
 pub(super) fn complete_quest(
     rules: &Ruleset,
     game: &mut Game,
@@ -2401,39 +2414,53 @@ pub(super) fn complete_quest(
     actor: PlayerId,
     quest: &Quest,
 ) -> bool {
-    if quest_issuer(game, cs).is_none()
-        || quest_major_recipient(game, actor).is_none()
-        || crate::systems::is_at_war(game, actor, cs)
-        || game
-            .systems
-            .diplomacy
-            .quest_war_suspended
-            .contains(&(cs, actor))
-        || !remove_matching_quest(game, cs, actor, quest)
-    {
+    let stock_kind = stock_quest_kind(game, quest);
+    let peaceful = !crate::systems::is_at_war(game, actor, cs);
+    let living_major = quest_major_recipient(game, actor).is_some();
+    // A matching stock quest completes even when influence rules prevent its Envoy award.
+    let award_envoy = if stock_kind.is_some() {
+        peaceful && living_major && is_living_city_state(game, cs) && contact(game, actor, cs)
+    } else {
+        if !peaceful
+            || !living_major
+            || quest_issuer(game, cs).is_none()
+            || game
+                .systems
+                .diplomacy
+                .quest_war_suspended
+                .contains(&(cs, actor))
+        {
+            return false;
+        }
+        true
+    };
+    if !remove_matching_quest(game, cs, actor, quest) {
         return false;
     }
     let diplomacy = &mut game.systems.diplomacy;
     diplomacy
         .quest_completed_era
         .insert((cs, actor, game.world.era));
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && let Some(kind) = quest.stock_kind()
-    {
+    if let Some(kind) = stock_kind {
         diplomacy
             .last_completed_stock_quest
             .entry(cs)
             .or_default()
             .insert(actor, kind);
     }
-    place_envoys(rules, game, actor, cs, EnvoyAward::Quest);
+    if award_envoy {
+        place_envoys(rules, game, actor, cs, EnvoyAward::Quest);
+    }
     true
 }
+
 pub(super) fn fail_quest(game: &mut Game, cs: PlayerId, actor: PlayerId, quest: &Quest) -> bool {
-    if quest_issuer(game, cs).is_none()
-        || quest_major_recipient(game, actor).is_none()
-        || !remove_matching_quest(game, cs, actor, quest)
+    if stock_quest_kind(game, quest).is_none()
+        && (quest_issuer(game, cs).is_none() || quest_major_recipient(game, actor).is_none())
     {
+        return false;
+    }
+    if !remove_matching_quest(game, cs, actor, quest) {
         return false;
     }
     game.systems
