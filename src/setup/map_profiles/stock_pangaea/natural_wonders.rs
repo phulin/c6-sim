@@ -1,6 +1,6 @@
 use crate::{
     geography::NaturalWonder,
-    hex::Board,
+    hex::{Board, Hex},
     ids::{Id, PlotId},
     model::{Feature, Terrain},
     query::is_water,
@@ -203,6 +203,39 @@ fn bounded_land_distances(board: &Board) -> Vec<u32> {
     distances
 }
 
+fn near_ice_plots(board: &Board) -> Vec<bool> {
+    // The area fraction uses a fixed-point value of 1/256.
+    let radius = (board.plots.len() / 256).min(24) as i32;
+    let mut near_ice = vec![false; board.plots.len()];
+    if radius == 0 {
+        return near_ice;
+    }
+
+    let geometry = board.geometry();
+    for ice in board
+        .ids()
+        .filter(|&plot| board.plots[plot.index()].feature == Some(Feature::Ice))
+    {
+        let center = geometry.hex(ice).unwrap();
+        let min_dr = (-radius).max(-center.r);
+        let max_dr = radius.min(board.height as i32 - 1 - center.r);
+        for dr in min_dr..=max_dr {
+            let r = center.r + dr;
+            // A hex radius bounds each of dq, dr, and dq + dr.
+            for dq in (-radius).max(-radius - dr)..=radius.min(radius - dr) {
+                if let Some(plot) = geometry.id_at(Hex {
+                    q: center.q + dq,
+                    r,
+                }) && plot != ice
+                {
+                    near_ice[plot.index()] = true;
+                }
+            }
+        }
+    }
+    near_ice
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Placement {
     pub kind: NaturalWonder,
@@ -232,16 +265,11 @@ impl<'a> Eligibility<'a> {
         biomes: &'a [Terrain],
         volcanoes: &'a [PlotId],
         placed: &'a [Placement],
+        near_ice: &[bool],
     ) -> Self {
         let landmass = super::cliffs::landmass_sizes(board);
         let mut neighbors = [PlotId(0); 6];
         let land_distances = bounded_land_distances(board);
-        let ice: Vec<_> = board
-            .ids()
-            .filter(|&plot| board.plots[plot.index()].feature == Some(Feature::Ice))
-            .collect();
-        // The area fraction uses a fixed-point value of 1/256.
-        let ice_radius = (board.plots.len() / 256).min(24) as u32;
         let crosses: Vec<_> = board.ids().map(|plot| board.has_river(plot)).collect();
         let checks = board
             .ids()
@@ -260,11 +288,7 @@ impl<'a> Eligibility<'a> {
                     near_crossing: crosses[plot.index()]
                         || adjacent.iter().any(|&neighbor| crosses[neighbor.index()]),
                     land_distance: land_distances[plot.index()],
-                    near_ice: water
-                        && ice.iter().any(|&ice_plot| {
-                            plot != ice_plot
-                                && board.distance(plot, ice_plot).unwrap() <= ice_radius
-                        }),
+                    near_ice: water && near_ice[plot.index()],
                 }
             })
             .collect();
@@ -539,9 +563,10 @@ fn rank_candidates(
     biomes: &[Terrain],
     volcanoes: &[PlotId],
     pool: Option<&BTreeSet<NaturalWonder>>,
+    near_ice: &[bool],
     rng: &mut Rng,
 ) -> Vec<Ranked<Candidate<'static>>> {
-    let map = Eligibility::new(board, biomes, volcanoes, &[]);
+    let map = Eligibility::new(board, biomes, volcanoes, &[], near_ice);
     let rules = RULES
         .iter()
         .filter(|rule| pool.is_none_or(|pool| pool.contains(&rule.kind)));
@@ -569,7 +594,9 @@ pub(super) fn place(
     }
     let mut placed = Vec::new();
     let mut counted = Vec::new();
-    let ranked = rank_candidates(board, biomes, volcanoes, pool, rng);
+    // Include land in the mask because a lake wonder can convert it to water.
+    let mut near_ice = near_ice_plots(board);
+    let ranked = rank_candidates(board, biomes, volcanoes, pool, &near_ice, rng);
 
     for Ranked {
         value: candidate, ..
@@ -581,7 +608,7 @@ pub(super) fn place(
         // Score the original cache even when an earlier placement disqualified a site.
         let anchor = grade_anchors(board, &candidate.anchors, &counted, rng)[0].value;
         let rule = candidate.rule;
-        let map = Eligibility::new(board, biomes, volcanoes, &placed);
+        let map = Eligibility::new(board, biomes, volcanoes, &placed, &near_ice);
         if !map.permits(rule, anchor, false) {
             continue;
         }
@@ -592,7 +619,13 @@ pub(super) fn place(
             Shape::Pair | Shape::Triangle | Shape::Parallelogram
         );
         if let Some(tiles) = map.footprint(rule, anchor, ignore_feature) {
+            let removes_ice = tiles
+                .iter()
+                .any(|&plot| board.plots[plot.index()].feature == Some(Feature::Ice));
             set_footprint(board, biomes, rule, &tiles);
+            if removes_ice {
+                near_ice = near_ice_plots(board);
+            }
             placed.push(Placement {
                 kind: rule.kind,
                 anchor,
@@ -614,6 +647,47 @@ mod tests {
         model::{MapSize, Plot},
         setup::{GameConfig, MapProfile, Rainfall},
     };
+
+    fn eligibility<'a>(
+        board: &'a Board,
+        biomes: &'a [Terrain],
+        volcanoes: &'a [PlotId],
+        placed: &'a [Placement],
+    ) -> Eligibility<'a> {
+        Eligibility::new(board, biomes, volcanoes, placed, &near_ice_plots(board))
+    }
+
+    #[test]
+    fn near_ice_plots_match_board_distances_at_edges() {
+        for wrap_x in [false, true] {
+            for (width, height) in [(15, 15), (16, 16), (44, 26), (84, 54), (2, 384), (1, 6401)] {
+                let mut board = Board::new(width, height, wrap_x, Plot::default());
+                let radius = (board.plots.len() / 256).min(24) as u32;
+                let ice = [
+                    PlotId(0),
+                    PlotId(width - 1),
+                    PlotId(width * height / 2),
+                    PlotId(width * height - 1),
+                ];
+                for count in [0, 1, ice.len()] {
+                    for plot in &ice[..count] {
+                        board.plots[plot.index()].feature = Some(Feature::Ice);
+                    }
+                    let near_ice = near_ice_plots(&board);
+                    for plot in board.ids() {
+                        let expected = ice[..count].iter().any(|&other| {
+                            plot != other && board.distance(plot, other).unwrap() <= radius
+                        });
+                        assert_eq!(
+                            near_ice[plot.index()],
+                            expected,
+                            "{width}x{height}, wrap_x={wrap_x}, ice count {count}, {plot:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn bounded_land_distances_match_board_distances_at_edges() {
@@ -671,12 +745,12 @@ mod tests {
         let biomes = vec![Terrain::Plains; board.plots.len()];
         let rule = RULES.iter().find(|rule| rule.kind == CraterLake).unwrap();
 
-        let before = Eligibility::new(&board, &biomes, &[], &[]);
+        let before = eligibility(&board, &biomes, &[], &[]);
         assert_eq!(before.checks[anchor.index()].land_distance, 0);
         let tiles = before.footprint(rule, anchor, false).unwrap();
         set_footprint(&mut board, &biomes, rule, &tiles);
 
-        let after = Eligibility::new(&board, &biomes, &[], &[]);
+        let after = eligibility(&board, &biomes, &[], &[]);
         assert_eq!(after.checks[anchor.index()].land_distance, 1);
     }
 
@@ -718,7 +792,7 @@ mod tests {
         cliffs::generate(&mut board, &base_hills, &eligible_areas);
         assert_eq!(rng.state, 0xeee1640c);
 
-        let map = Eligibility::new(&board, &biomes, &volcanoes, &[]);
+        let map = eligibility(&board, &biomes, &volcanoes, &[]);
         let pool = candidates(&map, &RULES);
         assert_eq!(
             pool.iter()
@@ -743,7 +817,14 @@ mod tests {
         );
 
         let mut trace_rng = rng.clone();
-        let ranked = rank_candidates(&board, &biomes, &volcanoes, None, &mut trace_rng);
+        let ranked = rank_candidates(
+            &board,
+            &biomes,
+            &volcanoes,
+            None,
+            &near_ice_plots(&board),
+            &mut trace_rng,
+        );
         assert_eq!(trace_rng.state, 0xb444600e);
         let mut counted = Vec::new();
         for (entry, kind, roll, hash, anchor, score, expected_state) in [
@@ -950,7 +1031,7 @@ mod tests {
         let anchor = PlotId(23);
         let northeast = PlotId(31);
         board.plots[northeast.index()].feature = Some(Feature::Oasis);
-        let map = Eligibility::new(&board, &biomes, &[], &[]);
+        let map = eligibility(&board, &biomes, &[], &[]);
         assert_eq!(
             map.footprint(rule, anchor, true).unwrap(),
             [23, 31, 16, 24].map(PlotId)
@@ -991,7 +1072,7 @@ mod tests {
         ] {
             board.plots[plot.index()].terrain = Terrain::Coast;
         }
-        let map = Eligibility::new(&board, &biomes, &[], &[]);
+        let map = eligibility(&board, &biomes, &[], &[]);
         assert_eq!(
             map.footprint(rule, anchor, false).unwrap(),
             [anchor, southeast, southwest]
@@ -1001,11 +1082,11 @@ mod tests {
         board.plots[adjacent(east, 1).index()].terrain = Terrain::Coast;
         board.plots[adjacent(southeast, 1).index()].terrain = Terrain::Coast;
         board.plots[adjacent(southwest, 3).index()].terrain = Terrain::Grassland;
-        let map = Eligibility::new(&board, &biomes, &[], &[]);
+        let map = eligibility(&board, &biomes, &[], &[]);
         assert_eq!(map.footprint(rule, anchor, false), None);
 
         board.plots[southwest.index()].feature = Some(Feature::Woods);
-        let map = Eligibility::new(&board, &biomes, &[], &[]);
+        let map = eligibility(&board, &biomes, &[], &[]);
         assert_eq!(
             map.footprint(rule, anchor, false).unwrap(),
             [anchor, east, southeast]
@@ -1034,13 +1115,13 @@ mod tests {
         }
         let (anchor, east, west) = (PlotId(53), PlotId(54), PlotId(52));
         board.plots[west.index()].terrain = Terrain::Coast;
-        let map = Eligibility::new(&board, &biomes, &[], &[]);
+        let map = eligibility(&board, &biomes, &[], &[]);
         assert!(map.permits(rule, anchor, false));
         assert!(map.permits(rule, east, false));
         assert_eq!(map.footprint(rule, anchor, false), None);
 
         board.plots[west.index()].terrain = Terrain::Grassland;
-        let map = Eligibility::new(&board, &biomes, &[], &[]);
+        let map = eligibility(&board, &biomes, &[], &[]);
         assert_eq!(map.footprint(rule, anchor, false).unwrap(), [anchor, east]);
         set_footprint(&mut board, &biomes, rule, &[anchor, east]);
         let coasts: Vec<_> = board
@@ -1063,7 +1144,7 @@ mod tests {
             anchor: PlotId(71),
             tiles: vec![PlotId(71), PlotId(72)],
         }];
-        let map = Eligibility::new(&board, &biomes, &[], &placed);
+        let map = eligibility(&board, &biomes, &[], &placed);
         assert_eq!(board.distance(PlotId(60), PlotId(71)), Some(9));
         assert_eq!(board.distance(PlotId(60), PlotId(72)), Some(8));
         assert!(!map.permits(rule, PlotId(60), false));
