@@ -1,8 +1,8 @@
 //! Public-reference approximate Flight conversion, through construction and settlement.
 use c6_sim::{
     MovementPoints, Simulator, culture,
-    diplomacy::CityStateIdentity,
-    engine::Command,
+    diplomacy::{self, CityStateIdentity},
+    engine::{Command, transfer_city},
     ids::*,
     model::*,
     rules::{FlightTourismSource, Ruleset},
@@ -222,8 +222,12 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
 #[test]
 fn pillage_repair_suzerainty_transfer_and_snapshot_are_live() {
     let (mut s, a, city, builder, plot) = fixture("alcazar");
+    let granada = PlayerId(2);
+    let recipient = PlayerId(1);
     flight(&mut s, a);
+    assert_eq!(diplomacy::suzerain(&s.game, granada), Some(a));
     s.game.players.get_mut(a).unwrap().envoys.clear();
+    assert_eq!(diplomacy::suzerain(&s.game, granada), None);
     assert_eq!(tourism(&s, a), 200);
     s.game
         .board
@@ -245,13 +249,52 @@ fn pillage_repair_suzerainty_transfer_and_snapshot_are_live() {
         "query must not draw RNG or mutate state"
     );
     let snapshot = s.snapshot_json().unwrap();
-    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
-    assert_eq!(tourism(&restored, a), 200);
-    c6_sim::engine::transfer_city(&restored.rules, &mut restored.game, city, PlayerId(1)).unwrap();
-    assert_eq!(tourism(&restored, a), 0);
-    assert_eq!(tourism(&restored, PlayerId(1)), 0);
-    flight(&mut restored, PlayerId(1));
-    assert_eq!(tourism(&restored, PlayerId(1)), 200);
+    for has_granada_suzerainty in [false, true] {
+        let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+        assert_eq!(tourism(&restored, a), 200);
+        if has_granada_suzerainty {
+            restored
+                .game
+                .players
+                .get_mut(recipient)
+                .unwrap()
+                .envoys
+                .insert(granada, 3);
+        }
+        assert_eq!(
+            diplomacy::suzerain(&restored.game, granada),
+            has_granada_suzerainty.then_some(recipient)
+        );
+
+        transfer_city(&restored.rules, &mut restored.game, city, recipient).unwrap();
+        assert_eq!(restored.game.cities.get(city).unwrap().owner, recipient);
+        let tile = restored.game.board.get(plot).unwrap();
+        assert_eq!(tile.owner, Some(recipient));
+        assert_eq!(
+            tile.improvement,
+            has_granada_suzerainty.then_some(Improvement {
+                kind: "alcazar".into(),
+                pillaged: false,
+            })
+        );
+        assert_eq!(
+            restored.game.systems.improvement_ownership.get(&plot),
+            has_granada_suzerainty
+                .then_some(ImprovementOwnership {
+                    kind: "alcazar".into(),
+                    owner: Some(recipient),
+                    original_builder: Some(recipient),
+                })
+                .as_ref()
+        );
+        assert_eq!(tourism(&restored, a), 0);
+        assert_eq!(tourism(&restored, recipient), 0);
+        flight(&mut restored, recipient);
+        assert_eq!(
+            tourism(&restored, recipient),
+            if has_granada_suzerainty { 200 } else { 0 }
+        );
+    }
 }
 
 #[test]
