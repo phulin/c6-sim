@@ -279,6 +279,12 @@ impl ResearchTrack {
         self.investments.resolve(key)
     }
 
+    pub(crate) fn replace_direct_selection(&mut self, key: Option<&str>) {
+        self.selected = key.map(|key| self.key(key));
+        self.destination = None;
+        self.queue = None;
+    }
+
     fn bind(&mut self, domain: &TrackDomain) {
         for key in [&mut self.selected, &mut self.destination]
             .into_iter()

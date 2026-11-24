@@ -1122,8 +1122,17 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         // Standalone rounds have no managed activation publication.
         crate::visibility::refresh_visibility(rules, game);
     }
-    scout_reports::finish_scout_activation(rules, game);
+    finish_scout_activation(rules, game);
     events
+}
+
+pub(crate) fn finish_scout_activation(rules: &Ruleset, game: &mut Game) {
+    scout_reports::finish_scout_activation(rules, game);
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && let Some(owner) = barbarian(game)
+    {
+        tribes::queue_missing_technology(rules, game, owner);
+    }
 }
 
 /// Camp upkeep runs before the movement planner and scouting behavior nodes.

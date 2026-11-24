@@ -6,11 +6,53 @@ use crate::{
     model::{City, Plot, Production, Terrain},
     modifier::{Condition, Effect, Modifier, Target},
     production, query,
+    research::ResearchKind,
     resources::{note_resource_owner_change, reconcile_luxury_amenities, settle_luxury_amenities},
     rules::Ruleset,
     setup::{GameConfig, new_game},
     yields::Yields,
 };
+
+#[test]
+fn ordinary_income_skips_stock_barbarian_research_and_civics() {
+    let stock_rules = Ruleset::stock();
+    let mut game = new_game(
+        &stock_rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let actor = crate::npc::barbarian(&game).unwrap();
+    let projects = [
+        (ResearchKind::Technology, "pottery"),
+        (ResearchKind::Civic, "code_of_laws"),
+    ];
+    let player = game.players.get_mut(actor).unwrap();
+    for (kind, key) in projects {
+        let track = kind.track_mut(player);
+        track.selected = Some(key.into());
+        track.overflow = 100.into();
+        track.investments.insert(key.into(), 100);
+    }
+
+    let mut authored_rules = stock_rules.clone();
+    authored_rules.id = "authored_research".into();
+    for (rules, settles_research) in [(&stock_rules, false), (&authored_rules, true)] {
+        let mut game = game.clone();
+        settle_owner_economy(rules, &mut game, actor, &mut Vec::new(), None);
+        let player = game.players.get(actor).unwrap();
+        for (kind, key) in projects {
+            let track = kind.track(player);
+            assert_eq!(track.selected.as_deref(), Some(key));
+            assert_eq!(track.overflow, if settles_research { 0 } else { 100 });
+            assert_eq!(track.invested(key) > 100, settles_research);
+        }
+    }
+}
 
 #[test]
 fn stock_luxury_amenities_carry_through_income_and_refresh_before_city_production() {

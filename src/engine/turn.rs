@@ -899,14 +899,18 @@ fn settle_owner_income<'r>(
     // Technology or Civic can change those sources before the next stage.
     let (research, improvements) = compiled.unzip();
     let mut income = OwnerIncome::read(rules, game, actor, improvements);
-    if income.settle_research(
-        rules,
-        game,
-        actor,
-        ResearchKind::Technology,
-        events,
-        research,
-    ) {
+    let settles_research = rules.id != crate::content::STOCK_RULESET_ID
+        || game.players.get(actor).unwrap().kind != PlayerKind::Barbarian;
+    if settles_research
+        && income.settle_research(
+            rules,
+            game,
+            actor,
+            ResearchKind::Technology,
+            events,
+            research,
+        )
+    {
         income = OwnerIncome::read(rules, game, actor, improvements);
     }
     let old_penalty = crate::bankruptcy::amenity_penalty(game, actor);
@@ -931,7 +935,9 @@ fn settle_owner_income<'r>(
         income = OwnerIncome::read(rules, game, actor, improvements);
     }
     crate::government::settle_civic_access(rules, game, actor);
-    if income.settle_research(rules, game, actor, ResearchKind::Civic, events, research) {
+    if settles_research
+        && income.settle_research(rules, game, actor, ResearchKind::Civic, events, research)
+    {
         income = OwnerIncome::read(rules, game, actor, improvements);
     }
     crate::culture::settle_stock_tourism(rules, game, actor);

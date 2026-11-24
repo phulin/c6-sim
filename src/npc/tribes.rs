@@ -5,10 +5,11 @@ use crate::{
     model::{Key, Player, Plot},
     query::{is_navigable_water, is_passable_land, is_water},
     research::{
-        ResearchKind, advance_destination,
+        ResearchKind,
         membership::{Domain as ResearchDomain, Domains, ResearchMembership},
     },
     rules::{Domain, Ruleset, UnitAcquisition, UnitClass, UnitDef},
+    standard_rules::definition_order::{CIVICS, TECHNOLOGIES, entries},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt, sync::Arc};
@@ -255,19 +256,81 @@ pub(super) fn synchronize_research(
             )
         }),
     };
-    for (kind, keys) in ResearchKind::ALL.into_iter().zip(discovered) {
-        if keys.is_empty() {
-            continue;
-        }
-        let barbarian = game.players.get_mut(owner).unwrap();
+    for (kind, mut keys) in ResearchKind::ALL.into_iter().zip(discovered) {
+        let order = if kind.is_civic() {
+            CIVICS
+        } else {
+            TECHNOLOGIES
+        };
+        // Eligibility depends only on existing completions. Apply eligible grants in definition
+        // order so each new Technology sees the earlier grants when it selects a successor.
+        keys.sort_by_cached_key(|key| {
+            order
+                .iter()
+                .position(|&stock_key| stock_key == key.as_str())
+                .unwrap_or(order.len())
+        });
         for key in keys {
-            kind.insert_completion(barbarian, key);
-            // The first repeatable membership leaves existing work playable.
-            if key != kind.repeatable_key() {
-                kind.track_mut(barbarian).clear_completed(key);
-            }
+            grant_research(rules, game, owner, kind, key);
         }
-        advance_destination(rules, game, owner, kind, None);
+    }
+}
+
+fn grant_research(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    kind: ResearchKind,
+    key: &str,
+) {
+    let barbarian = game.players.get_mut(owner).unwrap();
+    kind.insert_completion(barbarian, key);
+    // The first repeatable membership leaves existing work playable.
+    if key != kind.repeatable_key() {
+        kind.track_mut(barbarian).clear_completed(key);
+    }
+    if kind.is_civic() {
+        let track = kind.track_mut(barbarian);
+        if track.selected.as_deref() == Some(key) {
+            track.selected = None;
+        }
+        // Barbarian Civic completion leaves no automatic successor. A legacy route has to
+        // be replanned after a grant, so retain only its still-active selection.
+        if track.selected.is_none()
+            || track.queue.is_none()
+            || track.destination.as_deref() == Some(key)
+        {
+            track.destination = None;
+            track.queue = None;
+        }
+        return;
+    }
+    select_next_technology(rules, game, owner);
+}
+
+pub(super) fn queue_missing_technology(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    if game.players.get(owner).unwrap().research.selected.is_none() {
+        select_next_technology(rules, game, owner);
+    }
+}
+
+fn select_next_technology(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    let kind = ResearchKind::Technology;
+    let barbarian = game.players.get(owner).unwrap();
+    let candidates: Vec<_> = entries(&rules.technologies, TECHNOLOGIES)
+        .map(|(key, _)| key.as_str())
+        .filter(|key| {
+            !kind.completed(barbarian, key) && kind.available(rules, game, barbarian, key)
+        })
+        .collect();
+    let selected = game
+        .rng
+        .gameplay
+        .below_u64(candidates.len() as u64)
+        .map(|index| candidates[index as usize]);
+    let track = kind.track_mut(game.players.get_mut(owner).unwrap());
+    if selected.is_some() || track.selected.is_none() {
+        track.replace_direct_selection(selected);
     }
 }
 
@@ -649,6 +712,91 @@ mod tests {
     }
 
     #[test]
+    fn opening_stock_grants_select_each_successor_in_definition_order() {
+        let (rules, mut game, barbarian) = fixture(32, 1, false);
+        let starting_rng = Rng::stock_gameplay(0xa12c7558);
+        game.rng.gameplay = starting_rng.clone();
+        let track = &mut game.players.get_mut(barbarian).unwrap().research;
+        track.selected = Some("mining".into());
+        track.destination = Some("masonry".into());
+        track.queue = Some(vec!["masonry".into()]);
+        track.investments.insert("mining".into(), 100);
+        let initial = game.clone();
+        let mut expected_rng = starting_rng;
+        let kind = ResearchKind::Technology;
+        for (granted, bound, ticket, selected) in [
+            ("sailing", 5, 1, "animal_husbandry"),
+            ("bronze_working", 6, 3, "astrology"),
+            ("shipbuilding", 5, 2, "mining"),
+        ] {
+            assert_eq!(expected_rng.below(bound), Some(ticket));
+            grant_research(&rules, &mut game, barbarian, kind, granted);
+            let player = game.players.get(barbarian).unwrap();
+            assert_eq!(player.research.selected.as_deref(), Some(selected));
+            assert!(player.research.destination.is_none());
+            assert!(player.research.queue.is_none());
+            assert_eq!(player.research.invested("mining"), 100);
+            assert!(!player.technologies.contains(selected));
+            assert_eq!(game.rng.gameplay, expected_rng);
+        }
+        assert_eq!(game.rng.gameplay, Rng::stock_gameplay(0x8d97bf17));
+
+        let mut synchronized = initial;
+        synchronize_research(&rules, &mut synchronized, barbarian, None);
+        assert_eq!(
+            serde_json::to_value(&synchronized).unwrap(),
+            serde_json::to_value(&game).unwrap()
+        );
+        synchronize_research(&rules, &mut synchronized, barbarian, None);
+        assert_eq!(
+            serde_json::to_value(&synchronized).unwrap(),
+            serde_json::to_value(&game).unwrap()
+        );
+    }
+
+    #[test]
+    fn opening_grants_in_definition_order_skip_rng_when_no_successor_is_available() {
+        let (mut rules, mut game, barbarian) = fixture(32, 1, false);
+        rules
+            .technologies
+            .retain(|key, _| ["sailing", "bronze_working"].contains(&key.as_str()));
+        let rng = game.rng.clone();
+        synchronize_research(&rules, &mut game, barbarian, None);
+        let player = game.players.get(barbarian).unwrap();
+        assert!(player.technologies.contains("sailing"));
+        assert!(player.technologies.contains("bronze_working"));
+        assert!(player.research.selected.is_none());
+        assert_eq!(game.rng, rng);
+    }
+
+    #[test]
+    fn activation_selects_a_technology_if_the_completed_opening_grants_left_no_selection() {
+        let (rules, mut game, barbarian) = fixture(32, 1, false);
+        synchronize_research(&rules, &mut game, barbarian, None);
+        game.players.get_mut(barbarian).unwrap().research.selected = None;
+        game.rng.gameplay = Rng::stock_gameplay(0xa12c7558);
+        let rng_before = game.rng.gameplay.clone();
+        let mut rng_after = rng_before.clone();
+        assert_eq!(rng_after.below(5), Some(1));
+
+        let mut managed = game.clone();
+        assert!(super::super::begin_scout_activation(&rules, &mut managed, None).is_empty());
+        assert_eq!(managed.rng.gameplay, rng_before);
+        super::super::finish_scout_activation(&rules, &mut managed);
+        assert!(super::super::on_round(&rules, &mut game).is_empty());
+        for mut game in [game, managed] {
+            assert_eq!(game.rng.gameplay, rng_after);
+            let player = game.players.get(barbarian).unwrap();
+            assert_eq!(
+                player.research.selected.as_deref(),
+                Some("animal_husbandry")
+            );
+            assert!(super::super::on_round(&rules, &mut game).is_empty());
+            assert_eq!(game.rng.gameplay, rng_after);
+        }
+    }
+
+    #[test]
     fn every_stock_activation_syncs_research_and_initial_units_use_known_prerequisites() {
         let (rules, mut game, barbarian) = fixture(32, 1, false);
         let majors: Vec<_> = game
@@ -657,6 +805,10 @@ mod tests {
             .filter_map(|(id, player)| (player.kind == PlayerKind::Major).then_some(id))
             .collect();
         assert!(majors.len() > 2);
+        assert!(!game.systems.npc.spawn_new_camps);
+        game.rng.gameplay = Rng::stock_gameplay(0xa12c7558);
+        assert!(super::super::on_round(&rules, &mut game).is_empty());
+        assert_eq!(game.rng.gameplay, Rng::stock_gameplay(0x8d97bf17));
         for &major in &majors[..majors.len().div_ceil(2)] {
             let player = game.players.get_mut(major).unwrap();
             player.technologies.insert("steam_power".into());
@@ -667,8 +819,16 @@ mod tests {
             .unwrap()
             .technologies
             .insert("combined_arms".into());
-        assert!(!game.systems.npc.spawn_new_camps);
-        let expected_rng = game.rng.clone();
+        let mut expected_rng = game.rng.clone();
+        let chosen = expected_rng.gameplay.below(6).unwrap() as usize;
+        let candidates = [
+            "pottery",
+            "animal_husbandry",
+            "mining",
+            "astrology",
+            "iron_working",
+            "electricity",
+        ];
         let expected_era = game.players.get(barbarian).unwrap().era;
         assert!(super::super::on_round(&rules, &mut game).is_empty());
         let player = game.players.get(barbarian).unwrap();
@@ -676,6 +836,11 @@ mod tests {
             assert!(player.technologies.contains(technology));
         }
         assert!(player.civics.contains("code_of_laws"));
+        assert!(player.civic_research.selected.is_none());
+        assert_eq!(
+            player.research.selected.as_deref(),
+            Some(candidates[chosen])
+        );
         assert!(!player.technologies.contains("combined_arms"));
         assert_eq!(player.era, expected_era);
         assert!(game.flow.pending_events.is_empty());
@@ -691,6 +856,37 @@ mod tests {
             .map(|(key, _)| key),
             Some("ironclad"),
         );
+        assert!(super::super::on_round(&rules, &mut game).is_empty());
+        assert_eq!(game.rng, expected_rng);
+    }
+
+    #[test]
+    fn stock_barbarian_policy_leaves_research_to_activation() {
+        use crate::{
+            engine::{Command, Simulator},
+            policy::{NpcPolicy, Policy},
+        };
+
+        let (rules, mut game, barbarian) = fixture(32, 1, false);
+        game.active_player = barbarian;
+        game.rng.gameplay = Rng::stock_gameplay(0xa12c7558);
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let mut policy = NpcPolicy::new(3);
+        let view = sim.player_view().unwrap();
+        assert_eq!(policy.choose_view(&view).unwrap(), Some(Command::EndTurn));
+
+        synchronize_research(&sim.rules, &mut sim.game, barbarian, None);
+        let mut policy = NpcPolicy::new(3);
+        assert_eq!(
+            policy.choose_view(&sim.player_view().unwrap()).unwrap(),
+            Some(Command::EndTurn)
+        );
+        let player = sim.game.players.get(barbarian).unwrap();
+        assert_eq!(player.research.selected.as_deref(), Some("mining"));
+        assert!(player.civic_research.selected.is_none());
     }
 
     #[test]
@@ -787,6 +983,16 @@ mod tests {
                 kind.insert_completion(major, key);
             }
             let player = game.players.get_mut(barbarian).unwrap();
+            if !kind.is_civic() {
+                // The repeatable completion has no unowned successor in this fixture.
+                for technology in rules
+                    .technologies
+                    .keys()
+                    .filter(|&technology| technology != key)
+                {
+                    kind.insert_completion(player, technology);
+                }
+            }
             for prerequisite in prerequisites {
                 kind.insert_completion(player, &prerequisite);
             }
@@ -799,8 +1005,10 @@ mod tests {
         crate::research::validate_player(&rules, &game, game.players.get(barbarian).unwrap())
             .unwrap();
 
+        let rng = game.rng.clone();
         for _ in 0..2 {
             synchronize_research(&rules, &mut game, barbarian, None);
+            assert_eq!(game.rng, rng);
             let player = game.players.get(barbarian).unwrap();
             for kind in ResearchKind::ALL {
                 let key = kind.repeatable_key();

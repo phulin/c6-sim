@@ -8,7 +8,6 @@ use c6_sim::{
     model::{Era, Game, Player, PlayerKind, Production, Terrain, Unit},
     npc::{self, CampKind, CampPhase, RaidTarget, RewardCategory, Role},
     policy::{NpcPolicy, Policy},
-    research::{self, ResearchKind},
     rng::{Rng, RngStreams},
     rules::{Domain, Ruleset, UnitAcquisition, UnitClass},
     setup::{DifficultySettings, GameConfig, GameDifficulty, new_game},
@@ -256,7 +255,7 @@ fn stock_outpost_placement_uses_gameplay_rng_in_the_barbarian_activation() {
 }
 
 #[test]
-fn stock_barbarian_shared_research_clears_direct_selection_and_advances_queue() {
+fn stock_barbarian_shared_research_replaces_technology_and_clears_civic_selection() {
     let rules = Arc::new(Ruleset::stock());
     let mut game = new_game(
         &rules,
@@ -330,18 +329,15 @@ fn stock_barbarian_shared_research_clears_direct_selection_and_advances_queue() 
             assert!(player.technologies.contains("animal_husbandry"));
             assert!(player.civics.contains("code_of_laws"));
             assert!(player.civics.contains("craftsmanship"));
-            assert_eq!(player.research.selected, None);
+            let selected = player.research.selected.as_deref().unwrap();
+            assert!(!player.technologies.contains(selected));
             assert_eq!(player.research.invested("animal_husbandry"), 0);
             assert_eq!(player.research.invested("mining"), 37);
             assert_eq!(player.civic_research.invested("code_of_laws"), 0);
-            assert_eq!(
-                player.civic_research.selected.as_deref(),
-                Some("military_tradition")
-            );
-            assert_eq!(
-                player.civic_research.destination.as_deref(),
-                Some("military_tradition")
-            );
+            assert!(player.civic_research.selected.is_none());
+            assert!(player.civic_research.destination.is_none());
+            assert!(player.civic_research.queue.is_none());
+            assert_eq!(player.civic_research.invested("military_tradition"), 0);
             Simulator::from_snapshot_json(rules.clone(), &full.snapshot_json().unwrap()).unwrap();
         }
     }
@@ -350,9 +346,6 @@ fn stock_barbarian_shared_research_clears_direct_selection_and_advances_queue() 
         managed.snapshot_json().unwrap(),
         full.snapshot_json().unwrap()
     );
-    research::credit_income(&rules, &mut full.game, barbarian, ResearchKind::Civic, 123).unwrap();
-    let player = full.game.players.get(barbarian).unwrap();
-    assert_eq!(player.civic_research.invested("military_tradition"), 123);
 }
 
 #[test]
@@ -1175,6 +1168,8 @@ fn raid_outpost(
     });
     let plot = PlotId(250);
     let city = found(&mut sim, plot);
+    // These fixtures start with the opening research grants already settled before outpost upkeep.
+    assert!(npc::on_round(&sim.rules, &mut sim.game).is_empty());
     match kind {
         CampKind::Land => {}
         CampKind::Horse => {
@@ -1615,7 +1610,7 @@ fn grant_shipbuilding(sim: &mut Simulator) {
 fn stock_infantry_raid_spawns_warriors_and_advances_to_swordsmen() {
     let (mut sim, target) = reported_raid(CampKind::Land, GameDifficulty::Deity, 0);
     let report_turn = sim.game.turn;
-    let rng = sim.game.rng.clone();
+    let mut rng = sim.game.rng.clone();
     sim.game.turn = report_turn + 1;
     npc::on_round(&sim.rules, &mut sim.game);
     assert_eq!(raid_kinds(&sim, target), ["warrior"]);
@@ -1623,6 +1618,7 @@ fn stock_infantry_raid_spawns_warriors_and_advances_to_swordsmen() {
     sim.game.turn = report_turn + 2;
     npc::on_round(&sim.rules, &mut sim.game);
     assert_eq!(raid_kinds(&sim, target), ["warrior", "warrior"]);
+    assert_eq!(sim.game.rng, rng);
 
     sim.game
         .players
@@ -1630,6 +1626,8 @@ fn stock_infantry_raid_spawns_warriors_and_advances_to_swordsmen() {
         .unwrap()
         .technologies
         .extend(["mining", "bronze_working", "iron_working"].map(str::to_owned));
+    rng.gameplay.below(6).unwrap(); // Mining removes itself and unlocks Masonry and the Wheel.
+    let selected = rng.gameplay.below(5).unwrap() as usize; // Iron Working removes itself.
     for offset in 3..=5 {
         sim.game.turn = report_turn + offset;
         npc::on_round(&sim.rules, &mut sim.game);
@@ -1639,6 +1637,24 @@ fn stock_infantry_raid_spawns_warriors_and_advances_to_swordsmen() {
         ["warrior", "warrior", "swordsman", "slinger", "slinger"]
     );
     assert_eq!(sim.game.rng, rng);
+    let barbarian = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, p)| p.kind == PlayerKind::Barbarian)
+        .unwrap()
+        .1;
+    let candidates = [
+        "pottery",
+        "animal_husbandry",
+        "astrology",
+        "masonry",
+        "wheel",
+    ];
+    assert_eq!(
+        barbarian.research.selected.as_deref(),
+        Some(candidates[selected])
+    );
 }
 
 const NONTRAINABLE: [UnitAcquisition; 3] = [
