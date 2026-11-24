@@ -673,7 +673,7 @@ fn liberation_revives_the_founder_only_after_transfer_preparation_succeeds() {
 }
 
 #[test]
-fn keeping_a_captured_city_resumes_the_activations_standing_orders() {
+fn keeping_a_stock_captured_city_does_not_restart_standing_orders() {
     let (mut sim, home, city, _, _) = fixture_without_domination();
     let actor = PlayerId(0);
     capture(&mut sim, actor, city);
@@ -687,9 +687,15 @@ fn keeping_a_captured_city_resumes_the_activations_standing_orders() {
 
     keep(&mut sim, actor, city);
 
-    let arrived = sim.game.units.get(marcher).unwrap();
-    assert_eq!(arrived.plot, destination);
-    assert_eq!(arrived.standing_order, StandingOrder::None);
+    let waiting = sim.game.units.get(marcher).unwrap();
+    assert_eq!(waiting.plot, start);
+    assert_eq!(
+        waiting.standing_order,
+        StandingOrder::MoveTo {
+            destination,
+            allow_attack: false,
+        }
+    );
 }
 
 #[test]
