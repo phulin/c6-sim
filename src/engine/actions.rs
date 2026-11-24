@@ -3166,7 +3166,9 @@ pub(super) fn complete_production(
                         .install(building);
                 }
             }
-            crate::religion::district_completed(rules, game, city, id);
+            events.extend(crate::religion::district_completed_with_reports(
+                rules, game, city, id,
+            ));
             crate::setup::game_difficulty::district_completed(rules, game, actor, city, events);
             events.push(format!("Completed {kind}"));
         }

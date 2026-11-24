@@ -4226,6 +4226,14 @@ pub fn refresh_people_charge_grants(rules: &Ruleset, game: &mut Game, actor: Pla
 
 /// Reactions to one committed semantic fact; claim code never invokes these twice.
 pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
+    on_great_people_event_with_reports(rules, game, event);
+}
+
+pub(crate) fn on_great_people_event_with_reports(
+    rules: &Ruleset,
+    game: &mut Game,
+    event: &crate::engine::GameEvent,
+) -> Vec<String> {
     use crate::engine::GameEvent;
     match event {
         GameEvent::GreatPersonRecruited {
@@ -4270,7 +4278,9 @@ pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::en
         } if civilization::is_kind(rules, ContentKind::District, kind, "industrial_zone")
             && empire_bonus(game, *actor, EmpireBonusKind::IndustrialCultureBomb) > 0 =>
         {
-            crate::civilization::complete::culture_bomb(rules, game, *actor, *plot, true);
+            return crate::civilization::complete::culture_bomb_with_reports(
+                rules, game, *actor, *plot, true,
+            );
         }
         GameEvent::ProductionCompleted {
             actor,
@@ -4299,6 +4309,7 @@ pub fn on_great_people_event(rules: &Ruleset, game: &mut Game, event: &crate::en
         }
         _ => {}
     }
+    Vec::new()
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PersonLocation {

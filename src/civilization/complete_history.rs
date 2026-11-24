@@ -187,10 +187,10 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 Production::District { kind, plot, .. } => {
                     let fam = family(r, kind).to_owned();
                     if fam == "encampment" && owns(r, g, actor, Trait::GoldenLiberty) {
-                        city_culture_bomb(r, g, actor, city, *plot, true);
+                        log.extend(city_culture_bomb(r, g, actor, city, *plot, true));
                     }
                     if fam == "harbor" && owns(r, g, actor, Trait::GroteRivieren) {
-                        city_culture_bomb(r, g, actor, city, *plot, true);
+                        log.extend(city_culture_bomb(r, g, actor, city, *plot, true));
                     }
                     if fam != "city_center"
                         && owns(r, g, actor, Trait::NinuIluSirum)
@@ -612,10 +612,10 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 || kind == "mine" && owns(r, g, actor, Trait::Hallstatt)
                 || kind == "fishing_boats" && owns(r, g, actor, Trait::Mana);
             if bomb {
-                culture_bomb(r, g, actor, plot, false);
+                log.extend(culture_bomb_with_reports(r, g, actor, plot, false));
             }
             if kind == "fort" && owns(r, g, actor, Trait::GoldenLiberty) {
-                culture_bomb(r, g, actor, plot, true);
+                log.extend(culture_bomb_with_reports(r, g, actor, plot, true));
             }
         }
         Event::WarDeclared { actor: _, target } => {
@@ -667,8 +667,18 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
 /// Expand the city owning the trigger tile, falling back to the nearest eligible city
 /// for generated bomb sources. Completed districts and wonders are protected.
 pub fn culture_bomb(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId, foreign: bool) {
+    culture_bomb_with_reports(r, g, actor, plot, foreign);
+}
+
+pub(crate) fn culture_bomb_with_reports(
+    r: &Ruleset,
+    g: &mut Game,
+    actor: PlayerId,
+    plot: PlotId,
+    foreign: bool,
+) -> Vec<String> {
     if g.board.get(plot).is_none_or(|p| p.owner != Some(actor)) {
-        return;
+        return Vec::new();
     }
     let city = g
         .cities
@@ -686,9 +696,9 @@ pub fn culture_bomb(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId, fo
             )
         })
         .map(|(id, _)| id);
-    if let Some(city) = city {
-        city_culture_bomb(r, g, actor, city, plot, foreign);
-    }
+    city.map_or_else(Vec::new, |city| {
+        city_culture_bomb(r, g, actor, city, plot, foreign)
+    })
 }
 
 pub(crate) fn city_culture_bomb(
@@ -698,14 +708,14 @@ pub(crate) fn city_culture_bomb(
     city: CityId,
     plot: PlotId,
     foreign: bool,
-) {
+) -> Vec<String> {
     let plots = g
         .board
         .neighbors(plot)
         .into_iter()
         .map(|id| (id, city))
         .collect::<Vec<_>>();
-    culture_bomb_plots(r, g, actor, plots, foreign);
+    culture_bomb_plots(r, g, actor, plots, foreign)
 }
 
 /// Shared ownership transfer for bomb sources with different receiving-city rules.
@@ -715,7 +725,7 @@ pub(crate) fn culture_bomb_plots(
     actor: PlayerId,
     plots: impl IntoIterator<Item = (PlotId, CityId)>,
     foreign: bool,
-) {
+) -> Vec<String> {
     use crate::model::improvement_ownership::{self, Recreation};
 
     let stock = r.id == crate::content::STOCK_RULESET_ID;
@@ -853,6 +863,7 @@ pub(crate) fn culture_bomb_plots(
             crate::religion::force_majority_by(g, actor, city, religion);
         }
     }
+    events
 }
 
 /// Spawn generated units through the same stable stores and identity charge rules as training.

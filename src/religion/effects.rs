@@ -429,15 +429,24 @@ pub fn loyalty_bonus(game: &Game, city: CityId) -> i32 {
 /// Completion rewards. The construction boundary owns exactly-once delivery.
 /// Culture-bomb completed Holy Sites with Warrior Monks through shared ownership rules.
 pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, district: DistrictId) {
+    district_completed_with_reports(rules, game, city, district);
+}
+
+pub(crate) fn district_completed_with_reports(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    district: DistrictId,
+) -> Vec<String> {
     let Some(c) = game.cities.get(city) else {
-        return;
+        return Vec::new();
     };
     let owner = c.owner;
     let Some(d) = game.districts.get(district) else {
-        return;
+        return Vec::new();
     };
     if d.city != city || !crate::production::district_completed(d) {
-        return;
+        return Vec::new();
     }
     let plot = d.plot;
     // This is a leader ability: Kongo under Nzinga Mbande receives no reward.
@@ -465,7 +474,7 @@ pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, distri
         grant_pending_units(rules, game);
     }
     let Some(d) = game.districts.get(district) else {
-        return;
+        return Vec::new();
     };
     if !district_is(rules, &d.kind, "holy_site")
         || !(follower_belief_active(rules, game, city, "warrior_monks")
@@ -473,7 +482,7 @@ pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, distri
                 && effective_religion(game, owner)
                     .is_some_and(|r| has(game, r, BeliefId::WarriorMonks))))
     {
-        return;
+        return Vec::new();
     }
     let plots: Vec<_> = game
         .board
@@ -489,7 +498,7 @@ pub fn district_completed(rules: &Ruleset, game: &mut Game, city: CityId, distri
             Some((p, destination))
         })
         .collect();
-    crate::civilization::complete::culture_bomb_plots(rules, game, owner, plots, true);
+    crate::civilization::complete::culture_bomb_plots(rules, game, owner, plots, true)
 }
 /// Public pressure addition, used by civilization and city-state abilities.
 pub fn add_pressure(game: &mut Game, city: CityId, religion: ReligionId, amount: i32) {

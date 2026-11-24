@@ -45,7 +45,11 @@ pub fn on_district_completed(
         crate::civilization::complete::city_culture_bomb(rules, game, actor, city, plot, true);
     }
 }
-pub(crate) fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
+pub(crate) fn on_event(
+    rules: &Ruleset,
+    game: &mut Game,
+    event: &crate::engine::GameEvent,
+) -> Vec<String> {
     use crate::engine::GameEvent;
     super::emergency_on_event(game, event);
     if let GameEvent::ProductionCompleted {
@@ -56,8 +60,11 @@ pub(crate) fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::
     } = event
         && district_culture_bomb(game, *actor)
     {
-        crate::civilization::complete::city_culture_bomb(rules, game, *actor, *city, *plot, true);
+        return crate::civilization::complete::city_culture_bomb(
+            rules, game, *actor, *city, *plot, true,
+        );
     }
+    Vec::new()
 }
 pub fn government_wildcard_delta(game: &Game, government: &str) -> i32 {
     government_wildcard_delta_at_turn(game, government, game.turn)

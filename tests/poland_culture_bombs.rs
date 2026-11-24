@@ -20,6 +20,7 @@ const FOREIGN: PlayerId = PlayerId(1);
 const ORIGIN: PlotId = PlotId(60); // Row four, column four.
 const TRIGGER: PlotId = PlotId(62);
 const STOLEN: PlotId = PlotId(63);
+const EXPELLED: &str = "A unit was expelled after a tile was annexed";
 
 fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     let id = g.cities.insert(City {
@@ -147,6 +148,157 @@ fn fort(engineer: UnitId) -> Command {
         unit: engineer,
         work: EngineerWork::Fort,
     }))
+}
+
+fn foreign_warrior(game: &mut Game) -> UnitId {
+    let player = game.players.get_mut(POLAND).unwrap();
+    player
+        .civics
+        .extend(["code_of_laws".into(), "early_empire".into()]);
+    player.policies = ["discipline".into(), "urban_planning".into()].into();
+    // Keep the first legal landing outside the plots that the Culture Bomb will claim.
+    let shared_neighbor = game.board.neighbors(TRIGGER)[1];
+    game.board.get_mut(shared_neighbor).unwrap().terrain = Terrain::Mountain;
+    let unit = game.units.insert(Unit {
+        owner: FOREIGN,
+        kind: "warrior".into(),
+        plot: STOLEN,
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(FOREIGN).unwrap().units.push(unit);
+    unit
+}
+
+#[test]
+fn fort_reports_expulsion_and_village_reward_in_annexation_order() {
+    let (mut sim, _, _, engineer) = fixture();
+    let warrior = foreign_warrior(&mut sim.game);
+    let neighbors = sim.game.board.neighbors(TRIGGER);
+    assert_eq!(neighbors[0], STOLEN);
+    let village = neighbors[2];
+    c6_sim::npc::place_village(&mut sim.game, village).unwrap();
+    sim.game
+        .players
+        .get_mut(POLAND)
+        .unwrap()
+        .technologies
+        .remove("bronze_working");
+    sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(2);
+    let mut expected_rng = sim.game.rng.clone();
+    expected_rng.gameplay.next_u64();
+    expected_rng.gameplay.next_u64();
+
+    let report = sim.execute(POLAND, fort(engineer)).unwrap();
+
+    assert_eq!(sim.game.board.get(STOLEN).unwrap().owner, Some(POLAND));
+    assert_ne!(sim.game.units.get(warrior).unwrap().plot, STOLEN);
+    assert_eq!(sim.game.board.get(village).unwrap().owner, Some(POLAND));
+    assert!(!sim.game.systems.npc.villages.contains(&village));
+    assert_eq!(sim.game.rng, expected_rng);
+    let expected = [
+        "tactical action completed",
+        EXPELLED,
+        "Tribal Village reward: Strategic Resources",
+        "civilization history effects resolved",
+    ];
+    let reported: Vec<_> = report
+        .events
+        .iter()
+        .map(String::as_str)
+        .filter(|event| expected.contains(event))
+        .collect();
+    assert_eq!(reported, expected);
+}
+
+#[test]
+fn district_purchases_report_expulsion_at_the_culture_bomb_boundary() {
+    use c6_sim::{
+        congress::{Enactment, Resolution, Side, Target},
+        culture::EmpireBonusKind,
+        engine::Currency,
+    };
+
+    for (kind, tech) in [
+        ("encampment", "bronze_working"),
+        ("campus", "writing"),
+        ("industrial_zone", "apprenticeship"),
+        ("holy_site", "astrology"),
+    ] {
+        let (mut sim, own, _, _) = fixture();
+        let warrior = foreign_warrior(&mut sim.game);
+        let player = sim.game.players.get_mut(POLAND).unwrap();
+        player.technologies.insert(tech.into());
+        player.gold.set_cents(100_000);
+        player.governors.push(Governor {
+            kind: "reyna".into(),
+            city: Some(own),
+            established_turn: sim.game.turn,
+            promotions: ["harbormaster", "tax_collector", "contractor"]
+                .map(str::to_owned)
+                .into(),
+            ..Governor::default()
+        });
+        sim.game.cities.get_mut(own).unwrap().governor = Some("reyna".into());
+        match kind {
+            "campus" => sim.game.systems.congress.active.push(Enactment {
+                resolution: Resolution::BorderControl,
+                side: Side::A,
+                target: Target::Player(POLAND),
+                expires: sim.game.turn + 10,
+            }),
+            "industrial_zone" => {
+                sim.game
+                    .systems
+                    .culture
+                    .people_effects
+                    .empire
+                    .insert(POLAND, [(EmpireBonusKind::IndustrialCultureBomb, 1)].into());
+            }
+            "holy_site" => {
+                let faith = religion(&mut sim.game, POLAND, own, "Polish faith");
+                sim.game
+                    .world
+                    .religions
+                    .get_mut(faith)
+                    .unwrap()
+                    .beliefs
+                    .insert("warrior_monks".into());
+            }
+            _ => {}
+        }
+        let rng = sim.game.rng.clone();
+        let report = sim
+            .execute(
+                POLAND,
+                Command::Purchase {
+                    city: own,
+                    item: Production::District {
+                        kind: kind.into(),
+                        plot: TRIGGER,
+                        layout: Default::default(),
+                    },
+                    currency: Currency::Gold,
+                },
+            )
+            .unwrap_or_else(|error| panic!("could not purchase {kind}: {error}"));
+
+        assert_eq!(sim.game.board.get(STOLEN).unwrap().owner, Some(POLAND));
+        assert_ne!(sim.game.units.get(warrior).unwrap().plot, STOLEN);
+        assert_eq!(sim.game.rng, rng);
+        let completed = format!("Completed {kind}");
+        let mut expected = [completed.as_str(), EXPELLED];
+        if kind == "holy_site" {
+            expected.swap(0, 1);
+        }
+        let reported: Vec<_> = report
+            .events
+            .iter()
+            .map(String::as_str)
+            .filter(|event| expected.contains(event))
+            .collect();
+        assert_eq!(reported, expected, "reported completion events for {kind}");
+    }
 }
 
 #[test]
