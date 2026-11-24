@@ -1,3 +1,6 @@
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
+
 use c6_sim::{
     MovementPoints, Simulator,
     air::{self, Base, Command as AirCommand, Target},
@@ -5,7 +8,7 @@ use c6_sim::{
     culture::{self, Class, PersonLocation, SiteHistorySource, SiteKind},
     hex::Board,
     ids::{PlayerId, PlotId, UnitId},
-    model::{City, District, Game, Plot, Unit},
+    model::{City, District, Game, Plot, Unit, VictoryConditions},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
     tactics::{self, EngineerWork},
@@ -33,6 +36,7 @@ fn found_city(game: &mut Game, owner: PlayerId, plot: PlotId) {
         plot,
         population: 4,
         hp: 200,
+        loyalty: 100,
         territory: [plot].into(),
         ..City::default()
     });
@@ -207,12 +211,17 @@ fn stock_air_attack_great_person_damage_heals_on_round_close() {
     );
     owner_activation::next_activation(&mut sim, ATTACKER);
     assert_eq!(
-        sim.game.systems.culture.people_effects.person_damage[&person],
-        55
+        culture::person_position(&sim.game, person).map(|(plot, _)| plot),
+        Some(AIRSTRIP)
     );
     assert_eq!(
-        culture::person_position(&sim.game, person).unwrap().0,
-        AIRSTRIP
+        sim.game
+            .systems
+            .culture
+            .people_effects
+            .person_damage
+            .get(&person),
+        Some(&55)
     );
 }
 
@@ -226,6 +235,7 @@ impl Fixture {
                 city_states: 0,
                 barbarians: false,
                 tribal_villages: false,
+                victory_conditions: VictoryConditions::from_enabled([]),
                 ..GameConfig::default()
             },
         )
@@ -235,6 +245,7 @@ impl Fixture {
         game.cities = Default::default();
         game.districts = Default::default();
         game.systems.air = Default::default();
+        game.systems.geography = Default::default();
         for (_, player) in game.players.iter_mut() {
             player.units.clear();
             player.cities.clear();
@@ -301,5 +312,3 @@ impl Fixture {
         }
     }
 }
-#[path = "support/owner_activation.rs"]
-mod owner_activation;
