@@ -561,7 +561,7 @@ fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrast
 }
 
 #[test]
-fn military_city_capture_evacuates_aerodrome_patrol_before_defeating_city_occupants() {
+fn military_city_capture_evacuates_an_aerodrome_patrol_outside_defensive_sites() {
     let (r, mut g, _) = fixture();
     let captured = g.players.get(PlayerId(1)).unwrap().cities[0];
     let refuge = city(&mut g, 1, 12);
@@ -581,8 +581,9 @@ fn military_city_capture_evacuates_aerodrome_patrol_before_defeating_city_occupa
         g.systems.air.aircraft[&fighter].base,
         Base::Aerodrome(aerodrome)
     );
-    g.units.get_mut(fighter).unwrap().plot = PlotId(8);
-    g.systems.air.aircraft.get_mut(&fighter).unwrap().patrol = Some(PlotId(8));
+    let patrol = PlotId(5);
+    g.units.get_mut(fighter).unwrap().plot = patrol;
+    g.systems.air.aircraft.get_mut(&fighter).unwrap().patrol = Some(patrol);
     sync(&mut g);
     let mut sim = Simulator {
         rules: r.into(),

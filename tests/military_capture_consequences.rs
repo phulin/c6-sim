@@ -571,7 +571,7 @@ fn actual_peaceful_trade_and_external_loyalty_acceptance_preserve_damage() {
     );
 }
 #[test]
-fn capture_created_oppidum_uses_old_parent_capacity_and_cleans_occupant_once() {
+fn capture_created_oppidum_uses_old_parent_capacity_and_preserves_the_industrial_zone_guard() {
     let (mut s, _, c, _, _) = fixture();
     walls(&mut s.game, c, 1);
     s.game.players.get_mut(PlayerId(0)).unwrap().civilization = "gaul".into();
@@ -618,6 +618,6 @@ fn capture_created_oppidum_uses_old_parent_capacity_and_cleans_occupant_once() {
     assert_eq!(s.game.districts.get(new_role).unwrap().kind, "oppidum");
     assert_eq!(site.remaining, 300);
     assert_eq!(site.damage, 100);
-    assert!(!s.game.units.contains(guard));
+    assert_eq!(s.game.units.get(guard).unwrap().plot, site.plot);
     assert!(s.game.systems.pending_captures.contains_key(&c));
 }

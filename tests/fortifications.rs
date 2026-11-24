@@ -3420,3 +3420,107 @@ fn nonmajor_city_defeat_removes_the_garrison_only_when_the_attacker_survives() {
         assert!(sim.game.systems.pending_captures.is_empty());
     }
 }
+
+#[test]
+fn stock_major_capture_clears_aircraft_at_defensive_sites_before_lost_base_evacuation() {
+    use c6_sim::air::{self, Aircraft, Base};
+    use c6_sim::model::Player;
+
+    let (mut sim, _, city, encampment, _) = fixture();
+    let actor = PlayerId(0);
+    let defender = PlayerId(1);
+    let city_plot = view(&sim, S::City(city)).plot;
+    let encampment_plot = view(&sim, S::District(encampment)).plot;
+    let aerodrome = support::district(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        "aerodrome",
+        PlotId(40),
+        true,
+    );
+    let from = sim
+        .game
+        .board
+        .neighbors(city_plot)
+        .into_iter()
+        .find(|p| {
+            sim.game.board.get(*p).unwrap().district.is_none()
+                && !sim.game.systems.npc.villages.contains(p)
+        })
+        .unwrap();
+    let attacker = unit(&mut sim, actor.0, "tank", from);
+    let other_base = siege_city(&sim);
+    let other_base_plot = view(&sim, S::City(other_base)).plot;
+    let parked = unit(&mut sim, defender.0, "bomber", city_plot);
+    let deployed_at_city = unit(&mut sim, defender.0, "fighter", city_plot);
+    let deployed_elsewhere = unit(&mut sim, defender.0, "fighter", PlotId(41));
+    for (id, base, patrol) in [
+        (parked, Base::City(city), None),
+        (deployed_at_city, Base::City(other_base), Some(city_plot)),
+        (
+            deployed_elsewhere,
+            Base::Aerodrome(aerodrome),
+            Some(PlotId(41)),
+        ),
+    ] {
+        sim.game
+            .systems
+            .air
+            .aircraft
+            .insert(id, Aircraft { base, patrol });
+    }
+    let third_party = sim.game.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::Major,
+        ..Default::default()
+    });
+    sim.game.diplomacy.relation_mut(actor, third_party).at_war = true;
+    sim.game.board.get_mut(encampment_plot).unwrap().terrain = Terrain::Coast;
+    let carrier = unit(&mut sim, third_party.0, "aircraft_carrier", encampment_plot);
+    let visiting_aircraft = unit(&mut sim, third_party.0, "fighter", encampment_plot);
+    let carrier_pairing = Aircraft {
+        base: Base::Carrier(carrier),
+        patrol: None,
+    };
+    sim.game
+        .systems
+        .air
+        .aircraft
+        .insert(visiting_aircraft, carrier_pairing.clone());
+    f::set_inner(&mut sim.game, S::City(city), 1);
+    activate(&mut sim, actor);
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+
+    sim.execute(
+        actor,
+        attack(attacker, AttackTarget::City(city), AttackMode::Melee),
+    )
+    .unwrap();
+
+    assert_eq!(view(&sim, S::City(city)).owner, actor);
+    for lost in [parked, deployed_at_city] {
+        assert!(!sim.game.units.contains(lost));
+        assert!(!sim.game.systems.air.aircraft.contains_key(&lost));
+    }
+    assert_eq!(
+        sim.game.systems.air.aircraft[&deployed_elsewhere],
+        Aircraft {
+            base: Base::City(other_base),
+            patrol: None,
+        }
+    );
+    assert_eq!(
+        sim.game.units.get(deployed_elsewhere).unwrap().plot,
+        other_base_plot
+    );
+    assert_eq!(
+        sim.game.systems.air.aircraft[&visiting_aircraft],
+        carrier_pairing
+    );
+    assert_eq!(
+        sim.game.units.get(visiting_aircraft).unwrap().plot,
+        encampment_plot
+    );
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+}

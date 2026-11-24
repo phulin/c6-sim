@@ -178,11 +178,24 @@ fn nonmajor_city_combat_agrees_between_attack_and_move_to() {
 
 #[test]
 fn nonmajor_city_destruction_clears_only_defending_units_at_eligible_sites() {
+    assert_city_capture_garrison_cleanup(PlayerKind::CityState);
+}
+
+#[test]
+fn major_city_capture_clears_only_defending_units_at_eligible_sites() {
+    assert_city_capture_garrison_cleanup(PlayerKind::Major);
+}
+
+fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
     let (mut sim, _, city, first, second) = fixture_without_domination();
     let actor = PlayerId(0);
     let defender = PlayerId(1);
     let third_party = add_major(&mut sim);
-    sim.game.players.get_mut(actor).unwrap().kind = PlayerKind::CityState;
+    let captor = sim.game.players.get_mut(actor).unwrap();
+    captor.kind = attacker_kind;
+    captor.civilization = "greece".into();
+    captor.leader = "gorgo".into();
+    let culture_overflow = captor.civic_research.overflow;
     sim.game.diplomacy.relation_mut(actor, third_party).at_war = true;
     let city_plot = sim.game.cities.get(city).unwrap().plot;
     let first_plot = sim.game.districts.get(first).unwrap().plot;
@@ -235,7 +248,32 @@ fn nonmajor_city_destruction_clears_only_defending_units_at_eligible_sites() {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
     };
-    let guard_first = unit(&mut builder_entered_last, defender.0, "warrior", city_plot);
+    let prophet_first = unit(
+        &mut builder_entered_last,
+        defender.0,
+        "great_prophet",
+        city_plot,
+    );
+    builder_entered_last
+        .game
+        .units
+        .get_mut(prophet_first)
+        .unwrap()
+        .charges = 1;
+    let prophet_definition = "confucius";
+    builder_entered_last
+        .game
+        .systems
+        .culture
+        .people
+        .push(c6_sim::culture::Person {
+            definition: prophet_definition.into(),
+            owner: defender,
+            charges: 0,
+            location: c6_sim::culture::PersonLocation::Unit(prophet_first),
+            activations: 0,
+            charge_grants: Default::default(),
+        });
     let builder_last = unit(&mut builder_entered_last, defender.0, "builder", city_plot);
     activate(&mut builder_entered_last, actor);
     let builder = unit(&mut sim, defender.0, "builder", city_plot);
@@ -245,7 +283,12 @@ fn nonmajor_city_destruction_clears_only_defending_units_at_eligible_sites() {
     activate(&mut sim, actor);
 
     let report = sim.execute(actor, command.clone()).unwrap();
-    assert!(!sim.game.cities.contains(city));
+    assert_garrison_capture_disposition(&sim, attacker_kind, city, actor, defender);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().civic_research.overflow,
+        culture_overflow,
+        "garrison casualties must not award Thermopylae Culture"
+    );
     for lost in [builder, guard, religious, trader, zero_hp_guard] {
         assert!(!sim.game.units.contains(lost));
     }
@@ -282,14 +325,63 @@ fn nonmajor_city_destruction_clears_only_defending_units_at_eligible_sites() {
     assert_eq!(sim.game.units.get(attacker).unwrap().plot, city_plot);
 
     let report = builder_entered_last.execute(actor, command).unwrap();
-    assert!(!builder_entered_last.game.cities.contains(city));
-    assert!(!builder_entered_last.game.units.contains(guard_first));
-    assert!(!builder_entered_last.game.units.contains(builder_last));
-    assert!(
-        report.events.iter().any(|e| {
-            e == "hostile civilian removed because the replacement could not be placed"
-        })
+    assert_garrison_capture_disposition(
+        &builder_entered_last,
+        attacker_kind,
+        city,
+        actor,
+        defender,
     );
+    assert!(!builder_entered_last.game.units.contains(builder_last));
+    assert_eq!(
+        builder_entered_last
+            .game
+            .units
+            .get(prophet_first)
+            .unwrap()
+            .plot,
+        retreat_plot
+    );
+    let replacement_failed = report
+        .events
+        .iter()
+        .position(|event| {
+            event == "hostile civilian removed because the replacement could not be placed"
+        })
+        .unwrap();
+    let prophet_retreated = report
+        .events
+        .iter()
+        .position(|event| event == &format!("great person {prophet_definition} retreated"))
+        .unwrap();
+    assert!(replacement_failed < prophet_retreated);
+    // The first Prophet occupies the only retreat site when the Encampment is swept.
+    assert!(!builder_entered_last.game.units.contains(prophet));
+    let units = serde_json::to_value(&builder_entered_last.game.units).unwrap();
+    assert!(
+        units["owner_rosters"][defender.0.to_string()]["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|slot| slot["id"] == prophet.0 && slot["unit"].is_object())
+    );
+}
+
+fn assert_garrison_capture_disposition(
+    sim: &Simulator,
+    attacker_kind: PlayerKind,
+    city: CityId,
+    actor: PlayerId,
+    defender: PlayerId,
+) {
+    if attacker_kind == PlayerKind::Major {
+        assert_eq!(sim.game.cities.get(city).unwrap().owner, actor);
+        let pending = &sim.game.systems.pending_captures[&city];
+        assert_eq!((pending.captor, pending.previous_owner), (actor, defender));
+    } else {
+        assert!(!sim.game.cities.contains(city));
+        assert!(sim.game.systems.pending_captures.is_empty());
+    }
 }
 
 #[test]
