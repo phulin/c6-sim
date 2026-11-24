@@ -123,15 +123,22 @@ pub(crate) fn city_lost(game: &mut Game, actor: PlayerId, city: CityId) {
 }
 
 pub(crate) fn move_capital(game: &mut Game, actor: PlayerId, city: CityId) {
-    let claim = domination_city(game, actor).expect("validated capital identity");
-    if game.cities.get(claim).is_some_and(|c| c.owner == actor) {
-        game.players
-            .get_mut(actor)
-            .unwrap()
-            .capital_identity
-            .as_mut()
-            .unwrap()
-            .domination_city = city;
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+    let player = game.players.get_mut(actor).unwrap();
+    if stock && player.capital.is_none() {
+        return;
+    }
+    let identity = player
+        .capital_identity
+        .as_mut()
+        .expect("validated capital identity");
+    if stock
+        || game
+            .cities
+            .get(identity.domination_city)
+            .is_some_and(|c| c.owner == actor)
+    {
+        identity.domination_city = city;
     }
     set_seat(game, actor, Some(city));
 }

@@ -265,6 +265,15 @@ fn losing_the_capital_with_only_occupied_cities_leaves_the_seat_vacant() {
         capital::domination_city(&restored.game, DIDO),
         Some(original)
     );
+
+    cothon(&mut restored, founded);
+    relocate(&mut restored, founded);
+    assert_eq!(capital_seat(&restored, DIDO), None);
+    assert!(!capital::has_palace(&restored.game, founded));
+    assert_eq!(
+        capital::domination_city(&restored.game, DIDO),
+        Some(original)
+    );
 }
 
 #[test]
@@ -468,7 +477,7 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
 }
 
 #[test]
-fn lost_claim_stays_fixed_while_the_palace_moves_and_recapture_restores_eligibility() {
+fn move_capital_relocates_a_foreign_held_domination_claim() {
     let mut sim = fixture();
     disable_domination(&mut sim);
     let original = found(&mut sim, DIDO, PlotId(100));
@@ -486,10 +495,25 @@ fn lost_claim_stays_fixed_while_the_palace_moves_and_recapture_restores_eligibil
     assert_eq!(capital_seat(&sim, DIDO), Some(large));
     assert_eq!(palace_slots(&sim, large), 1);
     assert_eq!(palace_slots(&sim, original), 0);
-    relocate(&mut sim, small);
-    assert_eq!(capital_seat(&sim, DIDO), Some(small));
     assert_eq!(capital::domination_city(&sim.game, DIDO), Some(original));
+    assert!(capital::is_protected(&sim.game, original));
     assert!(has_domination_claims(&sim, ROME));
+
+    sim.game.active_player = DIDO;
+    sim.execute(DIDO, move_capital(small)).unwrap();
+    fund_move(&mut sim, small);
+    next_activation(&mut sim, DIDO);
+    assert_eq!(capital_seat(&sim, DIDO), Some(small));
+    assert_eq!(capital::domination_city(&sim.game, DIDO), Some(small));
+    assert_eq!(sim.game.cities.get(original).unwrap().owner, ROME);
+    let dido = sim.game.players.get(DIDO).unwrap();
+    assert_eq!(
+        dido.capital_identity.unwrap().first_founded_plot,
+        PlotId(100)
+    );
+    assert!(!capital::is_protected(&sim.game, original));
+    assert!(capital::is_protected(&sim.game, small));
+    assert!(!has_domination_claims(&sim, ROME));
 
     capture(&mut sim, DIDO, foreign);
     keep(&mut sim, DIDO, foreign);
@@ -500,7 +524,7 @@ fn lost_claim_stays_fixed_while_the_palace_moves_and_recapture_restores_eligibil
     assert!(sim.validate(DIDO, &move_capital(foreign)).is_err());
     capture(&mut sim, DIDO, roman_capital);
     keep(&mut sim, DIDO, roman_capital);
-    assert!(!has_domination_claims(&sim, DIDO));
+    assert!(has_domination_claims(&sim, DIDO));
 
     sim.game.cities.get_mut(foreign).unwrap().population = 5;
     assert!(sim.game.cities.get(foreign).unwrap().occupied);
@@ -542,19 +566,26 @@ fn lost_claim_stays_fixed_while_the_palace_moves_and_recapture_restores_eligibil
     assert_eq!(capital_seat(&after_peace, DIDO), Some(foreign));
 
     capture(&mut sim, ROME, small);
+    assert!(
+        sim.validate(ROME, &disposition(small, CaptureDisposition::Raze))
+            .is_err()
+    );
     keep(&mut sim, ROME, small);
     assert_eq!(capital_seat(&sim, DIDO), Some(large));
     assert_eq!(palace_slots(&sim, large), 1);
     assert_eq!(palace_slots(&sim, foreign), 0);
-    assert_eq!(capital::domination_city(&sim.game, DIDO), Some(original));
+    assert_eq!(capital::domination_city(&sim.game, DIDO), Some(small));
     assert_eq!(sim.game.cities.get(foreign).unwrap().founder, ROME);
 
     capture(&mut sim, DIDO, original);
     assert!(!sim.game.systems.pending_captures.contains_key(&original));
     assert_eq!(capital_seat(&sim, DIDO), Some(large));
     assert_eq!(sim.game.cities.get(original).unwrap().founder, DIDO);
-    assert!(has_domination_claims(&sim, DIDO));
+    assert!(!has_domination_claims(&sim, DIDO));
     relocate(&mut sim, original);
     assert_eq!(capital_seat(&sim, DIDO), Some(original));
     assert_eq!(capital::domination_city(&sim.game, DIDO), Some(original));
+    assert!(!capital::is_protected(&sim.game, small));
+    assert!(capital::is_protected(&sim.game, original));
+    assert!(has_domination_claims(&sim, DIDO));
 }
