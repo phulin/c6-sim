@@ -1489,8 +1489,16 @@ pub(crate) fn round_healing_bonus(game: &Game, unit: UnitId, domain: crate::rule
     let Some(unit_plot) = game.units.get(unit).map(|unit| unit.plot) else {
         return 0;
     };
-    let dead_sea = domain == crate::rules::Domain::Land && near_dead_sea(game, unit_plot);
-    i32::from(dead_sea) * 100 + i32::from(has_gift(game, unit, Gift::WaterOfLife)) * 10
+    round_terrain_healing_bonus(game, unit_plot, domain)
+        + i32::from(has_gift(game, unit, Gift::WaterOfLife)) * 10
+}
+
+pub(crate) fn round_terrain_healing_bonus(
+    game: &Game,
+    plot: PlotId,
+    domain: crate::rules::Domain,
+) -> i32 {
+    i32::from(domain == crate::rules::Domain::Land && near_dead_sea(game, plot)) * 100
 }
 
 fn near_dead_sea(game: &Game, plot: PlotId) -> bool {

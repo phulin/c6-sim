@@ -105,19 +105,27 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 pub fn validate_state(game: &Game) -> Vec<String> {
     let mut errors = validate_archaeologists(game);
     let culture = &game.systems.culture;
+    let live_person = |index: u32| {
+        culture
+            .people
+            .get(index as usize)
+            .is_some_and(|person| person.charges > 0 && person.on_map().is_some())
+    };
     if culture
         .people_effects
         .person_damage
         .iter()
-        .any(|(&index, &damage)| {
-            !(1..100).contains(&damage)
-                || culture
-                    .people
-                    .get(index as usize)
-                    .is_none_or(|person| person.charges == 0 || person.on_map().is_none())
-        })
+        .any(|(&index, &damage)| !(1..100).contains(&damage) || !live_person(index))
     {
         errors.push("invalid standalone Great Person damage".into());
+    }
+    if culture
+        .people_effects
+        .person_recovery_blocked
+        .iter()
+        .any(|&index| !live_person(index))
+    {
+        errors.push("invalid standalone Great Person recovery state".into());
     }
     let major = |id| {
         game.players

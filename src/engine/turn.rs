@@ -1218,6 +1218,8 @@ fn settle_round_end(rules: &Ruleset, game: &mut Game) {
         }
         close.finish(&mut game.units);
 
+        settle_stock_great_person_recovery(rules, game, owner);
+
         let sites = crate::fortifications::stock_garrison_recovery_sites(game, owner);
         if !sites.is_empty() && !changed_sight.is_empty() {
             crate::visibility::refresh_visibility_for_owners(
@@ -1232,6 +1234,98 @@ fn settle_round_end(rules: &Ruleset, game: &mut Game) {
             crate::fortifications::recover_inner(rules, game, site);
         }
     }
+}
+
+fn settle_stock_great_person_recovery(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    let culture = &game.systems.culture;
+    let restored: Vec<_> = culture
+        .people_effects
+        .person_damage
+        .iter()
+        .filter_map(|(&index, &damage)| {
+            let person = culture.people.get(index as usize)?;
+            if person.owner != owner
+                || person.charges == 0
+                || culture
+                    .people_effects
+                    .person_recovery_blocked
+                    .contains(&index)
+            {
+                return None;
+            }
+            let (plot, _) = person.on_map()?;
+            let amount = stock_great_person_healing_amount(rules, game, person, plot)?;
+            Some((index, (i64::from(damage) - amount).max(0) as i32))
+        })
+        .collect();
+    let damage = &mut game.systems.culture.people_effects.person_damage;
+    for (index, remaining) in restored {
+        if remaining == 0 {
+            damage.remove(&index);
+        } else {
+            damage.insert(index, remaining);
+        }
+    }
+}
+
+fn stock_great_person_healing_amount(
+    rules: &Ruleset,
+    game: &Game,
+    person: &crate::culture::Person,
+    plot: PlotId,
+) -> Option<i64> {
+    use crate::{rules::Domain, territory};
+
+    let owner = person.owner;
+    let tile = game.board.get(plot)?;
+    let relations = territory::from_game(game, owner, tile.owner);
+    if !can_heal_in_territory(rules, game, owner, relations) {
+        return None;
+    }
+    let city = stock_recovery_city(game, owner, plot, relations);
+    let governor = recovery_governor_healing(game, city);
+    if person.embarked(game) && !relations.is_friendly() {
+        return (governor > 0).then_some(governor);
+    }
+    let (domain, base) = if crate::culture::person_is_admiral(person) {
+        let cothon = city.is_some_and(|id| city_has_naval_recovery(rules, game, id));
+        (
+            Domain::Sea,
+            i32::from(relations.is_friendly()) * 20 + i32::from(cothon) * 100,
+        )
+    } else {
+        (
+            Domain::Land,
+            territory::land_healing_base(relations, tile.city.is_some()),
+        )
+    };
+    let amount = i64::from(base)
+        + governor
+        + crate::unit_auras::round_great_person_healing_bonus(rules, game, owner, plot, domain)
+        + crate::religion::ordinary_round_healing_bonus(rules, game, owner, plot)
+        + i64::from(crate::geography::round_terrain_healing_bonus(
+            game, plot, domain,
+        ))
+        + i64::from(crate::culture::healing_bonus_at(
+            game,
+            owner,
+            plot,
+            domain == Domain::Land,
+        ))
+        + i64::from(crate::congress::emergency_healing(game, owner, plot));
+    (amount > 0).then_some(amount)
+}
+
+fn can_heal_in_territory(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    territory: crate::territory::Territory,
+) -> bool {
+    territory.is_friendly()
+        || !crate::ordinary_content::active_policy_effects(rules, game, actor).any(|effect| {
+            effect == &crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
+        })
 }
 
 fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
@@ -1264,11 +1358,7 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
     let plot = game.board.get(unit.plot)?;
     let territory = territory::from_game(game, actor, plot.owner);
     let friendly = territory.is_friendly();
-    if !friendly
-        && crate::ordinary_content::active_policy_effects(rules, game, actor).any(|effect| {
-            effect == &crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
-        })
-    {
+    if !can_heal_in_territory(rules, game, actor, territory) {
         return None;
     }
     let healing = if stock {
@@ -1299,7 +1389,7 @@ fn stock_round_healing_amount(
 ) -> i64 {
     use crate::rules::Domain;
 
-    let purchasing_city = stock_recovery_city(game, unit, territory);
+    let purchasing_city = stock_recovery_city(game, unit.owner, unit.plot, territory);
     let governor_healing = recovery_governor_healing(game, purchasing_city);
     if domain != Domain::Sea {
         if unit.religious_strength > 0 {
@@ -1336,8 +1426,10 @@ pub(crate) fn stock_rest_healing_estimate(
 ) -> i64 {
     use crate::rules::Domain;
 
-    let governor_healing =
-        recovery_governor_healing(game, stock_recovery_city(game, unit, territory));
+    let governor_healing = recovery_governor_healing(
+        game,
+        stock_recovery_city(game, unit.owner, unit.plot, territory),
+    );
     let healing = if unit.religious_strength > 0 {
         // Laying On of Hands contributes in both the religious and ordinary lanes.
         crate::religion::religious_round_healing_amount(rules, game, unit) + governor_healing
@@ -1356,22 +1448,18 @@ pub(crate) fn stock_rest_healing_estimate(
 
 fn stock_recovery_city(
     game: &Game,
-    unit: &Unit,
+    owner: PlayerId,
+    plot: PlotId,
     territory: crate::territory::Territory,
 ) -> Option<CityId> {
     if territory != crate::territory::Territory::Home {
         return None;
     }
-    game.players
-        .get(unit.owner)?
-        .cities
-        .iter()
-        .copied()
-        .find(|&id| {
-            game.cities
-                .get(id)
-                .is_some_and(|city| city.owner == unit.owner && city.territory.contains(&unit.plot))
-        })
+    game.players.get(owner)?.cities.iter().copied().find(|&id| {
+        game.cities
+            .get(id)
+            .is_some_and(|city| city.owner == owner && city.territory.contains(&plot))
+    })
 }
 
 fn recovery_governor_healing(game: &Game, city: Option<CityId>) -> i64 {
@@ -1393,7 +1481,7 @@ fn stock_ordinary_healing_bonus(
     domain: crate::rules::Domain,
 ) -> i64 {
     crate::unit_auras::round_healing_bonus(rules, game, id)
-        + crate::religion::ordinary_round_healing_bonus(rules, game, unit)
+        + crate::religion::ordinary_round_healing_bonus(rules, game, unit.owner, unit.plot)
         + i64::from(crate::geography::round_healing_bonus(game, id, domain))
         + other_healing_bonuses(rules, game, id, unit)
 }

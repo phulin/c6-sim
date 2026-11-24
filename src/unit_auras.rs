@@ -3,7 +3,7 @@ use crate::{
     ids::{PlayerId, PlotId, UnitId},
     model::Game,
     modifier::{Operation, RecipientCondition, RecipientKind, RecipientLocation, Rule, Value},
-    rules::{Ruleset, UnitDef},
+    rules::{Domain, Ruleset, UnitClass, UnitDef},
 };
 use std::collections::BTreeMap;
 
@@ -12,23 +12,33 @@ pub(crate) const STOCK_SIEGE_SUPPORT_RANGE: i32 = 1;
 pub(crate) const STOCK_DRONE_SIEGE_STRENGTH: i32 = 5;
 
 #[derive(Clone, Copy)]
-pub(crate) struct UnitAuraRecipient<'a> {
-    id: UnitId,
+pub(crate) struct UnitAuraRecipient {
+    id: Option<UnitId>,
     location: RecipientLocation,
-    pub(crate) definition: &'a UnitDef,
+    domain: Domain,
+    class: UnitClass,
 }
 
-impl<'a> UnitAuraRecipient<'a> {
-    pub(crate) fn new(rules: &'a Ruleset, game: &Game, id: UnitId) -> Option<Self> {
+impl UnitAuraRecipient {
+    pub(crate) fn from_unit<'a>(
+        rules: &'a Ruleset,
+        game: &Game,
+        id: UnitId,
+    ) -> Option<(Self, &'a UnitDef)> {
         let unit = game.units.get(id)?;
-        Some(Self {
-            id,
-            location: RecipientLocation {
-                owner: unit.owner,
-                plot: unit.plot,
+        let definition = rules.units.get_kind(&unit.kind)?;
+        Some((
+            Self {
+                id: Some(id),
+                location: RecipientLocation {
+                    owner: unit.owner,
+                    plot: unit.plot,
+                },
+                domain: definition.domain,
+                class: definition.class,
             },
-            definition: rules.units.get_kind(&unit.kind)?,
-        })
+            definition,
+        ))
     }
 
     pub(crate) fn matches(
@@ -51,9 +61,9 @@ impl<'a> UnitAuraRecipient<'a> {
         condition: &RecipientCondition,
     ) -> bool {
         match condition {
-            RecipientCondition::OtherUnit => source_unit.is_some_and(|source| source != self.id),
-            RecipientCondition::UnitDomain(domain) => *domain == self.definition.domain,
-            RecipientCondition::UnitClass(class) => *class == self.definition.class,
+            RecipientCondition::OtherUnit => source_unit.is_some() && source_unit != self.id,
+            RecipientCondition::UnitDomain(domain) => *domain == self.domain,
+            RecipientCondition::UnitClass(class) => *class == self.class,
             _ => false,
         }
     }
@@ -102,6 +112,24 @@ pub(crate) fn round_healing_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i
         .sum()
 }
 
+pub(crate) fn round_great_person_healing_bonus(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    plot: PlotId,
+    domain: Domain,
+) -> i64 {
+    let recipient = UnitAuraRecipient {
+        id: None,
+        location: RecipientLocation { owner, plot },
+        domain,
+        class: UnitClass::Civilian,
+    };
+    support_bonuses_for_recipient(rules, game, Some(recipient), healing_amount)
+        .map(|[amount]| i64::from(amount))
+        .sum()
+}
+
 fn healing_amount(operation: Operation) -> Option<[i32; 1]> {
     match operation {
         Operation::Add(Value::Healing(amount)) => Some([amount]),
@@ -137,7 +165,16 @@ fn support_bonuses<'a, const N: usize>(
     id: UnitId,
     operation_amounts: impl Fn(Operation) -> Option<[i32; N]> + 'a,
 ) -> impl Iterator<Item = [i32; N]> + 'a {
-    let recipient = UnitAuraRecipient::new(rules, game, id);
+    let recipient = UnitAuraRecipient::from_unit(rules, game, id).map(|(recipient, _)| recipient);
+    support_bonuses_for_recipient(rules, game, recipient, operation_amounts)
+}
+
+fn support_bonuses_for_recipient<'a, const N: usize>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    recipient: Option<UnitAuraRecipient>,
+    operation_amounts: impl Fn(Operation) -> Option<[i32; N]> + 'a,
+) -> impl Iterator<Item = [i32; N]> + 'a {
     recipient
         .and_then(|recipient| game.players.get(recipient.location.owner))
         .into_iter()

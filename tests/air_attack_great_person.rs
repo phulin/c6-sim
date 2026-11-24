@@ -191,6 +191,31 @@ fn stock_air_attack_still_rejects_a_great_person_as_the_checked_defender() {
     assert_eq!(sim.snapshot_json().unwrap(), before);
 }
 
+#[test]
+fn stock_air_attack_great_person_damage_heals_on_round_close() {
+    let Fixture {
+        mut sim,
+        bomber,
+        person,
+        ..
+    } = Fixture::new();
+    sim.execute(ATTACKER, strike(bomber, Target::Plot(AIRSTRIP)))
+        .unwrap();
+    assert_eq!(
+        sim.game.systems.culture.people_effects.person_damage[&person],
+        65
+    );
+    owner_activation::next_activation(&mut sim, ATTACKER);
+    assert_eq!(
+        sim.game.systems.culture.people_effects.person_damage[&person],
+        55
+    );
+    assert_eq!(
+        culture::person_position(&sim.game, person).unwrap().0,
+        AIRSTRIP
+    );
+}
+
 impl Fixture {
     fn new() -> Self {
         let rules = stock_ruleset();
@@ -276,3 +301,5 @@ impl Fixture {
         }
     }
 }
+#[path = "support/owner_activation.rs"]
+mod owner_activation;

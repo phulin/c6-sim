@@ -202,6 +202,9 @@ pub struct PeopleState {
     /// Damage carried by live standalone Great People, keyed by stable Person index.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub person_damage: BTreeMap<u32, i32>,
+    /// Standalone Great People whose actions blocked their current round's recovery.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub person_recovery_blocked: BTreeSet<u32>,
     pub building_yields: BTreeMap<PlayerId, BTreeMap<String, Yields>>,
 }
 
@@ -1096,6 +1099,7 @@ impl PersonMove {
                 unreachable!("prepared standalone Great Person");
             };
             *movement = MovementPoints::ZERO;
+            block_person_recovery(game, person);
             return vec!["great person movement blocked".into()];
         }
         move_person_on_surface(game, person, to, remaining, embarked);
@@ -2139,10 +2143,9 @@ pub fn military_aura(rules: &Ruleset, game: &Game, id: UnitId) -> (i32, i32) {
         unit_auras::{UnitAuraRecipient, additive_amounts},
     };
 
-    let Some(recipient) = UnitAuraRecipient::new(rules, game, id) else {
+    let Some((recipient, definition)) = UnitAuraRecipient::from_unit(rules, game, id) else {
         return (0, 0);
     };
-    let definition = recipient.definition;
     if definition.melee == 0
         || definition.class == UnitClass::GiantDeathRobot
         || !matches!(definition.domain, Domain::Land | Domain::Sea)
@@ -2349,6 +2352,11 @@ pub fn refresh_people_movement(rules: &Ruleset, game: &mut Game, actor: PlayerId
                 .get_or_insert_with(|| PersonMovementAllowances::new(rules, game, actor))
                 .at_plot(rules, game, person, plot, embarked);
             reset_person_movement(&mut game.systems.culture, index as u32, allowance);
+            game.systems
+                .culture
+                .people_effects
+                .person_recovery_blocked
+                .remove(&(index as u32));
         }
     }
 }
@@ -2984,21 +2992,25 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let Some(u) = game.units.get(id) else {
         return 0;
     };
-    let mut bonus = if rules
+    let land = rules
         .units
-        .get(u.kind.as_str())
-        .is_some_and(|d| d.domain == Domain::Land)
-    {
-        empire_bonus(game, u.owner, EmpireBonusKind::LandHealing)
+        .get_kind(&u.kind)
+        .is_some_and(|definition| definition.domain == Domain::Land);
+    healing_bonus_at(game, u.owner, u.plot, land)
+}
+
+pub(crate) fn healing_bonus_at(game: &Game, owner: PlayerId, plot: PlotId, land: bool) -> i32 {
+    let mut bonus = if land {
+        empire_bonus(game, owner, EmpireBonusKind::LandHealing)
     } else {
         0
     };
     if game.systems.culture.people.iter().any(|p| {
-        p.owner == u.owner
+        p.owner == owner
             && p.charges > 0
             && p.definition.as_str() == "abu_al_qasim_al_zahrawi"
             && p.on_map()
-                .and_then(|(plot, _)| game.board.distance(plot, u.plot))
+                .and_then(|(source, _)| game.board.distance(source, plot))
                 .is_some_and(|n| n <= 1)
     }) {
         bonus += 20;
@@ -3540,6 +3552,7 @@ fn record_person_grant(
     let index = game.systems.culture.people.len() as u32;
     if let PersonLocation::OnMap { plot, .. } = location {
         game.units.place_person(index, plot);
+        block_person_recovery(game, index);
     }
     game.systems.culture.people.push(Person {
         definition: id.into(),
@@ -3824,6 +3837,7 @@ pub(super) fn spend_person_charge(
     index: u32,
     claim: Option<(CityId, u32)>,
 ) {
+    block_person_recovery(game, index);
     let p = &mut game.systems.culture.people[index as usize];
     let actor = p.owner;
     p.charges -= 1;
@@ -3846,8 +3860,20 @@ pub(super) fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
     let effects = &mut game.systems.culture.people_effects;
     effects.person_movement_start.remove(&(index as u32));
     effects.person_damage.remove(&(index as u32));
+    effects.person_recovery_blocked.remove(&(index as u32));
     if let Some(id) = linked {
         crate::engine::remove_unit(rules, game, id);
+    }
+}
+
+/// Record an action that blocks round-close recovery.
+pub(crate) fn block_person_recovery(game: &mut Game, index: u32) {
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        game.systems
+            .culture
+            .people_effects
+            .person_recovery_blocked
+            .insert(index);
     }
 }
 
@@ -4245,6 +4271,10 @@ pub fn refresh_people_charge_grants(rules: &Ruleset, game: &mut Game, actor: Pla
                     .person_movement_start
                     .remove(&(index as u32));
                 state.people_effects.person_damage.remove(&(index as u32));
+                state
+                    .people_effects
+                    .person_recovery_blocked
+                    .remove(&(index as u32));
             }
         }
     }
@@ -4412,6 +4442,7 @@ fn move_person_on_surface(
             u.movement = movement;
         }
         PersonLocation::OnMap { .. } => {
+            block_person_recovery(game, index);
             game.units.place_person(index, plot);
             game.systems.culture.people[index as usize].location = PersonLocation::OnMap {
                 plot,
@@ -4456,20 +4487,18 @@ pub fn reconcile_people(rules: &Ruleset, game: &mut Game) {
         game.units.remove_person_placement(index as u32);
     }
     let effects = &mut game.systems.culture.people_effects;
-    effects.person_movement_start.retain(|index, _| {
+    let on_map = |index: &u32| {
         game.systems
             .culture
             .people
             .get(*index as usize)
             .is_some_and(|person| person.on_map().is_some())
-    });
-    effects.person_damage.retain(|index, _| {
-        game.systems
-            .culture
-            .people
-            .get(*index as usize)
-            .is_some_and(|person| person.on_map().is_some())
-    });
+    };
+    effects
+        .person_movement_start
+        .retain(|index, _| on_map(index));
+    effects.person_damage.retain(|index, _| on_map(index));
+    effects.person_recovery_blocked.retain(on_map);
     effects
         .unit_movement
         .retain(|id, _| game.units.contains(*id));

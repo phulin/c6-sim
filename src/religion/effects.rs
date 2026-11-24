@@ -215,27 +215,34 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
             })
     });
     let chaplain = (unit.religion.is_none() || unit.kind == "warrior_monk")
-        && nearby_chaplains(game, unit).next().is_some();
+        && nearby_chaplains(game, unit.owner, unit.plot)
+            .next()
+            .is_some();
     i32::from(god) * 30 + i32::from(waters) * 10 + i32::from(chaplain) * 20
 }
 
-fn nearby_chaplains<'a>(game: &'a Game, unit: &'a Unit) -> impl Iterator<Item = &'a Unit> {
+fn nearby_chaplains(game: &Game, owner: PlayerId, plot: PlotId) -> impl Iterator<Item = &Unit> {
     game.units
         .iter()
         .map(|(_, source)| source)
         .filter(move |u| {
-            u.owner == unit.owner
+            u.owner == owner
                 && u.promotions.contains_id(PromotionId::Chaplain)
-                && near(game, u.plot, unit.plot, 1)
+                && near(game, u.plot, plot, 1)
         })
 }
 
-pub(crate) fn ordinary_round_healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i64 {
-    let god = has_god_of_healing(game, unit.owner)
-        && nearby_operating_holy_sites(rules, game, unit.plot)
+pub(crate) fn ordinary_round_healing_bonus(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    plot: PlotId,
+) -> i64 {
+    let god = has_god_of_healing(game, owner)
+        && nearby_operating_holy_sites(rules, game, plot)
             .next()
             .is_some();
-    i64::from(god) * 30 + nearby_chaplains(game, unit).count() as i64 * 20
+    i64::from(god) * 30 + nearby_chaplains(game, owner, plot).count() as i64 * 20
 }
 
 pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: &Unit) {
