@@ -58,6 +58,7 @@ pub struct PlayerView<'g> {
     player: &'g Player,
     actor: PlayerId,
     obligations: OnceLock<Vec<Obligation>>,
+    unit_orders_allowed: OnceLock<bool>,
     local_npc_sightings: OnceLock<PlayerEntityKnowledge>,
     research: Option<&'g Compiled>,
     published_sightings: bool,
@@ -80,6 +81,7 @@ impl<'g> PlayerView<'g> {
             player,
             actor,
             obligations: OnceLock::new(),
+            unit_orders_allowed: OnceLock::new(),
             local_npc_sightings: OnceLock::new(),
             research: None,
             published_sightings: false,
@@ -521,13 +523,13 @@ impl<'g> PlayerView<'g> {
             && self.is_alive()
             && self.kind() == PlayerKind::Major
             && !self.player.in_anarchy()
-            && !blocking_obligations_with_rules(
-                self.rules,
-                self.game,
-                self.actor,
-                self.decision_rules,
-            )
-            .any(|need| matches!(need, Obligation::CapturedCity(_)))
+            && (self.rules.id == crate::content::STOCK_RULESET_ID
+                || !self
+                    .game
+                    .systems
+                    .pending_captures
+                    .values()
+                    .any(|capture| capture.captor == self.actor))
     }
 
     /// Selectable citizen focus, tile and specialist orders for one owned city.
@@ -737,14 +739,27 @@ impl<'g> PlayerView<'g> {
 
     fn can_offer_unit_orders(&self) -> bool {
         self.game.phase == Phase::Decisions
-            && blocking_obligations_with_rules(
-                self.rules,
-                self.game,
-                self.actor,
-                self.decision_rules,
-            )
-            .next()
-            .is_none()
+            && *self.unit_orders_allowed.get_or_init(|| {
+                // Policies usually ask for the complete obligations before optional orders.
+                // A caller asking only for one unit's orders needs just the blocking checks.
+                if let Some(needs) = self.obligations.get() {
+                    return !needs.iter().any(|need| match need {
+                        Obligation::PolicyLoadout => true,
+                        Obligation::CapturedCity(_) => {
+                            self.rules.id != crate::content::STOCK_RULESET_ID
+                        }
+                        _ => false,
+                    });
+                }
+                blocking_obligations_with_rules(
+                    self.rules,
+                    self.game,
+                    self.actor,
+                    self.decision_rules,
+                )
+                .next()
+                .is_none()
+            })
     }
 
     /// Selectable named promotions for one owned unit, in promotion tree order.
@@ -1813,6 +1828,52 @@ mod tests {
         sim.game.players.get_mut(actor).unwrap().alive = false;
         assert!(assert_worker_options(&sim, worker).is_empty());
         assert!(!sim.player_view().unwrap().allows(&command(worker)).unwrap());
+    }
+
+    #[test]
+    fn order_admission_is_independent_of_when_obligations_are_requested() {
+        let mut sim = unit_order_fixture();
+        let actor = sim.game.active_player;
+        let city = CityId(0);
+        sim.game.systems.pending_captures.insert(
+            city,
+            crate::systems::PendingCapture {
+                captor: actor,
+                previous_owner: PlayerId(1),
+            },
+        );
+
+        for stock in [true, false] {
+            if !stock {
+                Arc::make_mut(&mut sim.rules).id = "authored-captures".into();
+            }
+            for needs_loadout in [false, true] {
+                let policies = &mut sim.game.players.get_mut(actor).unwrap().policies;
+                policies.clear();
+                if needs_loadout {
+                    policies.insert("unknown_card".into());
+                }
+
+                for read_obligations_first in [false, true] {
+                    let view = sim.player_view().unwrap();
+                    let check_obligations = || {
+                        let needs = view.obligations();
+                        assert!(needs.contains(&Obligation::CapturedCity(city)));
+                        assert_eq!(needs.contains(&Obligation::PolicyLoadout), needs_loadout);
+                    };
+                    if read_obligations_first {
+                        check_obligations();
+                    }
+                    assert_eq!(view.can_configure_government(), stock);
+                    assert_eq!(view.can_offer_unit_orders(), stock && !needs_loadout);
+                    if needs_loadout || !stock {
+                        assert!(view.policy_unlock_option().is_none());
+                    }
+                    check_obligations();
+                    assert_eq!(view.can_offer_unit_orders(), stock && !needs_loadout);
+                }
+            }
+        }
     }
 
     #[test]
