@@ -100,23 +100,8 @@ pub(super) fn generate(
         rivers::generate(board, rng);
         // Pangaea rounds 1.5 times the Duel continent count up.
         let features = generate_shoreline(board, &base_hills, &volcanoes, 2, config.rainfall, rng);
-        let natural_wonders: Option<BTreeMap<_, _>> = wonder_pool
-            .is_none_or(natural_wonders::supports_pool)
-            .then(|| {
-                natural_wonders::place(board, &biomes, &volcanoes, wonder_pool, 2, rng)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, placement)| {
-                        (
-                            WonderId(index as u32),
-                            WonderInstance {
-                                kind: placement.kind,
-                                tiles: placement.tiles.into_iter().collect(),
-                            },
-                        )
-                    })
-                    .collect()
-            });
+        let natural_wonders =
+            place_natural_wonders(board, &biomes, &volcanoes, wonder_pool, 2, rng);
         if let Some(wonders) = &natural_wonders {
             continent_features::place(
                 board,
@@ -149,6 +134,33 @@ pub(super) fn generate(
         volcanoes,
         geography,
     }
+}
+
+pub(super) fn place_natural_wonders(
+    board: &mut Board,
+    biomes: &[Terrain],
+    volcanoes: &[PlotId],
+    wonder_pool: Option<&BTreeSet<NaturalWonder>>,
+    quota: usize,
+    rng: &mut Rng,
+) -> Option<BTreeMap<WonderId, WonderInstance>> {
+    wonder_pool
+        .is_none_or(natural_wonders::supports_pool)
+        .then(|| {
+            natural_wonders::place(board, biomes, volcanoes, wonder_pool, quota, rng)
+                .into_iter()
+                .enumerate()
+                .map(|(index, placement)| {
+                    (
+                        WonderId(index as u32),
+                        WonderInstance {
+                            kind: placement.kind,
+                            tiles: placement.tiles.into_iter().collect(),
+                        },
+                    )
+                })
+                .collect()
+        })
 }
 
 #[derive(Debug, PartialEq, Eq)]

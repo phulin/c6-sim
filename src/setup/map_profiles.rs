@@ -144,7 +144,12 @@ pub(super) fn generate_stock_map(
             wonder_pool,
             &mut rng,
         )),
-        MapProfile::Continents => Some(stock_continents::generate(board, config, &mut rng)),
+        MapProfile::Continents => Some(stock_continents::generate(
+            board,
+            config,
+            wonder_pool,
+            &mut rng,
+        )),
         _ => None,
     }
 }

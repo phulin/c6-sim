@@ -2,18 +2,19 @@ use super::{
     SeaLevel, StockGeography, StockMap, largest_landmass,
     stock_pangaea::{
         Relief, ReliefSettings, apply_base_terrain, base_relief, boundary_relief, columns,
-        continent_height_field, continents, generate_shoreline, rivers,
+        continent_height_field, continents, generate_shoreline, place_natural_wonders, rivers,
     },
 };
 use crate::{
-    geography::ContinentStamp,
+    geography::{ContinentStamp, NaturalWonder},
     hex::Board,
     ids::PlotId,
-    model::Terrain,
+    model::{MapSize, Terrain},
     query::is_water,
     rng::Rng,
     setup::{GameConfig, Temperature, WorldAge},
 };
+use std::collections::BTreeSet;
 
 // The stock plate lookup falls back to four for each stock Continents map size.
 const RIDGE_PLATES: usize = 4;
@@ -29,9 +30,15 @@ pub(super) struct RiverStage {
     pub(super) continent_stamps: Vec<ContinentStamp>,
     pub(super) volcanoes: Vec<PlotId>,
     base_hills: Vec<bool>,
+    biomes: Vec<Terrain>,
 }
 
-pub(super) fn generate(board: &mut Board, config: &GameConfig, rng: &mut Rng) -> StockMap {
+pub(super) fn generate(
+    board: &mut Board,
+    config: &GameConfig,
+    wonder_pool: Option<&BTreeSet<NaturalWonder>>,
+    rng: &mut Rng,
+) -> StockMap {
     let stage = generate_through_rivers(board, rng, config);
     let features = generate_shoreline(
         board,
@@ -41,6 +48,11 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig, rng: &mut Rng) ->
         config.rainfall,
         rng,
     );
+    let natural_wonders = if config.map_size == MapSize::Standard {
+        place_natural_wonders(board, &stage.biomes, &stage.volcanoes, wonder_pool, 5, rng)
+    } else {
+        None
+    };
     StockMap {
         land: board.plots.iter().map(|tile| !is_water(tile)).collect(),
         temperature: stage.land.temperature,
@@ -48,7 +60,7 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig, rng: &mut Rng) ->
         volcanoes: stage.volcanoes,
         geography: Some(StockGeography {
             ice_melt_phases: features.ice_melt_phases,
-            natural_wonders: None,
+            natural_wonders,
             coastal_lowlands: None,
         }),
     }
@@ -69,6 +81,7 @@ pub(super) fn generate_through_rivers(
         continent_stamps,
         volcanoes,
         base_hills,
+        biomes,
     }
 }
 
@@ -386,10 +399,11 @@ fn drift_land(land: &mut [bool], width: usize, height: usize, banks: &[RiftBanks
 mod tests {
     use super::*;
     use crate::{
+        geography::{WonderId, WonderInstance, natural_wonder_at},
         hex::{RiverFlow, RiverRegistration},
-        model::{Feature, MapSize, Plot},
+        model::{Feature, Plot},
     };
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     fn hash(codes: impl Iterator<Item = u8>) -> u32 {
         codes.fold(0x811c9dc5_u32, |hash, code| {
@@ -697,8 +711,18 @@ mod tests {
         config.city_states = 0;
         config.natural_wonder_pool = Some(Vec::new());
 
-        let stage = generate(&mut board, &config, &mut rng);
+        let pool = BTreeSet::new();
+        let stage = generate(&mut board, &config, Some(&pool), &mut rng);
         assert_eq!(rng.state, 0x32704776);
+        assert!(
+            stage
+                .geography
+                .as_ref()
+                .unwrap()
+                .natural_wonders
+                .as_ref()
+                .is_some_and(BTreeMap::is_empty)
+        );
         let cliff_bytes = board
             .cliff_edges
             .iter()
@@ -779,6 +803,67 @@ mod tests {
                 .count(),
             8
         );
+    }
+
+    fn assert_standard_wonders(wonders: &BTreeMap<WonderId, WonderInstance>) {
+        use NaturalWonder::*;
+        let expected = [
+            (MatoTipila, &[1117][..]),
+            (GalapagosIslands, &[2278, 2362][..]),
+            (GreatBarrierReef, &[2323, 2408][..]),
+            (Pantanal, &[874, 957, 958, 1042][..]),
+            (Gobustan, &[3560, 3643, 3644][..]),
+        ];
+        assert_eq!(wonders.len(), expected.len());
+        for (index, (kind, plots)) in expected.into_iter().enumerate() {
+            let instance = &wonders[&WonderId(index as u32)];
+            assert_eq!(instance.kind, kind);
+            assert_eq!(instance.tiles, plots.iter().copied().map(PlotId).collect());
+        }
+    }
+
+    #[test]
+    fn standard_natural_wonders_match_stock() {
+        let (config, mut board, mut rng) = standard_fixture();
+
+        let stage = generate(&mut board, &config, None, &mut rng);
+
+        assert_eq!(rng.state, 0x23d608b3);
+        assert_standard_wonders(&stage.geography.unwrap().natural_wonders.unwrap());
+    }
+
+    #[test]
+    fn standard_new_game_publishes_stock_natural_wonders() {
+        let (mut config, _, _) = standard_fixture();
+        config.major_players = 8;
+        config.city_states = 12;
+
+        let rules = crate::content::stock_ruleset();
+        let game = crate::setup::new_game(&rules, config).unwrap();
+
+        let wonders = &game.systems.geography.wonders;
+        assert_standard_wonders(wonders);
+        for (&id, instance) in wonders {
+            for &plot in &instance.tiles {
+                assert_eq!(natural_wonder_at(&game, plot), Some((id, instance.kind)));
+                let tile = game.board.get(plot).unwrap();
+                assert!(tile.resource.is_none());
+                assert!(!tile.hills);
+            }
+        }
+    }
+
+    #[test]
+    fn standard_unsupported_wonder_pool_uses_generic_placement() {
+        let (mut config, _, _) = standard_fixture();
+        config.natural_wonder_pool = Some(vec!["fountain_of_youth".into()]);
+
+        let rules = crate::content::stock_ruleset();
+        let game = crate::setup::new_game(&rules, config).unwrap();
+
+        let wonders = &game.systems.geography.wonders;
+        assert_eq!(wonders.len(), 1);
+        assert_eq!(wonders[&WonderId(0)].kind, NaturalWonder::FountainOfYouth);
     }
 
     #[test]
