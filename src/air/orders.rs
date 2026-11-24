@@ -204,8 +204,6 @@ impl<'a> Orders<'a> {
             && (self.facts.aircraft(id).is_some() || self.stock_aircraft(unit))
         {
             self.rebase_options(id, &mut options.known);
-        }
-        if self.facts.aircraft(id).is_some() && !unit.movement.is_empty() {
             if let Some((home, range)) = self.ready_patrol(id) {
                 options
                     .known
@@ -369,24 +367,27 @@ impl<'a> Orders<'a> {
     fn ready_patrol(&self, id: UnitId) -> Option<(PlotId, u32)> {
         let unit = self.facts.owned_unit(id)?;
         let definition = self.rules.units.get_kind(&unit.kind)?;
-        if unit.hp <= 0 || unit.movement.is_empty() || definition.class != UnitClass::AirFighter {
+        if unit.hp <= 0
+            || unit.movement.is_empty()
+            || definition.domain != Domain::Air
+            || definition.class != UnitClass::AirFighter
+        {
             return None;
         }
         let base = self.facts.aircraft(id)?.base;
-        if !matches_installed_base(self.game, id, base) {
-            return None;
-        }
-        let home = self.known_base_plot(base)?;
-        let neutral =
-            matches!(base, Base::Airstrip(plot) if self.player.known_plots[&plot].owner.is_none());
-        (!fixed_airfield(base)
-            || !self.facts.any_unit_at(self.rules, home, |_, unit| {
-                unit.hp > 0
-                    && (neutral || !unit.embarked)
-                    && blocking_surface_kind(self.rules, unit.kind)
-                    && self.facts.at_war(unit.owner)
-            }))
-        .then_some((home, definition.movement.max(0) as u32))
+        let home = patrol_origin(self.rules, self.game, id, base, || {
+            let home = self.known_base_plot(base)?;
+            let neutral = matches!(base, Base::Airstrip(plot) if self.player.known_plots[&plot].owner.is_none());
+            (!fixed_airfield(base)
+                || !self.facts.any_unit_at(self.rules, home, |_, unit| {
+                    unit.hp > 0
+                        && (neutral || !unit.embarked)
+                        && blocking_surface_kind(self.rules, unit.kind)
+                        && self.facts.at_war(unit.owner)
+                }))
+            .then_some(home)
+        })?;
+        Some((home, definition.movement.max(0) as u32))
     }
 
     fn patrol_destination(&self, plot: PlotId) -> bool {
@@ -430,23 +431,25 @@ impl<'a> Orders<'a> {
                 .get(&plot)
                 .filter(|tile| self.silo_known(tile))
                 .map(|_| (plot, 12)),
-            Launcher::Bomber(id) | Launcher::NuclearSubmarine(id) => {
+            Launcher::Bomber(id) => {
+                let unit = if rebase::stock(self.rules) {
+                    ready_for_air_attack(self.rules, self.game, self.actor, id).ok()?
+                } else {
+                    self.facts.aircraft(id)?;
+                    self.facts
+                        .owned_unit(id)
+                        .filter(|unit| !unit.movement.is_empty())?
+                };
+                wmd::bomber_origin(self.rules, unit)
+            }
+            Launcher::NuclearSubmarine(id) => {
                 let unit = self.facts.owned_unit(id).filter(|unit| {
-                    wmd::unit_can_deploy_wmd(self.rules, unit)
+                    unit.kind == "nuclear_submarine"
+                        && wmd::unit_can_deploy_wmd(self.rules, unit)
                         && !unit.movement.is_empty()
                         && unit.attacks_remaining > 0
                 })?;
-                match launcher {
-                    Launcher::Bomber(_) => {
-                        let def = self.rules.units.get_kind(&unit.kind)?;
-                        (def.class == UnitClass::AirBomber && self.facts.aircraft(id).is_some())
-                            .then_some((unit.plot, def.range))
-                    }
-                    Launcher::NuclearSubmarine(_) => {
-                        (unit.kind == "nuclear_submarine").then_some((unit.plot, 12))
-                    }
-                    Launcher::MissileSilo(_) => unreachable!("unit launcher"),
-                }
+                Some((unit.plot, 12))
             }
         }
     }

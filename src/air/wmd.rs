@@ -132,6 +132,14 @@ pub(super) fn unit_can_deploy_wmd(rules: &Ruleset, unit: &Unit) -> bool {
     unit.hp >= minimum
 }
 
+pub(super) fn bomber_origin(rules: &Ruleset, unit: &Unit) -> Option<(PlotId, u32)> {
+    let definition = rules.units.get_kind(&unit.kind)?;
+    (definition.class == UnitClass::AirBomber
+        && unit.attacks_remaining > 0
+        && unit_can_deploy_wmd(rules, unit))
+    .then_some((unit.plot, definition.range))
+}
+
 fn origin(
     rules: &Ruleset,
     game: &Game,
@@ -140,15 +148,9 @@ fn origin(
 ) -> Result<(PlotId, u32), String> {
     match l {
         Launcher::Bomber(id) => {
-            let u = ready(rules, game, actor, id)?;
-            let definition = required_unit_definition(rules, &u.kind);
-            if definition.class != UnitClass::AirBomber
-                || u.attacks_remaining == 0
-                || !unit_can_deploy_wmd(rules, u)
-            {
-                return Err("nuclear delivery requires ready bomber".into());
-            }
-            Ok((u.plot, definition.range))
+            let unit = ready_for_air_attack(rules, game, actor, id)?;
+            bomber_origin(rules, unit)
+                .ok_or_else(|| "nuclear delivery requires ready bomber".into())
         }
         Launcher::NuclearSubmarine(id) => {
             let u = game

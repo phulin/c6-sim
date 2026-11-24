@@ -113,13 +113,15 @@ pub(super) struct StrikeQuery<'a, 'r> {
 
 impl<'a, 'r> StrikeQuery<'a, 'r> {
     pub fn new(rules: &'r Ruleset, facts: Facts<'a>, id: UnitId) -> Option<Self> {
-        let attacker = facts.owned_unit(id)?;
+        let attacker = if stock_conventional(rules) {
+            ready_for_air_attack(rules, facts.game, facts.actor, id).ok()?
+        } else {
+            facts.owned_unit(id).filter(|unit| {
+                unit.hp > 0 && !unit.movement.is_empty() && facts.aircraft(id).is_some()
+            })?
+        };
         let definition = rules.units.get_kind(&attacker.kind)?;
-        (attacker.hp > 0
-            && !attacker.movement.is_empty()
-            && attacker.attacks_remaining > 0
-            && facts.aircraft(id).is_some())
-        .then(|| Self {
+        (attacker.attacks_remaining > 0).then(|| Self {
             rules,
             facts,
             id,

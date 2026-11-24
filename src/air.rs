@@ -475,12 +475,24 @@ pub(crate) fn recruitment_slots(
         })
 }
 
-fn ready<'a>(
+fn ready_for_air_attack<'a>(
     rules: &Ruleset,
     game: &'a Game,
     actor: PlayerId,
     id: UnitId,
 ) -> Result<&'a Unit, String> {
+    if rebase::stock(rules) {
+        let unit = ready_owned_unit(game, actor, id)?;
+        if game.board.get(unit.plot).is_none()
+            || !rules
+                .units
+                .get_kind(&unit.kind)
+                .is_some_and(|definition| definition.domain == Domain::Air)
+        {
+            return Err("unit is not an on-map aircraft".into());
+        }
+        return Ok(unit);
+    }
     ready_at_base(rules, game, actor, id).map(|(unit, _, _)| unit)
 }
 
@@ -502,11 +514,28 @@ fn ready_with_access<'a>(
     id: UnitId,
     resolve_home: impl FnOnce(Base) -> Option<PlotId>,
 ) -> Result<(&'a Unit, Base, PlotId), String> {
-    let u = game
-        .units
+    let (unit, base) = ready_based_aircraft(rules, game, actor, id)?;
+    let home = matches_installed_base(game, id, base)
+        .then(|| resolve_home(base))
+        .flatten()
+        .ok_or("unit is not a based aircraft")?;
+    Ok((unit, base, home))
+}
+
+fn ready_owned_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit, String> {
+    game.units
         .get(id)
-        .filter(|u| u.owner == actor && u.hp > 0 && !u.movement.is_empty())
-        .ok_or("aircraft not ready")?;
+        .filter(|unit| unit.owner == actor && unit.hp > 0 && !unit.movement.is_empty())
+        .ok_or_else(|| "aircraft not ready".into())
+}
+
+fn ready_based_aircraft<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    id: UnitId,
+) -> Result<(&'a Unit, Base), String> {
+    let unit = ready_owned_unit(game, actor, id)?;
     let aircraft = game
         .systems
         .air
@@ -515,15 +544,30 @@ fn ready_with_access<'a>(
         .filter(|_| {
             rules
                 .units
-                .get_kind(&u.kind)
+                .get_kind(&unit.kind)
                 .is_some_and(|d| d.domain == Domain::Air)
         })
         .ok_or("unit is not a based aircraft")?;
-    let home = matches_installed_base(game, id, aircraft.base)
-        .then(|| resolve_home(aircraft.base))
-        .flatten()
-        .ok_or("unit is not a based aircraft")?;
-    Ok((u, aircraft.base, home))
+    Ok((unit, aircraft.base))
+}
+
+fn patrol_origin(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    base: Base,
+    live_origin: impl FnOnce() -> Option<PlotId>,
+) -> Option<PlotId> {
+    if matches_installed_base(game, id, base) {
+        return live_origin();
+    }
+    // A former stock Airstrip remains the fighter's deployment origin.
+    if rebase::stock(rules)
+        && let Base::Airstrip(plot) = base
+    {
+        return game.board.get(plot).map(|_| plot);
+    }
+    None
 }
 fn target_info(game: &Game, t: &Target) -> Option<(PlayerId, PlotId)> {
     match t {
@@ -609,7 +653,11 @@ pub(crate) fn prepare_flight(
             })
         }
         Command::Patrol { unit, plot } => {
-            let (u, base, home) = ready_at_base(rules, game, actor, unit)?;
+            let (u, base) = ready_based_aircraft(rules, game, actor, unit)?;
+            let home = patrol_origin(rules, game, unit, base, || {
+                accessible_base_plot(rules, game, actor, base)
+            })
+            .ok_or("unit is not a based aircraft")?;
             let definition = required_unit_definition(rules, &u.kind);
             if definition.class != UnitClass::AirFighter
                 || !player.visible.contains(&plot)
@@ -736,7 +784,7 @@ pub(crate) fn prepare_strike(
         .get(actor)
         .filter(|p| p.alive)
         .ok_or("unknown or eliminated player")?;
-    let u = ready(rules, game, actor, unit)?;
+    let u = ready_for_air_attack(rules, game, actor, unit)?;
     let (owner, plot) = target_info(game, &target).ok_or("missing strike target")?;
     if u.attacks_remaining == 0
         || !crate::systems::is_at_war(game, actor, owner)

@@ -301,6 +301,219 @@ fn stock_rebase_uses_modified_range_and_actual_location_without_a_parent() {
 }
 
 #[test]
+fn stock_aircraft_can_operate_from_a_removed_or_foreign_rebuilt_airstrip() {
+    let (mut sim, home, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let foreign = PlayerId(1);
+    let strip = PlotId(10);
+    let base = Base::Airstrip(strip);
+    let definition = sim.rules.units.get("fighter").unwrap();
+    let deploy_range = definition.movement as u32;
+    let station = PlotId(strip.0 + deploy_range);
+    let redeploy = PlotId(strip.0 - deploy_range);
+    let outside_deploy_range = PlotId(station.0 + 1);
+    let target_plot = PlotId(station.0 + definition.range);
+    let launch_plot = PlotId(strip.0 - 3);
+    let tile = sim.game.board.get_mut(strip).unwrap();
+    tile.owner = Some(actor);
+    tile.improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    sim.game
+        .cities
+        .get_mut(home)
+        .unwrap()
+        .territory
+        .insert(strip);
+    let fighter = unit(&mut sim.game, actor.0, "fighter", strip.0);
+    let bomber = unit(&mut sim.game, actor.0, "bomber", strip.0);
+    let engineer = unit(&mut sim.game, actor.0, "military_engineer", strip.0);
+    let target = unit(&mut sim.game, foreign.0, "warrior", target_plot.0);
+    unit(&mut sim.game, actor.0, "scout", target_plot.0 - 1);
+    unit(&mut sim.game, actor.0, "scout", redeploy.0);
+    for project in ["manhattan_project", "build_nuclear_device"] {
+        air::on_project_completed(&mut sim.game, actor, project);
+    }
+    air::reconcile(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.systems.air.aircraft[&fighter].base, base);
+    assert_eq!(sim.game.systems.air.aircraft[&bomber].base, base);
+    // The fighter deployed before this activation, while its Airstrip was intact.
+    sim.game.units.get_mut(fighter).unwrap().plot = station;
+    sim.game
+        .systems
+        .air
+        .aircraft
+        .get_mut(&fighter)
+        .unwrap()
+        .patrol = Some(station);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .discovered
+        .insert(launch_plot);
+    sim.execute(actor, Core::RemoveImprovement { builder: engineer })
+        .unwrap();
+    assert!(sim.game.board.get(strip).unwrap().improvement.is_none());
+
+    let removed: Game = serde_json::from_slice(&serde_json::to_vec(&sim.game).unwrap()).unwrap();
+    for foreign_rebuilt in [false, true] {
+        sim.game = removed.clone();
+        if foreign_rebuilt {
+            sim.game.board.get_mut(strip).unwrap().improvement = Some(Improvement {
+                kind: "airstrip".into(),
+                pillaged: false,
+            });
+            sim.game.systems.air.airstrip_owners.insert(strip, foreign);
+            assert_eq!(sim.game.improvement_owner(strip), Some(foreign));
+            c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        }
+        air::validate_state(&sim.rules, &sim.game).unwrap();
+        assert_eq!(sim.game.board.distance(strip, redeploy), Some(deploy_range));
+        assert!(sim.game.board.distance(station, redeploy).unwrap() > deploy_range);
+        assert_eq!(
+            sim.game.board.distance(station, outside_deploy_range),
+            Some(1)
+        );
+        assert!(
+            sim.game.board.distance(strip, target_plot).unwrap()
+                > sim.rules.units.get("fighter").unwrap().range
+        );
+
+        let patrol = Command::Patrol {
+            unit: fighter,
+            plot: redeploy,
+        };
+        let strike = Command::Strike {
+            unit: fighter,
+            target: Target::Unit(target),
+        };
+        let launch = Command::Launch {
+            launcher: Launcher::Bomber(bomber),
+            device: Device::Nuclear,
+            plot: launch_plot,
+        };
+        for (id, command, allowed) in [
+            (fighter, patrol.clone(), true),
+            (
+                fighter,
+                Command::Patrol {
+                    unit: fighter,
+                    plot: outside_deploy_range,
+                },
+                false,
+            ),
+            (fighter, Command::ReturnToBase { unit: fighter }, false),
+            (
+                fighter,
+                Command::Rebase {
+                    unit: fighter,
+                    base,
+                },
+                false,
+            ),
+            (fighter, strike.clone(), true),
+            (bomber, launch.clone(), true),
+        ] {
+            assert_air_order(&sim, id, &command, allowed);
+        }
+
+        let mut deploying = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        deploying
+            .execute(actor, Core::System(SystemCommand::Air(patrol)))
+            .unwrap();
+        assert_eq!(deploying.game.units.get(fighter).unwrap().plot, redeploy);
+        assert_eq!(
+            deploying.game.systems.air.aircraft[&fighter].patrol,
+            Some(redeploy)
+        );
+
+        sim.execute(actor, Core::System(SystemCommand::Air(strike)))
+            .unwrap();
+        let surviving_fighter = sim.game.units.get(fighter).unwrap();
+        assert_eq!(surviving_fighter.plot, station);
+        assert_eq!(surviving_fighter.activity, UnitActivity::Attacked);
+        assert!(surviving_fighter.movement.is_empty());
+        assert_eq!(
+            sim.game.systems.air.aircraft[&fighter],
+            air::Aircraft {
+                base,
+                patrol: Some(station)
+            }
+        );
+
+        sim.execute(actor, Core::System(SystemCommand::Air(launch)))
+            .unwrap();
+        assert_eq!(sim.game.systems.air.detonations, 1);
+        assert_eq!(sim.game.systems.air.arsenals[&actor].nuclear, 0);
+        assert_eq!(sim.game.units.get(bomber).unwrap().plot, strip);
+        assert!(air::fallout_at(&sim.game, launch_plot));
+    }
+}
+
+#[test]
+fn stock_air_attacks_require_a_ready_aircraft_but_no_operational_parent() {
+    let actor = PlayerId(0);
+    let (mut sim, home, enemy) = recovery_fixture();
+    let field = aerodrome(&mut sim.game, home, PlotId(1));
+    sim.game.districts.get_mut(field).unwrap().pillaged = true;
+    let fighter = unit(&mut sim.game, actor.0, "fighter", 1);
+    let bomber = unit(&mut sim.game, actor.0, "bomber", 0);
+    unit(&mut sim.game, actor.0, "scout", 3);
+    sim.game.systems.air.aircraft.insert(
+        fighter,
+        air::Aircraft {
+            base: Base::Aerodrome(field),
+            patrol: None,
+        },
+    );
+    assert!(!air::base_access(
+        &sim.rules,
+        &sim.game,
+        actor,
+        Base::Aerodrome(field)
+    ));
+    assert!(!sim.game.systems.air.aircraft.contains_key(&bomber));
+    for project in ["manhattan_project", "build_nuclear_device"] {
+        air::on_project_completed(&mut sim.game, actor, project);
+    }
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let strike = Command::Strike {
+        unit: fighter,
+        target: Target::City(enemy),
+    };
+    let bomber_strike = Command::Strike {
+        unit: bomber,
+        target: Target::City(enemy),
+    };
+    let launch = Command::Launch {
+        launcher: Launcher::Bomber(bomber),
+        device: Device::Nuclear,
+        plot: PlotId(4),
+    };
+    sim.game.units.get_mut(bomber).unwrap().hp = 49;
+    assert_air_order(&sim, bomber, &launch, false);
+    assert_air_order(&sim, bomber, &bomber_strike, true);
+    sim.game.units.get_mut(bomber).unwrap().hp = 100;
+    assert_air_order(&sim, bomber, &launch, true);
+    assert_air_order(&sim, fighter, &strike, true);
+
+    sim.execute(actor, Core::System(SystemCommand::Air(launch)))
+        .unwrap();
+    assert_eq!(sim.game.systems.air.detonations, 1);
+    assert_eq!(
+        sim.game.systems.air.aircraft[&bomber].base,
+        Base::City(home)
+    );
+}
+
+#[test]
 fn stock_rebase_keeps_same_plot_patrol_eligibility_and_resolves_district_first() {
     let (mut sim, home, _) = recovery_fixture();
     let actor = PlayerId(0);
@@ -3665,6 +3878,22 @@ fn air_orders(sim: &Simulator, unit: UnitId) -> Vec<Command> {
         })
         .flatten()
         .collect()
+}
+
+fn assert_air_order(sim: &Simulator, unit: UnitId, command: &Command, allowed: bool) {
+    let order = Core::System(SystemCommand::Air(command.clone()));
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.allows(&order).unwrap(), allowed, "{command:?}");
+    assert_eq!(
+        air_orders(sim, unit).contains(command),
+        allowed,
+        "{command:?}"
+    );
+    assert_eq!(
+        sim.validate(sim.game.active_player, &order).is_ok(),
+        allowed,
+        "{command:?}"
+    );
 }
 
 fn airlift_advertised(r: &Ruleset, g: &Game, order: &Command) -> bool {
