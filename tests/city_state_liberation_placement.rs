@@ -203,20 +203,63 @@ fn restored_territory_applies_ordinary_closed_borders_without_suzerainty() {
         government: "chiefdom".into(),
         alive: true,
         civics: ["early_empire".into()].into(),
+        met: [OCCUPIER, LIBERATOR].into(),
         envoys: [(FOUNDER, 6)].into(),
         ..Default::default()
     });
+    // The rival can stand here under both majors before the City-State is restored.
+    for from in [OCCUPIER, LIBERATOR] {
+        sim.game.players.get_mut(from).unwrap().met.insert(rival);
+        let offer = sim.game.systems.diplomacy.offers.len() as u32;
+        diplomacy::apply_checked(
+            &sim.rules,
+            &mut sim.game,
+            from,
+            diplomacy::Command::Propose {
+                target: rival,
+                give: diplomacy::Terms {
+                    open_borders: true,
+                    ..Default::default()
+                },
+                receive: diplomacy::Terms::default(),
+                duration: 30,
+            },
+        )
+        .unwrap();
+        diplomacy::apply_checked(
+            &sim.rules,
+            &mut sim.game,
+            rival,
+            diplomacy::Command::Respond {
+                offer,
+                accept: true,
+            },
+        )
+        .unwrap();
+    }
     let inner = ring(&sim, city, 1);
     let outer = ring(&sim, city, 2);
     let rival_same_ring = unit(&mut sim, rival.0, "warrior", inner[0]);
     let liberator_outer = unit(&mut sim, LIBERATOR.0, "builder", outer[0]);
     let occupier_outer = unit(&mut sim, OCCUPIER.0, "archer", outer[1]);
     let attacker = capture(&mut sim, city);
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let visitors = [
+        (attacker, center),
+        (liberator_outer, outer[0]),
+        (occupier_outer, outer[1]),
+    ];
+    assert_eq!(at(&sim, rival_same_ring), inner[0]);
+    for (visitor, origin) in visitors {
+        assert_eq!(at(&sim, visitor), origin);
+    }
 
     assert_eq!(placements(&liberate(&mut sim, city)), 3);
     assert_eq!(diplomacy::suzerain(&sim.game, FOUNDER), Some(rival));
+    assert_eq!(sim.game.board.get(inner[0]).unwrap().owner, Some(FOUNDER));
     assert_eq!(at(&sim, rival_same_ring), inner[0]);
-    for visitor in [attacker, liberator_outer, occupier_outer] {
+    for (visitor, origin) in visitors {
+        assert_eq!(sim.game.board.get(origin).unwrap().owner, Some(FOUNDER));
         let plot = at(&sim, visitor);
         assert_ne!(sim.game.board.get(plot).unwrap().owner, Some(FOUNDER));
     }

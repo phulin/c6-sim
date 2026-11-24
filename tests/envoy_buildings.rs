@@ -229,7 +229,7 @@ fn operation_capture_and_snapshot_use_current_owner_without_unlock_or_rng_requir
         .unwrap()
         .envoys
         .insert(cs, 3);
-    let rng = serde_json::to_string(&game.rng).unwrap();
+    let mut expected_rng = game.rng.clone();
     assert_eq!(envoy_delta(&rules, &mut game, city, cs).science, 200);
     game.districts
         .get_mut(district)
@@ -253,7 +253,13 @@ fn operation_capture_and_snapshot_use_current_owner_without_unlock_or_rng_requir
         .unwrap()
         .envoys
         .insert(cs, 1);
+    assert_eq!(game.rng, expected_rng);
+    // The map edge leaves four adjacent plots, so Annexation draws two more.
+    for _ in 0..2 {
+        expected_rng.gameplay.next_u64();
+    }
     transfer_city(&rules, &mut game, city, PlayerId(1)).unwrap();
+    assert_eq!(game.rng, expected_rng);
     // Capture assigns a capital to a previously cityless recipient; isolate building yield.
     game.players.get_mut(PlayerId(1)).unwrap().capital = None;
     assert_eq!(envoy_delta(&rules, &mut game, city, cs).science, 0);
@@ -268,7 +274,8 @@ fn operation_capture_and_snapshot_use_current_owner_without_unlock_or_rng_requir
         query::city_yields(&rules, &restored, city),
         query::city_yields(&rules, &game, city)
     );
-    assert_eq!(serde_json::to_string(&game.rng).unwrap(), rng);
+    assert_eq!(game.rng, expected_rng);
+    assert_eq!(restored.rng, expected_rng);
 }
 
 #[test]
