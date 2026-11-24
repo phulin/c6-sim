@@ -50,10 +50,13 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
             M::Victims(key) => S::Victim((*key).into()),
             M::Units(_) | M::ClassUnits(_) | M::LandCombatUnits | M::Corps | M::Armies => S::Units,
             M::Buildings(_) | M::PowerPlants => S::Buildings,
-            M::Districts(_) | M::SpecialtyKinds | M::DistrictsTotal => S::Districts,
+            M::Districts(_) | M::CompletedDistricts(_) | M::SpecialtyKinds | M::DistrictsTotal => {
+                S::Districts
+            }
             M::Improvements(_)
             | M::ImprovementsTotal
             | M::ImprovementResources(_)
+            | M::ImprovementOnResource(_, _)
             | M::ResourceImproved(_) => S::Improvements,
             M::CityPopulation | M::MaximumPopulation => S::Population,
             M::MetMajors | M::MetCityStates => S::Contacts,
@@ -71,6 +74,7 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
         Condition::Pantheon => add(S::Pantheon),
         Condition::Religion => add(S::Religion),
         Condition::Alliance => add(S::Alliance),
+        Condition::WorldWonder => {}
         Condition::WonderEraAtLeast(minimum) => {
             for era in [
                 Era::Ancient,
@@ -107,15 +111,27 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
     }
 }
 
-static DEPENDENTS: LazyLock<BTreeMap<Source, Vec<catalog::Automatic>>> = LazyLock::new(|| {
+fn build_dependencies(stock: bool) -> BTreeMap<Source, Vec<catalog::Automatic>> {
     let mut result = BTreeMap::<_, Vec<_>>::new();
-    for entry in catalog::stock_automatic() {
+    for entry in catalog::publication_conditions(stock) {
         dependencies(entry.condition, &mut |source| {
             result.entry(source).or_default().push(entry)
         });
     }
     result
-});
+}
+
+fn dependents(ruleset_id: &str) -> &'static BTreeMap<Source, Vec<catalog::Automatic>> {
+    static STOCK: LazyLock<BTreeMap<Source, Vec<catalog::Automatic>>> =
+        LazyLock::new(|| build_dependencies(true));
+    static AUTHORED: LazyLock<BTreeMap<Source, Vec<catalog::Automatic>>> =
+        LazyLock::new(|| build_dependencies(false));
+    if ruleset_id == crate::content::STOCK_RULESET_ID {
+        &STOCK
+    } else {
+        &AUTHORED
+    }
+}
 
 /// Derived data maintained only while an exclusive runner owns all mutations.
 #[derive(Clone, Debug, Default)]
@@ -207,7 +223,7 @@ pub(crate) fn mark(game: &mut Game, actor: PlayerId, source: Source) {
     if let Some(tracking) = &mut game.systems.research_boosts.tracking
         && !tracking.needs_full
         && (matches!(source, Source::Killer(_) | Source::Victim(_))
-            || DEPENDENTS.contains_key(&source))
+            || dependents(&game.ruleset_id).contains_key(&source))
     {
         tracking.dirty.entry(actor).or_default().insert(source);
     }
@@ -274,7 +290,7 @@ pub(crate) fn apply_dirty(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> 
             Source::Victim(key) => Source::Victim(evaluate::base(rules, &key).into()),
             source => source,
         };
-        for entry in DEPENDENTS.get(&source).into_iter().flatten() {
+        for entry in dependents(&rules.id).get(&source).into_iter().flatten() {
             if entry.kind.definitions(rules).contains_key(entry.key) {
                 candidates.insert((entry.kind.is_civic(), entry.key), *entry);
             }
@@ -395,7 +411,9 @@ mod tests {
 
     #[test]
     fn tracked_history_uses_only_affected_actors_and_candidates_in_catalog_order() {
-        let (rules, mut game) = fixture();
+        let (mut rules, mut game) = fixture();
+        rules.id = "authored".into();
+        game.ruleset_id = rules.id.clone();
         let actor = PlayerId(1);
         track(&mut game);
         begin_full_pass(&mut game);

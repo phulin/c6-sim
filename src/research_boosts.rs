@@ -2,7 +2,7 @@
 use crate::{
     engine::{GameEvent, ProductionSource},
     ids::PlayerId,
-    model::{Game, Player, Production},
+    model::{Game, Player, PlayerKind, Production},
     research::{
         ResearchKind,
         membership::{CivicId, Domains, TechnologyId},
@@ -233,10 +233,11 @@ pub fn definitions(rules: &Ruleset) -> Vec<Definition> {
         .map(|(civic, key)| Definition {
             key: key.clone(),
             civic,
-            condition: catalog::condition(key, civic),
+            condition: catalog::condition_for_rules(rules, key, civic),
         })
         .collect()
 }
+/// Evaluate installed conditions against a snapshot. Engine callbacks also require their event.
 pub fn eligible(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Boost> {
     eligible_with_sources(
         rules,
@@ -303,31 +304,36 @@ pub(crate) fn apply_completion_triggers(
         } => {
             let base = evaluate::base(rules, building);
             let key = match base {
-                "ancient_walls" => "engineering",
-                "armory" => "gunpowder",
-                "water_mill" => "construction",
-                _ => return Vec::new(),
+                "ancient_walls" => Some("engineering"),
+                "armory" => Some("gunpowder"),
+                "water_mill" => Some("construction"),
+                _ => None,
             };
-            let Some(player) = game.players.get(*actor) else {
+            let Some(player) = stock_boost_player(game, *actor) else {
                 return Vec::new();
             };
             use crate::civilization::{ContentKind, replacement_for};
-            if !Technology.can_receive_boost(player, key)
-                || catalog::automatic_entry(rules, Technology, key).is_none()
-                || replacement_for(rules, player, ContentKind::Building, base) != building.as_str()
+            let mut boosts = Vec::new();
+            if Civic.can_receive_boost(player, "drama_and_poetry")
+                && rules.civics.contains_key("drama_and_poetry")
+                && evaluate::owns_world_wonder(game, *actor)
             {
-                return Vec::new();
+                boosts.push(Boost {
+                    key: "drama_and_poetry".into(),
+                    civic: true,
+                });
             }
             // Construction itself satisfies this callback, even in a pillaged district.
-            return grant_eligible(
-                rules,
-                game,
-                *actor,
-                vec![Boost {
+            if let Some(key) = key
+                && rules.technologies.contains_key(key)
+                && replacement_for(rules, player, ContentKind::Building, base) == building.as_str()
+            {
+                boosts.push(Boost {
                     key: key.into(),
                     civic: false,
-                }],
-            );
+                });
+            }
+            return grant_eligible(rules, game, *actor, boosts);
         }
         GameEvent::ProductionCompleted {
             actor,
@@ -346,8 +352,38 @@ pub(crate) fn apply_completion_triggers(
                     (Civic, "state_workforce"),
                     (Civic, "civil_engineering"),
                     (Technology, "mathematics"),
+                    (Technology, "cartography"),
                 ],
             )
+        }
+        GameEvent::ProductionCompleted {
+            actor,
+            item: Production::Wonder { kind, .. },
+            ..
+        } => {
+            if !rules.wonders.contains_key(kind.as_str())
+                || stock_boost_player(game, *actor).is_none()
+            {
+                return Vec::new();
+            }
+            let era = rules.wonder_unlock_era(kind).unwrap_or_default();
+            let boosts = catalog::WONDER_COMPLETION
+                .iter()
+                .filter_map(|&(kind, key)| catalog::automatic_entry(rules, kind, key))
+                .filter(|entry| match entry.condition {
+                    Condition::WorldWonder => evaluate::owns_world_wonder(game, *actor),
+                    Condition::WonderEraAtLeast(minimum) => era >= *minimum,
+                    _ => false,
+                })
+                .map(|entry| Boost {
+                    key: entry.key.into(),
+                    civic: entry.kind.is_civic(),
+                })
+                .collect();
+            return grant_eligible(rules, game, *actor, boosts);
+        }
+        GameEvent::UnitCreated { actor, .. } | GameEvent::GreatPersonRecruited { actor, .. } => {
+            (*actor, catalog::UNIT_CREATION)
         }
         GameEvent::ResearchCompleted {
             actor,
@@ -356,16 +392,60 @@ pub(crate) fn apply_completion_triggers(
         } if key == "construction" => (*actor, &[(Civic, "games_and_recreation")]),
         _ => return Vec::new(),
     };
+    if stock_boost_player(game, actor).is_none() {
+        return Vec::new();
+    }
+    let installed = triggers
+        .iter()
+        .filter_map(|&(kind, key)| catalog::automatic_entry(rules, kind, key));
     let boosts = eligible_with_sources(
         rules,
         game,
         actor,
-        triggers
-            .iter()
-            .filter_map(|&(kind, key)| catalog::automatic_entry(rules, kind, key)),
+        installed.filter(|entry| matches_completion_event(rules, game, event, entry.condition)),
         PlotSources::Board,
     );
     grant_eligible(rules, game, actor, boosts)
+}
+
+fn stock_boost_player(game: &Game, actor: PlayerId) -> Option<&Player> {
+    game.players
+        .get(actor)
+        .filter(|player| player.kind != PlayerKind::Barbarian)
+}
+
+fn matches_completion_event(
+    rules: &Ruleset,
+    game: &Game,
+    event: &GameEvent,
+    condition: &Condition,
+) -> bool {
+    use crate::civilization::{ContentKind, is_kind, replacement_for};
+
+    match (event, condition) {
+        (GameEvent::UnitCreated { kind, .. }, Condition::AtLeast(Metric::Units(required), _)) => {
+            is_kind(rules, ContentKind::Unit, kind, required)
+        }
+        (
+            GameEvent::GreatPersonRecruited { class, .. },
+            Condition::AtLeast(Metric::GreatPeopleClass(required), _),
+        ) => class == required,
+        (GameEvent::UnitCreated { .. }, Condition::AtLeast(Metric::GreatPeopleClass(_), _))
+        | (GameEvent::GreatPersonRecruited { .. }, Condition::AtLeast(Metric::Units(_), _)) => {
+            false
+        }
+        (
+            GameEvent::ProductionCompleted {
+                actor,
+                item: Production::District { kind, .. },
+                ..
+            },
+            Condition::AtLeast(Metric::CompletedDistricts(required), _),
+        ) => game.players.get(*actor).is_some_and(|player| {
+            replacement_for(rules, player, ContentKind::District, required) == kind.as_str()
+        }),
+        _ => true,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -459,7 +539,7 @@ impl IndexedTriggers {
         let mut batches = Vec::new();
         let mut batch = TriggerBatch::default();
         for entry in
-            catalog::automatic(rules).filter(|entry| entry.key != entry.kind.repeatable_key())
+            catalog::publication(rules).filter(|entry| entry.key != entry.kind.repeatable_key())
         {
             let id = match entry.kind {
                 ResearchKind::Technology => TriggerId::Technology(
@@ -564,7 +644,7 @@ pub(crate) struct TriggerPass<'a> {
 impl<'a> TriggerPass<'a> {
     pub(crate) fn new(rules: &'a Ruleset) -> Self {
         let mut automatic = Vec::with_capacity(rules.technologies.len() + rules.civics.len());
-        automatic.extend(catalog::automatic(rules));
+        automatic.extend(catalog::publication(rules));
         Self {
             rules,
             automatic: TriggerEntries::Named(automatic),
@@ -643,6 +723,7 @@ pub enum InputRequirement {
     VictimHistory,
     Units,
     Buildings,
+    Wonders,
     Districts,
     Improvements,
     Cities,
@@ -667,10 +748,13 @@ pub fn input_requirements(condition: &Condition) -> Vec<InputRequirement> {
             M::Victims(_) => I::VictimHistory,
             M::Units(_) | M::ClassUnits(_) | M::LandCombatUnits | M::Corps | M::Armies => I::Units,
             M::Buildings(_) | M::PowerPlants => I::Buildings,
-            M::Districts(_) | M::SpecialtyKinds | M::DistrictsTotal => I::Districts,
+            M::Districts(_) | M::CompletedDistricts(_) | M::SpecialtyKinds | M::DistrictsTotal => {
+                I::Districts
+            }
             M::Improvements(_)
             | M::ImprovementsTotal
             | M::ImprovementResources(_)
+            | M::ImprovementOnResource(_, _)
             | M::ResourceImproved(_) => I::Improvements,
             M::CityPopulation | M::MaximumPopulation => I::Cities,
             M::MetMajors | M::MetCityStates => I::Contacts,
@@ -683,6 +767,7 @@ pub fn input_requirements(condition: &Condition) -> Vec<InputRequirement> {
         Condition::Technology(_) | Condition::Civic(_) => vec![I::Research],
         Condition::Pantheon | Condition::Religion => vec![I::Religion],
         Condition::Alliance => vec![I::Contacts],
+        Condition::WorldWonder => vec![I::Wonders],
         Condition::WonderEraAtLeast(_) => vec![I::Event(Historical::WonderBuilt)],
         Condition::CompletedSpecialtyDistrict => vec![I::Districts],
         Condition::UniversityByMountain => vec![I::Buildings, I::Districts],
@@ -708,12 +793,24 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
             (!rules.units.contains_key(*key)).then_some(*key)
         }
         C::AtLeast(M::Buildings(key), _) => (!rules.buildings.contains_key(*key)).then_some(*key),
-        C::AtLeast(M::Districts(key), _) => (!rules.districts.contains_key(*key)).then_some(*key),
+        C::AtLeast(M::Districts(key) | M::CompletedDistricts(key), _) => {
+            (!rules.districts.contains_key(*key)).then_some(*key)
+        }
         C::AtLeast(M::Improvements(key) | M::ImprovementResources(key), _) => {
             (!rules.improvements.contains_key(*key)).then_some(*key)
         }
         C::AtLeast(M::ResourceImproved(key), _) => {
             (!rules.resources.contains_key(*key)).then_some(*key)
+        }
+        C::AtLeast(M::ImprovementOnResource(improvement, resource), _) => {
+            return [
+                (!rules.improvements.contains_key(*improvement), *improvement),
+                (!rules.resources.contains_key(*resource), *resource),
+            ]
+            .into_iter()
+            .filter(|(missing, _)| *missing)
+            .map(|(_, key)| key.to_string())
+            .collect();
         }
         C::Technology(key) => (!rules.technologies.contains_key(*key)).then_some(*key),
         C::Civic(key) => (!rules.civics.contains_key(*key)).then_some(*key),
@@ -808,6 +905,7 @@ mod tests {
         };
 
         let mut rules = Ruleset::stock();
+        rules.id = "authored".into();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let actor = game.active_player;
         rules.civics.remove("feudalism");
@@ -856,6 +954,158 @@ mod tests {
         assert_eq!(
             serde_json::to_vec(&game).unwrap(),
             serde_json::to_vec(&named).unwrap()
+        );
+    }
+
+    #[test]
+    fn stock_unit_creation_requires_the_trigger_type_and_the_owners_exact_roster() {
+        use crate::model::Unit;
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let player = game.players.get_mut(actor).unwrap();
+        player.civilization = "phoenicia".into();
+        player.leader = "dido".into();
+        let create = |game: &mut Game, kind: &str| {
+            let id = game.units.insert(Unit {
+                owner: actor,
+                kind: kind.into(),
+                hp: 100,
+                ..Unit::default()
+            });
+            game.players.get_mut(actor).unwrap().units.push(id);
+            GameEvent::UnitCreated {
+                actor,
+                kind: kind.into(),
+            }
+        };
+        let galley = create(&mut game, "galley");
+        let bireme = create(&mut game, "bireme");
+        for event in [&galley, &bireme] {
+            assert!(apply_completion_triggers(&rules, &mut game, event).is_empty());
+        }
+        let second_bireme = create(&mut game, "bireme");
+        let unrelated = create(&mut game, "builder");
+        assert!(apply_completion_triggers(&rules, &mut game, &unrelated).is_empty());
+        assert!(
+            !TriggerPass::new(&rules)
+                .apply(&mut game, actor)
+                .iter()
+                .any(|boost| boost.key == "shipbuilding")
+        );
+        assert_eq!(
+            apply_completion_triggers(&rules, &mut game, &second_bireme),
+            [Boost {
+                key: "shipbuilding".into(),
+                civic: false
+            }]
+        );
+        assert!(apply_completion_triggers(&rules, &mut game, &second_bireme).is_empty());
+    }
+
+    #[test]
+    fn stock_scorched_earth_counts_field_cannons_instead_of_kills() {
+        use crate::model::Unit;
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        record(
+            &mut game,
+            actor,
+            Event::UnitKilled {
+                attacker_kind: "field_cannon".into(),
+                victim_barbarian: false,
+            },
+        );
+        assert!(
+            !eligible(&rules, &game, actor)
+                .iter()
+                .any(|boost| boost.key == "scorched_earth")
+        );
+        let event = GameEvent::UnitCreated {
+            actor,
+            kind: "field_cannon".into(),
+        };
+        for _ in 0..2 {
+            assert!(apply_completion_triggers(&rules, &mut game, &event).is_empty());
+            let id = game.units.insert(Unit {
+                owner: actor,
+                kind: "field_cannon".into(),
+                hp: 100,
+                ..Unit::default()
+            });
+            game.players.get_mut(actor).unwrap().units.push(id);
+        }
+        assert_eq!(
+            apply_completion_triggers(&rules, &mut game, &event),
+            [Boost {
+                key: "scorched_earth".into(),
+                civic: true
+            }]
+        );
+    }
+
+    #[test]
+    fn stock_cartography_counts_completed_harbors_even_when_pillaged() {
+        use crate::{
+            ids::PlotId,
+            model::{City, District},
+            production::ConstructionStatus,
+        };
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        for (index, construction) in [ConstructionStatus::Complete, ConstructionStatus::Placed]
+            .into_iter()
+            .enumerate()
+        {
+            let city = game.cities.insert(City {
+                owner: actor,
+                ..Default::default()
+            });
+            game.players.get_mut(actor).unwrap().cities.push(city);
+            let harbor = game.districts.insert(District {
+                city,
+                kind: "harbor".into(),
+                plot: PlotId(index as u32),
+                pillaged: index == 0,
+                construction,
+                ..Default::default()
+            });
+            game.cities.get_mut(city).unwrap().districts.push(harbor);
+            assert!(
+                !eligible(&rules, &game, actor)
+                    .iter()
+                    .any(|boost| boost.key == "cartography")
+            );
+            if index == 1 {
+                game.districts.get_mut(harbor).unwrap().construction = ConstructionStatus::Complete;
+            }
+        }
+        let city = game.players.get(actor).unwrap().cities[1];
+        let completed = |kind: &str| GameEvent::ProductionCompleted {
+            actor,
+            city,
+            item: Production::District {
+                kind: kind.into(),
+                plot: PlotId(1),
+                layout: Default::default(),
+            },
+            source: ProductionSource::Production,
+            plaza_legacy_resolved: false,
+        };
+        assert!(
+            !apply_completion_triggers(&rules, &mut game, &completed("campus"))
+                .iter()
+                .any(|boost| boost.key == "cartography")
+        );
+        assert!(
+            apply_completion_triggers(&rules, &mut game, &completed("harbor"))
+                .iter()
+                .any(|boost| boost.key == "cartography")
         );
     }
 }

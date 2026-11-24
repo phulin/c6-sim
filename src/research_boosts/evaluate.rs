@@ -1,5 +1,6 @@
 use super::{Condition, Historical, History, Metric, incremental::ImprovementIndex};
 use crate::{
+    civilization::{ContentKind, replacement_for},
     ids::*,
     model::*,
     rules::{Domain, Ruleset, UnitClass},
@@ -30,6 +31,14 @@ pub(super) fn base<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
         key = next;
     }
     key
+}
+
+pub(super) fn owns_world_wonder(game: &Game, actor: PlayerId) -> bool {
+    game.world.wonders.values().any(|&city| {
+        game.cities
+            .get(city)
+            .is_some_and(|city| city.owner == actor)
+    })
 }
 /// Precompute replacement chains once for the installed trigger catalog.
 pub(super) struct ReplacementBases(HashMap<String, String>);
@@ -106,6 +115,7 @@ impl RequiredInput {
                 M::Buildings(_)
                 | M::PowerPlants
                 | M::Districts(_)
+                | M::CompletedDistricts(_)
                 | M::SpecialtyKinds
                 | M::DistrictsTotal => Self::DistrictSlots(*minimum),
                 M::CityPopulation | M::MaximumPopulation => Self::Cities,
@@ -404,11 +414,12 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
                     .sum()
             })
             .unwrap_or(0),
-        // Machinery reads the exact Archer type from owner storage, including delayed slots.
-        Units("archer") if rules.id == crate::content::STOCK_RULESET_ID => {
+        // Stock count rows include delayed owner slots. Digital Democracy uses creation.
+        Units(key) if *key != "rock_band" && rules.id == crate::content::STOCK_RULESET_ID => {
+            let kind = replacement_for(rules, p, ContentKind::Unit, key);
             game.units
                 .owner_roster(actor)
-                .filter(|(_, unit)| unit.kind().as_str() == "archer")
+                .filter(|(_, unit)| unit.kind().as_str() == kind)
                 .count() as u32
         }
         Units(key) => evaluation
@@ -426,6 +437,13 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .iter()
             .filter(|d| evaluation.base(&d.kind) == *key)
             .count() as u32,
+        CompletedDistricts(key) => {
+            let kind = replacement_for(rules, p, ContentKind::District, key);
+            evaluation
+                .owned_districts()
+                .filter(|d| d.kind.as_str() == kind && crate::production::district_completed(d))
+                .count() as u32
+        }
         Improvements(key) => evaluation
             .improvements()
             .iter()
@@ -440,6 +458,19 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .improvements()
             .iter()
             .filter(|plot| plot.resource == Some(*key))
+            .count() as u32,
+        ImprovementOnResource(improvement, resource) => game
+            .board
+            .plots
+            .iter()
+            .filter(|plot| {
+                plot.owner == Some(actor)
+                    && plot.resource.as_deref() == Some(*resource)
+                    && plot
+                        .improvement
+                        .as_ref()
+                        .is_some_and(|work| work.kind == *improvement)
+            })
             .count() as u32,
         DistrictsTotal => evaluation.districts().len() as u32,
         SpecialtyKinds if rules.id == crate::content::STOCK_RULESET_ID => evaluation
@@ -456,6 +487,26 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .collect::<BTreeSet<_>>()
             .len() as u32,
         ImprovementsTotal => evaluation.improvements().len() as u32,
+        LandCombatUnits | Corps | Armies if rules.id == crate::content::STOCK_RULESET_ID => {
+            evaluation
+                .units()
+                .iter()
+                .filter(|unit| {
+                    rules.units.get_kind(unit.kind).is_some_and(|d| {
+                        (d.melee > 0 || d.ranged > 0 || d.bombard > 0)
+                            && match metric {
+                                LandCombatUnits => d.domain == Domain::Land,
+                                Corps => d.domain == Domain::Land && unit.formation == 2,
+                                Armies => {
+                                    matches!(d.domain, Domain::Land | Domain::Sea)
+                                        && unit.formation == 3
+                                }
+                                _ => unreachable!(),
+                            }
+                    })
+                })
+                .count() as u32
+        }
         LandCombatUnits => evaluation
             .units()
             .iter()
@@ -626,6 +677,7 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
                     .relation(actor, other)
                     .is_some_and(|r| r.alliance)
         }),
+        Condition::WorldWonder => owns_world_wonder(game, actor),
         Condition::WonderEraAtLeast(era) => history.is_some_and(|h| {
             h.counters.iter().any(|(kind, n)| {
                 *n > 0

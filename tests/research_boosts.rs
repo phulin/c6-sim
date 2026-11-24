@@ -228,38 +228,27 @@ fn captured_unique_replacements_count_in_completed_operating_districts() {
 }
 
 #[test]
-fn captured_unique_units_count_as_their_base_kind() {
-    let (rules, mut game, actor, _) = fixture();
-    let rival = PlayerId(1);
-    let galley = game.units.insert(Unit {
-        owner: actor,
-        kind: "galley".into(),
-        hp: 100,
-        ..Unit::default()
-    });
-    let longship = game.units.insert(Unit {
-        owner: rival,
-        kind: "viking_longship".into(),
-        hp: 100,
-        ..Unit::default()
-    });
-    game.players.get_mut(actor).unwrap().units.push(galley);
-    game.players.get_mut(rival).unwrap().units.push(longship);
+fn stock_unit_counts_require_the_owners_exact_build_type() {
+    let (mut rules, mut game, actor, _) = fixture();
+    for kind in ["galley", "viking_longship"] {
+        let unit = game.units.insert(Unit {
+            owner: actor,
+            kind: kind.into(),
+            hp: 100,
+            ..Unit::default()
+        });
+        game.players.get_mut(actor).unwrap().units.push(unit);
+    }
     assert!(!has(&rules, &game, actor, "shipbuilding", false));
 
-    game.players
-        .get_mut(rival)
-        .unwrap()
-        .units
-        .retain(|&id| id != longship);
-    game.units.get_mut(longship).unwrap().owner = actor;
-    game.players.get_mut(actor).unwrap().units.push(longship);
+    rules.id = "authored".into();
     assert!(has(&rules, &game, actor, "shipbuilding", false));
 }
 
 #[test]
 fn current_assets_follow_ownership_and_district_back_references() {
-    let (rules, mut game, actor, city) = fixture();
+    let (mut rules, mut game, actor, city) = fixture();
+    rules.id = "authored".into();
     let rival = PlayerId(1);
     game.cities.get_mut(city).unwrap().population = 5;
     let foreign = game.cities.insert(City {
@@ -474,8 +463,13 @@ fn contacts_religion_government_and_terrain_are_cross_domain_inputs() {
     g.players.get_mut(a).unwrap().met.insert(PlayerId(1));
     assert!(has(&r, &g, a, "writing", false));
     g.players.get_mut(a).unwrap().government = "democracy".into();
-    g.players.get_mut(a).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
-    g.players.get_mut(a).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(a).unwrap().government);
+    g.players.get_mut(a).unwrap().government_history =
+        c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
+    g.players
+        .get_mut(a)
+        .unwrap()
+        .last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&r, &g.players.get_mut(a).unwrap().government);
     assert!(has(&r, &g, a, "castles", false));
     assert!(has(&r, &g, a, "computers", false));
     g.players.get_mut(a).unwrap().pantheon = Some("divine_spark".into());
@@ -555,6 +549,14 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
         .religion_followers
         .insert(religion, 2);
     boosts::record(&mut g, actor, Event::Occurred(Historical::CoalMineBuilt));
+    assert!(!has(&r, &g, actor, "steel", false));
+    let coal = &mut g.board.plots[2];
+    coal.owner = Some(actor);
+    coal.resource = Some("coal".into());
+    coal.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: true,
+    });
     let expected = [
         Boost {
             key: "currency".into(),
@@ -578,8 +580,10 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
 
 #[test]
 fn wonder_era_history_is_not_inferred_from_current_owner() {
-    let (r, mut g, a, _) = fixture();
+    let (r, mut g, a, city) = fixture();
     boosts::record(&mut g, a, Event::WonderCompleted { era: Era::Ancient });
+    assert!(!has(&r, &g, a, "drama_and_poetry", true));
+    g.world.wonders.insert("pyramids".into(), city);
     assert!(has(&r, &g, a, "drama_and_poetry", true));
     assert!(!has(&r, &g, a, "buttress", false));
     boosts::record(
@@ -770,6 +774,8 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
             "water_mill",
             6_000,
         ),
+        (ResearchKind::Technology, "machinery", "archer", 6_000),
+        (ResearchKind::Technology, "flight", "eiffel_tower", 6_000),
         (ResearchKind::Civic, "state_workforce", "campus", 2_000),
     ] {
         let (mut sim, actor, [first, second]) = public_engine_with_two_cities();
@@ -828,7 +834,66 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
                 let neighbor = sim.game.board.neighbors(center)[0];
                 assert!(sim.game.board.set_river(center, neighbor, true));
             }
-            Production::Building(asset.into())
+            if asset == "archer" {
+                player.technologies.extend([
+                    "archery".into(),
+                    "engineering".into(),
+                    "iron_working".into(),
+                ]);
+                let plots: Vec<_> = sim
+                    .game
+                    .board
+                    .ids()
+                    .filter(|plot| {
+                        query::is_passable_land(sim.game.board.get(*plot).unwrap())
+                            && sim.game.cities.get(first).unwrap().plot != *plot
+                            && !sim.game.units.iter().any(|(_, unit)| unit.plot == *plot)
+                    })
+                    .take(2)
+                    .collect();
+                assert_eq!(plots.len(), 2);
+                for plot in plots {
+                    let id = sim.game.units.insert(Unit {
+                        owner: actor,
+                        kind: asset.into(),
+                        plot,
+                        hp: 100,
+                        ..Unit::default()
+                    });
+                    sim.game.players.get_mut(actor).unwrap().units.push(id);
+                }
+                Production::Unit(asset.into())
+            } else if asset == "eiffel_tower" {
+                player.technologies.extend([
+                    "steel".into(),
+                    "industrialization".into(),
+                    "scientific_theory".into(),
+                ]);
+                let host = sim.game.cities.get(first).unwrap();
+                let plot = host
+                    .territory
+                    .iter()
+                    .copied()
+                    .find(|&plot| {
+                        sim.game.board.distance(host.plot, plot) == Some(1)
+                            && c6_sim::geography::natural_wonder_at(&sim.game, plot).is_none()
+                    })
+                    .unwrap();
+                let tile = sim.game.board.get_mut(plot).unwrap();
+                tile.terrain = Terrain::Grassland;
+                tile.hills = false;
+                tile.feature = None;
+                tile.original_vegetation = OriginalVegetation::Absent;
+                tile.resource = None;
+                tile.improvement = None;
+                Production::Wonder {
+                    kind: asset.into(),
+                    plot,
+                    layout: WonderLayout::SinglePlot,
+                }
+            } else {
+                Production::Building(asset.into())
+            }
         };
         if kind.is_civic() {
             sim.execute(
@@ -839,6 +904,7 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
             )
             .unwrap();
         }
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         for (city, item) in [
             (first, first_order),
             (second, Production::Building("monument".into())),
@@ -862,13 +928,26 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
                 format!("Completed {asset}"),
                 format!("Completed civic {key}"),
             )
+        } else if asset == "eiffel_tower" {
+            (
+                format!("Completed wonder {asset}"),
+                format!("Researched {key}"),
+            )
         } else {
             (
                 format!("City {} completed {asset}", first.0),
                 format!("Researched {key}"),
             )
         };
-        let mut expected = vec![produced, format!("Research boost: {key}"), researched];
+        let mut expected = vec![produced];
+        if asset == "eiffel_tower" {
+            expected.push("Research boost: drama_and_poetry".into());
+        }
+        expected.push(format!("Research boost: {key}"));
+        if asset == "eiffel_tower" {
+            expected.push("Research boost: buttress".into());
+        }
+        expected.push(researched);
         if key == "construction" {
             expected.push("Research boost: games_and_recreation".into());
         }
@@ -880,6 +959,52 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
             .cloned()
             .collect();
         assert_eq!(observed, expected, "{:?}", report.events);
+
+        if asset == "eiffel_tower" {
+            sim.game.world.victory_conditions = VictoryConditions::from_enabled([]);
+            c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, first, rival).unwrap();
+            assert!(has(&sim.rules, &sim.game, rival, "drama_and_poetry", true));
+            let report = sim
+                .decision_session()
+                .execute(
+                    actor,
+                    Command::SetProduction {
+                        city: second,
+                        production: Production::Unit("warrior".into()),
+                    },
+                )
+                .unwrap();
+            assert!(
+                !report
+                    .events
+                    .iter()
+                    .any(|event| event == "Research boost: drama_and_poetry")
+            );
+
+            assert!(
+                c6_sim::engine::grant_building(&sim.rules, &mut sim.game, first, "monument")
+                    .unwrap()
+            );
+            let report = sim
+                .execute(
+                    actor,
+                    Command::SetProduction {
+                        city: second,
+                        production: Production::Unit("builder".into()),
+                    },
+                )
+                .unwrap();
+            assert!(
+                report
+                    .events
+                    .iter()
+                    .any(|event| event == "Research boost: drama_and_poetry")
+            );
+            let rival = sim.game.players.get(rival).unwrap();
+            assert!(rival.boosted_civics.contains("drama_and_poetry"));
+            assert!(!rival.boosted_techs.contains("flight"));
+            assert!(!rival.boosted_techs.contains("buttress"));
+        }
     }
 }
 

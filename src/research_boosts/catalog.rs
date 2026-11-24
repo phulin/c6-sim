@@ -15,9 +15,11 @@ pub enum Metric {
     Units(&'static str),
     Buildings(&'static str),
     Districts(&'static str),
+    CompletedDistricts(&'static str),
     Improvements(&'static str),
     ImprovementResources(&'static str),
     ResourceImproved(&'static str),
+    ImprovementOnResource(&'static str, &'static str),
     SpecialtyKinds,
     DistrictsTotal,
     ImprovementsTotal,
@@ -50,6 +52,7 @@ pub enum Condition {
     Pantheon,
     Religion,
     Alliance,
+    WorldWonder,
     WonderEraAtLeast(Era),
     CompletedSpecialtyDistrict,
     UniversityByMountain,
@@ -70,6 +73,49 @@ pub struct Definition {
 }
 
 type Entry = (&'static str, Condition);
+
+use ResearchKind::{Civic, Technology};
+
+// The native unit creation callbacks walk the installed Boosts rows in this order.
+pub(super) const UNIT_CREATION: &[(ResearchKind, &str)] = &[
+    (Civic, "mercenaries"),
+    (Civic, "exploration"),
+    (Civic, "humanism"),
+    (Civic, "mercantilism"),
+    (Civic, "scorched_earth"),
+    (Civic, "mobilization"),
+    (Technology, "shipbuilding"),
+    (Technology, "machinery"),
+    (Technology, "education"),
+    (Technology, "metal_casting"),
+    (Technology, "siege_tactics"),
+    (Technology, "replaceable_parts"),
+    (Technology, "steel"),
+    (Technology, "electricity"),
+    (Technology, "advanced_flight"),
+    (Technology, "combined_arms"),
+    (Technology, "lasers"),
+    (Technology, "composites"),
+    (Civic, "digital_democracy"),
+];
+
+pub(super) const WONDER_COMPLETION: &[(ResearchKind, &str)] = &[
+    (Civic, "drama_and_poetry"),
+    (Technology, "flight"),
+    (Technology, "buttress"),
+];
+
+fn at_publication(stock: bool, kind: ResearchKind, key: &str) -> bool {
+    if !stock {
+        return true;
+    }
+    match (kind, key) {
+        // Keep publication for the separate formation and improvement paths.
+        (Civic, "mobilization") | (Technology, "combined_arms" | "steel") => true,
+        (Technology, "cartography") => false,
+        row => !WONDER_COMPLETION.contains(&row) && !UNIT_CREATION.contains(&row),
+    }
+}
 
 fn ordered(mut entries: Vec<Entry>) -> Vec<Entry> {
     entries.sort_unstable_by_key(|(key, _)| *key);
@@ -262,6 +308,30 @@ fn entries(kind: ResearchKind) -> &'static [Entry] {
     }
 }
 
+fn installed_condition(
+    stock: bool,
+    kind: ResearchKind,
+    key: &str,
+    authored: &'static Condition,
+) -> &'static Condition {
+    if !stock {
+        return authored;
+    }
+    static STEEL: LazyLock<Condition> = LazyLock::new(|| {
+        Condition::All(vec![
+            Condition::AtLeast(Metric::Units("ironclad"), 1),
+            Condition::AtLeast(Metric::ImprovementOnResource("mine", "coal"), 1),
+        ])
+    });
+    match (kind, key) {
+        (Civic, "drama_and_poetry") => &Condition::WorldWonder,
+        (Civic, "scorched_earth") => &Condition::AtLeast(Metric::Units("field_cannon"), 2),
+        (Technology, "cartography") => &Condition::AtLeast(Metric::CompletedDistricts("harbor"), 2),
+        (Technology, "steel") => &STEEL,
+        _ => authored,
+    }
+}
+
 /// Ordinary and external-only conditions both have a stock Boost row.
 pub(crate) fn stock_boost_percent(kind: ResearchKind, key: &str) -> Option<i32> {
     let catalog = entries(kind);
@@ -276,10 +346,20 @@ pub(crate) fn stock_boost_percent(kind: ResearchKind, key: &str) -> Option<i32> 
     })
 }
 
+/// The ordinary condition used by authored rules.
 pub fn condition(key: &str, civic: bool) -> Condition {
-    let entries = entries(ResearchKind::from_civic(civic));
+    condition_for_profile(false, key, civic)
+}
+
+pub(super) fn condition_for_rules(rules: &Ruleset, key: &str, civic: bool) -> Condition {
+    condition_for_profile(rules.id == crate::content::STOCK_RULESET_ID, key, civic)
+}
+
+fn condition_for_profile(stock: bool, key: &str, civic: bool) -> Condition {
+    let kind = ResearchKind::from_civic(civic);
+    let entries = entries(kind);
     match entries.binary_search_by(|entry| entry.0.cmp(key)) {
-        Ok(index) => entries[index].1.clone(),
+        Ok(index) => installed_condition(stock, kind, key, &entries[index].1).clone(),
         Err(_) => Condition::Unavailable("no declared trigger for custom research"),
     }
 }
@@ -301,6 +381,12 @@ pub(super) fn automatic_entry(
     }
     let entries = entries(kind);
     let (_, condition) = &entries[entries.binary_search_by_key(&key, |entry| entry.0).ok()?];
+    let condition = installed_condition(
+        rules.id == crate::content::STOCK_RULESET_ID,
+        kind,
+        key,
+        condition,
+    );
     (!matches!(
         condition,
         Condition::ExternalOnly(_) | Condition::Unavailable(_)
@@ -312,15 +398,17 @@ pub(super) fn automatic_entry(
     })
 }
 
-pub(super) fn stock_automatic() -> impl Iterator<Item = Automatic> {
-    ResearchKind::ALL.into_iter().flat_map(|kind| {
+pub(super) fn publication_conditions(stock: bool) -> impl Iterator<Item = Automatic> {
+    ResearchKind::ALL.into_iter().flat_map(move |kind| {
         entries(kind)
             .iter()
             .filter_map(move |&(key, ref condition)| {
-                (!matches!(
-                    condition,
-                    Condition::ExternalOnly(_) | Condition::Unavailable(_)
-                ))
+                let condition = installed_condition(stock, kind, key, condition);
+                (at_publication(stock, kind, key)
+                    && !matches!(
+                        condition,
+                        Condition::ExternalOnly(_) | Condition::Unavailable(_)
+                    ))
                 .then_some(Automatic {
                     key,
                     kind,
@@ -330,13 +418,20 @@ pub(super) fn stock_automatic() -> impl Iterator<Item = Automatic> {
     })
 }
 
+pub(super) fn publication(rules: &Ruleset) -> impl Iterator<Item = Automatic> + '_ {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    automatic(rules).filter(move |entry| at_publication(stock, entry.kind, entry.key))
+}
+
 /// Visit only installed automatic triggers, in technology then civic key order.
 pub(super) fn automatic(rules: &Ruleset) -> impl Iterator<Item = Automatic> + '_ {
-    ResearchKind::ALL.into_iter().flat_map(|kind| {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    ResearchKind::ALL.into_iter().flat_map(move |kind| {
         let mut installed = kind.definitions(rules).keys().peekable();
         entries(kind)
             .iter()
             .filter_map(move |&(key, ref condition)| {
+                let condition = installed_condition(stock, kind, key, condition);
                 if matches!(
                     condition,
                     Condition::ExternalOnly(_) | Condition::Unavailable(_)
