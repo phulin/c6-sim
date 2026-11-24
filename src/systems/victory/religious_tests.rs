@@ -246,13 +246,98 @@ fn a_conquistador_religion_copy_pulses_the_former_owners_unmodified_city() {
         hp: 100,
         ..Unit::default()
     });
-    let staged =
-        crate::religion::prepare_stock_transfer_religion(&rules, &mut game, target, recipient);
-    assert!(staged.is_some());
+    crate::religion::prepare_stock_transfer_religion(&rules, &mut game, target, recipient);
     assert_eq!(
         crate::religion::majority(game.cities.get(target).unwrap()),
         Some(founder_faith)
     );
+    assert_eq!(
+        take_pending_religious_victory(&mut game).unwrap().player,
+        founder
+    );
+}
+
+#[test]
+fn replacement_religion_is_secular_until_the_former_followers_are_recomputed() {
+    let (rules, mut game) = fixture(3);
+    let [founder, former, recipient] = [0, 1, 2].map(PlayerId);
+    let faith = found_religion(&mut game, founder);
+    let rival = found_religion(&mut game, recipient);
+    let target = city(&mut game, former, Some(faith));
+    city(&mut game, recipient, Some(faith));
+    city(&mut game, former, Some(faith));
+    let state = game.cities.get_mut(target).unwrap();
+    state.population = 4;
+    state.religion_followers = [(faith, 4), (rival, 0)].into();
+    state.religious_pressure = [(faith, 10_000), (rival, 1)].into();
+    state.religious_pressure_order = vec![rival, faith];
+    state.religious_pressure_subunits = [(faith, 171)].into();
+    state.religion_status = Some(CityReligionStatus {
+        majority: Some(faith),
+        secular_followers: Some(0),
+        secular_pressure_subunits: 93,
+        initiated: [faith, rival].into(),
+    });
+    let religion = &mut game.systems.religion;
+    religion.secular_pressure.insert(target, 190);
+    religion.last_majority.insert(target, faith);
+    religion
+        .fractional_pressure
+        .insert(target, [(faith, 1)].into());
+    initialize(&mut game);
+
+    let mut snapshot =
+        crate::religion::prepare_stock_transfer_religion(&rules, &mut game, target, recipient);
+    game.players
+        .get_mut(former)
+        .unwrap()
+        .cities
+        .retain(|&id| id != target);
+    game.players.get_mut(recipient).unwrap().cities.push(target);
+    game.cities.get_mut(target).unwrap().owner = recipient;
+    snapshot.begin_placement(&mut game, target);
+    game.cities.get_mut(target).unwrap().population = 1;
+    crate::religion::on_population_changed(&mut game, target, 0);
+
+    let state = game.cities.get(target).unwrap();
+    assert!(state.religion_followers.is_empty());
+    assert!(state.religious_pressure.is_empty());
+    assert!(state.religious_pressure_order.is_empty());
+    assert!(state.religious_pressure_subunits.is_empty());
+    let status = state.religion_status.as_ref().unwrap();
+    assert_eq!(status.secular_followers, Some(1));
+    assert_eq!(status.secular_pressure_subunits, 0);
+    assert!(status.initiated.is_empty());
+    assert_eq!(game.systems.religion.secular_pressure[&target], 50);
+    assert!(!game.systems.religion.last_majority.contains_key(&target));
+    assert!(
+        !game
+            .systems
+            .religion
+            .fractional_pressure
+            .contains_key(&target)
+    );
+    assert!(take_pending_religious_victory(&mut game).is_none());
+
+    snapshot.restore(&mut game, target, Some(3));
+
+    let state = game.cities.get(target).unwrap();
+    assert_eq!(state.population, 3);
+    assert_eq!(state.religion_followers[&faith], 3);
+    assert_eq!(state.religious_pressure[&faith], 10_000);
+    assert_eq!(state.religious_pressure_order, [rival, faith]);
+    assert_eq!(state.religious_pressure_subunits[&faith], 171);
+    let status = state.religion_status.as_ref().unwrap();
+    assert_eq!(status.secular_pressure_subunits, 93);
+    assert_eq!(status.initiated, [faith, rival].into());
+    assert_eq!(game.systems.religion.secular_pressure[&target], 190);
+    assert_eq!(game.systems.religion.population[&target], 3);
+    assert_eq!(game.systems.religion.last_majority[&target], faith);
+    assert_eq!(
+        game.systems.religion.fractional_pressure[&target][&faith],
+        1
+    );
+    assert!(game.systems.religion.converted.is_empty());
     assert_eq!(
         take_pending_religious_victory(&mut game).unwrap().player,
         founder

@@ -74,6 +74,9 @@ pub struct State {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retired_wonders: BTreeMap<WonderId, RetiredWonder>,
     pub knowledge: BTreeMap<PlayerId, Knowledge>,
+    /// Continent recorded when a player acquires their first current city.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub city_home_continents: BTreeMap<PlayerId, Option<ContinentId>>,
     pub first_discoverers: BTreeMap<WonderId, PlayerId>,
     pub discoveries: Vec<Discovery>,
     pub unit_gifts: BTreeMap<UnitId, BTreeSet<Gift>>,
@@ -360,7 +363,7 @@ pub fn initialize(rules: &Ruleset, game: &mut Game) {
 /// Setup reserves its balanced starting patches from generated wonder footprints.
 /// Explicit placement remains available independently of these transient reservations.
 pub(crate) fn initialize_preserving(
-    _rules: &Ruleset,
+    rules: &Ruleset,
     game: &mut Game,
     reserved: &BTreeSet<PlotId>,
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
@@ -450,6 +453,17 @@ pub(crate) fn initialize_preserving(
                     break;
                 }
             }
+        }
+    }
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        let city_states: Vec<_> = game
+            .players
+            .iter()
+            .filter(|(_, player)| player.kind == PlayerKind::CityState)
+            .filter_map(|(_, player)| player.capital)
+            .collect();
+        for city in city_states {
+            record_city_home_continent(game, city);
         }
     }
 }
@@ -1972,6 +1986,12 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid geography knowledge".into());
         }
     }
+    if s.city_home_continents.iter().any(|(player, continent)| {
+        !game.players.contains(*player)
+            || continent.is_some_and(|id| !s.continent_names.contains_key(&id))
+    }) {
+        return Err("invalid city home continent".into());
+    }
     if s.foreign_airfields_built
         .iter()
         .any(|p| game.players.get(*p).is_none())
@@ -2088,6 +2108,33 @@ pub fn original_capital_continent(game: &Game, actor: PlayerId) -> Option<Contin
         })
 }
 
+pub(crate) fn city_home_continent(game: &Game, actor: PlayerId) -> Option<ContinentId> {
+    if let Some(&home) = game.systems.geography.city_home_continents.get(&actor) {
+        return home;
+    }
+    // Older snapshots retain the first founded plot but have no city-home record.
+    let plot = game
+        .players
+        .get(actor)?
+        .capital_identity?
+        .first_founded_plot;
+    continent(game, plot)
+}
+
+pub(crate) fn record_city_home_continent(game: &mut Game, city: CityId) {
+    let Some(state) = game.cities.get(city) else {
+        return;
+    };
+    let actor = state.owner;
+    if game.players.get(actor).unwrap().cities.as_slice() == [city] {
+        let home = continent(game, state.plot);
+        game.systems
+            .geography
+            .city_home_continents
+            .insert(actor, home);
+    }
+}
+
 pub(crate) fn current_capital_continent(game: &Game, actor: PlayerId) -> Option<ContinentId> {
     let city = game.cities.get(game.players.get(actor)?.capital?)?;
     continent(game, city.plot)
@@ -2099,10 +2146,14 @@ fn family<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
         .and_then(|d| d.replaces.as_deref())
         .unwrap_or(key)
 }
-/// Only actual construction events create Rapid Deployment history; ownership and capture do not.
 pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
     use crate::engine::GameEvent;
     let (actor, plot) = match event {
+        GameEvent::CityFounded { city, .. } if rules.id == crate::content::STOCK_RULESET_ID => {
+            record_city_home_continent(game, *city);
+            return;
+        }
+        // Rapid Deployment records actual construction events.
         GameEvent::ProductionCompleted {
             actor,
             city,

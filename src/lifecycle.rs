@@ -658,9 +658,9 @@ impl CityTransfer {
         } = self;
         let luxury_loss = crate::resources::prepare_city_luxury_loss(rules, game, city);
         let stock = rules.id == crate::content::STOCK_RULESET_ID;
-        let stock_religion = stock
-            .then(|| crate::religion::prepare_stock_transfer_religion(rules, game, city, recipient))
-            .flatten();
+        let mut stock_religion = stock.then(|| {
+            crate::religion::prepare_stock_transfer_religion(rules, game, city, recipient)
+        });
         // The old City Center still counts for its original holder during a transfer.
         crate::systems::retest_domination_after_city_change(game);
         let revived = if revive_recipient {
@@ -718,6 +718,9 @@ impl CityTransfer {
             // The recipient's City Center refresh precedes restoration of inherited districts.
             crate::district_pricing::refresh(rules, game, recipient);
         }
+        if let Some(religion) = &mut stock_religion {
+            religion.begin_placement(game, city);
+        }
         gain_city(game, recipient, city);
         crate::ordinary_content::move_city_policy_slot_grants(
             rules,
@@ -745,27 +748,24 @@ impl CityTransfer {
         crate::capital::city_gained(game, recipient, city);
         let mut donors = BTreeSet::new();
         let inherited_territory = if stock {
-            let inherited =
-                claim_stock_transfer_territory(rules, game, city, recipient, &mut donors, events);
-            // Both secular placement pulses count the replacement city without
-            // its old religion. City Built runs between them.
-            crate::systems::retest_after_city_religion_placement(game, city);
-            Some(inherited)
+            let population = stock_transfer_placement_population(game, city, recipient);
+            game.cities.get_mut(city).unwrap().population = population;
+            crate::religion::on_population_changed(game, city, 0);
+            Some(claim_stock_transfer_territory(
+                rules,
+                game,
+                city,
+                recipient,
+                &mut donors,
+                events,
+            ))
         } else {
             None
         };
         crate::systems::retest_domination_after_city_change(game);
-        if stock {
-            let state = game.cities.get_mut(city).unwrap();
-            let old_population = state.population;
-            if let Some(population) = conquest_population {
-                state.population = population;
-            }
-            if let Some(religion) = stock_religion {
-                religion.restore(game, city, conquest_population.is_some());
-            } else {
-                crate::religion::restore_stock_transferred_followers(game, city, old_population);
-            }
+        if let Some(religion) = stock_religion {
+            crate::geography::record_city_home_continent(game, city);
+            religion.restore(game, city, conquest_population);
         }
         crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
         if !stock {
@@ -832,6 +832,30 @@ impl CityTransfer {
         if revived {
             crate::systems::retest_victory_after_player_change(game, recipient);
         }
+    }
+}
+
+fn stock_transfer_placement_population(game: &Game, city: CityId, recipient: PlayerId) -> u32 {
+    let player = game.players.get(recipient).unwrap();
+    let plot = game.cities.get(city).unwrap().plot;
+    let population = game
+        .world
+        .start_era
+        .city(player.cities.len() == 1)
+        .population;
+    let overseas = crate::geography::city_home_continent(game, recipient)
+        .zip(crate::geography::continent(game, plot))
+        .is_some_and(|(home, site)| home != site);
+    if overseas
+        && crate::environment::golden_dedication(
+            game,
+            recipient,
+            crate::environment::Dedication::HicSuntDracones,
+        )
+    {
+        population + 3
+    } else {
+        population
     }
 }
 
@@ -1198,5 +1222,120 @@ pub(crate) fn remove_district(rules: &Ruleset, game: &mut Game, id: DistrictId) 
             .is_some_and(|city| city.workforce.is_some())
     {
         crate::city_economy::assign_citizens(rules, game, district.city);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        environment::{Age, Dedication, PlayerEra},
+        geography::ContinentId,
+        setup::{GameConfig, StartEra, new_game},
+    };
+
+    #[test]
+    fn stock_first_replacement_city_uses_the_prior_city_home_continent_for_placement() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                tribal_villages: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let [former, recipient] = [0, 1].map(PlayerId);
+        let (home, overseas) = (ContinentId(50), ContinentId(51));
+        let plot = game
+            .board
+            .ids()
+            .find(|&plot| {
+                game.board
+                    .get(plot)
+                    .is_some_and(crate::query::is_passable_land)
+                    && crate::geography::natural_wonder_at(&game, plot).is_none()
+            })
+            .unwrap();
+        let target = insert_city(
+            &mut game,
+            City {
+                owner: former,
+                founder: former,
+                plot,
+                population: 4,
+                territory: [plot].into(),
+                loyalty: 100,
+                ..Default::default()
+            },
+        );
+        game.board.get_mut(plot).unwrap().city = Some(target);
+        game.world.start_era = StartEra::Renaissance;
+        game.systems.geography.continents.insert(plot, overseas);
+        game.systems
+            .geography
+            .continent_names
+            .insert(home, "Previous home".into());
+        game.systems
+            .geography
+            .continent_names
+            .insert(overseas, "New home".into());
+        game.systems
+            .geography
+            .city_home_continents
+            .insert(recipient, Some(home));
+        game.systems
+            .geography
+            .knowledge
+            .entry(recipient)
+            .or_default()
+            .home_continent = Some(home);
+        game.systems.environment.eras.insert(
+            recipient,
+            PlayerEra {
+                age: Age::Golden,
+                dedications: [Dedication::HicSuntDracones].into(),
+                ..Default::default()
+            },
+        );
+
+        let player = game.players.get_mut(recipient).unwrap();
+        player.cities.push(target);
+        assert_eq!(
+            stock_transfer_placement_population(&game, target, recipient),
+            10
+        );
+        game.systems
+            .geography
+            .city_home_continents
+            .insert(recipient, None);
+        assert_eq!(
+            stock_transfer_placement_population(&game, target, recipient),
+            7
+        );
+        game.systems
+            .geography
+            .city_home_continents
+            .insert(recipient, Some(home));
+        game.players.get_mut(recipient).unwrap().cities.clear();
+
+        transfer_city(&rules, &mut game, target, recipient).unwrap();
+
+        assert_eq!(game.cities.get(target).unwrap().population, 4);
+        assert_eq!(
+            crate::geography::city_home_continent(&game, recipient),
+            Some(overseas)
+        );
+        assert_eq!(
+            stock_transfer_placement_population(&game, target, recipient),
+            7
+        );
+        assert_eq!(
+            game.systems.geography.knowledge[&recipient].home_continent,
+            Some(home)
+        );
     }
 }
