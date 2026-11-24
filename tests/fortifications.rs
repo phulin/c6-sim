@@ -2441,7 +2441,7 @@ fn air_targets_district_without_bypassing_protected_military() {
     assert!(s.validate(PlayerId(0), &unitcmd).is_err());
     let cmd = Command::System(SystemCommand::Air(A::Strike {
         unit: a,
-        target: Target::District(d),
+        target: Target::Plot(target_plot),
     }));
     let options = s.player_view().unwrap().air_options(a);
     assert!(options.iter().any(|family| family.choices.contains(&cmd)
