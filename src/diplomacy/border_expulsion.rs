@@ -338,9 +338,12 @@ fn relocate_stock_directional(
         else {
             continue;
         };
-        let Some((plot, _)) = nearest_revealed_landing(game, origin, visitor, origin, |plot| {
-            legal_landing(rules, game, loss, member, plot)
-        }) else {
+        let area_origin = stock_directional_area_origin(rules, game, member, origin);
+        let Some((plot, _)) =
+            nearest_revealed_landing(game, origin, visitor, area_origin, |plot| {
+                legal_landing(rules, game, loss, member, plot)
+            })
+        else {
             events.push(blocked.into());
             continue;
         };
@@ -363,6 +366,58 @@ fn relocate_stock_directional(
     if moved_carrier {
         events.extend(crate::air::reconcile(rules, game));
     }
+}
+
+fn stock_directional_area_origin(
+    rules: &Ruleset,
+    game: &Game,
+    member: UnitId,
+    origin: PlotId,
+) -> PlotId {
+    let definition = game
+        .units
+        .get(member)
+        .and_then(|unit| rules.units.get_kind(&unit.kind));
+    if !definition.is_some_and(|definition| definition.domain == Domain::Sea)
+        || game.board.get(origin).is_some_and(query::is_water)
+    {
+        return origin;
+    }
+
+    // Scan each ring in native order, visiting each corner before its side.
+    const RING_SIDES: [((i32, i32), (i32, i32)); 6] = [
+        ((0, 1), (-1, 0)),
+        ((-1, 0), (1, -1)),
+        ((1, -1), (0, 1)),
+        ((0, -1), (1, 0)),
+        ((1, 0), (-1, 1)),
+        ((-1, 1), (0, -1)),
+    ];
+    let geometry = game.board.geometry();
+    let Some(center) = geometry.hex(origin) else {
+        return origin;
+    };
+    let limit = game.board.width.max(game.board.height).div_ceil(2) as i32;
+    let mut lake = None;
+    for radius in 1..=limit {
+        for ((corner_q, corner_r), (step_q, step_r)) in RING_SIDES {
+            for offset in 0..radius {
+                let Some(plot) = geometry.id_at(Hex {
+                    q: center.q + corner_q * radius + step_q * offset,
+                    r: center.r + corner_r * radius + step_r * offset,
+                }) else {
+                    continue;
+                };
+                if game.board.get(plot).is_some_and(query::is_water) {
+                    if !crate::geography::is_lake(game, plot) {
+                        return plot;
+                    }
+                    lake.get_or_insert(plot);
+                }
+            }
+        }
+    }
+    lake.unwrap_or(origin)
 }
 
 fn nearest<T>(

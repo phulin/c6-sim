@@ -2326,6 +2326,71 @@ fn stock_war_expulsion_prefers_a_revealed_same_area_landing() {
 }
 
 #[test]
+fn stock_war_naval_expulsion_prefers_open_sea_over_a_nearer_lake() {
+    let (rules, mut game) = stock_war_displacement_board(16, 5);
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 35, Some(defender), Terrain::Grassland);
+    city(&mut game, defender, PlotId(35), 1);
+    border_plot(&mut game, 34, None, Terrain::Coast);
+    for plot in 37..=46 {
+        border_plot(&mut game, plot, None, Terrain::Coast);
+    }
+    border_plot(&mut game, 37, Some(defender), Terrain::Coast);
+    border_plot(&mut game, 52, None, Terrain::Coast);
+    let galley = border_unit(&mut game, attacker, 35, "galley");
+    let declaration = Command::DeclareWar {
+        target: defender,
+        casus_belli: CasusBelli::Surprise,
+    };
+
+    let mut nearby_sea = game.clone();
+    nearby_sea
+        .players
+        .get_mut(attacker)
+        .unwrap()
+        .discovered
+        .extend([34, 35, 52].map(PlotId));
+    d::apply_checked(&rules, &mut nearby_sea, attacker, declaration.clone()).unwrap();
+    assert_eq!(nearby_sea.units.get(galley).unwrap().plot, PlotId(52));
+
+    game.players
+        .get_mut(attacker)
+        .unwrap()
+        .discovered
+        .extend([34, 35, 39].map(PlotId));
+    d::apply_checked(&rules, &mut game, attacker, declaration).unwrap();
+    assert_eq!(game.units.get(galley).unwrap().plot, PlotId(34));
+}
+
+#[test]
+fn stock_war_naval_expulsion_uses_native_ring_order_for_lake_fallback() {
+    let (rules, mut game) = stock_war_displacement_board(9, 5);
+    let (attacker, defender) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 22, Some(defender), Terrain::Grassland);
+    city(&mut game, defender, PlotId(22), 1);
+    border_plot(&mut game, 12, None, Terrain::Coast);
+    border_plot(&mut game, 31, None, Terrain::Coast);
+    let galley = border_unit(&mut game, attacker, 22, "galley");
+    game.players
+        .get_mut(attacker)
+        .unwrap()
+        .discovered
+        .extend([12, 22, 31].map(PlotId));
+
+    d::apply_checked(
+        &rules,
+        &mut game,
+        attacker,
+        Command::DeclareWar {
+            target: defender,
+            casus_belli: CasusBelli::Surprise,
+        },
+    )
+    .unwrap();
+    assert_eq!(game.units.get(galley).unwrap().plot, PlotId(31));
+}
+
+#[test]
 fn stock_war_expulsion_processes_reused_owner_slots_before_later_slots() {
     let (rules, mut game) = stock_war_displacement_board(8, 3);
     let (attacker, defender) = (PlayerId(0), PlayerId(1));
