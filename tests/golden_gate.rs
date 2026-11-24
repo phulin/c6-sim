@@ -908,7 +908,17 @@ fn hidden_foreign_layout_does_not_admit_a_guessed_nonembarking_move() {
         .at_war = true;
     game.players.get_mut(actor).unwrap().technologies.clear();
     let unit = add_unit(&mut game, actor, "warrior", ends[0], false);
+    let coast = at(&game, plot, 1);
+    let embarked = add_unit(&mut game, actor, "warrior", coast, true);
     visibility::refresh_visibility(&rules, &mut game);
+    let visible = Simulator {
+        rules: Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    assert_eq!(
+        visible.player_view().unwrap().plan_move_to(embarked, plot),
+        Some(vec![plot])
+    );
     game.players.get_mut(actor).unwrap().visible.remove(&plot);
     let mut without = game.clone();
     production::wonder_site_removed(&rules, &mut without, plot);
@@ -919,6 +929,10 @@ fn hidden_foreign_layout_does_not_admit_a_guessed_nonembarking_move() {
             rules: Arc::new(rules.clone()),
             game: candidate,
         };
+        assert_eq!(
+            sim.player_view().unwrap().plan_move_to(embarked, plot),
+            None
+        );
         errors.push(sim.execute(actor, command.clone()).unwrap_err().to_string());
     }
     assert_eq!(errors[0], errors[1]);

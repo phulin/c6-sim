@@ -8,7 +8,7 @@ use crate::{
     query::{
         Landing,
         movement::{
-            self, RouteMemberFacts, TransitBudget,
+            self, RouteEdgeFacts, RouteMemberFacts, TransitBudget,
             observed::{Facts, Occupant},
         },
     },
@@ -360,18 +360,19 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         let mut landing = Landing::Open;
         let mut cost: Option<movement::StepCost> = None;
         let mut embarked = 0;
+        let edge_facts = RouteEdgeFacts::new(rules, facts, members[0].1.plot, to, tile);
         for (index, ((_, member), member_facts)) in
             members.iter().zip(&self.member_facts).enumerate()
         {
             let member_landing =
-                member_facts.landing(rules, facts, member, to, (published, assault), |test| {
+                member_facts.landing(&edge_facts, member, (published, assault), |test| {
                     occupants.iter().copied().any(test)
                 });
             landing = landing.combine(member_landing);
             if landing == Landing::Blocked {
                 return None;
             }
-            let (edge_cost, state) = member_facts.step(rules, facts, member, edge)?;
+            let (edge_cost, state) = member_facts.step(&edge_facts, member, edge)?;
             cost = Some(cost.map_or(edge_cost, |cost| cost.combine(edge_cost)));
             embarked |= u8::from(state) << index;
         }

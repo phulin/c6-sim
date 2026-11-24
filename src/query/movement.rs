@@ -1910,19 +1910,12 @@ fn fact_member_landing<'a>(
     rules: &Ruleset,
     facts: Facts<'a>,
     (id, unit, def): (UnitId, &Unit, &UnitDef),
-    plot: PlotId,
+    (plot, tile, bridge): (PlotId, &'a Plot, crate::bridges::Step),
     (published, assault): (bool, bool),
     capabilities: impl FnOnce() -> Option<super::MovementCapabilities>,
     occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
 ) -> Landing {
-    if facts.cliff(rules, unit, plot) {
-        return Landing::Blocked;
-    }
-    let Some(tile) = facts.tile(plot) else {
-        return Landing::Open;
-    };
     let water = super::is_water(tile);
-    let bridge = facts.bridge_step(rules, unit.plot, plot);
     // Ordinary land entry only needs capabilities for an Archaeologist's
     // closed-border exception.
     let caps = (def.domain == Domain::Sea
@@ -2026,10 +2019,23 @@ fn fact_step_cost(
     adjacent: bool,
     tunnel: impl Fn() -> bool,
 ) -> Option<StepCost> {
+    fact_step_cost_with_terrain(rules, facts, (id, unit, profile), adjacent, tunnel, || {
+        fact_step_terrain(rules, facts, unit, to, profile)
+    })
+}
+
+fn fact_step_cost_with_terrain<'a>(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    (id, unit, profile): (UnitId, &Unit, MovementCostProfile),
+    adjacent: bool,
+    tunnel: impl Fn() -> bool,
+    terrain: impl FnOnce() -> Option<StepTerrain<'a>>,
+) -> Option<StepCost> {
     if !adjacent && tunnel() {
         return Some(StepCost::tunnel(false));
     }
-    let step = fact_step_terrain(rules, facts, unit, to, profile)?;
+    let step = terrain()?;
     let pricing = StepPricing::for_unit(rules, facts.game, id);
     let mut ordinary = step_cost(unit, profile, &step, pricing, false);
     if adjacent && matches!(pricing, StepPricing::StockFormation { .. }) {
@@ -2105,6 +2111,69 @@ pub(crate) struct RouteEdge {
     pub tunnel: bool,
 }
 
+/// Disclosed terrain shared by the projected members traversing one route edge.
+pub(crate) struct RouteEdgeFacts<'a, 'r> {
+    rules: &'r Ruleset,
+    facts: Facts<'a>,
+    from: PlotId,
+    to: PlotId,
+    destination: &'a Plot,
+    source: OnceCell<Option<&'a Plot>>,
+    bridge: OnceCell<crate::bridges::Step>,
+}
+
+impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
+    pub(crate) fn new(
+        rules: &'r Ruleset,
+        facts: Facts<'a>,
+        from: PlotId,
+        to: PlotId,
+        destination: &'a Plot,
+    ) -> Self {
+        Self {
+            rules,
+            facts,
+            from,
+            to,
+            destination,
+            source: OnceCell::new(),
+            bridge: OnceCell::new(),
+        }
+    }
+
+    fn source(&self) -> Option<&'a Plot> {
+        *self.source.get_or_init(|| self.facts.tile(self.from))
+    }
+
+    fn bridge(&self) -> crate::bridges::Step {
+        *self.bridge.get_or_init(|| {
+            self.facts.bridge_step_with_tiles(
+                self.rules,
+                (self.from, self.source()),
+                (self.to, self.destination),
+            )
+        })
+    }
+
+    fn terrain(&self, profile: MovementCostProfile) -> Option<StepTerrain<'a>> {
+        let from = self.source()?;
+        Some(StepTerrain {
+            from,
+            to: self.destination,
+            // Both remembered endpoints are present.
+            river_crossing: self.facts.game.board.is_river_crossing(self.from, self.to),
+            natural_wonder: self.facts.wonder(self.to),
+            embark_facility: self.facts.embark_facility(self.from)
+                || self.facts.embark_facility(self.to),
+            bridge: if profile.land_transition {
+                self.bridge()
+            } else {
+                crate::bridges::Step::default()
+            },
+        })
+    }
+}
+
 /// Facts derived from the fixed game and rules during a route search.
 /// The unit passed to each edge query carries the projected plot and embarkation.
 pub(crate) struct RouteMemberFacts<'r> {
@@ -2133,18 +2202,22 @@ impl<'r> RouteMemberFacts<'r> {
 
     pub(crate) fn landing<'a>(
         &self,
-        rules: &Ruleset,
-        facts: Facts<'a>,
+        edge: &RouteEdgeFacts<'a, '_>,
         unit: &Unit,
-        plot: PlotId,
         flags: (bool, bool),
         occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
     ) -> Landing {
+        let (rules, facts, to) = (edge.rules, edge.facts, edge.to);
+        if facts.cliff_with(rules, unit, to, || {
+            (edge.source(), Some(edge.destination), edge.bridge())
+        }) {
+            return Landing::Blocked;
+        }
         fact_member_landing(
             rules,
             facts,
             (self.id, unit, self.definition),
-            plot,
+            (to, edge.destination, edge.bridge()),
             flags,
             || {
                 *self
@@ -2159,20 +2232,26 @@ impl<'r> RouteMemberFacts<'r> {
     /// still handles actual movement admission and Zone of Control.
     pub(crate) fn step(
         &self,
-        rules: &Ruleset,
-        facts: Facts<'_>,
+        edge_facts: &RouteEdgeFacts<'_, '_>,
         unit: &Unit,
         RouteEdge {
-            to,
-            adjacent,
-            tunnel,
+            adjacent, tunnel, ..
         }: RouteEdge,
     ) -> Option<(StepCost, bool)> {
+        let (rules, facts) = (edge_facts.rules, edge_facts.facts);
         let profile = (*self.profile.get_or_init(|| facts.profile(rules, self.id)))?;
-        let cost = fact_step_cost(rules, facts, (self.id, unit, profile), to, adjacent, || {
-            tunnel
-        })?;
-        let embarked = fact_embarked_after_for_domain(rules, facts, unit, self.domain(), to)?;
+        let cost = fact_step_cost_with_terrain(
+            rules,
+            facts,
+            (self.id, unit, profile),
+            adjacent,
+            || tunnel,
+            || edge_facts.terrain(profile),
+        )?;
+        let embarked = self.domain() == Domain::Land
+            && edge_facts
+                .bridge()
+                .land_arrives_embarked(unit.embarked, super::is_water(edge_facts.destination));
         Some((cost, embarked))
     }
 }
@@ -2429,16 +2508,20 @@ impl<'a> StepQuery<'a, '_> {
                             .get(unit.kind.as_str())
                             .is_some_and(|definition| definition.domain == Domain::Land)
                     || crate::unit_orders::route_definition(self.rules, unit).is_none_or(|def| {
-                        !fact_member_landing(
-                            self.rules,
-                            self.facts,
-                            (member, unit, def),
-                            to,
-                            (self.published, false),
-                            || self.facts.capabilities(self.rules, member),
-                            &occupants,
-                        )
-                        .can_stop()
+                        self.facts.cliff(self.rules, unit, to)
+                            || self.facts.tile(to).is_some_and(|tile| {
+                                let bridge = self.facts.bridge_step(self.rules, unit.plot, to);
+                                !fact_member_landing(
+                                    self.rules,
+                                    self.facts,
+                                    (member, unit, def),
+                                    (to, tile, bridge),
+                                    (self.published, false),
+                                    || self.facts.capabilities(self.rules, member),
+                                    &occupants,
+                                )
+                                .can_stop()
+                            })
                     })
             })
         }) {

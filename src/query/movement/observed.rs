@@ -106,6 +106,28 @@ impl<'a> Facts<'a> {
         crate::bridges::known_step(rules, self.game, self.actor, from, to)
     }
 
+    pub(super) fn bridge_step_with_tiles(
+        self,
+        rules: &Ruleset,
+        (from, source): (PlotId, Option<&'a Plot>),
+        (to, destination): (PlotId, &'a Plot),
+    ) -> crate::bridges::Step {
+        let tile = |plot| {
+            if plot == from {
+                source
+            } else {
+                Some(destination)
+            }
+        };
+        crate::bridges::disclosed_step(rules, self.game.board.geometry(), from, to, tile, |plot| {
+            let tile = tile(plot)?;
+            if tile.terrain != Terrain::Coast || tile.wonder.is_none() {
+                return None;
+            }
+            self.wonder_site(plot)
+        })
+    }
+
     pub fn naval_passage(self, rules: &Ruleset, plot: PlotId) -> bool {
         let Some(tile) = self.tile(plot) else {
             return false;
@@ -145,18 +167,37 @@ impl<'a> Facts<'a> {
     }
 
     pub fn cliff(self, rules: &Ruleset, unit: &Unit, to: PlotId) -> bool {
+        self.cliff_with(rules, unit, to, || {
+            (
+                self.tile(unit.plot),
+                self.tile(to),
+                self.bridge_step(rules, unit.plot, to),
+            )
+        })
+    }
+
+    pub(super) fn cliff_with(
+        self,
+        rules: &Ruleset,
+        unit: &Unit,
+        to: PlotId,
+        edge: impl FnOnce() -> (Option<&'a Plot>, Option<&'a Plot>, crate::bridges::Step),
+    ) -> bool {
         let Self { game, player, .. } = self;
         let from = unit.plot;
         player.known_cliff_edges.get(&crate::cliffs::edge(from, to)) == Some(&true)
             && crate::cliffs::land_shore_checks(rules, unit)
-            && crate::cliffs::shore_blocked(
-                game,
-                unit.owner,
-                (from, to),
-                (self.tile(from), self.tile(to)),
-                self.bridge_step(rules, from, to),
-                unit.embarked,
-            )
+            && {
+                let (source, destination, bridge) = edge();
+                crate::cliffs::shore_blocked(
+                    game,
+                    unit.owner,
+                    (from, to),
+                    (source, destination),
+                    bridge,
+                    unit.embarked,
+                )
+            }
     }
 
     pub fn embark_facility(self, plot: PlotId) -> bool {
