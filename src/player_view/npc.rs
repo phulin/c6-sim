@@ -76,11 +76,14 @@ impl PlayerView<'_> {
         if self.player.gold.cents() <= 0 && self.player.faith.hundredths() <= 0 {
             return Vec::new();
         }
-        let construction = self.construction();
         let mut cities: Vec<_> = self.owned_cities().map(|(city, _)| city).collect();
+        if cities.is_empty() {
+            return Vec::new();
+        }
         cities.sort_unstable();
+        let construction = self.construction();
         let categories = [Units, Buildings, Districts]
-            .map(|category| (category, construction.content_for_category(category)));
+            .map(|category| (category, construction.content_for_purchase(category)));
         let mut commands = Vec::new();
         for city in cities {
             let Ok(local) = construction.city(city) else {
