@@ -159,6 +159,7 @@ fn civilian(rules: &Ruleset, u: &Unit) -> bool {
         .is_some_and(|d| d.class == UnitClass::Civilian)
 }
 mod escorts;
+pub(crate) use escorts::Plan as EscortPlan;
 pub(crate) use escorts::{
     EscortGroup, active_group as active_escort, compatible_members as compatible_escort_members,
     group_from as escort_group_from, lends_movement as grants_escort_movement,
@@ -208,23 +209,15 @@ pub(crate) fn apply_trade_plunder(
     events
 }
 
-fn prepare_escort_link(
+pub(crate) fn prepare_escort(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     command: &Command,
-) -> Option<escorts::Link> {
-    let (unit, target, legacy) = match *command {
-        Command::LinkEscort { military, civilian } => (military, civilian, true),
-        Command::LinkEscortFrom { unit, target } => (unit, target, false),
-        _ => return None,
-    };
-    let link = escorts::Link::prepare(rules, &game.systems.tactics.units, unit, target, |id| {
-        game.units.get(id).filter(|unit| {
-            unit.owner == actor && unit.hp > 0 && !crate::trade::is_active_trader(game, id)
-        })
-    })?;
-    (!legacy || link.matches_legacy(unit, target)).then_some(link)
+) -> Result<EscortPlan, String> {
+    command_player(game, actor)?;
+    EscortPlan::prepare(rules, game, actor, command)
+        .ok_or_else(|| "tactical prerequisites unmet".into())
 }
 
 pub fn validate(
@@ -276,10 +269,9 @@ pub fn validate(
         Command::FormFormation { unit, other } => {
             FormationPlan::prepare(rules, game, actor, p, *unit, *other).is_some()
         }
-        Command::LinkEscort { .. } | Command::LinkEscortFrom { .. } => {
-            prepare_escort_link(rules, game, actor, cmd).is_some()
-        }
-        Command::UnlinkEscort { unit } => own(*unit).is_some() && is_escorted(game, *unit),
+        Command::LinkEscort { .. }
+        | Command::LinkEscortFrom { .. }
+        | Command::UnlinkEscort { .. } => EscortPlan::prepare(rules, game, actor, cmd).is_some(),
         Command::Promote { unit, promotion } => {
             promotions::prepare_for_player(rules, game, actor, p, *unit, promotion).is_some()
         }
@@ -331,6 +323,15 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     }
     if let Command::FormFormation { unit, other } = cmd {
         return match prepare_formation(rules, game, actor, unit, other) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![error],
+        };
+    }
+    if matches!(
+        cmd,
+        Command::LinkEscort { .. } | Command::LinkEscortFrom { .. } | Command::UnlinkEscort { .. }
+    ) {
+        return match prepare_escort(rules, game, actor, &cmd) {
             Ok(plan) => plan.apply(rules, game),
             Err(error) => vec![error],
         };
@@ -389,21 +390,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             unreachable!("defensive strikes use a prepared action")
         }
         Command::FormFormation { .. } => unreachable!("formation merges use a prepared action"),
-        Command::LinkEscort { .. } | Command::LinkEscortFrom { .. } => {
-            prepare_escort_link(rules, game, actor, &cmd)
-                .expect("validated escort link")
-                .apply(rules, game);
-        }
-        Command::UnlinkEscort { unit } => {
-            if rules.id == crate::content::STOCK_RULESET_ID {
-                escorts::unlink(rules, game, unit);
-            } else {
-                let members: Vec<_> = movement_participants(game, unit).collect();
-                for member in members {
-                    game.units.get_mut(member).unwrap().standing_order = StandingOrder::None;
-                }
-                detach_unit(rules, game, unit);
-            }
+        Command::LinkEscort { .. }
+        | Command::LinkEscortFrom { .. }
+        | Command::UnlinkEscort { .. } => {
+            unreachable!("escort orders use a prepared action")
         }
         Command::Promote { .. } => unreachable!("unit promotions use a prepared action"),
     }

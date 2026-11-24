@@ -120,6 +120,7 @@ pub(super) enum PreparedAction<'r, C> {
     CaptureCivilian(crate::tactics::CivilianCapturePlan),
     Infrastructure(crate::tactics::InfrastructurePlan),
     FormFormation(crate::tactics::FormationPlan),
+    Escort(crate::tactics::EscortPlan),
     Promote(crate::tactics::PromotionPlan),
     Engineer(crate::tactics::EngineerPlan),
     DiplomaticOfferProposal {
@@ -743,6 +744,14 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         })) => {
             return crate::tactics::prepare_formation(rules, game, actor, *unit, *other)
                 .map(PreparedAction::FormFormation);
+        }
+        Command::System(SystemCommand::Tactics(
+            cmd @ (crate::tactics::Command::LinkEscort { .. }
+            | crate::tactics::Command::LinkEscortFrom { .. }
+            | crate::tactics::Command::UnlinkEscort { .. }),
+        )) => {
+            return crate::tactics::prepare_escort(rules, game, actor, cmd)
+                .map(PreparedAction::Escort);
         }
         Command::System(SystemCommand::Tactics(crate::tactics::Command::Engineer {
             unit,
@@ -1413,6 +1422,9 @@ pub(super) fn apply(
         PreparedAction::FormFormation(plan) => {
             events.extend(plan.apply(rules, game));
         }
+        PreparedAction::Escort(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
         PreparedAction::Promote(plan) => {
             events.extend(plan.apply(rules, game));
         }
@@ -1694,6 +1706,13 @@ fn apply_legacy(
         Command::PromoteUnit { .. } => unreachable!("implicit unit promotions are rejected"),
         Command::System(SystemCommand::Tactics(crate::tactics::Command::Promote { .. })) => {
             unreachable!("unit promotions use a prepared action")
+        }
+        Command::System(SystemCommand::Tactics(
+            crate::tactics::Command::LinkEscort { .. }
+            | crate::tactics::Command::LinkEscortFrom { .. }
+            | crate::tactics::Command::UnlinkEscort { .. },
+        )) => {
+            unreachable!("escort orders use a prepared action")
         }
         Command::ImproveTile { .. }
         | Command::RepairTile { .. }

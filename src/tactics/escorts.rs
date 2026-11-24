@@ -1,8 +1,8 @@
-use super::{UnitTactics, has, military};
+use super::{Command, UnitTactics, has, military};
 use crate::{
     MovementPoints,
     content::STOCK_RULESET_ID,
-    ids::{PlotId, UnitId},
+    ids::{PlayerId, PlotId, UnitId},
     model::{Game, StandingOrder, Unit},
     rules::{Domain, Ruleset, UnitClass},
 };
@@ -335,6 +335,71 @@ impl Link {
 
     pub(super) fn matches_legacy(&self, military: UnitId, civilian: UnitId) -> bool {
         self.anchor == military && self.newcomer == civilian
+    }
+}
+
+pub(crate) struct Plan(Order);
+
+enum Order {
+    Link(Link),
+    Unlink {
+        unit: UnitId,
+        clear_orders: Option<Vec<UnitId>>,
+    },
+}
+
+impl Plan {
+    pub(super) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        command: &Command,
+    ) -> Option<Self> {
+        let own = |id| {
+            game.units
+                .get(id)
+                .filter(|unit| unit.owner == actor && unit.hp > 0)
+        };
+        let (unit, target, requires_anchor) = match *command {
+            Command::LinkEscort { military, civilian } => (military, civilian, true),
+            Command::LinkEscortFrom { unit, target } => (unit, target, false),
+            Command::UnlinkEscort { unit } => {
+                own(unit)?;
+                return linked(game, unit).then(|| {
+                    Self(Order::Unlink {
+                        unit,
+                        clear_orders: (rules.id != STOCK_RULESET_ID)
+                            .then(|| participants(game, unit).collect()),
+                    })
+                });
+            }
+            _ => return None,
+        };
+        let link = Link::prepare(rules, &game.systems.tactics.units, unit, target, |id| {
+            own(id).filter(|_| !crate::trade::is_active_trader(game, id))
+        })?;
+        (!requires_anchor || link.matches_legacy(unit, target)).then_some(Self(Order::Link(link)))
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        match self.0 {
+            Order::Link(link) => link.apply(rules, game),
+            Order::Unlink {
+                unit,
+                clear_orders: None,
+            } => unlink(rules, game, unit),
+            Order::Unlink {
+                unit,
+                clear_orders: Some(members),
+            } => {
+                for member in members {
+                    game.units.get_mut(member).unwrap().standing_order = StandingOrder::None;
+                }
+                detach_unit(rules, game, unit);
+            }
+        }
+        super::cleanup(game);
+        vec!["tactical action completed".into()]
     }
 }
 

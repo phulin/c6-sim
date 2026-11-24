@@ -186,7 +186,17 @@ fn authored_escort_mobility_keeps_the_existing_copied_allowance() {
         s.game.units.get(civilian).unwrap().movement,
         Mp::from_whole(4)
     );
-    order(&mut s, Tactical::UnlinkEscort { unit: civilian });
+    s.game.units.get_mut(provider).unwrap().standing_order = StandingOrder::Hold;
+    let command = Command::System(SystemCommand::Tactics(Tactical::UnlinkEscort {
+        unit: civilian,
+    }));
+    let report = s.execute(PlayerId(0), command).unwrap();
+    assert_eq!(report.events, ["tactical action completed"]);
+    assert!(report.movement.is_none());
+    assert_eq!(
+        s.game.units.get(provider).unwrap().standing_order,
+        StandingOrder::None
+    );
     assert_eq!(
         s.game.units.get(civilian).unwrap().movement,
         Mp::from_whole(2)
@@ -920,6 +930,67 @@ fn snapshot_rejects_an_escort_roster_with_a_duplicate_companion() {
         .unwrap();
     assert!(matches!(error, c6_sim::engine::Error::Snapshot(message)
         if message.contains("invalid reciprocal escort roster")));
+}
+
+#[test]
+fn escort_commands_preserve_link_direction_and_reject_repeated_orders() {
+    let mut s = fixture(false);
+    let actor = PlayerId(0);
+    let military = add(&mut s, "warrior", Mp::ZERO);
+    let civilian = add(&mut s, "builder", Mp::ZERO);
+    let legacy = Command::System(SystemCommand::Tactics(Tactical::LinkEscort {
+        military: civilian,
+        civilian: military,
+    }));
+    let rejects = |s: &mut Simulator, command: Command| {
+        let snapshot = s.snapshot_json().unwrap();
+        assert!(matches!(
+            s.validate(actor, &command),
+            Err(c6_sim::engine::Error::Invalid(message))
+                if message == "tactical prerequisites unmet"
+        ));
+        assert!(matches!(
+            s.execute(actor, command),
+            Err(c6_sim::engine::Error::Invalid(message))
+                if message == "tactical prerequisites unmet"
+        ));
+        assert_eq!(s.snapshot_json().unwrap(), snapshot);
+    };
+    rejects(&mut s, legacy);
+
+    let unlink = Command::System(SystemCommand::Tactics(Tactical::UnlinkEscort {
+        unit: military,
+    }));
+    rejects(&mut s, unlink.clone());
+
+    let link = Command::System(SystemCommand::Tactics(Tactical::LinkEscortFrom {
+        unit: civilian,
+        target: military,
+    }));
+    assert!(s.player_view().unwrap().allows(&link).unwrap());
+    s.validate(actor, &link).unwrap();
+    let report = s.execute(actor, link.clone()).unwrap();
+    assert_eq!(report.events, ["tactical action completed"]);
+    assert!(report.movement.is_none());
+    assert_eq!(
+        tactics::escort_members(&s.game, military),
+        [civilian, military]
+    );
+    rejects(&mut s, link);
+    assert!(s.player_view().unwrap().allows(&unlink).unwrap());
+    s.execute(actor, unlink.clone()).unwrap();
+    rejects(&mut s, unlink);
+
+    let explicit = Command::System(SystemCommand::Tactics(Tactical::LinkEscortFrom {
+        unit: military,
+        target: civilian,
+    }));
+    s.validate(actor, &explicit).unwrap();
+    s.execute(actor, explicit).unwrap();
+    assert_eq!(
+        tactics::escort_members(&s.game, military),
+        [military, civilian]
+    );
 }
 
 #[test]
