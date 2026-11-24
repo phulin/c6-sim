@@ -15,10 +15,10 @@ const OTHER: PlayerId = PlayerId(1);
 const ISSUER: PlayerId = PlayerId(2);
 
 fn fixture() -> Simulator {
-    fixture_with_city_states(1)
+    fixture_with_issuer(1, ISSUER)
 }
 
-fn fixture_with_city_states(city_states: u32) -> Simulator {
+fn fixture_with_issuer(city_states: u32, issuer: PlayerId) -> Simulator {
     let rules = stock_ruleset();
     let mut game = new_game(
         &rules,
@@ -30,18 +30,28 @@ fn fixture_with_city_states(city_states: u32) -> Simulator {
         },
     )
     .unwrap();
-    for a in [MAJOR, OTHER, ISSUER] {
-        for b in [MAJOR, OTHER, ISSUER] {
+    // The manual quest contracts start after contact, without first-meet rewards or quests.
+    for a in [MAJOR, OTHER, issuer] {
+        for b in [MAJOR, OTHER, issuer] {
             if a != b {
                 game.players.get_mut(a).unwrap().met.insert(b);
             }
         }
     }
-    game.active_player = ISSUER;
-    Simulator {
+    game.active_player = issuer;
+    let (settler, _) = game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == issuer && unit.kind == "settler")
+        .expect("city-state starting Settler");
+    let name = game.players.get(issuer).unwrap().name.clone();
+    let mut sim = Simulator {
         rules: rules.into(),
         game,
-    }
+    };
+    sim.execute(issuer, Command::FoundCity { settler, name })
+        .unwrap();
+    sim
 }
 
 fn issue(target: PlayerId, quest: Quest) -> Command {
@@ -164,8 +174,8 @@ fn stale_offer_cannot_replace_a_pending_quest() {
 
 #[test]
 fn quest_issue_backfills_the_issuer_at_its_roster_position() {
-    let mut sim = fixture_with_city_states(2);
     let issuer = PlayerId(3);
+    let mut sim = fixture_with_issuer(2, issuer);
     for actor in [ISSUER, issuer] {
         let p = sim.game.players.get_mut(actor).unwrap();
         p.name = "Legacy City-State".into();
@@ -173,7 +183,6 @@ fn quest_issue_backfills_the_issuer_at_its_roster_position() {
         p.met.insert(MAJOR);
         sim.game.systems.diplomacy.city_states.remove(&actor);
     }
-    sim.game.active_player = issuer;
     let quest = Quest::TrainUnit("archer".into());
     sim.execute(issuer, issue(MAJOR, quest.clone())).unwrap();
 
