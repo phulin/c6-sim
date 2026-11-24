@@ -101,15 +101,15 @@ impl FromStr for SeaLevel {
     }
 }
 
-pub(super) struct StockPangaea {
+pub(super) struct StockMap {
     pub land: Vec<bool>,
-    pub temperature: super::Temperature,
+    pub temperature: Temperature,
     pub continent_stamps: Vec<ContinentStamp>,
     pub volcanoes: Vec<PlotId>,
-    pub duel_geography: Option<DuelPangaeaGeography>,
+    pub geography: Option<StockGeography>,
 }
 
-pub(super) struct DuelPangaeaGeography {
+pub(super) struct StockGeography {
     pub ice_melt_phases: BTreeMap<PlotId, u8>,
     pub natural_wonders: Option<BTreeMap<WonderId, WonderInstance>>,
 }
@@ -126,33 +126,26 @@ fn has_stock_dimensions(board: &Board, size: MapSize) -> bool {
     board.wrap_x && (board.width, board.height) == dimensions
 }
 
-pub(super) fn generate_stock_pangaea(
+pub(super) fn generate_stock_map(
     board: &mut Board,
     config: &GameConfig,
     stock_rules: bool,
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
-) -> Option<StockPangaea> {
-    if stock_rules && config.map_profile == MapProfile::Pangaea {
-        stock_pangaea::generate(board, config, wonder_pool)
-    } else {
-        None
-    }
-}
-
-pub(super) fn generate_stock_continents(
-    board: &mut Board,
-    config: &GameConfig,
-    stock_rules: bool,
-) -> Option<(Vec<bool>, Temperature)> {
-    if !stock_rules
-        || config.map_profile != MapProfile::Continents
-        || !has_stock_dimensions(board, config.map_size)
-    {
+) -> Option<StockMap> {
+    if !stock_rules || !has_stock_dimensions(board, config.map_size) {
         return None;
     }
     let mut rng = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
-    let (stage, _) = stock_continents::generate_base_terrain(board, &mut rng, config);
-    Some((stage.land, stage.temperature))
+    match config.map_profile {
+        MapProfile::Pangaea => Some(stock_pangaea::generate(
+            board,
+            config,
+            wonder_pool,
+            &mut rng,
+        )),
+        MapProfile::Continents => Some(stock_continents::generate(board, config, &mut rng)),
+        _ => None,
+    }
 }
 
 pub(super) fn generate_land_mask(board: &Board, rng: &mut Rng, config: &GameConfig) -> Vec<bool> {

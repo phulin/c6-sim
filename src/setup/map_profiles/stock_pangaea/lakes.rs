@@ -9,6 +9,7 @@ use crate::{
 // Native clockwise compass order is NE, E, SE, SW, W, NW.
 const LAKE_DIRECTIONS: [usize; 6] = [5, 0, 1, 2, 3, 4];
 
+#[cfg(test)]
 pub(super) fn place_duel_lakes(board: &mut Board, volcanoes: &[PlotId], rng: &mut Rng) {
     // Pangaea rounds 1.5 times the map size's continent count up. Duel has one continent.
     place(board, volcanoes, 2, rng);

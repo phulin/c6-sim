@@ -627,47 +627,37 @@ pub fn new_game_with_roster(
     let wrap_x = !inland_sea && config.map_profile != MapProfile::TiltedAxis;
     let mut board = Board::new(config.width, config.height, wrap_x, Plot::default());
     let stock_rules = rules.id == crate::content::STOCK_RULESET_ID;
-    let stock_pangaea = map_profiles::generate_stock_pangaea(
+    let stock_map = map_profiles::generate_stock_map(
         &mut board,
         &config,
         stock_rules,
         natural_wonders.as_ref(),
     );
-    let stock_continents =
-        map_profiles::generate_stock_continents(&mut board, &config, stock_rules);
-    let has_stock_coast = stock_pangaea.is_some() || stock_continents.is_some();
-    let (mask, snow_line, continent_stamps, volcanoes, duel_geography) =
-        if let Some(pangaea) = stock_pangaea {
-            let snow_line = pangaea.duel_geography.is_none().then(|| {
+    let has_stock_coast = stock_map.is_some();
+    let (mask, snow_line, continent_stamps, volcanoes, stock_geography) =
+        if let Some(stock_map) = stock_map {
+            let snow_line = stock_map.geography.is_none().then(|| {
                 map_options::place_vegetation_on_stock_terrain(
                     &mut board,
                     &config,
-                    pangaea.temperature,
+                    stock_map.temperature,
                     &mut rng.map,
                 )
             });
             (
-                pangaea.land,
+                stock_map.land,
                 snow_line,
-                Some(pangaea.continent_stamps),
-                Some(pangaea.volcanoes),
-                pangaea.duel_geography,
+                Some(stock_map.continent_stamps),
+                Some(stock_map.volcanoes),
+                stock_map.geography,
             )
-        } else if let Some((land, temperature)) = stock_continents {
-            let snow_line = map_options::place_vegetation_on_stock_terrain(
-                &mut board,
-                &config,
-                temperature,
-                &mut rng.map,
-            );
-            (land, Some(snow_line), None, None, None)
         } else {
             let mask = map_profiles::generate_land_mask(&board, &mut rng.map, &config);
             let snow_line = map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
             (mask, Some(snow_line), None, None, None)
         };
-    let has_stock_duel_geography = duel_geography.is_some();
-    let (ice_melt_phases, generated_wonders) = duel_geography
+    let has_stock_geography = stock_geography.is_some();
+    let (ice_melt_phases, generated_wonders) = stock_geography
         .map(|geography| (Some(geography.ice_melt_phases), geography.natural_wonders))
         .unwrap_or_default();
     let has_generated_wonders = generated_wonders.is_some();
@@ -691,7 +681,7 @@ pub fn new_game_with_roster(
         {
             board.get_mut(id).unwrap().terrain = Terrain::Coast;
         }
-        if !has_stock_duel_geography
+        if !has_stock_geography
             && crate::query::is_passable_land(board.get(id).unwrap())
             && rng.map.below(100).unwrap() < 9
         {
@@ -703,7 +693,7 @@ pub fn new_game_with_roster(
         // Independent map profile: ordinary reefs on 12% of coast plots within
         // 55 degrees of the equator. Generated before resource eligibility checks.
         let tile = board.get(id).unwrap();
-        if !has_stock_duel_geography
+        if !has_stock_geography
             && tile.terrain == Terrain::Coast
             && tile.feature.is_none()
             && projection.reef_latitude(id) <= 61
@@ -787,7 +777,7 @@ pub fn new_game_with_roster(
             .map(|wonders| (wonders, config.start_position)),
     )?;
     start_positions::balance_land_starts(&mut board, rules, &starts, wonders_on_map);
-    let start_banks = if has_stock_duel_geography {
+    let start_banks = if has_stock_geography {
         BTreeSet::new()
     } else {
         crate::cliffs::generate(&mut board, &mut rng.map);
@@ -1120,7 +1110,7 @@ pub fn new_game_with_roster(
     if config.tribal_villages {
         crate::npc::seed_villages(&mut game, &starts, config.major_players as usize);
     }
-    if !has_stock_duel_geography {
+    if !has_stock_geography {
         seed_floodplains(&mut game, &starts, &start_banks, &river_edges);
     }
     let wonders_on_map = if has_generated_wonders {

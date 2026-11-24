@@ -332,6 +332,64 @@ mod tests {
     }
 
     #[test]
+    fn standard_continents_ice_and_ordinary_features_match_stock() {
+        use crate::setup::map_profiles::stock_continents::generate_through_rivers;
+
+        let config = GameConfig {
+            seed: 591941,
+            map_seed: Some(917431),
+            width: 84,
+            height: 54,
+            ..GameConfig::default()
+        };
+        let mut board = board(config.width, config.height, Terrain::Grassland);
+        let mut rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        let stage = generate_through_rivers(&mut board, &mut rng, &config);
+        lakes::place(&mut board, &stage.volcanoes, 4, &mut rng);
+        floodplains::generate(&mut board);
+        assert_eq!(rng.state, 0x53a151e1);
+
+        let mut ice_draws = 0;
+        let phases = place_ice(&mut board, || {
+            ice_draws += 1;
+            rng.native_below(100)
+        });
+        let count = |board: &Board, feature| {
+            board
+                .plots
+                .iter()
+                .filter(|tile| tile.feature == Some(feature))
+                .count()
+        };
+        let phase_counts = std::array::from_fn(|i| {
+            phases
+                .values()
+                .filter(|&&phase| phase == i as u8 + 1)
+                .count()
+        });
+        assert_eq!(
+            (
+                rng.state,
+                ice_draws,
+                count(&board, Feature::Ice),
+                phase_counts
+            ),
+            (0xd377c97d, 1700, 975, [107, 99, 107, 116, 143, 146, 138])
+        );
+        assert_eq!(count(&board, Feature::Ice) - phases.len(), 119);
+
+        place_reef_and_vegetation(&mut board, config.rainfall, &mut rng);
+        let counts = [
+            Feature::Woods,
+            Feature::Rainforest,
+            Feature::Marsh,
+            Feature::Reef,
+        ]
+        .map(|feature| count(&board, feature));
+        assert_eq!((rng.state, counts), (0x32704776, [224, 145, 36, 35]));
+    }
+
+    #[test]
     fn polar_ice_draws_once_per_candidate_in_each_snapshot() {
         let mut board = board(10, 10, Terrain::Ocean);
         let mut rolls = [11]

@@ -1,8 +1,8 @@
 use super::{
-    SeaLevel, largest_landmass,
+    SeaLevel, StockGeography, StockMap, largest_landmass,
     stock_pangaea::{
         Relief, ReliefSettings, apply_base_terrain, base_relief, boundary_relief, columns,
-        continent_height_field, continents, rivers,
+        continent_height_field, continents, generate_shoreline, rivers,
     },
 };
 use crate::{
@@ -10,6 +10,7 @@ use crate::{
     hex::Board,
     ids::PlotId,
     model::Terrain,
+    query::is_water,
     rng::Rng,
     setup::{GameConfig, Temperature, WorldAge},
 };
@@ -27,6 +28,29 @@ pub(super) struct RiverStage {
     pub(super) land: LandStage,
     pub(super) continent_stamps: Vec<ContinentStamp>,
     pub(super) volcanoes: Vec<PlotId>,
+    base_hills: Vec<bool>,
+}
+
+pub(super) fn generate(board: &mut Board, config: &GameConfig, rng: &mut Rng) -> StockMap {
+    let stage = generate_through_rivers(board, rng, config);
+    let ice_melt_phases = generate_shoreline(
+        board,
+        &stage.base_hills,
+        &stage.volcanoes,
+        continents::continent_count(config.map_size),
+        config.rainfall,
+        rng,
+    );
+    StockMap {
+        land: board.plots.iter().map(|tile| !is_water(tile)).collect(),
+        temperature: stage.land.temperature,
+        continent_stamps: stage.continent_stamps,
+        volcanoes: stage.volcanoes,
+        geography: Some(StockGeography {
+            ice_melt_phases,
+            natural_wonders: None,
+        }),
+    }
 }
 
 pub(super) fn generate_through_rivers(
@@ -35,6 +59,7 @@ pub(super) fn generate_through_rivers(
     config: &GameConfig,
 ) -> RiverStage {
     let (land, biomes) = generate_base_terrain(board, rng, config);
+    let base_hills = board.plots.iter().map(|tile| tile.hills).collect();
     let continent_stamps = continents::stamp(board, config.map_size, rng);
     let volcanoes = boundary_relief::place(board, &biomes, &continent_stamps, land.world_age, rng);
     rivers::generate(board, rng);
@@ -42,10 +67,11 @@ pub(super) fn generate_through_rivers(
         land,
         continent_stamps,
         volcanoes,
+        base_hills,
     }
 }
 
-pub(super) fn generate_base_terrain(
+fn generate_base_terrain(
     board: &mut Board,
     rng: &mut Rng,
     config: &GameConfig,
@@ -360,8 +386,7 @@ mod tests {
     use super::*;
     use crate::{
         hex::{RiverFlow, RiverRegistration},
-        model::{MapSize, Plot},
-        query::is_water,
+        model::{Feature, MapSize, Plot},
     };
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -665,35 +690,86 @@ mod tests {
     }
 
     #[test]
-    fn new_game_keeps_stock_continents_land_and_coast() {
-        let config = GameConfig {
-            seed: 591945,
-            map_seed: Some(917431),
-            width: 84,
-            height: 54,
-            major_players: 8,
-            city_states: 0,
-            natural_wonder_pool: Some(Vec::new()),
-            ..GameConfig::default()
-        };
+    fn standard_cliffs_and_new_game_geography_match_stock() {
+        let (mut config, mut board, mut rng) = standard_fixture();
+        config.major_players = 8;
+        config.city_states = 0;
+        config.natural_wonder_pool = Some(Vec::new());
+
+        let stage = generate(&mut board, &config, &mut rng);
+        assert_eq!(rng.state, 0x32704776);
+        let cliff_bytes = board
+            .cliff_edges
+            .iter()
+            .flat_map(|&(a, b)| [a.0, b.0])
+            .flat_map(u32::to_le_bytes);
+        assert_eq!(
+            (board.cliff_edges.len(), hash_bytes(cliff_bytes)),
+            (140, 0x05b8e171e60772c0)
+        );
+
         let rules = crate::content::stock_ruleset();
         let game = crate::setup::new_game(&rules, config).unwrap();
-        let plots = &game.board.plots;
         assert_eq!(
-            hash(
-                plots
-                    .iter()
-                    .map(|plot| u8::from(!crate::query::is_water(plot)))
-            ),
-            0xcb891372,
+            game.board
+                .plots
+                .iter()
+                .filter(|tile| tile.terrain == Terrain::Coast)
+                .count(),
+            665 + 19
         );
         assert_eq!(
-            hash(
-                plots
-                    .iter()
-                    .map(|plot| u8::from(plot.terrain == Terrain::Coast))
-            ),
-            0xf5a8d042,
+            game.board.river_registrations(),
+            board.river_registrations()
+        );
+        assert_eq!(game.board.river_registrations().len(), 523);
+        assert!(game.board.rivers().eq(board.rivers()));
+        assert!(
+            game.board
+                .plots
+                .iter()
+                .map(|plot| plot.feature)
+                .eq(board.plots.iter().map(|plot| plot.feature))
+        );
+        assert_eq!(
+            game.board
+                .plots
+                .iter()
+                .filter(|plot| plot.feature == Some(Feature::Floodplains))
+                .count(),
+            155
+        );
+        assert_eq!(game.board.cliff_edges, board.cliff_edges);
+
+        let geography = &game.systems.geography;
+        assert!(geography.wonders.is_empty());
+        assert_eq!(geography.continent_names.len(), 4);
+        assert_eq!(
+            hash_bytes(game.board.ids().flat_map(|plot| {
+                geography
+                    .continents
+                    .get(&plot)
+                    .map_or(u32::MAX, |id| id.0)
+                    .to_le_bytes()
+            })),
+            0x82a9de76af6e1293
+        );
+        for stamp in stage.continent_stamps {
+            assert_eq!(geography.continent_names[&stamp.id], stamp.name);
+        }
+
+        let environment = &game.systems.environment;
+        let recorded_volcanoes: Vec<_> = environment
+            .volcano_sites
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|site| site.plot)
+            .collect();
+        assert_eq!(recorded_volcanoes, stage.volcanoes);
+        assert_eq!(
+            environment.ice_melt_phases,
+            stage.geography.unwrap().ice_melt_phases
         );
         assert_eq!(
             game.units
@@ -715,7 +791,7 @@ mod tests {
         {
             let mut board = Board::new(width, 54, wrap_x, Plot::default());
             assert!(
-                super::super::generate_stock_continents(&mut board, &config, stock_rules).is_none()
+                super::super::generate_stock_map(&mut board, &config, stock_rules, None).is_none()
             );
             assert!(
                 board

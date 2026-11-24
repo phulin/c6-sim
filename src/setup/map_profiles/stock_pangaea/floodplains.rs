@@ -92,12 +92,8 @@ mod tests {
             ..GameConfig::default()
         };
         let mut board = Board::new(config.width, config.height, true, Plot::default());
-        super::super::generate(
-            &mut board,
-            &config,
-            Some(&std::collections::BTreeSet::new()),
-        )
-        .unwrap();
+        super::super::super::generate_stock_map(&mut board, &config, true, Some(&BTreeSet::new()))
+            .unwrap();
 
         let mut counts = Vec::new();
         let mut mapped = BTreeSet::new();

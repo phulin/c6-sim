@@ -10,19 +10,23 @@ use crate::{
 
 const FLOOD_DIRECTIONS: [usize; 6] = [5, 3, 1, 2, 0, 4];
 
-pub(in crate::setup::map_profiles) fn stamp(
-    board: &Board,
-    size: MapSize,
-    rng: &mut Rng,
-) -> Vec<ContinentStamp> {
-    let requested = match size {
+pub(in crate::setup::map_profiles) fn continent_count(size: MapSize) -> usize {
+    match size {
         MapSize::Duel => 1,
         MapSize::Tiny => 2,
         MapSize::Small => 3,
         MapSize::Standard => 4,
         MapSize::Large => 5,
         MapSize::Huge => 6,
-    };
+    }
+}
+
+pub(in crate::setup::map_profiles) fn stamp(
+    board: &Board,
+    size: MapSize,
+    rng: &mut Rng,
+) -> Vec<ContinentStamp> {
+    let requested = continent_count(size);
     let names = shuffled_continent_names(rng);
 
     let geometry = board.geometry();
