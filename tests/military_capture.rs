@@ -392,6 +392,7 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
     sim.game.units.get_mut(prophet).unwrap().charges = 1;
     let retreat_city = sim.game.players.get(defender).unwrap().cities[1];
     let retreat_plot = sim.game.cities.get(retreat_city).unwrap().plot;
+    sim.game.players.get_mut(defender).unwrap().capital = Some(city);
     let religious = unit(&mut sim, defender.0, "apostle", first_plot);
     let trader = unit(&mut sim, defender.0, "trader", first_plot);
     let spy = unit(&mut sim, defender.0, "spy", first_plot);
@@ -450,9 +451,14 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
     for lost in [builder, guard, religious, trader, zero_hp_guard] {
         assert!(!sim.game.units.contains(lost));
     }
+    let spy_plot = if attacker_kind == PlayerKind::Major {
+        retreat_plot
+    } else {
+        first_plot
+    };
     for (survivor, plot) in [
         (prophet, retreat_plot),
-        (spy, first_plot),
+        (spy, spy_plot),
         (outsider, first_plot),
         (pillaged_guard, pillaged_plot),
         (campus_guard, campus_plot),
