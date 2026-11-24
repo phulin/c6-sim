@@ -10,6 +10,7 @@ use c6_sim::{
     setup::{GameConfig, new_game},
     systems::{SystemCommand, is_at_war},
     tactics,
+    trade::{RouteDomain, TradeRoute, validate_state as validate_trade_state},
 };
 use std::sync::Arc;
 
@@ -79,7 +80,19 @@ fn fixture_with_rules(rules: Ruleset, major_players: u32) -> (Ruleset, Game) {
     ] {
         ground(&mut game, at, owner);
     }
+    for player in players {
+        reveal_ground(&mut game, player, 9);
+        reveal_ground(&mut game, player, 29);
+    }
     (rules, game)
+}
+
+fn reveal_ground(game: &mut Game, player: PlayerId, at: u32) {
+    let plot = PlotId(at);
+    let tile = game.board.get(plot).unwrap().clone();
+    let player = game.players.get_mut(player).unwrap();
+    player.discovered.insert(plot);
+    player.known_plots.insert(plot, tile);
 }
 
 fn ground(game: &mut Game, at: u32, owner: Option<PlayerId>) {
@@ -196,6 +209,7 @@ fn stock_peace_treaty_ends_wars_between_living_teams_and_pays_only_the_signatori
     ground(&mut game, 28, Some(B_TEAMMATE));
     ground(&mut game, 34, Some(A));
     ground(&mut game, 35, None);
+    reveal_ground(&mut game, B, 35);
     let b_visitor = unit(&mut game, B, 34, "builder");
     let b_teammate_visitor = unit(&mut game, B_TEAMMATE, 8, "warrior");
     let a_teammate_visitor = unit(&mut game, RIVAL, 28, "warrior");
@@ -372,16 +386,7 @@ fn checked_peace_displaces_both_sides_and_preserves_escorts_and_rng() {
         destination: PlotId(15),
         allow_attack: false,
     };
-    game.players
-        .get_mut(B)
-        .unwrap()
-        .discovered
-        .insert(PlotId(15));
-    game.players
-        .get_mut(B)
-        .unwrap()
-        .known_plots
-        .insert(PlotId(15), game.board.get(PlotId(15)).unwrap().clone());
+    reveal_ground(&mut game, B, 15);
     game.turn = 10;
     propose(&rules, &mut game, B, Default::default());
     assert_plot(&game, military, 8);
@@ -413,8 +418,8 @@ fn checked_peace_displaces_both_sides_and_preserves_escorts_and_rng() {
     assert_eq!(sim.game.rng, rng);
     assert!(!is_at_war(&sim.game, A, B));
     assert_eq!(sim.game.diplomacy.relation(A, B).unwrap().peace_until, 20);
-    assert_plot(&sim.game, military, 9);
-    assert_plot(&sim.game, civilian, 9);
+    assert_plot(&sim.game, military, 15);
+    assert_plot(&sim.game, civilian, 15);
     assert_plot(&sim.game, opposite, 29);
     let moved = sim.game.units.get(military).unwrap();
     assert_eq!(moved.movement, MovementPoints::from_quarters(5));
@@ -427,17 +432,40 @@ fn checked_peace_displaces_both_sides_and_preserves_escorts_and_rng() {
 }
 
 #[test]
-fn peace_reads_each_direction_of_open_borders_in_the_committed_deal() {
+fn stock_peace_keeps_the_successful_part_of_an_escort_placement() {
+    let (rules, mut game) = fixture();
+    declare(&rules, &mut game, A, B);
+    game.board.get_mut(PlotId(15)).unwrap().terrain = Terrain::Mountain;
+    let military = unit(&mut game, B, 8, "warrior");
+    let civilian = unit(&mut game, B, 8, "builder");
+    unit(&mut game, B, 9, "settler");
+    tactics::apply(
+        &rules,
+        &mut game,
+        B,
+        tactics::Command::LinkEscort { military, civilian },
+    );
+    game.turn = 10;
+    propose(&rules, &mut game, B, Default::default());
+
+    let events = diplomacy::apply_checked(&rules, &mut game, B, response(true)).unwrap();
+
+    assert_eq!(events.iter().filter(|event| *event == EXPELLED).count(), 1);
+    assert_plot(&game, military, 9);
+    assert_plot(&game, civilian, 8);
+    assert_eq!(tactics::escort(&game, military), Some(civilian));
+    tactics::validate_state(&rules, &game).unwrap();
+}
+
+#[test]
+fn stock_peace_displaces_before_registering_each_direction_of_open_borders() {
     let (rules, mut game) = fixture();
     declare(&rules, &mut game, A, B);
     let b_unit = unit(&mut game, B, 8, "warrior");
     let a_unit = unit(&mut game, A, 28, "warrior");
+    reveal_ground(&mut game, B, 15);
     game.turn = 10;
-    for (give, receive, a_plot, b_plot) in [
-        (true, false, 29, 8),
-        (false, true, 28, 9),
-        (true, true, 28, 8),
-    ] {
+    for (give, receive) in [(true, false), (false, true), (true, true)] {
         let mut branch = game.clone();
         propose(
             &rules,
@@ -458,13 +486,13 @@ fn peace_reads_each_direction_of_open_borders_in_the_committed_deal() {
         assert!(!is_at_war(&branch, A, B));
         assert_eq!(diplomacy::has_open_borders(&rules, &branch, A, B), give);
         assert_eq!(diplomacy::has_open_borders(&rules, &branch, B, A), receive);
-        assert_plot(&branch, a_unit, a_plot);
-        assert_plot(&branch, b_unit, b_plot);
+        assert_plot(&branch, a_unit, 29);
+        assert_plot(&branch, b_unit, 15);
     }
 }
 
 #[test]
-fn early_passage_and_religion_survive_peace_while_blocked_relocation_reports() {
+fn stock_peace_expels_ordinary_units_with_early_passage_and_preserves_legal_religious_placement() {
     let (rules, mut game) = fixture();
     game.players
         .get_mut(A)
@@ -485,15 +513,51 @@ fn early_passage_and_religion_survive_peace_while_blocked_relocation_reports() {
     assert_eq!(
         events,
         [
-            "Diplomatic action completed",
             EXPELLED,
-            "Peace left no legal tile for a displaced unit"
+            "Peace left no legal tile for a displaced unit",
+            EXPELLED,
+            "Diplomatic action completed"
         ]
     );
-    assert_plot(&game, early_visitor, 8);
+    assert_plot(&game, early_visitor, 9);
     assert_plot(&game, missionary, 28);
     assert_plot(&game, warrior, 29);
     assert_plot(&game, galley, 30);
+}
+
+#[test]
+fn stock_peace_preserves_a_trader_on_its_active_sea_leg() {
+    let (rules, mut game) = fixture();
+    declare(&rules, &mut game, A, B);
+    let origin = city(&mut game, B, 9, 9);
+    let destination = city(&mut game, RIVAL, 15, 15);
+    let sea = PlotId(8);
+    game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
+    let trader = unit(&mut game, B, sea.0, "trader");
+    game.units.get_mut(trader).unwrap().embarked = true;
+    let route = game.trade_routes.insert(TradeRoute {
+        owner: B,
+        origin,
+        destination,
+        trader,
+        path: vec![PlotId(9), sea, PlotId(15)],
+        path_domains: vec![RouteDomain::Land, RouteDomain::Sea, RouteDomain::Land],
+        path_index: 1,
+        returning: false,
+        elapsed_turns: 1,
+        started_turn: Some(9),
+    });
+    game.turn = 10;
+    validate_trade_state(&game).unwrap();
+    propose(&rules, &mut game, B, Default::default());
+
+    let events = diplomacy::apply_checked(&rules, &mut game, B, response(true)).unwrap();
+
+    assert_eq!(events, ["Diplomatic action completed"]);
+    assert_plot(&game, trader, sea.0);
+    assert!(game.units.get(trader).unwrap().embarked);
+    assert_eq!(game.trade_routes.get(route).unwrap().path_index, 1);
+    validate_trade_state(&game).unwrap();
 }
 
 #[test]
@@ -562,7 +626,7 @@ fn aligned_city_state_peace_checks_returned_levy_ownership_and_leaves_direct_war
     game.units.get_mut(ally).unwrap().plot = PlotId(8);
     assert_eq!(game.units.get(ally).unwrap().owner, B);
     game.turn = 29;
-    // The grant would protect the slinger in A's land if it still belonged to B.
+    // The levy has returned by the time the Peace Treaty applies.
     propose(
         &rules,
         &mut game,
@@ -621,7 +685,7 @@ fn peace_preserves_units_when_a_city_state_war_continues_under_a_new_suzerain() 
 }
 
 #[test]
-fn peace_uses_the_resulting_city_territory() {
+fn stock_peace_checks_territory_before_a_city_transfer() {
     let (rules, mut game) = fixture();
     let offered_city = city(&mut game, B, 27, 28);
     declare(&rules, &mut game, A, B);
@@ -641,9 +705,9 @@ fn peace_uses_the_resulting_city_territory() {
         ),
     );
     let events = diplomacy::apply_checked(&rules, &mut game, B, response(true)).unwrap();
-    assert_eq!(events.iter().filter(|event| *event == EXPELLED).count(), 1);
+    assert_eq!(events.iter().filter(|event| *event == EXPELLED).count(), 2);
     assert_eq!(game.cities.get(offered_city).unwrap().owner, A);
-    assert_plot(&game, arriving_owner, 28);
+    assert_plot(&game, arriving_owner, 29);
     assert_plot(&game, remaining_invader, 9);
 }
 

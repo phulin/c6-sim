@@ -7,7 +7,7 @@ use crate::{
         self,
         movement::{territorial_entry_allowed, unit_ignores_closed_borders},
     },
-    rules::{Domain, Ruleset, UnitClass},
+    rules::{Domain, Ruleset, UnitClass, UnitDef},
     tactics,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub(crate) enum StockBorderCause {
     WarDeclaration,
     OpenBordersExpired,
+    PeaceTreaty,
 }
 
 pub(crate) enum AccessLoss<'a> {
@@ -31,11 +32,27 @@ pub(crate) enum AccessLoss<'a> {
     },
     EndedWars(&'a BTreeSet<(PlayerId, PlayerId)>),
     LoyaltyFlip(&'a BTreeSet<PlotId>),
-    CityStateLiberation { city: CityId, liberator: PlayerId },
-    CityFounding { plot: PlotId, center: bool },
+    CityStateLiberation {
+        city: CityId,
+        liberator: PlayerId,
+    },
+    CityFounding {
+        plot: PlotId,
+        center: bool,
+    },
 }
 
 impl AccessLoss<'_> {
+    fn is_stock_peace(&self) -> bool {
+        matches!(
+            self,
+            Self::StockDirectionalBorder {
+                cause: StockBorderCause::PeaceTreaty,
+                ..
+            }
+        )
+    }
+
     fn affects(&self, game: &Game, plot: PlotId, owner: PlayerId, visitor: PlayerId) -> bool {
         match self {
             Self::ExpiredAgreements(pairs)
@@ -75,6 +92,9 @@ impl AccessLoss<'_> {
         if matches!(self, Self::MusicCensorship(_)) {
             return crate::rock_bands::may_enter(rules, game, id, unit.plot) == Some(false);
         }
+        if self.is_stock_peace() {
+            return true;
+        }
         if matches!(
             self,
             Self::DeclaredWars(_) | Self::StockDirectionalBorder { .. }
@@ -105,8 +125,18 @@ impl AccessLoss<'_> {
         match self {
             Self::DeclaredWars(pairs) => pairs.contains(&(owner, unit.owner)),
             Self::StockDirectionalBorder {
-                territory_owner, ..
-            } => owner == *territory_owner,
+                territory_owner,
+                cause,
+                ..
+            } => {
+                owner == *territory_owner
+                    && (!matches!(cause, StockBorderCause::PeaceTreaty)
+                        || !rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+                            unit.kind == "spy"
+                                || definition.can_trade
+                                || unit_ignores_closed_borders(rules, game, unit, definition.class)
+                        }))
+            }
             Self::CityTransfer(plots) => {
                 plots.contains(&plot) && crate::systems::is_at_war(game, owner, unit.owner)
             }
@@ -174,7 +204,11 @@ pub(crate) fn relocate(
             "War declaration left no legal tile for a displaced unit",
         ),
         AccessLoss::EndedWars(pairs) if pairs.is_empty() => return,
-        AccessLoss::EndedWars(_) => (
+        AccessLoss::EndedWars(_)
+        | AccessLoss::StockDirectionalBorder {
+            cause: StockBorderCause::PeaceTreaty,
+            ..
+        } => (
             "A unit was expelled after peace was made",
             "Peace left no legal tile for a displaced unit",
         ),
@@ -305,15 +339,20 @@ fn relocate_stock_directional(
     (expelled, blocked): (&str, &str),
     events: &mut Vec<String>,
 ) {
+    let peace = loss.is_stock_peace();
     let unit_ids: Vec<_> = game.units.ids_for_owner_in_slot_order(visitor).collect();
     let mut moved_carrier = false;
     for id in unit_ids {
         let Some(unit) = game.units.get(id) else {
             continue;
         };
-        let origin = unit.plot;
+        let origin = if peace {
+            occupied_plot(game, id, unit)
+        } else {
+            unit.plot
+        };
         if unit.hp <= 0
-            || !crate::unit_orders::has_route_domain(rules, unit)
+            || (!peace && !crate::unit_orders::has_route_domain(rules, unit))
             || !game
                 .board
                 .get(origin)
@@ -351,12 +390,20 @@ fn relocate_stock_directional(
         // A blocked member stops the attempt. The successful prefix keeps its new
         // positions, and later owner slots can retry with the same escort link.
         for &member in members {
-            let Some(embarked) = legal_landing(rules, game, loss, member, plot) else {
+            let landing = if peace {
+                landing_placement(rules, game, loss, member, plot)
+            } else {
+                legal_landing(rules, game, loss, member, plot)
+            };
+            let Some(embarked) = landing else {
                 break;
             };
             let changed_plot = game.units.get(member).unwrap().plot != plot;
             let carrier = relocate_stock_unit(rules, game, member, plot, embarked);
             if changed_plot {
+                if peace && let Some(aircraft) = game.systems.air.aircraft.get_mut(&member) {
+                    aircraft.patrol = None;
+                }
                 crate::visibility::remember_forced_landing(rules, game, member);
                 moved_carrier |= carrier;
                 events.push(expelled.into());
@@ -721,22 +768,67 @@ fn legal_landing(
     to: PlotId,
 ) -> Option<bool> {
     let unit = game.units.get(id)?;
+    if game
+        .board
+        .get(to)?
+        .owner
+        .is_some_and(|owner| loss.forbids_landing(rules, game, unit, to, owner))
+    {
+        return None;
+    }
+    landing_placement(rules, game, loss, id, to)
+}
+
+fn landing_placement(
+    rules: &Ruleset,
+    game: &Game,
+    loss: &AccessLoss<'_>,
+    id: UnitId,
+    to: PlotId,
+) -> Option<bool> {
+    let unit = game.units.get(id)?;
     let definition = rules.units.get(unit.kind.as_str())?;
     let tile = game.board.get(to)?;
-    let capabilities = query::movement_capabilities(rules, game, id)?;
+    let peace = loss.is_stock_peace();
+    if peace && definition.domain == Domain::Air {
+        let base = game.systems.air.aircraft.get(&id)?.base;
+        return (crate::air::base_info(rules, game, base)?.1 == to
+            && crate::air::base_access(rules, game, unit.owner, base))
+        .then_some(false);
+    }
+    let mut capabilities = query::movement_capabilities(rules, game, id)?;
     let water = query::is_water(tile);
     let passage = crate::canals::naval_passage(rules, game, to);
     let founding = matches!(loss, AccessLoss::CityFounding { .. });
     let layer = founding_layer(&unit.kind);
-    let covert_or_trader = founding && matches!(layer, FoundingLayer::Spy | FoundingLayer::Trader);
+    let covert_or_trader = founding && matches!(layer, FoundingLayer::Spy | FoundingLayer::Trader)
+        || peace && (layer == FoundingLayer::Spy || definition.can_trade);
     let religious = founding && layer == FoundingLayer::Religious;
+    let active_route = (peace && definition.can_trade)
+        .then(|| crate::trade::unit_route(game, id))
+        .flatten()
+        .and_then(|id| game.trade_routes.get(id));
+    if let Some(route) = active_route {
+        if route.path.get(route.path_index).copied() != Some(to) {
+            return None;
+        }
+        // An active sea leg supplies the Trader's water movement capabilities.
+        if route.domain_at(game, route.path_index) == crate::trade::RouteDomain::Sea {
+            capabilities.can_embark = true;
+            capabilities.can_enter_ocean = true;
+        }
+    }
     if !query::terrain_entry_allowed_with_passage(&capabilities, tile, passage)
         || !crate::geography::passable(game, to)
         || (!covert_or_trader && !territorial_entry_allowed(rules, game, id, tile.owner))
-        || tile
-            .owner
-            .is_some_and(|owner| loss.forbids_landing(rules, game, unit, to, owner))
-        || (!covert_or_trader && !religious && foreign_site_blocks_placement(game, unit.owner, to))
+        || (peace && layer == FoundingLayer::Spy && tile.city.is_none() && tile.district.is_none())
+        || (!covert_or_trader
+            && !religious
+            && if peace {
+                stock_peace_site_blocks(rules, game, unit.owner, to)
+            } else {
+                foreign_site_blocks_placement(game, unit.owner, to)
+            })
         || matches!(
             loss,
             AccessLoss::LoyaltyFlip(_) | AccessLoss::MusicCensorship(_)
@@ -757,6 +849,15 @@ fn legal_landing(
         return None;
     }
     let embarked = crate::bridges::embarked_on(capabilities.domain, water, || false);
+    if peace {
+        return (!stock_peace_placement_occupied(rules, game, id, definition, to)).then_some(
+            if active_route.is_some() {
+                unit.embarked
+            } else {
+                embarked
+            },
+        );
+    }
     let deck = crate::bridges::deck(rules, game, to);
     let landing_on_deck = capabilities.domain == Domain::Land && !embarked;
     (covert_or_trader
@@ -777,6 +878,57 @@ fn legal_landing(
                 )
         }))
     .then_some(embarked)
+}
+
+fn stock_peace_site_blocks(rules: &Ruleset, game: &Game, visitor: PlayerId, plot: PlotId) -> bool {
+    let tile = game.board.get(plot).unwrap();
+    let district = query::movement::defensible_district_on_tile(rules, game, tile);
+    tile.city
+        .or_else(|| district.map(|district| district.city))
+        .and_then(|city| game.cities.get(city))
+        .is_some_and(|city| {
+            city.owner != visitor
+                && if crate::systems::is_at_war(game, visitor, city.owner) {
+                    tile.city.is_some()
+                        || district.is_some_and(|district| {
+                            crate::production::district_operational(district)
+                                && district.fortification.is_some()
+                        })
+                } else {
+                    tactics::historical_district_base_strength(game, city) > 0
+                }
+        })
+}
+
+fn stock_peace_placement_occupied(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    definition: &UnitDef,
+    plot: PlotId,
+) -> bool {
+    let unit = game.units.get(id).unwrap();
+    let layer = founding_layer(&unit.kind);
+    let current = occupied_plot(game, id, unit) == plot;
+    let armed = |def: &UnitDef| def.melee > 0 || def.range > 0;
+    game.units.iter().any(|(other, occupant)| {
+        other != id
+            && occupant.hp > 0
+            && occupied_plot(game, other, occupant) == plot
+            && founding_layer(&occupant.kind) == layer
+            && if occupant.owner != unit.owner {
+                !current || !crate::espionage::is_covert_unit(game, other)
+            } else {
+                !current
+                    && !definition.can_trade
+                    && rules.units.get_kind(&occupant.kind).is_some_and(|other| {
+                        other.domain == definition.domain
+                            && !other.can_trade
+                            && other.formation_class() == definition.formation_class()
+                            && armed(other) == armed(definition)
+                    })
+            }
+    })
 }
 
 fn occupied_plot(game: &Game, id: UnitId, unit: &Unit) -> PlotId {
@@ -831,4 +983,215 @@ fn relocate_stock_unit(
         unit.movement = unit.movement.min(stats.movement);
     }
     carrier
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        MovementPoints,
+        content::stock_ruleset,
+        diplomacy::{Terms, Treaty, has_open_borders},
+        hex::Board,
+        model::{City, Improvement, Plot, StandingOrder, Terrain, World},
+        setup::{GameConfig, new_game},
+    };
+
+    const FORMER_OPPONENT: PlayerId = PlayerId(0);
+    const VISITOR: PlayerId = PlayerId(1);
+
+    fn fixture() -> (Ruleset, Game) {
+        let rules = stock_ruleset();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        game.board = Board::new(
+            16,
+            1,
+            false,
+            Plot {
+                terrain: Terrain::Grassland,
+                ..Default::default()
+            },
+        );
+        game.units = Default::default();
+        game.systems = Default::default();
+        game.world = World::default();
+        for (_, player) in game.players.iter_mut() {
+            player.units.clear();
+            player.discovered.clear();
+            player.visible.clear();
+            player.known_plots.clear();
+        }
+        game.players
+            .get_mut(FORMER_OPPONENT)
+            .unwrap()
+            .civics
+            .insert("early_empire".into());
+        for plot in [PlotId(1), PlotId(2)] {
+            game.board.get_mut(plot).unwrap().owner = Some(FORMER_OPPONENT);
+        }
+        (rules, game)
+    }
+
+    fn unit(game: &mut Game, kind: &str, plot: PlotId) -> UnitId {
+        let id = game.units.insert(Unit {
+            owner: VISITOR,
+            kind: kind.into(),
+            plot,
+            hp: 100,
+            movement: MovementPoints::ONE,
+            standing_order: StandingOrder::Sleep,
+            ..Default::default()
+        });
+        game.players.get_mut(VISITOR).unwrap().units.push(id);
+        id
+    }
+
+    fn peace() -> AccessLoss<'static> {
+        AccessLoss::StockDirectionalBorder {
+            territory_owner: FORMER_OPPONENT,
+            visitor: VISITOR,
+            cause: StockBorderCause::PeaceTreaty,
+        }
+    }
+
+    #[test]
+    fn stock_peace_displaces_in_recycled_owner_slot_order_despite_open_borders() {
+        let (rules, mut game) = fixture();
+        let origin = PlotId(1);
+        let destination = PlotId(3);
+        for (index, plot) in game.board.plots.iter_mut().enumerate() {
+            if !(1..=3).contains(&index) {
+                plot.terrain = Terrain::Mountain;
+            }
+        }
+        game.systems.diplomacy.treaties.push(Treaty {
+            agreement: 0,
+            from: FORMER_OPPONENT,
+            to: VISITOR,
+            until: game.turn + 15,
+            terms: Terms {
+                open_borders: true,
+                ..Default::default()
+            },
+        });
+        assert!(has_open_borders(&rules, &game, FORMER_OPPONENT, VISITOR));
+        game.players.get_mut(VISITOR).unwrap().discovered = [PlotId(2), destination].into();
+        game.board.get_mut(destination).unwrap().improvement = Some(Improvement {
+            kind: "fort".into(),
+            pillaged: false,
+        });
+
+        let released = unit(&mut game, "warrior", origin);
+        let earlier_id = unit(&mut game, "warrior", origin);
+        game.units.remove(released).unwrap();
+        let recycled_slot = unit(&mut game, "warrior", origin);
+        assert!(earlier_id < recycled_slot);
+
+        relocate(&rules, &mut game, peace(), &mut Vec::new());
+
+        let landed = game.units.get(recycled_slot).unwrap();
+        assert_eq!(landed.plot, destination);
+        assert_eq!(landed.standing_order, StandingOrder::None);
+        assert_eq!(landed.movement, MovementPoints::ONE);
+        assert_eq!(landed.fortified_turns, 2);
+        let blocked = game.units.get(earlier_id).unwrap();
+        assert_eq!(blocked.plot, origin);
+        assert_eq!(blocked.standing_order, StandingOrder::Sleep);
+    }
+
+    #[test]
+    fn stock_peace_checks_current_placement_for_border_exempt_units() {
+        let (rules, mut game) = fixture();
+        let origin = PlotId(1);
+        let district = PlotId(2);
+        let ordinary_origin = PlotId(3);
+        game.board.get_mut(ordinary_origin).unwrap().owner = Some(FORMER_OPPONENT);
+        let second_district = PlotId(4);
+        for plot in [district, second_district] {
+            let other_city = game.cities.insert(City {
+                owner: FORMER_OPPONENT,
+                plot,
+                ..Default::default()
+            });
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.city = Some(other_city);
+            tile.owner = Some(FORMER_OPPONENT);
+        }
+        game.players.get_mut(VISITOR).unwrap().discovered = [PlotId(0), district].into();
+
+        let missionary = unit(&mut game, "missionary", origin);
+        let inquisitor = unit(&mut game, "inquisitor", ordinary_origin);
+        let archaeologist = unit(&mut game, "archaeologist", ordinary_origin);
+        let rock_band = unit(&mut game, "rock_band", origin);
+        let trader = unit(&mut game, "trader", origin);
+        let spy = unit(&mut game, "spy", origin);
+        let stationed_spy = unit(&mut game, "spy", second_district);
+
+        relocate(&rules, &mut game, peace(), &mut Vec::new());
+
+        for id in [missionary, rock_band, trader] {
+            let unit = game.units.get(id).unwrap();
+            assert_eq!(unit.plot, origin);
+            assert_eq!(unit.standing_order, StandingOrder::Sleep);
+        }
+        assert_eq!(game.units.get(inquisitor).unwrap().plot, PlotId(0));
+        assert_eq!(game.units.get(archaeologist).unwrap().plot, PlotId(0));
+        assert_eq!(game.units.get(spy).unwrap().plot, district);
+        assert_eq!(
+            game.units.get(spy).unwrap().standing_order,
+            StandingOrder::None
+        );
+        assert_eq!(game.units.get(stationed_spy).unwrap().plot, second_district);
+        assert_eq!(
+            game.units.get(stationed_spy).unwrap().standing_order,
+            StandingOrder::Sleep
+        );
+    }
+
+    #[test]
+    fn stock_peace_honors_an_archaeologists_earned_border_ability() {
+        let (rules, mut game) = fixture();
+        let origin = PlotId(1);
+        let archaeologist = unit(&mut game, "archaeologist", origin);
+        let city = game.cities.insert(City {
+            owner: VISITOR,
+            ..Default::default()
+        });
+        game.world.wonders.insert("terracotta_army".into(), city);
+        assert!(crate::ordinary_content::archaeologist_open_borders(
+            &rules, &game, VISITOR
+        ));
+        game.players.get_mut(VISITOR).unwrap().discovered = [PlotId(0)].into();
+
+        relocate(&rules, &mut game, peace(), &mut Vec::new());
+
+        let unit = game.units.get(archaeologist).unwrap();
+        assert_eq!(unit.plot, origin);
+        assert_eq!(unit.standing_order, StandingOrder::Sleep);
+    }
+
+    #[test]
+    fn stock_peace_preserves_unit_when_no_revealed_alternate_is_in_range() {
+        let (rules, mut game) = fixture();
+        let origin = PlotId(1);
+        let id = unit(&mut game, "warrior", origin);
+        let before = serde_json::to_value(game.units.get(id).unwrap()).unwrap();
+        game.players.get_mut(VISITOR).unwrap().discovered = [origin, PlotId(12)].into();
+
+        relocate(&rules, &mut game, peace(), &mut Vec::new());
+
+        assert_eq!(
+            serde_json::to_value(game.units.get(id).unwrap()).unwrap(),
+            before
+        );
+    }
 }
