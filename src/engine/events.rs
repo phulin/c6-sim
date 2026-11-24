@@ -842,6 +842,8 @@ mod publication_tests {
         let rival = game.players.ids().find(|&id| id != actor).unwrap();
         let starting_units = &game.players.get(actor).unwrap().units;
         let skip = starting_units[0];
+        // The carrier gains the fighter's sight range once the fighter is aboard.
+        let patrol_distance = rules.units["fighter"].sight + 1;
         let (home, patrol) = game
             .board
             .ids()
@@ -850,7 +852,7 @@ mod publication_tests {
                 game.board
                     .ids()
                     .find(|&plot| {
-                        game.board.distance(home, plot) == Some(4)
+                        game.board.distance(home, plot) == Some(patrol_distance)
                             && game.board.get(plot).unwrap().owner.is_none()
                             && starting_units.iter().all(|&id| {
                                 let start = game.units.get(id).unwrap().plot;
