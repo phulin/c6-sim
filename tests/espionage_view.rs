@@ -702,8 +702,14 @@ fn friendship_and_alliance_restrictions_agree_without_revealing_hidden_targets()
         mission: Mission::FomentUnrest,
         district: None,
     };
-    assert!(!choices(&r, &g, actor).contains(&unrest));
-    assert!(espionage::validate(&r, &g, actor, &unrest).is_err());
+    assert!(choices(&r, &g, actor).contains(&unrest));
+    assert!(espionage::validate(&r, &g, actor, &unrest).is_ok());
+    let mut authored_rules = r.clone();
+    authored_rules.id = "authored_spy_restrictions".into();
+    let mut authored_game = g.clone();
+    authored_game.ruleset_id = authored_rules.id.clone();
+    assert!(!choices(&authored_rules, &authored_game, actor).contains(&unrest));
+    assert!(espionage::validate(&authored_rules, &authored_game, actor, &unrest).is_err());
     let attempt = Command::Start {
         spy,
         mission: Mission::SiphonFunds,
@@ -724,6 +730,8 @@ fn friendship_and_alliance_restrictions_agree_without_revealing_hidden_targets()
     assert!(espionage::validate(&r, &changed, actor, &attempt).is_err());
 
     g.diplomacy.relation_mut(actor, PlayerId(1)).alliance = true;
+    assert!(!choices(&r, &g, actor).contains(&unrest));
+    assert!(espionage::validate(&r, &g, actor, &unrest).is_err());
     assert!(!choices(&r, &g, actor).contains(&attempt));
     assert!(espionage::validate(&r, &g, actor, &attempt).is_err());
     let travel = Command::Travel { spy, city: away };

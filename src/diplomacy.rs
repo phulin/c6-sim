@@ -1226,7 +1226,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 pub(crate) fn settle_round_relations(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let events = reconcile_luxury_leases(rules, game);
     advance_alliances(rules, game);
-    expire_relations(game);
+    expire_relations(rules, game);
     advance_negotiation(rules, game);
     advance_levies(rules, game);
     advance_envoy_influence(rules, game);

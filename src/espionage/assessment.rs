@@ -173,7 +173,7 @@ impl<'a> Assessment<'a> {
         if !self.host_allowed(owner)
             || !host_allows_mission(self.actor, owner, kind, mission)
             || prohibited
-            || mission == Mission::FomentUnrest && friendship
+            || !self.stock && mission == Mission::FomentUnrest && friendship
             || mission == Mission::FabricateScandal && own_suzerain
         {
             return Err("mission unavailable for this host".into());

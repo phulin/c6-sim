@@ -1178,6 +1178,9 @@ pub(super) fn accept_offer(
         }
     }
     if new_alliance {
+        if stock {
+            crate::espionage::stock_alliance_type_changed(rules, game, partners[0], partners[1]);
+        }
         for partner in partners {
             crate::research_boosts::record(
                 game,
@@ -1946,7 +1949,7 @@ pub(super) fn end_stock_alliance_friendship(game: &mut Game, key: u64) {
     state.gold_installments.extend(registrations);
 }
 
-pub(super) fn expire_relations(game: &mut Game) {
+pub(super) fn expire_relations(rules: &Ruleset, game: &mut Game) {
     game.systems
         .diplomacy
         .denouncements
@@ -1959,6 +1962,7 @@ pub(super) fn expire_relations(game: &mut Game) {
         .filter(|(_, alliance)| has_permanent_alliance(game, alliance.a, alliance.b))
         .map(|(&key, alliance)| (key, alliance.active(game)))
         .collect();
+    let mut expired_alliances = Vec::new();
     for (&key, relation) in &mut game.diplomacy.relations {
         let active = || {
             state.treaties.iter().filter(|t| {
@@ -1974,13 +1978,25 @@ pub(super) fn expire_relations(game: &mut Game) {
                         .all(|party| game.players.get(party).is_some_and(|p| p.alive))
             })
         };
-        relation.alliance = permanent_typed_alliances
+        let typed_alliance = permanent_typed_alliances
             .get(&key)
             .copied()
             .unwrap_or_else(|| active().any(|t| t.terms.alliance.is_some()));
+        if stock
+            && relation.alliance
+            && !typed_alliance
+            && let Some(alliance) = state.alliances.get(&key)
+            && alliance.until <= game.turn
+        {
+            expired_alliances.push((alliance.a, alliance.b));
+        }
+        relation.alliance = typed_alliance;
         relation.friendship = (stock && relation.alliance) || active().any(|t| t.terms.friendship);
         // Grievances are recorded in the diplomacy system.
         relation.grievances = 0;
+    }
+    for (a, b) in expired_alliances {
+        crate::espionage::stock_alliance_type_changed(rules, game, a, b);
     }
 }
 

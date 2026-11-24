@@ -3,6 +3,7 @@ mod configuration_fixture;
 use c6_sim::{
     action_space::ActionFamily,
     content::stock_ruleset,
+    diplomacy::{self, AllianceKind, Command as DiplomaticCommand, Terms},
     engine::{Command as EngineCommand, Obligation, Report, Simulator},
     espionage::{self, Command, EscapeRoute, Journey, Mission, MissionState, Promotion},
     ids::*,
@@ -438,6 +439,378 @@ fn deploy_spy(sim: &mut Simulator, destination: CityId) -> UnitId {
     assert!(sim.player_view().unwrap().allows(&order).unwrap());
     sim.execute(actor, order).unwrap();
     spy
+}
+
+fn prepare_spy_diplomacy(sim: &mut Simulator) {
+    let active = sim.game.active_player;
+    for (actor, peer) in [(PlayerId(0), PlayerId(1)), (PlayerId(1), PlayerId(0))] {
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.met.insert(peer);
+        player.civics.insert("civil_service".into());
+        sim.game.active_player = actor;
+        configuration_fixture::repair(sim, actor);
+    }
+    sim.game.active_player = active;
+}
+
+fn spy_diplomacy(sim: &mut Simulator, actor: PlayerId, command: DiplomaticCommand) {
+    sim.game.active_player = actor;
+    let order = EngineCommand::System(SystemCommand::Diplomacy(command));
+    sim.validate(actor, &order).unwrap();
+    assert!(
+        sim.player_view().unwrap().allows(&order).unwrap(),
+        "{order:?}"
+    );
+    sim.execute(actor, order).unwrap();
+}
+
+fn sign_spy_terms(sim: &mut Simulator, terms: Terms) {
+    let (proposer, target) = (PlayerId(0), PlayerId(1));
+    sim.game.active_player = proposer;
+    let duration = sim
+        .player_view()
+        .unwrap()
+        .diplomatic_peer_options(target)
+        .into_iter()
+        .find_map(|family| match family.choices {
+            ActionFamily::NegotiatedDeal(deal) => Some(deal.duration.max),
+            _ => None,
+        })
+        .unwrap();
+    let offer = sim.game.systems.diplomacy.offers.len() as u32;
+    spy_diplomacy(
+        sim,
+        proposer,
+        DiplomaticCommand::Propose {
+            target,
+            give: terms.clone(),
+            receive: terms,
+            duration,
+        },
+    );
+    spy_diplomacy(
+        sim,
+        target,
+        DiplomaticCommand::Respond {
+            offer,
+            accept: true,
+        },
+    );
+}
+
+fn spy_alliance() -> Terms {
+    Terms {
+        alliance: Some(AllianceKind::Military),
+        ..Terms::default()
+    }
+}
+
+fn spy_friendship() -> Terms {
+    Terms {
+        friendship: true,
+        ..Terms::default()
+    }
+}
+
+#[test]
+fn stock_spies_can_foment_unrest_against_declared_friends_and_existing_teammate_hosts() {
+    let (rules, mut game, spy, _, city, _) = fixture();
+    let (actor, host) = (PlayerId(0), PlayerId(1));
+    establish(&rules, &mut game, spy, city);
+    let sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let foment = EngineCommand::System(SystemCommand::Espionage(Command::Start {
+        spy,
+        mission: Mission::FomentUnrest,
+        district: None,
+    }));
+    let travel = EngineCommand::System(SystemCommand::Espionage(Command::Travel { spy, city }));
+    for teammates in [false, true] {
+        let mut sim = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        prepare_spy_diplomacy(&mut sim);
+        if teammates {
+            for player in [actor, host] {
+                sim.game.players.get_mut(player).unwrap().team = Some(0);
+            }
+            // An old relationship flag without a typed agreement is cleared at upkeep.
+            sim.game.diplomacy.relation_mut(actor, host).alliance = true;
+        } else {
+            sign_spy_terms(&mut sim, spy_friendship());
+            assert!(sim.game.diplomacy.relation(actor, host).unwrap().friendship);
+        }
+        diplomacy::on_round(&sim.rules, &mut sim.game);
+        espionage::reconcile(&sim.rules, &mut sim.game);
+        sim.game.active_player = actor;
+        assert!(diplomacy::alliance(&sim.game, actor, host).is_none());
+        let view = sim.player_view().unwrap();
+        assert_eq!(
+            view.spy_status(spy),
+            Some(&MissionState::Ready { city, owner: host })
+        );
+        assert_eq!(view.spy_travel_quote(spy, city).is_some(), !teammates);
+        assert_eq!(view.allows(&travel).unwrap(), !teammates);
+        assert_eq!(sim.validate(actor, &travel).is_ok(), !teammates);
+        assert!(view.allows(&foment).unwrap());
+        assert!(
+            view.espionage_options(spy)
+                .iter()
+                .any(|family| family.choices.contains(&foment))
+        );
+        sim.execute(actor, foment.clone()).unwrap();
+        assert!(matches!(
+            sim.game.systems.espionage.spies[&spy].status,
+            MissionState::Active {
+                mission: Mission::FomentUnrest,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn stock_alliance_formation_parks_active_and_ready_spies_and_preserves_progression() {
+    let (rules, mut game, active, home, away, district) = fixture();
+    let (actor, partner) = (PlayerId(0), PlayerId(1));
+    game.districts.get_mut(district).unwrap().kind = "spaceport".into();
+    establish(&rules, &mut game, active, away);
+    for promote in [true, false] {
+        game.districts.get_mut(district).unwrap().pillaged = false;
+        espionage::on_player_turn(&rules, &mut game, actor);
+        act(
+            &rules,
+            &mut game,
+            actor,
+            Command::Start {
+                spy: active,
+                mission: Mission::DisruptRocketry,
+                district: Some(district),
+            },
+        );
+        game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(144);
+        game.turn += 8;
+        espionage::on_player_turn(&rules, &mut game, actor);
+        if promote {
+            let promotion = game.systems.espionage.spies[&active].promotion_offers[0];
+            act(
+                &rules,
+                &mut game,
+                actor,
+                Command::Promote {
+                    spy: active,
+                    promotion,
+                },
+            );
+        }
+    }
+    game.districts.get_mut(district).unwrap().kind = "commercial_hub".into();
+    game.districts.get_mut(district).unwrap().pillaged = false;
+    act(
+        &rules,
+        &mut game,
+        actor,
+        Command::Start {
+            spy: active,
+            mission: Mission::GainSources,
+            district: None,
+        },
+    );
+    game.turn += 8;
+    espionage::on_player_turn(&rules, &mut game, actor);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    prepare_spy_diplomacy(&mut sim);
+    sign_spy_terms(&mut sim, spy_friendship());
+    sim.game.active_player = partner;
+    let ready = deploy_spy(&mut sim, home);
+    finish_travel(&sim.rules, &mut sim.game, partner, ready);
+
+    sim.game.active_player = actor;
+    let siphon = EngineCommand::System(SystemCommand::Espionage(Command::Start {
+        spy: active,
+        mission: Mission::SiphonFunds,
+        district: Some(district),
+    }));
+    sim.execute(actor, siphon).unwrap();
+    espionage::on_player_turn(&sim.rules, &mut sim.game, actor);
+    let previous = sim.game.systems.espionage.spies[&active].clone();
+    assert_eq!(previous.level, 1);
+    assert!(previous.promotion_pending);
+    assert!(!previous.promotion_offers.is_empty());
+    assert!(!previous.intel.is_empty());
+    for id in [active, ready] {
+        sim.game.units.get_mut(id).unwrap().standing_order = StandingOrder::Sleep;
+    }
+    // Use an actual foreign plot for the Ready Spy. The Active Spy's
+    // effective plot is its mission district even while its base plot is home.
+    sim.game.units.get_mut(ready).unwrap().plot = sim.game.cities.get(home).unwrap().plot;
+    let before = serde_json::to_value(&sim.game.systems.espionage).unwrap();
+    let key = active.0.to_string();
+    assert_eq!(before["stock_experience"][&key], 45);
+    assert!(before["siphon_estimates"].get(&key).is_some());
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .spy_sources_until(active)
+            .unwrap()
+            > sim.game.turn
+    );
+
+    sign_spy_terms(&mut sim, spy_alliance());
+    for (id, owner, city) in [(active, actor, home), (ready, partner, away)] {
+        let state = &sim.game.systems.espionage.spies[&id];
+        assert_eq!(state.status, MissionState::Ready { city, owner });
+        assert!(state.intel.is_empty());
+        let unit = sim.game.units.get(id).unwrap();
+        assert_eq!(unit.plot, sim.game.cities.get(city).unwrap().plot);
+        assert_eq!(unit.standing_order, StandingOrder::None);
+        sim.game.active_player = owner;
+        let counterspy = EngineCommand::System(SystemCommand::Espionage(Command::Start {
+            spy: id,
+            mission: Mission::Counterspy,
+            district: None,
+        }));
+        assert!(sim.player_view().unwrap().allows(&counterspy).unwrap());
+        sim.validate(owner, &counterspy).unwrap();
+    }
+    let returned = &sim.game.systems.espionage.spies[&active];
+    assert_eq!(returned.level, previous.level);
+    assert_eq!(returned.promotions, previous.promotions);
+    assert_eq!(returned.promotion_pending, previous.promotion_pending);
+    assert_eq!(returned.promotion_offers, previous.promotion_offers);
+    let after = serde_json::to_value(&sim.game.systems.espionage).unwrap();
+    for state in ["sources", "stock_experience", "stock_promotion_selections"] {
+        assert_eq!(before[state], after[state]);
+    }
+    assert!(after["siphon_estimates"].get(&key).is_none());
+    espionage::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+#[test]
+fn stock_alliance_sweep_kills_a_spy_without_a_valid_current_capital() {
+    let (rules, mut game, spy, _, city, _) = fixture();
+    let actor = PlayerId(0);
+    establish(&rules, &mut game, spy, city);
+    game.players.get_mut(actor).unwrap().capital = None;
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    prepare_spy_diplomacy(&mut sim);
+    sign_spy_terms(&mut sim, spy_friendship());
+    assert!(sim.game.units.contains(spy));
+    sign_spy_terms(&mut sim, spy_alliance());
+    assert!(!sim.game.units.contains(spy));
+    assert!(!sim.game.players.get(actor).unwrap().units.contains(&spy));
+    assert!(!sim.game.systems.espionage.spies.contains_key(&spy));
+}
+
+#[test]
+fn stock_spy_arrives_after_alliance_formation_and_stays_until_renewed_alliance_expires() {
+    let (actor, partner) = (PlayerId(0), PlayerId(1));
+    let (mut sim, city, district) = siphon_fixture(2, partner);
+    let home = sim.game.players.get(actor).unwrap().capital.unwrap();
+    prepare_spy_diplomacy(&mut sim);
+    let spy = deploy_spy(&mut sim, city);
+    let traveling = sim.game.systems.espionage.spies[&spy].status.clone();
+    let MissionState::Traveling { due, .. } = traveling else {
+        panic!("Spy should be in transit");
+    };
+    sign_spy_terms(&mut sim, spy_friendship());
+    sign_spy_terms(&mut sim, spy_alliance());
+    assert_eq!(sim.game.systems.espionage.spies[&spy].status, traveling);
+    before_spy_opening(&mut sim, actor, due);
+    assert_eq!(sim.game.systems.espionage.spies[&spy].status, traveling);
+    end_activation(&mut sim);
+    let foreign_ready = MissionState::Ready {
+        city,
+        owner: partner,
+    };
+    assert_eq!(
+        sim.player_view().unwrap().spy_status(spy),
+        Some(&foreign_ready)
+    );
+    for (mission, district) in [
+        (Mission::GainSources, None),
+        (Mission::ListeningPost, None),
+        (Mission::FomentUnrest, None),
+        (Mission::SiphonFunds, Some(district)),
+    ] {
+        let order = EngineCommand::System(SystemCommand::Espionage(Command::Start {
+            spy,
+            mission,
+            district,
+        }));
+        let view = sim.player_view().unwrap();
+        assert!(!view.allows(&order).unwrap());
+        assert!(
+            !view
+                .espionage_options(spy)
+                .iter()
+                .any(|family| family.choices.contains(&order))
+        );
+        assert!(sim.execute(actor, order).is_err());
+    }
+    let travel = EngineCommand::System(SystemCommand::Espionage(Command::Travel { spy, city }));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .spy_travel_quote(spy, city)
+            .is_none()
+    );
+    assert!(!sim.player_view().unwrap().allows(&travel).unwrap());
+    assert!(sim.execute(actor, travel).is_err());
+
+    // Renew Alliance is a permanent-team command. Use the stationed spy to
+    // exercise renewal and expiration for a fixture with those team settings.
+    for player in [actor, partner] {
+        sim.game.players.get_mut(player).unwrap().team = Some(0);
+    }
+    let initial_until = diplomacy::alliance(&sim.game, actor, partner)
+        .unwrap()
+        .until;
+    sim.game.turn = initial_until - 6;
+    let offer = sim.game.systems.diplomacy.offers.len() as u32;
+    spy_diplomacy(
+        &mut sim,
+        actor,
+        DiplomaticCommand::RenewAlliance { target: partner },
+    );
+    spy_diplomacy(
+        &mut sim,
+        partner,
+        DiplomaticCommand::Respond {
+            offer,
+            accept: true,
+        },
+    );
+    let renewed_until = diplomacy::alliance(&sim.game, actor, partner)
+        .unwrap()
+        .until;
+    assert!(renewed_until > initial_until);
+    assert_eq!(sim.game.systems.espionage.spies[&spy].status, foreign_ready);
+    sim.game.turn = initial_until;
+    diplomacy::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.systems.espionage.spies[&spy].status, foreign_ready);
+    for turn in [renewed_until, renewed_until + 1] {
+        let mut game = sim.game.clone();
+        game.turn = turn;
+        diplomacy::on_round(&sim.rules, &mut game);
+        assert!(diplomacy::alliance(&game, actor, partner).is_none());
+        assert_eq!(
+            game.systems.espionage.spies[&spy].status,
+            MissionState::Ready {
+                city: home,
+                owner: actor,
+            },
+        );
+    }
 }
 
 #[test]

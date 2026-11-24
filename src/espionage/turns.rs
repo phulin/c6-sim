@@ -79,6 +79,105 @@ fn sample_siphon(
     }
 }
 
+fn preserve_legacy_sources(game: &mut Game, id: UnitId) {
+    let state = &mut game.systems.espionage;
+    let Some(spy) = state.spies.get_mut(&id) else {
+        return;
+    };
+    if spy.sources_until == 0 {
+        return;
+    }
+    if let Some((city, host)) = location(&spy.status) {
+        let source = state
+            .sources
+            .entry(spy.owner)
+            .or_default()
+            .entry(city)
+            .or_insert(Sources { host, until: 0 });
+        source.until = source.until.max(spy.sources_until);
+    }
+    spy.sources_until = 0;
+}
+
+fn current_capital(game: &Game, owner: PlayerId) -> Option<(CityId, PlotId)> {
+    let capital = game.players.get(owner)?.capital?;
+    let city = game.cities.get(capital)?;
+    (city.owner == owner).then_some((capital, city.plot))
+}
+
+fn plot_belongs_to_city_of(game: &Game, plot: PlotId, owner: PlayerId) -> bool {
+    let Some(tile) = game.board.get(plot) else {
+        return false;
+    };
+    let city = tile.city.or_else(|| {
+        tile.district
+            .and_then(|id| game.districts.get(id))
+            .map(|district| district.city)
+    });
+    if let Some(city) = city {
+        return game
+            .cities
+            .get(city)
+            .is_some_and(|city| city.owner == owner);
+    }
+    game.cities
+        .iter()
+        .any(|(_, city)| city.owner == owner && city.territory.contains(&plot))
+}
+
+/// Apply the stock relocation immediately when a pair's typed Alliance changes.
+pub(crate) fn stock_alliance_type_changed(
+    rules: &Ruleset,
+    game: &mut Game,
+    a: PlayerId,
+    b: PlayerId,
+) {
+    let affected: Vec<_> = game
+        .units
+        .iter()
+        .filter_map(|(id, unit)| {
+            if unit.kind != "spy" || unit.hp <= 0 {
+                return None;
+            }
+            let host = match unit.owner {
+                owner if owner == a => b,
+                owner if owner == b => a,
+                _ => return None,
+            };
+            let plot = match game.systems.espionage.spies.get(&id).map(|s| &s.status) {
+                Some(status) if off_map_status(status) => return None,
+                Some(MissionState::Home) | None => unit.plot,
+                _ => deployed_plot(game, id)?,
+            };
+            plot_belongs_to_city_of(game, plot, host).then_some((id, unit.owner))
+        })
+        .collect();
+    for (id, owner) in affected {
+        preserve_legacy_sources(game, id);
+        let Some((city, plot)) = current_capital(game, owner) else {
+            kill(rules, game, id);
+            continue;
+        };
+        initialize(rules, game, id, owner);
+        return_home(game, id);
+        game.systems.espionage.spies.get_mut(&id).unwrap().status =
+            MissionState::Ready { city, owner };
+        let unit = game.units.relocate(id, plot).unwrap();
+        unit.embarked = false;
+        unit.resume_attention();
+    }
+}
+
+fn allowed_current_host(rules: &Ruleset, game: &Game, actor: PlayerId, host: PlayerId) -> bool {
+    // The typed Alliance callback handles stock major hosts when the relationship changes.
+    travel::stock(rules)
+        && game
+            .players
+            .get(host)
+            .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+        || allowed_host(game, actor, host)
+}
+
 /// Reconcile obsolete references without selecting missions, promotions or escape routes.
 pub fn reconcile(rules: &Ruleset, game: &mut Game) {
     let ids: Vec<_> = game.systems.espionage.spies.keys().copied().collect();
@@ -93,12 +192,11 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
             continue;
         }
         let invalid = location(&s.status).is_some_and(|(city, host)| {
-            let destination_lost = game.cities.get(city).is_none_or(|c| c.owner != host);
-            if destination_lost {
-                // The opening deployment checkpoint redirects this Spy.
+            if game.cities.get(city).is_none_or(|city| city.owner != host) {
+                // The stock opening checkpoint redirects this Spy.
                 stock_deployment(s).is_none()
             } else {
-                !allowed_host(game, s.owner, host)
+                !allowed_current_host(rules, game, s.owner, host)
             }
         });
         let invalid_escape = matches!(s.status, MissionState::EscapeChoice{city,captor}
@@ -124,25 +222,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
             } if !crate::congress::mission_allowed(game, mission) => Some((city, owner)),
             _ => None,
         };
-        if s.sources_until != 0 {
-            if let Some((city, host)) = location(&s.status) {
-                let source = game
-                    .systems
-                    .espionage
-                    .sources
-                    .entry(s.owner)
-                    .or_default()
-                    .entry(city)
-                    .or_insert(Sources { host, until: 0 });
-                source.until = source.until.max(s.sources_until);
-            }
-            game.systems
-                .espionage
-                .spies
-                .get_mut(&id)
-                .unwrap()
-                .sources_until = 0;
-        }
+        preserve_legacy_sources(game, id);
         if let Some((city, owner)) = forbidden_operation {
             game.systems.espionage.spies.get_mut(&id).unwrap().status =
                 MissionState::Ready { city, owner };
@@ -417,21 +497,12 @@ pub(crate) fn settle_opening_deployments(
     let mut events = vec![];
     for (id, (city, host, due)) in deployments {
         if game.cities.get(city).is_none_or(|city| city.owner != host) {
-            let capital = game
-                .players
-                .get(actor)
-                .and_then(|p| p.capital)
-                .filter(|&capital| {
-                    game.cities
-                        .get(capital)
-                        .is_some_and(|city| city.owner == actor)
-                });
-            if let Some(capital) = capital {
+            if let Some((capital, _)) = current_capital(game, actor) {
                 establish(rules, game, id, capital, actor, &mut events);
             } else {
                 kill(rules, game, id);
             }
-        } else if !allowed_host(game, actor, host) {
+        } else if !allowed_current_host(rules, game, actor, host) {
             return_home(game, id);
         } else if due <= game.turn {
             establish(rules, game, id, city, host, &mut events);
