@@ -1235,9 +1235,25 @@ mod tests {
             charges: 2,
             ..Unit::default()
         });
-        let player = sim.game.players.get_mut(actor).unwrap();
-        player.units.push(worker);
-        player.technologies.insert("pottery".into());
+        sim.game.players.get_mut(actor).unwrap().units.push(worker);
+        crate::engine::grant_research(&sim.rules, &mut sim.game, actor, "pottery", false).unwrap();
+        if sim
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .research
+            .selected
+            .is_none()
+        {
+            sim.execute(
+                actor,
+                Command::ChooseResearch {
+                    technology: "animal_husbandry".into(),
+                },
+            )
+            .unwrap();
+        }
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         (sim, worker, city)
     }
