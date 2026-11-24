@@ -1357,7 +1357,7 @@ fn stock_move_to_cannot_bypass_a_depleted_encampments_enemy_or_movement_checks()
     moving.promotions.insert("breakthrough".into());
     f::set_inner(&mut s.game, site, 0);
     activate(&mut s, actor);
-    assert!(!c6_sim::query::remaining_movement(&s.rules, &s.game, mover).is_empty());
+    assert!(tactics::moves_after_attacking(&s.game, mover));
     let game = s.game.clone();
     for (resident, controlled, hidden) in [
         (true, false, false),
