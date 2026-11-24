@@ -19,12 +19,25 @@ use std::sync::Arc;
 const A: PlayerId = PlayerId(0);
 const B: PlayerId = PlayerId(1);
 const C: PlayerId = PlayerId(2);
+const DEFAULT_CITY_PLOTS: [PlotId; 3] = [PlotId(13), PlotId(57), PlotId(61)];
+
 fn scenario() -> (Ruleset, Game, [CityId; 3]) {
-    scenario_with_plots([PlotId(13), PlotId(57), PlotId(61)])
+    scenario_with_plots(DEFAULT_CITY_PLOTS)
+}
+
+fn authored_scenario(id: &str) -> (Ruleset, Game, [CityId; 3]) {
+    let rules = Ruleset {
+        id: id.into(),
+        ..Ruleset::stock()
+    };
+    scenario_with_rules(rules, DEFAULT_CITY_PLOTS)
 }
 
 fn scenario_with_plots(plots: [PlotId; 3]) -> (Ruleset, Game, [CityId; 3]) {
-    let r = Ruleset::stock();
+    scenario_with_rules(Ruleset::stock(), plots)
+}
+
+fn scenario_with_rules(r: Ruleset, plots: [PlotId; 3]) -> (Ruleset, Game, [CityId; 3]) {
     let mut g = setup::new_game(
         &r,
         GameConfig {
@@ -300,9 +313,7 @@ fn authored_first_actor_history_survives_no_suzerainty_anarchy_and_multiple_acto
     for (anarchy, speed_percent, science_reward) in
         [(false, GameSpeed::Epic.percent(), 18000), (true, 0, 12000)]
     {
-        let (mut r, mut g, c) = scenario();
-        r.id = "authored-conversion".into();
-        g.ruleset_id = r.id.clone();
+        let (r, mut g, c) = authored_scenario("authored-conversion");
         g.systems.environment.speed_percent = speed_percent;
         let f = religions(&mut g);
         let cs = fez(&r, &mut g, A);
@@ -628,9 +639,7 @@ fn holy_city_conversions_trigger_emergencies_but_only_spread_breaks_promises() {
 }
 #[test]
 fn authored_defender_victory_credits_winners_owner_and_replays_gameplay_rng() {
-    let (mut r, mut g, c) = scenario();
-    r.id = "authored-theological-pressure".into();
-    g.ruleset_id = r.id.clone();
+    let (r, mut g, c) = authored_scenario("authored-theological-pressure");
     let f = religions(&mut g);
     fez(&r, &mut g, B);
     // Fight on ordinary land adjacent to C's city, where B's faith is just below majority.
@@ -1385,9 +1394,8 @@ fn follower_ties_use_the_last_pressure_bucket_after_snapshot_and_depletion() {
 
 #[test]
 fn authored_passive_city_pressure_preserves_fractional_carry() {
-    let (mut rules, mut game, [source, target, second_source]) = scenario();
-    rules.id = "authored-passive-pressure".into();
-    game.ruleset_id = rules.id.clone();
+    let (rules, mut game, [source, target, second_source]) =
+        authored_scenario("authored-passive-pressure");
     let [low_id, high_id, _] = religions(&mut game);
     faith(&mut game, source, high_id, 6000);
     faith(&mut game, second_source, low_id, 6000);
