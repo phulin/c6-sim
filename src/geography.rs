@@ -1,5 +1,6 @@
 //! Publicly documented geography with independent deterministic map geometry and LOS.
 mod catalog;
+pub(crate) mod chokepoints;
 pub mod map_areas;
 pub mod map_regions;
 pub(crate) mod region_partition;
