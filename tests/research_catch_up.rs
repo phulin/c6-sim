@@ -5,7 +5,7 @@ use c6_sim::{
     civilization::CivilizationSelection,
     engine::{Command, grant_research},
     ids::PlayerId,
-    model::{Era, Player, PlayerKind},
+    model::{Era, PlayerKind},
     research::{self, ResearchKind::*},
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game_with_roster},
@@ -35,6 +35,14 @@ fn simulator(major_players: u32) -> Simulator {
     Simulator::new(rules, game).unwrap()
 }
 
+fn player_of_kind(sim: &Simulator, kind: PlayerKind) -> PlayerId {
+    sim.game
+        .players
+        .iter()
+        .find_map(|(id, player)| (player.kind == kind).then_some(id))
+        .unwrap()
+}
+
 fn choose_technology(sim: &mut Simulator, key: &str) {
     sim.execute(
         sim.game.active_player,
@@ -58,7 +66,9 @@ fn discoveries_count_living_majors_individually_and_update_only_eligible_players
     let defeated_major = PlayerId(3);
     let city_state = PlayerId(4);
     let already_known_city_state = PlayerId(5);
-    let barbarian = PlayerId(6);
+    let barbarian = player_of_kind(&sim, PlayerKind::Barbarian);
+    let free_cities = player_of_kind(&sim, PlayerKind::FreeCities);
+    sim.game.players.get_mut(free_cities).unwrap().alive = false;
     for id in [actor, teammate] {
         sim.game.players.get_mut(id).unwrap().team = Some(1);
     }
@@ -71,10 +81,6 @@ fn discoveries_count_living_majors_individually_and_update_only_eligible_players
         .unwrap()
         .technologies
         .insert(key.into());
-    let free_cities = sim.game.players.insert(Player {
-        kind: PlayerKind::FreeCities,
-        ..Player::default()
-    });
     for (id, progress) in [(city_state, 120), (free_cities, price + 300)] {
         let player = sim.game.players.get_mut(id).unwrap();
         assert!(!player.met.contains(&teammate));
@@ -114,6 +120,7 @@ fn civic_catch_up_settles_from_a_saved_completion_and_leaves_one_culture_to_spen
     let key = "code_of_laws";
     let city_state = PlayerId(2);
     let other_city_state = PlayerId(3);
+    let free_cities = player_of_kind(&sim, PlayerKind::FreeCities);
     let price = research::full_cost(&sim.rules, &sim.game, Civic, key).unwrap();
     let prior_progress = 120;
     for (recipient, progress) in [(city_state, prior_progress), (other_city_state, price - 50)] {
@@ -133,6 +140,7 @@ fn civic_catch_up_settles_from_a_saved_completion_and_leaves_one_culture_to_spen
     for sim in [&mut sim, &mut replay] {
         let mut expected = sim.game.clone();
         c6_sim::culture::record_culture(&mut expected, city_state, price - 100 - prior_progress);
+        c6_sim::culture::record_culture(&mut expected, free_cities, price - 100);
         let rng = sim.game.rng.clone();
         choose_technology(sim, "mining");
         let player = sim.game.players.get(city_state).unwrap();
@@ -141,9 +149,11 @@ fn civic_catch_up_settles_from_a_saved_completion_and_leaves_one_culture_to_spen
         assert_eq!(player.civic_research.overflow, 20);
         assert!(!player.civics.contains(key));
         assert!(!player.boosted_civics.contains(key));
-        let other = sim.game.players.get(other_city_state).unwrap();
-        assert_eq!(other.civic_research.invested(key), price - 100);
-        assert!(!other.civics.contains(key));
+        for recipient in [other_city_state, free_cities] {
+            let player = sim.game.players.get(recipient).unwrap();
+            assert_eq!(player.civic_research.invested(key), price - 100);
+            assert!(!player.civics.contains(key));
+        }
         assert_eq!(
             sim.game.systems.culture.lifetime_culture,
             expected.systems.culture.lifetime_culture

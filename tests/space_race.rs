@@ -204,7 +204,14 @@ fn end_turn(sim: &mut Simulator, actor: PlayerId) -> Report {
             .unwrap_or_else(|| panic!("missing test choice for {obligation:?}"));
         sim.execute(actor, command).unwrap();
     }
-    sim.execute(actor, Command::EndTurn).unwrap()
+    let report = sim.execute(actor, Command::EndTurn).unwrap();
+    if let Some(free_cities) = report
+        .next_player
+        .filter(|&id| sim.game.players.get(id).unwrap().kind == PlayerKind::FreeCities)
+    {
+        return sim.execute(free_cities, Command::EndTurn).unwrap();
+    }
+    report
 }
 
 fn found_additional_city(sim: &mut Simulator, actor: PlayerId) -> CityId {

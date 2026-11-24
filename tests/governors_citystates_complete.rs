@@ -31,6 +31,13 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId) {
     (r, g, c)
 }
 
+fn free_cities(game: &Game) -> PlayerId {
+    game.players
+        .iter()
+        .find_map(|(id, p)| (p.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap()
+}
+
 fn add_city(g: &mut Game, owner: PlayerId, plot: PlotId, population: u32) -> CityId {
     let c = g.cities.insert(City {
         owner,
@@ -482,15 +489,12 @@ fn ordinary_revolt_resets_loyalty_and_free_city_resistance_offsets_pressure() {
         rules: rules.into(),
         game,
     };
-    for actor in [owner, rival, city_state] {
+    let free = free_cities(&sim.game);
+    for actor in [owner, rival, city_state, free] {
         sim.execute(actor, engine::Command::EndTurn).unwrap();
     }
     let independent = sim.game.cities.get(city).unwrap();
-    let free = independent.owner;
-    assert_eq!(
-        sim.game.players.get(free).unwrap().kind,
-        PlayerKind::FreeCities
-    );
+    assert_eq!(independent.owner, free);
     assert_eq!(independent.loyalty, 100);
     assert!(!sim.game.systems.diplomacy.defections.contains_key(&city));
     assert!(
@@ -569,13 +573,14 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
         },
     )
     .unwrap();
+    let free = free_cities(&sim.game);
     sim.execute(owner, engine::Command::EndTurn).unwrap();
     assert_eq!(
         sim.game.cities.get(city).unwrap().food,
         FoodBank::from_hundredths(300)
     );
     assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 76);
-    for actor in [PlayerId(1), PlayerId(2)] {
+    for actor in [PlayerId(1), PlayerId(2), free] {
         sim.execute(actor, engine::Command::EndTurn).unwrap();
     }
     assert_eq!(
@@ -590,7 +595,7 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
 
     // Losing a citizen restores the projected balance for the next activation.
     sim.game.cities.get_mut(city).unwrap().loyalty = 76;
-    for actor in [owner, PlayerId(1), PlayerId(2)] {
+    for actor in [owner, PlayerId(1), PlayerId(2), free] {
         sim.execute(actor, engine::Command::EndTurn).unwrap();
     }
     assert_eq!(sim.game.cities.get(city).unwrap().population, 1);
@@ -865,6 +870,8 @@ fn influence_round_checkpoint_and_private_observation_work_without_city_states()
     assert_eq!(sim.game.systems.diplomacy.envoy_influence[&actor], 9900);
     assert_eq!(sim.game.players.get(actor).unwrap().unassigned_envoys, 0);
     sim.execute(rival, engine::Command::EndTurn).unwrap();
+    let free = free_cities(&sim.game);
+    sim.execute(free, engine::Command::EndTurn).unwrap();
     assert_eq!(sim.game.turn, round + 1);
     assert_eq!(sim.game.systems.diplomacy.envoy_influence[&actor], 0);
     assert_eq!(sim.game.systems.diplomacy.envoy_influence[&rival], 100);

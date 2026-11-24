@@ -668,6 +668,12 @@ fn public_engine_industrialization_eureka_fires_once_on_second_workshop_completi
     }
 
     let rival = PlayerId(1);
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find_map(|(id, p)| (p.kind == PlayerKind::FreeCities).then_some(id))
+        .unwrap();
     for owner in [actor, rival] {
         let player = sim.game.players.get_mut(owner).unwrap();
         player.research.selected = Some("pottery".into());
@@ -679,7 +685,8 @@ fn public_engine_industrialization_eureka_fires_once_on_second_workshop_completi
         production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
         let report = sim.execute(actor, Command::EndTurn).unwrap();
         assert!(!report.events.iter().any(|event| event == eureka_event));
-        let report = sim.execute(rival, Command::EndTurn).unwrap();
+        sim.execute(rival, Command::EndTurn).unwrap();
+        let report = sim.execute(free_cities, Command::EndTurn).unwrap();
         assert!(
             report
                 .events

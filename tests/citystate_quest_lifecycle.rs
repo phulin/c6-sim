@@ -371,7 +371,7 @@ fn reserved_replacement_is_eligible_and_rewards_only_when_finished() {
     ));
     issue(&mut s, A, seowon.clone());
 
-    s.execute(CS, Command::EndTurn).unwrap();
+    finish_round(&mut s);
     assert_eq!(pending(&s, A), Some(&seowon));
     assert_eq!(envoys(&s, A), 0);
     assert!(!resolution(&s, A, true));
@@ -457,7 +457,7 @@ fn district_purchase_rewards_its_recipient_and_city_transfer_does_not() {
     engine::transfer_city(&s.rules, &mut s.game, city, A).unwrap();
     assert!(s.game.board.get(plot).unwrap().district.is_some());
     s.game.active_player = CS;
-    s.execute(CS, Command::EndTurn).unwrap();
+    finish_round(&mut s);
     assert_eq!(
         pending(&s, A),
         Some(&Quest::ConstructDistrict("campus".into()))
@@ -560,16 +560,26 @@ fn trade_route_rewards_its_recipient_and_issuer_at_establishment() {
     assert_eq!(s.game.turn, round);
     assert!(s.game.trade_routes.ids().next().is_none());
     s.game.active_player = CS;
-    s.execute(CS, Command::EndTurn).unwrap();
+    finish_round(&mut s);
     assert_eq!(envoys(&s, A), 1);
 }
 
+fn finish_round(s: &mut Simulator) {
+    let report = s.execute(CS, Command::EndTurn).unwrap();
+    if let Some(free_cities) = report
+        .next_player
+        .filter(|&id| s.game.players.get(id).unwrap().kind == PlayerKind::FreeCities)
+    {
+        s.execute(free_cities, Command::EndTurn).unwrap();
+    }
+}
+
 fn next_world_era(s: &mut Simulator) {
-    // The final roster activation executes the real round/world-era boundary.
+    // Advance through the final NPC activation to the world-era boundary.
     s.game.active_player = CS;
     s.game.turn = s.game.systems.environment.world_era_started + 59;
     let era = s.game.world.era;
-    s.execute(CS, Command::EndTurn).unwrap();
+    finish_round(s);
     assert!(s.game.world.era > era);
 }
 
@@ -1056,7 +1066,7 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
     );
     assert!(offers_quest(&s, A, &archer_quest));
     issue(&mut s, A, archer_quest.clone());
-    s.execute(CS, Command::EndTurn).unwrap();
+    finish_round(&mut s);
     assert_eq!(pending(&s, A), Some(&archer_quest));
 
     engine::grant_research(&s.rules, &mut s.game, A, "archery", false).unwrap();
@@ -1172,7 +1182,7 @@ fn statue_of_zeus_archers_respect_earlier_research_cancellation() {
             engine::grant_research(&s.rules, &mut s.game, A, "machinery", false).unwrap();
         }
         assert_eq!(pending(&s, A), Some(&quest));
-        s.execute(CS, Command::EndTurn).unwrap();
+        finish_round(&mut s);
         assert_eq!(
             s.game
                 .units
@@ -1303,7 +1313,7 @@ fn training_before_queued_successor_research_completes_the_quest() {
     let snapshot = s.snapshot_json().unwrap();
     let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     assert_eq!(s.snapshot_json().unwrap(), snapshot);
-    s.execute(CS, Command::EndTurn).unwrap();
+    finish_round(&mut s);
     assert!(pending(&s, A).is_none());
     assert!(resolution(&s, A, true));
     assert!(!resolution(&s, A, false));
@@ -1437,7 +1447,7 @@ fn researched_successor_blocks_and_cancels_quests_without_strategic_stock() {
     s.game.players.get_mut(A).unwrap().resources.clear();
     // Keep B in the source era to check the successor gate independently.
     assert!(!offers_quest(&s, B, &swordsman));
-    s.execute(CS, Command::EndTurn).unwrap();
+    finish_round(&mut s);
     assert!(pending(&s, A).is_none());
     assert!(resolution(&s, A, false));
     assert!(!resolution(&s, A, true));
@@ -1471,7 +1481,7 @@ fn civic_cancels_only_when_the_exact_direct_upgrade_is_available() {
     engine::grant_research(&s.rules, &mut s.game, B, "machinery", false).unwrap();
     engine::grant_research(&s.rules, &mut s.game, A, "craftsmanship", true).unwrap();
     engine::grant_research(&s.rules, &mut s.game, B, "craftsmanship", true).unwrap();
-    s.execute(CS, Command::EndTurn).unwrap();
+    finish_round(&mut s);
     assert!(pending(&s, A).is_none());
     assert!(resolution(&s, A, false));
     assert_eq!(pending(&s, B), Some(&quest));
@@ -1726,7 +1736,7 @@ fn queued_research_snapshot_settles_once_and_reads_do_not_consume_rng() {
         }
     }
     assert_eq!(serde_json::to_string(&restored.game.rng).unwrap(), rng);
-    restored.execute(CS, Command::EndTurn).unwrap();
+    finish_round(&mut restored);
     assert!(pending(&restored, A).is_none());
     assert_eq!(envoys(&restored, A), 0);
     assert!(resolution(&restored, A, false));

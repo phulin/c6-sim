@@ -6,7 +6,7 @@ use c6_sim::{
     engine::{Command, Error, GameEvent, Obligation, grant_research},
     environment::{Age, Dedication},
     ids::{CityId, Id, PlayerId},
-    model::Era,
+    model::{Era, PlayerKind},
     query,
     research::{self, ResearchKind, ResearchKind::*, ResearchWork},
     rules::{ResearchDef, Ruleset},
@@ -328,12 +328,14 @@ fn managed_destination_continues_through_banked_income_and_owner_activation() {
     let mut live = Simulator::from_snapshot_json(managed.rules.clone(), &snapshot).unwrap();
     {
         let mut session = managed.decision_session();
-        let other = session
-            .game()
-            .players
-            .ids()
-            .find(|id| *id != actor)
-            .unwrap();
+        let [other, free_cities] = [PlayerKind::Major, PlayerKind::FreeCities].map(|kind| {
+            session
+                .game()
+                .players
+                .iter()
+                .find_map(|(id, p)| (id != actor && p.kind == kind).then_some(id))
+                .unwrap()
+        });
         let civic = Command::ChooseCivic {
             civic: "code_of_laws".into(),
         };
@@ -349,6 +351,7 @@ fn managed_destination_continues_through_banked_income_and_owner_activation() {
             ),
             (other, civic),
             (other, Command::EndTurn),
+            (free_cities, Command::EndTurn),
         ] {
             let managed = session.execute(player, command.clone()).unwrap();
             let live = live.execute(player, command).unwrap();
@@ -361,7 +364,7 @@ fn managed_destination_continues_through_banked_income_and_owner_activation() {
         assert!(player.technologies.contains("mining"));
         assert!(!player.technologies.contains("bronze_working"));
         assert_eq!(player.research.selected.as_deref(), Some("bronze_working"));
-        for player in [actor, other] {
+        for player in [actor, other, free_cities] {
             let managed = session.execute(player, Command::EndTurn).unwrap();
             let live = live.execute(player, Command::EndTurn).unwrap();
             assert_eq!(

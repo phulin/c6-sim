@@ -17,7 +17,7 @@ use support::{activate, attack, unit};
 
 const LIBERATOR: PlayerId = PlayerId(0);
 const OCCUPIER: PlayerId = PlayerId(1);
-const FOUNDER: PlayerId = PlayerId(2);
+const FOUNDER: PlayerId = PlayerId(3);
 
 fn fixture(kind: PlayerKind) -> (Simulator, CityId) {
     let (mut sim, _, city, _, _) = support::fixture();

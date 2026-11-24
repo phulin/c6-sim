@@ -10,8 +10,8 @@ use c6_sim::{
     hex::Board,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{
-        City, Diplomacy, Game, Governor, Plot, Production, StockGovernorEstablishment, Terrain,
-        Unit,
+        City, Diplomacy, Game, Governor, PlayerKind, Plot, Production, StockGovernorEstablishment,
+        Terrain, Unit,
     },
     setup::{GameConfig, new_game},
     systems::{SystemCommand, is_at_war},
@@ -474,7 +474,16 @@ fn amani_establishment_resolves_on_her_owners_activation() {
     let opening_turn = sim.game.turn;
     assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(FORMER));
 
-    let report = sim.execute(CITY_STATE, Command::EndTurn).unwrap();
+    let free_cities = sim
+        .execute(CITY_STATE, Command::EndTurn)
+        .unwrap()
+        .next_player
+        .unwrap();
+    assert_eq!(
+        sim.game.players.get(free_cities).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    let report = sim.execute(free_cities, Command::EndTurn).unwrap();
 
     assert_eq!(sim.game.turn, opening_turn + 1);
     assert_eq!(report.next_player, Some(FORMER));
