@@ -1611,6 +1611,38 @@ pub(crate) fn apply_fallout_damage(rules: &Ruleset, game: &mut Game, actor: Play
     }
 }
 
+const FALLOUT_DAMAGE: i32 = 50;
+
+fn exposed_to_fallout(game: &Game, plot: PlotId, stock: bool) -> bool {
+    (!stock || game.board.get(plot).is_some()) && fallout_at(game, plot)
+}
+
+/// Apply stock Fallout to standalone Great People and report whether anyone died.
+pub(crate) fn apply_great_people_fallout(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+) -> bool {
+    let mut casualty = false;
+    for index in 0..game.systems.culture.people.len() {
+        let person = &game.systems.culture.people[index];
+        if person.owner != owner || person.charges == 0 {
+            continue;
+        }
+        let Some((plot, _)) = person.on_map() else {
+            continue;
+        };
+        if exposed_to_fallout(game, plot, true) {
+            let index = index as u32;
+            crate::culture::block_person_recovery(game, index);
+            let (_, killed) =
+                crate::culture::damage_standalone_person(rules, game, index, FALLOUT_DAMAGE);
+            casualty |= killed;
+        }
+    }
+    casualty
+}
+
 pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) -> bool {
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let Some(unit) = game.units.get(id) else {
@@ -1621,9 +1653,7 @@ pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) -
     } else {
         Some(unit.plot)
     };
-    if !plot
-        .is_some_and(|plot| (!stock || game.board.get(plot).is_some()) && fallout_at(game, plot))
-    {
+    if !plot.is_some_and(|plot| exposed_to_fallout(game, plot, stock)) {
         return false;
     }
     let unit = game.units.get_mut(id).unwrap();
@@ -1631,7 +1661,7 @@ pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) -
     if stock && unit.kind == "giant_death_robot" {
         return false;
     }
-    unit.hp -= 50;
+    unit.hp -= FALLOUT_DAMAGE;
     if unit.hp > 0 {
         return false;
     }

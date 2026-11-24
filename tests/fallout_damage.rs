@@ -256,6 +256,109 @@ fn close_round(sim: &mut Simulator) {
 }
 
 #[test]
+fn fallout_exposes_great_people_once_per_round() {
+    use c6_sim::culture::{Person, PersonLocation, move_person_to};
+
+    let mut sim = fixture(0, false);
+    let (scientist_plot, prophet_plot) = {
+        let mut land = sim.game.board.ids().filter(|&plot| {
+            is_passable_land(sim.game.board.get(plot).unwrap())
+                && !sim.game.units.iter().any(|(_, unit)| unit.plot == plot)
+        });
+        (land.next().unwrap(), land.next().unwrap())
+    };
+    let admiral_plot = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| sim.game.board.get(plot).unwrap().terrain == Terrain::Coast)
+        .unwrap();
+    let prophet = add_unit(&mut sim.game, SECOND, "great_prophet", prophet_plot, 100);
+    sim.game.units.get_mut(prophet).unwrap().charges = 1;
+    let movement = MovementPoints::from_whole(4);
+    let people = [("euclid", scientist_plot), ("artemisia", admiral_plot)].map(|(key, plot)| {
+        let culture = &mut sim.game.systems.culture;
+        let person = culture.people.len() as u32;
+        culture.claimed.insert(key.into());
+        culture.people.push(Person {
+            definition: key.into(),
+            owner: SECOND,
+            charges: 1,
+            location: PersonLocation::OnMap {
+                plot,
+                movement,
+                embarked: false,
+            },
+            activations: 0,
+            charge_grants: Default::default(),
+        });
+        move_person_to(&mut sim.game, person, plot, movement);
+        person
+    });
+    let culture = &mut sim.game.systems.culture;
+    let linked = culture.people.len();
+    culture.claimed.insert("confucius".into());
+    culture.people.push(Person {
+        definition: "confucius".into(),
+        owner: SECOND,
+        charges: 0,
+        location: PersonLocation::Unit(prophet),
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    let until = sim.game.turn + 2;
+    for plot in [scientist_plot, admiral_plot, prophet_plot] {
+        sim.game.systems.air.fallout.insert(plot, until);
+        reactor_fallout(&mut sim.game, plot, until);
+    }
+
+    sim.execute(FIRST, Command::EndTurn).unwrap();
+    sim.execute(SECOND, Command::EndTurn).unwrap();
+    assert!(
+        sim.game
+            .systems
+            .culture
+            .people_effects
+            .person_damage
+            .is_empty()
+    );
+    assert_eq!(sim.game.units.get(prophet).unwrap().hp, 100);
+
+    end_free_cities_turn(&mut sim);
+    let culture = &sim.game.systems.culture;
+    for person in people {
+        assert_eq!(culture.people_effects.person_damage[&person], 50);
+        assert!(
+            culture
+                .people_effects
+                .person_recovery_blocked
+                .contains(&person)
+        );
+        assert!(culture.people[person as usize].on_map().is_some());
+    }
+    assert_eq!(sim.game.units.get(prophet).unwrap().hp, 50);
+    assert_eq!(
+        culture.people[linked].location,
+        PersonLocation::Unit(prophet)
+    );
+
+    let saved = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    close_round(&mut sim);
+
+    let culture = &sim.game.systems.culture;
+    for person in people {
+        assert!(!culture.people_effects.person_damage.contains_key(&person));
+        let person = &culture.people[person as usize];
+        assert_eq!(person.location, PersonLocation::Retired);
+        assert_eq!(person.activations, 0);
+        assert!(culture.claimed.contains(person.definition.as_str()));
+    }
+    assert!(!sim.game.units.contains(prophet));
+    assert_eq!(culture.people[linked].location, PersonLocation::Retired);
+}
+
+#[test]
 fn carrier_death_reclaims_only_cargo_slots_still_ahead_in_the_pass() {
     let mut sim = fixture(0, false);
     let coast = sim

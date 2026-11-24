@@ -1218,6 +1218,11 @@ fn settle_round_end(rules: &Ruleset, game: &mut Game) {
         }
         close.finish(&mut game.units);
 
+        if kind != PlayerKind::Barbarian
+            && crate::air::apply_great_people_fallout(rules, game, owner)
+        {
+            changed_sight.insert(owner);
+        }
         settle_stock_great_person_recovery(rules, game, owner);
 
         let sites = crate::fortifications::stock_garrison_recovery_sites(game, owner);
