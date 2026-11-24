@@ -53,7 +53,7 @@ impl<'a> Decisions<'a> {
 
     pub(crate) fn scopes(&self) -> Vec<DecisionScope> {
         let mut scopes = Vec::new();
-        if self.can_afford_purchase() {
+        if self.purchase_enabled() {
             let mut cities: Vec<_> = self
                 .player
                 .cities
@@ -64,6 +64,7 @@ impl<'a> Decisions<'a> {
                         .cities
                         .get(id)
                         .is_some_and(|city| city.owner == self.actor)
+                        && self.can_afford_purchase(id)
                 })
                 .collect();
             cities.sort_unstable();
@@ -86,17 +87,18 @@ impl<'a> Decisions<'a> {
         Some((band, unit))
     }
 
-    fn can_afford_purchase(&self) -> bool {
-        self.player.civics.contains("cold_war")
-            && self.rules.units.contains_key("rock_band")
-            && self
-                .player
-                .faith
-                .can_afford(purchase_cost(self.rules, self.game, self.actor))
+    fn purchase_enabled(&self) -> bool {
+        self.player.civics.contains("cold_war") && self.rules.units.contains_key("rock_band")
+    }
+
+    fn can_afford_purchase(&self, city: CityId) -> bool {
+        purchase_cost_in_city(self.rules, self.game, self.actor, city)
+            .is_some_and(|cost| self.player.faith.can_afford(cost))
     }
 
     fn can_purchase(&self, city: CityId) -> bool {
-        self.can_afford_purchase()
+        self.purchase_enabled()
+            && self.can_afford_purchase(city)
             && ConstructionView::new(self.rules, self.game, self.actor, None)
                 .expect("known player")
                 .with_published_sightings(self.published_sightings)

@@ -761,7 +761,7 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
     .unwrap();
     assert_eq!(
         query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &warrior, true).unwrap(),
-        normal * 85 / 100
+        (normal * 85 / 100) / 500 * 500
     );
 }
 #[test]
@@ -798,7 +798,7 @@ fn grand_masters_chapel_quotes_follow_pillage_across_cities() {
             .buildings
             .set_pillaged("grand_masters_chapel", pillaged);
         let view = s.player_view().unwrap();
-        for (city, cost) in [(capital, base), (other, base * 80 / 100)] {
+        for (city, cost) in [(capital, base), (other, 6_000)] {
             let faith = view.assess_construction(
                 city,
                 &item,
@@ -822,6 +822,209 @@ fn grand_masters_chapel_quotes_follow_pillage_across_cities() {
             );
         }
     }
+}
+
+#[test]
+fn online_stock_unit_and_building_faith_quotes_preserve_raw_remainders() {
+    use c6_sim::{
+        congress::{Enactment, Resolution, Side, Target},
+        diplomacy::{CityState, CityStateCategory, CityStateIdentity},
+        engine::Currency,
+        religion::FaithBalance,
+    };
+
+    let (mut s, city, plots) = fixture(Ruleset::stock());
+    let actor = s.game.active_player;
+    s.game.systems.environment.speed_percent = 50;
+    adopt(&mut s, "theocracy");
+    let chapel = district(&mut s, city, plots[0], "government_plaza");
+    s.game
+        .districts
+        .get_mut(chapel)
+        .unwrap()
+        .buildings
+        .install("grand_masters_chapel".into());
+    let state = s.game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    s.game.systems.diplomacy.city_states.insert(
+        state,
+        CityState {
+            identity: CityStateIdentity::Other("valletta".into()),
+            category: CityStateCategory::Militaristic,
+            quests: Default::default(),
+        },
+    );
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .envoys
+        .insert(state, 3);
+    for (_, unit) in s.game.units.iter_mut() {
+        if unit.owner == actor && unit.kind == "warrior" {
+            unit.plot = plots[1];
+        }
+    }
+    let center = s
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .districts
+        .iter()
+        .copied()
+        .find(|&id| s.game.districts.get(id).unwrap().kind == "city_center")
+        .unwrap();
+    s.game
+        .districts
+        .get_mut(center)
+        .unwrap()
+        .buildings
+        .remove("monument");
+    s.game.systems.congress.active.push(Enactment {
+        resolution: Resolution::MercenaryCompanies,
+        side: Side::B,
+        target: Target::Currency("faith".into()),
+        expires: s.game.turn + 1,
+    });
+    assert_eq!(
+        query::purchase_cost(
+            &s.rules,
+            &s.game,
+            actor,
+            city,
+            &Production::Unit("warrior".into()),
+            true,
+        ),
+        Some(1_500)
+    );
+    s.game.systems.congress.active.pop();
+
+    for (item, expected) in [
+        (Production::Unit("warrior".into()), 30),
+        (Production::Building("monument".into()), 50),
+    ] {
+        let command = Command::Purchase {
+            city,
+            item: item.clone(),
+            currency: Currency::Faith,
+        };
+        assert_eq!(
+            query::purchase_cost(&s.rules, &s.game, actor, city, &item, true),
+            Some(expected * 100)
+        );
+        s.game.players.get_mut(actor).unwrap().faith =
+            FaithBalance::from_raw_q8(expected * 256 - 1);
+        let before = s.snapshot_json().unwrap();
+        assert!(!s.player_view().unwrap().allows(&command).unwrap());
+        assert!(s.execute(actor, command.clone()).is_err());
+        assert_eq!(s.snapshot_json().unwrap(), before);
+        s.game.players.get_mut(actor).unwrap().faith =
+            FaithBalance::from_raw_q8(expected * 256 + 1);
+        assert_eq!(
+            s.player_view()
+                .unwrap()
+                .assess_construction(city, &item, ConstructionMethod::Purchase(Currency::Faith))
+                .unwrap()
+                .purchase_cost,
+            Some(expected * 100)
+        );
+        s.execute(actor, command).unwrap();
+        assert_eq!(s.game.players.get(actor).unwrap().faith.raw_q8(), 1);
+    }
+}
+
+#[test]
+fn city_unit_prices_share_construction_and_research_progression() {
+    use c6_sim::{engine::Currency, environment::Dedication, production};
+    let (mut s, city, _) = fixture(Ruleset::stock());
+    let actor = s.game.active_player;
+    s.game.systems.environment.speed_percent = 50;
+    let era = s.game.systems.environment.eras.entry(actor).or_default();
+    era.age = Age::Golden;
+    era.dedications.insert(Dedication::Monumentality);
+    let builder = Production::Unit("builder".into());
+    let cost = |s: &Simulator, item, faith| {
+        query::purchase_cost(&s.rules, &s.game, actor, city, item, faith)
+    };
+    assert_eq!(cost(&s, &builder, true), Some(3_500));
+    assert_eq!(
+        cost(&s, &Production::Unit("settler".into()), true),
+        Some(5_500)
+    );
+    s.game.players.get_mut(actor).unwrap().faith = 3_500.into();
+    s.execute(
+        actor,
+        Command::Purchase {
+            city,
+            item: builder.clone(),
+            currency: Currency::Faith,
+        },
+    )
+    .unwrap();
+    let unit = s
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == actor && unit.kind == "builder")
+        .unwrap()
+        .0;
+    s.execute(actor, Command::DisbandUnit { unit }).unwrap();
+
+    assert_eq!(cost(&s, &builder, false), Some(7_500));
+    assert_eq!(
+        query::production_cost_in_city(&s.rules, &s.game, city, &builder),
+        Some(2_700)
+    );
+    s.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: builder.clone(),
+        },
+    )
+    .unwrap();
+    production::add(&s.rules, &mut s.game, city, 2_700).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &s.rules,
+        &mut s.game,
+        city,
+        &mut vec![]
+    ));
+    assert_eq!(cost(&s, &builder, true), Some(4_000));
+    assert_eq!(
+        cost(&s, &Production::Unit("settler".into()), true),
+        Some(5_500)
+    );
+    assert_eq!(
+        s.game.players.get(actor).unwrap().unit_construction_counts[&"builder".into()],
+        2
+    );
+
+    let technologies: Vec<_> = s
+        .rules
+        .technologies
+        .keys()
+        .take(s.rules.technologies.len().div_ceil(2))
+        .cloned()
+        .collect();
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .extend(technologies);
+    let trader = Production::Unit("trader".into());
+    assert_eq!(
+        query::production_cost_in_city(&s.rules, &s.game, city, &trader),
+        Some(5_000)
+    );
+    assert_eq!(cost(&s, &trader, false), Some(20_000));
+    assert_eq!(cost(&s, &trader, true), Some(10_000));
+    assert_eq!(cost(&s, &Production::Unit("spy".into()), true), None);
 }
 #[test]
 fn oligarchy_class_strength_installed_xp_and_real_attack() {
@@ -1319,10 +1522,12 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
         )
         .unwrap();
         let construction = query::production_cost_in_city(&s.rules, &s.game, c, &item).unwrap();
-        assert_eq!(
-            cost,
-            construction * if currency == Currency::Gold { 4 } else { 2 } * 65 / 100
-        );
+        let expected = if currency == Currency::Gold {
+            construction * 4 * 65 / 100
+        } else {
+            (construction / 100 * 2 * 65 / 100) / 5 * 500
+        };
+        assert_eq!(cost, expected);
         {
             let player = s.game.players.get_mut(PlayerId(0)).unwrap();
             player.gold.set_cents(cost);
@@ -1545,7 +1750,7 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
         .install("shrine".into());
     let item = Production::Unit("missionary".into());
     let cost = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, true).unwrap();
-    assert_eq!(cost, s.rules.units["missionary"].faith_cost * 85 / 100);
+    assert_eq!(cost, 12_500);
     s.game.players.get_mut(PlayerId(0)).unwrap().faith = cost.into();
     s.execute(
         PlayerId(0),
@@ -1563,12 +1768,16 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
     );
     assert!(s.game.units.iter().any(|(_, u)| u.kind == "missionary"));
     assert_eq!(
-        s.game.systems.religion.purchase_counts[&PlayerId(0)]["missionary"],
+        s.game
+            .players
+            .get(PlayerId(0))
+            .unwrap()
+            .unit_construction_counts[&"missionary".into()],
         1
     );
     assert_eq!(
         c6_sim::religion::purchase_cost(&s.rules, &s.game, c, "missionary").unwrap(),
-        (s.rules.units["missionary"].faith_cost + 500) * 85 / 100
+        13_500
     );
     s.game.units = Default::default();
     s.game.players.get_mut(PlayerId(0)).unwrap().units.clear();
@@ -1578,12 +1787,11 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
         .unwrap()
         .civics
         .extend(["conservation".into(), "cold_war".into()]);
+    district(&mut s, c, p[1], "suguba");
     for rock in [false, true] {
-        let cost = if rock {
-            c6_sim::rock_bands::purchase_cost(&s.rules, &s.game, PlayerId(0))
-        } else {
-            culture::naturalist_cost(&s.rules, &s.game, PlayerId(0))
-        };
+        let item = Production::Unit(if rock { "rock_band" } else { "naturalist" }.into());
+        let cost = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, true).unwrap();
+        assert_eq!(cost, 39_000);
         let command = if rock {
             Command::System(SystemCommand::RockBand(
                 c6_sim::rock_bands::Command::Purchase {

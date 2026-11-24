@@ -266,6 +266,9 @@ pub struct Player {
     /// slots are the remaining indices in `0..cities.len() + free_city_slots.len()`.
     pub free_city_slots: Vec<u32>,
     pub units: Vec<UnitId>,
+    /// Lifetime city constructions for exact unit types with escalating costs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unit_construction_counts: BTreeMap<UnitKind, u32>,
     pub capital: Option<CityId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub palace_pillaged: bool,

@@ -10,7 +10,7 @@ pub(crate) use dominance::prune_dominance;
 pub use dominance::{DominanceFacts, culturally_dominates, settle_dominance};
 mod national_parks;
 pub use national_parks::naturalist_cost;
-pub(crate) use national_parks::{NaturalistPurchase, ParkDesignation};
+pub(crate) use national_parks::{NaturalistPurchase, ParkDesignation, naturalist_cost_in_city};
 mod options;
 mod people;
 pub use corporations::*;

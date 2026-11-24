@@ -5,7 +5,7 @@ use crate::environment::{HistoricMoment, historic_moment};
 pub(crate) struct NaturalistPurchase {
     actor: PlayerId,
     cost: i32,
-    new_count: u32,
+    authored_count: Option<u32>,
     plot: PlotId,
     movement: MovementPoints,
 }
@@ -21,25 +21,39 @@ impl NaturalistPurchase {
         if !owned(game, actor, city) || !player.civics.contains("conservation") {
             return Err(COMMAND_PREREQUISITES.into());
         }
-        let count = purchased(game, actor);
-        let cost = purchase_price(rules, game, actor, count);
+        let cost =
+            naturalist_cost_in_city(rules, game, actor, city).ok_or(COMMAND_PREREQUISITES)?;
         if !player.faith.can_afford(cost) {
             return Err(COMMAND_PREREQUISITES.into());
         }
-        let new_count = count.checked_add(1).ok_or(COMMAND_PREREQUISITES)?;
+        let authored_count = if rules.id == crate::content::STOCK_RULESET_ID {
+            None
+        } else {
+            Some(
+                purchased(game, actor)
+                    .checked_add(1)
+                    .ok_or(COMMAND_PREREQUISITES)?,
+            )
+        };
         let definition = rules.units.get("naturalist").ok_or(COMMAND_PREREQUISITES)?;
         let plot = crate::query::deployment_plot(rules, game, city, "naturalist")
             .ok_or(COMMAND_PREREQUISITES)?;
         Ok(Self {
             actor,
             cost,
-            new_count,
+            authored_count,
             plot,
             movement: MovementPoints::from_whole(definition.movement),
         })
     }
 
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        crate::formation_production::pricing::record_city_unit(
+            rules,
+            game,
+            self.actor,
+            "naturalist",
+        );
         crate::lifecycle::insert_unit(
             game,
             Unit {
@@ -57,10 +71,12 @@ impl NaturalistPurchase {
             .unwrap()
             .faith
             .spend(self.cost);
-        game.systems
-            .culture
-            .naturalists_purchased
-            .insert(self.actor, self.new_count);
+        if let Some(count) = self.authored_count {
+            game.systems
+                .culture
+                .naturalists_purchased
+                .insert(self.actor, count);
+        }
         complete_action(rules, game)
     }
 }
@@ -74,8 +90,33 @@ fn purchased(game: &Game, actor: PlayerId) -> u32 {
         .unwrap_or(0)
 }
 
+/// Player-level price before discounts from a particular city.
 pub fn naturalist_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return crate::query::stock_special_faith_unit_cost(
+            rules,
+            game,
+            actor,
+            None,
+            "naturalist",
+            0,
+        )
+        .unwrap_or_default();
+    }
     purchase_price(rules, game, actor, purchased(game, actor))
+}
+
+pub(crate) fn naturalist_cost_in_city(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+) -> Option<i32> {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        crate::query::stock_special_faith_unit_cost(rules, game, actor, Some(city), "naturalist", 0)
+    } else {
+        Some(naturalist_cost(rules, game, actor))
+    }
 }
 
 fn purchase_price(rules: &Ruleset, game: &Game, actor: PlayerId, count: u32) -> i32 {

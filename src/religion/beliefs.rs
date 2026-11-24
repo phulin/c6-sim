@@ -866,6 +866,24 @@ pub fn allows_building_faith_purchase(
             )
         })
 }
+
+pub(crate) fn righteousness_worship_discount(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    building: &str,
+) -> i32 {
+    let eligible = || {
+        let belief = worship_base(rules, building)?;
+        let id = majority(game.cities.get(city)?)?;
+        let faith = game.world.religions.get(id)?;
+        faith.beliefs.contains(belief.key).then_some(())?;
+        let founder = game.players.get(faith.founder)?;
+        has_trait(rules, founder, Trait::Righteousness).then_some(90)
+    };
+    eligible().unwrap_or_default()
+}
+
 fn worship_base(rules: &Ruleset, key: &str) -> Option<Belief> {
     let catalog_position = |key: &str| WORSHIP_BELIEFS.iter().position(|belief| belief.key == key);
     // A key without a replacement declaration can match only itself.

@@ -55,15 +55,7 @@ pub fn purchase_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> 
     if religion.is_none() && requires_city_majority(rules, kind) {
         return None;
     }
-    quote(
-        rules,
-        game,
-        c.owner,
-        city,
-        religion,
-        kind,
-        kind.base_cost(rules)?,
-    )
+    quote(rules, game, c.owner, city, religion, kind)
 }
 
 fn requires_city_majority(rules: &Ruleset, kind: PurchaseKind) -> bool {
@@ -77,9 +69,40 @@ fn quote(
     city: CityId,
     religion: Option<ReligionId>,
     kind: PurchaseKind,
-    base: i64,
 ) -> Option<i32> {
     let key = kind.key();
+    let wonder_discount: i32 = crate::ordinary_content::wonder_effects(rules, game, actor)
+        .filter_map(|(_, _, effect)| match effect {
+            crate::ordinary_content::WonderEffect::ReligiousUnitPurchaseDiscount(
+                discounted,
+                percent,
+            ) if discounted == key => Some(*percent),
+            _ => None,
+        })
+        .sum();
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        let holy_order = if matches!(kind, PurchaseKind::Missionary | PurchaseKind::Apostle) {
+            let eligible_faith = apostle_decisions::founded_religion(game, actor).or_else(|| {
+                game.players
+                    .get(actor)
+                    .filter(|player| has_trait(rules, player, Trait::ReligiousConvert))
+                    .and_then(|_| empire_majority(game, actor))
+            });
+            eligible_faith.is_some_and(|id| has(game, id, "holy_order"))
+        } else {
+            false
+        };
+        let discount = wonder_discount.saturating_add(if holy_order { 30 } else { 0 });
+        return crate::query::stock_special_faith_unit_cost(
+            rules,
+            game,
+            actor,
+            Some(city),
+            key,
+            discount,
+        );
+    }
+    let base = kind.base_cost(rules)?;
     let count = i64::from(
         game.systems
             .religion
@@ -98,15 +121,6 @@ fn quote(
     cost = cost
         * i64::from((100 - crate::government::purchase_discount(rules, game, actor, true)).max(0))
         / 100;
-    let wonder_discount: i32 = crate::ordinary_content::wonder_effects(rules, game, actor)
-        .filter_map(|(_, _, effect)| match effect {
-            crate::ordinary_content::WonderEffect::ReligiousUnitPurchaseDiscount(
-                discounted,
-                percent,
-            ) if discounted == key => Some(*percent),
-            _ => None,
-        })
-        .sum();
     cost = cost * i64::from((100 - wonder_discount).max(0)) / 100;
     if kind == PurchaseKind::WarriorMonk {
         cost =
@@ -145,7 +159,7 @@ impl Eligibility {
         self,
         rules: &Ruleset,
         kind: PurchaseKind,
-        price: impl FnOnce(Option<ReligionId>, i64) -> Option<i32>,
+        price: impl FnOnce(Option<ReligionId>) -> Option<i32>,
     ) -> Result<(Option<ReligionId>, i32), &'static str> {
         if self.majority.is_none() && requires_city_majority(rules, kind) {
             return Err("city requires a majority religion");
@@ -161,8 +175,7 @@ impl Eligibility {
         if kind == PurchaseKind::WarriorMonk && !self.warrior_monks {
             return Err("Warrior Monks belief required");
         }
-        let base = kind.base_cost(rules).ok_or("unsupported religious unit")?;
-        let cost = price(self.majority, base).ok_or("unsupported religious unit")?;
+        let cost = price(self.majority).ok_or("unsupported religious unit")?;
         if !self.faith.can_afford(cost) {
             return Err("insufficient faith");
         }
@@ -260,8 +273,8 @@ pub(super) fn live_quote(
             },
         faith,
     };
-    eligibility.assess(rules, kind, |religion, base| {
-        quote(rules, game, c.owner, city, religion, kind, base)
+    eligibility.assess(rules, kind, |religion| {
+        quote(rules, game, c.owner, city, religion, kind)
     })
 }
 
@@ -361,21 +374,23 @@ pub(crate) fn apply_purchase(
         game.units.get_mut(id).unwrap().religion = Some(religion);
         id
     } else {
+        crate::formation_production::pricing::record_city_unit(rules, game, actor, kind);
         crate::lifecycle::insert_unplaced_religious_unit(game, actor, kind, religion)
     };
     if stock {
         crate::tactics::on_unit_created(rules, game, id);
     } else {
         game.players.get_mut(actor).unwrap().faith.spend(plan.cost);
+        let count = game
+            .systems
+            .religion
+            .purchase_counts
+            .entry(actor)
+            .or_default()
+            .entry(kind.into())
+            .or_default();
+        *count = count.saturating_add(1);
     }
-    *game
-        .systems
-        .religion
-        .purchase_counts
-        .entry(actor)
-        .or_default()
-        .entry(kind.into())
-        .or_default() += 1;
     if stock {
         if let Some(unit) = game.units.get_mut(id) {
             unit.movement = crate::MovementPoints::ZERO;

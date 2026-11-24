@@ -565,7 +565,7 @@ fn new_district_faith_purchase_uses_the_operational_suguba_discount() {
         layout: Default::default(),
     };
     let construction_cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
-    let charge = construction_cost * 2 * 80 / 100;
+    let charge = (construction_cost / 100 * 2 * 80 / 100) / 5 * 500;
     game.players.get_mut(actor).unwrap().faith = charge.into();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let command = Command::Purchase {

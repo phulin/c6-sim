@@ -792,7 +792,7 @@ fn naturalist_speed_prices_match_quotes_and_checked_purchases() {
     for (speed, prices) in [
         (0, [60000, 70000]),
         (100, [60000, 70000]),
-        (67, [40200, 46900]),
+        (67, [40000, 46500]),
         (300, [180000, 210000]),
     ] {
         let r = stock_ruleset();
@@ -883,7 +883,11 @@ fn naturalist_speed_prices_match_quotes_and_checked_purchases() {
             assert_eq!(sim.game.rng, rng);
             assert_eq!(sim.game.players.get(actor).unwrap().faith.hundredths(), 0);
             assert_eq!(
-                sim.game.systems.culture.naturalists_purchased[&actor],
+                sim.game
+                    .players
+                    .get(actor)
+                    .unwrap()
+                    .unit_construction_counts[&"naturalist".into()],
                 n as u32 + 1
             );
             let (unit_id, unit) = sim
@@ -932,7 +936,10 @@ fn naturalist_speed_price_retains_modifiers_and_clamps_large_costs() {
     g.players.get_mut(actor).unwrap().government = "chiefdom".into();
     assert_eq!(culture::naturalist_cost(&r, &g, actor), 1500090000);
     g.systems.environment.speed_percent = 300;
-    assert_eq!(culture::naturalist_cost(&r, &g, actor), i32::MAX);
+    assert_eq!(
+        culture::naturalist_cost(&r, &g, actor),
+        i32::MAX / 500 * 500
+    );
 }
 
 #[test]

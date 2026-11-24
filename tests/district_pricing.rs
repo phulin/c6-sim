@@ -627,11 +627,12 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borr
     for speed in [0, 50, 67, 100, 150, 300] {
         for faith in [false, true] {
             for placed in [false, true] {
-                let (rules, mut game, actor, cities) = fixture();
+                let (mut rules, mut game, actor, cities) = fixture();
                 seed(&rules, &mut game, actor, cities, false);
                 let target = item(&rules, &game, cities[0], "theater_square");
                 if placed {
                     production::select(&rules, &mut game, cities[0], target.clone()).unwrap();
+                    rules.districts.get_mut("theater_square").unwrap().cost = 11_000;
                 }
                 let other = Production::Unit("scout".into());
                 production::select(&rules, &mut game, cities[0], other.clone()).unwrap();
@@ -640,7 +641,12 @@ fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_borr
                 let construction = if placed { 6_000 } else { 10_000 };
                 game.systems.environment.speed_percent = speed;
                 let percent = if speed == 0 { 100 } else { speed as i32 };
-                let charge = construction * if faith { 2 } else { 4 } * percent / 100;
+                let charge = if faith {
+                    let current_whole = if placed { 66 } else { 100 };
+                    (current_whole * percent / 100 * 2) / 5 * 500
+                } else {
+                    construction * 4 * percent / 100
+                };
                 let p = game.players.get_mut(actor).unwrap();
                 p.gold.set_cents(charge);
                 p.faith = charge.into();

@@ -76,7 +76,11 @@ fn state(game: &Game) -> &State {
 fn state_mut(game: &mut Game) -> &mut State {
     &mut game.systems.culture.rock_bands
 }
+/// Player-level price before discounts from a particular city.
 pub fn purchase_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return stock_purchase_cost(rules, game, actor, None).unwrap_or_default();
+    }
     let n = state(game)
         .purchased
         .get(&actor)
@@ -93,6 +97,35 @@ pub fn purchase_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
         .clamp(0, i64::from(i32::MAX)) as i32;
     (i64::from(base) * i64::from(100 - crate::congress::rock_purchase_discount(game, actor)) / 100)
         as i32
+}
+
+fn stock_purchase_cost(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city: Option<CityId>,
+) -> Option<i32> {
+    crate::query::stock_special_faith_unit_cost(
+        rules,
+        game,
+        actor,
+        city,
+        "rock_band",
+        crate::congress::rock_purchase_discount(game, actor),
+    )
+}
+
+pub(crate) fn purchase_cost_in_city(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+) -> Option<i32> {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        stock_purchase_cost(rules, game, actor, Some(city))
+    } else {
+        Some(purchase_cost(rules, game, actor))
+    }
 }
 fn valid_name(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control)
@@ -380,7 +413,7 @@ enum Operation {
         name: String,
         cost: i32,
         plot: PlotId,
-        purchase_count: u32,
+        authored_count: Option<u32>,
     },
     Name {
         unit: UnitId,
@@ -417,24 +450,30 @@ pub(crate) fn prepare(
             {
                 return Err(unmet.into());
             }
-            let cost = purchase_cost(rules, game, actor);
+            let cost = purchase_cost_in_city(rules, game, actor, *city).ok_or(unmet)?;
             if !p.faith.can_afford(cost) {
                 return Err(unmet.into());
             }
-            let purchase_count = band_state
-                .purchased
-                .get(&actor)
-                .copied()
-                .unwrap_or_default()
-                .checked_add(1)
-                .ok_or(unmet)?;
+            let authored_count = if rules.id == crate::content::STOCK_RULESET_ID {
+                None
+            } else {
+                Some(
+                    band_state
+                        .purchased
+                        .get(&actor)
+                        .copied()
+                        .unwrap_or_default()
+                        .checked_add(1)
+                        .ok_or(unmet)?,
+                )
+            };
             let plot =
                 crate::query::deployment_plot(rules, game, *city, "rock_band").ok_or(unmet)?;
             Operation::Purchase {
                 name: name.clone(),
                 cost,
                 plot,
-                purchase_count,
+                authored_count,
             }
         }
         Command::Name { unit, name }
@@ -724,8 +763,9 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
             name,
             cost,
             plot,
-            purchase_count,
+            authored_count,
         } => {
+            crate::formation_production::pricing::record_city_unit(rules, game, actor, "rock_band");
             let unit = crate::lifecycle::insert_unit(
                 game,
                 Unit {
@@ -739,7 +779,9 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
             );
             let p = game.players.get_mut(actor).unwrap();
             p.faith.spend(cost);
-            state_mut(game).purchased.insert(actor, purchase_count);
+            if let Some(count) = authored_count {
+                state_mut(game).purchased.insert(actor, count);
+            }
             state_mut(game).bands.insert(
                 unit,
                 Band {

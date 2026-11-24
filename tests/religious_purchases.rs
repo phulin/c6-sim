@@ -159,8 +159,8 @@ fn stock_purchases_share_rules_quotes_and_checked_spending() {
     for (kind, expected) in [
         ("missionary", 15_000),
         ("apostle", 40_000),
-        ("guru", 10_000),
-        ("inquisitor", 10_000),
+        ("guru", 24_000),
+        ("inquisitor", 15_000),
         ("warrior_monk", 20_000),
     ] {
         let mut candidate = branch(&sim);
@@ -190,10 +190,17 @@ fn stock_purchases_share_rules_quotes_and_checked_spending() {
             0,
             "{kind}"
         );
-        assert_eq!(
-            candidate.game.systems.religion.purchase_counts[&actor][kind],
-            1
-        );
+        if kind != "warrior_monk" {
+            assert_eq!(
+                candidate
+                    .game
+                    .players
+                    .get(actor)
+                    .unwrap()
+                    .unit_construction_counts[&kind.into()],
+                1
+            );
+        }
         let (_, unit) = purchased(&candidate, kind);
         assert_eq!(unit.religion, Some(religion));
         assert_eq!(unit.plot, holy_site);
@@ -205,6 +212,109 @@ fn stock_purchases_share_rules_quotes_and_checked_spending() {
             assert_eq!(recorded_melee, opening_melee, "{kind}");
         }
     }
+}
+
+#[test]
+fn online_missionary_uses_the_founders_holy_order_in_a_converted_city() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+    let Fixture {
+        mut sim,
+        actor,
+        city,
+        religion: founded,
+        ..
+    } = fixture();
+    sim.game.systems.environment.speed_percent = 50;
+    sim.game.systems.congress.active.push(Enactment {
+        resolution: Resolution::MercenaryCompanies,
+        side: Side::B,
+        target: Target::Currency("faith".into()),
+        expires: sim.game.turn + 1,
+    });
+    let foreign = sim.game.world.religions.insert(Religion {
+        founder: sim.game.players.ids().find(|&id| id != actor).unwrap(),
+        name: "Foreign religion".into(),
+        ..Default::default()
+    });
+    religion::force_majority(&mut sim.game, city, foreign);
+    assert_eq!(
+        religion::purchase_cost(&sim.rules, &sim.game, city, "missionary"),
+        Some(7_000)
+    );
+
+    sim.game
+        .world
+        .religions
+        .get_mut(founded)
+        .unwrap()
+        .beliefs
+        .insert("holy_order".into());
+    sim.game.players.get_mut(actor).unwrap().government = "theocracy".into();
+    assert_eq!(
+        religion::purchase_cost(&sim.rules, &sim.game, city, "missionary"),
+        Some(4_000)
+    );
+    let command = order(city, "missionary");
+    sim.game.players.get_mut(actor).unwrap().faith =
+        religion::FaithBalance::from_raw_q8(40 * 256 - 1);
+    assert_eq!(offer(&sim, actor, city, "missionary"), None);
+    assert_rejected(&mut sim, actor, command.clone(), "insufficient faith");
+    sim.game.players.get_mut(actor).unwrap().faith =
+        religion::FaithBalance::from_raw_q8(40 * 256 + 1);
+    assert_eq!(
+        offer(&sim, actor, city, "missionary"),
+        Some(Availability::Known)
+    );
+    sim.execute(actor, command).unwrap();
+    assert_eq!(purchased(&sim, "missionary").1.religion, Some(foreign));
+    assert_eq!(sim.game.players.get(actor).unwrap().faith.raw_q8(), 1);
+}
+
+#[test]
+fn worship_building_faith_discount_follows_the_religions_founder() {
+    use c6_sim::{engine::Currency, model::Production, query};
+    let Fixture {
+        mut sim,
+        actor,
+        city,
+        ..
+    } = fixture();
+    let founder = sim.game.players.ids().find(|&id| id != actor).unwrap();
+    let player = sim.game.players.get_mut(founder).unwrap();
+    player.civilization = "arabia".into();
+    player.leader = "saladin".into();
+    let faith = sim.game.world.religions.insert(Religion {
+        founder,
+        name: "Worship".into(),
+        beliefs: ["mosque".into()].into(),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(founder).unwrap().religion = Some(faith);
+    religion::force_majority(&mut sim.game, city, faith);
+    let item = Production::Building("mosque".into());
+    let cost =
+        |sim: &Simulator| query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, true);
+    assert_eq!(cost(&sim), Some(3_500));
+
+    sim.game.players.get_mut(actor).unwrap().government = "theocracy".into();
+    assert_eq!(cost(&sim), Some(0));
+    sim.game.players.get_mut(actor).unwrap().faith = religion::FaithBalance::from_raw_q8(1);
+    let command = Command::Purchase {
+        city,
+        item: item.clone(),
+        currency: Currency::Faith,
+    };
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
+    sim.execute(actor, command).unwrap();
+    assert_eq!(sim.game.players.get(actor).unwrap().faith.raw_q8(), 1);
+
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civilization = "arabia".into();
+    player.leader = "saladin".into();
+    let player = sim.game.players.get_mut(founder).unwrap();
+    player.civilization = "rome".into();
+    player.leader = "trajan".into();
+    assert_eq!(cost(&sim), Some(32_000));
 }
 
 #[test]
@@ -527,7 +637,7 @@ fn checked_apostle_purchase_replays_the_price_and_promotion_draws_from_snapshot(
         .entry(actor)
         .or_default();
     count.insert("apostle".into(), 2);
-    let price = 28_700;
+    let price = 32_000;
     assert_eq!(
         religion::purchase_cost(&sim.rules, &sim.game, city, "apostle"),
         Some(price)
@@ -555,8 +665,19 @@ fn checked_apostle_purchase_replays_the_price_and_promotion_draws_from_snapshot(
     assert_eq!(sim.game.rng, expected_rng);
     assert_eq!(sim.game.players.get(actor).unwrap().faith.hundredths(), 0);
     assert_eq!(
-        sim.game.systems.religion.purchase_counts[&actor]["apostle"],
+        sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .unit_construction_counts[&"apostle".into()],
         3
+    );
+    assert!(
+        !sim.game
+            .systems
+            .religion
+            .purchase_counts
+            .contains_key(&actor)
     );
     let after = sim.snapshot_json().unwrap();
     assert_eq!(after, replay.snapshot_json().unwrap());

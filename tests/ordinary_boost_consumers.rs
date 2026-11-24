@@ -324,7 +324,7 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
         assert_eq!(p.faith.hundredths(), 500000 - price);
         let bands = &run.game.systems.culture.rock_bands;
         let (&unit, band) = bands.bands.iter().next().unwrap();
-        assert_eq!(bands.purchased[&A], 1);
+        assert_eq!(p.unit_construction_counts[&"rock_band".into()], 1);
         assert_eq!(band.offered.len(), 3);
         assert_eq!(run.game.units.get(unit).unwrap().plot, deployment);
         assert_eq!(
@@ -420,7 +420,10 @@ fn band_presence_is_current_ownership_and_does_not_infer_from_purchase_history()
         );
     }
     assert!(!has(&s, B, "digital_democracy"));
-    assert_eq!(s.game.systems.culture.rock_bands.purchased[&A], 1);
+    assert_eq!(
+        s.game.players.get(A).unwrap().unit_construction_counts[&"rock_band".into()],
+        1
+    );
     assert_eq!(
         s.snapshot_json().unwrap(),
         restored.snapshot_json().unwrap()

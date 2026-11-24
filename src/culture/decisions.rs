@@ -125,13 +125,11 @@ impl<'a> Decisions<'a> {
         );
         scopes.extend(self.work_ids().map(DecisionScope::Work));
 
-        let can_afford_naturalist = self.can_afford_naturalist();
+        let naturalist_enabled = self.naturalist_enabled();
         let corporations = &self.game.systems.culture.corporations;
-        if can_afford_naturalist
-            || corporations.enabled && !corporations.pending_products.is_empty()
-        {
+        if naturalist_enabled || corporations.enabled && !corporations.pending_products.is_empty() {
             scopes.extend(self.cities().filter_map(|(id, _)| {
-                (can_afford_naturalist
+                (naturalist_enabled && self.can_afford_naturalist(id)
                     || corporations.enabled
                         && corporations
                             .pending_products
@@ -413,13 +411,13 @@ impl<'a> Decisions<'a> {
                         .can_afford(quote.faith(self.rules, self.game, self.actor)))
     }
 
-    fn can_afford_naturalist(&self) -> bool {
-        self.player.civics.contains("conservation")
-            && self.rules.units.contains_key("naturalist")
-            && self
-                .player
-                .faith
-                .can_afford(naturalist_cost(self.rules, self.game, self.actor))
+    fn naturalist_enabled(&self) -> bool {
+        self.player.civics.contains("conservation") && self.rules.units.contains_key("naturalist")
+    }
+
+    fn can_afford_naturalist(&self, city: CityId) -> bool {
+        naturalist_cost_in_city(self.rules, self.game, self.actor, city)
+            .is_some_and(|cost| self.player.faith.can_afford(cost))
     }
 
     fn recruitment_availability(
@@ -691,7 +689,8 @@ impl<'a> Decisions<'a> {
                 return self.transfer_person(*person, *city);
             }
             Command::PurchaseNaturalist { city } => {
-                self.can_afford_naturalist()
+                self.naturalist_enabled()
+                    && self.can_afford_naturalist(*city)
                     && self.construction().special_deployment(*city, "naturalist") == Some(false)
             }
             Command::CreateCorporation { person, plot } => {

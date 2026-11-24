@@ -2055,6 +2055,7 @@ pub fn founder_recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -
     crate::modifier::founder_recurring_yields(rules, game, actor)
 }
 
+pub(crate) use beliefs::righteousness_worship_discount;
 pub use beliefs::{
     allows_building_faith_purchase, amenities, border_growth_percent, follower_belief_active,
     great_person_bonus, housing, population_growth_percent, worship_building_allowed,

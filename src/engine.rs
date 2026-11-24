@@ -1100,6 +1100,7 @@ pub(crate) fn create_unit_in_city_with_origin(
     city: CityId,
     source: UnitAcquisitionSource,
 ) -> UnitId {
+    crate::formation_production::pricing::record_city_unit(rules, game, actor, key);
     actions::spawn_unit_with_origin(rules, game, actor, key, plot, Some(city), source)
 }
 

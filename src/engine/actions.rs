@@ -2882,6 +2882,7 @@ pub(super) fn complete_production(
             else {
                 unreachable!("unit completion requires a prepared deployment");
             };
+            crate::formation_production::pricing::record_city_unit(rules, game, actor, k.as_str());
             if rules.units[k.as_str()].can_found
                 && crate::diplomacy::settler_consumes_population(game, city)
             {

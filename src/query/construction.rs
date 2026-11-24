@@ -51,6 +51,30 @@ pub struct DistrictPurchaseTerms {
 }
 
 impl DistrictPurchaseTerms {
+    fn speed(self) -> u32 {
+        // Legacy imported facts omit speed, matching Standard speed.
+        if self.speed_percent == 0 {
+            100
+        } else {
+            self.speed_percent
+        }
+    }
+
+    fn stock_faith_cost(self, production: i32, start_era: crate::setup::StartEra) -> Option<i32> {
+        if self.currency != Currency::Faith {
+            return None;
+        }
+        let speed = if crate::district_pricing::uses_late_start_prices(start_era) {
+            100
+        } else {
+            self.speed()
+        };
+        Some(
+            ProductionBasis::new(production, speed, UnitFormation::Single, 0)
+                .district_faith_purchase(100i32.saturating_sub(self.city_percent)),
+        )
+    }
+
     fn cost(
         self,
         construction_cost: i32,
@@ -73,14 +97,7 @@ impl DistrictPurchaseTerms {
             / 100;
         let city_cost =
             (i64::from(base) * i64::from(self.city_percent) / 100).clamp(0, i64::from(i32::MAX));
-        // Legacy imported facts omit speed, matching the saved game's Standard
-        // zero encoding. Placement/history costs remain independent of this quote.
-        let speed = if self.speed_percent == 0 {
-            100
-        } else {
-            self.speed_percent
-        };
-        Some((city_cost * i64::from(speed) / 100).clamp(0, i64::from(i32::MAX)) as i32)
+        Some((city_cost * i64::from(self.speed()) / 100).clamp(0, i64::from(i32::MAX)) as i32)
     }
 }
 
@@ -108,19 +125,28 @@ fn district_purchase_terms(
         GovernorPurchaseCurrency::Gold => Currency::Gold,
         GovernorPurchaseCurrency::Faith => Currency::Faith,
     };
+    let retained = crate::civilization::complete::city_purchase_percent(game, city).saturating_sub(
+        crate::government::purchase_discount(
+            rules,
+            game,
+            game.cities.get(city)?.owner,
+            currency == Currency::Faith,
+        ),
+    );
     Some(DistrictPurchaseTerms {
         currency,
         speed_percent: crate::environment::speed_percent(game),
         governor_percent: crate::diplomacy::district_purchase_cost_percent(game, city),
-        city_percent: (crate::civilization::complete::city_purchase_percent(game, city)
-            - crate::government::purchase_discount(
-                rules,
-                game,
-                game.cities.get(city)?.owner,
-                currency == Currency::Faith,
-            ))
-        .max(0),
+        city_percent: if stock_faith_district(rules, currency) {
+            retained
+        } else {
+            retained.max(0)
+        },
     })
+}
+
+fn stock_faith_district(rules: &Ruleset, currency: Currency) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID && currency == Currency::Faith
 }
 
 pub(super) fn truth_district_purchase_cost(
@@ -133,6 +159,11 @@ pub(super) fn truth_district_purchase_cost(
     let Production::District { kind, plot, .. } = item else {
         return None;
     };
+    let terms = district_purchase_terms(rules, game, city)?;
+    if stock_faith_district(rules, currency) {
+        let price = crate::district_pricing::cost(rules, game, city, kind, true)?;
+        return terms.stock_faith_cost(price, game.world.start_era);
+    }
     let locked = game
         .cities
         .get(city)?
@@ -146,7 +177,7 @@ pub(super) fn truth_district_purchase_cost(
         Some(d) => d.construction_cost,
         None => crate::district_pricing::cost(rules, game, city, kind, true)?,
     };
-    district_purchase_terms(rules, game, city)?.cost(price, currency, game.world.start_era)
+    terms.cost(price, currency, game.world.start_era)
 }
 
 /// A unit recruitment denial, serialized as the original reason string.
@@ -1870,15 +1901,9 @@ fn assess_district_purchase(
         .city_facts
         .district_purchase
         .ok_or("item cannot be purchased with this currency")?;
-    let (site, construction_cost) = if let Some(id) = placed {
-        (
-            DistrictPurchaseSite::Placed(id),
-            context.map.districts[&id]
-                .construction_cost
-                .ok_or("placed district cost unavailable")?,
-        )
-    } else {
-        let construction_cost = crate::district_pricing::quote(
+    let stock_faith = stock_faith_district(context.content.rules, currency);
+    let current_price = || {
+        crate::district_pricing::quote(
             context.content.rules,
             context
                 .facts
@@ -1890,7 +1915,19 @@ fn assess_district_purchase(
             kind,
             true,
         )
-        .ok_or("district construction cost unavailable")?;
+        .ok_or("district construction cost unavailable")
+    };
+    let (site, construction_cost) = if let Some(id) = placed {
+        let cost = if stock_faith {
+            current_price()?
+        } else {
+            context.map.districts[&id]
+                .construction_cost
+                .ok_or("placed district cost unavailable")?
+        };
+        (DistrictPurchaseSite::Placed(id), cost)
+    } else {
+        let construction_cost = current_price()?;
         (
             DistrictPurchaseSite::New {
                 plot,
@@ -1899,9 +1936,12 @@ fn assess_district_purchase(
             construction_cost,
         )
     };
-    let currency_cost = terms
-        .cost(construction_cost, currency, context.facts.start_era)
-        .ok_or("item cannot be purchased with this currency")?;
+    let currency_cost = if stock_faith {
+        terms.stock_faith_cost(construction_cost, context.facts.start_era)
+    } else {
+        terms.cost(construction_cost, currency, context.facts.start_era)
+    }
+    .ok_or("item cannot be purchased with this currency")?;
     Ok(DistrictPurchasePlan {
         site,
         currency_cost,

@@ -398,6 +398,7 @@ fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, grant: Grant) -> Rew
             Reward::Relic
         }
         Grant::Unit { kind, plot } => {
+            crate::formation_production::pricing::record_city_unit(rules, game, actor, &kind);
             let id = crate::engine::create_unit(rules, game, actor, &kind, plot);
             Reward::Unit { id, kind }
         }
