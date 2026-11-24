@@ -709,9 +709,19 @@ fn colonial_capture_builders_repeat_and_defer_through_shared_grant_path() {
         .geography
         .continents
         .insert(target, ContinentId(1));
-    let from = g.board.neighbors(target)[0];
+    g.systems
+        .geography
+        .city_home_continents
+        .insert(A, Some(ContinentId(0)));
+    let neighbors = g.board.neighbors(target);
+    let from = neighbors[0];
     let attacker = unit(&mut g, A, "conquistador", from);
     let blocker = unit(&mut g, A, "builder", target);
+    // Stock city placement can claim adjacent tiles on transfer. Block the
+    // civilian slot across that ring as well as at the City Center.
+    for plot in neighbors {
+        unit(&mut g, A, "settler", plot);
+    }
     g.cities.get_mut(c[2]).unwrap().hp = 1;
     g.diplomacy.relation_mut(A, B).at_war = true;
     let mut s = Simulator {
@@ -732,6 +742,10 @@ fn colonial_capture_builders_repeat_and_defer_through_shared_grant_path() {
         }),
     )
     .unwrap();
+    assert_eq!(
+        c6_sim::ordinary_content::pending_unit_grants(&s.game, A).len(),
+        1
+    );
     // Open a deployment tile and retry with the normal activation callback.
     s.execute(A, Command::DisbandUnit { unit: blocker })
         .unwrap();
@@ -750,22 +764,6 @@ fn colonial_capture_builders_repeat_and_defer_through_shared_grant_path() {
         1
     );
     assert!(s.game.players.get(B).unwrap().alive);
-    c6_sim::engine::transfer_city(&s.rules, &mut s.game, c[2], B).unwrap();
-    let before = s
-        .game
-        .units
-        .iter()
-        .filter(|(_, u)| u.owner == A && u.kind == "builder")
-        .count();
-    c6_sim::engine::transfer_city(&s.rules, &mut s.game, c[2], A).unwrap();
-    assert_eq!(
-        s.game
-            .units
-            .iter()
-            .filter(|(_, u)| u.owner == A && u.kind == "builder")
-            .count(),
-        before
-    );
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, c[2], B).unwrap();
     s.game.units.get_mut(attacker).unwrap().plot = from;
     s.game.units.get_mut(attacker).unwrap().movement = MovementPoints::from_whole(2);

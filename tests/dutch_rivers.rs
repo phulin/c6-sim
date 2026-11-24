@@ -10,7 +10,7 @@ use c6_sim::{
     hex::Board,
     ids::*,
     model::*,
-    production::{self, ConstructionStatus, ProductionInvestment},
+    production::{self, ConstructionStatus, ProductionInvestment, ProductionWork},
     query,
     rules::Ruleset,
     setup::{self, GameConfig},
@@ -447,6 +447,10 @@ fn installed_trait_and_harbor_replacement_authority_not_leader_name() {
                 constructible: true,
             },
         );
+        // The fixture extends the district catalog after setup. Rebuild the
+        // stock owner quotes so the new district has a price for each owner.
+        sim.game.systems.district_pricing = Default::default();
+        c6_sim::district_pricing::initialize(r, &mut sim.game);
         select(&mut sim, own, harbor("custom_harbor"));
         finish(&mut sim, own);
         assert_eq!(
@@ -477,6 +481,10 @@ fn legal_gold_purchase_of_new_or_paused_harbor_triggers_completion() {
             ]
             .into(),
             established_turn: sim.game.turn,
+            stock_establishment: Some(StockGovernorEstablishment {
+                tenure: [(own, c6_sim::diplomacy::GovernorKind::Reyna.establishment())].into(),
+                ..Default::default()
+            }),
             ..Governor::default()
         });
         sim.game.cities.get_mut(own).unwrap().governor = Some("reyna".into());
@@ -514,13 +522,12 @@ fn flood_barrier_progress_uses_shared_bonus_and_roundtrips() {
         .entry(lowland)
         .or_default()
         .lowland = Some(1);
-    select(&mut sim, own, Production::Building("flood_barrier".into()));
+    let item = Production::Building("flood_barrier".into());
+    select(&mut sim, own, item.clone());
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, own, 101),
         151
     );
-    let base = query::city_yields(&sim.rules, &sim.game, own).production;
-    assert!(base > 0);
     sim.execute(
         DUTCH,
         Command::ChooseResearch {
@@ -538,9 +545,28 @@ fn flood_barrier_progress_uses_shared_bonus_and_roundtrips() {
     sim.execute(DUTCH, Command::SkipUnit { unit }).unwrap();
     let snapshot = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let mut control = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    Arc::make_mut(&mut control.rules)
+        .civilizations
+        .get_mut("netherlands")
+        .unwrap()
+        .abilities
+        .retain(|ability| !matches!(ability, Ability::Rule(Trait::GroteRivieren)));
     owner_activation::next_activation(&mut sim, DUTCH);
     owner_activation::next_activation(&mut replay, DUTCH);
-    assert_eq!(production::progress(&sim.game, own), base * 150 / 100);
+    owner_activation::next_activation(&mut control, DUTCH);
+    let work = |s: &Simulator| {
+        s.game
+            .cities
+            .get(own)
+            .unwrap()
+            .production_bank
+            .exact_investment(&item)
+    };
+    // Apply the bonus before the stock work is converted to displayed hundredths.
+    let base = work(&control).raw_q8();
+    assert!(base > 0);
+    assert_eq!(work(&sim), ProductionWork::from_raw_q8(base * 3 / 2));
     assert_eq!(
         sim.snapshot_json().unwrap(),
         replay.snapshot_json().unwrap()

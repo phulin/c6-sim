@@ -237,7 +237,11 @@ fn naval_declaration_stacks_once_and_does_not_discount_purchase() {
         .policies
         .insert("test_naval".into());
     let rate = unit_production_breakdown(&sim.rules, &sim.game, city, "galley", 103).unwrap();
-    assert_eq!((rate.percent, rate.amount), (125, 231));
+    // The stock quote rounds 1.03 Production to 264 Q8 units and applies
+    // the +100% policy and +25% Navigation School modifiers together.
+    assert_eq!(rate.percent, 125);
+    let modified_q8 = 264 * (256 + 256 + 64) / 256;
+    assert_eq!(rate.amount, modified_q8 * 100 / 256);
     assert_eq!(
         rate.contributions
             .iter()
@@ -258,7 +262,7 @@ fn naval_declaration_stacks_once_and_does_not_discount_purchase() {
         0
     );
     let item = Production::Unit("galley".into());
-    let price = query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false);
+    let price = query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false).unwrap();
     sim.game
         .districts
         .get_mut(campus)
@@ -267,7 +271,7 @@ fn naval_declaration_stacks_once_and_does_not_discount_purchase() {
         .remove("navigation_school");
     assert_eq!(
         query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false),
-        price
+        Some(price)
     );
     assert_eq!(
         unit_production_breakdown(&sim.rules, &sim.game, city, "galley", 103)
