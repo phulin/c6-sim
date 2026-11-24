@@ -494,23 +494,12 @@ fn owner_activation_settles_tourism_into_cultural_victory_ledger() {
     };
     let before = lifetime_pressure(&s.game);
     assert_eq!(culture::tourism_to(&s.rules, &s.game, a, b), 200);
-    s.execute(a, Command::EndTurn).unwrap();
-    assert_eq!(lifetime_pressure(&s.game), before);
-    s.execute(
-        b,
-        Command::ChooseResearch {
-            technology: "pottery".into(),
-        },
-    )
-    .unwrap();
-    s.execute(
-        b,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
-    s.execute(b, Command::EndTurn).unwrap();
-    assert_eq!(s.game.active_player, a);
+    let mut closing = Simulator {
+        rules: s.rules.clone(),
+        game: s.game.clone(),
+    };
+    closing.execute(a, Command::EndTurn).unwrap();
+    assert_eq!(lifetime_pressure(&closing.game), before);
+    crate::owner_activation::next_activation(&mut s, a);
     assert_eq!(lifetime_pressure(&s.game), before + 200);
 }

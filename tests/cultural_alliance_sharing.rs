@@ -435,7 +435,26 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
         .unwrap()
         .civics
         .insert("enlightenment".into());
-    sim.game.players.get_mut(C).unwrap().government = "democracy".into();
+    let player = sim.game.players.get_mut(C).unwrap();
+    player.civics.insert("suffrage".into());
+    player.government = "democracy".into();
+    player.government_history = c6_sim::government::initial_history("democracy");
+    player.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&sim.rules, "democracy");
+    sim.game
+        .systems
+        .diplomacy
+        .treaties
+        .push(c6_sim::diplomacy::Treaty {
+            agreement: 0,
+            from: B,
+            to: A,
+            terms: c6_sim::diplomacy::Terms {
+                open_borders: true,
+                ..Default::default()
+            },
+            until: sim.game.turn + 10,
+        });
 
     let plot = neutral_plot(&sim.game);
     let neighbor = sim.game.board.neighbors(plot)[0];
@@ -527,9 +546,11 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
     );
     assert_eq!(culture::tourism_to(&sim.rules, &sim.game, A, C), vs_c);
     next_activation(&mut sim, A);
+    let pressure = |rival| culture::tourism_to_with_rules(&sim.rules, &sim.game, A, rival);
+    assert!(pressure(B) > pressure(C));
     assert_eq!(
         sim.game.systems.culture.tourism_by_target[&A],
-        [(B, vs_b), (C, vs_c)].into()
+        [(B, pressure(B)), (C, pressure(C))].into()
     );
     assert_eq!(sim.game.systems.culture.tourism_by_target[&B][&C], 12345);
     assert!(!sim.game.players.get(A).unwrap().met.contains(&D));

@@ -629,10 +629,15 @@ fn tourist_totals_clamp_after_deduction_and_ignore_ineligible_flows() {
     let [a, b, c] = [PlayerId(0), PlayerId(1), PlayerId(2)];
     g.players.get_mut(c).unwrap().met.insert(b);
     let threshold = culture::tourist_threshold(&g);
+    let capacity = i64::from(u32::MAX) + 2;
     g.systems
         .culture
         .lifetime_culture
-        .insert(b, ((i64::from(u32::MAX) + 2) * 10000).into());
+        .insert(b, (capacity * 10_000).into());
+    g.systems
+        .culture
+        .remaining_domestic_tourists
+        .insert(b, capacity);
     culture::accrue_tourism(&mut g, a, b, 4 * threshold);
     g.players.get_mut(c).unwrap().kind = PlayerKind::CityState;
     culture::accrue_tourism(&mut g, c, b, i64::MAX);
