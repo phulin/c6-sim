@@ -6,7 +6,7 @@ use crate::{
     query::is_water,
     rng::Rng,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use NaturalWonder::*;
 
@@ -166,6 +166,41 @@ const RULES: [PlacementRule; 19] = [
     ),
 ];
 
+// A shortest path on the board measures hex distance, including across the
+// horizontal seam. Stop once all distances used by the rules are represented.
+fn bounded_land_distances(board: &Board) -> Vec<u32> {
+    let limit = RULES
+        .iter()
+        .filter_map(|rule| rule.land_distance.map(|(_, max)| max))
+        .max()
+        .unwrap_or(0);
+    let mut distances = vec![u32::MAX; board.plots.len()];
+    let mut frontier = VecDeque::new();
+    for plot in board.ids() {
+        if !is_water(&board.plots[plot.index()]) {
+            distances[plot.index()] = 0;
+            frontier.push_back(plot);
+        }
+    }
+
+    let geometry = board.geometry();
+    let mut neighbors = [PlotId(0); 6];
+    while let Some(plot) = frontier.pop_front() {
+        let distance = distances[plot.index()];
+        if distance == limit {
+            break;
+        }
+        for &neighbor in geometry.neighbors_into(plot, &mut neighbors) {
+            let next = &mut distances[neighbor.index()];
+            if *next == u32::MAX {
+                *next = distance + 1;
+                frontier.push_back(neighbor);
+            }
+        }
+    }
+    distances
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Placement {
     pub kind: NaturalWonder,
@@ -198,10 +233,7 @@ impl<'a> Eligibility<'a> {
     ) -> Self {
         let landmass = super::cliffs::landmass_sizes(board);
         let mut neighbors = [PlotId(0); 6];
-        let land: Vec<_> = board
-            .ids()
-            .filter(|&plot| !is_water(&board.plots[plot.index()]))
-            .collect();
+        let land_distances = bounded_land_distances(board);
         let ice: Vec<_> = board
             .ids()
             .filter(|&plot| board.plots[plot.index()].feature == Some(Feature::Ice))
@@ -225,14 +257,7 @@ impl<'a> Eligibility<'a> {
                         }),
                     near_crossing: crosses[plot.index()]
                         || adjacent.iter().any(|&neighbor| crosses[neighbor.index()]),
-                    land_distance: if water {
-                        land.iter()
-                            .map(|&land_plot| board.distance(plot, land_plot).unwrap())
-                            .min()
-                            .unwrap_or(u32::MAX)
-                    } else {
-                        0
-                    },
+                    land_distance: land_distances[plot.index()],
                     near_ice: water
                         && ice.iter().any(|&ice_plot| {
                             plot != ice_plot
@@ -640,6 +665,71 @@ mod tests {
         model::{MapSize, Plot},
         setup::{GameConfig, MapProfile, Rainfall},
     };
+
+    #[test]
+    fn bounded_land_distances_match_board_distances_at_edges() {
+        for wrap_x in [false, true] {
+            for width in 1..=9 {
+                for height in 1..=8 {
+                    let mut board = Board::new(
+                        width,
+                        height,
+                        wrap_x,
+                        Plot {
+                            terrain: Terrain::Ocean,
+                            ..Plot::default()
+                        },
+                    );
+                    assert!(
+                        bounded_land_distances(&board)
+                            .iter()
+                            .all(|&d| d == u32::MAX)
+                    );
+                    for land in (0..width * height).map(PlotId) {
+                        board.plots[land.index()].terrain = Terrain::Mountain;
+                        let distances = bounded_land_distances(&board);
+                        for plot in board.ids() {
+                            let d = board.distance(plot, land).unwrap();
+                            let expected = if d <= 3 { d } else { u32::MAX };
+                            assert_eq!(
+                                distances[plot.index()],
+                                expected,
+                                "{width}x{height}, wrap_x={wrap_x}, {plot:?} to {land:?}"
+                            );
+                        }
+                        board.plots[land.index()].terrain = Terrain::Ocean;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn land_distances_use_current_wonder_footprint_terrain() {
+        let mut board = Board::new(
+            13,
+            9,
+            true,
+            Plot {
+                terrain: Terrain::Coast,
+                ..Plot::default()
+            },
+        );
+        let anchor = PlotId(58);
+        for plot in std::iter::once(anchor).chain(board.neighbors(anchor)) {
+            board.plots[plot.index()].terrain = Terrain::Plains;
+        }
+        let biomes = vec![Terrain::Plains; board.plots.len()];
+        let rule = RULES.iter().find(|rule| rule.kind == CraterLake).unwrap();
+
+        let before = Eligibility::new(&board, &biomes, &[], &[]);
+        assert_eq!(before.checks[anchor.index()].land_distance, 0);
+        let tiles = before.footprint(rule, anchor, false).unwrap();
+        set_footprint(&mut board, &biomes, rule, &tiles);
+
+        let after = Eligibility::new(&board, &biomes, &[], &[]);
+        assert_eq!(after.checks[anchor.index()].land_distance, 1);
+    }
 
     fn anchor_hash(anchors: &[PlotId]) -> u64 {
         anchors
