@@ -2,7 +2,7 @@ use c6_sim::{
     Command, Simulator,
     environment::{self, Age},
     ids::PlayerId,
-    model::{Era, Game, Production},
+    model::{Era, Game, PlayerKind, Production},
     rules::Ruleset,
     setup::{GameConfig, GameDifficulty, GameSpeed, StartEra, new_game},
 };
@@ -123,6 +123,15 @@ fn city_count_and_exact_scores_take_effect_when_the_round_wraps() {
         .unwrap();
         sim.execute(actor, Command::EndTurn).unwrap();
     }
+
+    let free_cities = sim.game.active_player;
+    assert_eq!(
+        sim.game.players.get(free_cities).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(sim.game.turn, 30);
+    assert_eq!(sim.game.world.era, Era::Ancient);
+    sim.execute(free_cities, Command::EndTurn).unwrap();
 
     assert_eq!(sim.game.turn, 31);
     assert_eq!(sim.game.world.era, Era::Classical);

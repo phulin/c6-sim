@@ -179,11 +179,12 @@ fn cityless_settler_defeat_and_minor_conquest_do_not_award_a_final_city_moment()
     assert!(!sim.game.players.get(unfounded).unwrap().alive);
     assert!(moments(&sim, ACTOR).is_empty());
 
-    let free = sim.game.players.insert(Player {
-        kind: PlayerKind::FreeCities,
-        alive: true,
-        ..Player::default()
-    });
+    let (free, _) = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap();
     let free_city = city(&mut sim.game, free.0, PlotId(100));
     capture(&mut sim, ACTOR, free_city);
     assert!(sim.game.players.get(free).unwrap().cities.is_empty());
