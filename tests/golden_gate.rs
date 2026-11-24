@@ -1037,27 +1037,57 @@ fn stock_bridge_uses_all_land_banks_and_quotes_actual_routes_without_shore_surch
 }
 
 #[test]
-fn stock_bridge_is_land_for_a_forced_embarked_unit_even_without_shipbuilding() {
+fn stock_bridge_lands_a_forced_embarked_builder_and_checks_embarkation_on_exit() {
     let (rules, mut game, actor, city, plot, ends) = bridge_arena();
     production::select(&rules, &mut game, city, bridge_order(plot, 0)).unwrap();
     finish(&rules, &mut game, city);
     let coast = at(&game, plot, 1);
     let unit = add_unit(&mut game, actor, "builder", coast, true);
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .technologies
-        .remove("shipbuilding");
+    let technologies = &mut game.players.get_mut(actor).unwrap().technologies;
+    assert!(technologies.remove("shipbuilding"));
+    assert!(technologies.remove("sailing"));
+    assert!(
+        !query::movement_capabilities(&rules, &game, unit)
+            .unwrap()
+            .can_embark
+    );
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let arrive = Command::MoveUnit { unit, to: plot };
     assert!(sim.player_view().unwrap().allows(&arrive).unwrap());
     sim.execute(actor, arrive).unwrap();
     assert!(!sim.game.units.get(unit).unwrap().embarked);
-    for to in [ends[0], coast] {
+    for (to, embarked) in [(ends[0], false), (coast, true)] {
         let command = Command::MoveUnit { unit, to };
+        assert!(!query::can_enter(&sim.rules, &sim.game, unit, to));
         assert!(!sim.player_view().unwrap().allows(&command).unwrap());
-        assert!(sim.execute(actor, command).is_err());
+        assert!(sim.execute(actor, command.clone()).is_err());
+
+        let mut with_sailing = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+        with_sailing
+            .game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert("sailing".into());
+        assert!(query::can_enter(
+            &with_sailing.rules,
+            &with_sailing.game,
+            unit,
+            to
+        ));
+        assert!(
+            with_sailing
+                .player_view()
+                .unwrap()
+                .allows(&command)
+                .unwrap()
+        );
+        with_sailing.execute(actor, command).unwrap();
+        let builder = with_sailing.game.units.get(unit).unwrap();
+        assert_eq!(builder.plot, to);
+        assert_eq!(builder.embarked, embarked);
     }
 }
 
