@@ -1111,13 +1111,14 @@ impl<'a> CityYieldInputs<'a> {
                         as i64
                 };
                 let modifier = self.percent.production.saturating_add(typed_percent);
-                let city_work = if self.stock_city_state_production {
-                    // Native negative modifiers truncate the signed adjustment
-                    // before adding it to the original Production.
+                let (city_work, happiness_percent) = if self.stock_city_state_production {
+                    // Happiness and the City-State penalty contribute to one
+                    // signed adjustment, which truncates before adding to the base.
                     let base = i128::from(base);
-                    (base + base * i128::from(modifier.max(-100)) / 100) as i64
+                    let modifier = i128::from(modifier) + i128::from(self.happiness_yields);
+                    ((base + base * modifier.max(-100) / 100) as i64, 0)
                 } else {
-                    scale(base, modifier)
+                    (scale(base, modifier), self.happiness_yields)
                 };
                 let diplomacy = ProductionWork::from_stock_source(
                     after_diplomacy.saturating_sub(base_production),
@@ -1125,7 +1126,7 @@ impl<'a> CityYieldInputs<'a> {
                 .raw_q8();
                 let raw = [
                     self.city_yield_percent - 100,
-                    self.happiness_yields,
+                    happiness_percent,
                     self.loyalty_percent - 100,
                     self.difficulty_production_percent,
                 ]

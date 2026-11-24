@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     Command, Simulator,
+    city_economy::HappinessLevel,
     ids::{CityId, PlayerId, PlotId, UnitId},
     lifecycle::{self, UnitTransfer},
     model::{District, Terrain, Unit, UnitFormation, UnitOrder},
@@ -113,32 +114,6 @@ fn city_state_production_credits_signed_q8_city_work_before_the_item_factor() {
             .generic
             .raw_q8()
     };
-    // The city has 3.02 Production (773 Q8). Truncating its signed -50%
-    // adjustment produces 387 Q8. Deity's major AI rate does not apply here.
-    assert_eq!(city_rate(&sim), 387);
-    assert_eq!(
-        credit_in_one_activation(&mut sim, owner, city, Production::Unit("slinger".into())),
-        1_161
-    );
-    assert_eq!(
-        credit_in_one_activation(
-            &mut sim,
-            owner,
-            city,
-            Production::Building("monument".into())
-        ),
-        387
-    );
-    let plot = sim.game.cities.get(city).unwrap().plot;
-    let combat_units = sim.game.players.get(owner).unwrap().units.len();
-    for _ in combat_units..10 {
-        add_unit(&mut sim, owner, plot, "warrior");
-    }
-    assert_eq!(
-        credit_in_one_activation(&mut sim, owner, city, Production::Unit("warrior".into())),
-        387
-    );
-
     let rate_modifier = |production| Modifier {
         target: Target::City,
         condition: Condition::Always,
@@ -147,16 +122,66 @@ fn city_state_production_credits_signed_q8_city_work_before_the_item_factor() {
             ..Yields::ZERO
         }),
     };
-    let modifiers = &mut sim.game.cities.get_mut(city).unwrap().modifiers;
-    modifiers.push(rate_modifier(20));
-    // -50% and +20% share an additive rate stage.
-    assert_eq!(city_rate(&sim), 542);
-    sim.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .modifiers
-        .push(rate_modifier(-90));
+    // The city has 3.02 Production (773 Q8). Truncating its signed -50%
+    // adjustment produces 387 Q8. Deity's major AI rate does not apply here.
+    assert_eq!(city_rate(&sim), 387);
+
+    sim.game.cities.get_mut(city).unwrap().amenities_bonus = 0;
+    assert_eq!(
+        query::happiness(&sim.rules, &sim.game, city),
+        HappinessLevel::Displeased
+    );
+    // Displeased adds -10 percentage points. The city subtracts 463 Q8
+    // before applying the item rate to its remaining 310 Q8.
+    assert_eq!(city_rate(&sim), 310);
+    assert_eq!(
+        credit_in_one_activation(&mut sim, owner, city, Production::Unit("slinger".into())),
+        930
+    );
+    assert_eq!(
+        credit_in_one_activation(
+            &mut sim,
+            owner,
+            city,
+            Production::Building("monument".into())
+        ),
+        310
+    );
+    let plot = sim.game.cities.get(city).unwrap().plot;
+    let combat_units = sim.game.players.get(owner).unwrap().units.len();
+    for _ in combat_units..10 {
+        add_unit(&mut sim, owner, plot, "warrior");
+    }
+    assert_eq!(
+        credit_in_one_activation(&mut sim, owner, city, Production::Unit("warrior".into())),
+        310
+    );
+
+    let add_modifier = |sim: &mut Simulator, modifier| {
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .modifiers
+            .push(modifier);
+    };
+    add_modifier(&mut sim, rate_modifier(20));
+    // The general +20% joins the -50% and -10% adjustments in the same sum.
+    assert_eq!(city_rate(&sim), 464);
+    add_modifier(
+        &mut sim,
+        Modifier {
+            target: Target::City,
+            condition: Condition::Always,
+            effect: Effect::FlatYields(Yields {
+                production: -604,
+                ..Yields::ZERO
+            }),
+        },
+    );
+    assert_eq!(city_rate(&sim), -464);
+    sim.game.cities.get_mut(city).unwrap().modifiers.pop();
+    add_modifier(&mut sim, rate_modifier(-65));
     assert_eq!(city_rate(&sim), 0);
 }
 
