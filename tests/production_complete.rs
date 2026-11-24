@@ -426,7 +426,7 @@ fn fallout_pops_underfunded_and_waiting_building_repairs() {
 }
 
 #[test]
-fn district_purchase_uses_the_advertised_placed_site_and_locked_cost() {
+fn district_purchase_uses_the_advertised_placed_site_and_current_quote() {
     use c6_sim::{engine::Currency, query};
 
     let (rules, mut game, actor, city) = fixture();
@@ -445,6 +445,7 @@ fn district_purchase_uses_the_advertised_placed_site_and_locked_cost() {
         ..Governor::default()
     });
     game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
+    c6_sim::district_pricing::refresh(&rules, &mut game, actor);
     let plot = game
         .cities
         .get(city)
@@ -469,12 +470,11 @@ fn district_purchase_uses_the_advertised_placed_site_and_locked_cost() {
         .extend(rules.technologies.keys().cloned());
     // Directly completing this track also consumes any setup boost investments.
     player.research = Default::default();
-    let charge = locked_cost * 4;
-    player.gold.set_cents(charge + 7);
-    assert!(
-        c6_sim::city_economy::district_cost(&rules, &game, city, "campus").unwrap() * 4
-            > charge + 7
-    );
+    c6_sim::district_pricing::refresh(&rules, &mut game, actor);
+    let current = c6_sim::city_economy::district_cost(&rules, &game, city, "campus").unwrap();
+    assert!(current > locked_cost);
+    let charge = current * 4 / 500 * 500;
+    game.players.get_mut(actor).unwrap().gold.set_cents(charge + 7);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let command = Command::Purchase {
         city,

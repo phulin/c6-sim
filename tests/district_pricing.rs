@@ -214,7 +214,14 @@ fn stock_owner_cache_is_per_type_and_placement_locks_the_discounted_quote() {
     let research = rules
         .technologies
         .keys()
-        .find(|key| !game.players.get(actor).unwrap().technologies.contains(key))
+        .find(|key| {
+            !game
+                .players
+                .get(actor)
+                .unwrap()
+                .technologies
+                .contains(key.as_str())
+        })
         .unwrap();
     grant_research(&rules, &mut game, actor, research, false).unwrap();
     let progress =
@@ -273,6 +280,42 @@ fn stock_cost_applies_speed_before_q8_start_era_and_migrates_owner_history() {
         serde_json::json!({ "Ready": { "completed": owners } });
     let migrated = Simulator::from_snapshot_json(rules.clone(), &old.to_string()).unwrap();
     assert_eq!(quote(&rules, &migrated.game, city, "campus"), 6_000);
+
+    let mut sim = migrated;
+    sim.game.systems.environment.speed_percent = 150;
+    pricing::refresh(&rules, &mut sim.game, actor);
+    let target = item(&rules, &sim.game, city, "campus");
+    let Production::District { plot, .. } = target else {
+        unreachable!()
+    };
+    production::select(&rules, &mut sim.game, city, target.clone()).unwrap();
+    let site = sim.game.board.get(plot).unwrap().district.unwrap();
+    let legacy = sim.game.districts.get_mut(site).unwrap();
+    legacy.construction_cost = 6_000;
+    legacy.construction_cost_is_fixed = false;
+    let mut old: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    old["game"]["systems"]["district_pricing"] =
+        serde_json::json!({ "Ready": { "completed": owners } });
+    let mut migrated = Simulator::from_snapshot_json(rules.clone(), &old.to_string()).unwrap();
+    assert_eq!(
+        migrated.game.districts.get(site).unwrap().construction_cost,
+        6_000
+    );
+    assert_eq!(
+        query::production_cost_in_city(&rules, &migrated.game, city, &target),
+        Some(9_000)
+    );
+    assert_eq!(quote(&rules, &migrated.game, city, "campus"), 15_300);
+    migrated
+        .game
+        .districts
+        .get_mut(site)
+        .unwrap()
+        .construction_cost = 0;
+    assert_eq!(
+        query::production_cost_in_city(&rules, &migrated.game, city, &target),
+        Some(15_300),
+    );
 }
 
 #[test]
@@ -342,6 +385,81 @@ fn stock_district_purchase_reads_the_current_owner_quote_for_either_currency() {
             0
         );
     }
+}
+
+#[test]
+fn stock_discount_counts_available_exact_types_and_handles_thanh_separately() {
+    let (mut rules, mut game, actor, [host, other]) = stock_cost_fixture();
+    let seowon = rules.districts.get_mut("seowon").unwrap();
+    seowon.discount_count = true;
+    seowon.requirements = Default::default();
+    let player = game.players.get_mut(actor).unwrap();
+    player.civilization = "korea".into();
+    player.leader = "seondeok".into();
+    let plot = game
+        .cities
+        .get(host)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| game.board.get(plot).unwrap().district.is_none())
+        .unwrap();
+    let captured = game.districts.insert(District {
+        city: host,
+        kind: "campus".into(),
+        plot,
+        ..Default::default()
+    });
+    game.board.get_mut(plot).unwrap().district = Some(captured);
+    game.cities.get_mut(host).unwrap().districts.push(captured);
+    let holy = game
+        .cities
+        .get(other)
+        .unwrap()
+        .districts
+        .iter()
+        .copied()
+        .find(|&id| game.districts.get(id).unwrap().kind == "holy_site")
+        .unwrap();
+    game.districts.get_mut(holy).unwrap().construction = ConstructionStatus::Placed;
+    pricing::refresh(&rules, &mut game, actor);
+    assert_eq!(quote(&rules, &game, host, "seowon"), 5_100);
+
+    game.districts.get_mut(holy).unwrap().construction = ConstructionStatus::Complete;
+    pricing::refresh(&rules, &mut game, actor);
+    assert_eq!(quote(&rules, &game, host, "seowon"), 3_000);
+    assert_eq!(quote(&rules, &game, host, "campus"), 10_200);
+
+    let player = game.players.get_mut(actor).unwrap();
+    player.civilization = "vietnam".into();
+    player.leader = "ba_trieu".into();
+    rules.districts.get_mut("thanh").unwrap().requirements = Default::default();
+    game.districts.get_mut(holy).unwrap().construction = ConstructionStatus::Placed;
+    pricing::refresh(&rules, &mut game, actor);
+    assert_eq!(quote(&rules, &game, host, "thanh"), 3_000);
+}
+
+#[test]
+fn stock_city_transfer_keeps_previous_quotes_until_their_next_refresh() {
+    let (rules, mut game, actor, [retained, transferred]) = stock_cost_fixture();
+    let recipient = game.players.ids().find(|&id| id != actor).unwrap();
+    let campus = complete(&rules, &mut game, transferred, "campus");
+    let reservation = game.districts.get(campus).unwrap().construction_cost;
+    assert_eq!(quote(&rules, &game, retained, "campus"), 6_000);
+
+    c6_sim::engine::transfer_city(&rules, &mut game, transferred, recipient).unwrap();
+    assert_eq!(
+        game.districts.get(campus).unwrap().construction_cost,
+        reservation
+    );
+    assert_eq!(quote(&rules, &game, retained, "campus"), 6_000);
+    assert_eq!(quote(&rules, &game, transferred, "thanh"), 2_700);
+
+    pricing::refresh(&rules, &mut game, actor);
+    pricing::refresh(&rules, &mut game, recipient);
+    assert_eq!(quote(&rules, &game, retained, "campus"), 10_200);
+    assert_eq!(quote(&rules, &game, transferred, "thanh"), 1_600);
 }
 
 #[test]

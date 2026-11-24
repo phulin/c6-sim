@@ -153,7 +153,8 @@ impl StockCounts {
             && copies * self.available < self.completed;
         let mut base = i64::from(def.cost) / 100;
         if eligible {
-            // Thanh uses the under-average price model without requiring population.
+            // Thanh has a stock discount without requiring population. The
+            // serialized definition retains the authored price and rules digest.
             let discount = if kind == "thanh" {
                 Discount::Ordinary
             } else {
@@ -394,7 +395,7 @@ pub(crate) fn uses_late_start_prices(start_era: StartEra) -> bool {
     )
 }
 
-/// New-site price only. Existing sites always use District::construction_cost.
+/// Current owner quote. Production at a placed site uses its separate reservation.
 pub fn quote(
     rules: &Ruleset,
     context: &Context,

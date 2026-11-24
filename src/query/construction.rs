@@ -60,19 +60,18 @@ impl DistrictPurchaseTerms {
         }
     }
 
-    fn stock_faith_cost(self, production: i32, start_era: crate::setup::StartEra) -> Option<i32> {
-        if self.currency != Currency::Faith {
+    fn stock_cost(self, production: i32, currency: Currency) -> Option<i32> {
+        if self.currency != currency {
             return None;
         }
-        let speed = if crate::district_pricing::uses_late_start_prices(start_era) {
-            100
-        } else {
-            self.speed()
-        };
-        Some(
-            ProductionBasis::new(production, speed, UnitFormation::Single, 0)
-                .district_faith_purchase(100i32.saturating_sub(self.city_percent)),
-        )
+        // The stock owner cache already incorporates Game Speed and Start Era.
+        let basis = ProductionBasis::new(production, 100, UnitFormation::Single, 0);
+        Some(match currency {
+            Currency::Gold => basis.gold_purchase(self.city_percent, None),
+            Currency::Faith => {
+                basis.district_faith_purchase(100i32.saturating_sub(self.city_percent))
+            }
+        })
     }
 
     fn cost(
@@ -137,16 +136,12 @@ fn district_purchase_terms(
         currency,
         speed_percent: crate::environment::speed_percent(game),
         governor_percent: crate::diplomacy::district_purchase_cost_percent(game, city),
-        city_percent: if stock_faith_district(rules, currency) {
+        city_percent: if crate::district_pricing::uses_stock_prices(rules) {
             retained
         } else {
             retained.max(0)
         },
     })
-}
-
-fn stock_faith_district(rules: &Ruleset, currency: Currency) -> bool {
-    rules.id == crate::content::STOCK_RULESET_ID && currency == Currency::Faith
 }
 
 pub(super) fn truth_district_purchase_cost(
@@ -160,9 +155,9 @@ pub(super) fn truth_district_purchase_cost(
         return None;
     };
     let terms = district_purchase_terms(rules, game, city)?;
-    if stock_faith_district(rules, currency) {
+    if crate::district_pricing::uses_stock_prices(rules) {
         let price = crate::district_pricing::cost(rules, game, city, kind, true)?;
-        return terms.stock_faith_cost(price, game.world.start_era);
+        return terms.stock_cost(price, currency);
     }
     let locked = game
         .cities
@@ -1901,7 +1896,7 @@ fn assess_district_purchase(
         .city_facts
         .district_purchase
         .ok_or("item cannot be purchased with this currency")?;
-    let stock_faith = stock_faith_district(context.content.rules, currency);
+    let stock = crate::district_pricing::uses_stock_prices(context.content.rules);
     let current_price = || {
         crate::district_pricing::quote(
             context.content.rules,
@@ -1918,7 +1913,7 @@ fn assess_district_purchase(
         .ok_or("district construction cost unavailable")
     };
     let (site, construction_cost) = if let Some(id) = placed {
-        let cost = if stock_faith {
+        let cost = if stock {
             current_price()?
         } else {
             context.map.districts[&id]
@@ -1936,8 +1931,8 @@ fn assess_district_purchase(
             construction_cost,
         )
     };
-    let currency_cost = if stock_faith {
-        terms.stock_faith_cost(construction_cost, context.facts.start_era)
+    let currency_cost = if stock {
+        terms.stock_cost(construction_cost, currency)
     } else {
         terms.cost(construction_cost, currency, context.facts.start_era)
     }
@@ -4457,8 +4452,7 @@ mod tests {
         };
         let first = sim.game.insert_district(district(7_000));
         let duplicate = sim.game.insert_district(district(8_000));
-        // Preserve a fixture with two records at one placement. The lower ID
-        // controls the locked price even when ownership lists the records in reverse.
+        // The command must choose the first site even with reversed membership order.
         sim.game
             .cities
             .get_mut(city)
@@ -4501,14 +4495,17 @@ mod tests {
             "specialty district population limit"
         );
         let quote = view.assess_construction(city, &placed, buy_method).unwrap();
-        assert_eq!(quote.purchase_cost, Some(28_000));
+        let owner_cost =
+            crate::district_pricing::cost(&sim.rules, &sim.game, city, "campus", true).unwrap();
+        let expected_price = owner_cost * 4 / 500 * 500;
+        assert_eq!(quote.purchase_cost, Some(expected_price));
         assert_eq!(quote.availability, Availability::Known);
         let truth = truth_purchase_assessment(&sim.rules, &sim.game, city, &placed, false)
             .unwrap()
             .district_purchase
             .unwrap();
         assert!(matches!(truth.site, DistrictPurchaseSite::Placed(id) if id == first));
-        assert_eq!(truth.currency_cost, 28_000);
+        assert_eq!(truth.currency_cost, expected_price);
 
         sim.game
             .cities

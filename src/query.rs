@@ -3351,17 +3351,13 @@ pub fn production_cost_in_city(
     let scaled = match item {
         Production::Unit(_) | Production::Wonder { .. } => true,
         Production::District { kind, plot, .. } => {
-            crate::production::placed_district(game, city, kind, *plot)
-                .and_then(|id| game.districts.get(id))
-                .map_or_else(
-                    || {
-                        !crate::district_pricing::uses_stock_prices(rules)
-                            && !crate::district_pricing::uses_late_start_prices(
-                                game.world.start_era,
-                            )
-                    },
-                    |district| !district.construction_cost_is_fixed,
-                )
+            district_production_reservation(rules, game, city, kind, *plot).map_or_else(
+                || {
+                    !crate::district_pricing::uses_stock_prices(rules)
+                        && !crate::district_pricing::uses_late_start_prices(game.world.start_era)
+                },
+                |district| !district.construction_cost_is_fixed,
+            )
         }
         Production::Building(key) => key.as_str() != "flood_barrier",
         Production::Project(_) => true,
@@ -3388,6 +3384,20 @@ pub(crate) fn unit_production_cost_basis(unit: &UnitDef, order: &UnitOrder, perc
     )
 }
 
+fn district_production_reservation<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    city: CityId,
+    kind: &DistrictKind,
+    plot: PlotId,
+) -> Option<&'a District> {
+    crate::production::placed_district(game, city, kind, plot)
+        .and_then(|id| game.districts.get(id))
+        .filter(|district| {
+            district.construction_cost > 0 || !crate::district_pricing::uses_stock_prices(rules)
+        })
+}
+
 /// Current cost basis. Stock district quotes already include Game Speed.
 pub(crate) fn production_cost_basis(
     rules: &Ruleset,
@@ -3407,8 +3417,8 @@ pub(crate) fn production_cost_basis(
         game.cities.get(city)?;
         Some(crate::environment::flood_barrier_cost(game, city))
     } else if let Production::District { kind, plot, .. } = item {
-        if let Some(id) = crate::production::placed_district(game, city, kind, *plot) {
-            Some(game.districts.get(id)?.construction_cost)
+        if let Some(district) = district_production_reservation(rules, game, city, kind, *plot) {
+            Some(district.construction_cost)
         } else {
             crate::city_economy::district_cost(rules, game, city, kind)
         }

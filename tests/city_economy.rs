@@ -1751,17 +1751,19 @@ fn specialty_capacity_and_cost_follow_population_and_research() {
     assert_eq!(economy::specialty_district_cap(7), 3);
     game.players.get_mut(actor).unwrap().technologies.clear();
     game.players.get_mut(actor).unwrap().civics.clear();
+    c6_sim::district_pricing::refresh(&rules, &mut game, actor);
     let base = economy::district_cost(&rules, &game, city, "campus").unwrap();
     assert_eq!(base, rules.districts["campus"].cost);
     game.players.get_mut(actor).unwrap().technologies =
         rules.technologies.keys().cloned().collect();
+    c6_sim::district_pricing::refresh(&rules, &mut game, actor);
     assert_eq!(
         economy::district_cost(&rules, &game, city, "campus"),
         Some(base * 10)
     );
     assert_eq!(
         economy::district_cost(&rules, &game, city, "city_center"),
-        Some(rules.districts["city_center"].cost)
+        Some(100)
     );
 }
 
