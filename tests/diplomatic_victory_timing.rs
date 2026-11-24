@@ -87,6 +87,19 @@ fn end_first_turn(sim: &mut Simulator, actor: PlayerId) -> Report {
     sim.execute(actor, Command::EndTurn).unwrap()
 }
 
+fn free_cities(sim: &Simulator) -> PlayerId {
+    sim.game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0
+}
+
+fn end_free_cities_turn(sim: &mut Simulator) -> Report {
+    sim.execute(free_cities(sim), Command::EndTurn).unwrap()
+}
+
 fn start_session(sim: &mut Simulator, resolutions: &[Resolution]) {
     sim.game.world.era = Era::Modern;
     for actor in [A, B, C] {
@@ -289,7 +302,10 @@ fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
     assert_eq!(end_first_turn(&mut sim, B).next_player, Some(C));
     assert_eq!(points(&sim, A), 19);
 
-    assert_eq!(end_first_turn(&mut sim, C).next_player, Some(A));
+    let free_cities = free_cities(&sim);
+    assert_eq!(end_first_turn(&mut sim, C).next_player, Some(free_cities));
+    assert_eq!(points(&sim, A), 19);
+    assert_eq!(end_free_cities_turn(&mut sim).next_player, Some(A));
     assert_eq!(points(&sim, A), 20);
     assert!(
         sim.game
@@ -308,12 +324,13 @@ fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
         },
     )
     .unwrap();
-    for (actor, next) in [(A, Some(B)), (B, Some(C)), (C, None)] {
+    for (actor, next) in [(A, Some(B)), (B, Some(C)), (C, Some(free_cities))] {
         assert_eq!(
             sim.execute(actor, Command::EndTurn).unwrap().next_player,
             next
         );
     }
+    assert_eq!(end_free_cities_turn(&mut sim).next_player, None);
     assert!(matches!(
         sim.game.world.winner,
         Some(Victory {
@@ -344,7 +361,9 @@ fn a_due_competition_pays_its_prizes_before_the_incoming_majors_victory_check() 
         end_first_turn(&mut sim, A);
         end_first_turn(&mut sim, B);
         let rival_favor = sim.game.players.get(B).unwrap().diplomatic_favor;
-        let report = end_first_turn(&mut sim, C);
+        end_first_turn(&mut sim, C);
+        assert!(!sim.game.systems.congress.scored[0].resolved);
+        let report = end_free_cities_turn(&mut sim);
         assert!(
             report
                 .events
@@ -470,7 +489,8 @@ fn winning_diplomacy_keeps_the_result_after_later_science_arrival_and_upkeep() {
         lagrange_stations: 0,
     });
     set_points(&mut sim, A, 20);
-    let report = end_first_turn(&mut sim, A);
+    end_first_turn(&mut sim, A);
+    let report = end_free_cities_turn(&mut sim);
     assert_eq!((report.round, report.next_player), (2, None));
     assert_eq!(
         sim.game.world.winner.as_ref().unwrap().kind,
@@ -507,7 +527,8 @@ fn post_victory_elimination_cannot_replace_the_historical_winner_with_domination
     set_points(&mut sim, A, 20);
 
     assert_eq!(end_first_turn(&mut sim, A).next_player, Some(B));
-    let report = end_first_turn(&mut sim, B);
+    end_first_turn(&mut sim, B);
+    let report = end_free_cities_turn(&mut sim);
     assert_eq!((report.round, report.next_player), (2, None));
     assert_eq!(sim.game.active_player, A);
     assert!(!sim.game.players.get(A).unwrap().alive);
@@ -539,7 +560,8 @@ fn a_legacy_snapshot_initializes_silently_until_the_requirement_crosses_again() 
     assert_eq!(end_first_turn(&mut sim, A).next_player, Some(B));
     assert_eq!(end_first_turn(&mut sim, B).next_player, Some(C));
     set_points(&mut sim, A, 19);
-    assert_eq!(end_first_turn(&mut sim, C).next_player, Some(A));
+    end_first_turn(&mut sim, C);
+    assert_eq!(end_free_cities_turn(&mut sim).next_player, Some(A));
     set_points(&mut sim, A, 20);
 
     let snapshot = sim.snapshot_json().unwrap();

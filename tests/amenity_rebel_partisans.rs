@@ -16,7 +16,6 @@ use std::sync::Arc;
 
 const OWNER: PlayerId = PlayerId(0);
 const RIVAL: PlayerId = PlayerId(1);
-const BARBARIAN: PlayerId = PlayerId(2);
 
 fn fixture(barbarians: bool, speed: GameSpeed) -> (Simulator, CityId) {
     let rules = Arc::new(Ruleset::stock());
@@ -96,8 +95,12 @@ fn sustained_unrest_and_revolt_leave_barbarian_units_and_gameplay_rng_unchanged(
                     && c6_sim::geography::passable(&sim.game, plot)
                     && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
             }));
-            let barbarian = sim.game.players.get(BARBARIAN).unwrap();
-            assert_eq!(barbarian.kind, PlayerKind::Barbarian);
+            let (barbarian_id, barbarian) = sim
+                .game
+                .players
+                .iter()
+                .find(|(_, player)| player.kind == PlayerKind::Barbarian)
+                .unwrap();
             assert!(barbarian.alive);
             let units = barbarian.units.clone();
             let rng = sim.game.rng.gameplay.clone();
@@ -106,7 +109,7 @@ fn sustained_unrest_and_revolt_leave_barbarian_units_and_gameplay_rng_unchanged(
             for _ in 0..30 {
                 sim.game.turn += 1;
                 assert!(npc::on_round(&sim.rules, &mut sim.game).is_empty());
-                assert_eq!(sim.game.players.get(BARBARIAN).unwrap().units, units);
+                assert_eq!(sim.game.players.get(barbarian_id).unwrap().units, units);
                 assert_eq!(sim.game.rng.gameplay, rng);
             }
         }

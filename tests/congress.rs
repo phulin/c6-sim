@@ -49,6 +49,17 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     }
     (r, g)
 }
+fn end_free_cities_turn(sim: &mut Simulator) {
+    let free_cities = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
+    sim.execute(free_cities, EngineCommand::EndTurn).unwrap();
+}
+
 fn session(g: &mut Game, resolution: Resolution) {
     g.phase = Phase::WorldCongress(VotingSession::Regular);
     g.systems.congress.session = Some(Session {
@@ -1035,6 +1046,7 @@ fn invalid_military_proposal_blocks_its_key_until_the_round_tick() {
         assert_eq!(sim.game.systems.congress.opportunities.len(), 1);
         sim.execute(observer, EngineCommand::EndTurn).unwrap();
         sim.execute(target, EngineCommand::EndTurn).unwrap();
+        end_free_cities_turn(sim);
         assert_eq!(sim.game.turn, 21);
         c::city_captured(&sim.rules, &mut sim.game, valid, victim, target);
         assert_eq!(sim.game.systems.congress.opportunities.len(), 2);
@@ -1265,6 +1277,9 @@ fn special_voting_uses_the_round_boundary_and_defers_a_due_regular_session() {
     for actor in actors {
         sim.execute(actor, EngineCommand::EndTurn).unwrap();
     }
+    assert_eq!(sim.game.turn, 29);
+    assert_eq!(sim.game.phase, Phase::Decisions);
+    end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.turn, 30);
     assert_eq!(sim.game.phase, Phase::Decisions);
     assert!(sim.game.systems.congress.competitions.is_empty());
@@ -1282,6 +1297,8 @@ fn special_voting_uses_the_round_boundary_and_defers_a_due_regular_session() {
     sim.execute(actors[1], EngineCommand::EndTurn).unwrap();
     c::disaster(&mut sim.game, actors[2]);
     sim.execute(actors[2], EngineCommand::EndTurn).unwrap();
+    assert_eq!(sim.game.phase, Phase::Decisions);
+    end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.turn, 30);
     assert_eq!(sim.game.active_player, actors[0]);
     assert_eq!(
@@ -1349,6 +1366,7 @@ fn special_voting_uses_the_round_boundary_and_defers_a_due_regular_session() {
         for actor in actors {
             sim.execute(actor, EngineCommand::EndTurn).unwrap();
         }
+        end_free_cities_turn(sim);
         assert_eq!(sim.game.turn, 31);
         assert_eq!(sim.game.phase, Phase::WorldCongress(VotingSession::Regular));
         for actor in actors {
@@ -1475,6 +1493,7 @@ fn old_snapshot_preserves_normal_activations_and_previously_cast_ballots() {
     assert!(sim.validate(actors[1], &ballot).is_err());
     sim.execute(actors[1], EngineCommand::EndTurn).unwrap();
     sim.execute(actors[2], EngineCommand::EndTurn).unwrap();
+    end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.active_player, actors[1]);
     assert_eq!(sim.game.turn, 30);
     assert_eq!(sim.game.phase, Phase::WorldCongress(VotingSession::Regular));

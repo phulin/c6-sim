@@ -3,7 +3,7 @@ use c6_sim::{
     diplomacy,
     engine::{Command, Simulator, complete_city_production},
     ids::{CityId, DistrictId, PlayerId},
-    model::{City, District, Player, PlayerKind, Production, Religion},
+    model::{City, District, Game, PlayerKind, Production, Religion},
     production::{self, ConstructionStatus, QueueEdit},
     query, religion,
     rules::Ruleset,
@@ -43,12 +43,30 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
         })
         .unwrap();
     sim.execute(actor, founding).unwrap();
-    for (_, player) in sim.game.players.iter_mut() {
+    for (_, player) in sim
+        .game
+        .players
+        .iter_mut()
+        .filter(|(_, player)| player.kind == PlayerKind::Major)
+    {
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
     }
     let city = sim.game.players.get(actor).unwrap().cities[0];
     (sim, actor, city)
+}
+
+fn free_cities(game: &Game) -> PlayerId {
+    game.players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0
+}
+
+fn end_free_cities_turn(sim: &mut Simulator) {
+    sim.execute(free_cities(&sim.game), Command::EndTurn)
+        .unwrap();
 }
 
 fn install_project_district(
@@ -224,6 +242,7 @@ fn district_project_conversion_is_paid_at_the_following_owner_activation() {
             sim.execute(actor, Command::EndTurn).unwrap();
             sim.execute(sim.game.active_player, Command::EndTurn)
                 .unwrap();
+            end_free_cities_turn(sim);
         };
         advance(&mut sim);
         advance(&mut control);
@@ -437,6 +456,7 @@ fn committed_district_project_promotes_earns_yields_and_completes_after_pillage(
     sim.execute(actor, Command::EndTurn).unwrap();
     sim.execute(sim.game.active_player, Command::EndTurn)
         .unwrap();
+    end_free_cities_turn(&mut sim);
     assert!(production::progress(&sim.game, city) > 123);
     assert!(query::city_yields(&sim.rules, &sim.game, city).gold > active_yields.gold);
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
@@ -468,6 +488,7 @@ fn founder_activation_spreads_pressure_before_completing_its_selected_project() 
     let target = found_nearby_city(&mut sim, neighbor, city);
     select(&mut sim, neighbor, target, scout.clone());
     sim.execute(neighbor, Command::EndTurn).unwrap();
+    end_free_cities_turn(&mut sim);
 
     let faith = sim.game.world.religions.insert(Religion {
         name: "Test Faith".into(),
@@ -512,6 +533,7 @@ fn founder_activation_spreads_pressure_before_completing_its_selected_project() 
                 .contains_key(&faith)
         );
         sim.execute(neighbor, Command::EndTurn).unwrap();
+        end_free_cities_turn(sim);
     }
     let completed = completing.game.cities.get(city).unwrap();
     assert_eq!(completed.completed_projects[key], 1);
@@ -528,6 +550,7 @@ fn founder_activation_spreads_pressure_before_completing_its_selected_project() 
     for sim in [&mut completing, &mut sim] {
         sim.execute(actor, Command::EndTurn).unwrap();
         sim.execute(neighbor, Command::EndTurn).unwrap();
+        end_free_cities_turn(sim);
         assert_eq!(pressure_at_target(sim), 4);
     }
 }
@@ -755,6 +778,7 @@ fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
         Production::Unit("scout".into()),
     );
     completing.execute(neighbor, Command::EndTurn).unwrap();
+    end_free_cities_turn(&mut completing);
 
     let distance = completing
         .game
@@ -806,6 +830,7 @@ fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
         );
         sim.game.cities.get_mut(target).unwrap().set_loyalty(70);
         sim.execute(neighbor, Command::EndTurn).unwrap();
+        end_free_cities_turn(sim);
         assert_eq!(sim.game.cities.get(target).unwrap().loyalty, 70);
     }
     assert_eq!(completing.game.cities.get(city).unwrap().production, None);
@@ -839,11 +864,7 @@ fn bread_and_circuses_contributes_to_free_city_pressure() {
     let (mut sim, actor, city) = fixture(GameSpeed::Standard);
     let key = "bread_and_circuses_coastal";
     install_project_district(&mut sim, actor, city, key);
-    let free_cities = sim.game.players.insert(Player {
-        kind: PlayerKind::FreeCities,
-        alive: true,
-        ..Default::default()
-    });
+    let free_cities = free_cities(&sim.game);
     let plot = sim.game.cities.get(city).unwrap().plot;
     let nearby = sim
         .game
