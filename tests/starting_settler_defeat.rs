@@ -3,6 +3,7 @@ use std::sync::Arc;
 use c6_sim::action_space::resolves;
 use c6_sim::{
     Command, MovementPoints, Simulator,
+    culture::{self, Class, Person, PersonLocation},
     engine::{AttackMode, AttackTarget, Report, transfer_city},
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, OriginalVegetation, Phase, PlayerKind, StandingOrder, Terrain, Unit},
@@ -228,6 +229,222 @@ fn disband_opening_warrior(sim: &mut Simulator, owner: PlayerId) {
     sim.execute(owner, Command::DisbandUnit { unit }).unwrap();
     assert!(sim.game.players.get(owner).unwrap().alive);
     sim.game.active_player = active;
+}
+
+fn delete_person(sim: &mut Simulator, actor: PlayerId, person: u32) -> Report {
+    sim.execute(
+        actor,
+        Command::System(SystemCommand::Culture(culture::Command::DisbandPerson {
+            person,
+        })),
+    )
+    .unwrap()
+}
+
+fn record_prophet(sim: &mut Simulator, owner: PlayerId, location: PersonLocation) -> usize {
+    let definition = "confucius";
+    let state = &mut sim.game.systems.culture;
+    state.claimed.insert(definition.into());
+    let index = state.people.len();
+    state.people.push(Person {
+        definition: definition.into(),
+        owner,
+        location,
+        charges: 0,
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    index
+}
+
+#[test]
+fn a_great_person_is_a_living_reserve_until_their_last_unit_is_deleted() {
+    let mut sim = fixture(Ruleset::stock());
+    culture::grant_person(&sim.rules, &mut sim.game, ACTOR, Class::Writer).unwrap();
+    disband_opening_warrior(&mut sim, ACTOR);
+    let settler = starting_unit(&sim, ACTOR, "settler");
+    let report = sim
+        .execute(ACTOR, Command::DisbandUnit { unit: settler })
+        .unwrap();
+    assert!(sim.game.players.get(ACTOR).unwrap().alive);
+    assert_eq!(report.next_player, Some(ACTOR));
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let report = delete_person(&mut sim, ACTOR, 0);
+    assert!(!sim.game.players.get(ACTOR).unwrap().alive);
+    assert_eq!((report.round, report.next_player), (1, Some(RIVAL)));
+    let record = &sim.game.systems.culture.people[0];
+    assert_eq!(record.location, PersonLocation::Retired);
+    assert_eq!(record.activations, 0);
+    assert!(
+        sim.game
+            .systems
+            .culture
+            .claimed
+            .contains(record.definition.as_str())
+    );
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+}
+
+#[test]
+fn an_unplaced_great_prophet_keeps_its_unfounded_owner_alive() {
+    let mut sim = fixture(Ruleset::stock());
+    let prophet = record_prophet(&mut sim, ACTOR, PersonLocation::Unplaced);
+    disband_opening_warrior(&mut sim, ACTOR);
+    let settler = starting_unit(&sim, ACTOR, "settler");
+    let report = sim
+        .execute(ACTOR, Command::DisbandUnit { unit: settler })
+        .unwrap();
+    assert!(sim.game.players.get(ACTOR).unwrap().alive);
+    assert_eq!(report.next_player, Some(ACTOR));
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(
+        restored.game.systems.culture.people[prophet].location,
+        PersonLocation::Unplaced
+    );
+}
+
+#[test]
+fn spending_the_last_great_person_charge_defeats_the_unfounded_owner() {
+    let mut sim = fixture(Ruleset::stock());
+    let definition = "trung_trac";
+    let state = &mut sim.game.systems.culture;
+    state.claimed.insert(definition.into());
+    state.people.push(Person {
+        definition: definition.into(),
+        owner: ACTOR,
+        charges: 1,
+        location: PersonLocation::OnMap {
+            plot: APPROACH,
+            movement: MovementPoints::ONE,
+            embarked: false,
+        },
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    disband_opening_warrior(&mut sim, ACTOR);
+    let settler = starting_unit(&sim, ACTOR, "settler");
+    sim.execute(ACTOR, Command::DisbandUnit { unit: settler })
+        .unwrap();
+
+    let report = sim
+        .execute(
+            ACTOR,
+            Command::System(SystemCommand::Culture(culture::Command::Activate {
+                person: 0,
+                target: culture::Target::Plot(APPROACH),
+            })),
+        )
+        .unwrap();
+
+    assert!(!sim.game.players.get(ACTOR).unwrap().alive);
+    assert_eq!(report.next_player, Some(RIVAL));
+    let record = &sim.game.systems.culture.people[0];
+    assert_eq!(record.location, PersonLocation::Retired);
+    assert_eq!(record.activations, 1);
+}
+
+#[test]
+fn retired_dead_and_stale_great_person_records_do_not_prevent_defeat() {
+    let mut sim = fixture(Ruleset::stock());
+    let stale = starting_unit(&sim, ACTOR, "warrior");
+    disband_opening_warrior(&mut sim, ACTOR);
+    let retired = record_prophet(&mut sim, ACTOR, PersonLocation::Retired);
+    let linked = record_prophet(&mut sim, ACTOR, PersonLocation::Unit(stale));
+    culture::grant_person(&sim.rules, &mut sim.game, ACTOR, Class::Writer).unwrap();
+    let dead = sim.game.systems.culture.people.len() - 1;
+    sim.game
+        .systems
+        .culture
+        .people_effects
+        .person_damage
+        .insert(dead as u32, 100);
+
+    let settler = starting_unit(&sim, ACTOR, "settler");
+    sim.execute(ACTOR, Command::DisbandUnit { unit: settler })
+        .unwrap();
+    assert!(!sim.game.players.get(ACTOR).unwrap().alive);
+    for index in [retired, linked, dead] {
+        let person = &sim.game.systems.culture.people[index];
+        assert_eq!(person.location, PersonLocation::Retired);
+        assert!(
+            sim.game
+                .systems
+                .culture
+                .claimed
+                .contains(person.definition.as_str())
+        );
+    }
+}
+
+#[test]
+fn losing_a_last_great_person_leaves_a_founded_owner_with_a_city_alive() {
+    let mut sim = fixture(Ruleset::stock());
+    disband_opening_warrior(&mut sim, ACTOR);
+    let settler = starting_unit(&sim, ACTOR, "settler");
+    found(&mut sim, ACTOR, settler);
+    culture::grant_person(&sim.rules, &mut sim.game, ACTOR, Class::Writer).unwrap();
+
+    let report = delete_person(&mut sim, ACTOR, 0);
+
+    let owner = sim.game.players.get(ACTOR).unwrap();
+    assert!(owner.alive);
+    assert!(owner.units.is_empty());
+    assert_eq!(owner.cities.len(), 1);
+    assert_eq!(report.next_player, Some(ACTOR));
+}
+
+#[test]
+fn a_defeated_former_city_owner_loses_its_unplaced_great_person_registration() {
+    let mut sim = fixture(Ruleset::stock());
+    let settler = starting_unit(&sim, ACTOR, "settler");
+    found(&mut sim, ACTOR, settler);
+    let city = sim.game.players.get(ACTOR).unwrap().cities[0];
+    let prophet = record_prophet(&mut sim, ACTOR, PersonLocation::Unplaced);
+    transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
+    let warrior = starting_unit(&sim, ACTOR, "warrior");
+
+    sim.execute(ACTOR, Command::DisbandUnit { unit: warrior })
+        .unwrap();
+
+    assert!(!sim.game.players.get(ACTOR).unwrap().alive);
+    let culture = &sim.game.systems.culture;
+    assert_eq!(culture.people[prophet].location, PersonLocation::Retired);
+    assert!(culture.claimed.contains("confucius"));
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+}
+
+#[test]
+fn failed_great_prophet_retreat_checks_the_losing_owners_roster() {
+    let mut sim = fixture(Ruleset::stock());
+    disband_opening_warrior(&mut sim, RIVAL);
+    let prophet = starting_unit(&sim, RIVAL, "settler");
+    let unit = sim.game.units.get_mut(prophet).unwrap();
+    unit.kind = "great_prophet".into();
+    unit.opening_settler_for = None;
+    unit.charges = 1;
+    let record = record_prophet(&mut sim, RIVAL, PersonLocation::Unit(prophet));
+    let attacker = starting_unit(&sim, ACTOR, "warrior");
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    sim.execute(
+        ACTOR,
+        Command::MoveTo {
+            unit: attacker,
+            destination: CAPTURE,
+        },
+    )
+    .unwrap();
+
+    assert!(!sim.game.units.contains(prophet));
+    assert!(!sim.game.players.get(RIVAL).unwrap().alive);
+    assert_eq!(
+        sim.game.systems.culture.people[record].location,
+        PersonLocation::Retired
+    );
 }
 
 #[test]

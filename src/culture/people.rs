@@ -3975,19 +3975,37 @@ pub(super) fn spend_person_charge(
     block_person_recovery(game, index);
     let p = &mut game.systems.culture.people[index as usize];
     let actor = p.owner;
-    p.charges -= 1;
     p.activations += 1;
-    if p.charges == 0 {
+    if p.charges == 1 {
         retire_person(rules, game, index as usize);
+    } else {
+        p.charges -= 1;
     }
     finish_person_expenditure(rules, game, actor, claim);
 }
 
 pub(super) fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
-    let linked = match game.systems.culture.people[index].location {
-        PersonLocation::Unit(id) => Some(id),
-        _ => None,
-    };
+    let p = &game.systems.culture.people[index];
+    let owner = p.owner;
+    let location = p.location;
+    if location == PersonLocation::Retired {
+        return;
+    }
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let lost_standalone = stock
+        && living_standalone_person(game, index, p)
+        && game.players.get(owner).is_some_and(|player| player.alive);
+    mark_person_retired(game, index);
+    if let PersonLocation::Unit(id) = location {
+        if !stock || game.units.get(id).is_some_and(|unit| unit.owner == owner) {
+            crate::engine::remove_unit(rules, game, id);
+        }
+    } else if lost_standalone {
+        crate::engine::defeat::settle_stock_after_unit_loss(rules, game, owner);
+    }
+}
+
+fn mark_person_retired(game: &mut Game, index: usize) {
     let p = &mut game.systems.culture.people[index];
     p.location = PersonLocation::Retired;
     p.charges = 0;
@@ -3997,8 +4015,34 @@ pub(super) fn retire_person(rules: &Ruleset, game: &mut Game, index: usize) {
     effects.person_damage.remove(&(index as u32));
     effects.person_recovery_blocked.remove(&(index as u32));
     effects.person_waiting.remove(&(index as u32));
-    if let Some(id) = linked {
-        crate::engine::remove_unit(rules, game, id);
+}
+
+pub(crate) fn retire_defeated_stock_people(game: &mut Game, owner: PlayerId) {
+    for index in 0..game.systems.culture.people.len() {
+        let p = &game.systems.culture.people[index];
+        if p.owner == owner && p.location != PersonLocation::Retired {
+            mark_person_retired(game, index);
+        }
+    }
+}
+
+pub(crate) fn has_living_standalone_person(game: &Game, owner: PlayerId) -> bool {
+    game.systems
+        .culture
+        .people
+        .iter()
+        .enumerate()
+        .any(|(index, p)| p.owner == owner && living_standalone_person(game, index, p))
+}
+
+fn living_standalone_person(game: &Game, index: usize, person: &Person) -> bool {
+    match person.location {
+        PersonLocation::OnMap { .. } => {
+            person.charges > 0 && standalone_person_hp(game, index as u32) > 0
+        }
+        // A failed placement leaves a live registration, including zero-charge Prophets.
+        PersonLocation::Unplaced => true,
+        PersonLocation::Unit(_) | PersonLocation::Retired => false,
     }
 }
 
@@ -4031,6 +4075,16 @@ pub(crate) fn damage_standalone_person(
     index: u32,
     hit: i32,
 ) -> (i32, bool) {
+    if game
+        .systems
+        .culture
+        .people
+        .get(index as usize)
+        .and_then(Person::on_map)
+        .is_none()
+    {
+        return (0, false);
+    }
     let hp = standalone_person_hp(game, index);
     let remaining_hp = hp - hit;
     let killed = remaining_hp <= 0;
@@ -4247,15 +4301,10 @@ pub(crate) fn displace_stock_civilian(
             "{} removed: no district available for retreat",
             rules.units[unit.kind.as_str()].name
         ));
-        let person = game
-            .systems
-            .culture
-            .people
-            .iter()
-            .position(|p| p.location == PersonLocation::Unit(id));
-        crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
-        if let Some(person) = person {
-            retire_person(rules, game, person);
+        if unit.kind == "great_prophet" {
+            crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);
+        } else {
+            crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
         }
     }
 }
@@ -4524,7 +4573,7 @@ pub enum PersonLocation {
         embarked: bool,
     },
     Unit(UnitId),
-    /// A Prophet was awarded, but its chosen plot could not take the unit.
+    /// The awarded unit is registered without a plot after placement failed.
     Unplaced,
     Retired,
 }

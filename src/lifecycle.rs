@@ -304,6 +304,9 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
         }
     }
     remove_unplaced_owner_units(game, owner, stock);
+    if stock {
+        crate::culture::retire_defeated_stock_people(game, owner);
+    }
     let player = game.players.get_mut(owner).unwrap();
     player.alive = false;
     if player.kind == crate::model::PlayerKind::Major {

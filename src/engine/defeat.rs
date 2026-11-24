@@ -60,7 +60,7 @@ pub(crate) fn settle_stock_after_unit_loss(
         // The loss establishes prior unit ownership. Held slots are omitted.
         !game.units.ids_for_owner_in_slot_order(owner).any(|id| {
             game.units.get(id).is_some_and(|unit| unit.hp > 0) || game.units.unplaced(id).is_some()
-        })
+        }) && !crate::culture::has_living_standalone_person(game, owner)
     };
     if defeated {
         crate::lifecycle::eliminate_player(rules, game, owner);
