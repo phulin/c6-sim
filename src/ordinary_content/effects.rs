@@ -928,8 +928,17 @@ pub fn faith_purchase_allowed(
 }
 
 pub(crate) fn has_land_faith_purchase(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
-    infrastructure_effects(rules, game, actor)
-        .any(|(_, effect)| effect == InfrastructureEffect::FaithLandPurchase)
+    INFRASTRUCTURE
+        .iter()
+        .filter(|rule| {
+            rule.effects
+                .contains(&InfrastructureEffect::FaithLandPurchase)
+        })
+        .any(|rule| {
+            game.cities
+                .iter()
+                .any(|(id, city)| city.owner == actor && has_building(rules, game, id, rule.key))
+        })
 }
 
 pub(crate) fn faith_unit_purchase_allowed(
