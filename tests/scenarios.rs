@@ -475,7 +475,7 @@ fn stock_teams_meet_go_to_war_and_make_peace_before_score_victory() {
         assert!(sim.game.players.get(id).unwrap().capital.is_some());
     }
     let score = |major| {
-        c6_sim::systems::score::score_breakdown(&sim.rules, &sim.game, major)
+        c6_sim::systems::score_breakdown(&sim.rules, &sim.game, major)
             .unwrap()
             .total()
     };

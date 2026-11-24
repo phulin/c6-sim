@@ -39,6 +39,7 @@ fn fixture(rules: Ruleset) -> Simulator {
     let p = game.players.get_mut(A).unwrap();
     p.civics
         .extend(["code_of_laws", "civil_service"].map(str::to_owned));
+    p.civic_research.selected = None;
     p.free_configuration = true;
     Simulator::new(Arc::new(rules), game).unwrap()
 }
