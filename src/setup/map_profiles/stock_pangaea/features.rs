@@ -245,8 +245,15 @@ fn place_reef(board: &mut Board, plot: PlotId, counts: &mut FeatureCounts, rng: 
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        MapOptions, floodplains, generate_base_terrain, lakes, place_duel_volcanoes, rivers,
+        stamp_duel_continent,
+    };
     use super::*;
-    use crate::model::Plot;
+    use crate::{
+        model::{MapSize, Plot},
+        setup::{GameConfig, MapProfile},
+    };
 
     fn board(width: u32, height: u32, terrain: Terrain) -> Board {
         Board::new(
@@ -258,6 +265,70 @@ mod tests {
                 ..Plot::default()
             },
         )
+    }
+
+    #[test]
+    fn wet_duel_feature_counts_and_map_rand_match_stock() {
+        let config = GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            width: 44,
+            height: 26,
+            seed: 591945,
+            map_seed: Some(917431),
+            rainfall: Rainfall::Wet,
+            ..GameConfig::default()
+        };
+        let mut board = board(config.width, config.height, Terrain::Grassland);
+        let mut rng = Rng::stock_gameplay(config.map_seed.unwrap());
+        let options = MapOptions::resolve(&config, &mut rng);
+        let land = generate_base_terrain(&mut board, &mut rng, &options);
+        stamp_duel_continent(&board, &mut rng);
+        let volcanoes = place_duel_volcanoes(&board, &land, options.world_age, &mut rng);
+        rivers::generate(&mut board, &mut rng);
+        lakes::place_duel_lakes(&mut board, &volcanoes, &mut rng);
+        floodplains::generate(&mut board);
+        assert_eq!(rng.state, 0xab7b6aff, "after Floodplains");
+
+        let mut ice_draws = 0;
+        let melt_phases = place_ice(&mut board, || {
+            ice_draws += 1;
+            rng.native_below(100)
+        });
+        let count = |board: &Board, feature| {
+            board
+                .plots
+                .iter()
+                .filter(|tile| tile.feature == Some(feature))
+                .count()
+        };
+        let phase_counts = std::array::from_fn(|i| {
+            melt_phases
+                .values()
+                .filter(|&&phase| phase == i as u8 + 1)
+                .count()
+        });
+        assert_eq!(
+            (
+                rng.state,
+                ice_draws,
+                count(&board, Feature::Ice),
+                phase_counts
+            ),
+            (0xdee1b536, 711, 257, [28, 19, 24, 37, 47, 46, 31]),
+            "after Ice"
+        );
+        assert_eq!(count(&board, Feature::Ice) - melt_phases.len(), 25);
+
+        place_reef_and_vegetation(&mut board, config.rainfall, &mut rng);
+        let counts = [
+            Feature::Reef,
+            Feature::Marsh,
+            Feature::Rainforest,
+            Feature::Woods,
+        ]
+        .map(|feature| count(&board, feature));
+        assert_eq!((rng.state, counts), (0xeee1640c, [15, 18, 49, 83]));
     }
 
     #[test]
