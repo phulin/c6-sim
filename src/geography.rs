@@ -1,5 +1,6 @@
 //! Publicly documented geography with independent deterministic map geometry and LOS.
 mod catalog;
+pub mod map_areas;
 pub mod map_regions;
 pub mod river_names;
 pub mod terrain_territories;
