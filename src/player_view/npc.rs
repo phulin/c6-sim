@@ -54,6 +54,13 @@ impl PlayerView<'_> {
     }
 
     pub(crate) fn npc_city_economy_orders(&self, domain: bool) -> Vec<Command> {
+        use crate::city_economy::Command as CityOrder;
+
+        let stock_city_state = self.rules.id == crate::content::STOCK_RULESET_ID
+            && self.kind() == PlayerKind::CityState;
+        if stock_city_state && !domain {
+            return Vec::new();
+        }
         let mut cities: Vec<_> = self.owned_cities().map(|(city, _)| city).collect();
         cities.sort_unstable();
         let mut commands = Vec::new();
@@ -66,6 +73,18 @@ impl PlayerView<'_> {
             } else {
                 commands.extend(choices.primitive_options());
             }
+        }
+        if stock_city_state {
+            commands.retain(|command| {
+                !matches!(
+                    command,
+                    Command::System(SystemCommand::CityEconomy(
+                        CityOrder::LockTile { .. }
+                            | CityOrder::AssignSpecialists { .. }
+                            | CityOrder::ClearSpecialistAssignment { .. }
+                    ))
+                )
+            });
         }
         commands
     }

@@ -747,8 +747,187 @@ fn npc_policy_can_resolve_normal_required_production_on_an_authored_major() {
 }
 
 #[test]
-fn borrowed_zero_score_orders_keep_citizen_choices_and_activation_order() {
+fn stock_city_state_lets_its_workforce_assign_citizens() {
+    use crate::{
+        city_economy::Command as CityOrder,
+        model::{CitizenFocus, MapSize},
+        setup::MapProfile,
+    };
+
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            map_size: MapSize::Duel,
+            map_profile: MapProfile::Pangaea,
+            seed: 591_945,
+            map_seed: Some(917_431),
+            width: 44,
+            height: 26,
+            major_players: 2,
+            city_states: 1,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = actor_of(&sim, PlayerKind::CityState);
+    let mut session = sim.decision_session();
+    for major in [PlayerId(0), PlayerId(1)] {
+        session.execute(major, Command::EndTurn).unwrap();
+    }
+    let mut policy = NpcPolicy::new(session.next_policy_seed());
+    let view = session.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    let founding = policy.choose_view(&view).unwrap().unwrap();
+    assert!(matches!(founding, Command::FoundCity { .. }));
+    session.execute(actor, founding).unwrap();
+
+    let view = session.player_view().unwrap();
+    let (city, founded) = view.owned_cities().next().unwrap();
+    assert_eq!(founded.focus, CitizenFocus::Balanced);
+    assert_eq!(founded.worked_plots.len(), 1);
+    assert!(founded.workforce.is_some());
+    assert!(
+        view.allows(&Command::SetCitizenFocus {
+            city,
+            focus: CitizenFocus::Production,
+        })
+        .unwrap()
+    );
+
+    let mut management = Vec::new();
+    loop {
+        let view = session.player_view().unwrap();
+        let command = policy.choose_view(&view).unwrap().unwrap();
+        if matches!(
+            command,
+            Command::SetCitizenFocus { .. }
+                | Command::AssignCitizen { .. }
+                | Command::System(SystemCommand::CityEconomy(
+                    CityOrder::LockTile { .. }
+                        | CityOrder::AssignSpecialists { .. }
+                        | CityOrder::ClearSpecialistAssignment { .. }
+                ))
+        ) {
+            management.push(command.clone());
+        }
+        let ends_turn = command == Command::EndTurn;
+        session.execute(actor, command).unwrap();
+        if ends_turn {
+            break;
+        }
+    }
+    assert!(
+        management.is_empty(),
+        "manual citizen orders: {management:?}"
+    );
+    let settled = session.game().cities.get(city).unwrap();
+    assert_eq!(settled.focus, CitizenFocus::Balanced);
+    assert_eq!(settled.worked_plots.len(), settled.population as usize);
+    assert!(
+        session
+            .game()
+            .systems
+            .city_economy
+            .cities
+            .get(&city)
+            .is_none_or(|state| state.locked_tiles.is_empty() && state.specialists.is_empty())
+    );
+}
+
+#[test]
+fn stock_city_state_checks_food_focus_once_after_workforce_settlement() {
+    use crate::{
+        city_economy,
+        model::{CitizenFocus, CitizenYieldPreferences, Improvement, Terrain, YieldPreference},
+        query,
+    };
+
     let (mut sim, actor) = flat_npc_fixture(PlayerKind::CityState);
+    let center = PlotId(4 * sim.game.board.width + 5);
+    let city = authored_city(&mut sim, actor, center);
+    let state = sim.game.cities.get_mut(city).unwrap();
+    state.founded_turn = sim.game.turn;
+    state.set_loyalty(100);
+    let [mine, food, ..] = sim.game.board.neighbors(center)[..] else {
+        panic!("city needs two neighboring plots");
+    };
+    for plot in [mine, food] {
+        sim.game.board.get_mut(plot).unwrap().owner = Some(actor);
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .territory
+            .insert(plot);
+    }
+    let tile = sim.game.board.get_mut(mine).unwrap();
+    tile.terrain = Terrain::Desert;
+    tile.hills = true;
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    sim.game.board.get_mut(food).unwrap().terrain = Terrain::Tundra;
+    let other_preferences = CitizenYieldPreferences {
+        science: YieldPreference::Favored,
+        faith: YieldPreference::Ignored,
+        ..Default::default()
+    };
+    sim.game.cities.get_mut(city).unwrap().focus = other_preferences.into();
+    city_economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    assert_eq!(
+        city_economy::citizen_tiles(&sim.rules, &sim.game, city),
+        [mine]
+    );
+    assert_eq!(query::city_yields(&sim.rules, &sim.game, city).food, 200);
+    assert!(query::housing(&sim.rules, &sim.game, city) > 1);
+
+    let advance_to_city_state = |sim: &mut Simulator| {
+        for _ in 0..sim.game.players.len() {
+            let active = sim.game.active_player;
+            sim.execute(active, Command::EndTurn).unwrap();
+            if sim.game.active_player == actor {
+                return;
+            }
+        }
+        panic!("City-State activation did not start");
+    };
+    sim.game.active_player = PlayerId(0);
+    advance_to_city_state(&mut sim);
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.focus, other_preferences.into());
+    assert_eq!(state.worked_plots, [mine].into());
+
+    advance_to_city_state(&mut sim);
+    let state = sim.game.cities.get(city).unwrap();
+    let expected = CitizenFocus::from(CitizenYieldPreferences {
+        food: YieldPreference::Favored,
+        ..other_preferences
+    });
+    assert_eq!(state.focus, expected);
+    assert_eq!(state.worked_plots, [food].into());
+    assert_eq!(query::city_yields(&sim.rules, &sim.game, city).food, 300);
+
+    advance_to_city_state(&mut sim);
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.focus, other_preferences.into());
+    assert_eq!(state.worked_plots, [mine].into());
+
+    let housing = query::housing(&sim.rules, &sim.game, city);
+    sim.game.cities.get_mut(city).unwrap().housing_bonus -= housing - 1;
+    assert_eq!(query::housing(&sim.rules, &sim.game, city), 1);
+    advance_to_city_state(&mut sim);
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.population, 1);
+    assert_eq!(state.focus, other_preferences.into());
+    assert_eq!(state.worked_plots, [mine].into());
+}
+
+#[test]
+fn free_city_zero_score_orders_keep_citizen_choices_and_activation_order() {
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::FreeCities);
     let player = sim.game.players.get_mut(actor).unwrap();
     player.met.clear();
     player.research.destination = Some("writing".into());
@@ -881,13 +1060,16 @@ fn npc_issues_authored_city_state_quests_in_recipient_order() {
 }
 
 #[test]
-fn npc_matches_zero_score_and_lower_choices_for_each_minor_kind() {
+fn authored_city_state_free_city_and_barbarian_keep_zero_score_choices() {
     for kind in [
         PlayerKind::CityState,
         PlayerKind::FreeCities,
         PlayerKind::Barbarian,
     ] {
         let (mut sim, actor) = flat_npc_fixture(kind);
+        if kind == PlayerKind::CityState {
+            Arc::make_mut(&mut sim.rules).id = "authored".into();
+        }
         let center = PlotId(4 * sim.game.board.width + 5);
         let city = authored_city(&mut sim, actor, center);
         sim.game.players.get_mut(actor).unwrap().met.clear();

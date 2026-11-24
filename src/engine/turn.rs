@@ -1148,6 +1148,7 @@ fn settle_cities(
     for transfer in loyalty_transfers {
         transfer.complete(rules, game, events);
     }
+    crate::city_economy::settle_stock_city_state_growth_focus(rules, game, actor);
 }
 
 fn settle_fortification(rules: &Ruleset, game: &mut Game, actor: PlayerId) {

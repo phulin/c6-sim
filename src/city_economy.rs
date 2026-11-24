@@ -1100,6 +1100,41 @@ impl FoodBalance {
     }
 }
 
+pub(crate) fn settle_stock_city_state_growth_focus(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+) {
+    let player = game.players.get(actor).expect("settling player exists");
+    if !uses_stored_workforce(rules) || player.kind != PlayerKind::CityState {
+        return;
+    }
+    for city in player.cities.clone() {
+        // The City-State's Settler founds its city after the opening city pass.
+        let Some(data) = game.cities.get(city).filter(|city| city.owner == actor) else {
+            continue;
+        };
+        if data.founder == actor && data.founded_turn == game.turn {
+            continue;
+        }
+        let food = crate::query::city_yields(rules, game, city).food;
+        let surplus = FoodBalance::new(data.population, food);
+        let favor_food = surplus.0 < FoodBank::UNITS_PER_FOOD
+            && i64::from(crate::query::housing(rules, game, city)) > i64::from(data.population);
+        let mut preferences = data.focus.preferences();
+        if favor_food == (preferences.food == YieldPreference::Favored) {
+            continue;
+        }
+        preferences.food = if favor_food {
+            YieldPreference::Favored
+        } else {
+            YieldPreference::Neutral
+        };
+        game.cities.get_mut(city).unwrap().focus = preferences.into();
+        assign_citizens(rules, game, city);
+    }
+}
+
 pub fn advance_growth(
     rules: &Ruleset,
     game: &mut Game,
