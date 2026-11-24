@@ -751,6 +751,8 @@ fn refresh(
         .collect();
     let mut passage_players = BTreeSet::new();
     let mut cliff_sight = None;
+    let reveal_requirements = OnceCell::new();
+    let mut hidden_resources = Vec::new();
     let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
     let mut geography_observers = Vec::with_capacity(observers.len());
     for sight in observers {
@@ -891,20 +893,32 @@ fn refresh(
                     }
                 }
             }
-            publish_observed_plots(
-                &game.board,
-                observed,
-                &mut player.discovered,
-                &mut player.known_plots,
-                |resource| {
+            if !observed.is_empty() {
+                // Only resources with a revelation requirement can be hidden.
+                let requirements = reveal_requirements.get_or_init(|| {
                     rules
                         .resources
-                        .get(resource)
-                        .and_then(|definition| definition.reveal_technology.as_ref())
-                        .is_some_and(|tech| !player.technologies.contains(tech))
-                        && !revealed_resources.is_some_and(|resources| resources.contains(resource))
-                },
-            );
+                        .iter()
+                        .filter_map(|(resource, definition)| {
+                            Some((resource.as_str(), definition.reveal_technology.as_deref()?))
+                        })
+                        .collect::<Vec<_>>()
+                });
+                hidden_resources.clear();
+                hidden_resources.extend(requirements.iter().filter_map(|&(resource, tech)| {
+                    (!player.technologies.contains(tech)
+                        && !revealed_resources
+                            .is_some_and(|resources| resources.contains(resource)))
+                    .then_some(resource)
+                }));
+                publish_observed_plots(
+                    &game.board,
+                    observed,
+                    &mut player.discovered,
+                    &mut player.known_plots,
+                    &hidden_resources,
+                );
+            }
             if let Some(visible) = new_visible {
                 player.visible = visible.plots.into();
             }
@@ -982,7 +996,7 @@ fn publish_observed_plots(
     observed: &BTreeSet<PlotId>,
     discovered: &mut BTreeSet<PlotId>,
     known_plots: &mut Shared<BTreeMap<PlotId, Plot>>,
-    resource_hidden: impl Fn(&str) -> bool,
+    hidden_resources: &[&str],
 ) {
     let Some((&first, &last)) = observed.first().zip(observed.last()) else {
         return;
@@ -997,7 +1011,10 @@ fn publish_observed_plots(
         let Some(actual) = board.get(plot) else {
             return;
         };
-        let hidden = actual.resource.as_deref().is_some_and(&resource_hidden);
+        let hidden = actual
+            .resource
+            .as_deref()
+            .is_some_and(|resource| hidden_resources.contains(&resource));
         if remembered.is_some_and(|known| known_plot_matches(known, actual, hidden)) {
             return;
         }
@@ -1034,14 +1051,39 @@ fn publish_observed_plots(
 /// Whether remembered knowledge already equals the actual plot, with its resource
 /// withheld when hidden.
 fn known_plot_matches(known: &Plot, actual: &Plot, hidden: bool) -> bool {
-    if !hidden {
-        return known == actual;
-    }
-    known.resource.is_none()
-        && Plot {
-            resource: None,
-            ..actual.clone()
-        } == *known
+    let Plot {
+        terrain,
+        hills,
+        feature,
+        original_vegetation,
+        resource,
+        river,
+        owner,
+        city,
+        district,
+        improvement,
+        wonder,
+        road,
+        route_pillaged,
+        appeal,
+    } = actual;
+    // Sight commonly republishes unchanged terrain. Group the inexpensive
+    // comparisons so each field needs no separate short-circuit branch.
+    let ground_matches = (*terrain == known.terrain)
+        & (*hills == known.hills)
+        & (*feature == known.feature)
+        & (*river == known.river)
+        & (*road == known.road)
+        & (*route_pillaged == known.route_pillaged)
+        & (*appeal == known.appeal);
+    ground_matches
+        && *original_vegetation == known.original_vegetation
+        && *owner == known.owner
+        && *city == known.city
+        && *district == known.district
+        && improvement == &known.improvement
+        && wonder == &known.wonder
+        && resource.as_ref().filter(|_| !hidden) == known.resource.as_ref()
 }
 
 /// An unchanged shoreline only needs edges with a newly visible endpoint.
@@ -2461,6 +2503,62 @@ mod tests {
         assert_eq!(plots[&PlotId(6)].road, crate::RouteTier::Ancient);
         assert!(plots[&PlotId(1)].improvement.is_none());
         assert_eq!(plots[&PlotId(1)].road, crate::RouteTier::None);
+    }
+
+    #[test]
+    fn resource_revelations_update_observed_plots_and_preserve_fogged_memory() {
+        let mut rules = crate::rules::Ruleset::stock();
+        let ore = "authored_ore";
+        let definition = rules.resources["iron"].clone();
+        let technology = definition.reveal_technology.clone().unwrap();
+        rules.resources.insert(ore.into(), definition);
+        let mut game = sight_scenario(&rules, 0);
+        let (actor, rival) = (PlayerId(0), PlayerId(1));
+        let (mine, distant, unknown) = (PlotId(1), PlotId(6), PlotId(2));
+        let unit = add_sight_unit(&mut game, actor, mine, "warrior");
+        add_sight_unit(&mut game, rival, mine, "warrior");
+        for plot in [mine, distant] {
+            game.board.get_mut(plot).unwrap().resource = Some(ore.into());
+        }
+        game.board.get_mut(unknown).unwrap().resource = Some("undefined_resource".into());
+        game.players
+            .get_mut(rival)
+            .unwrap()
+            .technologies
+            .insert(technology);
+
+        refresh_visibility(&rules, &mut game);
+        let own_plots = &game.players.get(actor).unwrap().known_plots;
+        assert_eq!(own_plots[&mine].resource, None);
+        assert_eq!(
+            own_plots[&unknown].resource.as_deref(),
+            Some("undefined_resource")
+        );
+        assert_eq!(
+            game.players.get(rival).unwrap().known_plots[&mine]
+                .resource
+                .as_deref(),
+            Some(ore)
+        );
+
+        game.board.get_mut(mine).unwrap().road = crate::RouteTier::Ancient;
+        check_incremental_sight(&rules, &mut game, None, BTreeSet::new());
+        let known_mine = &game.players.get(actor).unwrap().known_plots[&mine];
+        assert_eq!(known_mine.resource, None);
+        assert_eq!(known_mine.road, crate::RouteTier::Ancient);
+
+        game.units.get_mut(unit).unwrap().plot = distant;
+        game.systems
+            .culture
+            .people_effects
+            .revealed_resources
+            .entry(actor)
+            .or_default()
+            .insert(ore.into());
+        check_incremental_sight(&rules, &mut game, None, BTreeSet::from([actor]));
+        let own_plots = &game.players.get(actor).unwrap().known_plots;
+        assert_eq!(own_plots[&distant].resource.as_deref(), Some(ore));
+        assert_eq!(own_plots[&mine].resource, None);
     }
 
     #[test]
