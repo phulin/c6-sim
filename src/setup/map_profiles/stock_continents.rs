@@ -1,6 +1,13 @@
-use super::{SeaLevel, largest_landmass, stock_pangaea::continent_height_field};
+use super::{
+    SeaLevel, largest_landmass,
+    stock_pangaea::{
+        Relief, ReliefSettings, apply_base_terrain, base_relief, columns, continent_height_field,
+    },
+};
 use crate::{
     hex::Board,
+    ids::PlotId,
+    model::Terrain,
     rng::Rng,
     setup::{GameConfig, Temperature, WorldAge},
 };
@@ -12,6 +19,59 @@ pub(super) struct LandStage {
     pub(super) land: Vec<bool>,
     pub(super) temperature: Temperature,
     pub(super) world_age: u8,
+}
+
+pub(super) fn generate_base_terrain(
+    board: &mut Board,
+    rng: &mut Rng,
+    config: &GameConfig,
+) -> (LandStage, Vec<Terrain>) {
+    let stage = generate_land(board, rng, config);
+    let settings = ReliefSettings::CONTINENTS;
+    let mut relief = base_relief(board, &stage.land, stage.world_age, rng, settings);
+    add_lonely_mountains(board, &mut relief, rng, stage.world_age);
+    let biomes = apply_base_terrain(board, &stage.land, stage.temperature, rng, relief, settings);
+    (stage, biomes)
+}
+
+fn add_lonely_mountains(board: &Board, relief: &mut [Relief], rng: &mut Rng, world_age: u8) {
+    let mut land = 0_usize;
+    let mut mountains = 0;
+    let mut candidates = Vec::new();
+    for (_, _, index) in columns(board.width as usize, board.height as usize) {
+        match relief[index] {
+            Relief::Water => continue,
+            Relief::Mountain => mountains += 1,
+            Relief::Flat | Relief::Hills => candidates.push(PlotId(index as u32)),
+        }
+        land += 1;
+    }
+    let target = (land / (8 + usize::from(world_age) * 3)).saturating_sub(mountains);
+
+    // Stock shuffling removes entries in order and exhausts the list before
+    // checking eligibility, including a draw for the last entry.
+    let mut shuffled = Vec::with_capacity(candidates.len());
+    while !candidates.is_empty() {
+        let index = rng.native_below(candidates.len() as u16) as usize;
+        shuffled.push(candidates.remove(index));
+    }
+
+    let mut added = 0;
+    let mut neighbors = [PlotId(0); 6];
+    for id in shuffled {
+        let adjacent = board.neighbors_into(id, &mut neighbors);
+        if adjacent.len() == 6
+            && adjacent
+                .iter()
+                .all(|neighbor| matches!(relief[neighbor.0 as usize], Relief::Flat | Relief::Hills))
+        {
+            relief[id.0 as usize] = Relief::Mountain;
+            added += 1;
+            if added > target {
+                break;
+            }
+        }
+    }
 }
 
 pub(super) fn generate_land(board: &Board, rng: &mut Rng, config: &GameConfig) -> LandStage {
@@ -276,11 +336,15 @@ mod tests {
     use super::*;
     use crate::model::{MapSize, Plot};
 
+    fn hash(codes: impl Iterator<Item = u8>) -> u32 {
+        codes.fold(0x811c9dc5_u32, |hash, code| {
+            (hash ^ u32::from(code)).wrapping_mul(0x01000193)
+        })
+    }
+
     fn fingerprint(land: &[bool]) -> (usize, u32) {
         let count = land.iter().filter(|&&is_land| is_land).count();
-        let hash = land.iter().fold(0x811c9dc5_u32, |hash, &is_land| {
-            (hash ^ u32::from(is_land)).wrapping_mul(0x01000193)
-        });
+        let hash = hash(land.iter().copied().map(u8::from));
         (count, hash)
     }
 
@@ -338,5 +402,78 @@ mod tests {
 
         assert_eq!(fingerprint(&stage.land), (373, 0x163ea684));
         assert_eq!(rng.state, 0xb76f8e8c);
+    }
+
+    #[test]
+    fn standard_base_terrain_matches_stock_biomes_relief_and_coast() {
+        let config = GameConfig {
+            width: 84,
+            height: 54,
+            ..GameConfig::default()
+        };
+        let mut board = Board::new(config.width, config.height, true, Plot::default());
+        let mut rng = Rng::stock_gameplay(917431);
+
+        let (stage, biomes) = generate_base_terrain(&mut board, &mut rng, &config);
+
+        let terrain_land = board
+            .plots
+            .iter()
+            .map(|plot| !matches!(plot.terrain, Terrain::Ocean | Terrain::Coast));
+        assert!(terrain_land.eq(stage.land));
+        assert_eq!(rng.state, 0x6f460a76);
+        assert_eq!(
+            hash(board.plots.iter().map(|plot| {
+                let terrain = plot.terrain as u8;
+                terrain + 8 * u8::from(plot.hills)
+            })),
+            0xb4a3c398,
+        );
+        let mut coast = 0;
+        let mut ocean = 0;
+        let mut counts = [[0; 3]; 5];
+        let native_codes = board
+            .plots
+            .iter()
+            .zip(biomes)
+            .map(|(plot, biome)| match plot.terrain {
+                Terrain::Coast => {
+                    coast += 1;
+                    15
+                }
+                Terrain::Ocean => {
+                    ocean += 1;
+                    16
+                }
+                _ => {
+                    let biome = match biome {
+                        Terrain::Grassland => 0,
+                        Terrain::Plains => 1,
+                        Terrain::Desert => 2,
+                        Terrain::Tundra => 3,
+                        Terrain::Snow => 4,
+                        _ => unreachable!(),
+                    };
+                    let relief = if plot.terrain == Terrain::Mountain {
+                        2
+                    } else {
+                        usize::from(plot.hills)
+                    };
+                    counts[biome][relief] += 1;
+                    (3 * biome + relief) as u8
+                }
+            });
+        assert_eq!(hash(native_codes), 0x6c0d1761);
+        assert_eq!((coast, ocean), (665, 2318));
+        assert_eq!(
+            counts,
+            [
+                [503, 140, 39],
+                [391, 123, 31],
+                [105, 30, 4],
+                [102, 42, 17],
+                [19, 6, 1]
+            ]
+        );
     }
 }

@@ -134,29 +134,39 @@ fn generate_base_terrain_with_biomes(
     options: &MapOptions,
 ) -> (Vec<bool>, Vec<Terrain>) {
     let land = accepted_land(board, rng, options.water_percent);
-
-    let (hills, mountains) = relief_fields(rng, options.world_age);
-    let (width, height) = (board.width as usize, board.height as usize);
-    let mut relief = classify_relief(&land, width, height, options.world_age, &hills, &mountains);
-    lower_coastal_peaks(board, &land, &mut relief, rng);
+    let settings = ReliefSettings::PANGAEA;
+    let relief = base_relief(board, &land, options.world_age, rng, settings);
     // The pole direction is rolled even though the continent never shifts.
     rng.native_below(2);
+    let terrain = apply_base_terrain(board, &land, options.temperature, rng, relief, settings);
+    (land, terrain)
+}
 
+pub(super) fn apply_base_terrain(
+    board: &mut Board,
+    land: &[bool],
+    temperature: Temperature,
+    rng: &mut Rng,
+    mut relief: Vec<Relief>,
+    settings: ReliefSettings,
+) -> Vec<Terrain> {
     let desert = map_height_field(rng);
     let plains = map_height_field(rng);
     let variation = map_height_field(rng);
     let terrain = classify_terrain(
         board,
-        &land,
-        TerrainBands::for_temperature(options.temperature),
+        land,
+        TerrainBands::for_temperature(temperature),
         &desert,
         &plains,
         &variation,
     );
-    let mut coast = initial_coast(board, &land);
-    lower_mountains_on_coast(board, &coast, &mut relief);
+    let mut coast = initial_coast(board, land);
+    if settings.lower_mountains_on_coast {
+        lower_mountains_on_coast(board, &coast, &mut relief);
+    }
     for _ in 0..3 {
-        expand_coast(board, &land, &mut coast, rng);
+        expand_coast(board, land, &mut coast, rng);
     }
 
     for (index, plot) in board.plots.iter_mut().enumerate() {
@@ -169,7 +179,7 @@ fn generate_base_terrain_with_biomes(
         };
         plot.hills = relief[index] == Relief::Hills;
     }
-    (land, terrain)
+    terrain
 }
 
 // The index in this collection is the native continent ID.
@@ -292,18 +302,64 @@ fn place_duel_volcanoes(board: &Board, land: &[bool], age: u8, rng: &mut Rng) ->
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Relief {
+pub(super) enum Relief {
     Water,
     Flat,
     Hills,
     Mountain,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ReliefSettings {
+    ridge_height_weight: u32,
+    mountain_percent: u8,
+    foothill_percent: u8,
+    lower_mountains_on_coast: bool,
+}
+
+impl ReliefSettings {
+    const PANGAEA: Self = Self {
+        ridge_height_weight: 1,
+        mountain_percent: 93,
+        foothill_percent: 87,
+        lower_mountains_on_coast: true,
+    };
+
+    #[cfg(test)]
+    pub(super) const CONTINENTS: Self = Self {
+        ridge_height_weight: 5,
+        mountain_percent: 92,
+        foothill_percent: 86,
+        lower_mountains_on_coast: false,
+    };
+}
+
+pub(super) fn base_relief(
+    board: &Board,
+    land: &[bool],
+    age: u8,
+    rng: &mut Rng,
+    settings: ReliefSettings,
+) -> Vec<Relief> {
+    let (hills, mountains) = relief_fields(rng, age, settings);
+    let mut relief = classify_relief(
+        land,
+        board.width as usize,
+        board.height as usize,
+        age,
+        &hills,
+        &mountains,
+        settings,
+    );
+    lower_coastal_peaks(board, land, &mut relief, rng);
+    relief
+}
+
 fn map_height_field(rng: &mut Rng) -> HeightField {
     HeightField::generate(rng, 7, 6, 3, Boundary::WrapX)
 }
 
-fn relief_fields(rng: &mut Rng, age: u8) -> (HeightField, HeightField) {
+fn relief_fields(rng: &mut Rng, age: u8, settings: ReliefSettings) -> (HeightField, HeightField) {
     let plate_count = match age {
         2 => 13,
         3 => 18,
@@ -311,12 +367,12 @@ fn relief_fields(rng: &mut Rng, age: u8) -> (HeightField, HeightField) {
     };
     let mut hills = map_height_field(rng);
     let mut mountains = map_height_field(rng);
-    hills.apply_weighted_ridges(rng, plate_count);
-    mountains.apply_weighted_ridges(rng, plate_count);
+    hills.apply_weighted_ridges(rng, plate_count, settings.ridge_height_weight);
+    mountains.apply_weighted_ridges(rng, plate_count, settings.ridge_height_weight);
     (hills, mountains)
 }
 
-fn columns(width: usize, height: usize) -> impl Iterator<Item = (usize, usize, usize)> {
+pub(super) fn columns(width: usize, height: usize) -> impl Iterator<Item = (usize, usize, usize)> {
     (0..width).flat_map(move |x| (0..height).map(move |y| (x, y, y * width + x)))
 }
 
@@ -327,12 +383,13 @@ fn classify_relief(
     age: u8,
     hills: &HeightField,
     mountains: &HeightField,
+    settings: ReliefSettings,
 ) -> Vec<Relief> {
     let hill_bands =
         [28 - age, 28 + age, 72 - age, 72 + age].map(|percent| hills.height_from_percent(percent));
-    let mountain_min = mountains.height_from_percent(93 - age);
-    let foothill_min = mountains.height_from_percent(87 - 2 * age);
-    let pass_min = hills.height_from_percent(87 - 2 * age);
+    let mountain_min = mountains.height_from_percent(settings.mountain_percent - age);
+    let foothill_min = mountains.height_from_percent(settings.foothill_percent - 2 * age);
+    let pass_min = hills.height_from_percent(settings.foothill_percent - 2 * age);
     let mut relief: Vec<_> = land
         .iter()
         .map(|&land| if land { Relief::Flat } else { Relief::Water })
@@ -519,7 +576,12 @@ pub(super) fn continent_height_field(
     ridge_plates: usize,
 ) -> HeightField {
     let mut field = generate_continent_field(rng, 6, 5, continent_grain, rift_grain);
-    let seeds = ridge_seeds(rng, field.x_extent as u16, field.y_extent as u16, ridge_plates);
+    let seeds = ridge_seeds(
+        rng,
+        field.x_extent as u16,
+        field.y_extent as u16,
+        ridge_plates,
+    );
     field.apply_ridges(&seeds);
     field
 }
@@ -833,9 +895,9 @@ impl HeightField {
         self.blend_ridges(seeds, 1, 2, |seed, point| point.distance(seed.position));
     }
 
-    fn apply_weighted_ridges(&mut self, rng: &mut Rng, count: usize) {
+    fn apply_weighted_ridges(&mut self, rng: &mut Rng, count: usize, height_weight: u32) {
         let seeds = ridge_seeds(rng, self.x_extent as u16, self.y_extent as u16, count);
-        self.blend_ridges(&seeds, 10, 1, |seed, point| {
+        self.blend_ridges(&seeds, 10, height_weight, |seed, point| {
             seed.weighted_distance(point, rng)
         });
     }
@@ -961,7 +1023,7 @@ mod tests {
             (&mut hills, 0x196f3e67, 0xc26a3374, 0x2d59c33c),
             (&mut mountains, 0xfd483bb8, 0x135e63ab, 0xa553d3bc),
         ] {
-            field.apply_weighted_ridges(&mut rng, 18);
+            field.apply_weighted_ridges(&mut rng, 18, ReliefSettings::PANGAEA.ridge_height_weight);
             assert_eq!(rng.state, state);
             assert_eq!(
                 height_checksums(128, 64, |x, y| field.height(x, y) as u8).0,
@@ -980,8 +1042,9 @@ mod tests {
         let mut rng = Rng::stock_gameplay(917431);
         let land = accepted_land(&board, &mut rng, 58);
         assert_eq!(rng.state, 0x5033f3f5);
-        let (hills, mountains) = relief_fields(&mut rng, 3);
-        let mut relief = classify_relief(&land, 44, 26, 3, &hills, &mountains);
+        let settings = ReliefSettings::PANGAEA;
+        let (hills, mountains) = relief_fields(&mut rng, 3, settings);
+        let mut relief = classify_relief(&land, 44, 26, 3, &hills, &mountains, settings);
         let checksum =
             |relief: &[Relief]| height_checksums(44, 26, |x, y| relief[y * 44 + x] as u8).0;
         let counts = |relief: &[Relief]| {
