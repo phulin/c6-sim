@@ -2844,6 +2844,157 @@ fn stock_team_war_relocates_between_pair_updates() {
     );
 }
 
+fn establish_team_war_suzerain(
+    rules: &Ruleset,
+    game: &mut Game,
+    suzerain: PlayerId,
+    city_state: PlayerId,
+    other_majors: [PlayerId; 3],
+) {
+    game.players.get_mut(city_state).unwrap().team = Some(city_state.0 + 32);
+    for player in [suzerain].into_iter().chain(other_majors) {
+        game.players.get_mut(player).unwrap().met.insert(city_state);
+        d::on_players_met(rules, game, player, city_state);
+    }
+    d::grant_envoys(rules, game, suzerain, city_state, 2);
+    assert_eq!(d::suzerain(game, city_state), Some(suzerain));
+}
+
+#[test]
+fn stock_team_war_aligns_a_suzerains_city_state_before_a_later_pair_relocates() {
+    let (rules, mut game, [suzerain, actor], [visitor, target]) = team_war_fixture();
+    let city_state = PlayerId(2);
+    game.turn = 35;
+    for player in [visitor, target] {
+        game.players
+            .get_mut(player)
+            .unwrap()
+            .civics
+            .insert("early_empire".into());
+    }
+    establish_team_war_suzerain(
+        &rules,
+        &mut game,
+        suzerain,
+        city_state,
+        [actor, visitor, target],
+    );
+
+    let origin = PlotId(10);
+    let city_state_landing = PlotId(11);
+    let unowned_landing = PlotId(12);
+    for (plot, owner) in [
+        (origin, Some(actor)),
+        (city_state_landing, Some(city_state)),
+        (unowned_landing, None),
+    ] {
+        border_plot(&mut game, plot.0, owner, Terrain::Grassland);
+    }
+    let warrior = border_unit(&mut game, visitor, origin.0, "warrior");
+    game.players.get_mut(visitor).unwrap().discovered.extend([
+        origin,
+        city_state_landing,
+        unowned_landing,
+    ]);
+    assert!(d::has_open_borders(&rules, &game, actor, visitor));
+    assert!(!c6_sim::query::can_enter(
+        &rules,
+        &game,
+        warrior,
+        city_state_landing
+    ));
+
+    act(
+        &rules,
+        &mut game,
+        actor,
+        Command::DeclareWar {
+            target,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+
+    assert!(c6_sim::systems::is_at_war(&game, city_state, visitor));
+    // The first war pair makes this tile eligible before the third pair expels the warrior.
+    assert_eq!(game.units.get(warrior).unwrap().plot, city_state_landing);
+}
+
+#[test]
+fn stock_team_war_repeats_nested_suzerain_wars_between_opposing_city_states() {
+    use c6_sim::engine::GameEvent;
+
+    let (rules, mut game, [source_mate, actor], [target_mate, target]) = team_war_fixture();
+    let source_city_state = PlayerId(2);
+    let mut city_state = game.players.get(source_city_state).unwrap().clone();
+    city_state.met.clear();
+    let target_city_state = game.players.insert(city_state);
+    establish_team_war_suzerain(
+        &rules,
+        &mut game,
+        source_mate,
+        source_city_state,
+        [actor, target_mate, target],
+    );
+    establish_team_war_suzerain(
+        &rules,
+        &mut game,
+        target_mate,
+        target_city_state,
+        [actor, source_mate, target],
+    );
+
+    act(
+        &rules,
+        &mut game,
+        actor,
+        Command::DeclareWar {
+            target,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+
+    let declarations: Vec<_> = game
+        .flow
+        .pending_events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::WarDeclared { actor, target } => Some((*actor, *target)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        declarations,
+        [
+            (target_city_state, source_city_state),
+            (source_city_state, target_mate),
+            (source_city_state, target),
+            (source_city_state, target_city_state),
+            (target_city_state, source_mate),
+            (target_city_state, actor),
+            (source_mate, target_mate),
+            (target_city_state, source_city_state),
+            (source_city_state, target_mate),
+            (source_city_state, target),
+            (source_mate, target),
+            (source_city_state, target_city_state),
+            (target_city_state, source_mate),
+            (target_city_state, actor),
+            (actor, target_mate),
+            (actor, target),
+        ]
+    );
+    let key = Diplomacy::key(source_city_state, target_city_state);
+    let war = &game.systems.diplomacy.wars[&key];
+    assert!(c6_sim::systems::is_at_war(
+        &game,
+        source_city_state,
+        target_city_state
+    ));
+    assert_eq!(war.kind, d::WarKind::Suzerain);
+    assert_eq!(war.aggressor, source_city_state);
+    assert_eq!(game.systems.diplomacy.aligned_wars[&key], source_mate);
+}
+
 #[test]
 fn stock_team_war_is_unavailable_while_another_cross_team_pair_is_friendly() {
     use c6_sim::systems::SystemCommand;

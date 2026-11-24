@@ -1227,6 +1227,23 @@ fn stock_team_war_members(game: &Game, team: u32) -> impl Iterator<Item = Player
         .filter_map(move |(id, player)| (player.alive && player.team == Some(team)).then_some(id))
 }
 
+fn stock_team_war_pairs(
+    game: &Game,
+    actor: PlayerId,
+    target: PlayerId,
+) -> Option<Vec<(PlayerId, PlayerId)>> {
+    let (source_team, target_team) = stock_war_teams(game, actor, target)?;
+    if source_team == target_team {
+        return None;
+    }
+    let targets: Vec<_> = stock_team_war_members(game, target_team).collect();
+    Some(
+        stock_team_war_members(game, source_team)
+            .flat_map(|source| targets.iter().map(move |&target| (source, target)))
+            .collect(),
+    )
+}
+
 pub(crate) fn stock_team_war_has_relationship(
     game: &Game,
     actor: PlayerId,
@@ -1302,27 +1319,22 @@ impl WarDeclarationPlan {
 
         let mut events = Vec::new();
         if rules.id == crate::content::STOCK_RULESET_ID
-            && let Some((source_team, target_team)) = stock_war_teams(game, self.actor, self.target)
-            && source_team != target_team
+            && let Some(pairs) = stock_team_war_pairs(game, self.actor, self.target)
         {
-            let sources: Vec<_> = stock_team_war_members(game, source_team).collect();
-            let targets: Vec<_> = stock_team_war_members(game, target_team).collect();
-            for actor in sources {
-                for &target in &targets {
-                    let enkidu_exempt =
-                        crate::civilization::enkidu::declaration_exempt(rules, game, actor, target);
-                    start_war(
-                        game,
-                        actor,
-                        target,
-                        WarDeclaration::Offensive {
-                            casus_belli: self.casus_belli,
-                            kind: WarKind::CasusBelli,
-                            enkidu_exempt,
-                        },
-                        Some((rules, &mut events)),
-                    );
-                }
+            for (actor, target) in pairs {
+                let enkidu_exempt =
+                    crate::civilization::enkidu::declaration_exempt(rules, game, actor, target);
+                start_war(
+                    game,
+                    actor,
+                    target,
+                    WarDeclaration::Offensive {
+                        casus_belli: self.casus_belli,
+                        kind: WarKind::CasusBelli,
+                        enkidu_exempt,
+                    },
+                    Some((rules, &mut events)),
+                );
             }
             super::finish_action(rules, game, &mut events);
             return events;
@@ -1429,7 +1441,7 @@ fn start_war(
     actor: PlayerId,
     target: PlayerId,
     declaration: WarDeclaration<'_>,
-    stock_team_placement: Option<(&Ruleset, &mut Vec<String>)>,
+    mut stock_team_pair: Option<(&Ruleset, &mut Vec<String>)>,
 ) {
     let offensive = !matches!(declaration, WarDeclaration::Obligation(_));
     let (casus_belli, kind) = match declaration {
@@ -1473,7 +1485,7 @@ fn start_war(
         .alliances
         .get(&Diplomacy::key(actor, target))
         .map_or(0, |a| u32::from(a.level_at(game)));
-    let stock_team_war = stock_team_placement.is_some();
+    let stock_team_war = stock_team_pair.is_some();
     if !stock_team_war {
         suspend_war_quests(game, actor, target);
     }
@@ -1484,7 +1496,7 @@ fn start_war(
         (target, actor, target_met_actor),
     ] {
         if contact_added {
-            if let Some((rules, _)) = &stock_team_placement {
+            if let Some((rules, _)) = &stock_team_pair {
                 super::on_players_met(rules, game, observer, subject);
             } else {
                 super::record_contact(game, observer, subject);
@@ -1516,7 +1528,7 @@ fn start_war(
             kind,
         },
     );
-    if let Some((rules, events)) = stock_team_placement {
+    if let Some((rules, events)) = &mut stock_team_pair {
         relocate_stock_war_pair(rules, game, actor, target, events);
         suspend_war_quests(game, actor, target);
         sever_treaties(game, actor, target);
@@ -1582,6 +1594,9 @@ fn start_war(
     if matches!(declaration, WarDeclaration::Offensive { .. }) {
         crate::congress::war_declared(game, target, actor, previous_alliance_level);
     }
+    if let Some((rules, events)) = stock_team_pair {
+        follow_stock_team_war(rules, game, actor, target, events);
+    }
     record_gossip(game, actor, GossipKind::WarDeclared { target }, 0);
     crate::engine::emit_game_event(
         game,
@@ -1619,6 +1634,67 @@ fn start_war(
             actor,
             WarDeclaration::Obligation(WarKind::DefensivePact),
         );
+    }
+}
+
+fn follow_stock_team_war(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    target: PlayerId,
+    events: &mut Vec<String>,
+) {
+    // Only a major can be a Suzerain, so a war between City-States ends the chain.
+    if [actor, target].into_iter().all(|id| {
+        game.players
+            .get(id)
+            .is_none_or(|player| player.kind != PlayerKind::Major)
+    }) {
+        return;
+    }
+    let city_states: Vec<_> = game
+        .players
+        .iter()
+        .filter_map(|(id, player)| {
+            (player.alive && player.kind == PlayerKind::CityState).then_some(id)
+        })
+        .collect();
+    for city_state in city_states {
+        let (suzerain, enemy) = match suzerain(game, city_state) {
+            Some(suzerain) if suzerain == actor => (actor, target),
+            Some(suzerain) if suzerain == target => (target, actor),
+            _ => continue,
+        };
+        if city_state == enemy {
+            continue;
+        }
+        // Stock setup gives each City-State its own team. A shared team in a
+        // raw snapshot still uses the aggregate alignment at action completion.
+        if game
+            .players
+            .get(city_state)
+            .and_then(|player| player.team)
+            .is_some_and(|team| stock_team_war_members(game, team).any(|id| id != city_state))
+        {
+            continue;
+        }
+        // Suzerain War repeats existing relations and includes the enemy's
+        // teammates before the Suzerain reaches them in its own declaration.
+        let pairs = stock_team_war_pairs(game, city_state, enemy)
+            .unwrap_or_else(|| vec![(city_state, enemy)]);
+        for (issuer, target) in pairs {
+            start_war(
+                game,
+                issuer,
+                target,
+                WarDeclaration::Obligation(WarKind::Suzerain),
+                Some((rules, events)),
+            );
+            game.systems
+                .diplomacy
+                .aligned_wars
+                .insert(Diplomacy::key(issuer, target), suzerain);
+        }
     }
 }
 
@@ -2127,16 +2203,27 @@ pub(super) fn clear_stale_city_state_wars(game: &mut Game) -> BTreeSet<(PlayerId
         .filter(|(key, suz)| {
             let a = PlayerId((**key >> 32) as u32);
             let b = PlayerId(**key as u32);
-            let (cs, major) = if game
-                .players
-                .get(a)
-                .is_some_and(|p| p.kind == PlayerKind::CityState)
+            // Either City-State can be the issuer. A later Suzerain War can
+            // rewrite the existing pair in the opposite direction.
+            let followed_from_b = is_living_city_state(game, a)
+                && is_living_city_state(game, b)
+                && game
+                    .systems
+                    .diplomacy
+                    .wars
+                    .get(*key)
+                    .is_some_and(|war| war.kind == WarKind::Suzerain && war.aggressor == b);
+            let (cs, enemy) = if !followed_from_b
+                && game
+                    .players
+                    .get(a)
+                    .is_some_and(|player| player.kind == PlayerKind::CityState)
             {
                 (a, b)
             } else {
                 (b, a)
             };
-            suzerain(game, cs) != Some(**suz) || !crate::systems::is_at_war(game, **suz, major)
+            suzerain(game, cs) != Some(**suz) || !crate::systems::is_at_war(game, **suz, enemy)
         })
         .map(|(&key, _)| key)
         .collect();
