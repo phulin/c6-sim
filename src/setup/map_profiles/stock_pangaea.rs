@@ -1,6 +1,7 @@
 pub(super) mod boundary_relief;
 mod cliffs;
 mod coastal_lowlands;
+mod continent_features;
 pub(super) mod continents;
 mod features;
 mod floodplains;
