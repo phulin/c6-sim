@@ -132,7 +132,14 @@ pub(super) fn collect_moved_unit_sight(
         owners
             .entry(unit.owner)
             .or_insert_with(|| SightPlots::new(game.board.plots.len()))
-            .reveal_unit(ground_sight, game, id, source, range, Some(interests));
+            .reveal_unit(
+                ground_sight,
+                rules,
+                game,
+                id,
+                (source, range),
+                Some(interests),
+            );
     }
     owners
         .into_iter()

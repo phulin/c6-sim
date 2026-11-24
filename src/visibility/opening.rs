@@ -1,5 +1,5 @@
 //! Geography discovered as starting units are placed.
-use super::{GroundSight, SightInterests, SightPlots, reveal_radius, unit_sight_at};
+use super::{GroundSight, SightInterests, SightPlots, reveal_exploration, unit_sight_at};
 use crate::{ids::*, model::Game, rules::Ruleset};
 use std::collections::BTreeMap;
 
@@ -23,12 +23,12 @@ pub(crate) fn discover_opening_geography(
         let owner = unit.owner;
         let mut footprint = SightPlots::new(plot_count);
         if let Some(sight) = unit_sight_at(rules, game, id, plot, false) {
-            reveal_radius(
+            reveal_exploration(
                 ground.as_ref(),
-                &game.board,
-                sight.source.plot,
+                rules,
+                game,
+                sight.source,
                 sight.range,
-                sight.source.line,
                 &mut footprint,
                 true,
             );

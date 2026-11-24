@@ -1106,6 +1106,14 @@ mod stock_resources_tests {
         let (america, japan) = (PlayerId(0), PlayerId(1));
         assert_eq!(game.active_player, america);
         assert_eq!(game.phase, Phase::Decisions);
+        for actor in [america, japan] {
+            let research = &game.players.get(actor).unwrap().civic_research;
+            assert_eq!(research.selected.as_deref(), Some("code_of_laws"));
+            assert_eq!(
+                research.invested_work("code_of_laws"),
+                crate::research::ResearchWork::default()
+            );
+        }
         let geography = &game.systems.geography;
         assert_eq!(
             geography

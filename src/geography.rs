@@ -862,6 +862,13 @@ pub(crate) struct GroundSight {
 }
 
 impl GroundSight {
+    pub(crate) fn is_mountain_wonder(&self, plot: PlotId) -> bool {
+        self.mountain_wonders
+            .get(plot.index())
+            .copied()
+            .unwrap_or(false)
+    }
+
     pub(crate) fn new(game: &Game) -> Option<Self> {
         let board = &game.board;
         let geometry = HexGeometry::new(board.width, board.height, board.wrap_x)?;
@@ -918,11 +925,7 @@ impl GroundSight {
     ) -> bool {
         let facts = |p: PlotId| {
             let tile = board.get(p)?;
-            let mountain = self
-                .mountain_wonders
-                .get(p.index())
-                .copied()
-                .unwrap_or(false);
+            let mountain = self.is_mountain_wonder(p);
             Some((tile, mountain))
         };
         // This image is within the radius. On a wide map, every other wrapped

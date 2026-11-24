@@ -14,6 +14,7 @@ use std::{
 
 pub mod intelligence;
 mod opening;
+mod stock_sight;
 mod unit_sight_events;
 pub mod world_rankings;
 
@@ -103,10 +104,10 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
     let mut observed = SightPlots::new(game.board.plots.len());
     observed.reveal_unit(
         GroundSight::new(game).as_ref(),
+        rules,
         game,
         id,
-        sight.source,
-        sight.range,
+        (sight.source, sight.range),
         None,
     );
     let observed = observed.into_ordered();
@@ -299,8 +300,9 @@ fn detects_concealed_at<'a>(
                     definition,
                     carrier_ranges,
                 )
-                .is_some_and(|range| distance <= range)
-                && source.line.unobstructed(game, source.plot, plot))
+                .is_some_and(|range| {
+                    UnitSight::from_source(rules, game, detector, source, range).sees_plot(plot)
+                }))
     })
 }
 
@@ -673,18 +675,28 @@ fn collect_base_sight(
                     ))
                 })
                 .unwrap_or(2);
-            visible.reveal_unit(ground_sight, game, unit_id, source, range, sight_interests);
+            visible.reveal_unit(
+                ground_sight,
+                rules,
+                game,
+                unit_id,
+                (source, range),
+                sight_interests,
+            );
         }
         base_sight[owner.index()] = Some(visible);
     }
     for (owner, plot) in crate::culture::all_people_sight_sources(game) {
         if let Some(Some(visible)) = base_sight.get_mut(owner.index()) {
-            reveal_radius(
+            reveal_exploration(
                 ground_sight,
-                &game.board,
-                plot,
+                rules,
+                game,
+                SightSource {
+                    plot,
+                    line: SightLine::Ground,
+                },
                 2,
-                SightLine::Ground,
                 visible,
                 false,
             );
@@ -692,12 +704,15 @@ fn collect_base_sight(
     }
     for (_, city) in game.cities.iter() {
         if let Some(Some(visible)) = base_sight.get_mut(city.owner.index()) {
-            reveal_radius(
+            reveal_exploration(
                 ground_sight,
-                &game.board,
-                city.plot,
+                rules,
+                game,
+                SightSource {
+                    plot: city.plot,
+                    line: SightLine::Ground,
+                },
                 CITY_SIGHT_RANGE,
-                SightLine::Ground,
                 visible,
                 false,
             );
@@ -810,10 +825,10 @@ fn refresh(
                 if let Some(sight) = passage.sight_at(rules, game, unit, index, waypoint) {
                     known.reveal_unit(
                         ground_sight,
+                        rules,
                         game,
                         unit,
-                        sight.source,
-                        sight.range,
+                        (sight.source, sight.range),
                         sight_interests,
                     );
                 }
@@ -865,12 +880,15 @@ fn refresh(
             let centers = suzerain_sources.get(&sight.actor)?;
             let mut shared = SightPlots::new(plot_count);
             for &center in centers {
-                reveal_radius(
+                reveal_exploration(
                     ground_sight,
-                    &game.board,
-                    center,
+                    rules,
+                    game,
+                    SightSource {
+                        plot: center,
+                        line: SightLine::Ground,
+                    },
                     CITY_SIGHT_RANGE,
-                    SightLine::Ground,
                     &mut shared,
                     false,
                 );
@@ -1388,10 +1406,10 @@ impl SightPlots {
     fn reveal_unit(
         &mut self,
         ground: Option<&GroundSight>,
+        rules: &crate::rules::Ruleset,
         game: &Game,
         unit: UnitId,
-        source: SightSource,
-        range: u32,
+        (source, range): (SightSource, u32),
         interests: Option<&SightInterests>,
     ) {
         let first = self.plots.len();
@@ -1403,15 +1421,7 @@ impl SightPlots {
             && owner
                 .and_then(|owner| game.players.get(owner))
                 .is_some_and(|p| p.alive && p.kind == PlayerKind::Major);
-        reveal_radius(
-            ground,
-            &game.board,
-            source.plot,
-            range,
-            source.line,
-            self,
-            scout || major,
-        );
+        reveal_exploration(ground, rules, game, source, range, self, scout || major);
         if (scout || major)
             && let Some(owner) = owner
         {
@@ -1443,16 +1453,16 @@ const fn sight_radius_size(radius: usize) -> usize {
 
 // Stock discovery uses the sequence of raw coordinates, including those that
 // will be clipped or wrapped at the edge of the board.
-const SHORT_SIGHT_RINGS: [crate::hex::Hex; SHORT_SIGHT_PLOTS] = {
+const SHORT_SIGHT_RINGS: [(crate::hex::Hex, usize); SHORT_SIGHT_PLOTS] = {
     use crate::hex::Hex;
 
     let mut target = Hex { q: 0, r: 0 };
-    let mut offsets = [target; SHORT_SIGHT_PLOTS];
+    let mut offsets = [(target, 0); SHORT_SIGHT_PLOTS];
     let mut next = 1;
     let mut ring = 1;
     while ring <= SHORT_SIGHT_RADIUS {
         target.r += 1;
-        offsets[next] = target;
+        offsets[next] = (target, 0);
         next += 1;
         let mut side = 0;
         while side < Hex::DIRECTIONS.len() {
@@ -1461,7 +1471,7 @@ const SHORT_SIGHT_RINGS: [crate::hex::Hex; SHORT_SIGHT_PLOTS] = {
             while step < ring {
                 target.q += direction.q;
                 target.r += direction.r;
-                offsets[next] = target;
+                offsets[next] = (target, side);
                 next += 1;
                 step += 1;
             }
@@ -1471,6 +1481,64 @@ const SHORT_SIGHT_RINGS: [crate::hex::Hex; SHORT_SIGHT_PLOTS] = {
     }
     offsets
 };
+
+fn visit_sight_rings(radius: u32, mut visit: impl FnMut(crate::hex::Hex, u32, usize)) {
+    if radius <= SHORT_SIGHT_RADIUS as u32 {
+        for distance in 1..=radius as usize {
+            for &(offset, direction) in
+                &SHORT_SIGHT_RINGS[sight_radius_size(distance - 1)..sight_radius_size(distance)]
+            {
+                visit(offset, distance as u32, direction);
+            }
+        }
+        return;
+    }
+    let mut target = crate::hex::Hex::default();
+    for distance in 1..=radius {
+        // Start from the last raw coordinate even where a board edge clips it.
+        target = target.neighbor(5);
+        visit(target, distance, 0);
+        for direction in 0..6 {
+            let start = u32::from(direction == 0);
+            for _ in start..distance {
+                target = target.neighbor(direction);
+                visit(target, distance, direction);
+            }
+        }
+    }
+}
+
+fn reveal_exploration(
+    ground: Option<&GroundSight>,
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    source: SightSource,
+    range: u32,
+    visible: &mut SightPlots,
+    ordered_rings: bool,
+) {
+    if !matches!(source.line, SightLine::Flying) && stock_sight::applies(game, range) {
+        stock_sight::reveal(
+            rules,
+            game,
+            source.plot,
+            range,
+            ground,
+            matches!(source.line, SightLine::ThroughWoods),
+            |plot| visible.record(plot),
+        );
+    } else {
+        reveal_radius(
+            ground,
+            &game.board,
+            source.plot,
+            range,
+            source.line,
+            visible,
+            ordered_rings,
+        );
+    }
+}
 
 fn reveal_radius(
     ground_sight: Option<&GroundSight>,
@@ -1506,46 +1574,19 @@ fn reveal_radius(
             });
         }
     };
-    if radius <= SHORT_SIGHT_RADIUS as u32 {
-        let count = sight_radius_size(radius as usize);
-        let offsets = &SHORT_SIGHT_RINGS[..count];
-        let (adjacent, distant) = offsets.split_at(count.min(sight_radius_size(1)));
-        for (offsets, adjacent) in [(adjacent, true), (distant, false)] {
-            for offset in offsets {
-                visit(
-                    crate::hex::Hex {
-                        q: hex.q + offset.q,
-                        r: hex.r + offset.r,
-                    },
-                    adjacent,
-                );
-            }
-        }
-        return;
-    }
-    let radius = radius as i32;
-    if ordered_rings {
-        // Stock unit sight starts each ring one raw step from the preceding
-        // ring's last coordinate, even when that coordinate is off the board.
-        let mut target = hex;
-        visit(target, true);
-        for distance in 1..=radius {
-            target = target.neighbor(5);
-            let adjacent = distance == 1;
-            visit(target, adjacent);
-            // The starting coordinate is already one step along side zero.
-            for _ in 1..distance {
-                target = target.neighbor(0);
-                visit(target, adjacent);
-            }
-            for direction in 1..6 {
-                for _ in 0..distance {
-                    target = target.neighbor(direction);
-                    visit(target, adjacent);
-                }
-            }
-        }
+    if radius <= SHORT_SIGHT_RADIUS as u32 || ordered_rings {
+        visit(hex, true);
+        visit_sight_rings(radius, |offset, distance, _| {
+            visit(
+                crate::hex::Hex {
+                    q: hex.q + offset.q,
+                    r: hex.r + offset.r,
+                },
+                distance == 1,
+            );
+        });
     } else {
+        let radius = radius as i32;
         for dq in -radius..=radius {
             for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
                 let adjacent = (-1..=1).contains(&dq)
@@ -1581,6 +1622,7 @@ pub(crate) struct UnitSight<'a> {
     source: SightSource,
     range: u32,
     reveals_concealed: OnceCell<bool>,
+    stock_footprint: OnceCell<Vec<PlotId>>,
 }
 
 pub(crate) fn unit_sight<'a>(
@@ -1675,6 +1717,7 @@ impl<'a> UnitSight<'a> {
             source,
             range,
             reveals_concealed: OnceCell::new(),
+            stock_footprint: OnceCell::new(),
         }
     }
 
@@ -1686,12 +1729,32 @@ impl<'a> UnitSight<'a> {
 
     fn visible_distance(&self, plot: PlotId) -> Option<u32> {
         let distance = self.game.board.distance(self.source.plot, plot)?;
-        (distance <= self.range
-            && self
-                .source
-                .line
-                .unobstructed(self.game, self.source.plot, plot))
-        .then_some(distance)
+        if distance > self.range {
+            return None;
+        }
+        let line = self.source.line;
+        let seen = if distance <= 1 || matches!(line, SightLine::Flying) {
+            true
+        } else if stock_sight::applies(self.game, self.range) {
+            self.stock_footprint
+                .get_or_init(|| {
+                    let mut footprint = Vec::new();
+                    stock_sight::reveal(
+                        self.rules,
+                        self.game,
+                        self.source.plot,
+                        self.range,
+                        None,
+                        matches!(line, SightLine::ThroughWoods),
+                        |plot| footprint.push(plot),
+                    );
+                    footprint
+                })
+                .contains(&plot)
+        } else {
+            line.unobstructed(self.game, self.source.plot, plot)
+        };
+        seen.then_some(distance)
     }
 
     pub(crate) fn sees_plot(&self, plot: PlotId) -> bool {
