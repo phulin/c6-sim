@@ -1425,7 +1425,7 @@ fn religious_wonders_grant_units_charges_promotions_and_guru_auras_once() {
             .count(),
         2
     );
-    assert_eq!(religion::purchase_cost(&r, &g, a, "guru"), Some(7000));
+    assert_eq!(religion::purchase_cost(&r, &g, a, "guru"), Some(20_000));
     assert_eq!(
         religion::movement_bonus(&r, &g, g.units.get(apostle).unwrap()),
         1
