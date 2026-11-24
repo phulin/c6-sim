@@ -1259,7 +1259,7 @@ mod stock_resources_tests {
         let config = standard_continents_config();
         let mut board = Board::new(config.width, config.height, true, Plot::default());
         let mut map_rand = Rng::stock_gameplay(config.map_seed.unwrap());
-        let (map, stock_resources) =
+        let (_, stock_resources) =
             generate_stock_map_with_resources(&mut board, &config, true, None, &mut map_rand)
                 .unwrap();
         assert!(stock_resources);
@@ -1283,22 +1283,6 @@ mod stock_resources_tests {
             counts[index] += 1;
         }
         assert_eq!(counts, [300, 98, 92]);
-
-        let game = new_game(&rules, config).unwrap();
-        let starts: Vec<_> = game
-            .systems
-            .culture
-            .people_effects
-            .starting_plots
-            .values()
-            .copied()
-            .collect();
-        let wonders = map.geography.unwrap().natural_wonders.unwrap();
-        start_positions::balance_land_starts(&mut board, &rules, &starts, &wonders);
-        assert_eq!(
-            deposits(&game.board).collect::<Vec<_>>(),
-            deposits(&board).collect::<Vec<_>>()
-        );
     }
 
     #[test]

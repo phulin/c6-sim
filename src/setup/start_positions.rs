@@ -77,29 +77,27 @@ pub(super) fn choose_stock_duel_land_starts(
     Some(starts)
 }
 
-/// Assigned major starts in seat order and selected City-State sites in region order.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "awaits stock Continents setup integration")
-)]
+/// Assigned starts in major roster order and City-State seat order.
 pub(super) struct StockContinentsStarts {
     pub(super) major_starts: Vec<PlotId>,
-    pub(super) city_state_sites: Vec<PlotId>,
+    pub(super) city_state_starts: Vec<PlotId>,
+}
+
+pub(super) struct CityStateStartPreference<'a> {
+    pub(super) key: &'a str,
+    pub(super) opening_plots: usize,
 }
 
 /// Select starts on the finalized Ancient Era Standard Continents resource board.
 /// Commit site adjustments and map RNG draws only when every requested start is usable.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "awaits stock Continents setup integration")
-)]
 pub(super) fn choose_stock_continents_land_starts(
     board: &mut Board,
     rules: &Ruleset,
     wonders: &BTreeMap<WonderId, WonderInstance>,
     continent_stamps: &[ContinentStamp],
+    volcanoes: &[PlotId],
     major_preferences: &[StartPreference<'_>],
-    city_state_opening_plots: &[usize],
+    city_state_preferences: &[CityStateStartPreference<'_>],
     map_rand: &mut Rng,
 ) -> Option<StockContinentsStarts> {
     let regions = stock_regions::major_regions(
@@ -114,7 +112,7 @@ pub(super) fn choose_stock_continents_land_starts(
     let mut adjusted = board.clone();
     let mut rng = map_rand.clone();
     let require_luxury =
-        major_preferences.len() + city_state_opening_plots.len() < STANDARD_MAJOR_LUXURY_SEAT_LIMIT;
+        major_preferences.len() + city_state_preferences.len() < STANDARD_MAJOR_LUXURY_SEAT_LIMIT;
     let major_sites = stock_major_sites::select_major_sites(
         &mut adjusted,
         rules,
@@ -134,20 +132,30 @@ pub(super) fn choose_stock_continents_land_starts(
         &regions,
         &major_sites,
         &major_starts,
-        city_state_opening_plots.len(),
+        city_state_preferences.len(),
     );
-    if city_state_sites.len() != city_state_opening_plots.len() {
+    if city_state_sites.len() != city_state_preferences.len() {
         return None;
     }
+    let city_state_keys: Vec<_> = city_state_preferences.iter().map(|seat| seat.key).collect();
+    let city_state_starts: Vec<_> = stock_major_bias::assign_city_states(
+        &adjusted,
+        &mut rng,
+        &city_state_sites,
+        &city_state_keys,
+        volcanoes,
+    )
+    .into_iter()
+    .collect::<Option<_>>()?;
     let starts: Vec<_> = major_starts
         .iter()
-        .chain(&city_state_sites)
+        .chain(&city_state_starts)
         .copied()
         .collect();
     let openings = major_preferences
         .iter()
         .map(|preference| preference.opening_plots)
-        .chain(city_state_opening_plots.iter().copied());
+        .chain(city_state_preferences.iter().map(|seat| seat.opening_plots));
     if !usable_stock_starts(&adjusted, &starts, openings, wonders) {
         return None;
     }
@@ -156,7 +164,7 @@ pub(super) fn choose_stock_continents_land_starts(
     *map_rand = rng;
     Some(StockContinentsStarts {
         major_starts,
-        city_state_sites,
+        city_state_starts,
     })
 }
 
@@ -758,6 +766,7 @@ mod tests {
         assert_eq!(map_rand.state, 0x0a8c179f);
         let wonders = map.geography.unwrap().natural_wonders.unwrap();
         let continents = &map.continent_stamps;
+        let volcanoes = &map.volcanoes;
 
         // Exercise both start stages from the verified resource handoff. These biases are
         // test inputs, and the expected outputs come from the individual placement stages.
@@ -766,7 +775,24 @@ mod tests {
             ..Default::default()
         }; 8];
         majors[1].biases = &rules.civilizations["japan"].start_biases;
-        let mut city_state_openings = [1; 12];
+        let city_state_keys = [
+            "brussels",
+            "geneva",
+            "hattusa",
+            "mogadishu",
+            "nan_madol",
+            "nazca",
+            "cardiff",
+            "rapa_nui",
+            "fez",
+            "bologna",
+            "mexico_city",
+            "zanzibar",
+        ];
+        let mut city_state_preferences = city_state_keys.map(|key| CityStateStartPreference {
+            key,
+            opening_plots: 1,
+        });
 
         let regions = stock_regions::major_regions(
             &stock_candidates::StockMajorStartCandidates {
@@ -794,16 +820,26 @@ mod tests {
                 .into_iter()
                 .collect::<Option<_>>()
                 .unwrap();
-        let expected_city_states = stock_city_state_sites::select_sites(
+        let city_state_sites = stock_city_state_sites::select_sites(
             &mut expected_board,
             &rules,
             &wonders,
             &regions,
             &major_sites,
             &expected_majors,
-            city_state_openings.len(),
+            city_state_preferences.len(),
         );
-        assert_eq!(expected_city_states.len(), city_state_openings.len());
+        assert_eq!(city_state_sites.len(), city_state_preferences.len());
+        let expected_city_states: Vec<_> = stock_major_bias::assign_city_states(
+            &expected_board,
+            &mut expected_rng,
+            &city_state_sites,
+            &city_state_keys,
+            volcanoes,
+        )
+        .into_iter()
+        .collect::<Option<_>>()
+        .unwrap();
         assert_ne!(expected_board.plots, board.plots);
         assert_ne!(expected_rng, map_rand);
 
@@ -814,27 +850,29 @@ mod tests {
             &rules,
             &wonders,
             continents,
+            volcanoes,
             &majors,
-            &city_state_openings,
+            &city_state_preferences,
             &mut rng_after,
         )
         .expect("the representative opening rosters fit");
         assert_eq!(starts.major_starts, expected_majors);
-        assert_eq!(starts.city_state_sites, expected_city_states);
+        assert_eq!(starts.city_state_starts, expected_city_states);
         assert_eq!(board_after.plots, expected_board.plots);
         assert_eq!(rng_after, expected_rng);
 
         let before = board.plots.clone();
         let rng_before = map_rand.clone();
-        city_state_openings[11] = 20;
+        city_state_preferences[11].opening_plots = 20;
         assert!(
             choose_stock_continents_land_starts(
                 &mut board,
                 &rules,
                 &wonders,
                 continents,
+                volcanoes,
                 &majors,
-                &city_state_openings,
+                &city_state_preferences,
                 &mut map_rand,
             )
             .is_none()

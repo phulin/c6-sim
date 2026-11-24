@@ -25,41 +25,83 @@ pub(in crate::setup) fn assign(
     board: &Board,
     rng: &mut Rng,
     sites: &[PlotId],
-    major_biases: &[&[TieredStartBias]],
+    biases: &[&[TieredStartBias]],
+) -> Vec<Option<PlotId>> {
+    let map = BiasMap::major(board);
+    assign_to_seats(&map, rng, sites, biases.len(), |seat, tier| {
+        biases[seat]
+            .iter()
+            .filter(|row| row.tier == tier)
+            .map(|row| Target::Bias(&row.target))
+            .collect()
+    })
+}
+
+/// Assign the selected City-State sites in City-State seat order.
+pub(super) fn assign_city_states(
+    board: &Board,
+    rng: &mut Rng,
+    sites: &[PlotId],
+    keys: &[&str],
+    volcanoes: &[PlotId],
+) -> Vec<Option<PlotId>> {
+    let map = BiasMap {
+        board,
+        volcanoes,
+        feature_terrain_offsets: -2..=1,
+    };
+    assign_to_seats(&map, rng, sites, keys.len(), |seat, tier| {
+        if tier != StartBiasTier::One {
+            return Vec::new();
+        }
+        const COAST: StartBias = StartBias::Coast;
+        const DESERT: StartBias = StartBias::Terrain {
+            terrain: Terrain::Desert,
+            hills: Some(false),
+        };
+        match keys[seat] {
+            // Mogadishu inherits Lisbon's bias in Gathering Storm.
+            "mogadishu" | "nan_madol" => vec![Target::Bias(&COAST)],
+            "nazca" => vec![Target::Bias(&DESERT)],
+            "rapa_nui" => vec![Target::Volcano, Target::Bias(&COAST)],
+            _ => Vec::new(),
+        }
+    })
+}
+
+fn assign_to_seats<'a>(
+    map: &BiasMap<'_>,
+    rng: &mut Rng,
+    sites: &[PlotId],
+    seat_count: usize,
+    targets_in_tier: impl Fn(usize, StartBiasTier) -> Vec<Target<'a>>,
 ) -> Vec<Option<PlotId>> {
     let initial: Candidates = sites.iter().copied().enumerate().collect();
-    let mut lists = vec![initial; major_biases.len()];
+    let mut lists = vec![initial; seat_count];
 
     for tier in TIERS {
-        let targets: Vec<Vec<_>> = major_biases
-            .iter()
-            .map(|biases| {
-                biases
-                    .iter()
-                    .filter(|row| row.tier == tier)
-                    .map(|row| &row.target)
-                    .collect()
-            })
+        let targets: Vec<_> = (0..seat_count)
+            .map(|seat| targets_in_tier(seat, tier))
             .collect();
         let mut remaining: Vec<_> = targets
             .iter()
             .enumerate()
-            .flat_map(|(major, targets)| std::iter::repeat_n(major, targets.len()))
+            .flat_map(|(seat, targets)| std::iter::repeat_n(seat, targets.len()))
             .collect();
         let mut participants = Vec::with_capacity(remaining.len());
         while let Some(index) = rng.below_u64(remaining.len() as u64) {
             participants.push(remaining.remove(index as usize));
         }
 
-        for &major in &participants {
+        for &seat in &participants {
             for category in Category::ORDER {
-                let targets: Vec<_> = targets[major]
+                let targets: Vec<_> = targets[seat]
                     .iter()
                     .copied()
-                    .filter(|target| Category::of(target) == category)
+                    .filter(|target| target.category() == category)
                     .collect();
                 if !targets.is_empty() {
-                    apply_category(board, &mut lists, major, category, &targets);
+                    apply_category(map, &mut lists, seat, category, &targets);
                 }
             }
         }
@@ -67,10 +109,10 @@ pub(in crate::setup) fn assign(
         if tier == StartBiasTier::Five {
             claim_remaining_keys(&mut lists);
         } else {
-            for major in participants {
-                if lists[major].len() > 1 {
-                    let (_, &plot) = lists[major].first_key_value().unwrap();
-                    claim(&mut lists, major, plot);
+            for seat in participants {
+                if lists[seat].len() > 1 {
+                    let (_, &plot) = lists[seat].first_key_value().unwrap();
+                    claim(&mut lists, seat, plot);
                 }
             }
         }
@@ -83,6 +125,22 @@ pub(in crate::setup) fn assign(
         .collect()
 }
 
+struct BiasMap<'a> {
+    board: &'a Board,
+    volcanoes: &'a [PlotId],
+    feature_terrain_offsets: RangeInclusive<i32>,
+}
+
+impl<'a> BiasMap<'a> {
+    fn major(board: &'a Board) -> Self {
+        Self {
+            board,
+            volcanoes: &[],
+            feature_terrain_offsets: -3..=2,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Category {
     Resource,
@@ -93,42 +151,61 @@ enum Category {
 
 impl Category {
     const ORDER: [Self; 4] = [Self::Resource, Self::Feature, Self::Terrain, Self::River];
+}
 
-    fn of(target: &StartBias) -> Self {
-        match target {
-            StartBias::Resource(_) => Self::Resource,
-            StartBias::Feature(_) => Self::Feature,
-            StartBias::Terrain { .. } | StartBias::Coast => Self::Terrain,
-            StartBias::River => Self::River,
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Bias(&'a StartBias),
+    Volcano,
+}
+
+impl Target<'_> {
+    fn category(self) -> Category {
+        match self {
+            Self::Bias(StartBias::Resource(_)) => Category::Resource,
+            Self::Bias(StartBias::Feature(_)) | Self::Volcano => Category::Feature,
+            Self::Bias(StartBias::Terrain { .. } | StartBias::Coast) => Category::Terrain,
+            Self::Bias(StartBias::River) => Category::River,
+        }
+    }
+
+    fn matches(self, tile: &Plot, plot: PlotId, volcanoes: &[PlotId]) -> bool {
+        match self {
+            Self::Bias(StartBias::Coast) => tile.terrain == Terrain::Coast,
+            Self::Bias(bias) => super::matches_tile(bias, tile),
+            Self::Volcano => volcanoes.contains(&plot),
         }
     }
 }
 
 fn apply_category(
-    board: &Board,
+    map: &BiasMap<'_>,
     lists: &mut [Candidates],
-    major: usize,
+    seat: usize,
     category: Category,
-    targets: &[&StartBias],
+    targets: &[Target<'_>],
 ) {
+    let board = map.board;
     if category == Category::River {
-        if !filter_candidates(lists, major, |site| river_score(board, site, -1..=0)) {
-            filter_candidates(lists, major, |site| river_score(board, site, -3..=2));
+        if !filter_candidates(lists, seat, |site| river_score(board, site, -1..=0)) {
+            filter_candidates(lists, seat, |site| river_score(board, site, -3..=2));
         }
         return;
     }
 
-    filter_candidates(lists, major, |site| {
+    filter_candidates(lists, seat, |site| {
         let matches = |plot| {
-            board
-                .get(plot)
-                .is_some_and(|tile| targets.iter().any(|target| matches_tile(target, tile)))
+            board.get(plot).is_some_and(|tile| {
+                targets
+                    .iter()
+                    .any(|target| target.matches(tile, plot, map.volcanoes))
+            })
         };
         match category {
             Category::Resource => rectangle(board, site, -2..=2).any(matches).then_some(0),
             Category::Feature | Category::Terrain => {
                 let center = usize::from(matches(site));
-                let nearby = rectangle(board, site, -3..=2)
+                let nearby = rectangle(board, site, map.feature_terrain_offsets.clone())
                     .filter(|&plot| plot != site && matches(plot))
                     .count();
                 if category == Category::Feature {
@@ -140,13 +217,6 @@ fn apply_category(
             Category::River => unreachable!(),
         }
     });
-}
-
-fn matches_tile(target: &StartBias, tile: &Plot) -> bool {
-    match target {
-        StartBias::Coast => tile.terrain == Terrain::Coast,
-        _ => super::matches_tile(target, tile),
-    }
 }
 
 fn rectangle(
@@ -188,22 +258,22 @@ fn river_score(board: &Board, site: PlotId, offsets: RangeInclusive<i32>) -> Opt
 
 fn filter_candidates(
     lists: &mut [Candidates],
-    major: usize,
+    seat: usize,
     mut score: impl FnMut(PlotId) -> Option<usize>,
 ) -> bool {
-    let mut matches: Vec<_> = lists[major]
+    let mut matches: Vec<_> = lists[seat]
         .iter()
         .filter_map(|(&key, &plot)| Some((key, plot, score(plot)?)))
         .collect();
     match matches.as_slice() {
         [] => return false,
         &[(key, plot, _)] => {
-            lists[major].retain(|&candidate, _| candidate == key);
-            claim(lists, major, plot);
+            lists[seat].retain(|&candidate, _| candidate == key);
+            claim(lists, seat, plot);
         }
         _ => {
             matches.sort_by_key(|&(_, _, score)| Reverse(score));
-            lists[major] = matches
+            lists[seat] = matches
                 .into_iter()
                 .map(|(_, plot, _)| plot)
                 .enumerate()
@@ -214,30 +284,30 @@ fn filter_candidates(
 }
 
 fn claim(lists: &mut [Candidates], owner: usize, plot: PlotId) {
-    for major in 0..lists.len() {
-        if major == owner {
+    for seat in 0..lists.len() {
+        if seat == owner {
             continue;
         }
-        if let Some(key) = lists[major]
+        if let Some(key) = lists[seat]
             .iter()
             .find_map(|(&key, &candidate)| (candidate == plot).then_some(key))
         {
-            lists[major].remove(&key);
-            if lists[major].len() == 1 {
-                let (_, &single) = lists[major].first_key_value().unwrap();
-                claim(lists, major, single);
+            lists[seat].remove(&key);
+            if lists[seat].len() == 1 {
+                let (_, &single) = lists[seat].first_key_value().unwrap();
+                claim(lists, seat, single);
             }
         }
     }
 }
 
 fn claim_remaining_keys(lists: &mut [Candidates]) {
-    for major in 0..lists.len() {
-        if lists[major].len() > 1 {
-            let (&last_key, _) = lists[major].last_key_value().unwrap();
+    for seat in 0..lists.len() {
+        if lists[seat].len() > 1 {
+            let (&last_key, _) = lists[seat].last_key_value().unwrap();
             for key in 0..=last_key {
-                if let Some(&plot) = lists[major].get(&key) {
-                    claim(lists, major, plot);
+                if let Some(&plot) = lists[seat].get(&key) {
+                    claim(lists, seat, plot);
                 }
             }
         }
@@ -298,11 +368,11 @@ mod tests {
 
         let mut lists = [candidates(&[different, centered, outside, seam])];
         apply_category(
-            &board,
+            &BiasMap::major(&board),
             &mut lists,
             0,
             Category::Resource,
-            &[&StartBias::Resource("horses".into())],
+            &[Target::Bias(&StartBias::Resource("horses".into()))],
         );
         assert_eq!(lists[0], candidates(&[centered, seam]));
     }
@@ -324,14 +394,14 @@ mod tests {
 
         let mut lists = [candidates(&[center_only, tied, woods, rainforest])];
         apply_category(
-            &board,
+            &BiasMap::major(&board),
             &mut lists,
             0,
             Category::Feature,
             &[
-                &StartBias::Feature(Feature::Woods),
-                &StartBias::Feature(Feature::Woods),
-                &StartBias::Feature(Feature::Rainforest),
+                Target::Bias(&StartBias::Feature(Feature::Woods)),
+                Target::Bias(&StartBias::Feature(Feature::Woods)),
+                Target::Bias(&StartBias::Feature(Feature::Rainforest)),
             ],
         );
         assert_eq!(
@@ -357,24 +427,24 @@ mod tests {
         let all = candidates(&[center_only, ranked_second, ranked_first, coast]);
         let mut lists = [all.clone()];
         apply_category(
-            &board,
+            &BiasMap::major(&board),
             &mut lists,
             0,
             Category::Terrain,
-            &[&StartBias::Terrain {
+            &[Target::Bias(&StartBias::Terrain {
                 terrain: Terrain::Desert,
                 hills: Some(true),
-            }],
+            })],
         );
         assert_eq!(lists[0], candidates(&[ranked_first, ranked_second]));
 
         let mut lists = [all];
         apply_category(
-            &board,
+            &BiasMap::major(&board),
             &mut lists,
             0,
             Category::Terrain,
-            &[&StartBias::Coast],
+            &[Target::Bias(&StartBias::Coast)],
         );
         assert_eq!(lists[0], [(3, coast)].into());
     }
@@ -395,11 +465,24 @@ mod tests {
         assert!(board.set_river(near, near_b, true));
 
         let mut lists = [candidates(&[wet, far, near])];
-        apply_category(&board, &mut lists, 0, Category::River, &[&StartBias::River]);
+        let map = BiasMap::major(&board);
+        apply_category(
+            &map,
+            &mut lists,
+            0,
+            Category::River,
+            &[Target::Bias(&StartBias::River)],
+        );
         assert_eq!(lists[0], [(2, near)].into());
 
         let mut lists = [candidates(&[wet, far])];
-        apply_category(&board, &mut lists, 0, Category::River, &[&StartBias::River]);
+        apply_category(
+            &map,
+            &mut lists,
+            0,
+            Category::River,
+            &[Target::Bias(&StartBias::River)],
+        );
         assert_eq!(lists[0], [(1, far)].into());
 
         let border = at(&board, 10, 25);
@@ -465,6 +548,66 @@ mod tests {
             sites.map(Some)
         );
         assert_eq!(rng.state, 0xa7ffa149);
+    }
+
+    #[test]
+    fn city_state_biases_use_the_minor_scan_and_count_each_row() {
+        let mut board = Board::new(44, 26, true, Plot::default());
+        let outside = at(&board, 0, 12);
+        let inside = at(&board, 10, 12);
+        let sites = [outside, inside];
+        let volcanoes = [at(&board, 2, 12), at(&board, 8, 12)];
+        let mut rng = Rng::stock_gameplay(2);
+        let mut expected_rng = rng.clone();
+        expected_rng.next_u64();
+        expected_rng.next_u64();
+        assert_eq!(
+            assign_city_states(&board, &mut rng, &sites, &["rapa_nui"], &volcanoes),
+            [Some(inside)]
+        );
+        assert_eq!(rng, expected_rng);
+
+        let desert_hills = tile(&mut board, 1, 12);
+        desert_hills.terrain = Terrain::Desert;
+        desert_hills.hills = true;
+        tile(&mut board, 0, 12).terrain = Terrain::Desert;
+        tile(&mut board, 8, 12).terrain = Terrain::Desert;
+        expected_rng.next_u64();
+        assert_eq!(
+            assign_city_states(&board, &mut rng, &sites, &["nazca"], &volcanoes),
+            [Some(inside)]
+        );
+        assert_eq!(rng, expected_rng);
+
+        tile(&mut board, 2, 12).terrain = Terrain::Coast;
+        tile(&mut board, 11, 12).terrain = Terrain::Coast;
+        for key in ["mogadishu", "nan_madol"] {
+            expected_rng.next_u64();
+            assert_eq!(
+                assign_city_states(&board, &mut rng, &sites, &[key], &[]),
+                [Some(inside)]
+            );
+            assert_eq!(rng, expected_rng);
+        }
+    }
+
+    #[test]
+    fn unbiased_city_state_fallback_uses_live_candidate_keys() {
+        let board = Board::new(44, 26, true, Plot::default());
+        let mut rng = Rng::stock_gameplay(2);
+        let sites: [PlotId; 12] = std::array::from_fn(|i| PlotId(i as u32));
+        let keys = ["brussels"; 12];
+        for (count, expected) in [
+            (3, vec![sites[0], sites[2], sites[1]]),
+            (4, sites[..4].to_vec()),
+            (12, sites.to_vec()),
+        ] {
+            assert_eq!(
+                assign_city_states(&board, &mut rng, &sites[..count], &keys[..count], &[]),
+                expected.into_iter().map(Some).collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(rng, Rng::stock_gameplay(2));
     }
 
     #[test]

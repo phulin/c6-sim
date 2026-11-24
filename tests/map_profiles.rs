@@ -7,6 +7,7 @@ use c6_sim::{
     ids::{PlayerId, PlotId},
     model::{Feature, Game, OriginalVegetation, PlayerKind, Plot, Terrain, Unit, VegetationKind},
     query::{can_enter, is_passable_land, is_water, movement_capabilities, tile_yields},
+    rng::Rng,
     rules::{ResourceClass, Ruleset},
     setup::{
         GameConfig, MapProfile, Rainfall, Resources, SeaLevel, Temperature, WorldAge, new_game,
@@ -105,6 +106,93 @@ fn assert_balanced_starts(rules: &Ruleset, game: &Game, count: usize) {
         starts.push(start);
     }
     assert_eq!(starts.len(), count);
+}
+
+#[test]
+fn standard_continents_places_assigned_starts_and_tribal_villages() {
+    let rules = Ruleset::stock();
+    let config = GameConfig {
+        map_profile: MapProfile::Continents,
+        width: 84,
+        height: 54,
+        seed: 591_941,
+        map_seed: Some(917_431),
+        major_players: 8,
+        city_states: 12,
+        barbarians: false,
+        tribal_villages: false,
+        ..GameConfig::default()
+    };
+    let without_villages = new_game(&rules, config.clone()).unwrap();
+    let game = new_game(
+        &rules,
+        GameConfig {
+            tribal_villages: true,
+            ..config
+        },
+    )
+    .unwrap();
+    let seated_starts: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(_, player)| matches!(player.kind, PlayerKind::Major | PlayerKind::CityState))
+        .map(|(actor, player)| {
+            (
+                player.civilization.as_str(),
+                starting_settler_plot(&game, actor).0,
+            )
+        })
+        .collect();
+    // The simulator's ordinary roster on the verified resource handoff board.
+    assert_eq!(
+        seated_starts,
+        [
+            ("america", 1741),
+            ("arabia", 1228),
+            ("australia", 1709),
+            ("aztec", 3553),
+            ("babylon", 3004),
+            ("brazil", 2633),
+            ("byzantium", 1865),
+            ("canada", 3656),
+            ("preslav", 1664),
+            ("geneva", 1817),
+            ("brussels", 3760),
+            ("rapa_nui", 2415),
+            ("buenos_aires", 2792),
+            ("nazca", 1280),
+            ("vilnius", 2870),
+            ("zanzibar", 2039),
+            ("nan_madol", 1799),
+            ("kumasi", 2795),
+            ("la_venta", 3223),
+            ("mohenjo_daro", 952),
+        ]
+    );
+    assert_eq!(
+        game.systems.npc.villages,
+        BTreeSet::from(
+            [
+                446, 696, 704, 855, 859, 876, 897, 993, 1125, 1305, 1324, 1358, 1617, 1860, 1898,
+                2128, 2159, 2200, 2280, 2394, 2509, 2536, 2759, 3085, 3208, 3246, 3315, 3426, 3544,
+                3580, 3906, 3995,
+            ]
+            .map(PlotId)
+        )
+    );
+    assert_eq!(game.rng.map, Rng::stock_gameplay(0x86c19f1f));
+    assert_eq!(without_villages.rng.map, Rng::stock_gameplay(0x53d707fe));
+    assert!(without_villages.systems.npc.villages.is_empty());
+    assert_eq!(
+        game.systems.culture.people_effects.starting_plots,
+        without_villages
+            .systems
+            .culture
+            .people_effects
+            .starting_plots
+    );
+    assert_eq!(game.rng.gameplay, without_villages.rng.gameplay);
+    assert_eq!(game.rng.policy, without_villages.rng.policy);
 }
 
 #[test]

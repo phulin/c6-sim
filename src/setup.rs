@@ -791,13 +791,9 @@ pub fn new_game_with_roster(
             ..Default::default()
         });
     }
-    let stock_starts = if has_stock_resources
-        && config.map_profile == MapProfile::Pangaea
-        && config.map_size == crate::model::MapSize::Duel
+    let ordinary_stock_land_starts = has_stock_resources
         && config.start_era.is_ancient()
         && config.start_position.is_standard()
-        && roster.len() == 2
-        && city_states.is_empty()
         && roster.iter().all(|selection| {
             use crate::civilization::traits::{Trait, has};
             let player = Player {
@@ -806,7 +802,13 @@ pub fn new_game_with_roster(
                 ..Player::default()
             };
             !has(rules, &player, Trait::Kupe)
-        }) {
+        });
+    let stock_duel_starts = if ordinary_stock_land_starts
+        && config.map_profile == MapProfile::Pangaea
+        && config.map_size == MapSize::Duel
+        && roster.len() == 2
+        && city_states.is_empty()
+    {
         start_positions::choose_stock_duel_land_starts(
             &mut board,
             rules,
@@ -818,15 +820,48 @@ pub fn new_game_with_roster(
     } else {
         None
     };
-    let has_stock_starts = stock_starts.is_some();
+    let has_stock_duel_starts = stock_duel_starts.is_some();
     // The geographic name reservations used by this opening are available
     // for the supported Duel Pangaea roster.
-    let replay_stock_opening = has_stock_starts
-        && config.map_size == MapSize::Duel
-        && config.map_profile == MapProfile::Pangaea
+    let replay_stock_opening = has_stock_duel_starts
         && roster
             .iter()
             .all(|selection| matches!(selection.civilization.as_str(), "america" | "japan"));
+    let stock_continents_starts = if ordinary_stock_land_starts
+        && config.map_profile == MapProfile::Continents
+        && config.map_size == MapSize::Standard
+    {
+        let (major_preferences, city_state_preferences) = preferences.split_at(roster.len());
+        let city_state_preferences: Vec<_> = city_states
+            .iter()
+            .zip(city_state_preferences)
+            .map(
+                |(definition, preference)| start_positions::CityStateStartPreference {
+                    key: definition.key,
+                    opening_plots: preference.opening_plots,
+                },
+            )
+            .collect();
+        start_positions::choose_stock_continents_land_starts(
+            &mut board,
+            rules,
+            wonders_on_map,
+            continent_stamps.as_deref().unwrap(),
+            volcanoes.as_deref().unwrap(),
+            major_preferences,
+            &city_state_preferences,
+            &mut map_rand,
+        )
+    } else {
+        None
+    };
+    let has_stock_starts = has_stock_duel_starts || stock_continents_starts.is_some();
+    let stock_starts = stock_duel_starts.or_else(|| {
+        stock_continents_starts.map(|mut starts| {
+            starts.major_starts.extend(starts.city_state_starts);
+            starts.major_starts
+        })
+    });
     let (starts, stock_villages) = if let Some(starts) = stock_starts {
         let villages = if config.tribal_villages {
             stock_tribal_villages::place(
