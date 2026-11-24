@@ -1265,14 +1265,27 @@ fn bridge_people_callbacks_target_only_the_entering_surface_and_loss_embarks_dec
         territory: [ends[0]].into(),
         ..Default::default()
     });
+    let refuge_center = game.districts.insert(District {
+        city: refuge,
+        kind: "city_center".into(),
+        plot: ends[0],
+        ..Default::default()
+    });
+    game.cities
+        .get_mut(refuge)
+        .unwrap()
+        .districts
+        .push(refuge_center);
     game.players.get_mut(rival).unwrap().cities.push(refuge);
     game.cities
         .get_mut(city)
         .unwrap()
         .territory
         .remove(&ends[0]);
-    game.board.get_mut(ends[0]).unwrap().city = Some(refuge);
-    game.board.get_mut(ends[0]).unwrap().owner = Some(rival);
+    let refuge_plot = game.board.get_mut(ends[0]).unwrap();
+    refuge_plot.city = Some(refuge);
+    refuge_plot.district = Some(refuge_center);
+    refuge_plot.owner = Some(rival);
     c6_sim::culture::on_hostile_person_entry_on_surface(
         &rules,
         &mut game,
