@@ -60,6 +60,7 @@ impl NpcPolicy {
         let allowed = |command: &Command| {
             self.optional_useful(&facts, command) && (!current || self.activation.unused(command))
         };
+        let eligible_orders = |orders: Vec<_>| orders.into_iter().filter(&allowed);
         let mut units: Vec<_> = view
             .owned_units()
             .filter(|&(id, unit)| unit.hp > 0 && unit_ready(&facts, id))
@@ -67,28 +68,35 @@ impl NpcPolicy {
         units.sort_unstable_by_key(|(id, _)| *id);
 
         // Follow the representative order across Base, Navigation, Attack and
-        // Tactics families. Production follows the domain families.
+        // Tactics families. Screen each group as it is added so both route
+        // planning and ranking can reuse the eligible commands.
         let mut commands = positive_base_orders(view, &facts, &units);
+        commands.retain(&allowed);
         let base_len = commands.len();
         let founders = view.eligible_founders();
         for &(unit, _) in &units {
             commands.extend(
                 view.move_unit_destinations(unit)
                     .into_iter()
-                    .map(|to| Command::MoveUnit { unit, to }),
+                    .map(|to| Command::MoveUnit { unit, to })
+                    .filter(&allowed),
             );
             if founders.binary_search(&unit).is_ok() {
-                commands.push(Command::FoundCity {
+                let found = Command::FoundCity {
                     settler: unit,
                     name: view.founding_option(unit).suggested_name,
-                });
+                };
+                if allowed(&found) {
+                    commands.push(found);
+                }
             }
         }
         let navigation_len = commands.len();
         commands.extend(
             units
                 .iter()
-                .flat_map(|&(unit, state)| attack_orders(view, unit, state)),
+                .flat_map(|&(unit, state)| attack_orders(view, unit, state))
+                .filter(&allowed),
         );
         let mut paradrops = Vec::new();
         let mut conditional = Vec::new();
@@ -97,9 +105,9 @@ impl NpcPolicy {
         };
         let has_captures = view.npc_has_civilian_capture_contacts();
         for &(unit, state) in &units {
-            commands.extend(promotions(view, unit, state));
+            commands.extend(promotions(view, unit, state).filter(&allowed));
             let options = tactics.options(unit);
-            commands.extend(options.known.into_iter().map(tactical));
+            commands.extend(options.known.into_iter().map(tactical).filter(&allowed));
             paradrops.extend(options.paradrop.into_iter().map(tactical));
             conditional.extend(options.before_capture.into_iter().map(tactical));
             if has_captures {
@@ -107,40 +115,36 @@ impl NpcPolicy {
             }
             conditional.extend(options.after_capture.into_iter().map(tactical));
         }
-        commands.extend(paradrops);
-        commands.extend(conditional);
+        commands.extend(eligible_orders(paradrops));
+        commands.extend(eligible_orders(conditional));
         if view.npc_has_defensive_strike_contacts() {
             commands.extend(
-                selectable_defensive_strikes(view).filter(|command| match command {
-                    Command::System(SystemCommand::Tactics(
-                        Tactical::DistrictRangedAttack { target, .. }
-                        | Tactical::CityRangedAttack { target, .. },
-                    )) => view.npc_attack_owner_disclosed(AttackTarget::Unit(*target)),
-                    _ => false,
-                }),
+                selectable_defensive_strikes(view)
+                    .filter(|command| match command {
+                        Command::System(SystemCommand::Tactics(
+                            Tactical::DistrictRangedAttack { target, .. }
+                            | Tactical::CityRangedAttack { target, .. },
+                        )) => view.npc_attack_owner_disclosed(AttackTarget::Unit(*target)),
+                        _ => false,
+                    })
+                    .filter(&allowed),
             );
         }
-        let routes = ScoutRoutes::for_choices(&facts, commands.iter().filter(|c| allowed(c)));
-        let mut highest = max_score(&facts, &routes, commands.iter().filter(|c| allowed(c)));
+        let routes = ScoutRoutes::for_choices(&facts, commands.iter());
+        let mut highest = max_score(&facts, &routes, &commands);
 
         // Production cannot change the result above the best possible Builder.
-        let production = if highest <= 7100 {
+        let mut production = if highest <= 7100 {
             view.npc_production_orders(city_ids(view, |id| facts.needs_production(id)), false)
         } else {
             Vec::new()
         };
-        highest = highest.max(max_score(
-            &facts,
-            &routes,
-            production.iter().filter(|c| allowed(c)),
-        ));
+        production.retain(&allowed);
+        highest = highest.max(max_score(&facts, &routes, &production));
         if highest <= 2000 && view.kind() == crate::model::PlayerKind::CityState {
-            let quests = view.npc_quest_orders();
-            highest = highest.max(max_score(
-                &facts,
-                &routes,
-                quests.iter().filter(|c| allowed(c)),
-            ));
+            let mut quests = view.npc_quest_orders();
+            quests.retain(&allowed);
+            highest = highest.max(max_score(&facts, &routes, &quests));
             if highest > 0 {
                 commands.extend(quests);
             }
@@ -149,20 +153,20 @@ impl NpcPolicy {
             // Primitive and domain choices at zero can tie even when all
             // positive orders have already been used during this activation.
             let mut ordered = residual_base_orders(view, &units);
+            ordered.retain(&allowed);
             ordered.extend(commands.drain(base_len..navigation_len));
-            ordered.extend(view.npc_environment_orders());
-            ordered.extend(view.npc_city_economy_orders(true));
+            ordered.extend(eligible_orders(view.npc_environment_orders()));
+            ordered.extend(eligible_orders(view.npc_city_economy_orders(true)));
             ordered.extend(commands.drain(base_len..));
-            ordered.extend(residual_domain_orders(view));
+            ordered.extend(eligible_orders(residual_domain_orders(view)));
             ordered.extend(production);
-            ordered.extend(view.npc_construction_orders());
+            ordered.extend(eligible_orders(view.npc_construction_orders()));
             commands = ordered;
-            highest = max_score(&facts, &routes, commands.iter().filter(|c| allowed(c)));
+            highest = max_score(&facts, &routes, &commands);
         } else {
             commands.extend(production);
         }
-        commands
-            .retain(|command| allowed(command) && Self::score(&facts, command, &routes) == highest);
+        commands.retain(|command| Self::score(&facts, command, &routes) == highest);
         BorrowedChoices { commands, routes }
     }
 }

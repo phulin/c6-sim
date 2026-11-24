@@ -653,14 +653,19 @@ fn borrowed_raider_attacks_tie_in_attacker_and_target_order() {
         mode: AttackMode::Melee,
         target: AttackTarget::Unit(target),
     };
-    assert_ranked_choices(
-        &sim,
-        &[
-            attack(first, target),
-            attack(first, second_target),
-            attack(second, target),
-        ],
-    );
+    let tied = [
+        attack(first, target),
+        attack(first, second_target),
+        attack(second, target),
+    ];
+    assert_ranked_choices(&sim, &tied);
+    let view = sim.player_view().unwrap();
+    let mut policy = NpcPolicy::new(5);
+    policy.activation.begin(view.turn(), view.player());
+    policy.activation.record(&tied[1]);
+    let remaining = [tied[0].clone(), tied[2].clone()];
+    assert_eq!(policy.borrowed_choices(&view).unwrap().commands, remaining);
+    assert_choice(&mut policy, &view, &remaining);
 }
 
 #[test]
