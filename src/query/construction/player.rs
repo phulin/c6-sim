@@ -278,6 +278,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             air_training: OnceCell::new(),
             flood_barrier_lowlands: OnceCell::new(),
             formation_gates: FormationCityGates::default(),
+            stock_purchase_sites: RefCell::new(Vec::new()),
             map: PlacementMap {
                 geometry: game.board.geometry(),
                 resources: self.catalog.as_ref().map(ConstructionCatalog::resources),
@@ -595,9 +596,64 @@ pub(crate) struct CityConstruction<'v, 'a, 'r> {
     air_training: OnceCell<Result<Check, &'static str>>,
     flood_barrier_lowlands: OnceCell<Check>,
     formation_gates: FormationCityGates,
+    stock_purchase_sites: RefCell<Vec<(StockPurchaseUnit, bool)>>,
 }
 
 impl CityConstruction<'_, '_, '_> {
+    pub(crate) fn purchase_deployment_blocked(&self, item: &Production) -> bool {
+        let Production::Unit(order) = item else {
+            return false;
+        };
+        let (rules, game, actor) = (
+            self.view.quotes.rules,
+            self.view.quotes.game,
+            self.city.owner,
+        );
+        let key = order.as_str();
+        if !uses_stock_surface_recruitment(rules, key) {
+            return false;
+        }
+        let definition = &rules.units[key];
+        let unit = StockPurchaseUnit::new(key, definition);
+        let mut sites = self.stock_purchase_sites.borrow_mut();
+        if let Some((_, available)) = sites.iter().find(|(cached, _)| *cached == unit) {
+            return !available;
+        }
+        let unit_visible = |id| crate::visibility::unit_visible(rules, game, actor, id);
+        let available = stock_purchase_site_available(
+            game,
+            self.city,
+            unit,
+            || {
+                let center = self.city.plot;
+                let check = if definition.domain == Domain::Sea {
+                    self.map.any(self.map.geometry.neighbors(center), |plot| {
+                        self.map
+                            .check(plot, |tile| stock_naval_water(game, plot, tile))
+                    })
+                } else {
+                    self.map.check(center, |tile| {
+                        land_deployment_terrain(tile) && crate::geography::passable(game, center)
+                    })
+                };
+                check != Check::No
+            },
+            |plot| {
+                stock_recruitment_slot_free_with(
+                    rules,
+                    game,
+                    plot,
+                    definition,
+                    unit_visible,
+                    |owner, plot| owner == actor || self.view.actor.visible.contains(&plot),
+                )
+            },
+            |plot| stock_enemy_occupies(rules, game, actor, plot, unit_visible),
+        );
+        sites.push((unit, available));
+        !available
+    }
+
     pub(crate) fn candidates(
         &self,
         category: ConstructionCategory,
@@ -636,6 +692,9 @@ impl CityConstruction<'_, '_, '_> {
                     !matches!(choice.availability, Availability::Unconfirmed { .. })
                 })
             });
+            if confirmed != [false, false] && self.purchase_deployment_blocked(&item) {
+                return;
+            }
             match confirmed {
                 [true, true] => {
                     purchases.push((item.clone(), Currency::Gold));
@@ -1604,6 +1663,107 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn stock_purchase_deployment_screens_policies_without_changing_quotes() {
+        let (mut sim, [city, _], _) = fixture();
+        let actor = sim.game.active_player;
+        let center = sim.game.cities.get(city).unwrap().plot;
+        let encampment = PlotId(12);
+        let district = sim.game.districts.insert(District {
+            city,
+            plot: encampment,
+            kind: "encampment".into(),
+            construction: ConstructionStatus::Complete,
+            ..District::default()
+        });
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .push(district);
+        for kind in ["builder", "warrior"] {
+            let unit = sim.game.units.insert(Unit {
+                owner: actor,
+                plot: center,
+                kind: kind.into(),
+                hp: 100,
+                ..Unit::default()
+            });
+            sim.game.players.get_mut(actor).unwrap().units.push(unit);
+        }
+
+        let builder = Production::Unit("builder".into());
+        let scout = Production::Unit("scout".into());
+        let purchase = |item: &Production| crate::engine::Command::Purchase {
+            city,
+            item: item.clone(),
+            currency: Currency::Gold,
+        };
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&purchase(&builder)).unwrap());
+        assert!(sim.validate(actor, &purchase(&builder)).is_err());
+        assert!(view.purchase_deployment_blocked(city, &builder));
+        assert!(!view.purchase_deployment_blocked(city, &scout));
+        sim.validate(actor, &purchase(&scout)).unwrap();
+        let npc = view.npc_construction_orders();
+        assert!(!npc.contains(&purchase(&builder)));
+        assert!(npc.contains(&purchase(&scout)));
+
+        sim.game.districts.get_mut(district).unwrap().pillaged = true;
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&purchase(&scout)).unwrap());
+        assert!(view.purchase_deployment_blocked(city, &scout));
+        assert!(sim.validate(actor, &purchase(&scout)).is_err());
+        assert!(!view.npc_construction_orders().contains(&purchase(&scout)));
+    }
+
+    #[test]
+    fn stock_purchase_deployment_ignores_undisclosed_occupants() {
+        let (mut sim, [city, _], foreign) = fixture();
+        let actor = sim.game.active_player;
+        let other = sim.game.cities.get(foreign).unwrap().owner;
+        let center = sim.game.cities.get(city).unwrap().plot;
+        let scout = Production::Unit("scout".into());
+        let command = crate::engine::Command::Purchase {
+            city,
+            item: scout.clone(),
+            currency: Currency::Gold,
+        };
+        let occupant = sim.game.units.insert(Unit {
+            owner: other,
+            plot: center,
+            kind: "warrior".into(),
+            hp: 100,
+            ..Unit::default()
+        });
+        sim.game
+            .players
+            .get_mut(other)
+            .unwrap()
+            .units
+            .push(occupant);
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .purchase_deployment_blocked(city, &scout)
+        );
+        assert!(sim.validate(actor, &command).is_err());
+
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .remove(&center);
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .purchase_deployment_blocked(city, &scout)
+        );
+        assert!(sim.validate(actor, &command).is_err());
     }
 
     #[test]

@@ -3770,19 +3770,33 @@ pub(crate) fn stock_recruitment_slot_free(
     plot: PlotId,
     definition: &UnitDef,
 ) -> bool {
+    stock_recruitment_slot_free_with(rules, game, plot, definition, |_| true, |_, _| true)
+}
+
+fn stock_recruitment_slot_free_with(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    definition: &UnitDef,
+    includes_unit: impl Fn(UnitId) -> bool,
+    includes_person: impl Fn(PlayerId, PlotId) -> bool,
+) -> bool {
     let layer = StockUnitLayer::for_definition(definition);
     let class = definition.formation_class();
-    !stock_plot_occupants(rules, game, plot, layer).any(|(_, _, occupant)| {
-        occupant.domain == definition.domain && occupant.formation_class() == class
+    !stock_plot_occupants(rules, game, plot, layer).any(|(id, _, occupant)| {
+        occupant.domain == definition.domain
+            && occupant.formation_class() == class
+            && includes_unit(id)
     }) && !(layer == StockUnitLayer::Default
         && class == FormationClass::Civilian
         && game.systems.culture.people.iter().any(|person| {
             person.on_map().is_some_and(|(at, _)| at == plot)
-                && if crate::culture::person_is_admiral(person) {
+                && (if crate::culture::person_is_admiral(person) {
                     definition.domain == Domain::Sea
                 } else {
                     definition.domain == Domain::Land
-                }
+                })
+                && includes_person(person.owner, plot)
         }))
 }
 
@@ -3815,28 +3829,59 @@ pub(crate) fn stock_purchase_deployment_available(
     let Some(definition) = rules.units.get(key) else {
         return false;
     };
-    let free = |plot| {
-        key == "spy"
-            || crate::trade::is_trader(key)
-            || stock_recruitment_slot_free(rules, game, plot, definition)
-    };
-    if definition.melee > 0
-        && stock_military_districts(game, city, definition.domain).any(|district| {
+    stock_purchase_site_available(
+        game,
+        city,
+        StockPurchaseUnit::new(key, definition),
+        || stock_surface_center(game, city, definition.domain),
+        |plot| stock_recruitment_slot_free(rules, game, plot, definition),
+        |plot| stock_enemy_occupies(rules, game, city.owner, plot, |_| true),
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StockPurchaseUnit {
+    domain: Domain,
+    class: FormationClass,
+    uses_military_district: bool,
+    ignores_slot_occupancy: bool,
+}
+
+impl StockPurchaseUnit {
+    fn new(key: &str, definition: &UnitDef) -> Self {
+        Self {
+            domain: definition.domain,
+            class: definition.formation_class(),
+            uses_military_district: definition.melee > 0,
+            ignores_slot_occupancy: key == "spy" || crate::trade::is_trader(key),
+        }
+    }
+}
+
+fn stock_purchase_site_available(
+    game: &Game,
+    city: &City,
+    unit: StockPurchaseUnit,
+    center_eligible: impl FnOnce() -> bool,
+    slot_free: impl Fn(PlotId) -> bool,
+    enemy_occupies: impl Fn(PlotId) -> bool,
+) -> bool {
+    let free = |plot| unit.ignores_slot_occupancy || slot_free(plot);
+    if unit.uses_military_district
+        && stock_military_districts(game, city, unit.domain).any(|district| {
             !district.pillaged
                 && !city
                     .districts
                     .iter()
                     .filter_map(|id| game.districts.get(*id))
                     .find(|first| first.kind == district.kind)
-                    .is_some_and(|first| {
-                        stock_enemy_occupies(rules, game, city.owner, first.plot, |_| true)
-                    })
+                    .is_some_and(|first| enemy_occupies(first.plot))
                 && free(district.plot)
         })
     {
         return true;
     }
-    stock_surface_center(game, city, definition.domain) && free(city.plot)
+    center_eligible() && free(city.plot)
 }
 
 fn stock_recruitment_plot(rules: &Ruleset, game: &Game, city: &City, key: &str) -> Option<PlotId> {

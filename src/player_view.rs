@@ -645,6 +645,14 @@ impl<'g> PlayerView<'g> {
         Ok(self.construction().city(city)?.candidates(category, method))
     }
 
+    /// Whether disclosed conditions rule out deployment for an ordinary stock unit purchase.
+    /// Purchase offers and price quotes are available separately.
+    pub fn purchase_deployment_blocked(&self, city: CityId, item: &Production) -> bool {
+        self.construction()
+            .city(city)
+            .is_ok_and(|local| local.purchase_deployment_blocked(item))
+    }
+
     /// Assess a modification of an owned city's production queue.
     pub fn assess_production_queue(
         &self,

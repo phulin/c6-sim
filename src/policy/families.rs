@@ -439,18 +439,23 @@ fn purchase_orders(
     view: &PlayerView<'_>,
     (city, category, currency): (CityId, ConstructionCategory, Currency),
 ) -> impl Iterator<Item = Command> + use<> {
-    view.construction_candidates(city, category, ConstructionMethod::Purchase(currency))
-        .into_iter()
-        .flatten()
-        .filter_map(move |(item, choice)| {
-            (!matches!(choice.availability, Availability::Unconfirmed { .. })).then_some(
-                Command::Purchase {
-                    city,
-                    item,
-                    currency,
-                },
-            )
+    let construction = view.construction();
+    let choices = construction
+        .city(city)
+        .map(|local| {
+            let mut choices = local.candidates(category, ConstructionMethod::Purchase(currency));
+            choices.retain(|(item, choice)| {
+                !matches!(choice.availability, Availability::Unconfirmed { .. })
+                    && !local.purchase_deployment_blocked(item)
+            });
+            choices
         })
+        .unwrap_or_default();
+    choices.into_iter().map(move |(item, _)| Command::Purchase {
+        city,
+        item,
+        currency,
+    })
 }
 
 fn attack_orders(view: &PlayerView<'_>, attacker: UnitId) -> impl Iterator<Item = Command> + use<> {
