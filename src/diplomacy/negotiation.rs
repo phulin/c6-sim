@@ -348,17 +348,12 @@ pub(super) fn add_grievances_from_city_disposition(
         let (raw, event) = if recipient == victim {
             (amount, reason)
         } else {
-            let percent = sympathy_percent(game, recipient, victim);
-            let adjusted_amount = if !legacy && signed_grievance_balance(game, offender, victim) > 0
-            {
-                amount * 25 / 100
+            let raw = if legacy {
+                amount * sympathy_percent(game, recipient, victim) / 100
             } else {
-                amount
+                city_disposition_sympathy_grievances(game, recipient, victim, offender, amount)
             };
-            (
-                adjusted_amount * percent / 100,
-                "transgression against friend or ally",
-            )
+            (raw, "transgression against friend or ally")
         };
         if let Some(city) = capture {
             cache_stock_city_grievance(game, city, recipient, raw);
@@ -367,6 +362,21 @@ pub(super) fn add_grievances_from_city_disposition(
             add_direct_grievances(game, recipient, offender, raw, event);
         }
     }
+}
+
+pub(super) fn city_disposition_sympathy_grievances(
+    game: &Game,
+    recipient: PlayerId,
+    victim: PlayerId,
+    offender: PlayerId,
+    amount: i32,
+) -> i32 {
+    let amount = if signed_grievance_balance(game, offender, victim) > 0 {
+        amount * 25 / 100
+    } else {
+        amount
+    };
+    amount * sympathy_percent(game, recipient, victim) / 100
 }
 
 pub fn add_grievances(

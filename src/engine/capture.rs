@@ -54,6 +54,15 @@ pub(crate) fn prepare(
             if state.founder == actor || before_occupation == actor {
                 return Err("city disposition unavailable".into());
             }
+            if rules.id == crate::content::STOCK_RULESET_ID
+                && [state.founder, before_occupation]
+                    .into_iter()
+                    .any(|owner| crate::diplomacy::alliance(game, actor, owner).is_some())
+            {
+                return Err(
+                    "cannot raze a city whose founder or owner before occupation is an ally".into(),
+                );
+            }
             Resolution::Raze(
                 lifecycle::prepare_city_raze(game, city)
                     .map_err(|_| "city disposition unavailable")?,

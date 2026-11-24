@@ -2289,6 +2289,16 @@ fn legacy_final_capture(
     if !defeated {
         return None;
     }
+    legacy_city_capture(game, attacker, city, captured_from)
+        .filter(|conquest| conquest.turn == game.turn)
+}
+
+fn legacy_city_capture(
+    game: &Game,
+    attacker: PlayerId,
+    city: CityId,
+    captured_from: PlayerId,
+) -> Option<&Conquest> {
     game.systems
         .diplomacy
         .conquests
@@ -2298,7 +2308,6 @@ fn legacy_final_capture(
         .filter(|conquest| {
             conquest.conqueror == attacker
                 && conquest.victim == captured_from
-                && conquest.turn == game.turn
                 && !conquest.grievances_at_disposition
         })
 }
@@ -2502,6 +2511,13 @@ pub(crate) fn record_city_raze(
         }
         return;
     }
+    // An earlier capture can have booked a partial charge before the decision.
+    if stock_deals(game)
+        && (credit <= 0 || legacy_city_capture(game, attacker, city, captured_from).is_none())
+    {
+        record_stock_city_raze(game, attacker, city, previous);
+        return;
+    }
     let kind = victim.kind;
     let (amount, reason) = match kind {
         PlayerKind::CityState => (100, "city-state razed"),
@@ -2535,6 +2551,75 @@ pub(crate) fn record_city_raze(
         .collect();
     for recipient in recipients {
         add_direct_grievances(game, recipient, attacker, amount, reason);
+    }
+}
+
+fn record_stock_city_raze(game: &mut Game, attacker: PlayerId, city: CityId, previous: PlayerId) {
+    if game.players.get(attacker).unwrap().kind != PlayerKind::Major {
+        return;
+    }
+    let victim = game.players.get(previous).unwrap();
+    let kind = victim.kind;
+    let defeated = !victim.alive;
+    let (amount, reason) = match kind {
+        PlayerKind::CityState => (100, "city-state razed"),
+        PlayerKind::Major => {
+            let percentage = stock_raze_percentage(game, attacker, city, previous);
+            (
+                scale_city_grievances(game, city, 50 * percentage / 100),
+                "city razed",
+            )
+        }
+        _ => return,
+    };
+    let recipients: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(id, player)| {
+            *id != attacker
+                && player.met.contains(&attacker)
+                && (kind == PlayerKind::CityState || player.kind == PlayerKind::Major)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    // A full award to the previous owner can change the balance read by later observers.
+    for recipient in recipients {
+        let raw = if kind == PlayerKind::CityState || recipient == previous || defeated {
+            amount
+        } else {
+            city_disposition_sympathy_grievances(game, recipient, previous, attacker, amount)
+        };
+        apply_stock_city_grievance(game, recipient, attacker, raw, reason);
+    }
+}
+
+fn stock_raze_percentage(game: &Game, attacker: PlayerId, city: CityId, previous: PlayerId) -> i32 {
+    let war = game
+        .systems
+        .diplomacy
+        .wars
+        .get(&Diplomacy::key(attacker, previous))
+        .filter(|_| is_at_war(game, attacker, previous));
+    let Some(war) = war else {
+        return 450;
+    };
+    if !war.kind.uses_casus_belli() {
+        return 300;
+    }
+    match war.casus_belli {
+        CasusBelli::Surprise => 450,
+        CasusBelli::HolyWar => 50,
+        CasusBelli::TerritorialExpansion | CasusBelli::Ideological => 150,
+        CasusBelli::Retribution => 200,
+        CasusBelli::Reconquest
+            if game
+                .cities
+                .get(city)
+                .is_some_and(|state| state.owner == attacker && state.founder == attacker) =>
+        {
+            0
+        }
+        _ => 300,
     }
 }
 

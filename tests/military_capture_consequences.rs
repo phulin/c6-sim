@@ -2,12 +2,193 @@
 #[path = "support/fortified_sites.rs"]
 mod support;
 use c6_sim::{
-    engine::{AttackMode, AttackTarget, Simulator},
+    diplomacy,
+    engine::{AttackMode, AttackTarget, Command, Error, Simulator},
     fortifications::{self as f, FortifiedSiteId as S},
     ids::*,
+    model::{Diplomacy, Player, PlayerKind},
     production,
+    systems::{CaptureDisposition, SystemCommand},
 };
 use support::*;
+
+fn capture_for_disposition(sim: &mut Simulator, target: CityId) {
+    crate::disable_domination(&mut sim.game);
+    let state = sim.game.cities.get_mut(target).unwrap();
+    state.hp = 1;
+    let from = sim
+        .game
+        .board
+        .neighbors(state.plot)
+        .into_iter()
+        .find(|p| sim.game.board.get(*p).unwrap().district.is_none())
+        .unwrap();
+    let attacker = unit(sim, 0, "tank", from);
+    sim.execute(
+        PlayerId(0),
+        attack(attacker, AttackTarget::City(target), AttackMode::Melee),
+    )
+    .unwrap();
+    assert!(sim.game.systems.pending_captures.contains_key(&target));
+}
+
+#[test]
+fn stock_raze_uses_the_owner_before_occupation_and_settles_in_player_order() {
+    let (mut sim, _, target, _, _) = fixture();
+    let (captor, occupier) = (PlayerId(0), PlayerId(1));
+    let mut met_major = sim.game.players.get(occupier).unwrap().clone();
+    met_major.cities.clear();
+    met_major.met.insert(captor);
+    let previous = sim.game.players.insert(met_major.clone());
+    let friend = sim.game.players.insert(met_major);
+    city(&mut sim.game, previous.0, PlotId(80));
+    let state = sim.game.cities.get_mut(target).unwrap();
+    state.occupied = true;
+    state.owner_before_occupation = Some(previous);
+    sim.game.diplomacy.relation_mut(captor, previous).at_war = true;
+    capture_for_disposition(&mut sim, target);
+
+    assert_eq!(
+        sim.game.systems.pending_captures[&target].previous_owner,
+        occupier
+    );
+    assert_eq!(
+        sim.game.cities.get(target).unwrap().owner_before_occupation,
+        Some(previous)
+    );
+    assert!(sim.game.systems.diplomacy.grievances.is_empty());
+    sim.game
+        .players
+        .get_mut(occupier)
+        .unwrap()
+        .met
+        .insert(captor);
+    diplomacy::add_grievances(
+        &mut sim.game,
+        captor,
+        previous,
+        220,
+        "earlier transgression",
+    );
+    diplomacy::add_grievances(&mut sim.game, previous, captor, 20, "city occupied");
+    sim.game.diplomacy.relation_mut(occupier, previous).alliance = true;
+    sim.game.diplomacy.relation_mut(friend, previous).friendship = true;
+    sim.game.systems.diplomacy.occupations.insert(
+        target,
+        diplomacy::Occupation {
+            occupier: captor,
+            victim: previous,
+            grievances: 20,
+        },
+    );
+
+    sim.execute(
+        captor,
+        Command::System(SystemCommand::ResolveCapturedCity {
+            city: target,
+            disposition: CaptureDisposition::Raze,
+        }),
+    )
+    .unwrap();
+
+    let awards: Vec<_> = sim.game.systems.diplomacy.grievances[2..]
+        .iter()
+        .map(|g| (g.victim, g.offender, g.remaining, g.reason.as_str()))
+        .collect();
+    assert_eq!(
+        awards,
+        [
+            (occupier, captor, 28, "city razed"),
+            (previous, captor, 225, "city razed"),
+            (friend, captor, 56, "city razed"),
+        ]
+    );
+    assert_eq!(diplomacy::grievances(&sim.game, previous, captor), 25);
+    assert!(!sim.game.systems.diplomacy.occupations.contains_key(&target));
+}
+
+#[test]
+fn active_alliance_with_a_citys_founder_or_previous_owner_blocks_stock_raze() {
+    for allied_founder in [false, true] {
+        let (mut sim, _, target, _, _) = fixture();
+        let (captor, enemy) = (PlayerId(0), PlayerId(1));
+        let mut ally = sim.game.players.get(enemy).unwrap().clone();
+        ally.cities.clear();
+        ally.met.insert(captor);
+        let ally = sim.game.players.insert(ally);
+        city(&mut sim.game, ally.0, PlotId(80));
+        let state = sim.game.cities.get_mut(target).unwrap();
+        state.founder = if allied_founder { ally } else { enemy };
+        state.occupied = !allied_founder;
+        state.owner_before_occupation = (!allied_founder).then_some(ally);
+        sim.game.systems.diplomacy.alliances.insert(
+            Diplomacy::key(captor, ally),
+            diplomacy::Alliance {
+                a: captor,
+                b: ally,
+                kind: diplomacy::AllianceKind::Economic,
+                experience: 0,
+                until: sim.game.turn + 1,
+                boost_elapsed: 0,
+            },
+        );
+        capture_for_disposition(&mut sim, target);
+
+        let raze = Command::System(SystemCommand::ResolveCapturedCity {
+            city: target,
+            disposition: CaptureDisposition::Raze,
+        });
+        let view = sim.player_view().unwrap();
+        assert!(
+            !view
+                .captured_city_dispositions(target)
+                .any(|choice| choice == CaptureDisposition::Raze)
+        );
+        assert_eq!(
+            sim.execute(captor, raze.clone()).unwrap_err(),
+            Error::Invalid(
+                "cannot raze a city whose founder or owner before occupation is an ally".into()
+            )
+        );
+        assert!(sim.game.systems.pending_captures.contains_key(&target));
+
+        sim.game.turn += 1;
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .captured_city_dispositions(target)
+                .any(|choice| choice == CaptureDisposition::Raze)
+        );
+        sim.execute(captor, raze).unwrap();
+        assert!(!sim.game.cities.contains(target));
+    }
+}
+
+#[test]
+fn stock_raze_grievances_follow_free_city_ownership_independently_of_the_founder() {
+    let (mut sim, _, target, _, _) = fixture();
+    let captor = PlayerId(0);
+    let free_cities = sim.game.players.insert(Player {
+        kind: PlayerKind::FreeCities,
+        alive: true,
+        met: [captor].into(),
+        ..Default::default()
+    });
+    let state = sim.game.cities.get_mut(target).unwrap();
+    state.occupied = true;
+    state.owner_before_occupation = Some(free_cities);
+    capture_for_disposition(&mut sim, target);
+    sim.execute(
+        captor,
+        Command::System(SystemCommand::ResolveCapturedCity {
+            city: target,
+            disposition: CaptureDisposition::Raze,
+        }),
+    )
+    .unwrap();
+    assert!(sim.game.systems.diplomacy.grievances.is_empty());
+    assert!(!sim.game.cities.contains(target));
+}
 #[test]
 fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
     for old_steel in [false, true] {
@@ -204,10 +385,6 @@ fn actual_capture_cleans_old_defensive_occupants_after_role_loss_once() {
 }
 #[test]
 fn liberation_adds_no_second_damage_and_raze_removes_real_site_state() {
-    use c6_sim::{
-        engine::Command,
-        systems::{CaptureDisposition, SystemCommand},
-    };
     for disposition in [CaptureDisposition::Liberate, CaptureDisposition::Raze] {
         let (mut s, _, c, d1, d2) = fixture();
         crate::disable_domination(&mut s.game);
