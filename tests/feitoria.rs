@@ -574,23 +574,32 @@ fn capture_policy_retains_third_party_and_removes_portuguese_and_free_city() {
         ..Default::default()
     });
     let base = g.clone();
-    let before = serde_json::to_value(&g.rng).unwrap();
+    let mut rng = g.rng.clone();
+    // The corner has three adjacent plots, leaving three picks for each major.
+    for _ in 0..3 {
+        rng.gameplay.next_u64();
+    }
     c6_sim::engine::transfer_city(&r, &mut g, b, third).unwrap();
     for id in [2, 6] {
         assert!(g.board.get(PlotId(id)).unwrap().improvement.is_some());
     }
+    assert_eq!(g.rng, rng);
     let snapshot = serde_json::to_value(&g).unwrap();
     g = serde_json::from_value(snapshot).unwrap();
+    for _ in 0..3 {
+        rng.gameplay.next_u64();
+    }
     c6_sim::engine::transfer_city(&r, &mut g, b, PlayerId(0)).unwrap();
     for id in [2, 6] {
         assert!(g.board.get(PlotId(id)).unwrap().improvement.is_none());
     }
-    assert_eq!(before, serde_json::to_value(&g.rng).unwrap());
+    assert_eq!(g.rng, rng);
     let mut g = base.clone();
     c6_sim::engine::transfer_city(&r, &mut g, b, free).unwrap();
     for id in [2, 6] {
         assert!(g.board.get(PlotId(id)).unwrap().improvement.is_none());
     }
+    assert_eq!(g.rng, base.rng);
     // Installed definitions determine the consequence, including custom removal.
     let mut custom = r.clone();
     custom
