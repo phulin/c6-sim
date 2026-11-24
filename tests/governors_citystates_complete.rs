@@ -1393,3 +1393,227 @@ fn renamed_governments_use_their_installed_influence_tier() {
         assert_eq!(renamed.rng, rng);
     }
 }
+
+fn install_training_site(game: &mut Game, city: CityId, keys: &[&str]) -> DistrictId {
+    let state = game.cities.get(city).unwrap();
+    let owner = state.owner;
+    let plot = game
+        .board
+        .neighbors(state.plot)
+        .into_iter()
+        .find(|&plot| {
+            let tile = game.board.get(plot).unwrap();
+            tile.city.is_none() && tile.district.is_none() && tile.owner.is_none()
+        })
+        .unwrap();
+    let id = game.districts.insert(District {
+        city,
+        kind: "encampment".into(),
+        plot,
+        buildings: keys.iter().map(|&key| key.into()).collect(),
+        ..District::default()
+    });
+    let state = game.cities.get_mut(city).unwrap();
+    state.districts.push(id);
+    state.territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(owner);
+    tile.district = Some(id);
+    id
+}
+
+fn station_nihang(game: &mut Game, owner: PlayerId, plot: PlotId) -> UnitId {
+    let id = game.units.insert(Unit {
+        owner,
+        plot,
+        kind: "nihang".into(),
+        hp: 100,
+        ..Unit::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+#[test]
+fn stock_nihang_strength_tracks_distinct_live_training_tiers_and_city_ownership() {
+    use c6_sim::{query::unit_stats, tactics::city_defense_strength};
+
+    let (rules, mut game, home) = fixture();
+    let owner = game.cities.get(home).unwrap().owner;
+    let rival = PlayerId(1);
+    let center = game.cities.get(home).unwrap().plot;
+    let nihang = station_nihang(&mut game, owner, center);
+    let rival_nihang = station_nihang(&mut game, rival, PlotId(3));
+    assert!(!d::citystate_unit_available(&game, owner, "nihang"));
+
+    game.systems.diplomacy.nihang_training.insert(
+        owner,
+        ["barracks", "armory", "military_academy"]
+            .map(str::to_owned)
+            .into(),
+    );
+    let base_defense = city_defense_strength(&rules, &game, home);
+    let assert_strength = |game: &Game, melee| {
+        assert_eq!(unit_stats(&rules, game, nihang).unwrap().melee, melee);
+        assert_eq!(d::nihang_strength(game, owner), melee);
+        assert_eq!(
+            city_defense_strength(&rules, game, home),
+            base_defense + melee - 25
+        );
+    };
+    assert_strength(&game, 25);
+
+    let primary_city = add_city(&mut game, owner, PlotId(20), 1);
+    let primary = install_training_site(
+        &mut game,
+        primary_city,
+        &["barracks", "armory", "military_academy"],
+    );
+    let backup_city = add_city(&mut game, owner, PlotId(30), 1);
+    let backup = install_training_site(&mut game, backup_city, &["basilikoi_paides"]);
+    assert_strength(&game, 70);
+
+    let primary_site = game.districts.get_mut(primary).unwrap();
+    primary_site.pillaged = true;
+    assert_strength(&game, 70);
+    game.districts
+        .get_mut(primary)
+        .unwrap()
+        .buildings
+        .set_pillaged("barracks", true);
+    assert_strength(&game, 70);
+
+    let backup_site = game.districts.get_mut(backup).unwrap();
+    backup_site.construction = ConstructionStatus::Placed;
+    assert_strength(&game, 55);
+    let backup_site = game.districts.get_mut(backup).unwrap();
+    backup_site.construction = ConstructionStatus::Complete;
+    backup_site.buildings.set_pillaged("basilikoi_paides", true);
+    assert_strength(&game, 55);
+    game.districts
+        .get_mut(backup)
+        .unwrap()
+        .buildings
+        .set_pillaged("basilikoi_paides", false);
+    assert_strength(&game, 70);
+
+    engine::transfer_city(&rules, &mut game, primary_city, rival).unwrap();
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .cities
+        .push(primary_city);
+    assert_strength(&game, 40);
+    assert_eq!(unit_stats(&rules, &game, rival_nihang).unwrap().melee, 55);
+
+    let buildings = &mut game.districts.get_mut(backup).unwrap().buildings;
+    buildings.remove("basilikoi_paides");
+    buildings.install("stable".into());
+    assert_strength(&game, 25);
+}
+
+#[test]
+fn authored_nihang_strength_uses_saved_milestones() {
+    let (mut rules, mut game, home) = fixture();
+    rules.id = "authored_nihang_training".into();
+    game.ruleset_id.clone_from(&rules.id);
+    let owner = game.cities.get(home).unwrap().owner;
+    let center = game.cities.get(home).unwrap().plot;
+    let nihang = station_nihang(&mut game, owner, center);
+    install_training_site(&mut game, home, &["basilikoi_paides", "armory"]);
+    let strength = |game: &Game| {
+        c6_sim::query::unit_stats(&rules, game, nihang)
+            .unwrap()
+            .melee
+    };
+    assert_eq!(strength(&game), 25);
+
+    d::on_citystate_building_completed(&mut game, owner, "military_academy");
+    let saved = serde_json::to_string(&game.systems.diplomacy).unwrap();
+    game.systems.diplomacy = serde_json::from_str(&saved).unwrap();
+    assert_eq!(strength(&game), 40);
+}
+
+#[test]
+fn stock_nihang_purchase_records_current_strength_once() {
+    use c6_sim::{production, query, tactics::RepairTarget};
+
+    let (rules, mut game, city) = fixture();
+    let owner = game.cities.get(city).unwrap().owner;
+    let center = game.cities.get(city).unwrap().plot;
+    let lahore = PlayerId(2);
+    let state = game.systems.diplomacy.city_states.get_mut(&lahore).unwrap();
+    state.identity = CityStateIdentity::Other("lahore".into());
+    state.category = d::city_state_definition("lahore").unwrap().category;
+    let player = game.players.get_mut(owner).unwrap();
+    player.envoys.insert(lahore, 3);
+    player.faith = 100_000.into();
+    game.board.get_mut(center).unwrap().terrain = Terrain::Grassland;
+    let district = install_training_site(&mut game, city, &["barracks", "armory"]);
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("armory", true);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    assert!(d::citystate_unit_available(&sim.game, owner, "nihang"));
+    sim.execute(
+        owner,
+        engine::Command::Purchase {
+            city,
+            item: Production::Unit("nihang".into()),
+            currency: engine::Currency::Faith,
+        },
+    )
+    .unwrap();
+    let nihang = sim
+        .game
+        .units
+        .iter()
+        .find_map(|(id, unit)| (unit.owner == owner && unit.kind == "nihang").then_some(id))
+        .unwrap();
+    let assert_strengths = |sim: &Simulator, live| {
+        assert_eq!(
+            query::unit_stats(&sim.rules, &sim.game, nihang)
+                .unwrap()
+                .melee,
+            live
+        );
+        assert_eq!(sim.game.systems.tactics.strongest_melee[&owner], 40);
+    };
+    assert_strengths(&sim, 40);
+
+    let player = sim.game.players.get_mut(owner).unwrap();
+    player.envoys.remove(&lahore);
+    player.technologies.insert("military_engineering".into());
+    assert!(!d::citystate_unit_available(&sim.game, owner, "nihang"));
+    let repair = Production::Repair(RepairTarget::Building {
+        district,
+        building: "armory".into(),
+    });
+    sim.execute(
+        owner,
+        engine::Command::SetProduction {
+            city,
+            production: repair.clone(),
+        },
+    )
+    .unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &repair).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    assert!(engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut Vec::new(),
+    ));
+    assert_strengths(&sim, 55);
+
+    let buildings = &mut sim.game.districts.get_mut(district).unwrap().buildings;
+    buildings.set_pillaged("barracks", true);
+    buildings.set_pillaged("armory", true);
+    assert_strengths(&sim, 25);
+}

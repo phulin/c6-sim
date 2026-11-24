@@ -14,7 +14,7 @@ fn formation_strength(size: u8) -> i32 {
     }
 }
 fn base_melee(game: &Game, id: UnitId, u: &Unit, def: &UnitDef) -> i32 {
-    crate::diplomacy::unit_melee_override(game, &u.kind, u.owner).unwrap_or(def.melee)
+    crate::diplomacy::live_unit_melee(game, &u.kind, u.owner, def.melee)
         + formation_base_strength(game, id)
 }
 
@@ -301,8 +301,7 @@ pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
     {
         bonus += crate::civilization::complete::formation_strength_bonus(rules, player, size);
     }
-    let melee =
-        crate::diplomacy::unit_melee_override(game, kind.as_str(), owner).unwrap_or(d.melee);
+    let melee = crate::diplomacy::live_unit_melee(game, kind.as_str(), owner, d.melee);
     let entry = game
         .systems
         .tactics

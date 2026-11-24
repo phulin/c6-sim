@@ -1647,7 +1647,9 @@ pub fn citystate_unit_available(game: &Game, actor: PlayerId, kind: &str) -> boo
     kind == "nihang" && has_suzerain_ability(game, actor, SuzerainAbility::Lahore)
 }
 pub fn on_citystate_building_completed(game: &mut Game, actor: PlayerId, key: &str) {
-    if matches!(key, "barracks" | "armory" | "military_academy") {
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID
+        && matches!(key, "barracks" | "armory" | "military_academy")
+    {
         game.systems
             .diplomacy
             .nihang_training
@@ -1657,6 +1659,10 @@ pub fn on_citystate_building_completed(game: &mut Game, actor: PlayerId, key: &s
     }
 }
 pub fn nihang_strength(game: &Game, actor: PlayerId) -> i32 {
+    live_unit_melee(game, "nihang", actor, 25)
+}
+
+fn authored_nihang_strength(game: &Game, actor: PlayerId) -> i32 {
     25 + 15
         * game
             .systems
@@ -1665,6 +1671,54 @@ pub fn nihang_strength(game: &Game, actor: PlayerId) -> i32 {
             .get(&actor)
             .map_or(0, |s| s.len().min(3)) as i32
 }
+/// Combat Strength from currently owned, intact military training buildings.
+pub(crate) fn stock_nihang_training_bonus(game: &Game, owner: PlayerId) -> i32 {
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
+        return 0;
+    }
+    let buildings = game
+        .players
+        .get(owner)
+        .into_iter()
+        .flat_map(|player| player.cities.iter().copied())
+        .filter_map(|id| {
+            let city = game.cities.get(id).filter(|city| city.owner == owner)?;
+            Some((id, city))
+        })
+        .flat_map(|(id, city)| {
+            city.districts
+                .iter()
+                .filter_map(|&district| game.districts.get(district))
+                .filter(move |district| district.city == id)
+        })
+        .flat_map(District::intact_buildings);
+    let mut tiers = [false; 3];
+    for key in buildings {
+        let tier = match key.as_str() {
+            "barracks" | "basilikoi_paides" => 0,
+            "armory" => 1,
+            "military_academy" => 2,
+            _ => continue,
+        };
+        tiers[tier] = true;
+        if tiers == [true; 3] {
+            break;
+        }
+    }
+    15 * tiers.into_iter().filter(|&granted| granted).count() as i32
+}
+
+pub(crate) fn live_unit_melee(game: &Game, kind: &str, owner: PlayerId, base: i32) -> i32 {
+    if kind != "nihang" {
+        return base;
+    }
+    if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+        base.saturating_add(stock_nihang_training_bonus(game, owner))
+    } else {
+        authored_nihang_strength(game, owner)
+    }
+}
+
 pub fn citystate_loyalty(game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
@@ -3213,7 +3267,7 @@ pub fn on_unit_acquired(rules: &Ruleset, game: &mut Game, actor: PlayerId, kind:
     }
 }
 
-/// Permanent unit-specific base strength; tactical modifiers are applied afterward.
+/// Unit-specific base Combat Strength before tactical modifiers.
 pub fn unit_melee_override(game: &Game, kind: &str, owner: PlayerId) -> Option<i32> {
     (kind == "nihang").then(|| nihang_strength(game, owner))
 }

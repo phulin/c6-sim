@@ -1792,7 +1792,7 @@ pub(crate) fn unit_base_melee_defense(game: &Game, unit: &Unit, definition: &Uni
         )
         && let Some(owner) = game.players.get(unit.owner)
     {
-        return match owner.era {
+        let base = match owner.era {
             Era::Ancient => 10,
             Era::Classical | Era::Medieval => 15,
             Era::Renaissance => 30,
@@ -1800,12 +1800,17 @@ pub(crate) fn unit_base_melee_defense(game: &Game, unit: &Unit, definition: &Uni
             Era::Modern => 50,
             Era::Atomic | Era::Information | Era::Future => 55,
         };
+        return if unit.kind == "nihang" {
+            base + crate::diplomacy::stock_nihang_training_bonus(game, unit.owner)
+        } else {
+            base
+        };
     }
     // Religious definitions store theological strength in the melee field.
     if definition.class == UnitClass::Religious {
         return 0;
     }
-    crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner).unwrap_or(definition.melee)
+    crate::diplomacy::live_unit_melee(game, &unit.kind, unit.owner, definition.melee)
 }
 
 pub(crate) fn unit_defensive_strength(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
@@ -2007,7 +2012,7 @@ fn unescorted_stats(
     let melee = if defending {
         unit_base_melee_defense(game, unit, d)
     } else {
-        crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner).unwrap_or(d.melee)
+        crate::diplomacy::live_unit_melee(game, &unit.kind, unit.owner, d.melee)
     };
     let wounded = unit_injury_penalty(rules, game, id, unit);
     let (aura_strength, aura_movement) = crate::culture::military_aura(rules, game, id);

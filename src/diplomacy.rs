@@ -78,6 +78,7 @@ pub struct State {
     /// Majors that have held at least one assigned Envoy at each city-state.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     envoy_history: BTreeMap<PlayerId, BTreeSet<PlayerId>>,
+    /// Completion milestones for authored rulesets and compatibility with older saves.
     pub nihang_training: BTreeMap<PlayerId, std::collections::BTreeSet<String>>,
     pub nalanda_technology_granted: std::collections::BTreeSet<PlayerId>,
     pub levies: Vec<ArmyLevy>,
