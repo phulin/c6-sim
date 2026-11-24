@@ -324,9 +324,7 @@ pub(super) mod tests {
         } = wet_duel_at_sea_luxury_entry();
         let starts = BTreeSet::new();
         let slots = SeaResourceSlots::for_map(MapProfile::Pangaea, MapSize::Duel).unwrap();
-        place_sea_luxuries(
-            &mut board, &wonders, &starts, &budgets, slots, 0.0, &mut rng,
-        );
+        place_sea_luxuries(&mut board, &wonders, &starts, &budgets, slots, &mut rng);
         assert_eq!(rng.state, 0x87b4_597b);
         let [continent] = &stamps[..] else {
             panic!("expected one in-use continent");

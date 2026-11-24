@@ -497,4 +497,90 @@ pub(super) mod tests {
         placed.sort_unstable_by_key(|(plot, _)| *plot);
         assert_eq!(hash(&placed), 0x1ff3190dd4859220);
     }
+
+    pub(in crate::setup::map_profiles::stock_pangaea) struct WetDuelLandBonusEntry {
+        pub board: Board,
+        pub wonders: BTreeMap<WonderId, WonderInstance>,
+        pub stamps: Vec<ContinentStamp>,
+        pub budgets: StockResourceBudgets,
+        pub rng: Rng,
+        pub sea_strategics: Vec<(PlotId, ResourceKind)>,
+    }
+
+    pub(in crate::setup::map_profiles::stock_pangaea) fn wet_duel_at_land_bonus_entry()
+    -> WetDuelLandBonusEntry {
+        use super::super::land_strategics::tests::{
+            WetDuelSeaStrategicEntry, wet_duel_at_sea_strategic_entry,
+        };
+
+        let WetDuelSeaStrategicEntry {
+            mut board,
+            wonders,
+            stamps,
+            budgets,
+            mut rng,
+            ..
+        } = wet_duel_at_sea_strategic_entry();
+        assert_eq!(rng.state, 0x3565_13c6);
+        let slots = SeaResourceSlots::for_map(MapProfile::Pangaea, MapSize::Duel).unwrap();
+        assert_eq!(count_coast(&board), 168);
+
+        let sea_strategics = place_strategics(
+            &mut board,
+            &wonders,
+            &BTreeSet::new(),
+            &budgets,
+            slots,
+            &mut rng,
+        );
+        assert_eq!(rng.state, 0xeb5d_3895);
+
+        WetDuelLandBonusEntry {
+            board,
+            wonders,
+            stamps,
+            budgets,
+            rng,
+            sea_strategics,
+        }
+    }
+
+    #[test]
+    fn wet_duel_matches_stock_sea_strategic_pass() {
+        let WetDuelLandBonusEntry {
+            board,
+            wonders,
+            stamps,
+            budgets,
+            rng,
+            sea_strategics,
+        } = wet_duel_at_land_bonus_entry();
+        assert_eq!(stamps.len(), 1);
+        let slots = SeaResourceSlots::for_map(MapProfile::Pangaea, MapSize::Duel).unwrap();
+        let base = budgets
+            .sea_occurrence(SeaPlacementPass::Strategic, count_coast(&board), slots)
+            .unwrap();
+        assert!((base - 0.9114).abs() < 1e-12);
+        assert_eq!((15.0 * base + 300.0) as u16, 313);
+        // One catalog shuffle, seven polarward scores and three equatorial scores.
+        assert_draw_count(rng, 0x3565_13c6, 11);
+        let oil = ResourceKind::from("oil");
+        assert_eq!(
+            sea_strategics,
+            [(PlotId(360), oil.clone()), (PlotId(619), oil.clone())]
+        );
+        let [polarward, equatorial] = SeaResourceBand::ORDER;
+        for ((plot, kind), band) in sea_strategics.iter().zip([polarward, equatorial]) {
+            assert_eq!(board.get(*plot).unwrap().resource.as_ref(), Some(kind));
+            assert!(band.contains_row(plot.0 / board.width, board.height));
+            assert!(wonder_allows_generated_resource(&wonders, &board, *plot));
+        }
+        let hash = sea_strategics
+            .iter()
+            .flat_map(|(plot, _)| plot.0.to_le_bytes().into_iter().chain([45]))
+            .fold(0xcbf29ce484222325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            });
+        assert_eq!(hash, 0xf6b9_da0a_5090_a427);
+    }
 }
