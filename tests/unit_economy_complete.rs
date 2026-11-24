@@ -1100,6 +1100,25 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         );
     }
 
+    let snapshot = sim.snapshot_json().unwrap();
+    let wire: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    let facts = &wire["game"]["systems"]["unit_economy"]["upkeep"][actor.0.to_string()];
+    assert_eq!(facts["oil"]["demand"], 3);
+    assert_eq!(facts["oil"]["paid"], 1);
+    let unbound = serde_json::from_value(wire["game"].clone()).unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    for game in [&unbound, &restored.game] {
+        assert_eq!(
+            unit_economy::shortage_strength(&sim.rules, game, first),
+            -13
+        );
+        assert!(unit_economy::can_heal(&sim.rules, game, first));
+        assert_eq!(
+            game.players.get(actor).unwrap().available_resource("oil"),
+            0
+        );
+    }
+
     let fresh = add_unit(&mut sim, actor, "tank", sites[5]);
     assert_eq!(
         unit_economy::shortage_strength(&sim.rules, &sim.game, fresh),
@@ -1133,6 +1152,60 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         restored.game.systems.unit_economy.upkeep,
         sim.game.systems.unit_economy.upkeep
     );
+}
+
+#[test]
+fn strategic_upkeep_reads_foreign_catalog_reservations_by_name() {
+    let (mut sim, actor, city) = fixture();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let tanks = [
+        add_unit(&mut sim, actor, "tank", center),
+        add_unit(&mut sim, actor, "tank", center),
+    ];
+    let mut foreign_rules = (*sim.rules).clone();
+    foreign_rules.resources.insert(
+        "aaa_custom_resource".into(),
+        sim.rules.resources["oil"].clone(),
+    );
+    let mut foreign_game = c6_sim::setup::new_game(
+        &foreign_rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 1,
+            city_states: 0,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut reservations = std::mem::take(
+        &mut foreign_game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .reserved_resources,
+    );
+    reservations.insert("oil".into(), 3);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.resources.insert("oil".into(), 4);
+    player.reserved_resources = reservations;
+    let mut unbound = serde_json::from_str(&serde_json::to_string(&sim.game).unwrap()).unwrap();
+
+    for game in [&mut sim.game, &mut unbound] {
+        unit_economy::settle_resources(&sim.rules, game, actor);
+        let fact = &game.systems.unit_economy.upkeep[&actor]["oil"];
+        assert_eq!((fact.demand, fact.paid), (2, 1));
+        assert_eq!(fact.units, tanks.into());
+        let player = game.players.get(actor).unwrap();
+        assert_eq!(player.resources["oil"], 3);
+        assert_eq!(player.reserved_resources["oil"], 3);
+        assert_eq!(
+            unit_economy::shortage_strength(&sim.rules, game, tanks[0]),
+            -10
+        );
+        assert!(unit_economy::can_heal(&sim.rules, game, tanks[0]));
+    }
 }
 
 #[test]

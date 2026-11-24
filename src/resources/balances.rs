@@ -183,10 +183,42 @@ impl ResourceBalances {
     }
 
     pub(crate) fn deduct_clamped(&mut self, resource: &str, amount: i32) {
+        self.deduct_resolved(self.resolve(resource), amount);
+    }
+
+    fn deduct_resolved(&mut self, key: BalanceKey<'_>, amount: i32) {
         debug_assert!(amount >= 0);
-        if let Some(balance) = self.get_mut(resource) {
+        let balance = match key {
+            BalanceKey::Installed(id) => self.bound.as_mut().unwrap().slots[id.index()].as_mut(),
+            BalanceKey::Named(key) => self.named.get_mut(key),
+        };
+        if let Some(balance) = balance {
             *balance = balance.saturating_sub(amount).max(0);
         }
+    }
+
+    /// Pay from stock after reservations, up to demand, without creating a missing balance.
+    pub(crate) fn spend_available_up_to(
+        &mut self,
+        reserved: &Self,
+        resource: &str,
+        demand: i64,
+    ) -> i32 {
+        debug_assert!(demand >= 0);
+        let key = self.resolve(resource);
+        let reservation = match key {
+            BalanceKey::Installed(id) => reserved.get_installed(self.names().unwrap(), id),
+            BalanceKey::Named(name) => reserved.get(name),
+        };
+        let available = self
+            .get_resolved(key)
+            .copied()
+            .unwrap_or(0)
+            .saturating_sub(reservation.copied().unwrap_or(0))
+            .max(0);
+        let paid = i64::from(available).min(demand) as i32;
+        self.deduct_resolved(key, paid);
+        paid
     }
 
     pub fn insert(&mut self, key: Key, amount: i32) -> Option<i32> {

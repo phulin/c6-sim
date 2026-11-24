@@ -332,8 +332,11 @@ pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             continue;
         }
         let player = game.players.get_mut(actor).unwrap();
-        fact.paid = i64::from(player.available_resource(resource).max(0)).min(fact.demand) as i32;
-        super::spend_available(player, resource, fact.paid).expect("available upkeep was checked");
+        fact.paid = player.resources.spend_available_up_to(
+            &player.reserved_resources,
+            resource,
+            fact.demand,
+        );
         crate::environment::record_unit_resource_burn(game, actor, resource, fact.paid);
         facts.insert(resource.into(), fact);
     }
@@ -359,7 +362,7 @@ pub fn shortage_strength(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     };
     let Some(cost) = rules
         .units
-        .get(unit.kind.as_str())
+        .get_kind(&unit.kind)
         .and_then(|def| def.resource_cost.as_ref())
     else {
         return 0;
@@ -389,7 +392,7 @@ pub fn can_heal(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     };
     let Some(cost) = rules
         .units
-        .get(unit.kind.as_str())
+        .get_kind(&unit.kind)
         .and_then(|def| def.resource_cost.as_ref())
         .filter(|cost| cost.acquisition > 0)
     else {
