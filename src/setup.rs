@@ -632,26 +632,28 @@ pub fn new_game_with_roster(
         rules.id == crate::content::STOCK_RULESET_ID,
     );
     let has_stock_coast = stock_pangaea.is_some();
-    let (mask, snow_line, continent_stamps, duel_geography) = if let Some(pangaea) = stock_pangaea {
-        let snow_line = pangaea.duel_geography.is_none().then(|| {
-            map_options::place_pangaea_vegetation(
-                &mut board,
-                &config,
-                pangaea.temperature,
-                &mut rng.map,
+    let (mask, snow_line, continent_stamps, volcanoes, duel_geography) =
+        if let Some(pangaea) = stock_pangaea {
+            let snow_line = pangaea.duel_geography.is_none().then(|| {
+                map_options::place_pangaea_vegetation(
+                    &mut board,
+                    &config,
+                    pangaea.temperature,
+                    &mut rng.map,
+                )
+            });
+            (
+                pangaea.land,
+                snow_line,
+                Some(pangaea.continent_stamps),
+                Some(pangaea.volcanoes),
+                pangaea.duel_geography,
             )
-        });
-        (
-            pangaea.land,
-            snow_line,
-            Some(pangaea.continent_stamps),
-            pangaea.duel_geography,
-        )
-    } else {
-        let mask = map_profiles::generate_land_mask(&board, &mut rng.map, &config);
-        let snow_line = map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
-        (mask, Some(snow_line), None, None)
-    };
+        } else {
+            let mask = map_profiles::generate_land_mask(&board, &mut rng.map, &config);
+            let snow_line = map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
+            (mask, Some(snow_line), None, None, None)
+        };
     let has_stock_duel_geography = duel_geography.is_some();
     let resource_names = crate::resources::ResourceTypeNames::new(rules);
     let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
@@ -1070,12 +1072,10 @@ pub fn new_game_with_roster(
             row == 0 || row == height - 1 || inland_sea && (col == 0 || col == width - 1)
         }));
     }
-    let (volcanoes, ice_melt_phases) = if let Some(geography) = duel_geography {
-        wonder_reservations.extend(geography.volcanoes.iter().copied());
-        (Some(geography.volcanoes), Some(geography.ice_melt_phases))
-    } else {
-        (None, None)
-    };
+    if let Some(volcanoes) = &volcanoes {
+        wonder_reservations.extend(volcanoes.iter().copied());
+    }
+    let ice_melt_phases = duel_geography.map(|geography| geography.ice_melt_phases);
     crate::geography::initialize_with_continent_stamps(
         rules,
         &mut game,

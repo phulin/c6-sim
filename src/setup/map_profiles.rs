@@ -94,11 +94,11 @@ pub(super) struct StockPangaea {
     pub land: Vec<bool>,
     pub temperature: super::Temperature,
     pub continent_stamps: Vec<ContinentStamp>,
+    pub volcanoes: Vec<PlotId>,
     pub duel_geography: Option<DuelPangaeaGeography>,
 }
 
 pub(super) struct DuelPangaeaGeography {
-    pub volcanoes: Vec<PlotId>,
     pub ice_melt_phases: BTreeMap<PlotId, u8>,
 }
 

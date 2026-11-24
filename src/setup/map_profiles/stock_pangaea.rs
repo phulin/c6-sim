@@ -1,3 +1,4 @@
+mod boundary_relief;
 mod cliffs;
 mod continents;
 mod features;
@@ -82,16 +83,26 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPa
     }
     let mut rng = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
     let options = MapOptions::resolve(config, &mut rng);
-    let mut land = generate_base_terrain(board, &mut rng, &options);
+    let (mut land, biomes) = generate_base_terrain_with_biomes(board, &mut rng, &options);
     let is_duel = config.map_size == MapSize::Duel;
     let continent_stamps = if is_duel {
         vec![stamp_duel_continent(board, &mut rng)]
     } else {
         continents::stamp(board, config.map_size, &mut rng)
     };
+    let volcanoes = if is_duel {
+        place_duel_volcanoes(board, &land, options.world_age, &mut rng)
+    } else {
+        boundary_relief::place(
+            board,
+            &biomes,
+            &continent_stamps,
+            options.world_age,
+            &mut rng,
+        )
+    };
     let duel_geography = is_duel.then(|| {
         let base_hills: Vec<_> = board.plots.iter().map(|tile| tile.hills).collect();
-        let volcanoes = place_duel_volcanoes(board, &land, options.world_age, &mut rng);
         rivers::generate(board, &mut rng);
         let previous_landmass = cliffs::landmass_sizes(board);
         lakes::place_duel_lakes(board, &volcanoes, &mut rng);
@@ -101,20 +112,27 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPa
         for (tile, is_land) in board.plots.iter().zip(&mut land) {
             *is_land = !crate::query::is_water(tile);
         }
-        DuelPangaeaGeography {
-            volcanoes,
-            ice_melt_phases,
-        }
+        DuelPangaeaGeography { ice_melt_phases }
     });
     Some(StockPangaea {
         land,
         temperature: options.temperature,
         continent_stamps,
+        volcanoes,
         duel_geography,
     })
 }
 
+#[cfg(test)]
 fn generate_base_terrain(board: &mut Board, rng: &mut Rng, options: &MapOptions) -> Vec<bool> {
+    generate_base_terrain_with_biomes(board, rng, options).0
+}
+
+fn generate_base_terrain_with_biomes(
+    board: &mut Board,
+    rng: &mut Rng,
+    options: &MapOptions,
+) -> (Vec<bool>, Vec<Terrain>) {
     let land = accepted_land(board, rng, options.water_percent);
 
     let (hills, mountains) = relief_fields(rng, options.world_age);
@@ -151,7 +169,7 @@ fn generate_base_terrain(board: &mut Board, rng: &mut Rng, options: &MapOptions)
         };
         plot.hills = relief[index] == Relief::Hills;
     }
-    land
+    (land, terrain)
 }
 
 // The index in this collection is the native continent ID.
