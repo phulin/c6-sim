@@ -203,6 +203,30 @@ fn bounded_land_distances(board: &Board) -> Vec<u32> {
     distances
 }
 
+fn near_river_plots(board: &Board) -> Vec<bool> {
+    let mut near_river = vec![false; board.plots.len()];
+    let mut neighbors = [PlotId(0); 6];
+    let mut mark = |plot: PlotId| {
+        let Some(near) = near_river.get_mut(plot.index()) else {
+            return;
+        };
+        *near = true;
+        for &neighbor in board.neighbors_into(plot, &mut neighbors) {
+            near_river[neighbor.index()] = true;
+        }
+    };
+    for &(a, b) in &board.river_edges {
+        mark(a);
+        mark(b);
+    }
+    for &edge in board.native_river_flags() {
+        if edge.opposite(board).is_none() && board.has_border_river(edge.owner) {
+            mark(edge.owner);
+        }
+    }
+    near_river
+}
+
 fn near_ice_plots(board: &Board) -> Vec<bool> {
     // The area fraction uses a fixed-point value of 1/256.
     let radius = (board.plots.len() / 256).min(24) as i32;
@@ -265,12 +289,12 @@ impl<'a> Eligibility<'a> {
         biomes: &'a [Terrain],
         volcanoes: &'a [PlotId],
         placed: &'a [Placement],
+        near_river: &[bool],
         near_ice: &[bool],
     ) -> Self {
         let landmass = super::cliffs::landmass_sizes(board);
         let mut neighbors = [PlotId(0); 6];
         let land_distances = bounded_land_distances(board);
-        let crosses: Vec<_> = board.ids().map(|plot| board.has_river(plot)).collect();
         let checks = board
             .ids()
             .map(|plot| {
@@ -285,8 +309,7 @@ impl<'a> Eligibility<'a> {
                                 && tile.feature != Some(Feature::Ice)
                                 && landmass[neighbor.index()] >= MIN_SALTWATER_PLOTS
                         }),
-                    near_crossing: crosses[plot.index()]
-                        || adjacent.iter().any(|&neighbor| crosses[neighbor.index()]),
+                    near_crossing: near_river[plot.index()],
                     land_distance: land_distances[plot.index()],
                     near_ice: water && near_ice[plot.index()],
                 }
@@ -563,10 +586,11 @@ fn rank_candidates(
     biomes: &[Terrain],
     volcanoes: &[PlotId],
     pool: Option<&BTreeSet<NaturalWonder>>,
+    near_river: &[bool],
     near_ice: &[bool],
     rng: &mut Rng,
 ) -> Vec<Ranked<Candidate<'static>>> {
-    let map = Eligibility::new(board, biomes, volcanoes, &[], near_ice);
+    let map = Eligibility::new(board, biomes, volcanoes, &[], near_river, near_ice);
     let rules = RULES
         .iter()
         .filter(|rule| pool.is_none_or(|pool| pool.contains(&rule.kind)));
@@ -594,9 +618,13 @@ pub(super) fn place(
     }
     let mut placed = Vec::new();
     let mut counted = Vec::new();
+    // Every footprint tile passes the river check. The setter leaves shared
+    // crossings intact and can only change water status from land to water,
+    // so active border river owners cannot change.
+    let near_river = near_river_plots(board);
     // Include land in the mask because a lake wonder can convert it to water.
     let mut near_ice = near_ice_plots(board);
-    let ranked = rank_candidates(board, biomes, volcanoes, pool, &near_ice, rng);
+    let ranked = rank_candidates(board, biomes, volcanoes, pool, &near_river, &near_ice, rng);
 
     for Ranked {
         value: candidate, ..
@@ -608,7 +636,7 @@ pub(super) fn place(
         // Score the original cache even when an earlier placement disqualified a site.
         let anchor = grade_anchors(board, &candidate.anchors, &counted, rng)[0].value;
         let rule = candidate.rule;
-        let map = Eligibility::new(board, biomes, volcanoes, &placed, &near_ice);
+        let map = Eligibility::new(board, biomes, volcanoes, &placed, &near_river, &near_ice);
         if !map.permits(rule, anchor, false) {
             continue;
         }
@@ -644,6 +672,8 @@ mod tests {
     };
     use super::*;
     use crate::{
+        hex::{OwnedRiverEdge, RiverFlow, RiverSide},
+        ids::RiverId,
         model::{MapSize, Plot},
         setup::{GameConfig, MapProfile, Rainfall},
     };
@@ -654,7 +684,79 @@ mod tests {
         volcanoes: &'a [PlotId],
         placed: &'a [Placement],
     ) -> Eligibility<'a> {
-        Eligibility::new(board, biomes, volcanoes, placed, &near_ice_plots(board))
+        Eligibility::new(
+            board,
+            biomes,
+            volcanoes,
+            placed,
+            &near_river_plots(board),
+            &near_ice_plots(board),
+        )
+    }
+
+    #[test]
+    fn near_river_plots_match_board_before_and_after_lake_placement() {
+        for wrap_x in [false, true] {
+            let mut board = Board::new(
+                16,
+                12,
+                wrap_x,
+                Plot {
+                    terrain: Terrain::Plains,
+                    ..Plot::default()
+                },
+            );
+            let shared = PlotId(5 * 16);
+            let other = PlotId(shared.0 + if wrap_x { 15 } else { 1 });
+            assert!(board.set_river(shared, other, true));
+            board.plots[other.index()].terrain = Terrain::Coast;
+
+            let mouth = PlotId(5 * 16 + 10);
+            let border = PlotId(7);
+            let water_border = PlotId(11);
+            board.plots[mouth.index() + 1].terrain = Terrain::Coast;
+            board.plots[water_border.index()].terrain = Terrain::Coast;
+            for (owner, side) in [
+                (mouth, RiverSide::East),
+                (border, RiverSide::Southeast),
+                (water_border, RiverSide::Southwest),
+            ] {
+                board.register_native_river_edge(
+                    OwnedRiverEdge { owner, side },
+                    RiverFlow::North,
+                    RiverId(1),
+                );
+            }
+
+            let matches_board = |board: &Board, mask: &[bool]| {
+                for plot in board.ids() {
+                    assert_eq!(
+                        mask[plot.index()],
+                        board.has_river(plot)
+                            || board
+                                .neighbors(plot)
+                                .into_iter()
+                                .any(|p| board.has_river(p)),
+                        "{plot:?}, wrap_x={wrap_x}"
+                    );
+                }
+            };
+            let near_river = near_river_plots(&board);
+            matches_board(&board, &near_river);
+            assert!(near_river[border.index()]);
+            assert!(!near_river[mouth.index()]);
+            assert!(!near_river[water_border.index()]);
+
+            let biomes = vec![Terrain::Plains; board.plots.len()];
+            let rule = RULES.iter().find(|rule| rule.kind == CraterLake).unwrap();
+            let map = eligibility(&board, &biomes, &[], &[]);
+            assert!(map.footprint(rule, border, true).is_none());
+            let site = PlotId(9 * 16 + 6);
+            let tiles = map.footprint(rule, site, false).unwrap();
+            set_footprint(&mut board, &biomes, rule, &tiles);
+            assert_eq!(board.plots[site.index()].terrain, Terrain::Coast);
+            matches_board(&board, &near_river);
+        }
     }
 
     #[test]
@@ -822,6 +924,7 @@ mod tests {
             &biomes,
             &volcanoes,
             None,
+            &near_river_plots(&board),
             &near_ice_plots(&board),
             &mut trace_rng,
         );
