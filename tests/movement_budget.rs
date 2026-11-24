@@ -7,7 +7,7 @@ use c6_sim::{
     content::stock_ruleset,
     engine::{MovementResult, grant_research},
     ids::{PlayerId, PlotId, UnitId},
-    model::{Era, Feature, StandingOrder, Terrain, Unit},
+    model::{City, Era, Feature, StandingOrder, Terrain, Unit},
     query::{self, movement::Affordability},
     research::{self, ResearchKind},
     setup::{GameConfig, StartEra, new_game},
@@ -241,6 +241,97 @@ fn sea_and_shore_costs_do_not_use_roads_or_refill_budget() {
     sim.execute(ACTOR, return_to_shore).unwrap();
     assert!(!sim.game.units.get(id).unwrap().embarked);
     assert_eq!(sim.game.units.get(id).unwrap().movement, Mp::ZERO);
+}
+
+#[test]
+fn great_lighthouse_adds_one_to_its_owners_embarked_movement_and_shore_projection() {
+    let mut sim = fixture();
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .technologies
+        .extend(["shipbuilding".into(), "square_rigging".into()]);
+    for plot in [TO, PlotId(2), PlotId(3)] {
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    let horseman = unit(&mut sim, "horseman", FROM, ACTOR, Mp::from_whole(4));
+    let builder = unit(&mut sim, "builder", FROM, ACTOR, Mp::from_whole(4));
+    let galley = unit(&mut sim, "galley", PlotId(2), ACTOR, Mp::from_whole(3));
+    let robot = unit(
+        &mut sim,
+        "giant_death_robot",
+        PlotId(3),
+        ACTOR,
+        Mp::from_whole(5),
+    );
+    sim.game.units.get_mut(robot).unwrap().embarked = true;
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let city = sim.game.cities.insert(City {
+        owner: ACTOR,
+        founder: ACTOR,
+        plot: PlotId(4),
+        ..Default::default()
+    });
+    let movement = |sim: &Simulator, id| {
+        query::unit_stats(&sim.rules, &sim.game, id)
+            .unwrap()
+            .movement
+    };
+    let quote = |sim: &Simulator| sim.player_view().unwrap().move_unit_remaining(horseman, TO);
+    assert_eq!(movement(&sim, galley), Mp::from_whole(3));
+    let robot_movement = movement(&sim, robot);
+
+    let wonder = "great_lighthouse";
+    sim.game.world.wonders.insert(wonder.into(), city);
+    assert_eq!(movement(&sim, horseman), Mp::from_whole(4));
+    assert_eq!(movement(&sim, galley), Mp::from_whole(4));
+    assert_eq!(movement(&sim, robot), robot_movement);
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        tactics::Command::LinkEscort {
+            military: horseman,
+            civilian: builder,
+        },
+    );
+    sim.game.world.pillaged_wonders.insert(wonder.into());
+    assert_eq!(quote(&sim), Some(Mp::ZERO));
+    sim.game.world.pillaged_wonders.remove(wonder);
+    assert_eq!(quote(&sim), Some(Mp::ONE));
+    let outcome = sim
+        .execute(
+            ACTOR,
+            Command::MoveUnit {
+                unit: horseman,
+                to: TO,
+            },
+        )
+        .unwrap()
+        .movement
+        .unwrap();
+    assert_eq!(outcome.remaining, Some(Mp::ONE));
+    assert!(sim.game.units.get(horseman).unwrap().embarked);
+    tactics::apply(
+        &sim.rules,
+        &mut sim.game,
+        ACTOR,
+        tactics::Command::UnlinkEscort { unit: horseman },
+    );
+    assert_eq!(movement(&sim, horseman), Mp::from_whole(4));
+
+    sim.game.world.pillaged_wonders.insert(wonder.into());
+    assert_eq!(movement(&sim, horseman), Mp::from_whole(3));
+    sim.game.world.pillaged_wonders.remove(wonder);
+    sim.game.cities.get_mut(city).unwrap().owner = RIVAL;
+    assert_eq!(movement(&sim, horseman), Mp::from_whole(3));
+
+    sim.game.cities.get_mut(city).unwrap().owner = ACTOR;
+    let rules = std::sync::Arc::make_mut(&mut sim.rules);
+    rules.id = "authored".into();
+    rules.units.get_mut("horseman").unwrap().movement = 6;
+    assert_eq!(movement(&sim, horseman), Mp::from_whole(6));
 }
 
 #[test]

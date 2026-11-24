@@ -1863,7 +1863,7 @@ fn projected_movement(
     route: Option<&RouteMovement>,
 ) -> Option<crate::MovementPoints> {
     let owner = game.players.get(unit.owner)?;
-    let mut movement = base_unit_movement(rules, owner, unit, definition);
+    let mut movement = base_unit_movement(rules, game, owner, unit, definition);
     let bonuses = if let Some(route) = route {
         movement = route.apply_modifiers(game, unit, definition.class, movement);
         route.bonuses
@@ -1887,13 +1887,28 @@ pub(crate) fn stock_embarked_base(owner: &Player) -> i32 {
         .sum::<i32>()
 }
 
-fn base_unit_movement(rules: &Ruleset, owner: &Player, unit: &Unit, definition: &UnitDef) -> i32 {
+pub(crate) fn stock_great_lighthouse_embarked_bonus(game: &Game, owner: PlayerId) -> i32 {
+    i32::from(
+        game.world
+            .operational_wonder("great_lighthouse")
+            .and_then(|city| game.cities.get(city))
+            .is_some_and(|city| city.owner == owner),
+    )
+}
+
+fn base_unit_movement(
+    rules: &Ruleset,
+    game: &Game,
+    owner: &Player,
+    unit: &Unit,
+    definition: &UnitDef,
+) -> i32 {
     if rules.id == crate::content::STOCK_RULESET_ID
         && unit.embarked
         && definition.domain == Domain::Land
         && !definition.can_fight_while_embarked
     {
-        stock_embarked_base(owner)
+        stock_embarked_base(owner) + stock_great_lighthouse_embarked_bonus(game, unit.owner)
     } else {
         definition.movement
     }
@@ -1990,7 +2005,7 @@ fn unescorted_stats(
         + crate::tactics::formation_strength(rules, game, id)
         + crate::diplomacy::levied_strength_bonus(game, id)
         + crate::congress::combat_modifier(game, class);
-    let mut movement = base_unit_movement(rules, owner, unit, d);
+    let mut movement = base_unit_movement(rules, game, owner, unit, d);
     for effect in unit_modifier_effects(rules, game, unit, d.class) {
         match *effect {
             Effect::CombatStrength(v) => strength += v,
