@@ -37,15 +37,12 @@ pub(super) fn opening_order(policy: &NpcPolicy, view: &PlayerView<'_>) -> Option
 }
 
 pub(crate) fn opening_unit_rating(item: &Production, known_warriors: u32) -> u32 {
-    if known_warriors == 0 {
-        return Q8 as u32;
+    use crate::npc::opening_combat::{WARRIOR_PROFIT_Q8, slinger_profit_q8};
+
+    match item {
+        Production::Unit(order) if order.as_str() == "slinger" => slinger_profit_q8(known_warriors),
+        _ => WARRIOR_PROFIT_Q8,
     }
-    let pair_q8 = match item {
-        Production::Unit(order) if order.as_str() == "slinger" => 328,
-        _ => Q8,
-    };
-    let known = i128::from(known_warriors);
-    (known * Q8 * Q8 / (known * pair_q8)) as u32
 }
 
 pub(crate) fn opening_score(

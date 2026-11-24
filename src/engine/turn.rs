@@ -410,6 +410,9 @@ fn begin_activation(
         BTreeSet::new()
     };
     settle_owner_economy(rules, game, actor, events, compiled);
+    // The City-State freezes combat values after owner research and Production,
+    // before the next semantic settlement runs its Targets scan.
+    crate::npc::opening_combat::freeze_city_build(rules, game, actor);
     crate::government::restore_finished_countdown(rules, game, actor);
     let actor_alive = game.players.get(actor).is_some_and(|player| player.alive);
     if stock {

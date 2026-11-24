@@ -1,6 +1,6 @@
 use crate::{
-    ids::{PlayerId, UnitId},
-    model::{Game, PlayerKind, UnitKind},
+    ids::{PlayerId, PlotId, UnitId},
+    model::{Game, PlayerKind, Unit, UnitKind},
     rules::Ruleset,
     setup::GameDifficulty,
 };
@@ -39,6 +39,16 @@ struct UnitSighting {
     owner: PlayerId,
     kind: UnitKind,
     missed_scans: u8,
+    // Earlier snapshots retained enough for unit profits without these details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_seen: Option<LastSeen>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct LastSeen {
+    plot: PlotId,
+    hp: i32,
+    formation: u8,
 }
 
 impl UnitSightings {
@@ -72,6 +82,20 @@ struct Activation {
     turn: u32,
     warrior_count: Option<u32>,
     scan_pending: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    awaiting_city_settlement: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    city_build: Option<CityStateBuildCombat>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CityStateBuildCombat {
+    pub(crate) own_warriors: u32,
+    pub(crate) warrior_q8: u32,
+    pub(crate) slinger_q8: u32,
+    pub(crate) scout_q8: u32,
+    pub(crate) has_combat: bool,
+    pub(crate) has_foreign_combat: bool,
 }
 
 pub(crate) fn initialize(rules: &Ruleset, game: &mut Game) {
@@ -91,7 +115,15 @@ pub(crate) fn initialize(rules: &Ruleset, game: &mut Game) {
 }
 
 pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let tracks_actor = unseated_city_state(game, actor);
+    let tracks_actor = tracks_city_state(game, actor);
+    let unseated = game
+        .players
+        .get(actor)
+        .is_some_and(|player| player.capital.is_none() && player.capital_identity.is_none());
+    let warrior_count = (tracks_actor && unseated)
+        .then(|| remembered_warriors(rules, game, actor))
+        .flatten()
+        .map(|(total, _)| total);
     let Some(knowledge) = &mut game.systems.npc.opening_combat else {
         return;
     };
@@ -101,35 +133,82 @@ pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId
         return;
     }
 
-    let player = game.players.get(actor).expect("active player exists");
-    let records = knowledge.observers.entry(actor).or_default();
-    let supported_warrior_count = records
-        .0
-        .values()
+    knowledge.observers.entry(actor).or_default();
+    knowledge.active = Some(Activation {
+        actor,
+        turn: game.turn,
+        warrior_count,
+        scan_pending: true,
+        awaiting_city_settlement: !unseated,
+        city_build: None,
+    });
+}
+
+fn remembered_warriors(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<(u32, u32)> {
+    let player = game.players.get(actor)?;
+    game.systems
+        .npc
+        .opening_combat
+        .as_ref()?
+        .observers
+        .get(&actor)
+        .into_iter()
+        .flat_map(|records| records.0.values())
         .flatten()
         .filter(|unit| {
             game.players
                 .get(unit.owner)
                 .is_some_and(|owner| owner.alive)
         })
-        .try_fold(0u32, |count, unit| {
+        .try_fold((0u32, 0u32), |(total, own), unit| {
             let definition = rules.units.get(unit.kind.as_str())?;
             if crate::unit_economy::hard_obsolete(player, definition) {
-                return Some(count);
+                return Some((total, own));
             }
             // Warrior is the only target with verified factors for both candidates.
             if unit.kind == "warrior" {
-                count.checked_add(1)
+                Some((
+                    total.checked_add(1)?,
+                    own.checked_add(u32::from(unit.owner == actor))?,
+                ))
             } else {
                 None
             }
+        })
+}
+
+pub(crate) fn freeze_city_build(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    if !active_knowledge(game, actor).is_some_and(|activation| activation.awaiting_city_settlement)
+    {
+        return;
+    }
+    let city_build = game
+        .players
+        .get(actor)
+        .filter(|player| player.alive)
+        .and_then(|player| player.capital)
+        .and_then(|city| game.cities.get(city))
+        .filter(|city| city.owner == actor && city.founder == actor)
+        .and_then(|_| remembered_warriors(rules, game, actor))
+        .map(|(total, own_warriors)| CityStateBuildCombat {
+            own_warriors,
+            warrior_q8: WARRIOR_PROFIT_Q8,
+            slinger_q8: slinger_profit_q8(total),
+            scout_q8: 0,
+            has_combat: total > 0,
+            has_foreign_combat: total > own_warriors,
         });
-    knowledge.active = Some(Activation {
-        actor,
-        turn: game.turn,
-        warrior_count: supported_warrior_count,
-        scan_pending: true,
-    });
+    let active = game
+        .systems
+        .npc
+        .opening_combat
+        .as_mut()
+        .unwrap()
+        .active
+        .as_mut()
+        .unwrap();
+    active.city_build = city_build;
+    active.awaiting_city_settlement = false;
 }
 
 pub(crate) fn scan(rules: &Ruleset, game: &mut Game) {
@@ -142,7 +221,10 @@ pub(crate) fn scan(rules: &Ruleset, game: &mut Game) {
     else {
         return;
     };
-    if !active.scan_pending || (active.actor, active.turn) != (game.active_player, game.turn) {
+    if !active.scan_pending
+        || active.awaiting_city_settlement
+        || (active.actor, active.turn) != (game.active_player, game.turn)
+    {
         return;
     }
     let actor = active.actor;
@@ -157,7 +239,7 @@ pub(crate) fn scan(rules: &Ruleset, game: &mut Game) {
 }
 
 pub(crate) fn end_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    if game.systems.npc.opening_combat.is_none() || !unseated_city_state(game, actor) {
+    if game.systems.npc.opening_combat.is_none() || !tracks_city_state(game, actor) {
         return;
     }
     let observations = visible_units(rules, game, actor);
@@ -175,26 +257,39 @@ pub(crate) fn end_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) 
     }
 }
 
+pub(crate) fn observe_trained_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    unit: UnitId,
+) {
+    observe_placed_unit(rules, game, owner, unit);
+}
+
 pub(crate) fn observe_attacker(
     rules: &Ruleset,
     game: &mut Game,
     observer: PlayerId,
     attacker: UnitId,
 ) {
-    if game.systems.npc.opening_combat.is_none() || !unseated_city_state(game, observer) {
+    // The defending owner is captured before defeat, and the sighting uses the
+    // surviving attacker's final placement.
+    observe_placed_unit(rules, game, observer, attacker);
+}
+
+fn observe_placed_unit(rules: &Ruleset, game: &mut Game, observer: PlayerId, id: UnitId) {
+    if game.systems.npc.opening_combat.is_none() || !tracks_city_state(game, observer) {
         return;
     }
-    // The defending owner is captured before defeat. Only the attacker's final placement
-    // is required here, so a surviving attacker can still be observed by a defeated unit.
     let Some(unit) = game
         .units
-        .get(attacker)
-        .filter(|unit| game.board.get(unit.plot).is_some())
+        .get(id)
+        .filter(|unit| unit.hp > 0 && game.board.get(unit.plot).is_some())
     else {
         return;
     };
-    if let Some(observation) = combat_observation(rules, unit.owner, &unit.kind) {
-        let sighting_id = UnitSightingId::read(game, attacker);
+    if let Some(observation) = placed_unit_observation(rules, game, id, unit) {
+        let sighting_id = UnitSightingId::read(game, id);
         game.systems
             .npc
             .opening_combat
@@ -207,13 +302,10 @@ pub(crate) fn observe_attacker(
     }
 }
 
-fn unseated_city_state(game: &Game, actor: PlayerId) -> bool {
-    game.players.get(actor).is_some_and(|player| {
-        player.alive
-            && player.kind == PlayerKind::CityState
-            && player.capital.is_none()
-            && player.capital_identity.is_none()
-    })
+fn tracks_city_state(game: &Game, actor: PlayerId) -> bool {
+    game.players
+        .get(actor)
+        .is_some_and(|player| player.alive && player.kind == PlayerKind::CityState)
 }
 
 fn visible_units(
@@ -230,8 +322,17 @@ fn visible_units(
         .flat_map(|sight| sight.units.current_entries())
         .filter(|(_, unit)| unit.hp > 0)
         .filter_map(|(id, unit)| {
-            combat_observation(rules, unit.owner, &unit.kind)
-                .map(|seen| (UnitSightingId::read(game, id), seen))
+            combat_observation(
+                rules,
+                unit.owner,
+                &unit.kind,
+                LastSeen {
+                    plot: unit.plot,
+                    hp: unit.hp,
+                    formation: crate::tactics::formation(game, id),
+                },
+            )
+            .map(|seen| (UnitSightingId::read(game, id), seen))
         });
     let owned = player.units.iter().filter_map(|&id| {
         let unit = game
@@ -241,33 +342,219 @@ fn visible_units(
             .filter(|unit| {
                 crate::visibility::detects_foreign_unit(rules, game, actor, (id, unit), None)
             })?;
-        combat_observation(rules, actor, &unit.kind)
+        placed_unit_observation(rules, game, id, unit)
             .map(|seen| (UnitSightingId::read(game, id), seen))
     });
     foreign.chain(owned).collect()
 }
 
-fn combat_observation(rules: &Ruleset, owner: PlayerId, kind: &UnitKind) -> Option<UnitSighting> {
+fn placed_unit_observation(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+) -> Option<UnitSighting> {
+    combat_observation(
+        rules,
+        unit.owner,
+        &unit.kind,
+        LastSeen {
+            plot: unit.plot,
+            hp: unit.hp,
+            formation: crate::tactics::formation(game, id),
+        },
+    )
+}
+
+fn combat_observation(
+    rules: &Ruleset,
+    owner: PlayerId,
+    kind: &UnitKind,
+    last_seen: LastSeen,
+) -> Option<UnitSighting> {
     let definition = rules.units.get(kind.as_str())?;
     (!definition.attack_modes.is_empty()).then(|| UnitSighting {
         owner,
         kind: kind.clone(),
         missed_scans: 0,
+        last_seen: Some(last_seen),
     })
 }
 
-pub(crate) fn opening_warrior_count(game: &Game, actor: PlayerId) -> Option<u32> {
+fn active_knowledge(game: &Game, actor: PlayerId) -> Option<&Activation> {
     let active = game.systems.npc.opening_combat.as_ref()?.active.as_ref()?;
-    (active.actor == actor && active.turn == game.turn).then_some(active.warrior_count)?
+    (active.actor == actor && active.turn == game.turn).then_some(active)
+}
+
+pub(crate) fn opening_warrior_count(game: &Game, actor: PlayerId) -> Option<u32> {
+    active_knowledge(game, actor)?.warrior_count
+}
+
+pub(crate) fn city_state_build_combat(
+    game: &Game,
+    actor: PlayerId,
+) -> Option<CityStateBuildCombat> {
+    active_knowledge(game, actor)?.city_build
+}
+
+pub(crate) const WARRIOR_PROFIT_Q8: u32 = 256;
+
+pub(crate) fn slinger_profit_q8(known_warriors: u32) -> u32 {
+    if known_warriors == 0 {
+        WARRIOR_PROFIT_Q8
+    } else {
+        WARRIOR_PROFIT_Q8 * WARRIOR_PROFIT_Q8 / 328
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        model::MapSize,
+        Command, Simulator,
+        ids::CityId,
+        model::{MapSize, Production},
         setup::{GameConfig, MapProfile, new_game},
     };
+    use std::sync::Arc;
+
+    fn founded_preslav() -> (Simulator, PlayerId, CityId) {
+        let rules = Arc::new(Ruleset::stock());
+        let game = new_game(
+            &rules,
+            GameConfig {
+                map_size: MapSize::Duel,
+                map_profile: MapProfile::Pangaea,
+                seed: 591_945,
+                map_seed: Some(917_431),
+                width: 44,
+                height: 26,
+                major_players: 2,
+                city_states: 1,
+                city_state_pool: Some(vec!["preslav".into()]),
+                barbarians: false,
+                difficulty: Some(GameDifficulty::Prince),
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let actor = game
+            .players
+            .iter()
+            .find(|(_, player)| player.kind == PlayerKind::CityState)
+            .unwrap()
+            .0;
+        let mut sim = Simulator::new(rules, game).unwrap();
+        reach_activation(&mut sim, actor, 1);
+        let (settler, name) = sim
+            .player_view()
+            .unwrap()
+            .founding_options()
+            .next()
+            .map(|option| (option.settler, option.suggested_name))
+            .unwrap();
+        sim.execute(actor, Command::FoundCity { settler, name })
+            .unwrap();
+        let city = sim.game.players.get(actor).unwrap().capital.unwrap();
+        assert!(
+            sim.game
+                .districts
+                .iter()
+                .any(|(_, district)| district.city == city
+                    && district.building_operational("palace"))
+        );
+        (sim, actor, city)
+    }
+
+    fn reach_activation(sim: &mut Simulator, actor: PlayerId, turn: u32) {
+        while (sim.game.turn, sim.game.active_player) != (turn, actor) {
+            assert!(sim.game.turn <= turn);
+            sim.execute(sim.game.active_player, Command::EndTurn)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn production_completion_reaches_a_cold_city_build_cache_before_the_bulk_scan() {
+        for (kind, own_warriors, slinger_q8) in [("warrior", 1, 199), ("builder", 0, 256)] {
+            let (mut sim, actor, city) = founded_preslav();
+            let previous = sim.game.players.get(actor).unwrap().units.clone();
+            let item = Production::Unit(kind.into());
+            let cost =
+                crate::query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+            sim.execute(
+                actor,
+                Command::SetProduction {
+                    city,
+                    production: item,
+                },
+            )
+            .unwrap();
+            crate::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+            sim.execute(actor, Command::EndTurn).unwrap();
+            // The late scan at deactivation ran. Start the next activation cold
+            // while leaving its existing units visible to the upcoming bulk scan.
+            sim.game
+                .systems
+                .npc
+                .opening_combat
+                .as_mut()
+                .unwrap()
+                .observers
+                .remove(&actor);
+            reach_activation(&mut sim, actor, 2);
+
+            assert_eq!(
+                city_state_build_combat(&sim.game, actor),
+                Some(CityStateBuildCombat {
+                    own_warriors,
+                    warrior_q8: 256,
+                    slinger_q8,
+                    scout_q8: 0,
+                    has_combat: own_warriors > 0,
+                    has_foreign_combat: false,
+                }),
+                "{kind}",
+            );
+            let trained = sim
+                .game
+                .players
+                .get(actor)
+                .unwrap()
+                .units
+                .iter()
+                .copied()
+                .find(|id| {
+                    !previous.contains(id)
+                        && sim
+                            .game
+                            .units
+                            .get(*id)
+                            .is_some_and(|unit| unit.kind == kind)
+                })
+                .expect("Production placed a trained unit");
+            let records = &sim
+                .game
+                .systems
+                .npc
+                .opening_combat
+                .as_ref()
+                .unwrap()
+                .observers[&actor]
+                .0;
+            let observation = records
+                .get(&UnitSightingId::read(&sim.game, trained))
+                .and_then(|sightings| sightings.iter().find(|sighting| sighting.owner == actor));
+            assert_eq!(observation.is_some(), kind == "warrior");
+            if let Some(observation) = observation {
+                let seen = observation.last_seen.as_ref().unwrap();
+                assert_eq!(
+                    (seen.plot, seen.hp, seen.formation),
+                    (sim.game.units.get(trained).unwrap().plot, 100, 1)
+                );
+            }
+        }
+    }
 
     #[test]
     fn late_scan_records_visible_units_and_only_the_full_scan_ages_them() {

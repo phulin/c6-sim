@@ -3136,6 +3136,9 @@ pub(super) fn complete_production(
                     );
                 }
                 crate::formation_production::grant(rules, game, unit, &k);
+                if source == ProductionSource::Production {
+                    crate::npc::opening_combat::observe_trained_unit(rules, game, actor, unit);
+                }
                 events.push(format!("City {} completed {k}", city.0));
                 unit
             } else {

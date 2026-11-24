@@ -5,6 +5,7 @@ use crate::{
     engine::Command,
     ids::{PlayerId, PlotId},
     model::MapSize,
+    npc::opening_combat::{CityStateBuildCombat, city_state_build_combat},
     policy::{NpcPolicy, Policy},
     rules::Ruleset,
     setup::{GameConfig, GameDifficulty, MapProfile, new_game_with_roster},
@@ -227,4 +228,41 @@ fn stock_continents_city_states_score_their_first_production_order() {
     assert!(view.npc_opening_production_choices().is_none());
     let fallback = NpcPolicy::new(0).choose_view(&view).unwrap().unwrap();
     assert!(view.allows(&fallback).unwrap());
+
+    for (actor, name, plot) in [
+        (PlayerId(8), "Preslav", PlotId(1664)),
+        (PlayerId(9), "Geneva", PlotId(1817)),
+    ] {
+        while (sim.game.turn, sim.game.active_player) != (3, actor) {
+            assert!(sim.game.turn <= 3);
+            sim.execute(sim.game.active_player, Command::EndTurn)
+                .unwrap();
+        }
+        let city = sim.game.players.get(actor).unwrap().capital.unwrap();
+        let state = sim.game.cities.get(city).unwrap();
+        assert_eq!((state.name.as_str(), state.plot), (name, plot));
+        assert!(
+            sim.game
+                .districts
+                .iter()
+                .any(|(_, district)| district.city == city
+                    && district.building_operational("palace"))
+        );
+        let expected = Some(CityStateBuildCombat {
+            own_warriors: 2,
+            warrior_q8: 256,
+            slinger_q8: 199,
+            scout_q8: 0,
+            has_combat: true,
+            has_foreign_combat: false,
+        });
+        assert_eq!(
+            city_state_build_combat(&sim.game, actor),
+            expected,
+            "{name}"
+        );
+        let snapshot = sim.snapshot_json().unwrap();
+        let restored = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+        assert_eq!(city_state_build_combat(&restored.game, actor), expected);
+    }
 }
