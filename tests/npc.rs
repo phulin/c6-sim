@@ -2307,7 +2307,9 @@ fn barbarian_captive_keeps_its_tribe_after_outpost_removal_and_can_be_rescued() 
     )
     .unwrap();
 
-    assert!(sim.game.units.get(raider).unwrap().movement.is_empty());
+    let captor = sim.game.units.get(raider).unwrap();
+    assert_eq!(captor.movement, c6_sim::MovementPoints::from_whole(2));
+    assert_eq!(captor.attacks_remaining, 1);
     let captive = captured_unit_at(&sim, barbarian, "builder", capture_plot);
     let builder = sim.game.units.get(captive).unwrap();
     assert_eq!(builder.owner, barbarian);

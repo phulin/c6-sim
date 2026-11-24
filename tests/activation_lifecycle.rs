@@ -865,24 +865,38 @@ fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income(
             query::player_recurring_culture(&sim.rules, &sim.game, actor),
         )
     };
-    let investments = |sim: &Simulator| {
+    let investments_q8 = |sim: &Simulator| {
         (
             sim.game
                 .cities
                 .get(recipient)
                 .unwrap()
                 .production_bank
-                .invested(&warrior),
+                .exact_investment(&warrior)
+                .raw_q8(),
             sim.game
                 .players
                 .get(actor)
                 .unwrap()
                 .civic_research
-                .invested(CIVIC),
+                .invested_work(CIVIC)
+                .raw_q8(),
         )
     };
+    // Each city has one citizen. The Palace adds 1 Culture, the recipient
+    // starts at 1 Production with a 10% Amenity penalty, and the wonder adds
+    // 3 Production and Culture to both cities.
+    let population_culture_q8 = 30 * 256 / 100;
+    let culture_income_q8 = |bonus_q8: i64| {
+        let host = 256 + population_culture_q8 + bonus_q8;
+        let recipient = population_culture_q8 + bonus_q8;
+        host + recipient - recipient * 10 / 100
+    };
+    let opening_culture_q8 = culture_income_q8(0);
+    let next_culture_q8 = culture_income_q8(3 * 256);
+    let next_production_q8 = (1 + 3) * 256 * 90 / 100;
     let (production, culture) = rates(&sim);
-    let (initial_work, initial_culture) = investments(&sim);
+    let (initial_work, initial_culture) = investments_q8(&sim);
     let report = sim.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(sim.game.world.wonders.get(WONDER), Some(&host));
     assert!(
@@ -897,8 +911,11 @@ fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income(
     assert!(next_production > production);
     assert!(next_culture > culture);
     assert_eq!(
-        investments(&sim),
-        (initial_work + next_production, initial_culture + culture)
+        investments_q8(&sim),
+        (
+            initial_work + next_production_q8,
+            initial_culture + opening_culture_q8
+        )
     );
     sim.execute(
         actor,
@@ -910,10 +927,10 @@ fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income(
     .unwrap();
     sim.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(
-        investments(&sim),
+        investments_q8(&sim),
         (
-            initial_work + 2 * next_production,
-            initial_culture + culture + next_culture
+            initial_work + 2 * next_production_q8,
+            initial_culture + opening_culture_q8 + next_culture_q8
         )
     );
 }

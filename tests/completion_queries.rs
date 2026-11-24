@@ -359,15 +359,20 @@ fn pantheon_and_policy_share_adjacency_and_preserve_non_adjacency_yields() {
 
 #[test]
 fn happiness_improves_nonfood_yields_and_earned_bonus_uses_current_amenities() {
+    use c6_sim::production::ProductionWork;
+
     let (rules, mut game, a, _) = fixture();
     let city_id = city(&mut game, a, PlotId(20));
     let demand = 1;
     game.cities.get_mut(city_id).unwrap().amenities_bonus = demand;
     let ordinary = query::city_yields(&rules, &game, city_id);
+    // Apply each bonus to the center's 1 Production before displaying hundredths.
+    let production_at = |percent: i64| ProductionWork::from_raw_q8(256 * percent / 100).hundredths();
+    assert_eq!(ordinary.production, production_at(100));
     game.cities.get_mut(city_id).unwrap().amenities_bonus = demand + 5;
     let ecstatic = query::city_yields(&rules, &game, city_id);
     assert_eq!(ecstatic.food, ordinary.food);
-    assert_eq!(ecstatic.production, ordinary.production * 120 / 100);
+    assert_eq!(ecstatic.production, production_at(120));
     game.systems
         .culture
         .people_effects
@@ -376,7 +381,7 @@ fn happiness_improves_nonfood_yields_and_earned_bonus_uses_current_amenities() {
         .or_default()
         .insert(c6_sim::culture::EmpireBonusKind::HappinessYields, 40);
     let enhanced = query::city_yields(&rules, &game, city_id);
-    assert_eq!(enhanced.production, ordinary.production * 128 / 100);
+    assert_eq!(enhanced.production, production_at(128));
     game.cities.get_mut(city_id).unwrap().amenities_bonus = demand;
     assert_eq!(query::city_yields(&rules, &game, city_id), ordinary);
 }
@@ -947,6 +952,8 @@ fn a_city_growing_does_not_reallocate_a_stock_luxury_during_the_city_pass() {
         city_economy,
         engine::{Command, Simulator},
         modifier::{Condition, Effect, Modifier, Target},
+        production::ProductionWork,
+        research::ResearchWork,
         rules::{ResourceAcquisition, ResourceClass, ResourceDef},
     };
 
@@ -990,14 +997,22 @@ fn a_city_growing_does_not_reallocate_a_stock_luxury_during_the_city_pass() {
     assert_eq!(query::luxury_amenities(&rules, &game, first), 0);
     assert_eq!(query::luxury_amenities(&rules, &game, second), 1);
     let opening = query::city_yields(&rules, &game, second);
-    let opening_production = query::production_yield(&rules, &game, second, opening.production);
+    let opening_production = ProductionWork::from_raw_q8(256);
+    assert_eq!(
+        query::production_yield(&rules, &game, second, opening.production),
+        opening_production.hundredths()
+    );
+    // Science comes from the opening populations of two and one, at 0.5 each.
+    let expected_opening_science = ResearchWork::from_raw_q8((2 + 1) * 256 / 2);
     let opening_science = query::player_recurring_science(&rules, &game, owner);
+    assert_eq!(opening_science, expected_opening_science.hundredths());
     assert!(opening.food > 200);
     let mut after_growth = game.clone();
     after_growth.cities.get_mut(first).unwrap().population = 3;
     let live = query::city_yields(&rules, &after_growth, second);
     let live_production = query::production_yield(&rules, &after_growth, second, live.production);
-    assert_eq!(live_production, opening_production * 90 / 100);
+    let displeased_production = ProductionWork::from_raw_q8(opening_production.raw_q8() * 90 / 100);
+    assert_eq!(live_production, displeased_production.hundredths());
     let mut sim = Simulator {
         rules: rules.into(),
         game,
@@ -1017,7 +1032,7 @@ fn a_city_growing_does_not_reallocate_a_stock_luxury_during_the_city_pass() {
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, second), 1);
     let second_city = sim.game.cities.get(second).unwrap();
     assert_eq!(
-        second_city.production_bank.invested(&production),
+        second_city.production_bank.exact_investment(&production),
         opening_production
     );
     assert_eq!(
@@ -1025,7 +1040,10 @@ fn a_city_growing_does_not_reallocate_a_stock_luxury_during_the_city_pass() {
         FoodBank::from_hundredths(opening.food - 200).raw_q8()
     );
     let player = sim.game.players.get(owner).unwrap();
-    assert_eq!(player.research.invested("pottery"), opening_science);
+    assert_eq!(
+        player.research.invested_work("pottery"),
+        expected_opening_science
+    );
     assert!(query::player_recurring_science(&sim.rules, &sim.game, owner) > opening_science);
 }
 
