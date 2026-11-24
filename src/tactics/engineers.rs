@@ -1,10 +1,5 @@
 use super::*;
-use crate::{
-    RouteTier,
-    civilization::traits::{Trait, has},
-    content::STOCK_RULESET_ID,
-    environment::FIRST_RAILROAD_KEY,
-};
+use crate::{RouteTier, content::STOCK_RULESET_ID, environment::FIRST_RAILROAD_KEY};
 use std::collections::VecDeque;
 
 pub(super) fn airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
@@ -92,17 +87,12 @@ fn stock_route_tier(
         return Err("routes require a land tile");
     }
     // Choose the placement tier before checking its costs.
-    let mut tier = RouteTier::for_era(player.era);
-    if player.technologies.contains("steam_power") {
-        tier = RouteTier::Railroad;
-    } else if plot_owner.is_some_and(|owner| has(rules, owner, Trait::Satrapies)) {
-        tier = match tier {
-            RouteTier::Ancient => RouteTier::Classical,
-            RouteTier::Classical => RouteTier::Industrial,
-            RouteTier::Industrial => RouteTier::Modern,
-            _ => tier,
-        };
-    }
+    let tier = RouteTier::for_stock_placement(
+        rules,
+        player.era,
+        plot_owner,
+        player.technologies.contains("steam_power"),
+    );
     if tile.road >= tier {
         return Err("this tile already has a route of the available tier or better");
     }

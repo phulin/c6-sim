@@ -502,7 +502,11 @@ fn settle_personal_era(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     if player.era != previous
         && matches!(player.era, Era::Classical | Era::Industrial | Era::Modern)
     {
-        let road = crate::RouteTier::for_era(player.era);
+        let road = if stock {
+            crate::RouteTier::for_stock_placement(rules, player.era, Some(player), false)
+        } else {
+            crate::RouteTier::for_era(player.era)
+        };
         for tile in &mut game.board.plots {
             if tile.owner == Some(actor) && tile.road.exists() && (!stock || !query::is_water(tile))
             {

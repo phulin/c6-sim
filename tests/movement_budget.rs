@@ -437,6 +437,38 @@ fn matching_personal_eras_upgrade_existing_owned_routes_on_activation() {
 }
 
 #[test]
+fn stock_satrapies_era_sweeps_promote_roads_up_to_modern() {
+    let mut sim = fixture();
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.civilization = "persia".into();
+    player.leader = "cyrus".into();
+    player.resources.insert("iron".into(), 10);
+    player.resources.insert("coal".into(), 10);
+    let tile = sim.game.board.get_mut(FROM).unwrap();
+    tile.owner = Some(ACTOR);
+    tile.route_pillaged = true;
+
+    for (tech, era, expected) in [
+        ("iron_working", Era::Classical, RouteTier::Industrial),
+        ("castles", Era::Medieval, RouteTier::Ancient),
+        ("steam_power", Era::Industrial, RouteTier::Modern),
+        ("steel", Era::Modern, RouteTier::Modern),
+    ] {
+        sim.game.board.get_mut(FROM).unwrap().road = RouteTier::Ancient;
+        assert!(grant_research(&sim.rules, &mut sim.game, ACTOR, tech, false).unwrap());
+        owner_activation::next_activation(&mut sim, ACTOR);
+
+        let player = sim.game.players.get(ACTOR).unwrap();
+        assert_eq!(player.era, era);
+        assert_eq!(player.available_resource("iron"), 10);
+        assert_eq!(player.available_resource("coal"), 10);
+        let tile = sim.game.board.get(FROM).unwrap();
+        assert_eq!(tile.road, expected);
+        assert!(tile.route_pillaged);
+    }
+}
+
+#[test]
 fn activation_compares_both_research_tracks_before_triggering_a_road_sweep() {
     for (technology, civic) in [
         ("iron_working", "cold_war"),

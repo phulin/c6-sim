@@ -1,5 +1,9 @@
 //! Exact quarter-point arithmetic for the simulator's movement rules.
-use crate::model::Era;
+use crate::{
+    civilization::traits::{Trait, has},
+    model::{Era, Player},
+    rules::Ruleset,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub(crate) mod portals;
@@ -104,6 +108,27 @@ impl RouteTier {
             Era::Classical | Era::Medieval | Era::Renaissance => Self::Classical,
             Era::Industrial => Self::Industrial,
             _ => Self::Modern,
+        }
+    }
+
+    pub(crate) fn for_stock_placement(
+        rules: &Ruleset,
+        era: Era,
+        plot_owner: Option<&Player>,
+        railroad_unlocked: bool,
+    ) -> Self {
+        if railroad_unlocked {
+            return Self::Railroad;
+        }
+        let road = Self::for_era(era);
+        if !plot_owner.is_some_and(|owner| has(rules, owner, Trait::Satrapies)) {
+            return road;
+        }
+        match road {
+            Self::Ancient => Self::Classical,
+            Self::Classical => Self::Industrial,
+            Self::Industrial => Self::Modern,
+            _ => road,
         }
     }
 
