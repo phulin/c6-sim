@@ -349,6 +349,11 @@ pub(crate) fn cultural_alliance_partner(game: &Game, actor: PlayerId) -> Option<
         })
 }
 
+pub(crate) fn stock_alliance_city_culture_share(city_culture_q8: i32) -> i64 {
+    const CULTURE_SHARE_Q8: i64 = 25;
+    (i64::from(city_culture_q8) * CULTURE_SHARE_Q8).div_euclid(256)
+}
+
 /// Compute the Level 3 share from supplied city subtotals in hundredths.
 pub fn alliance_culture_sharing(
     game: &Game,

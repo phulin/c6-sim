@@ -697,10 +697,11 @@ struct OwnerIncome<'r> {
     stock_city_gold_q8: i32,
     city_faith: i32,
     stock_city_faith_q8: i64,
+    // Research sums in Q8 for stock games and in hundredths for authored games.
     city_science: i64,
     city_culture: i64,
     policy: Yields,
-    founder: Yields,
+    founder: crate::modifier::FounderIncome,
     cities: CitySettlements<'r>,
 }
 
@@ -712,6 +713,7 @@ impl<'r> OwnerIncome<'r> {
         improvements: Option<&'r crate::rules::compiled_improvements::CompiledImprovements<'r>>,
     ) -> Self {
         let player = game.players.get(actor).unwrap();
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
         let mut income = Self {
             city_gold: 0,
             stock_city_gold_q8: 0,
@@ -720,7 +722,7 @@ impl<'r> OwnerIncome<'r> {
             city_science: 0,
             city_culture: 0,
             policy: crate::ordinary_content::policy_recurring_yields(rules, game, actor),
-            founder: crate::religion::founder_recurring_yields(rules, game, actor),
+            founder: crate::modifier::founder_recurring_income(rules, game, actor),
             cities: CitySettlements {
                 opening: Vec::with_capacity(player.cities.len()),
                 queries: query::CitySettlementQueries::new(actor, improvements),
@@ -738,8 +740,16 @@ impl<'r> OwnerIncome<'r> {
                 .saturating_add(facts.stock_gold_q8);
             income.city_faith = income.city_faith.saturating_add(yields.faith);
             income.stock_city_faith_q8 += i64::from(facts.stock_faith_q8);
-            income.city_science += i64::from(yields.science);
-            income.city_culture += i64::from(yields.culture);
+            income.city_science += i64::from(if stock {
+                facts.stock_science_q8
+            } else {
+                yields.science
+            });
+            income.city_culture += i64::from(if stock {
+                facts.stock_culture_q8
+            } else {
+                yields.culture
+            });
             income.cities.opening.push(CitySettlement {
                 id,
                 yields,
@@ -767,7 +777,7 @@ impl<'r> OwnerIncome<'r> {
         let amount =
             query::RecurringResearchIncome::new(rules, game, actor, self.policy, self.founder)
                 .with_city_total(kind, city_total);
-        crate::research::credit_income_with_planning(rules, game, actor, kind, amount, compiled)
+        crate::research::credit_work_with_planning(rules, game, actor, kind, amount, compiled)
             .expect("valid research track");
         if game.flow.pending_events.is_empty() {
             return false;
@@ -796,7 +806,7 @@ impl<'r> OwnerIncome<'r> {
                 actor,
                 self.stock_city_gold_q8,
                 self.policy.gold,
-                self.founder.gold,
+                self.founder.yields.gold,
             );
             let delta = rate.net_q8(installments, siphon_losses);
             game.players
@@ -822,7 +832,7 @@ impl<'r> OwnerIncome<'r> {
         p.gold
             .add_cents(income.saturating_sub(siphon_losses.saturating_mul(100)));
         if p.kind == PlayerKind::Major {
-            crate::religion::credit_founder_gold(p, self.founder.gold, percent);
+            crate::religion::credit_founder_gold(p, self.founder.yields.gold, percent);
         }
     }
 
@@ -834,7 +844,7 @@ impl<'r> OwnerIncome<'r> {
             let converted = crate::culture::unused_great_people_faith(rules, game, actor);
             let p = game.players.get_mut(actor).unwrap();
             let religious = if p.kind == PlayerKind::Major {
-                i64::from(alliance_faith) + i64::from(self.founder.faith) + satyagraha
+                i64::from(alliance_faith) + i64::from(self.founder.yields.faith) + satyagraha
             } else {
                 0
             };
@@ -855,7 +865,7 @@ impl<'r> OwnerIncome<'r> {
             crate::religion::credit_authored_recurring_faith(
                 p,
                 alliance_faith,
-                self.founder.faith,
+                self.founder.yields.faith,
                 percent,
             );
         }

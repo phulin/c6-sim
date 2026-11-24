@@ -59,10 +59,11 @@ pub(crate) use district_yield::{
 };
 pub(crate) use espionage::spy_policy_adjustment;
 pub use espionage::{SpyOperationModifier, SpyOperationRecipient};
-pub use founder_yield::{FounderYieldModifier, FounderYieldScope};
 pub(crate) use founder_yield::{
+    FounderIncome, recurring_income as founder_recurring_income,
     recurring_yields as founder_recurring_yields, stock_modifiers as stock_founder_yield_modifiers,
 };
+pub use founder_yield::{FounderYieldModifier, FounderYieldScope};
 pub(crate) use great_person_points::apply_great_person_point_policies;
 pub use great_person_points::{GreatPersonPointModifier, GreatPersonPointRecipient};
 pub(crate) use movement::{unit_activation_movement_modifier, unit_movement_modifier};

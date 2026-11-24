@@ -1,22 +1,36 @@
-use super::{at_war, modifiers, owner_city_yields};
+use super::{
+    at_war, modifiers, owner_city_yield_facts, owner_city_yields, stock_yield_with_percent,
+};
 use crate::{
     civilization::{self, complete},
-    diplomacy::{CULTURE_SHARE_DIVISOR, cultural_alliance_partner},
+    content::STOCK_RULESET_ID,
+    diplomacy::{
+        CULTURE_SHARE_DIVISOR, cultural_alliance_partner, stock_alliance_city_culture_share,
+    },
     ids::PlayerId,
     model::Game,
-    modifier::{Context, Effect, Target},
-    ordinary_content, religion,
-    research::ResearchKind,
+    modifier::{Context, Effect, FounderIncome, Target, founder_recurring_income},
+    ordinary_content,
+    research::{ResearchKind, ResearchWork},
     rules::Ruleset,
     setup::game_difficulty,
     yields::Yields,
 };
 
-/// Percentage points applied once to recurring empire Science, never one-off credits.
-/// City-local output (including Taruga/Pingala/local Kilwa) is composed first.
-pub fn recurring_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+#[derive(Default)]
+struct ResearchModifiers {
+    flat_q8: i64,
+    percent: i64,
+}
+
+fn research_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+) -> ResearchModifiers {
     let Some(p) = game.players.get(actor) else {
-        return 0;
+        return ResearchModifiers::default();
     };
     let context = Context {
         technologies: Some(&p.technologies),
@@ -24,14 +38,36 @@ pub fn recurring_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) 
         at_war: game.players.ids().any(|id| at_war(game, actor, id)),
         ..Context::default()
     };
-    let definitions: i64 = modifiers(rules, game, actor, None)
+    let mut result = ResearchModifiers::default();
+    let active = modifiers(rules, game, actor, None)
         .into_iter()
-        .filter(|m| m.target == Target::Player && m.condition.matches(&context))
-        .filter_map(|m| match m.effect {
-            Effect::YieldPercent(y) => Some(i64::from(y.science)),
-            _ => None,
-        })
-        .sum();
+        .filter(|m| m.target == Target::Player && m.condition.matches(&context));
+    for modifier in active {
+        match modifier.effect {
+            Effect::FlatYields(y) => {
+                result.flat_q8 += stock_source(research_yield(kind, y));
+            }
+            Effect::YieldPercent(y) => result.percent += i64::from(research_yield(kind, y)),
+            _ => {}
+        }
+    }
+    result
+}
+
+/// Percentage points applied once to recurring empire Science.
+pub fn recurring_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    science_percent(
+        rules,
+        game,
+        actor,
+        research_modifiers(rules, game, actor, ResearchKind::Technology).percent,
+    )
+}
+
+fn science_percent(rules: &Ruleset, game: &Game, actor: PlayerId, definitions: i64) -> i32 {
+    let Some(p) = game.players.get(actor) else {
+        return 0;
+    };
     let babylon = if civilization::traits::has(rules, p, civilization::traits::Trait::EnumaAnuEnlil)
     {
         -50
@@ -62,7 +98,7 @@ pub fn recurring_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) 
         + i64::from(ordinary_content::policy_empire_science_percent(
             rules, game, actor,
         ))
-        + i64::from(game_difficulty::modifiers(game, actor).science_culture_faith))
+        + i64::from(authored_difficulty_percent(rules, game, actor)))
     .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
@@ -78,8 +114,28 @@ pub fn apply_recurring_science(science: i64, percent: i32) -> i32 {
 
 /// Additive national recurring Culture policy factor; local border growth is unaffected.
 pub fn recurring_culture_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    ordinary_content::policy_empire_culture_percent(rules, game, actor)
-        .saturating_add(game_difficulty::modifiers(game, actor).science_culture_faith)
+    let definitions = if rules.id == STOCK_RULESET_ID {
+        research_modifiers(rules, game, actor, ResearchKind::Civic).percent
+    } else {
+        0
+    };
+    culture_percent(rules, game, actor, definitions)
+}
+
+fn culture_percent(rules: &Ruleset, game: &Game, actor: PlayerId, definitions: i64) -> i32 {
+    (definitions
+        + i64::from(ordinary_content::policy_empire_culture_percent(
+            rules, game, actor,
+        ))
+        + i64::from(authored_difficulty_percent(rules, game, actor)))
+    .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+fn authored_difficulty_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    if rules.id == STOCK_RULESET_ID {
+        return 0;
+    }
+    game_difficulty::modifiers(game, actor).science_culture_faith
 }
 
 /// Clamp aggregate hundredths, apply the national factor once, truncate, then saturate.
@@ -94,7 +150,7 @@ pub(crate) struct RecurringResearchIncome<'a> {
     game: &'a Game,
     actor: PlayerId,
     policy: Yields,
-    founder: Yields,
+    founder: FounderIncome,
 }
 
 impl<'a> RecurringResearchIncome<'a> {
@@ -103,7 +159,7 @@ impl<'a> RecurringResearchIncome<'a> {
         game: &'a Game,
         actor: PlayerId,
         policy: Yields,
-        founder: Yields,
+        founder: FounderIncome,
     ) -> Self {
         Self {
             rules,
@@ -114,8 +170,18 @@ impl<'a> RecurringResearchIncome<'a> {
         }
     }
 
-    pub(crate) fn with_city_total(&self, kind: ResearchKind, city_total: i64) -> i32 {
+    pub(crate) fn with_city_total(&self, kind: ResearchKind, city_total: i64) -> ResearchWork {
         let (rules, game, actor) = (self.rules, self.game, self.actor);
+        if game
+            .players
+            .get(actor)
+            .is_none_or(|player| player.in_anarchy())
+        {
+            return ResearchWork::ZERO;
+        }
+        if rules.id == STOCK_RULESET_ID {
+            return self.with_stock_city_total(kind, city_total);
+        }
         let (civilization, alliance, percent) = match kind {
             ResearchKind::Technology => (
                 i64::from(complete::recurring_science(rules, game, actor)),
@@ -129,11 +195,66 @@ impl<'a> RecurringResearchIncome<'a> {
             ),
         };
         let national = i64::from(research_yield(kind, self.policy))
-            + i64::from(research_yield(kind, self.founder))
+            + i64::from(research_yield(kind, self.founder.yields))
             + civilization
             + alliance;
-        apply_recurring_science(city_total.saturating_add(national), percent)
+        apply_recurring_science(city_total.saturating_add(national), percent).into()
     }
+
+    fn with_stock_city_total(&self, kind: ResearchKind, city_total_q8: i64) -> ResearchWork {
+        let (rules, game, actor) = (self.rules, self.game, self.actor);
+        let modifiers = research_modifiers(rules, game, actor, kind);
+        let (founder_q8, civilization, percent) = match kind {
+            ResearchKind::Technology => (
+                self.founder.stock_science_q8,
+                complete::recurring_science(rules, game, actor),
+                science_percent(rules, game, actor, modifiers.percent),
+            ),
+            ResearchKind::Civic => (
+                self.founder.stock_culture_q8,
+                complete::recurring_culture(rules, game, actor),
+                culture_percent(rules, game, actor, modifiers.percent),
+            ),
+        };
+        let base = city_total_q8
+            .saturating_add(i64::from(founder_q8))
+            .saturating_add(stock_source(civilization))
+            .saturating_add(stock_source(research_yield(kind, self.policy)))
+            .saturating_add(modifiers.flat_q8);
+        let percent_q8 = i64::from(percent) * 256;
+        let mut rate = stock_yield_with_percent(base, percent_q8);
+        if kind.is_civic() && rate != 0 {
+            // The alliance expresses the partner's city share as percentage points
+            // relative to the recipient's rate before the alliance modifier.
+            let share = stock_shared_city_culture(rules, game, actor);
+            let alliance_percent = (i128::from(share) * 100 * 256 / i128::from(rate))
+                .clamp(i128::from(i64::MIN), i128::from(i64::MAX))
+                as i64;
+            rate = stock_yield_with_percent(base, percent_q8.saturating_add(alliance_percent));
+        }
+        ResearchWork::from_raw_q8(rate)
+    }
+}
+
+fn stock_source(amount: i32) -> i64 {
+    crate::model::stock_q8_from_cents(i64::from(amount))
+}
+
+fn stock_shared_city_culture(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
+    let Some(partner) = cultural_alliance_partner(game, actor) else {
+        return 0;
+    };
+    let Some(player) = game.players.get(partner) else {
+        return 0;
+    };
+    owner_city_yield_facts(rules, game, partner, &player.cities)
+        .filter(|(id, _)| {
+            game.cities
+                .get(*id)
+                .is_some_and(|city| city.owner == partner)
+        })
+        .map(|(_, facts)| stock_alliance_city_culture_share(facts.stock_culture_q8))
+        .sum()
 }
 
 fn shared_city_culture(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
@@ -161,17 +282,26 @@ fn research_yield(kind: ResearchKind, yields: Yields) -> i32 {
 }
 
 fn preview(rules: &Ruleset, game: &Game, actor: PlayerId, kind: ResearchKind) -> i32 {
-    let Some(player) = game.players.get(actor) else {
+    let Some(player) = game
+        .players
+        .get(actor)
+        .filter(|player| !player.in_anarchy())
+    else {
         return 0;
     };
-    let city_total = owner_city_yields(rules, game, actor, &player.cities)
-        .map(|(_, yields)| i64::from(research_yield(kind, yields)))
+    let stock = rules.id == STOCK_RULESET_ID;
+    let city_total = owner_city_yield_facts(rules, game, actor, &player.cities)
+        .map(|(_, facts)| match (stock, kind) {
+            (true, ResearchKind::Technology) => i64::from(facts.stock_science_q8),
+            (true, ResearchKind::Civic) => i64::from(facts.stock_culture_q8),
+            (false, _) => i64::from(research_yield(kind, facts.yields)),
+        })
         .sum();
     let policy = ordinary_content::policy_recurring_yields(rules, game, actor);
-    let founder = religion::founder_recurring_yields(rules, game, actor);
-    let income = RecurringResearchIncome::new(rules, game, actor, policy, founder)
-        .with_city_total(kind, city_total);
-    player.generated_income(income)
+    let founder = founder_recurring_income(rules, game, actor);
+    RecurringResearchIncome::new(rules, game, actor, policy, founder)
+        .with_city_total(kind, city_total)
+        .hundredths()
 }
 
 /// Current recurring Science including national income and modifiers.

@@ -1161,17 +1161,23 @@ pub fn modify_city_yields(rules: &Ruleset, game: &Game, city: CityId, base: Yiel
     modify_city_yields_for_build(rules, game, city, base, false).0
 }
 
+#[derive(Default)]
+pub(crate) struct CityYieldAdjustments {
+    pub(crate) envoy_production: i32,
+    pub(crate) stock_research_percent: Yields,
+}
+
 pub(crate) fn modify_city_yields_for_build(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     mut base: Yields,
-    split_production: bool,
-) -> (Yields, i32) {
+    stock: bool,
+) -> (Yields, CityYieldAdjustments) {
     let Some(c) = game.cities.get(city) else {
-        return (base, 0);
+        return (base, CityYieldAdjustments::default());
     };
-    let mut envoy_production = 0i32;
+    let mut adjustments = CityYieldAdjustments::default();
     let mut envoy_yields = None;
     for (&cs, state) in &game.systems.diplomacy.city_states {
         let envoys = effective_envoys(game, c.owner, cs);
@@ -1192,15 +1198,15 @@ pub(crate) fn modify_city_yields_for_build(
                     | Production::District { .. }
                     | Production::Wonder { .. },
                 ),
-            ) => Some(if split_production {
-                &mut envoy_production
+            ) => Some(if stock {
+                &mut adjustments.envoy_production
             } else {
                 &mut base.production
             }),
             (
                 CityStateCategory::Industrial,
                 Some(Production::Repair(RepairTarget::Building { .. } | RepairTarget::Wonder(_))),
-            ) if split_production => Some(&mut envoy_production),
+            ) if stock => Some(&mut adjustments.envoy_production),
             _ => None,
         };
         if let Some(field) = field {
@@ -1218,7 +1224,11 @@ pub(crate) fn modify_city_yields_for_build(
                 .filter(|p| p.owner == c.owner)
                 .count()
                 .min(15) as i32;
-            base.culture = base.culture.saturating_add(percent(base.culture, n * 2));
+            if stock {
+                adjustments.stock_research_percent.culture += n * 2;
+            } else {
+                base.culture = base.culture.saturating_add(percent(base.culture, n * 2));
+            }
         }
     }
     if let Some(g) = established_governor(game, city) {
@@ -1231,8 +1241,13 @@ pub(crate) fn modify_city_yields_for_build(
                 if g.promotions.contains("researcher") {
                     base.science = base.science.saturating_add(pop);
                 }
-                base.culture = base.culture.saturating_add(percent(base.culture, 15));
-                base.science = base.science.saturating_add(percent(base.science, 15));
+                if stock {
+                    adjustments.stock_research_percent.culture += 15;
+                    adjustments.stock_research_percent.science += 15;
+                } else {
+                    base.culture = base.culture.saturating_add(percent(base.culture, 15));
+                    base.science = base.science.saturating_add(percent(base.science, 15));
+                }
             }
             "moksha" => {
                 base.faith = base.faith.saturating_add(
@@ -1312,7 +1327,7 @@ pub(crate) fn modify_city_yields_for_build(
             .sum::<usize>();
         base.production = base.production.saturating_add(plants as i32 * 200);
     }
-    (base, envoy_production)
+    (base, adjustments)
 }
 
 fn percent(value: i32, percentage: i32) -> i32 {

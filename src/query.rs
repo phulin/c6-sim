@@ -575,6 +575,8 @@ pub(crate) struct CityYieldFacts {
     pub(crate) build_production: BuildProduction,
     pub(crate) stock_gold_q8: i32,
     pub(crate) stock_faith_q8: i32,
+    pub(crate) stock_science_q8: i32,
+    pub(crate) stock_culture_q8: i32,
 }
 
 pub(crate) fn city_yield_facts(rules: &Ruleset, game: &Game, id: CityId) -> Option<CityYieldFacts> {
@@ -848,6 +850,8 @@ fn city_yields_inner<'a>(
         build_production,
         stock_gold_q8: stock_yields.gold_q8,
         stock_faith_q8: stock_yields.faith_q8,
+        stock_science_q8: stock_yields.science_q8,
+        stock_culture_q8: stock_yields.culture_q8,
         happiness: inputs.happiness,
         wonder_modifiers: inputs.wonder_modifiers,
         opening_jobs,
@@ -867,7 +871,7 @@ impl std::ops::AddAssign<Yields> for CityYieldAdditions {
     }
 }
 
-pub(crate) fn stock_city_yield_with_percent(base_q8: i64, bonus_percent_q8: i64) -> i32 {
+fn stock_yield_with_percent(base_q8: i64, bonus_percent_q8: i64) -> i32 {
     const HUNDRED_PERCENT_Q8: i64 = 100 * 256;
     let base = i128::from(base_q8);
     let bonus = i128::from(bonus_percent_q8.max(-HUNDRED_PERCENT_Q8));
@@ -888,6 +892,8 @@ pub(crate) fn stock_loyalty_yield_percent(city: &City) -> i32 {
 struct StockCityYields {
     gold_q8: i32,
     faith_q8: i32,
+    science_q8: i32,
+    culture_q8: i32,
 }
 
 pub(crate) struct CityYieldInputs<'a> {
@@ -901,7 +907,9 @@ pub(crate) struct CityYieldInputs<'a> {
     difficulty_production_percent: i32,
     project_gold_q8: i64,
     project_faith_q8: i64,
-    difficulty_faith_percent: i32,
+    science_base_q8: i64,
+    culture_base_q8: i64,
+    difficulty_research_faith_percent: i32,
     happiness: HappinessLevel,
     happiness_yields: i32,
     wonder_modifiers: Adjustments,
@@ -986,29 +994,32 @@ impl<'a> CityYieldInputs<'a> {
         let unscaled_production = y.production;
         let unscaled_gold = y.gold;
         let unscaled_faith = y.faith;
+        let unscaled_science = y.science;
+        let unscaled_culture = y.culture;
         y = apply_yield_percent(y, self.percent);
         if stock {
             // Keep diplomacy flat additions separate from the yields
             // entering the combined stock percentage.
             y.gold = 0;
             y.faith = 0;
+            y.science = 0;
+            y.culture = 0;
         }
         let base_production = y.production;
-        let (y, envoy_production) =
+        let (y, diplomacy) =
             crate::diplomacy::modify_city_yields_for_build(rules, game, id, y, stock);
+        let envoy_production = diplomacy.envoy_production;
         let after_diplomacy = y.production;
         let stock_yields = if stock {
             let common_percent = i64::from(self.city_yield_percent) - 100
                 + i64::from(self.happiness_yields)
                 + i64::from(self.stock_loyalty_yield_percent);
-            let calculate =
-                |base: i32, diplomacy: i32, project_q8, percent: i32, difficulty: i32| {
-                    let cents = i64::from(base) + i64::from(diplomacy);
-                    let base_q8 =
-                        crate::model::stock_q8_from_cents(cents).saturating_add(project_q8);
-                    let percent = i64::from(percent) + i64::from(difficulty) + common_percent;
-                    stock_city_yield_with_percent(base_q8, percent * 256)
-                };
+            let calculate = |base: i32, diplomacy: i32, base_q8, percent: i32, difficulty: i32| {
+                let cents = i64::from(base) + i64::from(diplomacy);
+                let base_q8 = crate::model::stock_q8_from_cents(cents).saturating_add(base_q8);
+                let percent = i64::from(percent) + i64::from(difficulty) + common_percent;
+                stock_yield_with_percent(base_q8, percent * 256)
+            };
             StockCityYields {
                 gold_q8: calculate(
                     unscaled_gold,
@@ -1022,7 +1033,25 @@ impl<'a> CityYieldInputs<'a> {
                     y.faith,
                     self.project_faith_q8,
                     self.percent.faith,
-                    self.difficulty_faith_percent,
+                    self.difficulty_research_faith_percent,
+                ),
+                science_q8: calculate(
+                    unscaled_science,
+                    y.science,
+                    self.science_base_q8,
+                    self.percent
+                        .science
+                        .saturating_add(diplomacy.stock_research_percent.science),
+                    self.difficulty_research_faith_percent,
+                ),
+                culture_q8: calculate(
+                    unscaled_culture,
+                    y.culture,
+                    self.culture_base_q8,
+                    self.percent
+                        .culture
+                        .saturating_add(diplomacy.stock_research_percent.culture),
+                    self.difficulty_research_faith_percent,
                 ),
             }
         } else {
@@ -1077,6 +1106,8 @@ impl<'a> CityYieldInputs<'a> {
         if stock {
             y.gold = crate::model::stock_q8_to_cents(stock_yields.gold_q8);
             y.faith = crate::model::stock_q8_to_cents(stock_yields.faith_q8);
+            y.science = crate::model::stock_q8_to_cents(stock_yields.science_q8);
+            y.culture = crate::model::stock_q8_to_cents(stock_yields.culture_q8);
         }
         (y, production, stock_yields)
     }
@@ -1139,11 +1170,22 @@ impl<'a> CityYieldInputs<'a> {
                 );
             }
         }
-        let y = crate::civilization::complete::final_city_yields(rules, game, id, y);
+        let final_yields = crate::civilization::complete::final_city_yields(rules, game, id, y);
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            let apply_conversion = |raw, before, after| {
+                let conversion =
+                    crate::model::stock_q8_from_cents(i64::from(after) - i64::from(before));
+                (i64::from(raw) + conversion).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+            };
+            stock_yields.science_q8 =
+                apply_conversion(stock_yields.science_q8, y.science, final_yields.science);
+            stock_yields.culture_q8 =
+                apply_conversion(stock_yields.culture_q8, y.culture, final_yields.culture);
+        }
         (
             game.players
                 .get(self.owner)
-                .map_or(y, |p| p.generated_yields(y)),
+                .map_or(final_yields, |p| p.generated_yields(final_yields)),
             build_production,
             stock_yields,
         )
@@ -1223,13 +1265,8 @@ fn city_yield_inputs<'a>(
         };
     }
     let mut additions = CityYieldAdditions::default();
-    let (project_gold_q8, project_faith_q8) = if rules.id == crate::content::STOCK_RULESET_ID {
-        let projects = crate::production::district_projects::stored_yields(&c.production_bank);
-        additions += Yields {
-            gold: 0,
-            faith: 0,
-            ..projects
-        };
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let (project_gold_q8, project_faith_q8, mut science_base_q8, mut culture_base_q8) = if stock {
         let stored = |yield_kind| {
             crate::production::district_projects::stored_conversion_q8(
                 &c.production_bank,
@@ -1239,11 +1276,19 @@ fn city_yield_inputs<'a>(
         (
             stored(crate::rules::DistrictProjectYield::Gold),
             stored(crate::rules::DistrictProjectYield::Faith),
+            stored(crate::rules::DistrictProjectYield::Science),
+            stored(crate::rules::DistrictProjectYield::Culture),
         )
     } else {
-        (0, 0)
+        (0, 0, 0, 0)
     };
-    additions += crate::city_economy::population_yields(c.population);
+    if stock {
+        let population = i64::from(c.population);
+        science_base_q8 = science_base_q8.saturating_add(population * 50 * 256 / 100);
+        culture_base_q8 = culture_base_q8.saturating_add(population * 30 * 256 / 100);
+    } else {
+        additions += crate::city_economy::population_yields(c.population);
+    }
     for id in &c.districts {
         let Some(d) = game.districts.get(*id) else {
             continue;
@@ -1266,10 +1311,24 @@ fn city_yield_inputs<'a>(
                 if operational && let Some(district) = district {
                     additions += district.building_bonus_yields;
                 }
-                additions += apply_yield_percent(
-                    def.yields,
-                    crate::ordinary_content::building_yield_percent(rules, game, d.city, family),
-                );
+                let percent =
+                    crate::ordinary_content::building_yield_percent(rules, game, d.city, family);
+                let mut yields = apply_yield_percent(def.yields, percent);
+                if stock {
+                    let raw = |base, modifier| {
+                        i64::from(stock_yield_with_percent(
+                            crate::model::stock_q8_from_cents(i64::from(base)),
+                            i64::from(modifier) * 256,
+                        ))
+                    };
+                    science_base_q8 =
+                        science_base_q8.saturating_add(raw(def.yields.science, percent.science));
+                    culture_base_q8 =
+                        culture_base_q8.saturating_add(raw(def.yields.culture, percent.culture));
+                    yields.science = 0;
+                    yields.culture = 0;
+                }
+                additions += yields;
             }
         }
     }
@@ -1405,9 +1464,11 @@ fn city_yield_inputs<'a>(
         loyalty_percent: 100 + crate::diplomacy::loyalty_yield_percent(game, id),
         stock_loyalty_yield_percent: stock_loyalty_yield_percent(c),
         difficulty_production_percent: difficulty.production_gold,
-        difficulty_faith_percent: difficulty.science_culture_faith,
+        difficulty_research_faith_percent: difficulty.science_culture_faith,
         project_gold_q8,
         project_faith_q8,
+        science_base_q8,
+        culture_base_q8,
         happiness,
         happiness_yields,
         wonder_modifiers,
