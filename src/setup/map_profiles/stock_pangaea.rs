@@ -1,3 +1,4 @@
+mod continents;
 mod features;
 mod floodplains;
 mod lakes;
@@ -81,8 +82,13 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPa
     let mut rng = Rng::stock_gameplay(config.map_seed.unwrap_or(config.seed));
     let options = MapOptions::resolve(config, &mut rng);
     let mut land = generate_base_terrain(board, &mut rng, &options);
-    let duel_geography = (config.map_size == MapSize::Duel).then(|| {
-        let continent = stamp_duel_continent(board, &mut rng);
+    let is_duel = config.map_size == MapSize::Duel;
+    let continent_stamps = if is_duel {
+        vec![stamp_duel_continent(board, &mut rng)]
+    } else {
+        continents::stamp(board, config.map_size, &mut rng)
+    };
+    let duel_geography = is_duel.then(|| {
         let volcanoes = place_duel_volcanoes(board, &land, options.world_age, &mut rng);
         rivers::generate(board, &mut rng);
         lakes::place_duel_lakes(board, &volcanoes, &mut rng);
@@ -91,7 +97,6 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPa
             *is_land = !crate::query::is_water(tile);
         }
         DuelPangaeaGeography {
-            continent,
             volcanoes,
             ice_melt_phases,
         }
@@ -99,6 +104,7 @@ pub(super) fn generate(board: &mut Board, config: &GameConfig) -> Option<StockPa
     Some(StockPangaea {
         land,
         temperature: options.temperature,
+        continent_stamps,
         duel_geography,
     })
 }
@@ -190,12 +196,17 @@ const CONTINENT_NAMES: [&str; 43] = [
     "Zealandia",
 ];
 
-fn stamp_duel_continent(board: &Board, rng: &mut Rng) -> ContinentStamp {
+fn shuffled_continent_names(rng: &mut Rng) -> [(ContinentId, &'static str); CONTINENT_NAMES.len()] {
     let mut ids: [_; CONTINENT_NAMES.len()] = std::array::from_fn(|index| index);
     for index in 0..ids.len() {
         let offset = rng.native_below((ids.len() - index) as u16) as usize;
         ids.swap(index, index + offset);
     }
+    ids.map(|id| (ContinentId(id as u32), CONTINENT_NAMES[id]))
+}
+
+fn stamp_duel_continent(board: &Board, rng: &mut Rng) -> ContinentStamp {
+    let (id, name) = shuffled_continent_names(rng)[0];
     // Duel has a single continent and therefore no boundary terrain to change.
     let is_water = |plot| Some(crate::query::is_water(board.get(plot).unwrap()));
     let geometry = board.geometry();
@@ -206,11 +217,7 @@ fn stamp_duel_continent(board: &Board, rng: &mut Rng) -> ContinentStamp {
                 || lake_from_water_knowledge(geometry, plot, is_water) == Some(true)
         })
         .collect();
-    ContinentStamp {
-        id: ContinentId(ids[0] as u32),
-        name: CONTINENT_NAMES[ids[0]],
-        plots,
-    }
+    ContinentStamp { id, name, plots }
 }
 
 fn volcano_candidates(board: &Board) -> Vec<PlotId> {

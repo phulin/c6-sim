@@ -1,6 +1,6 @@
-use super::CONTINENT_NAMES;
+use super::shuffled_continent_names;
 use crate::{
-    geography::{ContinentId, ContinentStamp, lake_from_water_knowledge},
+    geography::{ContinentStamp, lake_from_water_knowledge},
     hex::{Board, Hex, HexGeometry},
     ids::PlotId,
     model::{MapSize, Terrain},
@@ -19,11 +19,7 @@ pub(super) fn stamp(board: &Board, size: MapSize, rng: &mut Rng) -> Vec<Continen
         MapSize::Large => 5,
         MapSize::Huge => 6,
     };
-    let mut names: [_; CONTINENT_NAMES.len()] = std::array::from_fn(|id| id);
-    for index in 0..names.len() {
-        let offset = rng.native_below((names.len() - index) as u16) as usize;
-        names.swap(index, index + offset);
-    }
+    let names = shuffled_continent_names(rng);
 
     let geometry = board.geometry();
     let (areas, area_at) = land_areas(board);
@@ -67,9 +63,9 @@ pub(super) fn stamp(board: &Board, size: MapSize, rng: &mut Rng) -> Vec<Continen
 
     let mut stamps: Vec<_> = names[..named]
         .iter()
-        .map(|&id| ContinentStamp {
-            id: ContinentId(id as u32),
-            name: CONTINENT_NAMES[id],
+        .map(|&(id, name)| ContinentStamp {
+            id,
+            name,
             plots: Vec::new(),
         })
         .collect();
@@ -325,7 +321,7 @@ fn fill_land_and_lakes(board: &Board, labels: &mut [Option<usize>]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Plot;
+    use crate::{geography::ContinentId, model::Plot};
 
     fn board_from_rows(rows: &[&str], wrap_x: bool) -> Board {
         let mut board = Board::new(
@@ -386,13 +382,55 @@ mod tests {
             labels.iter().filter(|&&label| label == u32::MAX).count(),
             1360
         );
-        let hash = labels
+        assert_eq!(label_hash(labels), 0xb4cc0663753eb4ff);
+    }
+
+    fn label_hash(labels: impl IntoIterator<Item = u32>) -> u64 {
+        labels
             .into_iter()
             .flat_map(u32::to_le_bytes)
             .fold(0xcbf29ce484222325u64, |hash, byte| {
                 (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-            });
-        assert_eq!(hash, 0xb4cc0663753eb4ff);
+            })
+    }
+
+    #[test]
+    fn tiny_pangaea_setup_publishes_stock_continents() {
+        use crate::setup::{GameConfig, MapProfile, new_game};
+
+        let rules = crate::content::stock_ruleset();
+        let config = GameConfig {
+            map_size: MapSize::Tiny,
+            map_profile: MapProfile::Pangaea,
+            width: 60,
+            height: 38,
+            seed: 591945,
+            map_seed: Some(917431),
+            major_players: 4,
+            ..GameConfig::default()
+        };
+        let game = new_game(&rules, config).unwrap();
+        let geography = &game.systems.geography;
+        assert_eq!(
+            geography.continent_names,
+            [
+                (ContinentId(12), "Baltica".into()),
+                (ContinentId(14), "Columbia".into()),
+            ]
+            .into()
+        );
+        assert_eq!(geography.continents.len(), 920);
+        for (id, count) in [(ContinentId(12), 555), (ContinentId(14), 365)] {
+            assert_eq!(
+                geography.continents.values().filter(|&&c| c == id).count(),
+                count
+            );
+        }
+
+        let labels = game.board.ids().map(|id| {
+            crate::geography::continent(&game, id).map_or(u32::MAX, |continent| continent.0)
+        });
+        assert_eq!(label_hash(labels), 0xb4cc0663753eb4ff);
     }
 
     #[test]

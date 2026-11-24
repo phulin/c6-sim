@@ -371,7 +371,7 @@ pub(crate) fn initialize_preserving(
     reserved: &BTreeSet<PlotId>,
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
 ) {
-    initialize_with_continent_stamp(rules, game, reserved, wonder_pool, None);
+    initialize_with_continent_stamps(rules, game, reserved, wonder_pool, None);
 }
 
 pub(crate) struct ContinentStamp {
@@ -434,18 +434,18 @@ fn generate_continents(game: &mut Game) {
     }
 }
 
-pub(crate) fn initialize_with_continent_stamp(
+pub(crate) fn initialize_with_continent_stamps(
     rules: &Ruleset,
     game: &mut Game,
     reserved: &BTreeSet<PlotId>,
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
-    continent_stamp: Option<ContinentStamp>,
+    continent_stamps: Option<Vec<ContinentStamp>>,
 ) {
     if game.systems.geography.initialized {
         return;
     }
     game.systems.geography.initialized = true;
-    if continent_stamp.is_none() {
+    if continent_stamps.is_none() {
         generate_continents(game);
     }
     let count = (game.board.plots.len() / 180).clamp(1, 7);
@@ -480,15 +480,17 @@ pub(crate) fn initialize_with_continent_stamp(
             }
         }
     }
-    if let Some(stamp) = continent_stamp {
+    if let Some(stamps) = continent_stamps {
         // Keep the original continent on plots converted to lakes during generation.
         let geography = &mut game.systems.geography;
-        geography
-            .continents
-            .extend(stamp.plots.into_iter().map(|plot| (plot, stamp.id)));
-        geography
-            .continent_names
-            .insert(stamp.id, stamp.name.into());
+        for stamp in stamps {
+            geography
+                .continents
+                .extend(stamp.plots.into_iter().map(|plot| (plot, stamp.id)));
+            geography
+                .continent_names
+                .insert(stamp.id, stamp.name.into());
+        }
     }
     if rules.id == crate::content::STOCK_RULESET_ID {
         let city_states: Vec<_> = game
