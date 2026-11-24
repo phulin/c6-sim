@@ -114,7 +114,11 @@ impl<'a> BorrowedDiplomacy<'a> {
             } => {
                 let facts = self.peer(*target)?;
                 if !facts.can_propose(self.pending_proposal(*target))
-                    || give.immediate_gold_cost() > i64::from(self.player.gold.spendable_cents())
+                    || !covers_immediate_gold(
+                        self.player.gold.spendable_cents(),
+                        give.immediate_gold_cost(),
+                        self.rules.id == crate::content::STOCK_RULESET_ID,
+                    )
                 {
                     return None;
                 }

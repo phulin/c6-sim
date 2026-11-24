@@ -55,7 +55,7 @@ pub struct Terms {
     pub joint_war_casus: BTreeMap<PlayerId, CasusBelli>,
     pub delegation: bool,
     pub embassy: bool,
-    /// Gold is in hundredths, as in the rest of the simulator.
+    /// Gold is in hundredths. Stock lump sums must be whole Gold.
     pub gold: i32,
     /// Negotiated installments run for 30 turns at every Game Speed.
     pub gold_per_turn: i32,
@@ -240,6 +240,10 @@ fn stock_deals(game: &Game) -> bool {
     game.ruleset_id == crate::content::STOCK_RULESET_ID
 }
 
+pub(crate) fn covers_immediate_gold(treasury: i32, gold_cost: i64, stock: bool) -> bool {
+    gold_cost <= i64::from(treasury) || stock && gold_cost == 0
+}
+
 fn stock_treaty_until(state: &State, treaty: &Treaty) -> u32 {
     if treaty.terms.alliance.is_some() {
         let key = Diplomacy::key(treaty.from, treaty.to);
@@ -387,7 +391,7 @@ fn affordable(rules: &Ruleset, game: &Game, who: PlayerId, t: &Terms, gold_cost:
     let p = game.players.get(who).unwrap();
     t.gold >= 0
         && t.gold_per_turn >= 0
-        && i64::from(p.gold.spendable_cents()) >= gold_cost
+        && covers_immediate_gold(p.gold.spendable_cents(), gold_cost, stock_deals(game))
         && t.diplomatic_favor >= 0
         && p.diplomatic_favor >= t.diplomatic_favor
         && t.luxuries.iter().all(|(k, &n)| {
@@ -455,15 +459,17 @@ fn assess_offer(
     let (give, receive) = baskets;
     validate_terms_shape(rules, give)?;
     validate_terms_shape(rules, receive)?;
-    if stock_deals(game) && !give.unique_city_items(receive) {
-        return Err("duplicate city deal item".into());
-    }
-    if stock_deals(game)
-        && [give, receive]
-            .iter()
-            .any(|terms| terms.gold_per_turn % WHOLE_GOLD != 0)
-    {
-        return Err("Gold per Turn must be offered in whole Gold".into());
+    let stock = stock_deals(game);
+    if stock {
+        if !give.unique_city_items(receive) {
+            return Err("duplicate city deal item".into());
+        }
+        if give.gold % WHOLE_GOLD != 0 || receive.gold % WHOLE_GOLD != 0 {
+            return Err("Lump-sum Gold must be offered in whole Gold".into());
+        }
+        if give.gold_per_turn % WHOLE_GOLD != 0 || receive.gold_per_turn % WHOLE_GOLD != 0 {
+            return Err("Gold per Turn must be offered in whole Gold".into());
+        }
     }
     let gold_costs = [give.immediate_gold_cost(), receive.immediate_gold_cost()];
     if !contact(game, actor, target)
@@ -510,7 +516,8 @@ fn assess_offer(
             continue;
         }
         let recipient = game.players.get(to).unwrap();
-        if !recipient.gold.can_add_cents(t.gold)
+        let gold_overflow = !stock && !recipient.gold.can_add_cents(t.gold);
+        if gold_overflow
             || recipient
                 .diplomatic_favor
                 .checked_add(t.diplomatic_favor)

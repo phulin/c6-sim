@@ -3,6 +3,7 @@ use crate::{
     congress::VotePrice,
     diplomacy::{
         AllianceKind, CasusBelli, GOLD_PER_TURN_DURATION, Terms, WHOLE_GOLD, WorkTransfer,
+        covers_immediate_gold,
     },
     engine::Obligation,
     ids::*,
@@ -206,11 +207,15 @@ impl Amount {
             }
     }
     pub fn sample(&self, rng: &mut Rng) -> i32 {
+        self.sample_in_steps(rng, 1)
+    }
+
+    fn sample_in_steps(&self, rng: &mut Rng, step: i32) -> i32 {
         let max = match self.maximum {
             Knowledge::Known(n) => n.max(0),
             Knowledge::Unknown => i32::MAX,
         };
-        rng.below(max as u32 + 1).unwrap_or(0) as i32
+        (rng.below((max / step) as u32 + 1).unwrap_or(0) as i32) * step
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -270,7 +275,9 @@ impl TermsBudget {
     }
     pub fn contains(&self, t: &Terms, duration: u32) -> bool {
         let gold_cost = t.immediate_gold_cost();
-        gold_cost <= i64::from(self.treasury)
+        let stock = self.gold_per_turn_limit.is_some();
+        covers_immediate_gold(self.treasury, gold_cost, stock)
+            && (!stock || t.gold % WHOLE_GOLD == 0)
             && self.covers_installments(t.gold_per_turn, duration, gold_cost)
     }
 }
@@ -445,7 +452,8 @@ impl TermsOptions {
                 Knowledge::Unknown => max,
             });
         }
-        t.gold = gold.sample(rng);
+        let gold_step = if stock { WHOLE_GOLD } else { 1 };
+        t.gold = gold.sample_in_steps(rng, gold_step);
         let mut gpt = self.gold_per_turn.clone();
         if let Knowledge::Known(b) = &self.budget {
             let max = b.installment_limit(duration, t.immediate_gold_cost());
@@ -454,15 +462,7 @@ impl TermsOptions {
                 Knowledge::Unknown => max,
             });
         }
-        t.gold_per_turn = if stock {
-            gpt.maximum = Knowledge::Known(match gpt.maximum {
-                Knowledge::Known(maximum) => maximum / WHOLE_GOLD,
-                Knowledge::Unknown => i32::MAX / WHOLE_GOLD,
-            });
-            gpt.sample(rng) * WHOLE_GOLD
-        } else {
-            gpt.sample(rng)
-        };
+        t.gold_per_turn = gpt.sample_in_steps(rng, gold_step);
         for (k, a) in &self.resources {
             let n = a.sample(rng);
             if n > 0 {
@@ -541,6 +541,7 @@ pub struct DealOptions {
     pub receive: TermsOptions,
     /// Duration range for negotiated terms with a variable duration.
     pub duration: Quantity,
+    /// Stock duration, city transfer, and whole Gold rules apply.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stock_ongoing_terms: bool,
     /// Public wartime relationship requires mutual peace in any submitted deal.
@@ -562,7 +563,9 @@ impl DealOptions {
                 || *duration == GOLD_PER_TURN_DURATION
                     && give.has_fixed_trade_duration(receive, self.stock_ongoing_terms))
             && (!self.stock_ongoing_terms
-                || give.gold_per_turn % WHOLE_GOLD == 0
+                || give.gold % WHOLE_GOLD == 0
+                    && receive.gold % WHOLE_GOLD == 0
+                    && give.gold_per_turn % WHOLE_GOLD == 0
                     && receive.gold_per_turn % WHOLE_GOLD == 0
                     && give.unique_city_items(receive))
             && self.give.contains_at_duration(give, GOLD_PER_TURN_DURATION)

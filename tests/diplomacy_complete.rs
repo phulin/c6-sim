@@ -2201,6 +2201,16 @@ fn negotiated_options_keep_own_budgets_exact_and_foreign_amounts_unknown() {
         receive: Terms::default(),
         duration: 30
     }));
+    let mut rng = c6_sim::rng::Rng::new(13);
+    for _ in 0..32 {
+        let command = deal.sample(&mut rng).unwrap();
+        assert!(deal.contains(&command));
+        let Command::Propose { give, receive, .. } = command else {
+            unreachable!()
+        };
+        assert_eq!(give.gold % 100, 0);
+        assert_eq!(receive.gold % 100, 0);
+    }
 }
 #[test]
 fn negotiated_ranges_and_proposals_use_saved_speed() {
@@ -2800,6 +2810,92 @@ fn stock_whole_gold_deal_preserves_both_treasury_remainders() {
     assert_eq!(
         game.players.get(recipient).unwrap().gold,
         Treasury::from_stock_q8(256 + 1)
+    );
+}
+
+#[test]
+fn stock_whole_gold_deal_credits_signed_treasury_and_saturates_at_q8_limit() {
+    use c6_sim::{Command as EngineCommand, systems::SystemCommand};
+
+    let (recipient, sender) = (PlayerId(0), PlayerId(1));
+    for (opening_q8, closing_q8) in [(-1, 255), (i32::MAX - 1, i32::MAX)] {
+        let (rules, mut game) = fixture();
+        game.players.get_mut(sender).unwrap().gold = Treasury::from_stock_q8(256 + 3);
+        game.players.get_mut(recipient).unwrap().gold = Treasury::from_stock_q8(opening_q8);
+        let proposal = Command::Propose {
+            target: sender,
+            give: Terms::default(),
+            receive: Terms {
+                gold: 100,
+                ..Terms::default()
+            },
+            duration: 30,
+        };
+        let sim = decision_fixture(&rules, &game, recipient);
+        let view = sim.player_view().unwrap();
+        let command = EngineCommand::System(SystemCommand::Diplomacy(proposal.clone()));
+        assert!(view.allows(&command).unwrap());
+        assert!(view.action_space().unwrap().contains(&command));
+        act(&rules, &mut game, recipient.0, proposal);
+        act(
+            &rules,
+            &mut game,
+            sender.0,
+            Command::Respond {
+                offer: 0,
+                accept: true,
+            },
+        );
+        assert_eq!(
+            game.systems.diplomacy.offers[0].outcome,
+            Some(OfferOutcome::Accepted)
+        );
+        assert_eq!(
+            game.players.get(sender).unwrap().gold,
+            Treasury::from_stock_q8(3)
+        );
+        assert_eq!(
+            game.players.get(recipient).unwrap().gold,
+            Treasury::from_stock_q8(closing_q8)
+        );
+    }
+}
+
+#[test]
+fn stock_whole_gold_deal_revalidates_sender_floor_before_transferring_assets() {
+    let (rules, mut game) = fixture();
+    let (sender, recipient) = (PlayerId(0), PlayerId(1));
+    let proposal = Command::Propose {
+        target: recipient,
+        give: Terms {
+            gold: 200,
+            diplomatic_favor: 5,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 30,
+    };
+    game.players.get_mut(sender).unwrap().gold = Treasury::from_stock_q8(2 * 256 - 1);
+    assert!(d::validate(&rules, &game, sender, &proposal).is_err());
+    game.players.get_mut(sender).unwrap().gold = Treasury::from_stock_q8(2 * 256);
+    act(&rules, &mut game, sender.0, proposal);
+
+    game.players.get_mut(sender).unwrap().gold = Treasury::from_stock_q8(2 * 256 - 1);
+    let mut expected = game.clone();
+    expected.systems.diplomacy.offers[0].resolved = true;
+    expected.systems.diplomacy.offers[0].outcome = Some(OfferOutcome::Unavailable);
+    act(
+        &rules,
+        &mut game,
+        recipient.0,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    assert_eq!(
+        serde_json::to_value(game).unwrap(),
+        serde_json::to_value(expected).unwrap()
     );
 }
 

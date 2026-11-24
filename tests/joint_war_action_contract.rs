@@ -353,6 +353,7 @@ fn scoped_peer_and_deal_options_match_decision_and_leave_foreign_assets_unknown(
     sim.game.players.get_mut(PARTNER).unwrap().gold.set_cents(0);
 
     let owned = sim.player_view().unwrap().action_space().unwrap();
+    let rules = sim.rules.clone();
     let session = sim.decision_session();
     let view = session.player_view().unwrap();
     let borrowed = view.diplomatic_peer_options(PARTNER);
@@ -379,7 +380,7 @@ fn scoped_peer_and_deal_options_match_decision_and_leave_foreign_assets_unknown(
     let mut deal = d::Command::Propose {
         target: PARTNER,
         give: Terms {
-            gold: 36,
+            gold: 100,
             resources: [("iron".into(), 4)].into(),
             ..Default::default()
         },
@@ -401,6 +402,20 @@ fn scoped_peer_and_deal_options_match_decision_and_leave_foreign_assets_unknown(
         admission(&view, &deal),
         Some(action_space::Availability::Conditional { .. })
     ));
+
+    for give_gold in [true, false] {
+        let mut fractional = deal.clone();
+        let d::Command::Propose { give, receive, .. } = &mut fractional else {
+            unreachable!()
+        };
+        let basket = if give_gold { give } else { receive };
+        basket.gold += 1;
+        assert_eq!(admission(&view, &fractional), None);
+        assert_eq!(
+            d::validate(&rules, session.game(), ACTOR, &fractional),
+            Err("Lump-sum Gold must be offered in whole Gold".into())
+        );
+    }
 
     let d::Command::Propose { ref mut give, .. } = deal else {
         unreachable!()
