@@ -244,6 +244,10 @@ fn foreign_faith_spread_separates_converter_beliefs_quest_and_dedication() {
         suzerain,
         HistoricMoment::CityStateFirstSuzerain { city_state: cs },
     );
+    for major in [A, B] {
+        g.players.get_mut(major).unwrap().met.insert(cs);
+        g.players.get_mut(cs).unwrap().met.insert(major);
+    }
     // This city-state has a quest for B's founded faith and a decoy A quest.
     c6_sim::engine::transfer_city(&r, &mut g, c[2], cs).unwrap();
     g.systems.diplomacy.city_states.get_mut(&cs).unwrap().quests =

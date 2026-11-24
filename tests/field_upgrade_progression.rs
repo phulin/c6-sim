@@ -1117,6 +1117,20 @@ fn training_hard_stops_do_not_block_field_chain_and_only_final_quest_completes()
         .keys()
         .copied()
         .collect();
+    for &city_state in &states {
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .met
+            .insert(city_state);
+        sim.game
+            .players
+            .get_mut(city_state)
+            .unwrap()
+            .met
+            .insert(actor);
+    }
     sim.game
         .systems
         .diplomacy

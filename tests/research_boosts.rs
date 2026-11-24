@@ -1,3 +1,5 @@
+#[path = "support/city_state_opening.rs"]
+mod city_state_opening;
 use c6_sim::{
     content::stock_ruleset,
     ids::*,
@@ -728,7 +730,7 @@ fn quest_border_claim_supplies_improvement_boosts_in_the_same_pass() {
     };
 
     let rules = stock_ruleset();
-    let mut game = new_game(
+    let game = new_game(
         &rules,
         GameConfig {
             major_players: 2,
@@ -741,7 +743,26 @@ fn quest_border_claim_supplies_improvement_boosts_in_the_same_pass() {
     .unwrap();
     let actor = game.active_player;
     let city_state = PlayerId(2);
-    let capital = game.players.get(city_state).unwrap().capital.unwrap();
+    let mut opening = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    opening
+        .game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .met
+        .insert(city_state);
+    opening
+        .game
+        .players
+        .get_mut(city_state)
+        .unwrap()
+        .met
+        .insert(actor);
+    let capital = city_state_opening::found_city_state_capital(&mut opening, city_state);
+    let Simulator { rules, mut game } = opening;
     let city = game.cities.get(capital).unwrap();
     let mut territory = city.territory.iter().copied().filter(|p| *p != city.plot);
     let [capital_mine, pillaged, flooded, fallout] =
@@ -784,7 +805,7 @@ fn quest_border_claim_supplies_improvement_boosts_in_the_same_pass() {
         unit: game.players.get(actor).unwrap().units[0],
     };
     let mut no_claim = Simulator {
-        rules: rules.clone().into(),
+        rules: rules.clone(),
         game: game.clone(),
     };
     no_claim.execute(actor, skip.clone()).unwrap();
@@ -825,10 +846,7 @@ fn quest_border_claim_supplies_improvement_boosts_in_the_same_pass() {
         ["apprenticeship", "craftsmanship"]
     );
 
-    let mut sim = Simulator {
-        rules: rules.into(),
-        game,
-    };
+    let mut sim = Simulator { rules, game };
     let report = sim.execute(actor, skip).unwrap();
     assert_eq!(sim.game.board.get(claimed).unwrap().owner, Some(city_state));
     let expected = [
