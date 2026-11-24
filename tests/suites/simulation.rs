@@ -5,6 +5,8 @@
 
 #[path = "../activation_lifecycle.rs"]
 mod activation_lifecycle;
+#[path = "../support/city_state_opening.rs"]
+mod city_state_opening;
 #[path = "../completion_queries.rs"]
 mod completion_queries;
 #[path = "../engine.rs"]

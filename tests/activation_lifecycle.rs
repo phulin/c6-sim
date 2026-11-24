@@ -1,3 +1,4 @@
+use crate::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     city_economy,
@@ -266,7 +267,7 @@ fn first_city_state_activation_credits_yields_and_production_once() {
     let mut sim = fixture(1, 1);
     let major = PlayerId(0);
     let owner = player_of_kind(&sim.game, PlayerKind::CityState);
-    let city = sim.game.players.get(owner).unwrap().cities[0];
+    let city = found_city_state_capital(&mut sim, owner);
     let item = Production::Unit("warrior".into());
     production::select(&sim.rules, &mut sim.game, city, item).unwrap();
     let initial_food = sim.game.cities.get(city).unwrap().food;
@@ -924,12 +925,17 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     let mut sim = fixture(1, 1);
     let actor = PlayerId(0);
     let city_state = player_of_kind(&sim.game, PlayerKind::CityState);
+    let npc_city = found_city_state_capital(&mut sim, city_state);
     let major_units = sim.game.players.get(actor).unwrap().units.clone();
     let rested = major_units[0];
     let moved = major_units[1];
     let npc = sim.game.players.get(city_state).unwrap();
-    let npc_unit = npc.units[0];
-    let npc_city = npc.cities[0];
+    let npc_unit = npc
+        .units
+        .iter()
+        .copied()
+        .find(|&id| sim.game.units.get(id).unwrap().kind == "warrior")
+        .unwrap();
     assert_eq!(npc.kind, PlayerKind::CityState);
     let first = sim.player_view().unwrap();
     assert_eq!((first.turn(), first.player()), (1, actor));

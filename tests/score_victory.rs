@@ -877,6 +877,17 @@ fn time_defeat_precedes_a_diplomatic_callback_when_score_is_disabled() {
         .unwrap();
         end_first_activation(&mut sim, actor);
     }
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.player(), city_state);
+    let founding = view.founding_options().next().unwrap();
+    sim.execute(
+        city_state,
+        Command::FoundCity {
+            settler: founding.settler,
+            name: founding.suggested_name,
+        },
+    )
+    .unwrap();
     sim.execute(city_state, Command::EndTurn).unwrap();
     end_free_cities_activation(&mut sim);
     sim.execute(A, Command::EndTurn).unwrap();

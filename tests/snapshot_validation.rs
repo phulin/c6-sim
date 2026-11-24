@@ -3,6 +3,7 @@ use c6_sim::{
     Simulator,
     engine::{Command, Error},
     ids::*,
+    model::PlayerKind,
     modifier::{
         Condition, Effect, Modifier, Operation, RecipientKind, Rule, Target, Value as ModifierValue,
     },
@@ -30,6 +31,19 @@ fn simulator() -> Simulator {
     )
     .unwrap();
     Simulator::new(rules, game).unwrap()
+}
+
+fn simulator_with_city_state_capital() -> Simulator {
+    let mut sim = simulator();
+    let city_state = sim
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::CityState)
+        .unwrap()
+        .0;
+    crate::city_state_opening::found_city_state_capital(&mut sim, city_state);
+    sim
 }
 
 #[test]
@@ -157,7 +171,7 @@ fn snapshot_preserves_explicit_river_order_and_rebuilds_the_selected_rivers_hist
 
 #[track_caller]
 fn reject(change: impl FnOnce(&mut Value)) {
-    let sim = simulator();
+    let sim = simulator_with_city_state_capital();
     let mut value: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
     change(&mut value);
     let json = value.to_string();
@@ -366,7 +380,7 @@ fn invalid_rules_fail_at_constructor_boundary() {
 
 #[test]
 fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
-    let sim = simulator();
+    let sim = simulator_with_city_state_capital();
     let mut rules = (*sim.rules).clone();
     let mut game = sim.game;
     let modifier = |target, condition, effect| Modifier {
@@ -509,7 +523,7 @@ fn unsupported_legacy_modifier_definitions_report_their_source_and_supported_sco
 
 #[test]
 fn unsupported_legacy_modifiers_in_state_fail_construction_and_snapshot_import() {
-    let sim = simulator();
+    let sim = simulator_with_city_state_capital();
     let (city, _) = sim.game.cities.iter().next().unwrap();
     let modifier = Modifier {
         target: Target::City,
@@ -536,7 +550,7 @@ fn unsupported_legacy_modifiers_in_state_fail_construction_and_snapshot_import()
 
 #[test]
 fn placed_wonders_require_consistent_unique_city_links() {
-    let mut sim = simulator();
+    let mut sim = simulator_with_city_state_capital();
     let (city_id, city) = sim.game.cities.iter().next().unwrap();
     let plot = *city.territory.iter().find(|&&p| p != city.plot).unwrap();
     let other = *city

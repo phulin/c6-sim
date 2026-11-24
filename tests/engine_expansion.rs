@@ -303,7 +303,7 @@ fn spy_escape_is_a_mandatory_external_decision() {
 }
 
 #[test]
-fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
+fn npcs_cannot_found_colonies_or_obtain_settlers_from_city_production() {
     use c6_sim::{
         engine::Currency,
         ids::PlayerId,
@@ -319,6 +319,10 @@ fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
         let mut s = sim();
         let actor = s.game.active_player;
         let enemy = PlayerId(1);
+        s.game.players.get_mut(actor).unwrap().kind = kind;
+        if kind == PlayerKind::CityState {
+            crate::city_state_opening::found_city_state_capital(&mut s, actor);
+        }
         let warrior = s
             .game
             .players
@@ -355,7 +359,6 @@ fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
         let reserve = s.game.units.insert(reserve);
         s.game.players.get_mut(enemy).unwrap().units.push(reserve);
         s.game.units.get_mut(target).unwrap().plot = destination;
-        s.game.players.get_mut(actor).unwrap().kind = kind;
         s.game.diplomacy.relation_mut(actor, enemy).at_war = true;
         c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
         s.execute(
