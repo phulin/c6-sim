@@ -576,7 +576,8 @@ fn empty_government_plaza_offers_direct_district_pillage() {
     assert!(sim.validate(ACTOR, &tactical(absent)).is_err());
 
     let before = sim.game.rng.clone();
-    let player = sim.game.players.get(ACTOR).unwrap();
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.civic_research.selected = None;
     let (gold, culture) = (player.gold.cents(), player.civic_research.overflow);
     sim.execute(ACTOR, tactical(present)).unwrap();
     assert!(sim.game.districts.get(district).unwrap().pillaged);
@@ -602,6 +603,7 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
     research::select(&sim.rules, &mut sim.game, ACTOR, science, goal.into()).unwrap();
     let cost = research::full_cost(&sim.rules, &sim.game, science, goal).unwrap();
     let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.civic_research.selected = None;
     player.research.investments.insert(goal.into(), cost - 1000);
     player.government_phase = GovernmentPhase::Anarchy {
         remaining_owner_settlements: 1,

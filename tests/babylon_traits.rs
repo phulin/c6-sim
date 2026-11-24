@@ -75,13 +75,6 @@ fn fixture() -> (Simulator, CityId) {
     .unwrap();
     s.execute(
         actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
-    s.execute(
-        actor,
         Command::SetProduction {
             city,
             production: Production::Project("test_project".into()),
@@ -1256,13 +1249,6 @@ fn kupe_pre_founding_science_uses_the_recurring_empire_stage() {
         a,
         Command::ChooseResearch {
             technology: "pottery".into(),
-        },
-    )
-    .unwrap();
-    s.execute(
-        a,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
         },
     )
     .unwrap();

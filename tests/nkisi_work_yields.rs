@@ -279,24 +279,16 @@ fn opening_activation_collects_the_bonus_into_faith_stock_once_and_snapshot_repl
     work(&mut g, city, "palace", 1, WorkKind::Art(ArtKind::Sculpture));
     work(&mut g, city, "palace", 2, WorkKind::Artifact);
     let mut sim = Simulator::new(Arc::new(r), g).unwrap();
-    for civic in [false, true] {
-        let command = sim
-            .player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .representative_commands()
-            .into_iter()
-            .find(|c| {
-                if civic {
-                    matches!(c, Command::ChooseCivic { .. })
-                } else {
-                    matches!(c, Command::ChooseResearch { .. })
-                }
-            })
-            .unwrap();
-        sim.execute(actor, command).unwrap();
-    }
+    let command = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
+        .into_iter()
+        .find(|c| matches!(c, Command::ChooseResearch { .. }))
+        .unwrap();
+    sim.execute(actor, command).unwrap();
     sim.execute(
         actor,
         Command::SetProduction {

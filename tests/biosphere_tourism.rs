@@ -563,13 +563,6 @@ fn city_local_global_rival_film_studio_and_activation_snapshot_pressure() {
     .unwrap();
     s.execute(
         a,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
-    s.execute(
-        a,
         Command::SetProduction {
             city: c,
             production: Production::Building("monument".into()),

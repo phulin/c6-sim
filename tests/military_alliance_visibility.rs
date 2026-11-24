@@ -288,13 +288,6 @@ fn empty_free_cities_activate_before_the_barbarians_in_stock_games() {
         },
     )
     .unwrap();
-    sim.execute(
-        PLAYER,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     let report = sim.execute(PLAYER, Command::EndTurn).unwrap();
     assert_eq!((report.round, report.next_player), (1, Some(free_cities)));
 

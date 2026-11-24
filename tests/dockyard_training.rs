@@ -142,13 +142,6 @@ fn fixture_for(leader: &str) -> (Simulator, CityId, DistrictId) {
             },
         )
         .unwrap();
-        sim.execute(
-            actor,
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
-        )
-        .unwrap();
         next_activation(&mut sim, actor);
     } else {
         build(&mut sim, city, dockyard);
@@ -476,13 +469,6 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
             actor,
             Command::ChooseResearch {
                 technology: "pottery".into(),
-            },
-        )
-        .unwrap();
-        sim.execute(
-            actor,
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
             },
         )
         .unwrap();

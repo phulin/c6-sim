@@ -469,13 +469,6 @@ fn owner_activation_settles_tourism_into_cultural_victory_ledger() {
     .unwrap();
     s.execute(
         a,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
-    s.execute(
-        a,
         Command::SetProduction {
             city,
             production: Production::Unit("builder".into()),

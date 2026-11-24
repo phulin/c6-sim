@@ -978,9 +978,6 @@ fn only_settler_disbanding_rechecks_stock_defeat_for_a_cityless_major() {
             Command::ChooseResearch {
                 technology: "pottery".into(),
             },
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
             Command::EndTurn,
         ] {
             sim.execute(rival, command).unwrap();

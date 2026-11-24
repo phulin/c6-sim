@@ -176,13 +176,6 @@ fn military_alliance_production_follows_either_partners_diplomatic_war() {
         },
     )
     .unwrap();
-    sim.execute(
-        ACTOR,
-        Action::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
 
     declare(&sim.rules, &mut sim.game, ALLY, ENEMY);
     assert!(!query::at_war(&sim.game, ACTOR, ENEMY));

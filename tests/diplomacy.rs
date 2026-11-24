@@ -1896,13 +1896,6 @@ fn geneva_recurring_science_credits_the_preview_once_on_actual_turn_and_resume()
     .unwrap();
     s.execute(
         actor,
-        EngineCommand::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
-    s.execute(
-        actor,
         EngineCommand::SetProduction {
             city,
             production: Production::Unit("warrior".into()),
@@ -3429,13 +3422,6 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
             actor,
             EngineCommand::ChooseResearch {
                 technology: "pottery".into(),
-            },
-        )
-        .unwrap();
-        sim.execute(
-            actor,
-            EngineCommand::ChooseCivic {
-                civic: "code_of_laws".into(),
             },
         )
         .unwrap();

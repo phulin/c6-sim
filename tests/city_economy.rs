@@ -522,16 +522,13 @@ fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
 
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let choose_research = |sim: &mut Simulator, player| {
-        for command in [
+        sim.execute(
+            player,
             EngineCommand::ChooseResearch {
                 technology: "pottery".into(),
             },
-            EngineCommand::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
-        ] {
-            sim.execute(player, command).unwrap();
-        }
+        )
+        .unwrap();
     };
     choose_research(&mut sim, actor);
     sim.execute(
@@ -611,13 +608,6 @@ fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
             player,
             EngineCommand::ChooseResearch {
                 technology: "pottery".into(),
-            },
-        )
-        .unwrap();
-        sim.execute(
-            player,
-            EngineCommand::ChooseCivic {
-                civic: "code_of_laws".into(),
             },
         )
         .unwrap();
@@ -1100,9 +1090,6 @@ fn owner_turn_adds_amenity_and_other_growth_bonuses_before_housing() {
     for command in [
         EngineCommand::ChooseResearch {
             technology: "pottery".into(),
-        },
-        EngineCommand::ChooseCivic {
-            civic: "code_of_laws".into(),
         },
         EngineCommand::SetProduction {
             city,

@@ -313,13 +313,6 @@ fn dedication_family_requires_actual_pending_choice_and_omits_consumed_choices()
         },
     )
     .unwrap();
-    sim.execute(
-        actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     sim.game.world.era = Era::Classical;
     let dedication = environment::available_dedications(Era::Classical)[0];
     let command = Command::System(S::Environment(E::ChooseDedication { dedication }));

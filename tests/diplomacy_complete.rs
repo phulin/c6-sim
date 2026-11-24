@@ -808,6 +808,7 @@ fn diplomatic_engine_fixture() -> (Ruleset, Game) {
     for actor in [PlayerId(0), PlayerId(1)] {
         let player = g.players.get_mut(actor).unwrap();
         player.civics.insert("code_of_laws".into());
+        player.civic_research.selected = None;
         player
             .policies
             .extend(["discipline", "urban_planning"].map(String::from));

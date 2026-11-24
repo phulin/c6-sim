@@ -70,16 +70,13 @@ fn set_points(sim: &mut Simulator, actor: PlayerId, points: u32) {
 }
 
 fn choose_research(sim: &mut Simulator, actor: PlayerId) {
-    for command in [
+    sim.execute(
+        actor,
         Command::ChooseResearch {
             technology: "mining".into(),
         },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    ] {
-        sim.execute(actor, command).unwrap();
-    }
+    )
+    .unwrap();
 }
 
 fn end_first_turn(sim: &mut Simulator, actor: PlayerId) -> Report {

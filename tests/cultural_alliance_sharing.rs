@@ -86,13 +86,6 @@ fn fixture() -> (Simulator, CityId) {
         },
     )
     .unwrap();
-    sim.execute(
-        A,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     sim.game.systems.environment.hazards.clear();
     sim.game.turn = 2;
     sim.game.systems.diplomacy.alliances.insert(

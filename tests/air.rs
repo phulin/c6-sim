@@ -2186,13 +2186,6 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         },
     )
     .unwrap();
-    sim.execute(
-        actor,
-        Core::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     let settler = sim
         .game
         .players

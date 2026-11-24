@@ -92,13 +92,6 @@ fn prepare_turn(sim: &mut Simulator, actor: PlayerId, city: Option<CityId>) {
         },
     )
     .unwrap();
-    sim.execute(
-        actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     if let Some(city) = city {
         sim.execute(
             actor,

@@ -99,13 +99,6 @@ fn fixture(found: bool, kupe: bool) -> Simulator {
         },
     )
     .unwrap();
-    s.execute(
-        A,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     s.game.systems.environment.hazards.clear();
     s.game.systems.geography = Default::default();
     s.game.turn = 2;
@@ -117,7 +110,6 @@ fn fixture(found: bool, kupe: bool) -> Simulator {
             .filter(|key| key.as_str() != research::ResearchKind::Civic.repeatable_key())
             .cloned(),
     );
-    s.game.systems.culture.lifetime_culture.clear();
     s
 }
 fn select(s: &mut Simulator, cards: &[&str]) {
@@ -479,12 +471,14 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         .copied()
         .unwrap_or_default()
         .hundredths();
+    assert_eq!(prior_culture, 200);
+    assert_eq!(historical, i64::from(prior_culture));
     next_activation(&mut s, A);
     assert_eq!(investment(&s, true) - prior_culture, 629);
     assert_eq!(investment(&s, false) - prior_science, 419);
     assert_eq!(
         s.game.systems.culture.lifetime_culture[&A].hundredths() - historical,
-        i64::from(prior_culture + 629)
+        629
     );
     assert_eq!(s.game.players.get(A).unwrap().faith.hundredths(), 200);
     next_activation(&mut anarchy, A);

@@ -270,7 +270,7 @@ mod publication_tests {
     }
 
     fn stock_research_replay_game(rules: &Ruleset) -> (Game, PlayerId) {
-        let game = new_game(
+        let mut game = new_game(
             rules,
             GameConfig {
                 width: 24,
@@ -284,6 +284,12 @@ mod publication_tests {
             },
         )
         .unwrap();
+        // These replays bank Culture before exercising explicit research selection.
+        game.players
+            .get_mut(game.active_player)
+            .unwrap()
+            .civic_research
+            .selected = None;
         let (free_cities, _) = crate::lifecycle::free_cities_recipient(&game).unwrap();
         (game, free_cities)
     }

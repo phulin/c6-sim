@@ -385,13 +385,6 @@ fn reserved_replacement_is_eligible_and_rewards_only_when_finished() {
         },
     )
     .unwrap();
-    s.execute(
-        A,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     let cost =
         c6_sim::query::production_cost_in_city(&s.rules, &s.game, city, &production).unwrap();
     c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
@@ -1685,20 +1678,15 @@ fn opening_yields_fail_unboosted_requests_before_next_decision() {
         } else {
             p.research.investments.insert(key.into(), price - 1);
         }
-        // Complete the other genuine research choice and the city's production choice.
-        s.execute(
-            A,
-            if civic {
+        if civic {
+            s.execute(
+                A,
                 Command::ChooseResearch {
                     technology: "pottery".into(),
-                }
-            } else {
-                Command::ChooseCivic {
-                    civic: "code_of_laws".into(),
-                }
-            },
-        )
-        .unwrap();
+                },
+            )
+            .unwrap();
+        }
         let city = s.game.players.get(A).unwrap().cities[0];
         s.execute(
             A,

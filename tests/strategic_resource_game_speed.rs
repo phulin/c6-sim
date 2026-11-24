@@ -227,26 +227,12 @@ fn bronze_working_activation_credits_unworked_iron_once_before_recurring_income(
         .investments
         .insert("bronze_working".into(), cost - 100);
     sim.execute(actor, train(city, unit("scout"))).unwrap();
-    sim.execute(
-        actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     configuration_fixture::repair(&mut sim, actor);
     let cap = resource_stockpile_capacity(&sim.rules, &sim.game, actor);
     set_iron(&mut sim, actor, cap);
     sim.execute(actor, Command::EndTurn).unwrap();
 
     select_research(&mut sim, other, "pottery");
-    sim.execute(
-        other,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     configuration_fixture::repair(&mut sim, other);
     sim.execute(other, Command::EndTurn).unwrap();
     let report = super::end_free_cities_turn(&mut sim);

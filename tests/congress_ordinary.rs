@@ -470,6 +470,7 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
         player.government_history = c6_sim::government::initial_history(&player.government);
         player.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &player.government);
         player.civics.insert("code_of_laws".into());
+        player.civic_research.selected = None;
     }
     game.systems.congress.active.push(Enactment {
         resolution: Resolution::WorldIdeology,

@@ -142,6 +142,7 @@ fn unlock(r: &Ruleset, g: &mut Game) {
     let p = g.players.get_mut(PlayerId(0)).unwrap();
     p.technologies = r.technologies.keys().cloned().collect();
     p.civics = r.civics.keys().cloned().collect();
+    p.civic_research.selected = None;
     p.gold.set_cents(100_000);
 }
 fn buy(city: CityId, item: Production) -> EngineCommand {

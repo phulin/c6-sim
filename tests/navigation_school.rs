@@ -370,13 +370,6 @@ fn live_science_and_naval_completion_roundtrip_without_query_rng() {
         },
     )
     .unwrap();
-    sim.execute(
-        actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     let base_production = query::city_yields(&sim.rules, &sim.game, city).production;
     // One turn of ordinary production misses this cost; the School bonus completes it.
     Arc::make_mut(&mut sim.rules)

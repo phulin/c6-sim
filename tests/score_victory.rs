@@ -355,13 +355,6 @@ fn end_first_activation(sim: &mut Simulator, actor: PlayerId) -> Report {
         },
     )
     .unwrap();
-    sim.execute(
-        actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     sim.execute(actor, Command::EndTurn).unwrap()
 }
 

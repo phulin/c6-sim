@@ -535,13 +535,6 @@ fn flood_barrier_progress_uses_shared_bonus_and_roundtrips() {
         },
     )
     .unwrap();
-    sim.execute(
-        DUTCH,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
     sim.execute(DUTCH, Command::SkipUnit { unit }).unwrap();
     let snapshot = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();

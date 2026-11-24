@@ -223,16 +223,13 @@ fn rival_defeat_uses_the_first_living_collection_notification_across_teams() {
 }
 
 fn choose_opening_research(sim: &mut Simulator, actor: PlayerId) {
-    for command in [
+    sim.execute(
+        actor,
         Command::ChooseResearch {
             technology: "mining".into(),
         },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    ] {
-        sim.execute(actor, command).unwrap();
-    }
+    )
+    .unwrap();
 }
 
 #[test]

@@ -401,6 +401,7 @@ fn checked_peace_displaces_both_sides_and_preserves_escorts_and_rng() {
     game.active_player = B;
     let recipient = game.players.get_mut(B).unwrap();
     recipient.civics.insert("code_of_laws".into());
+    recipient.civic_research.selected = None;
     recipient.policies = ["discipline".into(), "urban_planning".into()].into();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let pending = sim.snapshot_json().unwrap();

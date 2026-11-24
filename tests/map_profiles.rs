@@ -972,9 +972,6 @@ fn inland_sea_keeps_normal_sight_and_navigation_at_hard_edges_after_loading() {
         GameCommand::ChooseResearch {
             technology: "pottery".into(),
         },
-        GameCommand::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
         GameCommand::EndTurn,
     ] {
         sim.execute(PlayerId(0), cmd).unwrap();

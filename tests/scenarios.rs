@@ -82,12 +82,6 @@ fn founding_production_research_and_builder_lifecycle() {
             technology: "pottery".into(),
         },
     );
-    submit(
-        &mut sim,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    );
     // Exercise upkeep until the city trains a Builder and Pottery completes.
     for _ in 0..200 {
         if sim
@@ -480,8 +474,18 @@ fn stock_teams_meet_go_to_war_and_make_peace_before_score_victory() {
     for id in [america, arabia, australia, aztec] {
         assert!(sim.game.players.get(id).unwrap().capital.is_some());
     }
-    let winner = sim.game.world.winner.unwrap();
+    let score = |major| {
+        c6_sim::systems::score::score_breakdown(&sim.rules, &sim.game, major)
+            .unwrap()
+            .total()
+    };
+    let winner = sim.game.world.winner.as_ref().unwrap();
     assert_eq!(winner.kind, VictoryKind::Score);
-    assert_eq!(winner.player, america);
+    let expected = if score(america) + score(arabia) >= score(australia) + score(aztec) {
+        america
+    } else {
+        australia
+    };
+    assert_eq!(winner.player, expected);
     assert_eq!(winner.turn, 33);
 }

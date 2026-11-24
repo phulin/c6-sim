@@ -107,9 +107,6 @@ fn setup_maps_seated_city_states_and_reserved_factions() {
             Command::ChooseResearch {
                 technology: "pottery".into(),
             },
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
             Command::EndTurn,
         ] {
             sim.execute(actor, command).unwrap();

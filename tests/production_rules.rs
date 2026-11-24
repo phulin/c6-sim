@@ -623,14 +623,6 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
             },
         )
         .unwrap();
-    replay
-        .execute(
-            actor,
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
-        )
-        .unwrap();
     next_activation(&mut replay, actor);
     assert_eq!(
         c6_sim::production::progress(&replay.game, city) - before,
@@ -671,16 +663,13 @@ fn owner_activation_accrues_using_installed_policy_effects() {
     assert!(expected > base);
     let before = c6_sim::production::progress(&game, city);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    for command in [
+    sim.execute(
+        actor,
         Command::ChooseResearch {
             technology: "pottery".into(),
         },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    ] {
-        sim.execute(actor, command).unwrap();
-    }
+    )
+    .unwrap();
     next_activation(&mut sim, actor);
     assert_eq!(
         c6_sim::production::progress(&sim.game, city) - before,
@@ -699,6 +688,7 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
     };
     let player = game.players.get_mut(actor).unwrap();
     player.civics.insert("code_of_laws".into());
+    player.civic_research.selected = None;
     player.policies = ["agoge".into(), "god_king".into()].into();
     assert_eq!(breakdown(&rules, &game, "warrior").amount, 103);
     game.players
@@ -1249,9 +1239,6 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
         Command::ChooseResearch {
             technology: "pottery".into(),
         },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
     ] {
         sim.execute(actor, command).unwrap();
     }
@@ -1532,9 +1519,6 @@ fn installed_wonder_modifiers_stack_with_legacy_policy_percentages_and_accrue() 
         Command::ChooseResearch {
             technology: "pottery".into(),
         },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
     ] {
         sim.execute(actor, command).unwrap();
     }
@@ -1792,9 +1776,6 @@ fn stock_project_operations_match_legacy_order_scope_and_accrue() {
         Command::ChooseResearch {
             technology: "pottery".into(),
         },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
     ] {
         sim.execute(actor, command).unwrap();
     }
@@ -1953,16 +1934,13 @@ fn installed_item_operations_quantize_each_effect_and_read_edited_definitions() 
     );
     sim.game.cities.get_mut(city).unwrap().production =
         Some(Production::Building("monument".into()));
-    for command in [
+    sim.execute(
+        actor,
         Command::ChooseResearch {
             technology: "pottery".into(),
         },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    ] {
-        sim.execute(actor, command).unwrap();
-    }
+    )
+    .unwrap();
     let base = query::city_yields(&sim.rules, &sim.game, city).production;
     let before = c6_sim::production::progress(&sim.game, city);
     next_activation(&mut sim, actor);

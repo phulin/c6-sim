@@ -958,9 +958,6 @@ fn self_play_resolves_a_pending_defection_as_the_only_mandatory_decision() {
         EngineCommand::ChooseResearch {
             technology: "pottery".into(),
         },
-        EngineCommand::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
         EngineCommand::SetProduction {
             city,
             production: Production::Unit("warrior".into()),

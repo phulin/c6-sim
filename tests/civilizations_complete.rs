@@ -146,7 +146,12 @@ fn scythian_training_double_excludes_purchases_and_ramses_uses_actual_build_cost
     assert_eq!(g.players.get(a).unwrap().units.len(), 1);
     g.players.get_mut(a).unwrap().civilization = "egypt".into();
     g.players.get_mut(a).unwrap().leader = "ramses_ii".into();
-    let old = g.players.get(a).unwrap().civic_research.overflow;
+    let old = g
+        .players
+        .get(a)
+        .unwrap()
+        .civic_research
+        .invested("code_of_laws");
     civ::on_event(
         &r,
         &mut g,
@@ -163,9 +168,8 @@ fn scythian_training_double_excludes_purchases_and_ramses_uses_actual_build_cost
             .get(a)
             .unwrap()
             .civic_research
-            .overflow
-            .hundredths()
-            - old.hundredths(),
+            .invested("code_of_laws")
+            - old,
         r.buildings["monument"].cost * 15 / 100
     );
 }

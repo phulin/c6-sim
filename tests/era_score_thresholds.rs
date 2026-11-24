@@ -114,13 +114,6 @@ fn city_count_and_exact_scores_take_effect_when_the_round_wraps() {
             },
         )
         .unwrap();
-        sim.execute(
-            actor,
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
-        )
-        .unwrap();
         sim.execute(actor, Command::EndTurn).unwrap();
     }
 

@@ -347,9 +347,6 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
         Command::ChooseResearch {
             technology: "pottery".into(),
         },
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
         Command::SetProduction {
             city,
             production: Production::Unit("warrior".into()),
@@ -684,13 +681,6 @@ fn installed_rules_round_trip_and_produce_the_same_science_in_queries_and_settle
         OWNER,
         Command::ChooseResearch {
             technology: "pottery".into(),
-        },
-    )
-    .unwrap();
-    sim.execute(
-        OWNER,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
         },
     )
     .unwrap();

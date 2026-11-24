@@ -359,24 +359,16 @@ fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() 
         )),
     )
     .unwrap();
-    for civic in [false, true] {
-        let command = sim
-            .player_view()
-            .unwrap()
-            .action_space()
-            .unwrap()
-            .representative_commands()
-            .into_iter()
-            .find(|c| {
-                if civic {
-                    matches!(c, Command::ChooseCivic { .. })
-                } else {
-                    matches!(c, Command::ChooseResearch { .. })
-                }
-            })
-            .unwrap();
-        sim.execute(actor, command).unwrap();
-    }
+    let command = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
+        .into_iter()
+        .find(|c| matches!(c, Command::ChooseResearch { .. }))
+        .unwrap();
+    sim.execute(actor, command).unwrap();
     sim.execute(
         actor,
         Command::SetProduction {
