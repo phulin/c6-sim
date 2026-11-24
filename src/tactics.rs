@@ -729,7 +729,7 @@ fn spend_pillage_movement(game: &mut Game, unit: UnitId, cost: crate::MovementPo
     u.movement = u.movement.spend(cost);
 }
 /// No recipient means the captor's civilian slot is occupied.
-fn resolve_hostile_civilian_loss(
+pub(crate) fn resolve_hostile_civilian_loss(
     rules: &Ruleset,
     game: &mut Game,
     id: UnitId,
@@ -748,7 +748,9 @@ fn resolve_hostile_civilian_loss(
             crate::npc::record_captive(rules, game, captor, replacement);
             events.push("civilian captured".into());
         } else {
-            events.push("hostile civilian removed: civilian slot occupied".into());
+            events.push(
+                "hostile civilian removed because the replacement could not be placed".into(),
+            );
         }
         defeated
     } else {
@@ -824,7 +826,7 @@ fn on_unit_enter_with_capture(
         ));
     }
     if capture {
-        on_hostile_unit_entry(rules, game, id, &mut events);
+        on_hostile_unit_entry(rules, game, id, false, &mut events);
     }
     events
 }
@@ -833,31 +835,35 @@ pub(crate) fn on_hostile_unit_entry(
     rules: &Ruleset,
     game: &mut Game,
     id: UnitId,
+    newly_embarked: bool,
     events: &mut Vec<String>,
 ) {
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let Some(unit) = game
         .units
         .get(id)
-        .filter(|unit| military(rules, unit) && !unit.embarked)
+        .filter(|unit| military(rules, unit) && (!unit.embarked || stock && newly_embarked))
     else {
         return;
     };
     let (actor, plot) = (unit.owner, unit.plot);
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let deck = crate::bridges::deck(rules, game, plot);
     let land = crate::bridges::deck_unit(rules, &unit.kind, unit.embarked);
-    events.extend(crate::culture::on_hostile_person_entry_on_surface(
-        rules,
-        game,
-        actor,
-        plot,
-        deck.then_some(land),
-    ));
+    if !newly_embarked {
+        events.extend(crate::culture::on_hostile_person_entry_on_surface(
+            rules,
+            game,
+            actor,
+            plot,
+            deck.then_some(land),
+        ));
+    }
     let destroyed: Vec<_> = game
         .units
         .iter()
         .filter(|(_, v)| {
-            v.plot == plot
+            !newly_embarked
+                && v.plot == plot
                 && (!deck || land == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                 && crate::systems::is_at_war(game, actor, v.owner)
                 && (rules
@@ -897,6 +903,7 @@ pub(crate) fn on_hostile_unit_entry(
         .filter(|(target, v)| {
             v.plot == plot
                 && (!stock || v.hp > 0)
+                && (!newly_embarked || v.embarked)
                 && (!deck || land == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
                 && capturable_civilian(rules, game, *target)
                 && crate::systems::is_at_war(game, actor, v.owner)
@@ -1468,7 +1475,7 @@ pub fn promotion_level(game: &Game, id: UnitId) -> u32 {
         .unwrap_or_else(|| game.units.get(id).map_or(0, |u| u.promotions.len() as u32))
 }
 
-pub(crate) fn hostile_entry_kind(rules: &Ruleset, mover: &Unit, target_kind: &str) -> bool {
+fn hostile_entry_kind(rules: &Ruleset, mover: &Unit, target_kind: &str) -> bool {
     military(rules, mover)
         && target_kind != "spy"
         && target_kind != "trader"
@@ -1483,6 +1490,25 @@ pub(crate) fn hostile_entry_kind(rules: &Ruleset, mover: &Unit, target_kind: &st
                         ))
         })
 }
+
+pub(crate) fn hostile_entry_allowed_on_surface(
+    rules: &Ruleset,
+    mover: &Unit,
+    arrives_embarked: bool,
+    target: (&str, bool),
+) -> bool {
+    if rules.id == crate::content::STOCK_RULESET_ID && arrives_embarked {
+        return military(rules, mover)
+            && capturable_civilian_kind(rules, target.0)
+            && civilian_actions::stock_capture_transition_allowed(
+                mover.embarked,
+                arrives_embarked,
+                target.1,
+            );
+    }
+    (!mover.embarked || !arrives_embarked) && hostile_entry_kind(rules, mover, target.0)
+}
+
 /// Military movement can reach capture, retreat and airfield evacuation.
 /// Other occupants and fortified sites still block entry independently.
 pub fn hostile_entry_allowed(rules: &Ruleset, game: &Game, mover: UnitId, target: UnitId) -> bool {
@@ -1499,11 +1525,12 @@ pub(crate) fn hostile_entry_allowed_for(
     target: UnitId,
     v: &Unit,
 ) -> bool {
+    let arrives_embarked = crate::bridges::embarked_after(rules, game, u, v.plot);
     crate::systems::is_at_war(game, u.owner, v.owner)
-        && (!u.embarked || !crate::bridges::embarked_after(rules, game, u, v.plot))
         && !crate::cliffs::blocked_for(rules, game, u, v.plot)
-        && (hostile_entry_kind(rules, u, &v.kind)
-            || crate::air::blocking_surface_unit(rules, &u.kind)
+        && (hostile_entry_allowed_on_surface(rules, u, arrives_embarked, (&v.kind, v.embarked))
+            || (!u.embarked || !arrives_embarked)
+                && crate::air::blocking_surface_unit(rules, &u.kind)
                 && game
                     .board
                     .get(v.plot)

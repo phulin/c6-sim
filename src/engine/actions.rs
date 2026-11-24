@@ -1539,10 +1539,18 @@ fn apply_move_with_passage(
         query::movement::StepPlan::Move { member, companions } => {
             let steps = || std::iter::once(&member).chain(&companions);
             let stock = rules.id == crate::content::STOCK_RULESET_ID;
-            for step in steps() {
+            let mut newly_embarked = 0u8;
+            for (index, step) in steps().enumerate() {
                 crate::tactics::update_recovery_after_action(game, step.id);
                 let remaining = if stock {
-                    game.units.get(step.id).unwrap().movement
+                    let unit = game.units.get(step.id).unwrap();
+                    let was_embarked = passage.last().map_or(unit.embarked, |waypoint| {
+                        waypoint.embarked & (1 << index) != 0
+                    });
+                    if !was_embarked && step.embarked {
+                        newly_embarked |= 1 << index;
+                    }
+                    unit.movement
                 } else {
                     step.remaining
                 };
@@ -1551,8 +1559,14 @@ fn apply_move_with_passage(
             }
             if stock {
                 // Formation entry resolves a civilian on the joined roster before charging the step.
-                for step in steps() {
-                    crate::tactics::on_hostile_unit_entry(rules, game, step.id, events);
+                for (index, step) in steps().enumerate() {
+                    crate::tactics::on_hostile_unit_entry(
+                        rules,
+                        game,
+                        step.id,
+                        newly_embarked & (1 << index) != 0,
+                        events,
+                    );
                 }
                 for step in steps() {
                     if let Some(unit) = game.units.get_mut(step.id) {
@@ -1896,7 +1910,22 @@ pub(crate) fn replace_captured_civilian(
         .clone();
     let defeated = crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, victim);
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    if stock && !crate::tactics::stock_replacement_slot_open(rules, game, &previous, recipient) {
+    let replacement_can_embark = !stock
+        || !previous.embarked
+        || game.board.get(previous.plot).is_some_and(|plot| {
+            let capabilities = query::stock_civilian_movement_capabilities(
+                rules,
+                game,
+                recipient,
+                Some(previous.owner),
+                &previous.kind,
+            );
+            query::terrain_entry_allowed(&capabilities, plot)
+        });
+    if stock
+        && (!replacement_can_embark
+            || !crate::tactics::stock_replacement_slot_open(rules, game, &previous, recipient))
+    {
         let order = previous.kind.as_str().into();
         let id = crate::lifecycle::insert_unplaced_unit(game, recipient, &order);
         crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
@@ -2125,6 +2154,39 @@ fn melee_remove_exposed_support(
     }
 }
 
+fn melee_capture_embarked_civilian(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    target: UnitId,
+    events: &mut Vec<String>,
+) {
+    let to = game.units.get(target).unwrap().plot;
+    let (actor, from) = {
+        let attacker = game.units.get_mut(id).unwrap();
+        attacker.fortified = false;
+        attacker.fortified_turns = 0;
+        if attacker.standing_order.automates_movement() {
+            attacker.resume_attention();
+        }
+        (attacker.owner, attacker.plot)
+    };
+    // A civilian combat result transfers ownership before the attempt to advance.
+    crate::tactics::resolve_hostile_civilian_loss(rules, game, target, Some((actor, id)), events);
+    if let Ok(plan @ query::movement::StepPlan::Move { .. }) =
+        query::movement::prepare_placement(rules, game, id, to, to)
+    {
+        apply_move(
+            rules,
+            game,
+            actor,
+            &MovementAttempt { unit: id, from, to },
+            plan,
+            events,
+        );
+    }
+}
+
 fn combat(
     rules: &Ruleset,
     game: &mut Game,
@@ -2137,12 +2199,20 @@ fn combat(
     let attacker = game.units.get(id).unwrap();
     let attacker_def = &rules.units[attacker.kind.as_str()];
     if method == crate::tactics::AttackMethod::Melee
-        && attacker_def.domain == Domain::Land
         && let AttackTarget::Unit(target) = target
     {
         let defender = game.units.get(target).unwrap();
         let definition = &rules.units[defender.kind.as_str()];
-        if definition.formation_class() == crate::rules::FormationClass::Support
+        if rules.id == crate::content::STOCK_RULESET_ID
+            && attacker_def.domain == Domain::Sea
+            && defender.embarked
+            && crate::tactics::capturable_civilian(rules, game, target)
+        {
+            melee_capture_embarked_civilian(rules, game, id, target, events);
+            return;
+        }
+        if attacker_def.domain == Domain::Land
+            && definition.formation_class() == crate::rules::FormationClass::Support
             && !super::combat_context::has_physical_combat_strength(game, defender, definition)
         {
             melee_remove_exposed_support(rules, game, id, target, events);

@@ -710,6 +710,273 @@ fn exposed_stock_civilian_capture_uses_the_ordinary_move_step() {
 }
 
 #[test]
+fn stock_civilian_capture_uses_the_movers_shore_transition() {
+    for (kind, from_water, to_water, shipbuilding, allowed) in [
+        ("warrior", false, true, true, true),
+        ("warrior", false, true, false, false),
+        ("warrior", true, true, true, false),
+        ("warrior", true, false, true, true),
+        ("galley", true, true, true, true),
+        ("quadrireme", true, true, true, true),
+    ] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        game.board.clear_rivers();
+        game.systems.geography.river_names.clear();
+        for (plot, water) in [(from, from_water), (to, to_water)] {
+            if water {
+                game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+            }
+        }
+        if shipbuilding {
+            game.players
+                .get_mut(actor)
+                .unwrap()
+                .technologies
+                .insert("shipbuilding".into());
+        }
+        let mover = unit(&mut game, actor.0, kind, from);
+        game.units.get_mut(mover).unwrap().embarked = from_water && kind == "warrior";
+        let target = unit(&mut game, 1, "builder", to);
+        game.units.get_mut(target).unwrap().embarked = to_water;
+        refresh_visibility(&rules, &mut game);
+        let rules = Arc::new(rules);
+        let capture = EngineCommand::System(SystemCommand::Tactics(Command::CaptureCivilian {
+            unit: mover,
+            target,
+        }));
+        let direct = EngineCommand::MoveUnit { unit: mover, to };
+        let routed = EngineCommand::MoveTo {
+            unit: mover,
+            destination: to,
+        };
+        let sim = Simulator {
+            rules: rules.clone(),
+            game: game.clone(),
+        };
+        let view = sim.player_view().unwrap();
+        for command in [&capture, &direct] {
+            assert_eq!(
+                view.allows(command).unwrap(),
+                allowed,
+                "{kind} {from_water} {to_water}"
+            );
+            assert_eq!(
+                sim.validate(actor, command).is_ok(),
+                allowed,
+                "{kind} {from_water} {to_water}"
+            );
+        }
+        if kind != "galley" {
+            let attack = EngineCommand::Attack {
+                attacker: mover,
+                target: c6_sim::engine::AttackTarget::Unit(target),
+                mode: c6_sim::engine::AttackMode::Melee,
+            };
+            assert!(!view.allows(&attack).unwrap());
+            assert!(sim.validate(actor, &attack).is_err());
+        }
+        if !allowed {
+            continue;
+        }
+        let before_rng = game.rng.clone();
+        for command in [direct, capture, routed] {
+            let mut result = Simulator {
+                rules: rules.clone(),
+                game: game.clone(),
+            };
+            result.execute(actor, command).unwrap();
+            assert_eq!(result.game.rng, before_rng);
+            assert!(!result.game.units.contains(target));
+            let unit = result.game.units.get(mover).unwrap();
+            assert_eq!(unit.plot, to);
+            assert_eq!(unit.embarked, to_water && kind == "warrior");
+            assert_eq!(unit.attacks_remaining, 1);
+            assert!(result.game.units.iter().any(|(id, u)| {
+                u.owner == actor
+                    && u.kind == "builder"
+                    && u.plot == to
+                    && u.embarked == to_water
+                    && result.game.systems.tactics.civilian_origins.get(&id) == Some(&PlayerId(1))
+            }));
+        }
+    }
+}
+
+#[test]
+fn routed_civilian_capture_uses_the_last_transit_waypoint_as_the_shore() {
+    use c6_sim::MovementPoints;
+
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let [from, shore, to] = [PlotId(0), PlotId(1), PlotId(2)];
+    game.board.clear_rivers();
+    game.systems.geography.river_names.clear();
+    for plot in game.board.neighbors(from) {
+        if plot != shore {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+        }
+    }
+    for plot in [from, to] {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
+    let mover = unit(&mut game, actor.0, "warrior", from);
+    let warrior = game.units.get_mut(mover).unwrap();
+    warrior.embarked = true;
+    warrior.movement = MovementPoints::from_whole(8);
+    warrior.movement_start = Some(warrior.movement);
+    unit(&mut game, actor.0, "warrior", shore);
+    let target = unit(&mut game, 1, "builder", to);
+    game.units.get_mut(target).unwrap().embarked = true;
+    refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    sim.execute(
+        actor,
+        EngineCommand::MoveTo {
+            unit: mover,
+            destination: to,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(mover).unwrap().plot, to);
+    assert!(sim.game.units.get(mover).unwrap().embarked);
+    assert!(!sim.game.units.contains(target));
+    assert!(
+        sim.game
+            .units
+            .iter()
+            .any(|(_, u)| u.owner == actor && u.kind == "builder" && u.plot == to && u.embarked)
+    );
+}
+
+#[test]
+fn galley_melee_captures_an_embarked_civilian_before_attempting_advance() {
+    use c6_sim::{
+        MovementPoints,
+        engine::{AttackMode, AttackTarget},
+    };
+
+    for advance in [true, false] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        for plot in [from, to] {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
+        game.players
+            .get_mut(PlayerId(1))
+            .unwrap()
+            .technologies
+            .insert("sailing".into());
+        let attacker = unit(&mut game, actor.0, "galley", from);
+        game.units.get_mut(attacker).unwrap().fortified = true;
+        game.units.get_mut(attacker).unwrap().fortified_turns = 2;
+        let target = unit(&mut game, 1, "builder", to);
+        game.units.get_mut(target).unwrap().embarked = true;
+        if !advance {
+            unit(&mut game, actor.0, "galley", to);
+        }
+        refresh_visibility(&rules, &mut game);
+        let rng = game.rng.clone();
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let attack = EngineCommand::Attack {
+            attacker,
+            target: AttackTarget::Unit(target),
+            mode: AttackMode::Melee,
+        };
+        assert!(sim.player_view().unwrap().allows(&attack).unwrap());
+        let report = sim.execute(actor, attack).unwrap();
+        assert_eq!(sim.game.rng, rng);
+        assert_eq!(
+            report.events.first().map(String::as_str),
+            Some("civilian captured")
+        );
+        let galley = sim.game.units.get(attacker).unwrap();
+        assert!(!galley.fortified);
+        assert_eq!(galley.fortified_turns, 0);
+        assert_eq!(galley.attacks_remaining, 1);
+        assert_eq!(galley.plot, if advance { to } else { from });
+        assert_eq!(
+            galley.movement,
+            MovementPoints::from_whole(if advance { 3 } else { 4 })
+        );
+        assert!(!sim.game.units.contains(target));
+        assert!(
+            sim.game.units.iter().any(|(_, u)| u.owner == actor
+                && u.kind == "builder"
+                && u.plot == to
+                && u.embarked)
+        );
+    }
+}
+
+#[test]
+fn a_visible_naval_escort_takes_precedence_over_an_embarked_civilian() {
+    use c6_sim::engine::{AttackMode, AttackTarget};
+
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let from = PlotId(0);
+    let to = game.board.neighbors(from)[0];
+    for plot in [from, to] {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
+    let attacker = unit(&mut game, actor.0, "galley", from);
+    let escort = unit(&mut game, 1, "galley", to);
+    let civilian = unit(&mut game, 1, "builder", to);
+    game.units.get_mut(escort).unwrap().hp = 1;
+    game.units.get_mut(civilian).unwrap().embarked = true;
+    refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let attack = |unit| EngineCommand::Attack {
+        attacker,
+        target: AttackTarget::Unit(unit),
+        mode: AttackMode::Melee,
+    };
+    let view = sim.player_view().unwrap();
+    assert!(view.civilian_capture_options(attacker).is_empty());
+    assert!(!view.allows(&attack(civilian)).unwrap());
+    assert!(sim.validate(actor, &attack(civilian)).is_err());
+    assert!(
+        sim.validate(actor, &EngineCommand::MoveUnit { unit: attacker, to })
+            .is_err()
+    );
+    assert!(view.allows(&attack(escort)).unwrap());
+    sim.execute(actor, attack(escort)).unwrap();
+    assert_eq!(sim.game.units.get(attacker).unwrap().plot, to);
+    assert!(!sim.game.units.contains(escort));
+    assert!(!sim.game.units.contains(civilian));
+    assert!(
+        sim.game
+            .units
+            .iter()
+            .any(|(_, u)| u.owner == actor && u.kind == "builder" && u.plot == to && u.embarked)
+    );
+}
+
+#[test]
 fn stock_escort_capture_respects_the_formation_civilian_slot() {
     for (escort_kind, captures) in [("battering_ram", true), ("builder", false)] {
         let (rules, mut game) = fixture();
@@ -818,6 +1085,7 @@ fn builder_capture_and_recapture_create_fresh_units_for_each_captor() {
         let player = game.players.get_mut(captor).unwrap();
         player.civilization = "china".into();
         player.leader = "qin_shi_huang".into();
+        player.technologies.insert("sailing".into());
         game.diplomacy
             .relation_mut(captor, recapturing_player)
             .at_war = true;
@@ -934,6 +1202,142 @@ fn builder_capture_and_recapture_create_fresh_units_for_each_captor() {
         )
         .unwrap();
         assert_replacement(&sim, first, recapturing_player, captor);
+    }
+}
+
+#[test]
+fn embarked_capture_uses_the_previous_owners_live_unit_type_unlock() {
+    for (kind, technology, allowed) in [
+        ("builder", "sailing", true),
+        ("settler", "sailing", false),
+        ("settler", "shipbuilding", true),
+    ] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let previous = PlayerId(1);
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        for plot in [from, to] {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
+        let rival = game.players.get_mut(previous).unwrap();
+        rival.technologies.insert(technology.into());
+        rival.technologies.insert("cartography".into());
+        let mover = unit(&mut game, actor.0, "galley", from);
+        let victim = unit(&mut game, previous.0, kind, to);
+        game.units.get_mut(victim).unwrap().embarked = true;
+        if kind == "settler" {
+            unit(&mut game, previous.0, "settler", PlotId(150));
+        }
+        refresh_visibility(&rules, &mut game);
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        sim.execute(actor, EngineCommand::MoveUnit { unit: mover, to })
+            .unwrap();
+        let replacement = sim
+            .game
+            .units
+            .iter()
+            .find_map(|(id, u)| (u.owner == actor && u.kind == kind).then_some(id));
+        assert_eq!(replacement.is_some(), allowed);
+        assert!(!sim.game.units.contains(victim));
+        assert_eq!(sim.game.units.get(mover).unwrap().plot, to);
+        if let Some(replacement) = replacement {
+            assert_eq!(
+                sim.game.systems.tactics.civilian_origins[&replacement],
+                previous
+            );
+            let capabilities = |sim: &Simulator| {
+                c6_sim::query::movement_capabilities(&sim.rules, &sim.game, replacement).unwrap()
+            };
+            assert!(capabilities(&sim).can_embark);
+            assert!(!capabilities(&sim).can_enter_ocean);
+            let shore = sim
+                .game
+                .board
+                .neighbors(to)
+                .into_iter()
+                .find(|&plot| plot != from)
+                .unwrap();
+            sim.game.units.get_mut(replacement).unwrap().movement =
+                c6_sim::MovementPoints::from_whole(4);
+            sim.execute(
+                actor,
+                EngineCommand::MoveUnit {
+                    unit: replacement,
+                    to: shore,
+                },
+            )
+            .unwrap();
+            assert!(!sim.game.units.get(replacement).unwrap().embarked);
+            sim.game.units.get_mut(replacement).unwrap().movement =
+                c6_sim::MovementPoints::from_whole(4);
+            let reembark = EngineCommand::MoveUnit {
+                unit: replacement,
+                to,
+            };
+            assert!(sim.player_view().unwrap().allows(&reembark).unwrap());
+            assert!(sim.validate(actor, &reembark).is_ok());
+            sim.game
+                .players
+                .get_mut(previous)
+                .unwrap()
+                .technologies
+                .remove(technology);
+            assert!(!capabilities(&sim).can_embark);
+            assert!(!sim.player_view().unwrap().allows(&reembark).unwrap());
+            assert!(sim.validate(actor, &reembark).is_err());
+        }
+    }
+}
+
+#[test]
+fn naval_capture_fails_to_place_a_replacement_without_its_own_ocean_access() {
+    use c6_sim::culture::EmpireBonusKind;
+
+    for cartography in [false, true] {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let rival = PlayerId(1);
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
+        game.board.get_mut(to).unwrap().terrain = Terrain::Ocean;
+        game.systems
+            .culture
+            .people_effects
+            .empire
+            .entry(actor)
+            .or_default()
+            .insert(EmpireBonusKind::NavalOcean, 1);
+        let previous_owner = game.players.get_mut(rival).unwrap();
+        previous_owner.technologies.insert("sailing".into());
+        previous_owner.technologies.insert("cartography".into());
+        if cartography {
+            game.players
+                .get_mut(actor)
+                .unwrap()
+                .technologies
+                .insert("cartography".into());
+        }
+        let mover = unit(&mut game, actor.0, "galley", from);
+        let victim = unit(&mut game, rival.0, "builder", to);
+        game.units.get_mut(victim).unwrap().embarked = true;
+        refresh_visibility(&rules, &mut game);
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        sim.execute(actor, EngineCommand::MoveUnit { unit: mover, to })
+            .unwrap();
+        assert_eq!(sim.game.units.get(mover).unwrap().plot, to);
+        assert!(!sim.game.units.contains(victim));
+        assert_eq!(
+            sim.game.units.iter().any(|(_, u)| u.kind == "builder"),
+            cartography
+        );
     }
 }
 

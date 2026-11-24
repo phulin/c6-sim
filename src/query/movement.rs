@@ -1958,13 +1958,21 @@ pub(crate) fn fact_member_landing<'a>(
         }
         let hostile = facts.at_war(other.owner);
         let hostile_entry = hostile
-            && ((!unit.embarked || !embarked)
-                && (tactics::hostile_entry_kind(rules, unit, other.kind)
-                    || other.grounded_at_airfield
-                        && !water
-                        && crate::air::blocking_surface_unit(rules, &unit.kind))
+            && (tactics::hostile_entry_allowed_on_surface(
+                rules,
+                unit,
+                embarked,
+                (other.kind, other.embarked),
+            ) || (!unit.embarked || !embarked)
+                && other.grounded_at_airfield
+                && !water
+                && crate::air::blocking_surface_unit(rules, &unit.kind)
                 || tactics::stock_escort_can_enter_civilian_tile(
-                    rules, facts.game, id, embarked, other.kind,
+                    rules,
+                    facts.game,
+                    id,
+                    (unit.embarked, embarked),
+                    (other.kind, other.embarked),
                 ));
         landing = landing.combine(super::occupancy_landing(
             mover,

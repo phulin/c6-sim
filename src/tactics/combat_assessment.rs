@@ -28,11 +28,13 @@ pub(super) enum CurrentTarget<'a> {
     District(DistrictId, &'a PublicDistrict),
 }
 
+#[derive(Clone, Copy)]
 struct DisclosedUnit<'a> {
     owner: PlayerId,
     plot: PlotId,
     kind: &'a str,
     embarked: bool,
+    hp: i32,
     patrolling: bool,
 }
 
@@ -239,6 +241,7 @@ struct Target<'a> {
     district_hp: Option<i32>,
     definition: Option<&'a crate::rules::UnitDef>,
     embarked: bool,
+    melee_capture: bool,
     at_war: bool,
     visible: bool,
     distance: Option<u32>,
@@ -476,7 +479,7 @@ impl<'a> Assessment<'a> {
         let Knowledge::Actor { game, actor } = self.knowledge else {
             unreachable!()
         };
-        let (owner, plot, district_hp, definition, embarked) = match target {
+        let (owner, plot, district_hp, definition, embarked, melee_capture) = match target {
             AttackTarget::Unit(id) => {
                 let u = game.units.get(*id).ok_or("target does not exist")?;
                 require(
@@ -494,6 +497,7 @@ impl<'a> Assessment<'a> {
                             .ok_or("unknown target kind")?,
                     ),
                     u.embarked,
+                    u.hp > 0 && mode.can_melee_capture(&u.kind, u.embarked),
                 )
             }
             AttackTarget::District(id) => {
@@ -513,11 +517,12 @@ impl<'a> Assessment<'a> {
                     Some(hp),
                     None,
                     false,
+                    false,
                 )
             }
             AttackTarget::City(id) => {
                 let c = game.cities.get(*id).ok_or("target does not exist")?;
-                (c.owner, c.plot, None, None, false)
+                (c.owner, c.plot, None, None, false, false)
             }
         };
         let facts = Target {
@@ -525,6 +530,7 @@ impl<'a> Assessment<'a> {
             district_hp,
             definition,
             embarked,
+            melee_capture,
             at_war: owner != actor && crate::query::at_war(game, actor, owner),
             visible: game
                 .players
@@ -542,12 +548,49 @@ impl<'a> Assessment<'a> {
                     exposed_aircraft: crate::air::ranged_target_allowed(self.rules, game, *id),
                 },
             )?;
+            if facts.melee_capture {
+                require(
+                    !game.units.iter().any(|(guard_id, guard)| {
+                        guard.plot == plot
+                            && guard.hp > 0
+                            && mode.civilian_guard(guard.owner, &guard.kind, guard.embarked, plot)
+                            && crate::visibility::unit_visible(self.rules, game, actor, guard_id)
+                    }),
+                    "civilian is protected by a military defender",
+                )?;
+            }
         }
         mode.approach(facts)
     }
 }
 
 impl<'a> ModeAssessment<'_, 'a> {
+    fn can_melee_capture(&self, kind: &str, embarked: bool) -> bool {
+        self.attacker.rules.id == crate::content::STOCK_RULESET_ID
+            && self.mode == AttackMode::Melee
+            && self.attacker.definition.domain == Domain::Sea
+            && embarked
+            && capturable_civilian_kind(self.attacker.rules, kind)
+    }
+
+    fn civilian_guard(&self, owner: PlayerId, kind: &str, embarked: bool, plot: PlotId) -> bool {
+        let a = self.attacker;
+        if !military_kind(a.rules, kind) || a.rules.units[kind].domain == Domain::Air {
+            return false;
+        }
+        let (war, deck) = match a.knowledge {
+            Knowledge::Actor { game, actor } => (
+                crate::query::at_war(game, actor, owner),
+                crate::bridges::deck(a.rules, game, plot),
+            ),
+            Knowledge::Borrowed(disclosed) => (
+                crate::query::at_war(disclosed.game, disclosed.actor, owner),
+                disclosed.deck(a.rules, plot),
+            ),
+        };
+        war && (!deck || !crate::bridges::deck_unit(a.rules, kind, embarked))
+    }
+
     pub(super) fn max_target_distance(&self) -> u32 {
         if self.mode == AttackMode::Melee {
             1
@@ -560,9 +603,15 @@ impl<'a> ModeAssessment<'_, 'a> {
     fn target(&self, target: &Target<'_>) -> Result<(), &'static str> {
         require(target.at_war, "target must be at war")?;
         require(target.visible, "target is not visible")?;
+        let ranged = self.mode != AttackMode::Melee;
+        require(
+            ranged || !target.embarked || self.attacker.definition.domain != Domain::Land,
+            "land melee cannot attack embarked units",
+        )?;
         if let Some(d) = target.definition {
             require(
-                !matches!(d.class, UnitClass::Religious | UnitClass::Civilian),
+                !matches!(d.class, UnitClass::Religious | UnitClass::Civilian)
+                    || target.melee_capture,
                 "use CaptureCivilian for civilians or theological combat for religious units",
             )?;
             require(
@@ -570,11 +619,6 @@ impl<'a> ModeAssessment<'_, 'a> {
                 "aircraft require a ranged attack against an exposed patrol",
             )?;
         }
-        let ranged = self.mode != AttackMode::Melee;
-        require(
-            ranged || !target.embarked || self.attacker.definition.domain != Domain::Land,
-            "land melee cannot attack embarked units",
-        )?;
         require(
             ranged
                 || self.attacker.definition.domain != Domain::Land
@@ -615,10 +659,11 @@ impl<'a> ModeAssessment<'_, 'a> {
                 plot: unit.plot,
                 kind: unit.kind.as_str(),
                 embarked: unit.embarked,
+                hp: unit.hp,
                 patrolling: unit.patrolling,
             }),
             CurrentTarget::City(city) => {
-                let target = self.disclosed_target(city.owner, city.plot, None, None, false)?;
+                let target = self.disclosed_target(city.owner, city.plot, None, None)?;
                 self.approach(target)
             }
             CurrentTarget::District(id, site) => {
@@ -637,7 +682,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         hp: i32,
     ) -> Result<Sight, &'static str> {
         require(hp > 0, "district already defeated")?;
-        let target = self.disclosed_target(owner, plot, Some(hp), None, false)?;
+        let target = self.disclosed_target(owner, plot, Some(hp), None)?;
         self.approach(target)
     }
 
@@ -646,8 +691,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         owner: PlayerId,
         plot: PlotId,
         district_hp: Option<i32>,
-        definition: Option<&'a crate::rules::UnitDef>,
-        embarked: bool,
+        unit: Option<(&'a crate::rules::UnitDef, DisclosedUnit<'_>)>,
     ) -> Result<Target<'a>, &'static str> {
         let a = self.attacker;
         let (at_war, visible, distance) = match a.knowledge {
@@ -661,8 +705,11 @@ impl<'a> ModeAssessment<'_, 'a> {
         let target = Target {
             plot,
             district_hp,
-            definition,
-            embarked,
+            definition: unit.as_ref().map(|(definition, _)| *definition),
+            embarked: unit.as_ref().is_some_and(|(_, unit)| unit.embarked),
+            melee_capture: unit.is_some_and(|(_, unit)| {
+                unit.hp > 0 && self.can_melee_capture(unit.kind, unit.embarked)
+            }),
             at_war,
             visible,
             distance,
@@ -675,7 +722,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         let a = self.attacker;
         let definition = a.rules.units.get(unit.kind).ok_or("unknown target kind")?;
         let target =
-            self.disclosed_target(unit.owner, unit.plot, None, Some(definition), unit.embarked)?;
+            self.disclosed_target(unit.owner, unit.plot, None, Some((definition, unit)))?;
         let airborne = definition.domain == Domain::Air;
         let (support_allowed, exposed_aircraft) = match a.knowledge {
             Knowledge::Borrowed(disclosed) => {
@@ -683,6 +730,23 @@ impl<'a> ModeAssessment<'_, 'a> {
                     !disclosed.protects(unit.owner, unit.plot),
                     "unit protected by fortified site",
                 )?;
+                if target.melee_capture {
+                    require(
+                        !disclosed
+                            .entities
+                            .current_units_at(unit.plot)
+                            .any(|(_, guard)| {
+                                guard.hp > 0
+                                    && self.civilian_guard(
+                                        guard.owner,
+                                        &guard.kind,
+                                        guard.embarked,
+                                        unit.plot,
+                                    )
+                            }),
+                        "civilian is protected by a military defender",
+                    )?;
+                }
                 (
                     support_attack_allowed_disclosed(
                         a.rules,

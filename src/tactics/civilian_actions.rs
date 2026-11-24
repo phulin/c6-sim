@@ -89,10 +89,18 @@ pub(super) fn stock_capture_surface(
     (kind, embarked): (&str, bool),
     deck: bool,
 ) -> bool {
-    !arrives_embarked
+    stock_capture_transition_allowed(attacker.embarked, arrives_embarked, embarked)
         && (!deck
             || crate::bridges::deck_unit(rules, &attacker.kind, arrives_embarked)
                 == crate::bridges::deck_unit(rules, kind, embarked))
+}
+
+pub(super) fn stock_capture_transition_allowed(
+    was_embarked: bool,
+    arrives_embarked: bool,
+    target_embarked: bool,
+) -> bool {
+    !arrives_embarked || !was_embarked && target_embarked
 }
 
 /// A valid escort enters as a formation. Its anchor can handle a hostile
@@ -101,18 +109,22 @@ pub(crate) fn stock_escort_can_enter_civilian_tile(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
-    arrives_embarked: bool,
-    target: &str,
+    (was_embarked, arrives_embarked): (bool, bool),
+    target: (&str, bool),
 ) -> bool {
     rules.id == STOCK_RULESET_ID
-        && capturable_civilian_kind(rules, target)
+        && capturable_civilian_kind(rules, target.0)
         && active_escort(rules, game, id).is_some_and(|group| {
             group.anchor != id
                 && game.units.get(group.anchor).is_some_and(|anchor| {
                     anchor.hp > 0
                         && military(rules, anchor)
-                        && (!arrives_embarked
-                            || rules.units[anchor.kind.as_str()].domain == Domain::Sea)
+                        && stock_capture_transition_allowed(
+                            was_embarked,
+                            arrives_embarked
+                                && rules.units[anchor.kind.as_str()].domain == Domain::Land,
+                            target.1,
+                        )
                 })
         })
 }

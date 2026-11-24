@@ -1904,7 +1904,7 @@ pub struct MovementCapabilities {
     pub archaeologist_borders: bool,
 }
 
-/// Reads only the unit's definition and its owner's technology and earned abilities.
+/// Reads the unit's definition, applicable technologies and earned abilities.
 pub fn movement_capabilities(
     rules: &Ruleset,
     game: &Game,
@@ -1926,6 +1926,19 @@ pub(crate) fn movement_capabilities_for_unit(
     access: bool,
 ) -> Option<MovementCapabilities> {
     let player = game.players.get(unit.owner)?;
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && definition.domain == Domain::Land
+        && crate::tactics::capturable_civilian_kind(rules, &unit.kind)
+    {
+        let previous_owner = game.systems.tactics.civilian_origins.get(&id).copied();
+        return Some(stock_civilian_movement_capabilities(
+            rules,
+            game,
+            unit.owner,
+            previous_owner,
+            &unit.kind,
+        ));
+    }
     Some(MovementCapabilities {
         domain: definition.domain,
         archaeologist_borders: unit.kind == "archaeologist" && access,
@@ -1941,6 +1954,35 @@ pub(crate) fn movement_capabilities_for_unit(
                     crate::culture::EmpireBonusKind::NavalOcean,
                 ) != 0,
     })
+}
+
+pub(crate) fn stock_civilian_movement_capabilities(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    previous_owner: Option<PlayerId>,
+    kind: &str,
+) -> MovementCapabilities {
+    use crate::civilization::traits::{Trait, trait_check};
+
+    let player = game.players.get(owner).expect("civilian owner exists");
+    let has = trait_check(rules, player);
+    let mana = has(Trait::Mana);
+    let embark_technology = |player: &Player| {
+        player.technologies.contains("shipbuilding")
+            || kind == "builder" && player.technologies.contains("sailing")
+    };
+    let previous = previous_owner
+        .filter(|&previous| previous != owner)
+        .and_then(|previous| game.players.get(previous));
+    MovementCapabilities {
+        domain: Domain::Land,
+        can_embark: mana || embark_technology(player) || previous.is_some_and(embark_technology),
+        can_enter_ocean: player.technologies.contains("cartography")
+            || mana
+            || has(Trait::Knarr) && player.technologies.contains("shipbuilding"),
+        archaeologist_borders: false,
+    }
 }
 
 /// Terrain/domain eligibility shared by truth-state validation and observed navigation.
@@ -2377,7 +2419,11 @@ fn assess_entry_for(
                     && (crate::tactics::hostile_entry_allowed_for(rules, game, u, other, v)
                         || formation_capture
                             && crate::tactics::stock_escort_can_enter_civilian_tile(
-                                rules, game, id, embarked, &v.kind,
+                                rules,
+                                game,
+                                id,
+                                (u.embarked, embarked),
+                                (&v.kind, v.embarked),
                             )),
                 v.kind == "spy",
             );
