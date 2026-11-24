@@ -495,7 +495,10 @@ fn city_local_global_rival_film_studio_and_activation_snapshot_pressure() {
         .unwrap()
         .civics
         .insert("environmentalism".into());
-    s.game.players.get_mut(b).unwrap().era = Era::Modern;
+    let rival = s.game.players.get_mut(b).unwrap();
+    // The rival's activation recomputes its personal era from completed research.
+    rival.technologies.insert("flight".into());
+    rival.era = s.rules.technologies["flight"].era;
     let before = culture::tourism_sources_in_city(&s.rules, &s.game, a, c).secular;
     assert_eq!(
         culture::tourism_sources(&s.rules, &s.game, a).secular,
@@ -548,12 +551,6 @@ fn city_local_global_rival_film_studio_and_activation_snapshot_pressure() {
         .unwrap()
         .effects
         .push(WonderEffect::RenewablePowerTourism);
-    s.game
-        .players
-        .get_mut(b)
-        .unwrap()
-        .civics
-        .insert("early_empire".into());
     s.execute(
         a,
         Command::ChooseResearch {
