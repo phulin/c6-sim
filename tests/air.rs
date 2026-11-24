@@ -588,7 +588,8 @@ fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
 
     sim.execute(actor, Core::EndTurn).unwrap();
     assert_eq!(sim.game.systems.air.aircraft[&fighter].patrol, Some(plot));
-    let report = sim.execute(ally, Core::EndTurn).unwrap();
+    sim.execute(ally, Core::EndTurn).unwrap();
+    let report = end_free_cities_turn(&mut sim);
     assert_eq!(sim.game.turn, expires);
     assert_eq!(sim.game.active_player, actor);
     assert_eq!(
@@ -2558,9 +2559,19 @@ fn recovery_fixture() -> (Simulator, CityId, CityId) {
     )
 }
 
+fn end_free_cities_turn(sim: &mut Simulator) -> c6_sim::engine::Report {
+    let free_cities = sim.game.active_player;
+    assert_eq!(
+        sim.game.players.get(free_cities).unwrap().kind,
+        c6_sim::model::PlayerKind::FreeCities
+    );
+    sim.execute(free_cities, Core::EndTurn).unwrap()
+}
+
 fn recover_next_activation(sim: &mut Simulator) {
     sim.execute(PlayerId(0), Core::EndTurn).unwrap();
     sim.execute(PlayerId(1), Core::EndTurn).unwrap();
+    end_free_cities_turn(sim);
     assert_eq!(sim.game.active_player, PlayerId(0));
 }
 
@@ -2858,6 +2869,7 @@ fn defensive_patrol_combat_preserves_ground_crews_recovery() {
         let hp = aircraft.hp;
         assert!(hp < 100, "{attack_kind}");
         sim.execute(hostile, Core::EndTurn).unwrap();
+        end_free_cities_turn(&mut sim);
         assert_eq!(
             sim.game.units.get(patrol).unwrap().hp,
             (hp + 10).min(100),
@@ -3000,6 +3012,7 @@ fn occupied_aerodrome_closes_arrivals_and_evacuates_during_owner_activation() {
     assert!(!rebase_advertised(&mut sim));
 
     sim.execute(owner, Core::EndTurn).unwrap();
+    end_free_cities_turn(&mut sim);
     sim.execute(
         actor,
         Core::MoveUnit {

@@ -1,3 +1,5 @@
+#[path = "support/city_state_opening.rs"]
+mod city_state_opening;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -255,7 +257,7 @@ fn monopoly_uses_connected_luxuries_and_suzerainty_only_with_the_mode_enabled() 
     rules
         .resources
         .insert("custom_luxury".into(), rules.resources["tea"].clone());
-    let mut game = new_game(
+    let game = new_game(
         &rules,
         GameConfig {
             city_states: 1,
@@ -265,7 +267,12 @@ fn monopoly_uses_connected_luxuries_and_suzerainty_only_with_the_mode_enabled() 
     .unwrap();
     let rival = PlayerId(1);
     let &city_state = game.systems.diplomacy.city_states.keys().next().unwrap();
-    let city = game.players.get(city_state).unwrap().capital.unwrap();
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let city = city_state_opening::found_city_state_capital(&mut sim, city_state);
+    let (rules, mut game) = (Arc::unwrap_or_clone(sim.rules), sim.game);
     let center = game.cities.get(city).unwrap().plot;
     game.players
         .get_mut(ACTOR)

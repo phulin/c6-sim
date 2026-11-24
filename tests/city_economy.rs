@@ -542,6 +542,13 @@ fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
     sim.execute(actor, EngineCommand::EndTurn).unwrap();
     choose_research(&mut sim, rival);
     sim.execute(rival, EngineCommand::EndTurn).unwrap();
+    let free_cities = sim.game.active_player;
+    assert_eq!(
+        sim.game.players.get(free_cities).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    sim.execute(free_cities, EngineCommand::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, actor);
     assert_eq!(
         i64::from(sim.game.players.get(actor).unwrap().gold.cents()),
         i64::from(budget.treasury) + budget.net_income

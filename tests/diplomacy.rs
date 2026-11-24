@@ -12,6 +12,8 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
+#[path = "support/city_state_opening.rs"]
+mod city_state_opening;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
@@ -26,7 +28,7 @@ fn fixture_with_barbarians(barbarians: bool) -> (Ruleset, Game) {
 }
 
 fn fixture_with_rules(rules: Ruleset, barbarians: bool) -> (Ruleset, Game) {
-    let mut game = new_game(
+    let game = new_game(
         &rules,
         GameConfig {
             major_players: 2,
@@ -36,6 +38,15 @@ fn fixture_with_rules(rules: Ruleset, barbarians: bool) -> (Ruleset, Game) {
         },
     )
     .unwrap();
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let city_state = PlayerId(2);
+    if sim.game.players.get(city_state).unwrap().capital.is_none() {
+        city_state_opening::found_city_state_capital(&mut sim, city_state);
+    }
+    let (rules, mut game) = (Arc::unwrap_or_clone(sim.rules), sim.game);
     game.turn = 0;
     game.systems.environment.carbon = Default::default();
     for a in [PlayerId(0), PlayerId(1), PlayerId(2)] {
@@ -1922,7 +1933,18 @@ fn geneva_recurring_science_credits_the_preview_once_on_actual_turn_and_resume()
     let before = invested(&s);
     let mut resumed =
         Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
-    for (ending, next, credit) in [(actor, cs, 0), (cs, actor, expected)] {
+    let free_cities = s
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .unwrap()
+        .0;
+    for (ending, next, credit) in [
+        (actor, cs, 0),
+        (cs, free_cities, 0),
+        (free_cities, actor, expected),
+    ] {
         let report = s.execute(ending, EngineCommand::EndTurn).unwrap();
         let replay = resumed.execute(ending, EngineCommand::EndTurn).unwrap();
         assert_eq!(report.next_player, Some(next));
@@ -3434,8 +3456,17 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
     let mut control_game = sim.game.clone();
     control_game.units.get_mut(warrior).unwrap().plot = outside;
     let mut control = Simulator::new(sim.rules.clone(), control_game).unwrap();
-    let control_report = control.execute(enemy, EngineCommand::EndTurn).unwrap();
-    let report = sim.execute(enemy, EngineCommand::EndTurn).unwrap();
+    let finish_round = |sim: &mut Simulator| {
+        let next = sim.execute(enemy, EngineCommand::EndTurn).unwrap();
+        let free_cities = next.next_player.unwrap();
+        assert_eq!(
+            sim.game.players.get(free_cities).unwrap().kind,
+            PlayerKind::FreeCities
+        );
+        sim.execute(free_cities, EngineCommand::EndTurn).unwrap()
+    };
+    let control_report = finish_round(&mut control);
+    let report = finish_round(&mut sim);
     assert_eq!(report.next_player, Some(owner));
     let completed = report
         .events
