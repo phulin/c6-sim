@@ -1929,7 +1929,7 @@ fn evacuate_stock_bases_in_order(
                 settle_stock_rebase(rules, game, id, plot, Aircraft { base, patrol: None });
                 relocated.insert(id);
             } else {
-                remove_unit(rules, game, id);
+                crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);
             }
         }
     }

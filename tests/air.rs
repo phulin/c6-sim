@@ -3474,6 +3474,15 @@ fn occupied_airstrip_evacuates_aircraft_in_attachment_order_after_rebase_and_rel
     }
 
     let mut snapshot = serde_json::to_value(&sim.game).unwrap();
+    let aircraft_slots = [returning, oldest, other].map(|id| {
+        let slot = snapshot["units"]["owner_rosters"]["1"]["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|live| *live == serde_json::json!(id))
+            .unwrap();
+        (id, slot)
+    });
     let loaded = serde_json::from_value(snapshot.clone()).unwrap();
     snapshot["systems"]["air"]
         .as_object_mut()
@@ -3512,10 +3521,44 @@ fn occupied_airstrip_evacuates_aircraft_in_attachment_order_after_rebase_and_rel
                 Base::Carrier(carrier)
             );
         }
-        for id in [returning, oldest, other] {
-            assert_eq!(sim.game.units.contains(id), id == survivor);
+        let lost = aircraft_slots.into_iter().filter(|(id, _)| *id != survivor);
+        let units = serde_json::to_value(&sim.game.units).unwrap();
+        let roster = &units["owner_rosters"]["1"];
+        for (id, slot) in lost.clone() {
+            assert!(!sim.game.units.contains(id));
+            assert!(
+                !sim.game
+                    .units
+                    .ids_at_plot_in_entry_order(strip)
+                    .contains(&id)
+            );
+            assert!(!sim.game.systems.air.aircraft.contains_key(&id));
+            assert!(!sim.game.systems.air.attachment_order.contains(&id));
+            assert_eq!(roster["slots"][slot]["id"], serde_json::json!(id));
+            assert_eq!(roster["slots"][slot]["unit"]["kind"], "biplane");
+            assert!(
+                !roster["released"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(slot))
+            );
         }
         air::validate_state(&sim.rules, &sim.game).unwrap();
+
+        let turn = sim.game.turn;
+        sim.execute(owner, Core::EndTurn).unwrap();
+        assert_eq!(sim.game.turn, turn + 1);
+        let units = serde_json::to_value(&sim.game.units).unwrap();
+        let roster = &units["owner_rosters"]["1"];
+        for (_, slot) in lost {
+            assert!(roster["slots"][slot].is_null());
+            assert!(
+                roster["released"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(slot))
+            );
+        }
     }
 }
 
