@@ -3,6 +3,8 @@
     reason = "Case modules load fixtures through their existing paths"
 )]
 
+#[path = "../air_attack_great_person.rs"]
+mod air_attack_great_person;
 #[path = "../air_combat.rs"]
 mod air_combat;
 #[path = "../air_pillage.rs"]
