@@ -141,13 +141,14 @@ fn origin(
     match l {
         Launcher::Bomber(id) => {
             let u = ready(rules, game, actor, id)?;
-            if rules.units[u.kind.as_str()].class != UnitClass::AirBomber
+            let definition = required_unit_definition(rules, &u.kind);
+            if definition.class != UnitClass::AirBomber
                 || u.attacks_remaining == 0
                 || !unit_can_deploy_wmd(rules, u)
             {
                 return Err("nuclear delivery requires ready bomber".into());
             }
-            Ok((u.plot, rules.units[u.kind.as_str()].range))
+            Ok((u.plot, definition.range))
         }
         Launcher::NuclearSubmarine(id) => {
             let u = game
@@ -244,7 +245,7 @@ pub(crate) fn prepare_launch(
             }
             if rules
                 .units
-                .get(unit.kind.as_str())
+                .get_kind(&unit.kind)
                 .is_some_and(|def| def.melee > 0 || def.ranged > 0 || def.bombard > 0)
             {
                 victims.insert(unit.owner);
@@ -332,7 +333,7 @@ fn blast_layer(rules: &Ruleset, unit: &Unit) -> usize {
         2
     } else if rules
         .units
-        .get(unit.kind.as_str())
+        .get_kind(&unit.kind)
         .is_some_and(|def| def.class == UnitClass::Religious)
     {
         3
@@ -370,10 +371,7 @@ fn silo_strength(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
         .filter(|(_, u)| {
             u.owner == actor
                 && u.hp > 0
-                && rules
-                    .units
-                    .get(u.kind.as_str())
-                    .is_some_and(|d| d.ranged > 0)
+                && rules.units.get_kind(&u.kind).is_some_and(|d| d.ranged > 0)
         })
         .filter_map(|(id, _)| {
             crate::query::unescorted_unit_stats(rules, game, id).map(|s| s.ranged)
@@ -396,7 +394,7 @@ fn stock_missile_intercepted(
     let (submarine, launcher_base, launcher_strength, damage_margin) = match launcher {
         Launcher::NuclearSubmarine(id) => {
             let unit = game.units.get(id).unwrap();
-            let base = rules.units[unit.kind.as_str()].melee;
+            let base = required_unit_definition(rules, &unit.kind).melee;
             let strength = crate::query::unescorted_unit_stats(rules, game, id)
                 .unwrap()
                 .melee
@@ -802,7 +800,7 @@ fn damage_blast_unit(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: Unit
     }
     let damage = if rules
         .units
-        .get(unit.kind.as_str())
+        .get_kind(&unit.kind)
         .is_some_and(|def| def.class == UnitClass::GiantDeathRobot)
     {
         50

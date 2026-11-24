@@ -15,7 +15,7 @@ fn can_strike_air(rules: &Ruleset, game: &Game, striker: UnitId) -> bool {
             .is_some_and(|stats| stats.bombard <= stats.ranged)
     } else {
         let unit = game.units.get(striker).unwrap();
-        rules.units[unit.kind.as_str()].class == UnitClass::AirFighter
+        required_unit_definition(rules, &unit.kind).class == UnitClass::AirFighter
     }
 }
 
@@ -37,13 +37,13 @@ pub fn direct_target_allowed(
     if crate::fortifications::protects(game, v.owner, v.plot) {
         return false;
     }
-    if rules.units[v.kind.as_str()].domain != Domain::Air {
+    if required_unit_definition(rules, &v.kind).domain != Domain::Air {
         return true;
     }
     let Some(u) = game.units.get(attacker) else {
         return false;
     };
-    let d = &rules.units[u.kind.as_str()];
+    let d = required_unit_definition(rules, &u.kind);
     d.domain != Domain::Air
         && mode != crate::rules::AttackMode::Melee
         && d.attack_modes.contains(&mode)
@@ -54,7 +54,7 @@ pub fn ranged_target_allowed(rules: &Ruleset, game: &Game, target: UnitId) -> bo
         return false;
     };
     !crate::fortifications::protects(game, v.owner, v.plot)
-        && (rules.units[v.kind.as_str()].domain != Domain::Air
+        && (required_unit_definition(rules, &v.kind).domain != Domain::Air
             || (game
                 .systems
                 .air
@@ -77,9 +77,9 @@ pub(super) fn strike_target_allowed(
     if crate::fortifications::protects(game, v.owner, v.plot) {
         return false;
     }
-    let fighter =
-        rules.units[game.units.get(attacker).unwrap().kind.as_str()].class == UnitClass::AirFighter;
-    let d = &rules.units[v.kind.as_str()];
+    let fighter = required_unit_definition(rules, &game.units.get(attacker).unwrap().kind).class
+        == UnitClass::AirFighter;
+    let d = required_unit_definition(rules, &v.kind);
     if matches!(d.class, UnitClass::Civilian | UnitClass::Religious) {
         return false;
     }
@@ -114,7 +114,7 @@ pub(super) struct StrikeQuery<'a, 'r> {
 impl<'a, 'r> StrikeQuery<'a, 'r> {
     pub fn new(rules: &'r Ruleset, facts: Facts<'a>, id: UnitId) -> Option<Self> {
         let attacker = facts.owned_unit(id)?;
-        let definition = rules.units.get(attacker.kind.as_str())?;
+        let definition = rules.units.get_kind(&attacker.kind)?;
         (attacker.hp > 0
             && !attacker.movement.is_empty()
             && attacker.attacks_remaining > 0
@@ -168,7 +168,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
     }
 
     fn unit_allowed(&self, target: ObservedUnit<'_>) -> bool {
-        let Some(definition) = self.rules.units.get(target.kind) else {
+        let Some(definition) = self.rules.units.get_kind(target.kind) else {
             return false;
         };
         if matches!(definition.class, UnitClass::Civilian | UnitClass::Religious)
@@ -198,7 +198,7 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
 
     fn support_allowed(&self, target: ObservedUnit<'_>) -> bool {
         if matches!(
-            self.rules.units[self.attacker.kind.as_str()].class,
+            required_unit_definition(self.rules, &self.attacker.kind).class,
             UnitClass::AirFighter | UnitClass::AirBomber
         ) {
             return true;
@@ -206,14 +206,14 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
         let mut guards = Vec::new();
         self.facts.any_unit_at(self.rules, target.plot, |_, guard| {
             if guard.owner == target.owner {
-                guards.push((guard.kind, guard.embarked));
+                guards.push((guard.kind.as_str(), guard.embarked));
             }
             false
         });
         crate::tactics::support_attack_allowed_disclosed(
             self.rules,
             self.attacker,
-            (target.kind, target.embarked),
+            (target.kind.as_str(), target.embarked),
             || {
                 crate::bridges::disclosed_deck(
                     self.rules,
@@ -241,7 +241,7 @@ fn aa_base(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
         + crate::diplomacy::anti_air_bonus(game, u.owner, u.plot)
 }
 fn fighter_on_patrol(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
-    rules.units[unit.kind.as_str()].class == UnitClass::AirFighter
+    required_unit_definition(rules, &unit.kind).class == UnitClass::AirFighter
         && game
             .systems
             .air
@@ -319,7 +319,7 @@ pub(super) fn stock_missile_defender(
                     || stock_aa_definition(rules, unit) <= 0
                     || submarine.is_some()
                         && unit.embarked
-                        && !rules.units[unit.kind.as_str()].can_fight_while_embarked
+                        && !required_unit_definition(rules, &unit.kind).can_fight_while_embarked
                     || game
                         .systems
                         .air
@@ -383,7 +383,7 @@ pub(super) fn stock_missile_defense_strength(
 
 pub(super) fn strike_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let unit = game.units.get(id).unwrap();
-    let definition = &rules.units[unit.kind.as_str()];
+    let definition = required_unit_definition(rules, &unit.kind);
     if can_intercept_with_aa(rules, unit) {
         return aa_base(rules, game, id) + aa_support(rules, game, id, unit.plot);
     }
@@ -396,7 +396,7 @@ pub(super) fn strike_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
 }
 
 fn can_intercept_with_aa(rules: &Ruleset, unit: &Unit) -> bool {
-    (!unit.embarked || rules.units[unit.kind.as_str()].can_fight_while_embarked)
+    (!unit.embarked || required_unit_definition(rules, &unit.kind).can_fight_while_embarked)
         && aa_strength(rules, unit) > 0
 }
 
@@ -434,7 +434,7 @@ impl ReactionKind {
     }
 
     fn supports(self, rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
-        let definition = &rules.units[unit.kind.as_str()];
+        let definition = required_unit_definition(rules, &unit.kind);
         match self {
             Self::Fighter => {
                 definition.domain == Domain::Air
@@ -457,7 +457,7 @@ impl ReactionKind {
                 Self::AntiAir => {
                     stock_aa_definition(rules, unit) > 0
                         && (!unit.embarked
-                            || rules.units[unit.kind.as_str()].can_fight_while_embarked)
+                            || required_unit_definition(rules, &unit.kind).can_fight_while_embarked)
                 }
             }
     }
@@ -481,7 +481,7 @@ fn reaction_neighbors(game: &Game, plot: PlotId) -> Vec<PlotId> {
 fn reaction_rank(rules: &Ruleset, game: &Game, id: UnitId, kind: ReactionKind) -> CombatStrength {
     let unit = game.units.get(id).unwrap();
     let base = match kind {
-        ReactionKind::Fighter => rules.units[unit.kind.as_str()].melee,
+        ReactionKind::Fighter => required_unit_definition(rules, &unit.kind).melee,
         ReactionKind::AntiAir => effective_aa(rules, game, id),
     };
     let modifier = crate::tactics::combat_modifier_at(
@@ -601,7 +601,8 @@ impl Reactions {
             )
             .with_fixed_modifiers(reaction_support(rules, game, id, &neighbors, kind));
             let striker_strength = reaction_strength(rules, game, striker, &context, false);
-            let striker_base = rules.units[game.units.get(striker).unwrap().kind.as_str()].melee;
+            let striker_base =
+                required_unit_definition(rules, &game.units.get(striker).unwrap().kind).melee;
             let dealt = roll_unit_damage(
                 &mut rng,
                 interceptor_strength,
@@ -612,7 +613,8 @@ impl Reactions {
             let received = if aa {
                 0
             } else {
-                let fighter_base = rules.units[game.units.get(id).unwrap().kind.as_str()].melee;
+                let fighter_base =
+                    required_unit_definition(rules, &game.units.get(id).unwrap().kind).melee;
                 roll_unit_damage(
                     &mut rng,
                     striker_strength,
@@ -682,7 +684,7 @@ impl Reactions {
                     game,
                     id,
                     unit,
-                    &rules.units[unit.kind.as_str()],
+                    required_unit_definition(rules, &unit.kind),
                     AttackMethod::Melee,
                 )
             };
@@ -732,10 +734,9 @@ fn defeat_air_combatant(
     trace: &mut Vec<String>,
 ) {
     if crate::engine::defeat::resolve(rules, game, victim, killer, trace)
-        && killer
-            .unit
-            .as_ref()
-            .is_some_and(|(_, unit)| rules.units[unit.kind.as_str()].class == UnitClass::AirFighter)
+        && killer.unit.as_ref().is_some_and(|(_, unit)| {
+            required_unit_definition(rules, &unit.kind).class == UnitClass::AirFighter
+        })
     {
         research_boosts::record(
             game,
@@ -752,7 +753,7 @@ pub(super) fn diplomatic_strength(game: &Game, owner: PlayerId, opponent: Player
 
 pub(super) fn direct_aa_strength(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
     let unit = game.units.get(id).unwrap();
-    if rules.units[unit.kind.as_str()].class == UnitClass::AirFighter {
+    if required_unit_definition(rules, &unit.kind).class == UnitClass::AirFighter {
         return None;
     }
     let base = effective_aa(rules, game, id);
@@ -767,7 +768,7 @@ pub(super) fn stock_direct_defense(
     effective_aa: Option<i32>,
 ) -> CombatStrength {
     let defender = game.units.get(id).unwrap();
-    if rules.units[defender.kind.as_str()].domain == Domain::Air {
+    if required_unit_definition(rules, &defender.kind).domain == Domain::Air {
         return reaction_strength(rules, game, id, ctx, false).with_fixed_modifiers(
             reaction_support(
                 rules,
@@ -894,11 +895,9 @@ pub(super) fn xp(
     shared: Option<crate::civilization::enkidu::Recipient>,
     context: Experience,
 ) {
-    if !game
-        .units
-        .get(id)
-        .is_some_and(|u| u.hp > 0 && rules.units[u.kind.as_str()].class != UnitClass::Support)
-    {
+    if !game.units.get(id).is_some_and(|u| {
+        u.hp > 0 && required_unit_definition(rules, &u.kind).class != UnitClass::Support
+    }) {
         return;
     }
     let gain = crate::tactics::experience_gain(rules, game, id, context);
@@ -965,14 +964,14 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
             game,
             attacker,
             &a,
-            &rules.units[a.kind.as_str()],
+            required_unit_definition(rules, &a.kind),
             AttackMethod::Melee,
         );
         let defense_strength = crate::tactics::unit_experience_strength(
             game,
             defender,
             &d,
-            &rules.units[d.kind.as_str()],
+            required_unit_definition(rules, &d.kind),
             AttackMethod::Melee,
         );
         xp(
@@ -1015,7 +1014,7 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
     ] {
         if killed
             && crate::engine::defeat::resolve(rules, game, id, killer, trace)
-            && rules.units[kind.as_str()].class == UnitClass::AirFighter
+            && required_unit_definition(rules, kind).class == UnitClass::AirFighter
         {
             research_boosts::record(
                 game,
@@ -1101,7 +1100,7 @@ pub(super) fn intercept(
     let excluded = main_target.filter(|&id| {
         game.units
             .get(id)
-            .is_some_and(|unit| rules.units[unit.kind.as_str()].domain == Domain::Air)
+            .is_some_and(|unit| required_unit_definition(rules, &unit.kind).domain == Domain::Air)
     });
     for fighter in [false, true] {
         if !game.units.contains(attacker) {

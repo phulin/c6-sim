@@ -235,7 +235,7 @@ impl<'a> Orders<'a> {
             && self
                 .rules
                 .units
-                .get(unit.kind.as_str())
+                .get_kind(&unit.kind)
                 .is_some_and(|definition| definition.domain == Domain::Air)
     }
 
@@ -276,7 +276,7 @@ impl<'a> Orders<'a> {
                 .filter(|unit| {
                     self.rules
                         .units
-                        .get(unit.kind.as_str())
+                        .get_kind(&unit.kind)
                         .is_some_and(|def| def.class == UnitClass::NavalCarrier)
                 })
                 .map(|unit| unit.plot),
@@ -302,7 +302,10 @@ impl<'a> Orders<'a> {
         else {
             return;
         };
-        let range = self.rules.units[unit.kind.as_str()].movement.max(0) as u32 * 2;
+        let range = required_unit_definition(self.rules, &unit.kind)
+            .movement
+            .max(0) as u32
+            * 2;
         let mut bases = Vec::new();
         for &id in &self.player.cities {
             let Some(city) = self
@@ -364,7 +367,7 @@ impl<'a> Orders<'a> {
 
     fn ready_patrol(&self, id: UnitId) -> Option<(PlotId, u32)> {
         let unit = self.facts.owned_unit(id)?;
-        let definition = self.rules.units.get(unit.kind.as_str())?;
+        let definition = self.rules.units.get_kind(&unit.kind)?;
         if unit.hp <= 0 || unit.movement.is_empty() || definition.class != UnitClass::AirFighter {
             return None;
         }
@@ -376,7 +379,7 @@ impl<'a> Orders<'a> {
             || !self.facts.any_unit_at(self.rules, home, |_, unit| {
                 unit.hp > 0
                     && (neutral || !unit.embarked)
-                    && blocking_surface_unit(self.rules, unit.kind)
+                    && blocking_surface_kind(self.rules, unit.kind)
                     && self.facts.at_war(unit.owner)
             }))
         .then_some((home, definition.movement.max(0) as u32))
@@ -431,7 +434,7 @@ impl<'a> Orders<'a> {
                 })?;
                 match launcher {
                     Launcher::Bomber(_) => {
-                        let def = self.rules.units.get(unit.kind.as_str())?;
+                        let def = self.rules.units.get_kind(&unit.kind)?;
                         (def.class == UnitClass::AirBomber && self.facts.aircraft(id).is_some())
                             .then_some((unit.plot, def.range))
                     }

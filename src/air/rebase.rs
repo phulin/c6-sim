@@ -62,7 +62,7 @@ impl<'a> StockRebase<'a> {
             .units
             .get(id)
             .filter(|u| u.owner == actor && u.hp > 0)?;
-        if rules.units.get(unit.kind.as_str())?.domain != Domain::Air {
+        if rules.units.get_kind(&unit.kind)?.domain != Domain::Air {
             return None;
         }
         Some(Self {
@@ -239,7 +239,7 @@ pub(super) fn stock_occupied(rules: &Ruleset, game: &Game, actor: PlayerId, plot
             && !deployed(game, id)
             && rules
                 .units
-                .get(unit.kind.as_str())
+                .get_kind(&unit.kind)
                 .is_some_and(|def| def.melee > 0 || def.ranged > 0 || def.bombard > 0)
     })
 }

@@ -13,7 +13,7 @@ pub(super) struct Facts<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct ObservedUnit<'a> {
     pub owner: PlayerId,
-    pub kind: &'a str,
+    pub kind: &'a UnitKind,
     pub plot: PlotId,
     pub hp: i32,
     pub embarked: bool,

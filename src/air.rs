@@ -25,7 +25,7 @@ use crate::{
     fortifications::{self, FortifiedSiteId},
     ids::*,
     model::*,
-    rules::{Domain, Ruleset, UnitClass},
+    rules::{Domain, Ruleset, UnitClass, UnitDef},
     tactics::{CombatDamageRoll, roll_damage_base},
 };
 use combat::intercept;
@@ -154,7 +154,7 @@ fn base_details(
             .filter(|u| {
                 rules
                     .units
-                    .get(u.kind.as_str())
+                    .get_kind(&u.kind)
                     .is_some_and(|d| d.class == UnitClass::NavalCarrier)
             })
             .map(|u| {
@@ -314,7 +314,7 @@ fn has_base_access(
             || !game.units.iter().any(|(id, unit)| {
                 ((unit.plot == plot
                     && (owner.is_none() || !unit.embarked)
-                    && blocking_surface_unit(rules, &unit.kind))
+                    && blocking_surface_kind(rules, &unit.kind))
                     || owner.is_none() && airstrip_home(game, id) == Some(base))
                     && hostile_occupant(game, actor, unit)
             }))
@@ -365,7 +365,7 @@ impl<'a> BaseAccessIndex<'a> {
                 if !hostile_occupant(self.game, self.actor, unit) {
                     continue;
                 }
-                if blocking_surface_unit(self.rules, &unit.kind) {
+                if blocking_surface_kind(self.rules, &unit.kind) {
                     if unit.embarked {
                         blockers.embarked_plots.insert(unit.plot);
                     } else {
@@ -393,15 +393,25 @@ pub(crate) fn grounded_at_airfield(rules: &Ruleset, game: &Game, id: UnitId, uni
                     .is_some_and(|(_, plot, _)| plot == unit.plot)
         })
 }
+fn required_unit_definition<'r>(rules: &'r Ruleset, kind: &UnitKind) -> &'r UnitDef {
+    rules.units.get_kind(kind).expect("unit definition")
+}
+
 pub(crate) fn blocking_surface_unit(rules: &Ruleset, kind: &str) -> bool {
-    rules.units.get(kind).is_some_and(|d| {
-        d.domain != Domain::Air
-            && d.melee > 0
-            && !matches!(
-                d.class,
-                UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
-            )
-    })
+    rules.units.get(kind).is_some_and(blocks_airbase)
+}
+
+fn blocking_surface_kind(rules: &Ruleset, kind: &UnitKind) -> bool {
+    rules.units.get_kind(kind).is_some_and(blocks_airbase)
+}
+
+fn blocks_airbase(definition: &UnitDef) -> bool {
+    definition.domain != Domain::Air
+        && definition.melee > 0
+        && !matches!(
+            definition.class,
+            UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
+        )
 }
 pub fn bases(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Base> {
     let mut out: Vec<_> = game
@@ -522,7 +532,7 @@ fn ready_with_access<'a>(
         .filter(|_| {
             rules
                 .units
-                .get(u.kind.as_str())
+                .get_kind(&u.kind)
                 .is_some_and(|d| d.domain == Domain::Air)
         })
         .ok_or("unit is not a based aircraft")?;
@@ -600,7 +610,7 @@ pub(crate) fn prepare_flight(
                 || occupancy(game, base) >= capacity
                 || current_base == base
                 || !game.board.distance(u.plot, plot).is_some_and(|distance| {
-                    distance <= rules.units[u.kind.as_str()].movement.max(0) as u32 * 2
+                    distance <= required_unit_definition(rules, &u.kind).movement.max(0) as u32 * 2
                 })
             {
                 return Err("rebase capacity, access or range failed".into());
@@ -614,7 +624,7 @@ pub(crate) fn prepare_flight(
         }
         Command::Patrol { unit, plot } => {
             let (u, base, home) = ready_at_base(rules, game, actor, unit)?;
-            let definition = &rules.units[u.kind.as_str()];
+            let definition = required_unit_definition(rules, &u.kind);
             if definition.class != UnitClass::AirFighter
                 || !player.visible.contains(&plot)
                 || !patrol_territory_allowed(game, actor, plot)
@@ -721,7 +731,8 @@ pub(crate) fn prepare_strike(
         || !crate::systems::is_at_war(game, actor, owner)
         || !player.visible.contains(&plot)
         || !game.board.distance(u.plot, plot).is_some_and(|d| {
-            d <= rules.units[u.kind.as_str()].range + crate::tactics::range_bonus(rules, game, unit)
+            d <= required_unit_definition(rules, &u.kind).range
+                + crate::tactics::range_bonus(rules, game, unit)
         })
         || matches!(target,Target::Unit(id) if !crate::visibility::unit_visible(rules, game, actor, id) || !crate::tactics::support_attack_allowed(rules, game, unit, id))
         || matches!(target, Target::Unit(id) if !combat::strike_target_allowed(rules, game, actor, unit, id))
@@ -749,9 +760,9 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         actor,
         ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
     );
-    let class = rules.units[game.units.get(unit).unwrap().kind.as_str()].class;
+    let class = required_unit_definition(rules, &game.units.get(unit).unwrap().kind).class;
     let fighter = class == UnitClass::AirFighter;
-    let dogfight = matches!(target, Target::Unit(id) if rules.units[game.units.get(id).unwrap().kind.as_str()].domain == Domain::Air);
+    let dogfight = matches!(target, Target::Unit(id) if required_unit_definition(rules, &game.units.get(id).unwrap().kind).domain == Domain::Air);
     // Admission is complete: spend the initiating order even when intercepted or diverted.
     crate::tactics::update_recovery_after_action(game, unit);
     let u = game.units.get_mut(unit).unwrap();
@@ -785,7 +796,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         // Read the defender's current owner after interception and its defeat callbacks.
         let defender_owner = target_info(game, &target).unwrap().0;
         let stats = crate::query::unit_stats(rules, game, unit).unwrap();
-        let definition = &rules.units[u.kind.as_str()];
+        let definition = required_unit_definition(rules, &u.kind);
         let (attack, attack_base, method) = if stock && dogfight {
             (
                 stats.melee,
@@ -831,21 +842,20 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         let unit_experience = match target {
             Target::Unit(id) => {
                 use crate::tactics::{AttackMethod, unit_experience_strength};
-                let attacker_definition = &rules.units[u.kind.as_str()];
                 let defender = game.units.get(id).unwrap();
-                let defender_definition = &rules.units[defender.kind.as_str()];
+                let defender_definition = required_unit_definition(rules, &defender.kind);
                 let method = if defender_definition.domain == Domain::Air {
                     AttackMethod::Melee
-                } else if attacker_definition.ranged > attacker_definition.bombard {
+                } else if definition.ranged > definition.bombard {
                     AttackMethod::Ranged
-                } else if attacker_definition.bombard > attacker_definition.ranged {
+                } else if definition.bombard > definition.ranged {
                     AttackMethod::Bombard
                 } else {
                     AttackMethod::Melee
                 };
                 Some((
                     id,
-                    unit_experience_strength(game, unit, u, attacker_definition, method),
+                    unit_experience_strength(game, unit, u, definition, method),
                     unit_experience_strength(
                         game,
                         id,
@@ -878,7 +888,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         let target_modifier = match (class, target) {
             (UnitClass::AirFighter, Target::City(_) | Target::District(_)) => -17,
             (UnitClass::AirBomber, Target::Unit(id))
-                if rules.units[game.units.get(id).unwrap().kind.as_str()].domain
+                if required_unit_definition(rules, &game.units.get(id).unwrap().kind).domain
                     == Domain::Land =>
             {
                 -17
@@ -921,7 +931,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         };
         let rolled_damage = if let Some(id) = target_unit {
             let defender = game.units.get(id).unwrap();
-            let definition = &rules.units[defender.kind.as_str()];
+            let definition = required_unit_definition(rules, &defender.kind);
             let base = if stock {
                 direct_aa.unwrap_or_else(|| {
                     crate::query::unit_base_melee_defense(game, defender, definition)
@@ -938,7 +948,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         let counterattack = target_unit
             .filter(|&id| {
                 stock
-                    && (rules.units[game.units.get(id).unwrap().kind.as_str()].class
+                    && (required_unit_definition(rules, &game.units.get(id).unwrap().kind).class
                         == UnitClass::AirFighter
                         || direct_aa.is_some())
             })
@@ -1211,7 +1221,7 @@ pub(crate) fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
         _ => {
             if rules
                 .units
-                .get(u.kind.as_str())
+                .get_kind(&u.kind)
                 .is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
             {
                 90
@@ -1456,7 +1466,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (id, u) in game.units.iter() {
         if rules
             .units
-            .get(u.kind.as_str())
+            .get_kind(&u.kind)
             .is_some_and(|d| d.domain == Domain::Air)
             && !game.systems.air.aircraft.contains_key(&id)
         {
@@ -1470,7 +1480,8 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             .ok_or("aircraft state references missing unit")?;
         let (owner, p, n) =
             base_details(rules, game, a.base, stock).ok_or("aircraft references invalid base")?;
-        if rules.units[u.kind.as_str()].domain != Domain::Air
+        let definition = required_unit_definition(rules, &u.kind);
+        if definition.domain != Domain::Air
             || !owner_access(u.owner, owner)
             || (!stock
                 && (!base_access(rules, game, u.owner, a.base) || occupancy(game, a.base) > n))
@@ -1481,11 +1492,11 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         // Validate the patrol's structure here. Reconciliation enforces current
         // ownership and alliance access, which may change during settlement.
         if let Some(patrol) = a.patrol
-            && (rules.units[u.kind.as_str()].class != UnitClass::AirFighter
+            && (definition.class != UnitClass::AirFighter
                 || !game
                     .board
                     .distance(p, patrol)
-                    .is_some_and(|d| d <= rules.units[u.kind.as_str()].movement.max(0) as u32))
+                    .is_some_and(|d| d <= definition.movement.max(0) as u32))
         {
             return Err("invalid fighter patrol".into());
         }
@@ -1788,7 +1799,7 @@ fn evacuate_base(
         let (owner, from, range) = (
             u.owner,
             origin.unwrap_or(u.plot),
-            rules.units[u.kind.as_str()].movement.max(0) as u32 * 2,
+            required_unit_definition(rules, &u.kind).movement.max(0) as u32 * 2,
         );
         let destination = bases(rules, game, owner)
             .into_iter()

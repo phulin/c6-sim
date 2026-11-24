@@ -90,10 +90,10 @@ impl<'a> TargetPlot<'a> {
     }
 }
 
-fn is_land(rules: &Ruleset, kind: &str) -> bool {
+fn is_land(rules: &Ruleset, kind: &UnitKind) -> bool {
     rules
         .units
-        .get(kind)
+        .get_kind(kind)
         .is_some_and(|d| d.domain == Domain::Land)
 }
 
@@ -105,7 +105,7 @@ struct Bomber {
 impl Bomber {
     fn ready(rules: &Ruleset, facts: Facts<'_>, id: UnitId) -> Option<Self> {
         let unit = facts.owned_unit(id)?;
-        let definition = rules.units.get(unit.kind.as_str())?;
+        let definition = rules.units.get_kind(&unit.kind)?;
         (facts.alive()
             && unit.hp > 0
             && !unit.movement.is_empty()

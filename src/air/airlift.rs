@@ -28,7 +28,7 @@ impl LandingRestriction {
                     || matches!(check, LandingCheck::Preview)
                         && rules
                             .units
-                            .get(unit.kind.as_str())
+                            .get_kind(&unit.kind)
                             .is_some_and(|def| def.ranged <= def.melee && def.bombard <= def.melee)
             }
         }
@@ -163,7 +163,7 @@ impl<'a> Network<'a> {
                 && unit_blocks(
                     rules,
                     layer,
-                    unit.kind,
+                    unit.kind.as_str(),
                     unit.embarked,
                     unit.owner == self.actor,
                 )
@@ -260,7 +260,7 @@ pub(super) fn land_unit_ready(rules: &Ruleset, unit: &Unit) -> bool {
     unit.hp > 0
         && !unit.movement.is_empty()
         && unit.kind != "great_prophet"
-        && rules.units.get(unit.kind.as_str()).is_some_and(|def| {
+        && rules.units.get_kind(&unit.kind).is_some_and(|def| {
             def.domain == Domain::Land
                 && !def.can_trade
                 && crate::unit_orders::has_route_domain(rules, unit)
