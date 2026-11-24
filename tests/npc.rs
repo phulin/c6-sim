@@ -1927,13 +1927,14 @@ fn outpost_type_uses_passable_horse_land_in_range_and_gives_coast_priority() {
 fn reported_mounted_raid_uses_skirmishers_after_machinery_unlocks() {
     let (mut sim, target) = reported_raid(CampKind::Horse, GameDifficulty::Deity, 0);
     let report_turn = sim.game.turn;
-    let rng = sim.game.rng.clone();
+    let mut rng = sim.game.rng.clone();
     sim.game
         .players
         .get_mut(PlayerId(0))
         .unwrap()
         .technologies
         .insert("archery".into());
+    rng.gameplay.below(6).unwrap(); // Archery makes Horseback Riding available.
     for offset in 1..=4 {
         sim.game.turn = report_turn + offset;
         npc::on_round(&sim.rules, &mut sim.game);
@@ -1947,6 +1948,7 @@ fn reported_mounted_raid_uses_skirmishers_after_machinery_unlocks() {
             "barbarian_horse_archer",
         ]
     );
+    assert_eq!(sim.game.rng, rng);
 
     sim.game
         .players
@@ -1954,6 +1956,7 @@ fn reported_mounted_raid_uses_skirmishers_after_machinery_unlocks() {
         .unwrap()
         .technologies
         .insert("machinery".into());
+    rng.gameplay.below(7).unwrap(); // Machinery makes Printing available.
     sim.game.turn = report_turn + 5;
     npc::on_round(&sim.rules, &mut sim.game);
     assert_eq!(
@@ -2000,6 +2003,7 @@ fn mounted_wave_uses_generated_raiders_and_progresses_as_majors_research() {
     let home = PlotId(100);
     let city_plot = PlotId(250);
     let city = found(&mut sim, city_plot);
+    assert!(npc::on_round(&sim.rules, &mut sim.game).is_empty());
     sim.game.board.get_mut(PlotId(102)).unwrap().resource = Some("horses".into());
     npc::place_camp(&mut sim.game, home).unwrap();
 
@@ -2022,7 +2026,7 @@ fn mounted_wave_uses_generated_raiders_and_progresses_as_majors_research() {
     camp.next_spawn_turn = sim.game.turn;
     let snapshot = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    let rng = sim.game.rng.clone();
+    let mut rng = sim.game.rng.clone();
     for (index, expected) in [
         "barbarian_horse_archer",
         "barbarian_horseman",
@@ -2038,6 +2042,9 @@ fn mounted_wave_uses_generated_raiders_and_progresses_as_majors_research() {
                 researched
                     .extend(["animal_husbandry", "archery", "horseback_riding"].map(str::to_owned));
             }
+            rng.gameplay.below(5).unwrap(); // Animal Husbandry opens Archery.
+            rng.gameplay.below(5).unwrap(); // Archery opens Horseback Riding.
+            rng.gameplay.below(4).unwrap(); // Horseback Riding closes that branch for now.
         }
         let events = npc::on_round(&sim.rules, &mut sim.game);
         assert_eq!(events, npc::on_round(&replay.rules, &mut replay.game));
@@ -2279,6 +2286,7 @@ fn sea_rise_removes_sites_and_releases_camp_units_without_a_reward() {
 fn only_unseen_sites_are_eligible_for_round_respawn() {
     let mut sim = blank();
     let barbarians = barbarian(&mut sim.game);
+    assert!(npc::on_round(&sim.rules, &mut sim.game).is_empty());
     sim.game.systems.npc.spawn_new_camps = true;
     let actor = PlayerId(0);
     sim.game.players.get_mut(actor).unwrap().visible = sim.game.board.ids().collect();
