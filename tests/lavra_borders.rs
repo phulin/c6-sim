@@ -419,15 +419,21 @@ fn capture_follows_current_owner_and_outside_city_activations_do_not_borrow_lavr
         .unwrap();
     culture::on_person_expenditure(&sim.rules, &mut sim.game, other, outside);
     assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
-    // A real transfer back to Russia restores the surviving recipient Lavra,
-    // without granting territory during conversion itself.
+    // The replacement city claims Russia's five extra starter plots.
     engine::transfer_city(&sim.rules, &mut sim.game, city, actor).unwrap();
     assert_eq!(sim.game.districts.get(lavra).unwrap().kind, "lavra");
-    assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
+    let transferred_size = sim.game.cities.get(city).unwrap().territory.len();
+    assert_eq!(transferred_size, size + 5);
     culture::on_person_expenditure(&sim.rules, &mut sim.game, other, plot);
-    assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().territory.len(),
+        transferred_size
+    );
     culture::on_person_expenditure(&sim.rules, &mut sim.game, actor, plot);
-    assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size + 1);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().territory.len(),
+        transferred_size + 1
+    );
     let outside = sim
         .game
         .board
@@ -435,7 +441,10 @@ fn capture_follows_current_owner_and_outside_city_activations_do_not_borrow_lavr
         .find(|p| sim.game.board.get(*p).unwrap().owner.is_none())
         .unwrap();
     culture::on_person_expenditure(&sim.rules, &mut sim.game, actor, outside);
-    assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size + 1);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().territory.len(),
+        transferred_size + 1
+    );
 }
 
 #[test]
