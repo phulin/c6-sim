@@ -3,7 +3,7 @@ use crate::{
     city_economy::CitizenChanges,
     ids::*,
     model::{Era, Game, Phase, PlayerKind, Production, UnitKind},
-    rules::Ruleset,
+    rules::{Ruleset, compiled_resources::ResourceRevealRequirements},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -312,7 +312,7 @@ fn settle_effects(
 
 /// Provenance scoped to one exclusive simulator session.
 #[derive(Default)]
-pub(super) struct PublicationState {
+pub(super) struct PublicationState<'r> {
     managed: bool,
     tracking: bool,
     settled: bool,
@@ -320,6 +320,7 @@ pub(super) struct PublicationState {
     scoped_count: u64,
     sites: Option<crate::visibility::intelligence::Sites>,
     boost_catalog: Option<crate::research_boosts::IndexedTriggers>,
+    resource_reveals: Option<ResourceRevealRequirements<'r>>,
 }
 
 #[derive(Default)]
@@ -374,7 +375,7 @@ impl PublicationChanges {
     }
 }
 
-impl PublicationState {
+impl<'r> PublicationState<'r> {
     pub(super) fn managed(managed: bool) -> Self {
         Self {
             managed,
@@ -388,6 +389,14 @@ impl PublicationState {
         catalog: crate::research_boosts::IndexedTriggers,
     ) -> Self {
         self.boost_catalog = Some(catalog);
+        self
+    }
+
+    pub(super) fn with_resource_reveals(
+        mut self,
+        requirements: ResourceRevealRequirements<'r>,
+    ) -> Self {
+        self.resource_reveals = Some(requirements);
         self
     }
 
@@ -553,6 +562,7 @@ impl PublicationState {
             changes,
             self.sites.as_mut(),
             self.boost_catalog.as_ref(),
+            self.resource_reveals.as_ref(),
         );
         self.settled = self.managed && !followup_full;
         if full {
@@ -584,6 +594,7 @@ pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Ve
         PublicationChanges::full(),
         None,
         None,
+        None,
     );
 }
 
@@ -595,6 +606,7 @@ fn publish(
     mut changes: PublicationChanges,
     mut sites: Option<&mut crate::visibility::intelligence::Sites>,
     boost_catalog: Option<&crate::research_boosts::IndexedTriggers>,
+    resource_reveals: Option<&ResourceRevealRequirements<'_>>,
 ) -> (bool, bool) {
     if !changes.full
         && let Some(plot) = changes.changed_plot
@@ -627,6 +639,7 @@ fn publish(
                     &std::mem::take(&mut changes.changed_entities),
                     &moved_units,
                     sites,
+                    resource_reveals,
                 )
             }) {
                 passage = None;
@@ -644,6 +657,7 @@ fn publish(
                     passage.take(),
                     &moved_units,
                     sites,
+                    resource_reveals,
                 );
             } else {
                 crate::visibility::refresh_visibility_with_passage(
@@ -777,7 +791,7 @@ mod publication_tests {
         .unwrap()
     }
 
-    fn managed_baseline(rules: &Ruleset, game: &mut Game) -> PublicationState {
+    fn managed_baseline(rules: &Ruleset, game: &mut Game) -> PublicationState<'static> {
         let mut state = PublicationState::managed(true);
         let changes = PublicationChanges::full();
         state.start(game, &changes);

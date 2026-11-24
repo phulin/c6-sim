@@ -4,6 +4,7 @@ use crate::{
     geography::{GroundSight, river_names},
     ids::*,
     model::*,
+    rules::compiled_resources::ResourceRevealRequirements,
     space_race::SpaceRacePhase,
 };
 use std::{
@@ -366,6 +367,7 @@ pub(crate) fn refresh_visibility_with_passage(
         moved_units,
         &mut sites,
         true,
+        None,
     );
 }
 
@@ -375,6 +377,7 @@ pub(crate) fn refresh_visibility_with_sites(
     passage: Option<&PassageSight>,
     moved_units: &[UnitId],
     sites: &mut intelligence::Sites,
+    resource_reveals: Option<&ResourceRevealRequirements<'_>>,
 ) {
     sites.rebuild_for_publication(game);
     let refresh_all_cliffs = sites.cliff_topology_changed(&game.board);
@@ -387,6 +390,7 @@ pub(crate) fn refresh_visibility_with_sites(
         moved_units,
         sites,
         refresh_all_cliffs,
+        resource_reveals,
     );
 }
 
@@ -409,6 +413,7 @@ pub(crate) fn refresh_visibility_for_owners(
         moved_units,
         &mut sites,
         true,
+        None,
     );
 }
 
@@ -424,6 +429,7 @@ pub(crate) fn refresh_visibility_for_changes(
     changed_entities: &BTreeSet<PlotId>,
     moved_units: &[UnitId],
     sites: &mut intelligence::Sites,
+    resource_reveals: Option<&ResourceRevealRequirements<'_>>,
 ) -> bool {
     if !sites.update_units(game, moved_units, changed_entities) {
         return false;
@@ -438,6 +444,7 @@ pub(crate) fn refresh_visibility_for_changes(
         moved_units,
         sites,
         refresh_all_cliffs,
+        resource_reveals,
     );
     true
 }
@@ -586,6 +593,7 @@ fn refresh(
     moved_units: &[UnitId],
     sites: &mut intelligence::Sites,
     refresh_all_cliffs: bool,
+    resource_reveals: Option<&ResourceRevealRequirements<'_>>,
 ) {
     let mut encountered_major = false;
     let plot_count = game.board.plots.len();
@@ -895,29 +903,16 @@ fn refresh(
                 }
             }
             if !observed.is_empty() {
-                // Only resources with a revelation requirement can be hidden.
-                let requirements = reveal_requirements.get_or_init(|| {
-                    rules
-                        .resources
-                        .iter()
-                        .filter_map(|(resource, definition)| {
-                            Some((resource.as_str(), definition.reveal_technology.as_deref()?))
-                        })
-                        .collect::<Vec<_>>()
+                let requirements = resource_reveals.unwrap_or_else(|| {
+                    reveal_requirements.get_or_init(|| ResourceRevealRequirements::by_name(rules))
                 });
-                hidden_resources.clear();
-                hidden_resources.extend(requirements.iter().filter_map(|&(resource, tech)| {
-                    (!player.technologies.contains(tech)
-                        && !revealed_resources
-                            .is_some_and(|resources| resources.contains(resource)))
-                    .then_some(resource)
-                }));
+                requirements.collect_hidden(player, revealed_resources, &mut hidden_resources);
                 publish_observed_plots(
                     &game.board,
                     observed,
                     &mut player.discovered,
                     &mut player.known_plots,
-                    &hidden_resources,
+                    |resource| requirements.is_hidden(resource, &hidden_resources),
                 );
             }
             if let Some(visible) = new_visible {
@@ -997,7 +992,7 @@ fn publish_observed_plots(
     observed: &BTreeSet<PlotId>,
     discovered: &mut BTreeSet<PlotId>,
     known_plots: &mut Shared<BTreeMap<PlotId, Plot>>,
-    hidden_resources: &[&str],
+    is_hidden: impl Fn(&ResourceKind) -> bool,
 ) {
     let Some((&first, &last)) = observed.first().zip(observed.last()) else {
         return;
@@ -1012,10 +1007,7 @@ fn publish_observed_plots(
         let Some(actual) = board.get(plot) else {
             return;
         };
-        let hidden = actual
-            .resource
-            .as_deref()
-            .is_some_and(|resource| hidden_resources.contains(&resource));
+        let hidden = actual.resource.as_ref().is_some_and(&is_hidden);
         if remembered.is_some_and(|known| known_plot_matches(known, actual, hidden)) {
             return;
         }
@@ -1826,6 +1818,7 @@ mod tests {
                 &BTreeSet::from([from, to]),
                 &[unit],
                 &mut sites,
+                None,
             ));
             assert_eq!(game.systems.entity_knowledge, full.systems.entity_knowledge);
             let observer_state = game.players.get(observer).unwrap();
@@ -1867,7 +1860,7 @@ mod tests {
             },
         );
         let mut sites = intelligence::Sites::default();
-        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         let move_and_compare = |game: &mut Game, sites: &mut intelligence::Sites, from, to| {
             game.units.get_mut(unit).unwrap().plot = to;
             let mut full = game.clone();
@@ -1880,6 +1873,7 @@ mod tests {
                 &BTreeSet::from([from, to]),
                 &[unit],
                 sites,
+                None,
             ));
             assert_eq!(
                 serde_json::to_vec(game).unwrap(),
@@ -1897,7 +1891,7 @@ mod tests {
                 tiles: BTreeSet::from([middle]),
             },
         );
-        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         move_and_compare(&mut game, &mut sites, destination, start);
         move_and_compare(&mut game, &mut sites, start, destination);
         assert!(game.players.get(actor).unwrap().visible.contains(&beyond));
@@ -1924,7 +1918,7 @@ mod tests {
             .insert(continent, "Home".into());
         let unit = add_sight_unit(&mut game, actor, from, "spy");
         let mut sites = intelligence::Sites::default();
-        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         assert!(game.players.get(actor).unwrap().visible.is_empty());
         assert_eq!(
             game.systems.geography.knowledge[&actor].home_continent,
@@ -1942,6 +1936,7 @@ mod tests {
             &BTreeSet::from([from, to]),
             &[unit],
             &mut sites,
+            None,
         ));
         assert_eq!(
             serde_json::to_vec(&game).unwrap(),
@@ -1997,7 +1992,7 @@ mod tests {
             },
         );
         let mut sites = intelligence::Sites::default();
-        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         let history = game.systems.geography.discoveries.len();
         let experience = game.units.get(scout).unwrap().experience;
         for observer in [actor, ally] {
@@ -2026,6 +2021,7 @@ mod tests {
             &BTreeSet::from([from, to]),
             &[scout],
             &mut sites,
+            None,
         ));
 
         assert_eq!(
@@ -2507,7 +2503,9 @@ mod tests {
     }
 
     #[test]
-    fn resource_revelations_update_observed_plots_and_preserve_fogged_memory() {
+    fn compiled_resource_revelations_match_full_publication_and_preserve_fogged_memory() {
+        use crate::research::planning::Compiled;
+
         let mut rules = crate::rules::Ruleset::stock();
         let ore = "authored_ore";
         let definition = rules.resources["iron"].clone();
@@ -2522,13 +2520,39 @@ mod tests {
             game.board.get_mut(plot).unwrap().resource = Some(ore.into());
         }
         game.board.get_mut(unknown).unwrap().resource = Some("undefined_resource".into());
+        let resource_names = game.bind_resource_types(&rules);
+        // Emulate an authored edit during fixture setup, alongside a bound deposit.
+        game.board.get_mut(distant).unwrap().resource = Some(ore.into());
+        let research = Compiled::new(&rules, &game);
+        research.bind_membership(&mut game);
         game.players
             .get_mut(rival)
             .unwrap()
             .technologies
             .insert(technology);
 
-        refresh_visibility(&rules, &mut game);
+        let requirements = ResourceRevealRequirements::new(
+            &rules,
+            resource_names,
+            research.domains().technologies,
+        );
+        let mut sites = intelligence::Sites::default();
+        let full_publication = |game: &Game, moved: &[UnitId]| {
+            let mut full = game.clone();
+            Compiled::unbind_membership(&mut full);
+            refresh_visibility_with_passage(&rules, &mut full, None, moved);
+            serde_json::to_vec(&full).unwrap()
+        };
+        let expected = full_publication(&game, &[]);
+        refresh_visibility_with_sites(
+            &rules,
+            &mut game,
+            None,
+            &[],
+            &mut sites,
+            Some(&requirements),
+        );
+        assert_eq!(serde_json::to_vec(&game).unwrap(), expected);
         let own_plots = &game.players.get(actor).unwrap().known_plots;
         assert_eq!(own_plots[&mine].resource, None);
         assert_eq!(
@@ -2543,7 +2567,18 @@ mod tests {
         );
 
         game.board.get_mut(mine).unwrap().road = crate::RouteTier::Ancient;
-        check_incremental_sight(&rules, &mut game, None, BTreeSet::new());
+        let expected = full_publication(&game, &[]);
+        assert!(refresh_visibility_for_changes(
+            &rules,
+            &mut game,
+            None,
+            &BTreeSet::new(),
+            &BTreeSet::from([mine]),
+            &[],
+            &mut sites,
+            Some(&requirements),
+        ));
+        assert_eq!(serde_json::to_vec(&game).unwrap(), expected);
         let known_mine = &game.players.get(actor).unwrap().known_plots[&mine];
         assert_eq!(known_mine.resource, None);
         assert_eq!(known_mine.road, crate::RouteTier::Ancient);
@@ -2556,8 +2591,21 @@ mod tests {
             .entry(actor)
             .or_default()
             .insert(ore.into());
-        check_incremental_sight(&rules, &mut game, None, BTreeSet::from([actor]));
-        let own_plots = &game.players.get(actor).unwrap().known_plots;
+        let expected = full_publication(&game, &[unit]);
+        assert!(refresh_visibility_for_changes(
+            &rules,
+            &mut game,
+            None,
+            &BTreeSet::from([actor]),
+            &BTreeSet::from([mine, distant]),
+            &[unit],
+            &mut sites,
+            Some(&requirements),
+        ));
+        assert_eq!(serde_json::to_vec(&game).unwrap(), expected);
+        let player = game.players.get(actor).unwrap();
+        let own_plots = &player.known_plots;
+        assert!(!player.visible.contains(&mine));
         assert_eq!(own_plots[&distant].resource.as_deref(), Some(ore));
         assert_eq!(own_plots[&mine].resource, None);
     }
@@ -2970,7 +3018,7 @@ mod tests {
             .extend([((west, ridge), true), ((ridge, east), false)]);
 
         let mut sites = intelligence::Sites::default();
-        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         let check_scoped = |game: &mut Game, sites: &mut intelligence::Sites| {
             let mut full = game.clone();
             refresh_visibility(&rules, &mut full);
@@ -2982,6 +3030,7 @@ mod tests {
                 &BTreeSet::from([ridge]),
                 &[],
                 sites,
+                None,
             ));
             assert_eq!(
                 serde_json::to_vec(game).unwrap(),
@@ -3024,13 +3073,13 @@ mod tests {
         add_sight_unit(&mut game, actor, west, "warrior");
         add_sight_unit(&mut game, actor, east, "warrior");
         let mut sites = intelligence::Sites::default();
-        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         let player = game.players.get(actor).unwrap();
         assert!(player.visible.contains(&west) && player.visible.contains(&east));
         assert_eq!(player.known_cliff_edges.get(&(west, east)), None);
 
         game.board.wrap_x = true;
-        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         let player = game.players.get(actor).unwrap();
         assert_eq!(player.known_cliff_edges.get(&(west, east)), Some(&false));
     }

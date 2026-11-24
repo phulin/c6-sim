@@ -342,6 +342,7 @@ fn river_names_use_shared_recipient_transitions_only_during_unit_additions() {
         &BTreeSet::from([start, destination]),
         &[mover],
         &mut sites,
+        None,
     ));
     assert_eq!(game.systems.geography.river_names[&river].discoverer, actor);
     assert_eq!(

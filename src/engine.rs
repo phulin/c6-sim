@@ -49,7 +49,7 @@ pub struct DecisionSession<'a> {
     rules: &'a Arc<Ruleset>,
     game: &'a mut Game,
     compiled_rules: DecisionRules<'a>,
-    publication: events::PublicationState,
+    publication: events::PublicationState<'a>,
     verify: bool,
     research: Compiled,
 }
@@ -692,6 +692,11 @@ impl Simulator {
         let project_names = self.game.ensure_project_types(&self.rules);
         let boost_catalog =
             crate::research_boosts::IndexedTriggers::new(&self.rules, research.domains());
+        let resource_reveals = crate::rules::compiled_resources::ResourceRevealRequirements::new(
+            &self.rules,
+            Arc::clone(&resource_names),
+            research.domains().technologies,
+        );
         DecisionSession {
             rules: &self.rules,
             compiled_rules: DecisionRules::new(
@@ -705,7 +710,8 @@ impl Simulator {
             ),
             game: &mut self.game,
             publication: events::PublicationState::managed(!force_full)
-                .with_boost_catalog(boost_catalog),
+                .with_boost_catalog(boost_catalog)
+                .with_resource_reveals(resource_reveals),
             verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),
             research,
         }
@@ -727,7 +733,7 @@ impl Simulator {
         game: &mut Game,
         actor: PlayerId,
         command: Command,
-        publication: &mut events::PublicationState,
+        publication: &mut events::PublicationState<'_>,
         compiled: Option<(&Compiled, &ConstructionCatalog<'_, '_>)>,
     ) -> Result<Report, Error> {
         Self::validate_actor(game, actor)?;

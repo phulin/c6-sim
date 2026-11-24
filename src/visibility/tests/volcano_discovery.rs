@@ -63,6 +63,7 @@ fn volcano_and_river_names_interleave_in_unit_sight_order() {
         &BTreeSet::from([start, destination]),
         &[mover],
         &mut sites,
+        None,
     ));
     assert_eq!(
         serde_json::to_value(&game).unwrap(),

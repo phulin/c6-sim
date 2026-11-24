@@ -1,7 +1,11 @@
 //! Dense resource identities shared by plot deposits and player balances.
 use super::{ResourceDef, Ruleset, rule_keys::rule_kind};
-use crate::ids::Id;
-use std::sync::Arc;
+use crate::{
+    ids::Id,
+    model::{Key, Player},
+    research::membership::{Domain, MembershipLookup, TechnologyId},
+};
+use std::{collections::BTreeSet, sync::Arc};
 
 rule_kind!(
     /// A plot deposit's ruleset key, stored by ordinal in an installed catalog.
@@ -50,17 +54,188 @@ impl<'r> CompiledResources<'r> {
     }
 }
 
+/// Resource reveal requirements for the immutable rules of a publication session.
+pub(crate) struct ResourceRevealRequirements<'r> {
+    resource_names: Option<Arc<ResourceTypeNames>>,
+    technologies: Option<Arc<Domain<TechnologyId>>>,
+    requirements: Vec<ResourceRevealRequirement<'r>>,
+}
+
+struct ResourceRevealRequirement<'r> {
+    resource: HiddenResource<'r>,
+    technology: &'r str,
+    technology_id: Option<TechnologyId>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct HiddenResource<'r> {
+    name: &'r str,
+    id: Option<ResourceTypeId>,
+}
+
+impl<'r> ResourceRevealRequirements<'r> {
+    pub(crate) fn new(
+        rules: &'r Ruleset,
+        resource_names: Arc<ResourceTypeNames>,
+        technologies: Arc<Domain<TechnologyId>>,
+    ) -> Self {
+        Self::from_rules(rules, Some(resource_names), Some(technologies))
+    }
+
+    pub(crate) fn by_name(rules: &'r Ruleset) -> Self {
+        Self::from_rules(rules, None, None)
+    }
+
+    fn from_rules(
+        rules: &'r Ruleset,
+        resource_names: Option<Arc<ResourceTypeNames>>,
+        technologies: Option<Arc<Domain<TechnologyId>>>,
+    ) -> Self {
+        let requirements = rules
+            .resources
+            .iter()
+            .filter_map(|(resource, definition)| {
+                let technology = definition.reveal_technology.as_deref()?;
+                Some(ResourceRevealRequirement {
+                    resource: HiddenResource {
+                        name: resource,
+                        id: resource_names
+                            .as_ref()
+                            .and_then(|names| names.resolve(resource)),
+                    },
+                    technology,
+                    technology_id: technologies
+                        .as_ref()
+                        .and_then(|domain| domain.id(technology)),
+                })
+            })
+            .collect();
+        Self {
+            resource_names,
+            technologies,
+            requirements,
+        }
+    }
+
+    pub(crate) fn collect_hidden(
+        &self,
+        player: &Player,
+        grants: Option<&BTreeSet<Key>>,
+        hidden: &mut Vec<HiddenResource<'r>>,
+    ) {
+        let membership = self
+            .technologies
+            .as_ref()
+            .map_or(MembershipLookup::ByName(&player.technologies), |domain| {
+                player.technologies.lookup(domain)
+            });
+        hidden.clear();
+        hidden.extend(self.requirements.iter().filter_map(|requirement| {
+            let completed = match requirement.technology_id {
+                Some(id) => membership.contains(id, || requirement.technology),
+                None => membership.contains_undefined(requirement.technology),
+            };
+            (!completed && !grants.is_some_and(|grants| grants.contains(requirement.resource.name)))
+                .then_some(requirement.resource)
+        }));
+    }
+
+    pub(crate) fn is_hidden(&self, kind: &ResourceKind, hidden: &[HiddenResource<'_>]) -> bool {
+        if let Some(id) = self
+            .resource_names
+            .as_ref()
+            .and_then(|names| kind.0.bound_id(names))
+        {
+            return hidden.iter().any(|resource| resource.id == Some(id));
+        }
+        hidden.iter().any(|resource| resource.name == kind.as_str())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
         engine::Simulator,
         model::Game,
+        research::{ResearchKind, planning::Compiled},
         resources::ResourceBalances,
         rules::ResourceClass,
         setup::{GameConfig, StartPosition, new_game},
         visibility::refresh_visibility,
     };
+
+    #[test]
+    fn reveal_requirements_use_current_names_across_edited_catalogs() {
+        let mut original = Ruleset::default();
+        original
+            .technologies
+            .insert("old_reveal".into(), Default::default());
+        original.resources.insert(
+            "ore".into(),
+            ResourceDef {
+                reveal_technology: Some("old_reveal".into()),
+                ..Default::default()
+            },
+        );
+        let original_names = ResourceTypeNames::new(&original);
+        let old_ore = original_names.kind(original_names.resolve("ore").unwrap());
+        let mut game = new_game(&Ruleset::stock(), GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert("old_reveal".into());
+        let original_research = Compiled::new(&original, &game);
+        original_research.bind_membership(&mut game);
+
+        let mut edited = original.clone();
+        edited.technologies.clear();
+        edited
+            .technologies
+            .insert("new_reveal".into(), Default::default());
+        edited.resources.get_mut("ore").unwrap().reveal_technology = Some("new_reveal".into());
+        edited
+            .resources
+            .insert("bonus".into(), ResourceDef::default());
+        edited.resources.insert(
+            "reassigned".into(),
+            ResourceDef {
+                reveal_technology: Some("old_reveal".into()),
+                ..Default::default()
+            },
+        );
+        let names = ResourceTypeNames::new(&edited);
+        let bonus = names.kind(names.resolve("bonus").unwrap());
+        let reassigned = names.kind(names.resolve("reassigned").unwrap());
+        assert_eq!(
+            old_ore.0.bound_id(&original_names),
+            bonus.0.bound_id(&names)
+        );
+        let research = Compiled::new(&edited, &game);
+        let domains = research.domains();
+        assert_eq!(
+            original_research.domains().technologies.id("old_reveal"),
+            domains.technologies.id("new_reveal")
+        );
+
+        // The old completion is outside the edited domain. Rebinding keeps it as a name.
+        let requirements = ResourceRevealRequirements::new(&edited, names, domains.technologies);
+        let check = |game: &Game| {
+            let mut hidden = Vec::new();
+            let player = game.players.get(actor).unwrap();
+            requirements.collect_hidden(player, None, &mut hidden);
+            assert!(requirements.is_hidden(&old_ore, &hidden));
+            assert!(!requirements.is_hidden(&bonus, &hidden));
+            assert!(!requirements.is_hidden(&reassigned, &hidden));
+        };
+        check(&game);
+        research.bind_membership(&mut game);
+        check(&game);
+        Compiled::unbind_membership(&mut game);
+        check(&game);
+    }
 
     #[test]
     fn resource_ordinals_resolve_by_name_across_catalogs() {
@@ -213,7 +388,36 @@ mod tests {
 
         // Direct fixture edits retain string semantics during an ordinary decision session.
         restored.game.board.get_mut(plot).unwrap().resource = Some(key.into());
-        let _ = restored.decision_session();
+        restored
+            .game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .known_plots
+            .get_mut(&plot)
+            .unwrap()
+            .resource = None;
+        let mut full = Simulator {
+            rules: Arc::clone(&rules),
+            game: restored.game.clone(),
+        };
+        let command = full
+            .player_view()
+            .unwrap()
+            .research_options(ResearchKind::Technology)
+            .into_iter()
+            .next()
+            .unwrap();
+        let expected = full.execute(actor, command.clone()).unwrap();
+        let actual = restored.decision_session().execute(actor, command).unwrap();
+        assert_eq!(
+            serde_json::to_value(actual).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        assert_eq!(
+            restored.snapshot_json().unwrap(),
+            full.snapshot_json().unwrap()
+        );
         let player = restored.game.players.get(actor).unwrap();
         let authored = restored
             .game
