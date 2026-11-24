@@ -1,6 +1,12 @@
 //! Dense installed policy definitions and sparse player loadouts.
-use super::PolicyDef;
-use crate::{ids::Id, model::Key};
+use super::{
+    DecisionRules, PolicyDef,
+    compiled_construction::{CompiledConstruction, Prerequisites, ResearchCompletions},
+};
+use crate::{
+    ids::Id,
+    model::{Key, Player},
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeSeq};
 use std::{
     borrow::Borrow, collections::BTreeSet, fmt, iter::Peekable, ops::Index, slice, sync::Arc,
@@ -48,6 +54,14 @@ impl PolicyCatalog {
         Key: Borrow<Q>,
     {
         self.names.search(key).ok().map(|i| &self.definitions[i])
+    }
+
+    pub(crate) fn identified<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(PolicyId, &PolicyDef)>
+    where
+        Key: Borrow<Q>,
+    {
+        let index = self.names.search(key).ok()?;
+        Some((PolicyId::from_index(index), &self.definitions[index]))
     }
 
     pub fn get_mut<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<&mut PolicyDef>
@@ -112,6 +126,12 @@ impl PolicyCatalog {
 
     pub fn iter(&self) -> impl Iterator<Item = (&Key, &PolicyDef)> {
         self.into_iter()
+    }
+
+    pub(crate) fn iter_identified(&self) -> impl Iterator<Item = (PolicyId, &Key, &PolicyDef)> {
+        self.iter()
+            .enumerate()
+            .map(|(i, (key, def))| (PolicyId::from_index(i), key, def))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &Key> {
@@ -181,6 +201,76 @@ impl<'de> Deserialize<'de> for PolicyCatalog {
         Ok(Self {
             names: Arc::new(PolicyNames(keys)),
             definitions,
+        })
+    }
+}
+
+struct CompiledPolicy<'r> {
+    prerequisites: Prerequisites<'r>,
+    successors: Box<[PolicyId]>,
+}
+
+/// Policy prerequisites and successors in the immutable catalog's lexical order.
+pub(super) struct CompiledPolicies<'r> {
+    catalog: &'r PolicyCatalog,
+    definitions: Vec<CompiledPolicy<'r>>,
+}
+
+impl<'r> CompiledPolicies<'r> {
+    pub(super) fn new(catalog: &'r PolicyCatalog, construction: &CompiledConstruction<'r>) -> Self {
+        Self {
+            catalog,
+            definitions: catalog
+                .values()
+                .map(|definition| CompiledPolicy {
+                    prerequisites: construction.compile(&definition.requirements),
+                    successors: definition
+                        .eligibility
+                        .obsolete_by
+                        .iter()
+                        .filter_map(|key| catalog.identified(key).map(|(id, _)| id))
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
+pub(crate) struct PolicyPrerequisites<'a> {
+    rules: &'a DecisionRules<'a>,
+    player: &'a Player,
+    research: ResearchCompletions<'a>,
+}
+
+impl<'a> DecisionRules<'a> {
+    pub(crate) fn policy_prerequisites(
+        &'a self,
+        catalog: &PolicyCatalog,
+        player: &'a Player,
+    ) -> Option<PolicyPrerequisites<'a>> {
+        std::ptr::eq(self.policies.catalog, catalog).then(|| PolicyPrerequisites {
+            rules: self,
+            player,
+            research: self.construction.research_completions(player),
+        })
+    }
+}
+
+impl PolicyPrerequisites<'_> {
+    pub(crate) fn requirements_met(&self, id: PolicyId) -> bool {
+        self.rules.construction.requirements_met(
+            &self.rules.policies.definitions[id.index()].prerequisites,
+            self.player,
+            &self.research,
+        )
+    }
+
+    pub(crate) fn obsolete(&self, id: PolicyId) -> bool {
+        let definitions = &self.rules.policies.definitions;
+        definitions[id.index()].successors.iter().any(|successor| {
+            definitions[successor.index()]
+                .prerequisites
+                .required_civic_completed(&self.research)
         })
     }
 }
@@ -483,16 +573,24 @@ impl InstalledPolicies {
         &'a self,
         catalog: &'a PolicyCatalog,
     ) -> impl Iterator<Item = (&'a Key, &'a PolicyDef)> + 'a {
+        self.identified_definitions(catalog)
+            .map(|(_, key, definition)| (key, definition))
+    }
+
+    pub(crate) fn identified_definitions<'a>(
+        &'a self,
+        catalog: &'a PolicyCatalog,
+    ) -> impl Iterator<Item = (PolicyId, &'a Key, &'a PolicyDef)> + 'a {
         let indexed = self.matches(catalog);
         let ids = if indexed { self.ids.as_slice() } else { &[] };
         ids.iter()
-            .map(|&id| (catalog.names.key(id), &catalog.definitions[id.index()]))
+            .map(|&id| (id, catalog.names.key(id), &catalog.definitions[id.index()]))
             .chain(
                 (!indexed)
                     .then(|| self.iter())
                     .into_iter()
                     .flatten()
-                    .filter_map(|key| catalog.get(key).map(|def| (key, def))),
+                    .filter_map(|key| catalog.identified(key).map(|(id, def)| (id, key, def))),
             )
     }
 }
@@ -774,7 +872,7 @@ mod tests {
 
         let state = |game: &crate::model::Game| {
             (
-                policy_loadout_ready(&rules, game, actor),
+                policy_loadout_ready(&rules, game, actor, None),
                 active_policy_effects(&rules, game, actor)
                     .any(|effect| matches!(effect, PolicyEffect::NoSettlers)),
             )
@@ -785,10 +883,10 @@ mod tests {
 
         // A missing definition with held slots still suspends the entire loadout.
         rules.policies.remove("military");
-        assert!(!policy_loadout_ready(&rules, &game, actor));
+        assert!(!policy_loadout_ready(&rules, &game, actor, None));
         assert!(active_policy_effects(&rules, &game, actor).next().is_none());
         game.bind_policy_types(&rules);
-        assert!(!policy_loadout_ready(&rules, &game, actor));
+        assert!(!policy_loadout_ready(&rules, &game, actor, None));
         assert!(active_policy_effects(&rules, &game, actor).next().is_none());
     }
 }

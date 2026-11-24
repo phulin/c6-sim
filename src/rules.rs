@@ -24,6 +24,7 @@ pub(crate) mod compiled_wonders;
 mod rule_keys;
 mod unit_catalog;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
+pub(crate) use compiled_policies::{PolicyId, PolicyPrerequisites};
 pub use unit_catalog::{UnitCatalog, UnitEntry};
 
 /// Immutable installed definitions compiled for decision sessions.
@@ -34,6 +35,7 @@ pub(crate) struct DecisionRules<'r> {
     districts: compiled_districts::CompiledDistricts<'r>,
     wonders: compiled_wonders::CompiledWonders<'r>,
     building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
+    policies: compiled_policies::CompiledPolicies<'r>,
     construction: compiled_construction::CompiledConstruction<'r>,
 }
 
@@ -71,6 +73,7 @@ impl<'r> DecisionRules<'r> {
                 systems.improvement_types.as_ref(),
             ),
             wonders: compiled_wonders::CompiledWonders::new(rules, systems.wonder_types.as_ref()),
+            policies: compiled_policies::CompiledPolicies::new(&rules.policies, &construction),
             construction,
             building_names: if building_names.matches(rules) {
                 building_names

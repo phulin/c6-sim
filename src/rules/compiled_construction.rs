@@ -59,10 +59,13 @@ impl ResearchPrerequisites<'_> {
         self.technology
             .as_ref()
             .is_some_and(|requirement| requirement.completed(&research.technologies))
-            || self
-                .civic
-                .as_ref()
-                .is_some_and(|requirement| requirement.completed(&research.civics))
+            || self.civic_completed(research)
+    }
+
+    fn civic_completed(&self, research: &ResearchCompletions<'_>) -> bool {
+        self.civic
+            .as_ref()
+            .is_some_and(|requirement| requirement.completed(&research.civics))
     }
 }
 
@@ -74,6 +77,12 @@ pub(super) struct ResearchCompletions<'a> {
 pub(super) struct Prerequisites<'r> {
     research: ResearchPrerequisites<'r>,
     resource: Option<ResourceRequirement<'r>>,
+}
+
+impl Prerequisites<'_> {
+    pub(super) fn required_civic_completed(&self, research: &ResearchCompletions<'_>) -> bool {
+        self.research.civic_completed(research)
+    }
 }
 
 pub(super) struct CompiledConstruction<'r> {
@@ -133,10 +142,35 @@ impl<'r> CompiledConstruction<'r> {
         }
     }
 
-    fn research_completions<'a>(&self, player: &'a Player) -> ResearchCompletions<'a> {
+    pub(super) fn research_completions<'a>(&self, player: &'a Player) -> ResearchCompletions<'a> {
         ResearchCompletions {
             technologies: player.technologies.lookup(&self.research.technologies),
             civics: player.civics.lookup(&self.research.civics),
+        }
+    }
+
+    pub(super) fn requirements_met(
+        &self,
+        prerequisites: &Prerequisites<'_>,
+        player: &Player,
+        research: &ResearchCompletions<'_>,
+    ) -> bool {
+        prerequisites.research.met(research)
+            && self.meets_resource_requirement(player, prerequisites.resource.as_ref())
+    }
+
+    fn meets_resource_requirement(
+        &self,
+        player: &Player,
+        requirement: Option<&ResourceRequirement<'_>>,
+    ) -> bool {
+        match requirement {
+            Some(ResourceRequirement::Installed(id)) => player
+                .resources
+                .get_installed(&self.resources.names, *id)
+                .is_some_and(|amount| *amount > 0),
+            Some(ResourceRequirement::Named(key)) => query::has_resource(player, key),
+            None => true,
         }
     }
 }
@@ -168,19 +202,8 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         }
     }
 
-    fn meets_resource_requirement(
-        &self,
-        player: &Player,
-        requirement: Option<&ResourceRequirement<'_>>,
-    ) -> bool {
-        match requirement {
-            Some(ResourceRequirement::Installed(id)) => player
-                .resources
-                .get_installed(&self.resources().names, *id)
-                .is_some_and(|amount| *amount > 0),
-            Some(ResourceRequirement::Named(key)) => query::has_resource(player, key),
-            None => true,
-        }
+    pub(crate) fn decision_rules(&self) -> &'a DecisionRules<'r> {
+        self.rules
     }
 
     fn eligible_unit_ids(&self, player: &Player) -> &[UnitTypeId] {
@@ -191,7 +214,9 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
                 .eligible_with_research(&research)
                 .filter(|&id| {
                     let unit = self.rules.units.get(id).expect("installed unit");
-                    self.meets_resource_requirement(player, unit.resource.as_ref())
+                    self.rules
+                        .construction
+                        .meets_resource_requirement(player, unit.resource.as_ref())
                         && unit.available_to(id, player)
                 })
                 .collect()
@@ -216,8 +241,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
             .iter()
             .enumerate()
             .filter(move |(_, (_, prerequisites))| {
-                prerequisites.research.met(&research)
-                    && self.meets_resource_requirement(player, prerequisites.resource.as_ref())
+                construction.requirements_met(prerequisites, player, &research)
             })
             .map(|(i, _)| {
                 self.rules
@@ -266,11 +290,11 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
                     .projects
                     .iter()
                     .filter(|(_, project)| {
-                        project.prerequisites.research.met(&research)
-                            && self.meets_resource_requirement(
-                                player,
-                                project.prerequisites.resource.as_ref(),
-                            )
+                        self.rules.construction.requirements_met(
+                            &project.prerequisites,
+                            player,
+                            &research,
+                        )
                     })
                     .map(|(id, _)| id)
                     .collect()

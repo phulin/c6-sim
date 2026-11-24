@@ -213,7 +213,7 @@ pub(super) fn validate(
         | SystemCommand::Environment(_)),
     ) = cmd
     {
-        validate_action_actor(rules, game, actor, cmd)?;
+        validate_action_actor(rules, game, actor, cmd, None)?;
         return crate::systems::validate(rules, game, actor, system);
     }
     prepare(rules, game, actor, cmd, None).map(|_| ())
@@ -231,6 +231,7 @@ fn validate_action_actor<'g>(
     game: &'g Game,
     actor: PlayerId,
     cmd: &Command,
+    compiled: Option<&DecisionRules<'_>>,
 ) -> Result<&'g Player, String> {
     let p = game.players.get(actor).ok_or("player does not exist")?;
     if matches!(
@@ -248,7 +249,7 @@ fn validate_action_actor<'g>(
         )?;
         return Ok(p);
     }
-    check_action_gate(rules, game, actor, cmd)?;
+    check_action_gate(rules, game, actor, cmd, compiled)?;
     Ok(p)
 }
 
@@ -257,6 +258,7 @@ pub(crate) fn check_action_gate(
     game: &Game,
     actor: PlayerId,
     cmd: &Command,
+    compiled: Option<&DecisionRules<'_>>,
 ) -> Result<(), String> {
     if rules.id == STOCK_RULESET_ID
         && matches!(
@@ -266,7 +268,7 @@ pub(crate) fn check_action_gate(
     {
         return Ok(());
     }
-    let mut blocking = blocking_obligations(rules, game, actor);
+    let mut blocking = blocking_obligations_with_rules(rules, game, actor, compiled);
     if let Some((priority, message)) =
         highest_blocking_priority(blocking.clone().map(|need| need.priority()))
     {
@@ -285,7 +287,8 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
     command: C,
     compiled: Option<(&Compiled, &ConstructionCatalog<'_, 'r>)>,
 ) -> Result<PreparedAction<'r, C>, String> {
-    let player = validate_action_actor(rules, game, actor, command.borrow())?;
+    let policy_rules = compiled.map(|(_, catalog)| catalog.decision_rules());
+    let player = validate_action_actor(rules, game, actor, command.borrow(), policy_rules)?;
     prepare_admitted(rules, game, actor, player, command, None, compiled)
 }
 
@@ -300,6 +303,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
 ) -> Result<PreparedAction<'r, C>, String> {
     let cmd = command.borrow();
     let catalog = compiled.map(|(_, catalog)| catalog);
+    let policy_rules = catalog.map(ConstructionCatalog::decision_rules);
     match cmd {
         Command::MoveUnit { unit, to } => {
             let u = own_unit(game, actor, *unit)?;
@@ -585,8 +589,14 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 p.kind == PlayerKind::Major,
                 "government requires a major player",
             )?;
-            let (adoption, quote) =
-                crate::government::prepare_adoption(rules, game, actor, p, government)?;
+            let (adoption, quote) = crate::government::prepare_adoption(
+                rules,
+                game,
+                actor,
+                p,
+                government,
+                policy_rules,
+            )?;
             require(
                 quote.affordable,
                 "insufficient Gold for political configuration",
@@ -597,7 +607,12 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             });
         }
         Command::UnlockPolicies => {
-            let quote = crate::government::policy_unlock_quote(rules, game, actor)?;
+            let quote = crate::government::policy_unlock_quote_with_rules(
+                rules,
+                game,
+                actor,
+                policy_rules,
+            )?;
             require(quote.affordable, "insufficient Gold to unlock policies")?;
             return Ok(PreparedAction::UnlockPolicies(quote.gold_cost));
         }
@@ -607,11 +622,16 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 "policies require a major player",
             )?;
             let repair_required =
-                !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
+                !crate::ordinary_content::policy_loadout_ready(rules, game, actor, policy_rules);
             let quote =
                 crate::government::policy_change_quote(rules, game, actor, repair_required)?;
-            let policies =
-                crate::ordinary_content::confirm_policy_loadout(rules, game, actor, policies)?;
+            let policies = crate::ordinary_content::confirm_policy_loadout(
+                rules,
+                game,
+                actor,
+                policies,
+                policy_rules,
+            )?;
             require(
                 quote.affordable,
                 "insufficient Gold for political configuration",
@@ -999,7 +1019,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             super::turn::preflight_end_turn(rules, game, actor)?;
             require(
                 observed_obligations.map_or_else(
-                    || obligations(rules, game, actor).is_empty(),
+                    || obligations(rules, game, actor, policy_rules).is_empty(),
                     <[Obligation]>::is_empty,
                 ),
                 "mandatory decisions remain",
@@ -1014,11 +1034,20 @@ pub(crate) fn blocking_obligations<'a>(
     game: &'a Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = Obligation> + Clone + 'a {
+    blocking_obligations_with_rules(rules, game, actor, None)
+}
+
+pub(crate) fn blocking_obligations_with_rules<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    compiled: Option<&DecisionRules<'_>>,
+) -> impl Iterator<Item = Obligation> + Clone + 'a {
     (rules.id != STOCK_RULESET_ID)
         .then(|| capture_obligations(game, actor))
         .into_iter()
         .flatten()
-        .chain(policy_loadout_obligation(rules, game, actor))
+        .chain(policy_loadout_obligation(rules, game, actor, compiled))
 }
 
 fn capture_obligations(
@@ -1032,18 +1061,28 @@ fn capture_obligations(
         .map(|(&city, _)| Obligation::CapturedCity(city))
 }
 
-fn policy_loadout_obligation(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Obligation> {
+fn policy_loadout_obligation(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    compiled: Option<&DecisionRules<'_>>,
+) -> Option<Obligation> {
     game.players
         .get(actor)
         .is_some_and(|p| {
             p.kind == PlayerKind::Major
                 && !crate::government::policy_confirmation_blocked(rules, p, game.turn)
-                && !crate::ordinary_content::policy_loadout_ready(rules, game, actor)
+                && !crate::ordinary_content::policy_loadout_ready(rules, game, actor, compiled)
         })
         .then_some(Obligation::PolicyLoadout)
 }
 
-pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Obligation> {
+pub(crate) fn obligations(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    compiled: Option<&DecisionRules<'_>>,
+) -> Vec<Obligation> {
     match game.phase {
         Phase::Finished => return vec![],
         Phase::WorldCongress(_) => {
@@ -1058,7 +1097,7 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
         return vec![];
     };
     let mut out: Vec<_> = capture_obligations(game, actor)
-        .chain(policy_loadout_obligation(rules, game, actor))
+        .chain(policy_loadout_obligation(rules, game, actor, compiled))
         .collect();
     if p.kind != PlayerKind::Major {
         return out;

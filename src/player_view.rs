@@ -19,7 +19,7 @@ use crate::{
     action_space::{Availability, Family, FoundCityOptions, NameConstraint, PolicyLoadoutOptions},
     city_economy::policy::Choices as CityEconomyChoices,
     engine::{
-        AttackMode, AttackTarget, Command, Error, Obligation, blocking_obligations,
+        AttackMode, AttackTarget, Command, Error, Obligation, blocking_obligations_with_rules,
         check_action_gate, observed_obligations, preflight_end_turn, workers,
     },
     fortifications::FortifiedSiteId,
@@ -246,8 +246,9 @@ impl<'g> PlayerView<'g> {
     }
 
     pub fn obligations(&self) -> &[Obligation] {
-        self.obligations
-            .get_or_init(|| observed_obligations(self.rules, self.game, self.actor))
+        self.obligations.get_or_init(|| {
+            observed_obligations(self.rules, self.game, self.actor, self.decision_rules)
+        })
     }
 
     /// Victory progress for this player and the major civilizations they have met.
@@ -264,7 +265,15 @@ impl<'g> PlayerView<'g> {
                 Command::System(SystemCommand::Congress(order)) if self.allows_congress(order)
             ));
         }
-        if check_action_gate(self.rules, self.game, self.actor, command).is_err() {
+        if check_action_gate(
+            self.rules,
+            self.game,
+            self.actor,
+            command,
+            self.decision_rules,
+        )
+        .is_err()
+        {
             return Ok(false);
         }
         match command {
@@ -323,15 +332,24 @@ impl<'g> PlayerView<'g> {
             }
             Command::UnlockPolicies => Ok(self.policy_unlock_option().is_some()),
             Command::SetPolicies { policies } => Ok(self.can_configure_government()
-                && ordinary_content::policy_loadout_allowed(
-                    self.rules, self.game, self.actor, policies,
+                && ordinary_content::policy_loadout_allowed_with_rules(
+                    self.rules,
+                    self.game,
+                    self.actor,
+                    policies,
+                    self.decision_rules,
                 )
                 .is_ok()
                 && government::policy_change_quote(
                     self.rules,
                     self.game,
                     self.actor,
-                    !ordinary_content::policy_loadout_ready(self.rules, self.game, self.actor),
+                    !ordinary_content::policy_loadout_ready(
+                        self.rules,
+                        self.game,
+                        self.actor,
+                        self.decision_rules,
+                    ),
                 )
                 .is_ok_and(|quote| quote.affordable)),
             Command::EndTurn => Ok(self.can_end_turn()),
@@ -419,7 +437,13 @@ impl<'g> PlayerView<'g> {
         if !self.can_configure_government() {
             return Vec::new();
         }
-        government::government_options(self.rules, self.game, self.actor, self.player)
+        government::government_options(
+            self.rules,
+            self.game,
+            self.actor,
+            self.player,
+            self.decision_rules,
+        )
     }
 
     /// The Gold quote for a selectable change to this government.
@@ -427,9 +451,15 @@ impl<'g> PlayerView<'g> {
         if !self.can_configure_government() {
             return None;
         }
-        government::government_configuration_quote(self.rules, self.game, self.actor, government)
-            .ok()
-            .filter(|quote| quote.affordable)
+        government::government_configuration_quote_with_rules(
+            self.rules,
+            self.game,
+            self.actor,
+            government,
+            self.decision_rules,
+        )
+        .ok()
+        .filter(|quote| quote.affordable)
     }
 
     /// The Gold quote for a currently selectable Unlock Policies decision.
@@ -437,9 +467,14 @@ impl<'g> PlayerView<'g> {
         if !self.can_configure_government() || !self.can_offer_unit_orders() {
             return None;
         }
-        government::policy_unlock_quote(self.rules, self.game, self.actor)
-            .ok()
-            .filter(|quote| quote.affordable)
+        government::policy_unlock_quote_with_rules(
+            self.rules,
+            self.game,
+            self.actor,
+            self.decision_rules,
+        )
+        .ok()
+        .filter(|quote| quote.affordable)
     }
 
     pub(crate) fn government_orders(&self) -> impl Iterator<Item = Command> {
@@ -454,8 +489,14 @@ impl<'g> PlayerView<'g> {
         if !self.can_configure_government() {
             return Ok(None);
         }
-        ordinary_content::policy_loadout_options(self.rules, self.game, self.actor, self.player)
-            .map_err(Error::Invalid)
+        ordinary_content::policy_loadout_options(
+            self.rules,
+            self.game,
+            self.actor,
+            self.player,
+            self.decision_rules,
+        )
+        .map_err(Error::Invalid)
     }
 
     pub(crate) fn may_offer_government_options(&self) -> bool {
@@ -471,6 +512,7 @@ impl<'g> PlayerView<'g> {
                     self.game,
                     self.actor,
                     self.player,
+                    self.decision_rules,
                 ))
     }
 
@@ -479,8 +521,13 @@ impl<'g> PlayerView<'g> {
             && self.is_alive()
             && self.kind() == PlayerKind::Major
             && !self.player.in_anarchy()
-            && !blocking_obligations(self.rules, self.game, self.actor)
-                .any(|need| matches!(need, Obligation::CapturedCity(_)))
+            && !blocking_obligations_with_rules(
+                self.rules,
+                self.game,
+                self.actor,
+                self.decision_rules,
+            )
+            .any(|need| matches!(need, Obligation::CapturedCity(_)))
     }
 
     /// Selectable citizen focus, tile and specialist orders for one owned city.
@@ -690,9 +737,14 @@ impl<'g> PlayerView<'g> {
 
     fn can_offer_unit_orders(&self) -> bool {
         self.game.phase == Phase::Decisions
-            && blocking_obligations(self.rules, self.game, self.actor)
-                .next()
-                .is_none()
+            && blocking_obligations_with_rules(
+                self.rules,
+                self.game,
+                self.actor,
+                self.decision_rules,
+            )
+            .next()
+            .is_none()
     }
 
     /// Selectable named promotions for one owned unit, in promotion tree order.

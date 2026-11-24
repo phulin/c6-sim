@@ -6,7 +6,7 @@ use std::{
 };
 
 pub use crate::model::GovernmentKind;
-use crate::rules::compiled_governments::GovernmentNames;
+use crate::rules::{DecisionRules, compiled_governments::GovernmentNames};
 
 mod adoption;
 
@@ -500,7 +500,7 @@ pub fn configuration_quote(
     actor: PlayerId,
     kind: ConfigurationKind,
 ) -> Result<ConfigurationQuote, String> {
-    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
+    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor, None);
     quote_with_repair(rules, game, actor, kind, repair)
 }
 /// Quote for adopting a particular eligible government.
@@ -510,11 +510,21 @@ pub fn government_configuration_quote(
     actor: PlayerId,
     destination: &str,
 ) -> Result<ConfigurationQuote, String> {
+    government_configuration_quote_with_rules(rules, game, actor, destination, None)
+}
+
+pub(crate) fn government_configuration_quote_with_rules(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    destination: &str,
+    compiled: Option<&DecisionRules<'_>>,
+) -> Result<ConfigurationQuote, String> {
     let p = game
         .players
         .get(actor)
         .ok_or("unknown configuration player")?;
-    prepare_adoption(rules, game, actor, p, destination).map(|(_, quote)| quote)
+    prepare_adoption(rules, game, actor, p, destination, compiled).map(|(_, quote)| quote)
 }
 
 pub(crate) fn prepare_adoption<'r>(
@@ -523,6 +533,7 @@ pub(crate) fn prepare_adoption<'r>(
     actor: PlayerId,
     player: &crate::model::Player,
     destination: &str,
+    compiled: Option<&DecisionRules<'_>>,
 ) -> Result<(Adoption<'r>, ConfigurationQuote), String> {
     let (key, government) = rules
         .governments
@@ -532,7 +543,7 @@ pub(crate) fn prepare_adoption<'r>(
     if player.in_anarchy() || !destination_available(player, &destination, government) {
         return Err("government unavailable".into());
     }
-    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
+    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor, compiled);
     let quote = adoption_quote(rules, game, player, repair, || {
         player
             .free_government_destinations
@@ -552,8 +563,9 @@ pub(crate) fn government_options(
     game: &Game,
     actor: PlayerId,
     player: &crate::model::Player,
+    compiled: Option<&DecisionRules<'_>>,
 ) -> Vec<(Key, ConfigurationQuote)> {
-    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
+    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor, compiled);
     rules
         .governments
         .iter()
@@ -661,6 +673,15 @@ pub fn policy_unlock_quote(
     game: &Game,
     actor: PlayerId,
 ) -> Result<ConfigurationQuote, String> {
+    policy_unlock_quote_with_rules(rules, game, actor, None)
+}
+
+pub(crate) fn policy_unlock_quote_with_rules(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    compiled: Option<&DecisionRules<'_>>,
+) -> Result<ConfigurationQuote, String> {
     if !uses_stock_access(rules) {
         return Err("explicit Unlock Policies is unavailable in this ruleset".into());
     }
@@ -672,7 +693,7 @@ pub fn policy_unlock_quote(
     if p.government.is_empty() || stock_configuration_open(p) {
         return Err("political configuration already unlocked".into());
     }
-    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
+    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor, compiled);
     let quote = policy_price(rules, game, actor, p, repair)?;
     if quote.gold_cost == 0 {
         return Err("paid Unlock Policies is unnecessary".into());

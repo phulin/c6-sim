@@ -140,8 +140,8 @@ pub fn policy_allowed(
     key: &str,
 ) -> Result<(), String> {
     let p = game.players.get(actor).ok_or("unknown policy player")?;
-    PolicyAssessment::new(rules, game, actor, p)
-        .assess(key, rules.policies.get(key))
+    PolicyAssessment::new(rules, game, actor, p, None)
+        .assess(key, rules.policies.identified(key))
         .map_err(PolicyRejection::into_string)
 }
 
@@ -165,6 +165,7 @@ struct PolicyAssessment<'a> {
     game: &'a Game,
     actor: PlayerId,
     player: &'a Player,
+    prerequisites: Option<PolicyPrerequisites<'a>>,
     race_results: [Option<RaceAvailability>; Class::ALL.len()],
 }
 
@@ -176,12 +177,20 @@ enum RaceAvailability {
 }
 
 impl<'a> PolicyAssessment<'a> {
-    fn new(rules: &'a Ruleset, game: &'a Game, actor: PlayerId, player: &'a Player) -> Self {
+    fn new(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        actor: PlayerId,
+        player: &'a Player,
+        compiled: Option<&'a DecisionRules<'a>>,
+    ) -> Self {
         Self {
             rules,
             game,
             actor,
             player,
+            prerequisites: compiled
+                .and_then(|compiled| compiled.policy_prerequisites(&rules.policies, player)),
             race_results: Default::default(),
         }
     }
@@ -212,7 +221,7 @@ impl<'a> PolicyAssessment<'a> {
     fn assess(
         &mut self,
         key: &str,
-        definition: Option<&'a PolicyDef>,
+        definition: Option<(PolicyId, &'a PolicyDef)>,
     ) -> Result<(), PolicyRejection<'a>> {
         self.assess_in_context(key, definition, false)
     }
@@ -220,7 +229,7 @@ impl<'a> PolicyAssessment<'a> {
     fn assess_in_context(
         &mut self,
         key: &str,
-        definition: Option<&'a PolicyDef>,
+        definition: Option<(PolicyId, &'a PolicyDef)>,
         carrying: bool,
     ) -> Result<(), PolicyRejection<'a>> {
         let Self {
@@ -235,8 +244,12 @@ impl<'a> PolicyAssessment<'a> {
                 "policy slotting unavailable during anarchy",
             ));
         }
-        let definition = definition.ok_or(PolicyRejection::Message("unknown policy"))?;
-        if !crate::query::requirements_met(p, &definition.requirements) {
+        let (id, definition) = definition.ok_or(PolicyRejection::Message("unknown policy"))?;
+        let requirements_met = match &self.prerequisites {
+            Some(prerequisites) => prerequisites.requirements_met(id),
+            None => crate::query::requirements_met(p, &definition.requirements),
+        };
+        if !requirements_met {
             return Err(PolicyRejection::Message(
                 "policy research or resource requirements unmet",
             ));
@@ -280,17 +293,20 @@ impl<'a> PolicyAssessment<'a> {
             return Err(PolicyRejection::Message("policy requires its government"));
         }
         if !carrying
-            && card
-                .obsolete_by
-                .iter()
-                .filter_map(|k| rules.policies.get(k))
-                .any(|successor| {
-                    successor
-                        .requirements
-                        .civic
-                        .as_ref()
-                        .is_some_and(|k| p.civics.contains(k))
-                })
+            && match &self.prerequisites {
+                Some(prerequisites) => prerequisites.obsolete(id),
+                None => card
+                    .obsolete_by
+                    .iter()
+                    .filter_map(|k| rules.policies.get(k))
+                    .any(|successor| {
+                        successor
+                            .requirements
+                            .civic
+                            .as_ref()
+                            .is_some_and(|k| p.civics.contains(k))
+                    }),
+            }
         {
             return Err(PolicyRejection::Message("policy is obsolete"));
         }
@@ -676,8 +692,9 @@ pub(crate) fn confirm_policy_loadout(
     game: &Game,
     actor: PlayerId,
     keys: &[Key],
+    compiled: Option<&DecisionRules<'_>>,
 ) -> Result<InstalledPolicies, String> {
-    let slots = validated_policy_loadout_slots(rules, game, actor, keys)?;
+    let slots = validated_policy_loadout_slots(rules, game, actor, keys, compiled)?;
     let player = game.players.get(actor).ok_or("unknown policy player")?;
     let mut assigned = previous_policy_slots(rules, &player.policies, slots);
     for card in assigned.iter_mut().flatten() {
@@ -724,15 +741,15 @@ pub(crate) fn carry_policy_loadout(
     mut unassigned_active: Vec<Key>,
 ) -> InstalledPolicies {
     let player = game.players.get(actor).unwrap();
-    let mut assessment = PolicyAssessment::new(rules, game, actor, player);
+    let mut assessment = PolicyAssessment::new(rules, game, actor, player, None);
     let mut assigned: [Vec<_>; 4] = Default::default();
     let mut candidates = previous.map(|old_group| {
         let mut candidates: Vec<_> = old_group
             .into_iter()
             .flatten()
-            .filter_map(|key| rules.policies.get(key).map(|card| (key, card)))
+            .filter_map(|key| rules.policies.identified(key).map(|card| (key, card)))
             .collect();
-        candidates.sort_by_key(|(_, card)| {
+        candidates.sort_by_key(|(_, (_, card))| {
             Reverse(
                 card.requirements
                     .civic
@@ -779,15 +796,15 @@ pub fn policy_loadout(
 ) -> Result<PolicyLoadoutView, String> {
     let p = game.players.get(actor).ok_or("unknown policy player")?;
     let slots = policy_slots(rules, game, actor)?;
-    let mut assessment = PolicyAssessment::new(rules, game, actor, p);
+    let mut assessment = PolicyAssessment::new(rules, game, actor, p, None);
     let cards: Vec<_> = rules
         .policies
-        .iter()
-        .map(|(key, card)| PolicyCardStatus {
+        .iter_identified()
+        .map(|(id, key, card)| PolicyCardStatus {
             key: key.clone(),
             slot: card.slot,
             unavailable_reason: assessment
-                .assess(key, Some(card))
+                .assess(key, Some((id, card)))
                 .err()
                 .map(PolicyRejection::into_string),
         })
@@ -839,14 +856,15 @@ pub(crate) fn policy_loadout_options(
     game: &Game,
     actor: PlayerId,
     player: &Player,
+    compiled: Option<&DecisionRules<'_>>,
 ) -> Result<Option<PolicyLoadoutOptions>, String> {
     let slots = policy_slots(rules, game, actor)?;
-    let mut assessment = PolicyAssessment::new(rules, game, actor, player);
+    let mut assessment = PolicyAssessment::new(rules, game, actor, player, compiled);
     let cards: Vec<_> = rules
         .policies
-        .iter()
-        .filter(|(key, card)| assessment.assess(key, Some(card)).is_ok())
-        .map(|(key, card)| PolicyOption {
+        .iter_identified()
+        .filter(|&(id, key, card)| assessment.assess(key, Some((id, card))).is_ok())
+        .map(|(_, key, card)| PolicyOption {
             key: key.clone(),
             slot: card.slot,
         })
@@ -876,6 +894,7 @@ pub(crate) fn may_replace_policies(
     game: &Game,
     actor: PlayerId,
     player: &Player,
+    compiled: Option<&DecisionRules<'_>>,
 ) -> bool {
     // Optional draws only occur once the current loadout is valid. A changed
     // complete loadout must therefore include an eligible new card.
@@ -884,10 +903,13 @@ pub(crate) fn may_replace_policies(
     {
         return false;
     }
-    let mut assessment = PolicyAssessment::new(rules, game, actor, player);
-    rules.policies.iter().any(|(key, definition)| {
-        !player.policies.contains(key) && assessment.assess(key, Some(definition)).is_ok()
-    })
+    let mut assessment = PolicyAssessment::new(rules, game, actor, player, compiled);
+    rules
+        .policies
+        .iter_identified()
+        .any(|(id, key, definition)| {
+            !player.policies.contains(key) && assessment.assess(key, Some((id, definition))).is_ok()
+        })
 }
 
 fn policy_repair_required(
@@ -948,7 +970,17 @@ pub fn policy_loadout_allowed(
     actor: PlayerId,
     keys: &[Key],
 ) -> Result<(), String> {
-    validated_policy_loadout_slots(rules, game, actor, keys).map(|_| ())
+    policy_loadout_allowed_with_rules(rules, game, actor, keys, None)
+}
+
+pub(crate) fn policy_loadout_allowed_with_rules(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    keys: &[Key],
+    compiled: Option<&DecisionRules<'_>>,
+) -> Result<(), String> {
+    validated_policy_loadout_slots(rules, game, actor, keys, compiled).map(|_| ())
 }
 
 fn validated_policy_loadout_slots(
@@ -956,6 +988,7 @@ fn validated_policy_loadout_slots(
     game: &Game,
     actor: PlayerId,
     keys: &[Key],
+    compiled: Option<&DecisionRules<'_>>,
 ) -> Result<[u32; 4], String> {
     if game.players.get(actor).is_some_and(|p| p.in_anarchy()) {
         return Err("policy slotting unavailable during anarchy".into());
@@ -974,10 +1007,10 @@ fn validated_policy_loadout_slots(
     {
         return Err("policies unchanged".into());
     }
-    let mut assessment = PolicyAssessment::new(rules, game, actor, player);
+    let mut assessment = PolicyAssessment::new(rules, game, actor, player, compiled);
     for key in keys {
         assessment
-            .assess(key, rules.policies.get(key))
+            .assess(key, rules.policies.identified(key))
             .map_err(PolicyRejection::into_string)?;
     }
     if !policies_fit(
@@ -991,9 +1024,9 @@ fn validated_policy_loadout_slots(
         slots,
         rules
             .policies
-            .iter()
-            .filter(|(key, card)| assessment.assess(key, Some(card)).is_ok())
-            .map(|(_, c)| c.slot),
+            .iter_identified()
+            .filter(|&(id, key, card)| assessment.assess(key, Some((id, card))).is_ok())
+            .map(|(_, _, c)| c.slot),
     );
     if keys.len() != maximum {
         return Err("policy loadout must be maximum-feasible complete".into());
@@ -1001,7 +1034,12 @@ fn validated_policy_loadout_slots(
     Ok(slots)
 }
 
-pub(crate) fn policy_loadout_ready(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+pub(crate) fn policy_loadout_ready(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    compiled: Option<&DecisionRules<'_>>,
+) -> bool {
     let Some(p) = game.players.get(actor) else {
         return false;
     };
@@ -1011,12 +1049,12 @@ pub(crate) fn policy_loadout_ready(rules: &Ruleset, game: &Game, actor: PlayerId
     let Ok(slots) = policy_slots(rules, game, actor) else {
         return false;
     };
-    let mut assessment = PolicyAssessment::new(rules, game, actor, p);
+    let mut assessment = PolicyAssessment::new(rules, game, actor, p, compiled);
     if p.policies.effects_detached()
         || !installed_policies_fit(rules, p, slots)
         || p.policies
-            .definitions(&rules.policies)
-            .any(|(key, definition)| assessment.assess(key, Some(definition)).is_err())
+            .identified_definitions(&rules.policies)
+            .any(|(id, key, definition)| assessment.assess(key, Some((id, definition))).is_err())
     {
         return false;
     }
@@ -1026,8 +1064,8 @@ pub(crate) fn policy_loadout_ready(rules: &Ruleset, game: &Game, actor: PlayerId
     }
     let current = p.policies.len();
     let mut eligible = [0usize; 4];
-    for (key, card) in &rules.policies {
-        if assessment.assess(key, Some(card)).is_ok() {
+    for (id, key, card) in rules.policies.iter_identified() {
+        if assessment.assess(key, Some((id, card))).is_ok() {
             eligible[policy_slot_index(card.slot)] += 1;
             // A subset's matching rank is a lower bound on the complete catalog.
             // Once it exceeds the current loadout, readiness is already disproven.
@@ -1103,9 +1141,223 @@ pub(super) fn eligible_policy_definitions<'a>(
         .filter(|_| enabled)
         .into_iter()
         .flat_map(move |p| {
-            let mut assessment = PolicyAssessment::new(rules, game, actor, p);
+            let mut assessment = PolicyAssessment::new(rules, game, actor, p, None);
             p.policies
-                .definitions(&rules.policies)
-                .filter(move |(key, definition)| assessment.assess(key, Some(definition)).is_ok())
+                .identified_definitions(&rules.policies)
+                .filter(move |&(id, key, definition)| {
+                    assessment.assess(key, Some((id, definition))).is_ok()
+                })
+                .map(|(_, key, definition)| (key, definition))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        research::{membership::MembershipLookup, planning::Compiled},
+        resources::ResourceTypeNames,
+        rules::{
+            compiled_buildings::BuildingNames, compiled_projects::ProjectNames,
+            compiled_units::UnitTypeNames,
+        },
+        setup::{GameConfig, new_game},
+    };
+    use std::sync::Arc;
+
+    fn compile<'r>(
+        rules: &'r Ruleset,
+        game: &Game,
+        research: &Compiled,
+        resources: Arc<ResourceTypeNames>,
+    ) -> DecisionRules<'r> {
+        DecisionRules::new(
+            rules,
+            UnitTypeNames::new(rules),
+            research.domains(),
+            resources,
+            BuildingNames::new(rules),
+            ProjectNames::new(rules),
+            &game.systems,
+        )
+    }
+
+    #[test]
+    fn indexed_policy_prerequisites_match_named_eligibility() {
+        let mut rules = Ruleset::stock();
+        rules.id = "authored-policy-prerequisites".into();
+        rules.policies = [
+            (
+                "first".into(),
+                PolicyDef {
+                    slot: PolicySlot::Military,
+                    requirements: Requirements {
+                        technology: Some("pottery".into()),
+                        civic: Some("code_of_laws".into()),
+                        resource: Some("iron".into()),
+                    },
+                    eligibility: PolicyEligibility {
+                        government: Some("chiefdom".into()),
+                        obsolete_by: vec!["later".into()],
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            ),
+            (
+                "later".into(),
+                PolicyDef {
+                    requirements: Requirements {
+                        technology: Some("writing".into()),
+                        civic: Some("craftsmanship".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            ),
+        ]
+        .into();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                width: 20,
+                height: 14,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                tribal_villages: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let actor = game.active_player;
+        let research = Compiled::new(&rules, &game);
+        research.bind_membership(&mut game);
+        let resource_names = game.bind_resource_types(&rules);
+        game.bind_policy_types(&rules);
+        let compiled = compile(&rules, &game, &research, resource_names);
+        let check = |rules: &Ruleset, game: &Game, compiled: &DecisionRules<'_>, reason| {
+            let player = game.players.get(actor).unwrap();
+            for carrying in [false, true] {
+                let assess = |compiled| {
+                    PolicyAssessment::new(rules, game, actor, player, compiled)
+                        .assess_in_context("first", rules.policies.identified("first"), carrying)
+                        .map_err(PolicyRejection::into_string)
+                };
+                let expected = if carrying && reason == Some("policy is obsolete") {
+                    None
+                } else {
+                    reason
+                };
+                assert_eq!(assess(Some(compiled)), assess(None));
+                assert_eq!(assess(Some(compiled)).err().as_deref(), expected);
+            }
+            assert_eq!(
+                policy_loadout_options(rules, game, actor, player, Some(compiled)),
+                policy_loadout_options(rules, game, actor, player, None),
+            );
+            assert_eq!(
+                policy_loadout_ready(rules, game, actor, Some(compiled)),
+                policy_loadout_ready(rules, game, actor, None),
+            );
+            let cards = ["first".into()];
+            assert_eq!(
+                policy_loadout_allowed_with_rules(rules, game, actor, &cards, Some(compiled)),
+                policy_loadout_allowed(rules, game, actor, &cards),
+            );
+        };
+        let player = game.players.get_mut(actor).unwrap();
+        assert!(matches!(
+            player.civics.lookup(&research.domains().civics),
+            MembershipLookup::Bound(_)
+        ));
+        player.technologies.insert("pottery".into());
+        player.technologies.remove("writing");
+        player.civics.insert("code_of_laws".into());
+        player.civics.insert("craftsmanship".into());
+        player.resources.insert("iron".into(), 0);
+        player.gold.set_cents(100_000);
+        player.government = "autocracy".into();
+        check(
+            &rules,
+            &game,
+            &compiled,
+            Some("policy research or resource requirements unmet"),
+        );
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .insert("iron".into(), 1);
+        check(
+            &rules,
+            &game,
+            &compiled,
+            Some("policy requires its government"),
+        );
+        game.players.get_mut(actor).unwrap().government = "chiefdom".into();
+        check(&rules, &game, &compiled, Some("policy is obsolete"));
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .policies
+            .insert("first".into());
+        check(&rules, &game, &compiled, Some("policy is obsolete"));
+        assert!(!policy_loadout_ready(&rules, &game, actor, Some(&compiled)));
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .policies
+            .remove("first");
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .remove("craftsmanship");
+        check(&rules, &game, &compiled, None);
+        let options = policy_loadout_options(
+            &rules,
+            &game,
+            actor,
+            game.players.get(actor).unwrap(),
+            Some(&compiled),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            options.cards,
+            [PolicyOption {
+                key: "first".into(),
+                slot: PolicySlot::Military
+            }]
+        );
+
+        let bytes = serde_json::to_vec(&game).unwrap();
+        let mut game: Game = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(serde_json::to_vec(&game).unwrap(), bytes);
+        check(&rules, &game, &compiled, None);
+
+        let mut edited = rules.clone();
+        edited.technologies.remove("pottery");
+        edited.resources.remove("iron");
+        edited
+            .policies
+            .insert("earlier".into(), PolicyDef::default());
+        edited.policies.get_mut("later").unwrap().requirements.civic =
+            Some("authored_civic".into());
+        let edited_research = Compiled::new(&edited, &game);
+        edited_research.bind_membership(&mut game);
+        let edited_resources = game.bind_resource_types(&edited);
+        check(&rules, &game, &compiled, None);
+        let edited_compiled = compile(&edited, &game, &edited_research, edited_resources);
+        check(&edited, &game, &edited_compiled, None);
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("authored_civic".into());
+        check(&edited, &game, &edited_compiled, Some("policy is obsolete"));
+        check(&edited, &game, &compiled, Some("policy is obsolete"));
+        check(&rules, &game, &compiled, None);
+    }
 }
