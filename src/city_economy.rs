@@ -765,8 +765,12 @@ pub(crate) fn collect_claim_reward(
     plot: PlotId,
 ) -> Option<String> {
     crate::environment::collect_meteor_site(rules, game, owner, plot).or_else(|| {
-        crate::npc::collect_claimed_village(rules, game, owner, plot)
-            .map(|reward| format!("Tribal village reward: {reward:?}"))
+        crate::npc::collect_claimed_village(rules, game, owner, plot).map(|reward| match reward {
+            crate::npc::Reward::StrategicResources => {
+                "Tribal Village reward: Strategic Resources".into()
+            }
+            _ => format!("Tribal village reward: {reward:?}"),
+        })
     })
 }
 /// Builder actions can refresh the city that can work the changed plot.

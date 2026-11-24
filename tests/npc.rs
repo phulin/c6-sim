@@ -635,7 +635,7 @@ fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
     let original_population = sim.game.cities.get(city).unwrap().population;
     let original_gold = sim.game.players.get(actor).unwrap().gold.cents();
     let score = sim.game.players.get(actor).unwrap().era_score;
-    sim.game.rng.gameplay = Rng::stock_gameplay(10);
+    sim.game.rng.gameplay = Rng::stock_gameplay(44);
     city_economy::grant_border_tiles(&sim.rules, &mut sim.game, city, 1);
     assert!(!sim.game.systems.npc.villages.contains(&village));
     assert_eq!(sim.game.units.get(scout).unwrap().hp, 50);
@@ -651,6 +651,66 @@ fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
     );
     assert_eq!(sim.game.players.get(actor).unwrap().era_score, score);
     assert!(village_moments(&sim.game).is_empty());
+}
+
+#[test]
+fn city_annexation_can_select_strategic_resources_without_crediting_stock() {
+    let actor = PlayerId(0);
+    for horses_revealed in [false, true] {
+        let mut sim = blank();
+        let city = found(&mut sim, PlotId(130));
+        let village = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+        npc::place_village(&mut sim.game, village).unwrap();
+        let price = city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, village).unwrap();
+        let cap =
+            c6_sim::ordinary_content::resource_stockpile_capacity(&sim.rules, &sim.game, actor);
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.gold.set_cents(price);
+        if horses_revealed {
+            player.technologies.insert("animal_husbandry".into());
+            player.resources.insert("horses".into(), cap);
+        }
+        let stock_before = player.resources.clone();
+        sim.game.rng.gameplay = Rng::stock_gameplay(2);
+        let mut expected_rng = sim.game.rng.clone();
+        expected_rng.gameplay.next_u64(); // Military category.
+        expected_rng.gameplay.next_u64(); // Strategic Resources subtype.
+
+        let purchase =
+            Command::System(SystemCommand::CityEconomy(city_economy::Command::BuyTile {
+                city,
+                plot: village,
+            }));
+        let report = sim.execute(actor, purchase.clone()).unwrap();
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|event| event == "Tribal Village reward: Strategic Resources")
+        );
+        assert_eq!(sim.game.board.get(village).unwrap().owner, Some(actor));
+        assert!(
+            sim.game
+                .cities
+                .get(city)
+                .unwrap()
+                .territory
+                .contains(&village)
+        );
+        assert!(!sim.game.systems.npc.villages.contains(&village));
+        let player = sim.game.players.get(actor).unwrap();
+        assert_eq!(player.gold.cents(), 0);
+        assert_eq!(player.resources, stock_before);
+        assert_eq!(sim.game.rng, expected_rng);
+        assert_eq!(
+            sim.game.systems.npc.village_reward_receipts[&actor],
+            [(RewardCategory::Military, 1)].into()
+        );
+        assert_eq!(village_moments(&sim.game), [(actor, village, 1)]);
+        let snapshot = sim.snapshot_json().unwrap();
+        assert!(sim.execute(actor, purchase).is_err());
+        assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+    }
 }
 
 #[test]
@@ -2236,8 +2296,12 @@ fn early_village_pool_filters_unavailable_effects_and_credits_named_boosts() {
                 assert!(player.boosted_techs.contains(&keys[0]));
                 assert!(player.research.invested(&keys[0]) > 0);
             }
-            Reward::Faith(_) | Reward::Technology(_) | Reward::Heal { .. } => {
-                panic!("reward requires a later turn or a wounded visitor");
+            Reward::Faith(_)
+            | Reward::Technology(_)
+            | Reward::Heal { .. }
+            | Reward::Resource { .. }
+            | Reward::StrategicResources => {
+                panic!("reward is unavailable to this visitor");
             }
             Reward::Unit { kind, .. } => assert_ne!(kind, "trader"),
             _ => {}
