@@ -295,7 +295,7 @@ fn next_activation(game: &Game, actor: PlayerId) -> Option<(PlayerId, bool)> {
     let first = alive.next()?;
     let next = std::iter::once(first)
         .chain(alive)
-        .find(|id| *id > actor && !game.flow.revived_city_states.contains(id));
+        .find(|id| *id > actor && !game.flow.revived_players.contains(id));
     Some(next.map_or((first, true), |id| (id, false)))
 }
 
@@ -313,7 +313,7 @@ pub(crate) fn preflight_end_turn(
 fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     settle_round_end(rules, game);
     game.turn += 1;
-    game.flow.revived_city_states.clear();
+    game.flow.revived_players.clear();
     if rules.id == crate::content::STOCK_RULESET_ID {
         events.extend(crate::systems::settle_round_start(rules, game, false));
     } else {

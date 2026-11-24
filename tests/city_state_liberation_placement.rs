@@ -4,12 +4,13 @@ mod configuration_fixture;
 mod support;
 
 use c6_sim::{
-    Simulator,
+    MovementPoints, Simulator,
     action_space::resolves,
     air::{Aircraft, Base},
     capital::CapitalIdentity,
     diplomacy::{self, Quest},
     engine::{self, AttackMode, AttackTarget, Command, Report},
+    espionage::{Journey, MissionState, Spy},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Diplomacy, Era, Player, PlayerKind, Terrain},
     systems::{CaptureDisposition, SystemCommand, is_at_war},
@@ -501,33 +502,154 @@ fn revived_city_state_skips_its_pending_seat_after_snapshot() {
     assert_eq!(player.envoys[&FOUNDER], 2);
     assert_eq!(player.unassigned_envoys, 5);
 
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
-    let round = sim.game.turn;
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let flow = snapshot["game"]["flow"].as_object_mut().unwrap();
+    let skipped = flow.remove("revived_players").unwrap();
+    assert_eq!(skipped, serde_json::json!([FOUNDER]));
+    flow.insert("revived_city_states".into(), skipped);
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot.to_string()).unwrap();
+    let next_round = sim.game.turn + 1;
     for _ in 0..40 {
-        let actor = sim.game.active_player;
-        if actor == FOUNDER {
-            assert_eq!(sim.game.turn, round + 1);
+        if sim.game.active_player == FOUNDER {
+            assert_eq!(sim.game.turn, next_round);
             return;
         }
-        let view = sim.player_view().unwrap();
-        let command = view
-            .end_turn_option()
-            .or_else(|| {
-                view.action_space()
-                    .unwrap()
-                    .representative_commands()
-                    .into_iter()
-                    .find(|command| {
-                        view.obligations()
-                            .iter()
-                            .any(|need| resolves(need, command))
-                    })
-            })
-            .expect("fixture resolves every required decision");
-        sim.execute(actor, command).unwrap();
+        resolve_turn_decision(&mut sim);
     }
     panic!("did not reach the revived City-State's next-round activation");
+}
+
+fn resolve_turn_decision(sim: &mut Simulator) -> Report {
+    let actor = sim.game.active_player;
+    let view = sim.player_view().unwrap();
+    let command = view
+        .end_turn_option()
+        .or_else(|| {
+            view.action_space()
+                .unwrap()
+                .representative_commands()
+                .into_iter()
+                .find(|command| {
+                    view.obligations()
+                        .iter()
+                        .any(|need| resolves(need, command))
+                })
+        })
+        .expect("fixture resolves every required decision");
+    sim.execute(actor, command).unwrap()
+}
+
+#[test]
+fn revived_major_skips_upkeep_and_opening_until_the_next_round_after_snapshot() {
+    let (mut sim, city) = fixture(PlayerKind::Major);
+    let founder = sim.game.players.get_mut(FOUNDER).unwrap();
+    founder.leader = "trajan".into();
+    founder.government_history = c6_sim::government::initial_history("chiefdom");
+    assert!(!founder.alive);
+    let round = sim.game.turn;
+    capture(&mut sim, city);
+    let report = liberate(&mut sim, city);
+    assert_eq!(report.next_player, Some(LIBERATOR));
+    assert_eq!(sim.game.cities.get(city).unwrap().owner, FOUNDER);
+    let founder = sim.game.players.get(FOUNDER).unwrap();
+    assert!(founder.alive);
+    assert_eq!(founder.capital, Some(city));
+    let starting_gold = founder.gold.cents();
+
+    // Supply a due deployment to observe the first opening checkpoint.
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let spy = unit(&mut sim, FOUNDER.0, "spy", center);
+    let traveling = MissionState::Traveling {
+        city,
+        owner: FOUNDER,
+        due: round,
+        journey: Some(Journey::StockDeployment),
+    };
+    sim.game.systems.espionage.spies.insert(
+        spy,
+        Spy {
+            owner: FOUNDER,
+            level: 0,
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            promotion_offers: Vec::new(),
+            status: traveling.clone(),
+            intel: Vec::new(),
+        },
+    );
+
+    // Add a depleted unit to measure when the first readiness reset runs.
+    let plot = ring(&sim, city, 1)[0];
+    let warrior = unit(&mut sim, FOUNDER.0, "warrior", plot);
+    sim.game.units.get_mut(warrior).unwrap().movement = MovementPoints::ZERO;
+
+    let mut sim = Simulator::new(sim.rules, sim.game).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let established = format!("spy {} established", spy.0);
+    for _ in 0..40 {
+        for candidate in [&sim, &restored] {
+            assert_eq!(
+                candidate.game.players.get(FOUNDER).unwrap().gold.cents(),
+                starting_gold
+            );
+            assert_eq!(
+                candidate.game.units.get(warrior).unwrap().movement,
+                MovementPoints::ZERO
+            );
+            assert_eq!(
+                candidate.game.systems.espionage.spies[&spy].status,
+                traveling
+            );
+        }
+        let report = resolve_turn_decision(&mut sim);
+        let loaded_report = resolve_turn_decision(&mut restored);
+        assert_eq!(report.events, loaded_report.events);
+        assert_eq!(report.next_player, loaded_report.next_player);
+        assert_eq!(report.round, loaded_report.round);
+        if report.next_player == Some(FOUNDER) {
+            assert_eq!(report.round, round + 1);
+            assert!(report.events.contains(&established));
+            assert!(sim.game.players.get(FOUNDER).unwrap().gold.cents() > starting_gold);
+            assert!(sim.game.units.get(warrior).unwrap().movement > MovementPoints::ZERO);
+            assert_eq!(
+                sim.game.systems.espionage.spies[&spy].status,
+                MissionState::Ready {
+                    city,
+                    owner: FOUNDER
+                }
+            );
+            assert_eq!(
+                sim.snapshot_json().unwrap(),
+                restored.snapshot_json().unwrap()
+            );
+            return;
+        }
+        assert!(!report.events.contains(&established));
+    }
+    panic!("did not reach the revived civilization's next-round activation");
+}
+
+#[test]
+fn living_major_keeps_its_pending_seat_after_liberation() {
+    let (mut sim, city) = fixture(PlayerKind::Major);
+    let founder = sim.game.players.get_mut(FOUNDER).unwrap();
+    founder.alive = true;
+    let existing = support::city(&mut sim.game, FOUNDER.0, PlotId(160));
+    sim.game.players.get_mut(FOUNDER).unwrap().capital = Some(existing);
+    let round = sim.game.turn;
+    capture(&mut sim, city);
+    liberate(&mut sim, city);
+    for _ in 0..40 {
+        if sim.game.active_player == FOUNDER {
+            assert_eq!(sim.game.turn, round);
+            return;
+        }
+        resolve_turn_decision(&mut sim);
+    }
+    panic!("did not reach the living civilization's current-round activation");
 }
 
 #[test]

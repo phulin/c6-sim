@@ -703,12 +703,12 @@ impl CityTransfer {
             let revived = !player.alive;
             player.alive = true;
             if revived {
-                match player.kind {
-                    PlayerKind::Major => crate::culture::settle_authored_dominance(game),
-                    PlayerKind::CityState if stock => {
-                        game.flow.revived_city_states.insert(recipient);
-                    }
-                    _ => {}
+                let kind = player.kind;
+                if stock && matches!(kind, PlayerKind::Major | PlayerKind::CityState) {
+                    game.flow.revived_players.insert(recipient);
+                }
+                if kind == PlayerKind::Major {
+                    crate::culture::settle_authored_dominance(game);
                 }
             }
             revived
