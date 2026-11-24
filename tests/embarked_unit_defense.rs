@@ -250,9 +250,10 @@ fn embarked_giant_death_robot_melees_ashore_without_amphibious_penalty() {
     assert!(advertised(&sim, &order));
     sim.execute(ACTOR, order).unwrap();
     let difference = 130 - sim.rules.units["modern_armor"].melee;
+    let remaining = 100 - combat_damage(difference, attack_roll);
     assert_eq!(
-        sim.game.units.get(defender).unwrap().hp,
-        100 - combat_damage(difference, attack_roll)
+        sim.game.units.get(defender).map(|unit| unit.hp),
+        (remaining > 0).then_some(remaining)
     );
     assert_eq!(
         sim.game.units.get(robot).unwrap().hp,

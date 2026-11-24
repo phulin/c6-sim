@@ -294,7 +294,7 @@ fn land_only_profile_and_feature_approximations_remain_shared() {
 
 #[test]
 fn generated_horse_camp_chariots_receive_same_deployment_readiness() {
-    use c6_sim::{model::Player, npc};
+    use c6_sim::{model::Player, npc, research::ResearchTrack};
     let mut s = fixture();
     s.game
         .players
@@ -306,6 +306,15 @@ fn generated_horse_camp_chariots_receive_same_deployment_readiness() {
         kind: PlayerKind::Barbarian,
         alive: true,
         civilization: "barbarian".into(),
+        // Start with research synchronized to isolate the RNG use of camp deployment.
+        technologies: ["sailing", "bronze_working", "shipbuilding", "wheel"]
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+        research: ResearchTrack {
+            selected: Some("pottery".into()),
+            ..Default::default()
+        },
         ..Default::default()
     });
     let home = PlotId(50);
