@@ -29,6 +29,13 @@ pub(crate) mod player;
 const LAKE_BOUNDARY_UNCONFIRMED: &str = "Lake status depends on unexplored water connections";
 const DAM_RIVER_UNCONFIRMED: &str = "Dam river availability depends on unexplored or fogged banks";
 
+pub(crate) fn can_afford_purchase(player: &Player, currency: Currency, cost: i32) -> bool {
+    match currency {
+        Currency::Gold => player.gold.cents() >= cost,
+        Currency::Faith => player.faith.can_afford(cost),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PurchaseItem {
     Unit(UnitOrder),
@@ -4522,10 +4529,9 @@ mod tests {
 
     #[test]
     fn live_purchases_preserve_price_boundaries_and_currency_order() {
+        use crate::{engine::Error, religion::FaithBalance};
+
         let mut rules = Ruleset::stock();
-        let builder = rules.units.get_mut("builder").unwrap();
-        builder.gold_cost = 50;
-        builder.faith_cost = 10;
         rules
             .policies
             .get_mut("god_king")
@@ -4539,46 +4545,93 @@ mod tests {
             .policies
             .extend(["discipline".into(), "god_king".into()]);
         let item = Production::Unit("builder".into());
+        let quote = |faith| {
+            super::super::purchase_cost(&sim.rules, &sim.game, actor, city, &item, faith).unwrap()
+        };
+        let (gold_price, faith_price) = (quote(false), quote(true));
+        assert_eq!(faith_price % 100, 0);
+        let faith_at_price = faith_price / 100 * 256;
         let currencies = [Currency::Gold, Currency::Faith];
         for (gold, faith, expected) in [
-            (49, 9, [].as_slice()),
-            (50, 9, &[Currency::Gold]),
-            (49, 10, &[Currency::Faith]),
-            (50, 10, &currencies),
+            (gold_price - 1, faith_at_price - 1, [].as_slice()),
+            (gold_price, faith_at_price - 1, &[Currency::Gold]),
+            (gold_price - 1, faith_at_price, &[Currency::Faith]),
+            (gold_price, faith_at_price + 1, &currencies),
         ] {
             let player = sim.game.players.get_mut(actor).unwrap();
             player.gold.set_cents(gold);
-            player.faith = faith.into();
+            player.faith = FaithBalance::from_raw_q8(faith);
             let view = sim.player_view().unwrap();
             let actions = view.action_space().unwrap();
-            for (currency, price) in currencies.into_iter().zip([50, 10]) {
+            for (currency, price) in currencies.into_iter().zip([gold_price, faith_price]) {
                 let command = Command::Purchase {
                     city,
                     item: item.clone(),
                     currency,
                 };
-                assert_known(&view, &actions, &command, expected.contains(&currency));
+                let affordable = expected.contains(&currency);
+                assert_known(&view, &actions, &command, affordable);
                 let assessment =
                     view.assess_construction(city, &item, ConstructionMethod::Purchase(currency));
-                if expected.contains(&currency) {
+
+                let mut execution = Simulator {
+                    rules: Arc::clone(&sim.rules),
+                    game: sim.game.clone(),
+                };
+                if affordable {
                     assert_eq!(assessment.unwrap().purchase_cost, Some(price));
+                    execution.execute(actor, command).unwrap();
+                    let player = execution.game.players.get(actor).unwrap();
+                    match currency {
+                        Currency::Gold => {
+                            assert_eq!(player.gold.cents(), gold - price);
+                            assert_eq!(player.faith, FaithBalance::from_raw_q8(faith));
+                        }
+                        Currency::Faith => {
+                            assert_eq!(player.gold.cents(), gold);
+                            assert_eq!(
+                                player.faith,
+                                FaithBalance::from_raw_q8(faith - faith_at_price)
+                            );
+                        }
+                    }
                 } else {
                     assert_eq!(assessment.unwrap_err(), "insufficient funds");
+                    let before = execution.snapshot_json().unwrap();
+                    assert_eq!(
+                        execution.execute(actor, command).unwrap_err(),
+                        Error::Invalid("insufficient currency".into())
+                    );
+                    assert_eq!(execution.snapshot_json().unwrap(), before);
                 }
             }
-            let offered = actions
-                .representative_commands()
+            let construction = view.construction();
+            let category = ConstructionCategory::Units;
+            let offered = construction
+                .city(city)
+                .unwrap()
+                .purchase_candidates(category, &construction.content_for_category(category))
                 .into_iter()
-                .filter_map(|command| match command {
-                    Command::Purchase {
-                        item: order,
-                        currency,
-                        ..
-                    } if order == item => Some(currency),
-                    _ => None,
-                })
+                .filter_map(|(order, currency)| (order == item).then_some(currency))
                 .collect::<Vec<_>>();
             assert_eq!(offered, expected);
+        }
+    }
+
+    #[test]
+    fn zero_price_still_requires_nonnegative_balance() {
+        let (mut sim, actor, _) = founded_city(Ruleset::stock());
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.gold = crate::model::Treasury::from_stock_q8(-1);
+        player.faith = crate::religion::FaithBalance::from_raw_q8(-1);
+        for currency in [Currency::Gold, Currency::Faith] {
+            assert!(!can_afford_purchase(player, currency, 0));
+        }
+
+        player.gold.set_cents(0);
+        player.faith = 0.into();
+        for currency in [Currency::Gold, Currency::Faith] {
+            assert!(can_afford_purchase(player, currency, 0));
         }
     }
 

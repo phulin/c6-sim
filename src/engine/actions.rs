@@ -499,10 +499,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 (cost, placement)
             };
             require(
-                match currency {
-                    Currency::Gold => p.gold.cents() >= currency_cost,
-                    Currency::Faith => p.faith.can_afford(currency_cost),
-                },
+                query::construction::can_afford_purchase(p, *currency, currency_cost),
                 "insufficient currency",
             )?;
             return Ok(PreparedAction::Purchase {

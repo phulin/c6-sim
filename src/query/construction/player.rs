@@ -678,11 +678,11 @@ impl CityConstruction<'_, '_, '_> {
         let rules = content.rules;
         let catalog = self.view.catalog.as_ref();
         let can_afford = |index: usize, cost: i32| {
-            if index == 1 {
-                self.view.actor.faith.can_afford(cost)
-            } else {
-                self.view.actor.gold.cents() >= cost
-            }
+            can_afford_purchase(
+                self.view.actor,
+                [Currency::Gold, Currency::Faith][index],
+                cost,
+            )
         };
         let mut visit_funded = |item, costs: [Option<i32>; 2]| {
             let choices = std::array::from_fn(|index| {
@@ -1039,10 +1039,9 @@ impl CityConstruction<'_, '_, '_> {
                     .and_then(|key| context.city_facts.prices.get(&key))
                     .and_then(|prices| if faith { prices.faith } else { prices.gold })
             };
-            if purchase_cost.is_some_and(|cost| match currency {
-                Currency::Faith => !self.view.actor.faith.can_afford(cost),
-                Currency::Gold => self.view.actor.gold.cents() < cost,
-            }) {
+            if purchase_cost
+                .is_some_and(|cost| !can_afford_purchase(self.view.actor, currency, cost))
+            {
                 return Err("insufficient funds".into());
             }
             // Stock surface-unit purchase previews skip the command's deployment check.
@@ -1660,6 +1659,7 @@ mod tests {
         let (mut sim, [city, _], _) = fixture();
         let actor = sim.game.active_player;
         let rules = Arc::make_mut(&mut sim.rules);
+        rules.id = "authored_construction_prices".into();
         let builder = rules.units.get_mut("builder").unwrap();
         builder.gold_cost = 50;
         builder.faith_cost = 10;
